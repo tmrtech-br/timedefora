@@ -164,17 +164,33 @@ class ConsoleRuntime:
             j.message = self._bringup(t, j)
             if j.kind == 'prepare':
                 j.message += ' ' + self._open_game(t, j, game or {})
+            if (game or {}).get('force'):
+                self._end_panel_test()
             j.state, j.step = 'ok', 'pronto'
         except (Fail, ChiakiError, LinkError, GamepadUnavailable, ValueError, OSError) as e:
             j.message = f'{j.step}: {e}'
             log.warning('preparação falhou (%s): %s', t.identifier or t.console_id, j.message)
             self._release_after_failure()
+            if (game or {}).get('force'):
+                self._end_panel_test()
             j.state = 'failed'
         except Exception as e:  # nunca derrubar o agente
             j.message = f'{j.step}: erro inesperado {e.__class__.__name__}: {e}'
             log.exception('erro inesperado na preparação')
             self._release_after_failure()
             j.state = 'failed'
+
+    def _end_panel_test(self) -> None:
+        """Teste pelo painel (Reconhecer/Testar): encerra o Uso remoto. O PS4 aceita uma sessão por vez; deixá-la aberta
+        bloqueia outra conta no mesmo console e o próprio dono. O resultado do job continua disponível."""
+        if self.session_id:
+            return
+        try:
+            self._drop_pad()
+            self.link.stop()
+        except Exception as e:
+            log.warning('falha ao encerrar a conexão após o teste: %s', e)
+        self.ready_game = None
 
     def _release_after_failure(self) -> None:
         """Conexão que falhou não pode ficar meio aberta: o console recusaria a próxima ("sessão em uso")."""
