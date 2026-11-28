@@ -461,6 +461,16 @@ export default function LaunchScripts({ base }: { base: string }) {
   const d = data.data;
   const game = d?.games.find((g) => g.game_id === editing);
   const staff = base.startsWith('/admin');
+  // Confirmação "li e entendi como o console deve ficar", lembrada por console neste navegador.
+  const ackKey = `timedefora:console-guide:${base}`;
+  const [understood, setUnderstood] = useState(false);
+  useEffect(() => {
+    try { setUnderstood(window.localStorage.getItem(ackKey) === '1'); } catch { /* armazenamento indisponível */ }
+  }, [ackKey]);
+  function acknowledge(value: boolean) {
+    setUnderstood(value);
+    try { if (value) window.localStorage.setItem(ackKey, '1'); else window.localStorage.removeItem(ackKey); } catch { /* ignora */ }
+  }
   if (data.loading && !d) return <Loading />;
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
   if (!d) return null;
@@ -469,10 +479,15 @@ export default function LaunchScripts({ base }: { base: string }) {
     {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={data.reload} onClose={() => setEditing(undefined)} />
       : d.games.length === 0 ? <p className="muted">Nenhum jogo vinculado a este console. Vincule os jogos no cadastro do console.</p>
       : <>
-        {!staff && <div className="row launch-guide"><span className="small muted">Antes de reconhecer, deixe o console em repouso ou no menu “Novidades”.</span>
-          <ConsoleStateGuide /></div>}
-        {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id} onSaved={data.reload}
-          onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+        {!staff && <div className={`row launch-guide${understood ? ' done' : ''}`}>
+          <span className="small">{understood ? 'Confirmado: você sabe como deixar o console. Pode reconhecer os jogos.'
+            : <>Antes de reconhecer, clique em <b>Como deixar o console</b>, leia o passo a passo e confirme que entendeu.</>}</span>
+          <ConsoleStateGuide acknowledged={understood} onAcknowledge={acknowledge} /></div>}
+        <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
+          {!staff && !understood && <p id="launch-locked-note" className="launch-locked-note small">Reconhecimento bloqueado até você confirmar como o console deve ficar.</p>}
+          {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id} onSaved={data.reload}
+            onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+        </fieldset>
       </>}
   </div>;
 }

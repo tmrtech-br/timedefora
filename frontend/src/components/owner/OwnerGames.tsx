@@ -17,30 +17,35 @@ type Rate = { min_minutes: number; max_minutes: number; rate_unit: 'minute' | 'h
 const DEFAULT_RATE: Rate = { min_minutes: 10, max_minutes: 120, rate_unit: 'minute', rate_cents: 100 };
 const sessionCost = (rate: Rate, minutes: number) => Math.round(rate.rate_unit === 'hour' ? rate.rate_cents * minutes / 60 : rate.rate_cents * minutes);
 
-function Price({ consoleId, value, locked, approved, onSaved }: { consoleId: string; value: Rate | null; locked: boolean; approved: boolean; onSaved: () => void }) {
+function Price({ consoleId, value, pending, locked, approved, onSaved }: {
+  consoleId: string; value: Rate | null; pending?: Rate; locked: boolean; approved: boolean; onSaved: () => void;
+}) {
+  const shown = pending ? { ...pending, paused: value?.paused } : value;
   const [rate, setRate] = useDraftValue<Rate>('rate', value ?? DEFAULT_RATE);
   const [reais, setReais] = useDraftValue('rateDisplay', ((value ?? DEFAULT_RATE).rate_cents / 100).toFixed(2).replace('.', ','));
   const [editing, setEditing] = useDraftValue('rateEditing', !value);
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
   return <div className="stack">{msg}{deletion.dialog}
-    {value && <div className={`owner-price${value.paused ? ' paused' : ''}`}>
+    {shown && <div className={`owner-price${shown.paused ? ' paused' : ''}${pending ? ' pending' : ''}`}>
       <div className="owner-price-hero">
-        <span className="owner-price-badge">{value.paused ? <><Pause size={13} aria-hidden /> Aluguel pausado</> : <><Tag size={13} aria-hidden /> Preço em vigor</>}</span>
-        <div className="owner-price-value"><strong>{money(value.rate_cents)}</strong><span>/ {value.rate_unit === 'hour' ? 'hora' : 'minuto'}</span></div>
-        <p>Valor que o jogador paga pelo tempo de uso do console.</p>
+        <span className="owner-price-badge">{pending ? <><Clock3 size={13} aria-hidden /> Aguardando aprovação da equipe</>
+          : shown.paused ? <><Pause size={13} aria-hidden /> Aluguel pausado</> : <><Tag size={13} aria-hidden /> Preço em vigor</>}</span>
+        <div className="owner-price-value"><strong>{money(shown.rate_cents)}</strong><span>/ {shown.rate_unit === 'hour' ? 'hora' : 'minuto'}</span></div>
+        <p>{pending && value ? <>Até a equipe aprovar, vale o preço atual: {money(value.rate_cents)} por {value.rate_unit === 'hour' ? 'hora' : 'minuto'},
+          sessões de {value.min_minutes} a {value.max_minutes} min.</> : 'Valor que o jogador paga pelo tempo de uso do console.'}</p>
       </div>
       <dl className="owner-price-facts">
-        <div><dt><Clock3 size={15} aria-hidden /> Cobrança</dt><dd>Por {value.rate_unit === 'hour' ? 'hora' : 'minuto'}</dd></div>
-        <div><dt><Timer size={15} aria-hidden /> Sessão mínima</dt><dd>{value.min_minutes} min</dd>
-          <small>{money(sessionCost(value, value.min_minutes))} por sessão</small></div>
-        <div><dt><CalendarRange size={15} aria-hidden /> Sessão máxima</dt><dd>{value.max_minutes} min</dd>
-          <small>{money(sessionCost(value, value.max_minutes))} por sessão</small></div>
+        <div><dt><Clock3 size={15} aria-hidden /> Cobrança</dt><dd>Por {shown.rate_unit === 'hour' ? 'hora' : 'minuto'}</dd></div>
+        <div><dt><Timer size={15} aria-hidden /> Sessão mínima</dt><dd>{shown.min_minutes} min</dd>
+          <small>{money(sessionCost(shown, shown.min_minutes))} por sessão</small></div>
+        <div><dt><CalendarRange size={15} aria-hidden /> Sessão máxima</dt><dd>{shown.max_minutes} min</dd>
+          <small>{money(sessionCost(shown, shown.max_minutes))} por sessão</small></div>
       </dl>
       <div className="row owner-price-actions">
         <button className="btn sm" disabled={busy || locked || editing} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden /> Alterar preço</button>
-        <button className="btn sm" disabled={busy} onClick={() => run(async () => { await patch(`/owner/consoles/${consoleId}/availability`, { paused: !value.paused }); onSaved(); },
-          value.paused ? 'Aluguel retomado.' : 'Aluguel pausado: novas reservas bloqueadas.')}>{value.paused ? 'Retomar aluguel' : 'Pausar aluguel'}</button>
+        <button className="btn sm" disabled={busy || !value} onClick={() => value && run(async () => { await patch(`/owner/consoles/${consoleId}/availability`, { paused: !value.paused }); onSaved(); },
+          value.paused ? 'Aluguel retomado.' : 'Aluguel pausado: novas reservas bloqueadas.')}>{value?.paused ? 'Retomar aluguel' : 'Pausar aluguel'}</button>
         {!approved && <button className="btn sm danger" disabled={busy || locked} onClick={() => deletion.remove(`/owner/consoles/${consoleId}/availability`, 'Excluir o preço?',
           (request) => run(async () => { await request(); setEditing(true); onSaved(); }, 'Preço excluído.'))}>Excluir</button>}
       </div>
@@ -71,7 +76,7 @@ export function OwnerPrice({ console: current, onReviewChange, actions }: { cons
   const rate = useApi<Rate | null>(`/owner/consoles/${current.id}/availability`);
   return <div className="card stack">
     {rate.loading ? <Loading /> : rate.error ? <ErrorBox error={rate.error} onRetry={rate.reload} /> :
-      <Price consoleId={current.id} value={rate.data} locked={current.review_status === 'submitted'}
+      <Price consoleId={current.id} value={rate.data} pending={current.pending?.rate as Rate | undefined} locked={current.review_status === 'submitted'}
         approved={!!current.approved_at} onSaved={() => { void rate.reload(); onReviewChange(); }} />}
     {actions && <div className="owner-step-actions">{actions}</div>}
   </div>;

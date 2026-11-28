@@ -1167,3 +1167,15 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .owner-registration-summary section, .owner-test-block, .owner-test-grid li, .csg-scene, .csg-steps li, .csg-news, .csg-pulse, .csg-rest-title span { animation: none; }
 }
+
+/* Detectar jogo: guia obrigatório antes de reconhecer */
+.csg-trigger.pulse { border-color: #ff9a2f; color: #ffcf96; animation: csg-attention 1.6s ease-in-out infinite; }
+@keyframes csg-attention { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 154, 47, .55); } 50% { box-shadow: 0 0 0 7px rgba(255, 154, 47, 0); transform: scale(1.03); } }
+.launch-guide.done { border-color: rgba(47, 224, 124, .4); background: rgba(47, 224, 124, .05); }
+.csg-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid rgba(255, 154, 47, .45); background: rgba(255, 140, 40, .07); }
+.launch-games { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.launch-games:disabled > .card { opacity: .45; filter: grayscale(.5); pointer-events: none; user-select: none; }
+.launch-locked-note { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px dashed rgba(255, 154, 47, .5); color: #ffcf96; }
+.owner-price.pending .owner-price-badge { color: #ffd98a; border-color: rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .08); }
+@media (prefers-reduced-motion: reduce) { .csg-trigger.pulse { animation: none; } }

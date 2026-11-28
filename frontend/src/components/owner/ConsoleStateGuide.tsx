@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Bell, Gamepad2, Info, LayoutGrid, Moon, Newspaper, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
+import switchStyles from '@/app/configuracoes/settings.module.css';
 
 /** Jogos fictícios só para a ilustração da tela inicial. */
 const DEMO_GAMES = [
@@ -76,12 +77,14 @@ const MENU_STEPS = [
 ];
 
 /** Botão + janela que mostra como o console deve ficar (em repouso ou no menu Novidades) e o passo a passo. */
-export default function ConsoleStateGuide({ label = 'Como deixar o console' }: { label?: string }) {
+export default function ConsoleStateGuide({ label = 'Como deixar o console', acknowledged, onAcknowledge }: {
+  label?: string; acknowledged?: boolean; onAcknowledge?: (value: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'rest' | 'menu'>('rest');
   const steps = tab === 'rest' ? REST_STEPS : MENU_STEPS;
   return <>
-    <button type="button" className="btn sm" onClick={() => setOpen(true)}><Bell size={14} aria-hidden /> {label}</button>
+    <button type="button" className={`btn sm csg-trigger${acknowledged ? '' : ' pulse'}`} onClick={() => setOpen(true)}><Bell size={14} aria-hidden /> {label}</button>
     {open && <ModalShell title="Como o console deve ficar" onClose={() => setOpen(false)} allowEscape>
       <div className="stack csg">
         <p className="small muted" style={{ margin: 0 }}>O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.</p>
@@ -94,6 +97,13 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console' }: {
           <ol className="csg-steps">{steps.map((s, i) => <li key={s.title} style={{ animationDelay: `${i * 70}ms` }}>
             <span>{i + 1}</span><div><b>{s.title}</b><p>{s.text}</p></div></li>)}</ol>
         </div>
+        {onAcknowledge && <div className="csg-confirm">
+          <label className={`${switchStyles.switchRow} owner-switch-row`}>
+            <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!acknowledged}
+              onChange={(e) => onAcknowledge(e.target.checked)} />
+            Li e entendi como o console deve ficar (em repouso ou no menu “Novidades”)</label>
+          <button type="button" className="btn primary" disabled={!acknowledged} onClick={() => setOpen(false)}>Entendi, reconhecer jogos</button>
+        </div>}
       </div>
     </ModalShell>}
   </>;
