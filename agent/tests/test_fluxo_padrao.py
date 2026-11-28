@@ -11,6 +11,7 @@ class FakePS4:
     def __init__(self, screen='welcome', recent=('CUSA05904', 'CUSA00411'), running='', appear_offline=False):
         self.screen, self.recent, self.running = screen, list(recent), running
         self.appear_offline, self.focus, self.presses, self.dialog, self.drop = appear_offline, 0, [], None, []
+        self.names = {'APP-PSPLUS': 'PlayStation Plus Games', 'CUSA05904': 'Far cry@ 5'}
         if running:
             self.recent.remove(running) if running in self.recent else None
             self.recent.insert(0, running)
@@ -32,7 +33,7 @@ class FakePS4:
         elif self.screen == 'profiles':
             if name == 'cross':
                 self.screen, self.focus = 'home', 1      # após o perfil: foco em Novidades
-        elif self.screen == 'game' and name == 'ps':
+        elif self.screen in ('game', 'app') and name == 'ps':
             self.screen, self.focus = 'home', 2          # volta ao menu com foco no jogo aberto
         elif self.screen == 'home':
             if name == 'dpad_left':
@@ -41,6 +42,11 @@ class FakePS4:
                 self.focus = min(len(self.recent) + 1, self.focus + 1)
             elif name == 'cross' and self.focus >= 2:
                 chosen = self.recent[self.focus - 2]
+                if chosen.startswith('APP'):                 # ícone de aplicativo (ex.: PlayStation Plus): não informa jogo
+                    self.screen = 'app'
+                    self.recent.remove(chosen)
+                    self.recent.insert(0, chosen)               # app usado também vai para o início da fila
+                    return
                 if chosen == self.running:
                     self.screen = 'game'
                 elif self.running:
@@ -53,6 +59,18 @@ class FakePS4:
         self.recent.remove(title)
         self.recent.insert(0, title)
 
+    def focused_name(self):
+        """Nome grande do ícone em foco (o que o OCR lê no menu)."""
+        if self.screen != 'home':
+            return ''
+        row = ['PlayStation Store', 'Novidades'] + [self.names.get(t, 'Jogo ' + t) for t in self.recent]
+        return row[min(self.focus, len(row) - 1)]
+
+    def image(self):
+        """Imagem da tela: muda quando sai do menu (jogo ou aplicativo aberto)."""
+        from PIL import Image
+        return Image.new('L', (64, 36), 200 if self.screen in ('game', 'app') else 30)
+
     # estado (presença)
     def read(self):
         online = self.screen not in ('welcome', 'profiles') and not self.appear_offline
@@ -60,6 +78,7 @@ class FakePS4:
 
 
 def run(ps4, expected='CUSA05904', **kw):
+    kw.setdefault('screen', ps4.image)
     clock = [0.0]
 
     def sleep(s):
@@ -170,10 +189,62 @@ def test_conta_vinculada_diferente_do_perfil_em_uso_orienta():
         raise AssertionError('deveria falhar')
     except FlowError as e:
         assert 'perfil em uso no console precisa ser essa conta' in str(e)
-    assert 'cross' in ps4.presses and ps4.presses[0] == 'ps'   # com start=menu não tentou selecionar perfil
+    assert ps4.presses == []                               # avisa antes de abrir qualquer jogo
 
 
 def test_usuario_informa_que_esta_no_menu_pula_o_perfil():
     ps4 = FakePS4('home')
     r = run(ps4, start='menu')
     assert r.path == 'menu' and r.title_id == 'CUSA05904'
+
+
+def test_para_no_primeiro_icone_que_nao_e_jogo():
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA00001', 'APP-PSPLUS', 'CUSA05904'))
+    try:
+        run(ps4, expected='', detect=True, expected_name='TESTEPROPRIETARIO', max_tiles=5)
+        raise AssertionError('deveria falhar')
+    except FlowError as e:
+        assert [s['title_id'] for s in e.seen] == ['CUSA00411', 'CUSA00001'] and 'Jogos abertos' in str(e)
+    assert ps4.screen == 'home'                           # voltou ao menu depois do aplicativo
+
+
+def _name_run(ps4, **kw):
+    return run(ps4, read_name=ps4.focused_name, **kw)
+
+
+def test_pelo_nome_ignora_app_e_abre_so_o_jogo_certo():
+    ps4 = FakePS4('home', recent=('APP-PSPLUS', 'CUSA00411', 'CUSA05904'), running='CUSA00411')
+    r = _name_run(ps4, expected='CUSA05904', title_name='Far Cry® 5')
+    assert r.title_id == 'CUSA05904' and r.tile == 3
+    assert [x['title_id'] for x in r.seen] == ['CUSA00411', 'CUSA05904']     # nenhum outro jogo foi aberto
+
+
+def test_reconhecer_pelo_nome():
+    ps4 = FakePS4('home', recent=('APP-PSPLUS', 'CUSA00411', 'CUSA05904'))
+    r = _name_run(ps4, expected='', detect=True, expected_name='Far Cry 5')
+    assert r.title_id == 'CUSA05904' and ps4.running == 'CUSA05904'
+
+
+def test_reconhecer_nome_inexistente_abre_so_jogos_e_lista_os_codigos():
+    ps4 = FakePS4('home', recent=('APP-PSPLUS', 'CUSA00411', 'CUSA05904'))
+    try:
+        _name_run(ps4, expected='', detect=True, expected_name='TESTEPROPRIETARIO')
+        raise AssertionError('deveria falhar')
+    except FlowError as e:
+        assert sorted(x['title_id'] for x in e.seen) == ['CUSA00411', 'CUSA05904']
+        assert 'PlayStation Plus' in str(e) and 'Escolha o jogo certo' in str(e)
+
+
+def test_app_aberto_volta_ao_menu_antes_de_ler_os_nomes():
+    ps4 = FakePS4('app', recent=('APP-PSPLUS', 'CUSA00411', 'CUSA05904'))
+    r = _name_run(ps4, expected='CUSA05904', title_name='Far Cry 5', start='menu')
+    assert r.title_id == 'CUSA05904' and 'ps' in ps4.presses
+
+
+def test_aplicativos_do_menu_nao_contam_como_jogo():
+    from consoleagent.standard_flow import is_app
+    for name in ('PlayStation Plus Games', 'PlayStationTMVideo - Meus vídeos', 'PlayStation Store', 'Novidades', 'TV e Vídeo',
+                 'SHARE factory', 'Netflix', 'Spotify'):
+        assert is_app(name), name
+    for name in ('Far cry@ 5', "Tom Clancy's Ghost Recon@ Wildlanc", 'FIFA 16', 'Max Payne 3'):
+        assert not is_app(name), name

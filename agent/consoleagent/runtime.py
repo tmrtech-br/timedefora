@@ -372,7 +372,9 @@ class ConsoleRuntime:
                           settle=0 if game.get('detect') else settle, trace=trace,
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
                           expected_name=str(game.get('title') or '') if game.get('detect') else '',
-                          start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto')
+                          start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
+                          screen=lambda: self.link.frame().image, read_name=self._focused_name,
+                          title_name=str(game.get('title_name') or game.get('title') or ''))
         except FlowError as e:
             j.data = {'seen': e.seen}
             raise Fail(str(e))
@@ -384,6 +386,18 @@ class ConsoleRuntime:
         if not game.get('detect'):
             self.ready_game = game.get('slug')
         return f'{r.message} Caminho: {r.path}. Jogo confirmado pelo console.'
+
+    def _focused_name(self) -> str:
+        """Nome do ícone em foco no menu do PS4 (texto grande à direita do ícone), lido por OCR."""
+        try:
+            from .vision import read_text
+            img = self.link.frame().image
+            if img is None:
+                return ''
+            w, h = img.size
+            return ' '.join(read_text(img.crop((int(w * 0.33), int(h * 0.47), int(w * 0.98), int(h * 0.60))))).strip()
+        except Exception:
+            return ''
 
     def _evidence(self) -> str | None:
         """Print atual do console (tons de cinza, 640 px) em base64 — evidência do jogo reconhecido."""

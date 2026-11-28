@@ -79,7 +79,9 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               detect: bool = False, sleep: Callable = time.sleep, clock: Callable = time.monotonic,
               progress: Callable[[str], None] = lambda s: None, max_tiles: int = 5, settle: float = 45.0,
               expected_name: str = '', start: str = 'auto',
-              launch_timeout: float = 75.0, trace: Callable[[str], None] | None = None) -> FlowResult:
+              launch_timeout: float = 45.0, trace: Callable[[str], None] | None = None,
+              screen: Callable[[], object] | None = None, read_name: Callable[[], str] | None = None,
+              title_name: str = '') -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). Com detect=True, procura pelo nome (`expected_name`) abrindo os últimos jogos
     usados, um ícone por vez (fecha o errado e tenta o próximo), e informa o código; sem nome, aceita o 1º que abrir."""
     global _trace
@@ -96,6 +98,8 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
     # start: 'auto' (pelo estado lido), 'welcome' (usuário diz: repouso/"Seja bem-vindo") ou 'menu' (já no menu do console)
     welcome = start == 'welcome' or (start == 'auto' and (
         (p is not None and p.online is False) or ((p is None or p.online is None) and woke)))
+    if start == 'menu' and p is not None and p.online is False and p.source == 'psn':
+        raise FlowError(_offline_hint(p))                   # no menu e offline: o perfil em uso é outra conta
     # ------------------------------------------------ "Seja bem-vindo": seleciona o último perfil
     if welcome:
         path = 'perfil+menu'
@@ -128,6 +132,17 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         seen.append({'title_id': current, 'title_name': p.title_name if p else ''})
         if detect and names_match(p.title_name if p else '', expected_name):
             return _ready(frame_ok, sleep, 3, FlowResult(current, p.title_name, 'já aberto', 0, 'O jogo já estava aberto.', seen))
+
+    # ------------------------------------------------ pelo nome do ícone em foco (OCR): só abre o ícone certo
+    if read_name is not None:
+        target = expected_name if detect else (title_name or expected_name)
+        r = _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
+                     launch_timeout)
+        if r is not None:
+            if r.title_id and (detect or r.title_id == expected):
+                progress('jogo aberto; aguardando carregar')
+                return _ready(frame_ok, sleep, settle, r)
+            current = r.title_id or current                 # nome bateu mas o código não: segue pela posição
     while tile <= max_tiles:
         progress(f'abrindo o jogo pelo menu (ícone {tile})' + (' — nova tentativa' if retried else ''))
         if current or tile > first or path == 'menu' or retried:
@@ -139,6 +154,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
             steps = tile + 1                                # Store → Novidades → jogos
         for _ in range(steps):
             _tap(pad, 'dpad_right', sleep)
+        before = screen() if screen else None              # menu com o ícone em foco (para saber se algo abriu)
         _tap(pad, 'cross', sleep, 2.0)
         if current:
             _tap(pad, 'cross', sleep)                       # "Fechar o aplicativo atual?" → OK
@@ -148,6 +164,11 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
             last = state.read()
             if last is not None and last.online is False and last.source == 'psn':
                 raise FlowError(_offline_hint(last), seen)          # sem presença não há como confirmar o jogo
+            if _changed(before, screen() if screen else None):
+                # Abriu algo que não informa jogo (ex.: app PlayStation Plus, Vídeo): os jogos do menu acabaram.
+                _tap(pad, 'ps', sleep, 2)
+                progress(f'o ícone {tile} não é um jogo (aplicativo); fim dos jogos do menu')
+                break
             if not retried:                                 # toque perdido pela rede: refaz a navegação uma vez
                 retried = True
                 continue
@@ -165,8 +186,146 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         tile += 1
     names = ', '.join(f"{s['title_name'] or s['title_id']} ({s['title_id']})" for s in seen) or 'nenhum'
     wanted = expected_name if detect else expected
-    raise FlowError(f'"{wanted}" não estava entre os {max_tiles} últimos jogos do menu do console. Jogos abertos: {names}. '
+    raise FlowError(f'"{wanted}" não estava entre os jogos do menu do console (até {max_tiles} ícones). Jogos abertos: {names}. '
                     'Abra o jogo uma vez no console para ele voltar ao início do menu, ou escolha o jogo certo na lista.', seen)
+
+
+# Trechos que identificam aplicativos (não jogos) no menu do console — procurados em qualquer parte do nome.
+APP_PARTS = ('playstation plus', 'playstation store', 'novidades', 'video', 'share factory', 'sharefactory', 'biblioteca',
+             'configurac', 'navegador', 'internet browser', 'spotify', 'youtube', 'netflix', 'twitch', 'media player',
+             'amazon', 'disney', 'globoplay', 'crunchyroll', 'hbo', 'playstation now', 'ps now', 'remote play',
+             'playstation vr', 'playstation vue', 'playstation app', 'app do ps5', 'ps5 app', 'galeria de captura')
+APP_WORDS = ('tv', 'ps5', 'vr')
+
+
+def is_app(name: str) -> bool:
+    """Ícone do menu que não é jogo (loja, Novidades, PS Plus, vídeo, streaming…)."""
+    from .vision import normalize
+    n = normalize(name)
+    compact = n.replace(' ', '')
+    return (not n or any(part in n or part.replace(' ', '') in compact for part in APP_PARTS)
+            or any(word in n.split() for word in APP_WORDS))
+
+
+class NotHome(Exception):
+    pass
+
+
+def _to_store(pad, sleep, read_name, attempts: int = 3) -> bool:
+    """Garante o menu do console: vai ao início da fila e confere que o foco está em "PlayStation Store".
+    Em outra tela (app aberto, catálogo do PS Plus…) aperta PS e tenta de novo. False = OCR não leu nada."""
+    for attempt in range(attempts):
+        for _ in range(6):
+            _tap(pad, 'dpad_left', sleep, 0.45)
+        sleep(0.6)
+        name = read_name() or ''
+        if names_match(name, 'PlayStation Store'):
+            return True
+        if not name and attempt == attempts - 1:
+            return False
+        _tap(pad, 'ps', sleep, 3)                           # não está no menu do console: volta
+    raise NotHome()
+
+
+def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int | None, list[str]]:
+    """Vai ao início da fila (Store → Novidades) e anda para a direita lendo o nome do ícone em foco."""
+    if not _to_store(pad, sleep, read_name):
+        return None, []                                     # OCR indisponível: o chamador usa a posição
+    _tap(pad, 'dpad_right', sleep)                          # Novidades
+    names: list[str] = []
+    for i in range(1, max_tiles + 1):
+        _tap(pad, 'dpad_right', sleep, 1.0)                 # espera a animação do foco antes de ler
+        name = read_name() or ''
+        if names and name and name == names[-1]:
+            _tap(pad, 'dpad_right', sleep, 1.0)             # toque perdido? tenta andar mais uma vez
+            name = read_name() or ''
+            if name == names[-1]:
+                break                                       # não andou: fim da fila
+        names.append(name)
+        if stop_at and names_match(name, stop_at):
+            return i, names
+    return None, names
+
+
+def _open_focused(pad, state, sleep, clock, current: str, launch_timeout: float):
+    _tap(pad, 'cross', sleep, 2.0)
+    if current:
+        _tap(pad, 'cross', sleep)                           # "Fechar o aplicativo atual?" → OK
+    return _wait_title(state, sleep, clock, launch_timeout, current)
+
+
+def _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
+             launch_timeout) -> FlowResult | None:
+    """Abre pelo nome lido na tela. None = OCR indisponível/nome não achado (o chamador usa a posição)."""
+    def home():
+        if current or path == 'menu' or seen_once[0]:
+            _tap(pad, 'ps', sleep, 3)
+        seen_once[0] = True
+
+    seen_once = [False]
+    progress(f'procurando "{target}" pelo nome no menu do console')
+    home()
+    try:
+        idx, names = _scan(pad, sleep, read_name, max_tiles, target)
+    except NotHome:
+        raise FlowError('Não consegui voltar ao menu do console (a tela atual não é o menu). Confira a tela do console.', seen)
+    if not any(names):
+        return None                                         # OCR não leu nada: usa a posição
+    if idx:
+        for attempt in (1, 2):
+            progress(f'abrindo "{names[idx - 1]}" (ícone {idx})' + (' — nova tentativa' if attempt > 1 else ''))
+            opened = _open_focused(pad, state, sleep, clock, current, launch_timeout)
+            if opened is not None:
+                seen.append({'title_id': opened.title_id, 'title_name': opened.title_name})
+                return FlowResult(opened.title_id, opened.title_name, 'outro jogo fechado' if current else path, idx,
+                                  f'{opened.title_name or opened.title_id} ({opened.title_id}) aberto pelo nome (ícone {idx}).', seen)
+            last = state.read()
+            if last is not None and last.online is False and last.source == 'psn':
+                raise FlowError(_offline_hint(last), seen)
+            home()
+            try:
+                idx, names = _scan(pad, sleep, read_name, max_tiles, target)
+            except NotHome:
+                break
+            if not idx:
+                break
+        raise FlowError(f'Selecionei "{target}" no menu, mas o console não informou o jogo aberto.', seen)
+    if not detect:
+        return None
+    # Reconhecer sem nome igual: abre cada jogo do menu (pelo nome, ignorando aplicativos) para mostrar o código de cada um.
+    for name in [n for n in names if n and not is_app(n)]:
+        if any(names_match(s['title_name'], name) for s in seen):
+            continue
+        progress(f'abrindo "{name}" para ler o código')
+        home()
+        try:
+            idx, _ = _scan(pad, sleep, read_name, max_tiles, name)
+        except NotHome:
+            break
+        if not idx:
+            continue
+        opened = _open_focused(pad, state, sleep, clock, current, launch_timeout)
+        if opened is not None:
+            seen.append({'title_id': opened.title_id, 'title_name': opened.title_name})
+            current = opened.title_id
+    shown = ', '.join(f"{s['title_name'] or s['title_id']} ({s['title_id']})" for s in seen) or 'nenhum'
+    raise FlowError(f'"{target}" não está entre os ícones do menu do console (até {max_tiles}): '
+                    f'{", ".join(n for n in names if n) or "nenhum nome lido"}. Jogos abertos: {shown}. '
+                    'Escolha o jogo certo na lista.', seen)
+
+
+def _changed(before, after, limit: float = 10.0) -> bool:
+    """A tela mudou de verdade entre as duas capturas (diferença média de brilho acima do limite)?"""
+    if before is None or after is None:
+        return False
+    try:
+        from PIL import ImageChops, ImageStat
+        a, b = before.convert('L'), after.convert('L')
+        if a.size != b.size:
+            b = b.resize(a.size)
+        return ImageStat.Stat(ImageChops.difference(a, b)).mean[0] > limit
+    except Exception:
+        return False
 
 
 def _offline_hint(p: Presence) -> str:

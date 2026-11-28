@@ -91,7 +91,7 @@ TITLE_RE = re.compile(r'^[A-Z]{4}\d{5}$')
 
 
 def _row(conn, console_id, game_id):
-    return conn.execute('select steps, images, title_id, settle_seconds from game_launch_scripts where console_id=%s and game_id=%s',
+    return conn.execute('select steps, images, title_id, title_name, settle_seconds from game_launch_scripts where console_id=%s and game_id=%s',
                         (console_id, game_id)).fetchone()
 
 
@@ -112,6 +112,8 @@ def game_payload(conn, console_id, game: dict) -> dict:
     row = _row(conn, console_id, game.get('id')) if game.get('id') else None
     if row and row['title_id']:
         out['title_id'] = row['title_id']
+        if row['title_name']:
+            out['title_name'] = row['title_name']        # nome como o console mostra (para achar o ícone pelo nome)
         if row['settle_seconds'] is not None:
             out['settle_seconds'] = row['settle_seconds']
     elif row and row['steps']:
