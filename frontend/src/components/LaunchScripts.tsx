@@ -296,7 +296,7 @@ function OpeningProgress({ kind, title, result, log, started, busy, onConfirm, o
       <progress className="admin-diagnostic-progress" aria-label="Progresso" value={done} max={stages.length} />
       <ul className="stack">{stages.map((s, i) => <li className="spread" key={s.id}>
         <span>{s.label}</span><span className={`pill ${tone(states[i])}`}>{states[i]}</span></li>)}</ul>
-      {!running && !result.ok && <Alert kind="error">{result.message}</Alert>}
+      {!running && !result.ok && <div className="alert error" role="alert"><div><b>Motivo:</b> {result.message}</div></div>}
       {!running && <div className="card stack small"><strong>Resumo</strong>
         <span>Tempo total: {seconds} s</span>
         {d.path && <span>Caminho: {PATH_LABEL[d.path] ?? d.path}{d.tile ? ` (ícone ${d.tile} do menu)` : ''}</span>}
@@ -367,7 +367,7 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
         até achar o que tem o nome deste jogo, e tira um print para a equipe conferir.</p>}
     {game.evidence_png && <details className="small"><summary>Print do reconhecimento</summary>
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
-    {job && !running && !job.result.ok && <Alert kind="error">{job.result.message}</Alert>}
+    {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
     <div className="row launch-start">
       <Field label="Como o console está agora?" help="Automático lê o estado pela conta PSN vinculada. Se o perfil em uso no console for outra conta, informe aqui.">
         <select value={startAt} onChange={(e) => setStartAt(e.target.value as Start)}>
