@@ -235,19 +235,24 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         r = one(conn, 'select * from reservations where id=%s', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
-        v = _reservation_view(conn, r)
-        v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         n = timeutil.now()
-        v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
         prep = one(conn, 'select status, last_message, created_at from console_preparations where reservation_id=%s', (r['id'],))
         session = one(conn, "select 1 from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         # Console pronto = preparação concluída (acordado e jogo aberto) ou sessão já liberada (reconexão).
         ready = bool(session) or bool(prep and prep['status'] == 'ready')
+        limit = preparation.deadline(conn, r) if not ready and r['status'] == 'confirmed' else None
+        if limit is not None and n >= limit and preparation.expire_due(conn, r['id'], n):
+            r = one(conn, 'select * from reservations where id=%s', (r['id'],))
+            prep = one(conn, 'select status, last_message, created_at from console_preparations where reservation_id=%s', (r['id'],))
+        v = _reservation_view(conn, r)
+        v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
+        v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
         v['preparation'] = {'status': 'ready' if ready else (prep['status'] if prep else 'waiting'),
                             'message': (prep['last_message'] or '')[:300] if prep and not ready else '',
-                            'started_at': prep['created_at'].isoformat() if prep else None}
+                            'started_at': prep['created_at'].isoformat() if prep else None,
+                            'deadline_at': limit.isoformat() if limit else None}
         v['console_ready'] = ready
-        if not ready and r['status'] == 'confirmed' and r['starts_at'] <= n and (
+        if limit is not None and r['starts_at'] <= n < limit and (
                 (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
             background.add_task(preparation.refresh_due, r['id'])
         el = recovery.eligibility(conn, r)              # falha da plataforma: oferece remarcar ou estorno

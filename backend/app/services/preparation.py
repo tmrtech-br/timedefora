@@ -25,8 +25,8 @@ from .settings_store import get_settings
 
 log = logging.getLogger('locaplay.preparation')
 PREP_GRACE = timedelta(seconds=90)
-# Rota PSN: o agente faz até 3 tentativas (a 1ª quase sempre se perde enquanto o console sai do repouso).
-PREP_GRACE_PSN = timedelta(minutes=5)
+# A preparação pode começar antes do horário. A espera do jogador pela PSN tem limite de três minutos após o início.
+PREP_GRACE_PSN = timedelta(minutes=3)
 PERMANENT = {'not_implemented', 'not_configured', 'unsupported_platform'}
 # Estados que ocupam o console (mesmos da restrição reservations_no_overlap).
 BLOCKING = ('pending_payment', 'confirmed', 'active')
@@ -44,6 +44,15 @@ def grace(conn, console_id) -> timedelta:
     """Tolerância após o início para o console ficar pronto (a mais longa entre as conhecidas, na dúvida)."""
     row = conn.execute('select network_route from console_connection_configs where console_id=%s', (console_id,)).fetchone()
     return PREP_GRACE_PSN if not row or row['network_route'] == 'internet_psn' else PREP_GRACE
+
+
+def deadline(conn, r: dict):
+    return r['starts_at'] + grace(conn, r['console_id'])
+
+
+def _timeout_message(p: dict) -> str:
+    message = 'Prazo de preparação esgotado antes de o console ficar pronto.'
+    return f"{message} Último andamento: {p['last_message']}" if p['last_message'] else message
 
 
 def _start_clock(conn, r: dict, p: dict, ready_at) -> None:
@@ -87,17 +96,17 @@ def _console_busy(conn, r) -> bool:
 
 def ensure(conn, r: dict, n=None) -> str:
     """Executa/atualiza a preparação da reserva. Retorna 'ready', 'pending' ou 'failed'."""
-    n = n or timeutil.now()
+    n = max(n, timeutil.now()) if n is not None else timeutil.now()
     p = _row(conn, r, n)
     if p['status'] in ('ready', 'failed'):
         return p['status']
     if n < r['starts_at'] - lead(conn):
         return 'pending'
-    limit = r['starts_at'] + grace(conn, r['console_id'])
+    limit = deadline(conn, r)
+    if n >= limit:
+        _fail(conn, r, p, _timeout_message(p))
+        return 'failed'
     if _console_busy(conn, r):
-        if n >= limit:
-            _fail(conn, r, p, 'O console continuou ocupado pela sessão anterior além do horário de início.')
-            return 'failed'
         return 'pending'
     ref = console_ref(conn, r['console_id'])
     adapter = get_adapter(ref.method)
@@ -106,22 +115,27 @@ def ensure(conn, r: dict, n=None) -> str:
     try:
         from . import launch_scripts
         res = adapter.prepare_console(ref, launch_scripts.game_payload(conn, r['console_id'], game))
+        checked_at = max(n, timeutil.now())
         if res.ok and (adapter.simulated or not res.simulated):
+            if checked_at >= limit:
+                _fail(conn, r, p, _timeout_message(p))
+                return 'failed'
             conn.execute("""update console_preparations set status='ready', attempts=%s, simulated=%s, last_message=%s, ready_at=%s
-                            where id=%s""", (attempts, adapter.simulated or res.simulated, res.message[:500], n, p['id']))
-            _start_clock(conn, r, p, n)
+                            where id=%s""", (attempts, adapter.simulated or res.simulated, res.message[:500], checked_at, p['id']))
+            _start_clock(conn, r, p, checked_at)
             return 'ready'
         msg, permanent = (res.message or 'Console não ficou pronto.'), False
         previous_error = (res.data or {}).get('previous_error')
         if previous_error:
-            msg = previous_error if n >= limit else f'{msg} Última falha: {previous_error}'
+            msg = f'{msg} Última falha: {previous_error}'
         if res.ok and res.simulated:
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
     except AdapterError as e:
         msg, permanent = e.message, e.code in PERMANENT
     conn.execute('update console_preparations set attempts=%s, last_message=%s where id=%s', (attempts, msg[:500], p['id']))
-    if permanent or n >= limit:
-        _fail(conn, r, p, msg)
+    timed_out = max(n, timeutil.now()) >= limit
+    if permanent or timed_out:
+        _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}) if timed_out else msg)
         return 'failed'
     return 'pending'
 
@@ -137,6 +151,19 @@ def ensure_now(reservation_id) -> str:
         if r['status'] != 'confirmed':
             return 'failed'
         return ensure(conn, r)
+
+
+def expire_due(conn, reservation_id, n) -> bool:
+    """A sala pode encerrar a espera mesmo sem o worker ou sem resposta do agente."""
+    r = conn.execute("""select * from reservations where id=%s and status='confirmed'
+                        for update skip locked""", (reservation_id,)).fetchone()
+    if not r or n < deadline(conn, r):
+        return False
+    p = _row(conn, r, n)
+    if p['status'] != 'pending':
+        return False
+    _fail(conn, r, p, _timeout_message(p))
+    return True
 
 
 def refresh_due(reservation_id) -> None:

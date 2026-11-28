@@ -75,6 +75,32 @@ def test_sala_de_espera_so_libera_com_console_pronto(world, freeze):
     assert room['console_ready'] is True and room['can_join'] is True
 
 
+def test_sala_encerra_no_prazo_sem_worker_nem_resposta_do_agente(world, freeze, monkeypatch):
+    monkeypatch.setattr(preparation, 'refresh_due', lambda _: None)
+    user, rid = _paid(world, freeze, at(2, 8, 0))
+    starts_at = _row('select starts_at from reservations where id=%s', rid)['starts_at']
+    with tx() as conn:
+        conn.execute("update console_connection_configs set network_route='internet_psn' where console_id=%s",
+                     (world['console']['id'],))
+    deadline = starts_at + timedelta(minutes=3)
+    def unexpected_prepare(*_):
+        raise AssertionError('não consulta o agente após o prazo')
+
+    monkeypatch.setattr(_ADAPTERS['simulated'], 'prepare_console', unexpected_prepare)
+    path = f'/reservations/{rid}/waiting-room'
+    freeze(deadline - timedelta(seconds=1))
+    room = user.get(path).json()
+    assert room['preparation']['deadline_at'] == deadline.isoformat()
+    assert room['status'] == 'confirmed' and not room['can_join']
+    freeze(deadline)
+    for _ in range(2):
+        room = user.get(path).json()
+        assert room['status'] == 'needs_resolution' and room['preparation']['status'] == 'failed'
+        assert room['recovery'] and not room['can_join']
+    assert _row('select count(*) n from service_incidents where reservation_id=%s', rid)['n'] == 1
+    assert not _row('select 1 from game_sessions where reservation_id=%s', rid)
+
+
 def test_pagamento_no_horario_prepara_console_sem_esperar_worker(world, freeze):
     _, rid = _paid(world, freeze, at(2, 8, 0))
     assert _row('select status from console_preparations where reservation_id=%s', rid)['status'] == 'ready'
@@ -118,11 +144,11 @@ def test_atraso_do_console_empurra_a_fila_seguinte(world, freeze):
     assert _row('select starts_at from reservations where id=%s', b_rid)['starts_at'] == at(2, 8, 10)
     worker.tick()
     _ADAPTERS['simulated'].fail_prepare.discard(str(world['console']['id']))
-    freeze(at(2, 8, 3))
+    freeze(at(2, 8, 1))
     worker.tick()
-    assert _row('select ends_at from reservations where id=%s', a_rid)['ends_at'] == at(2, 8, 13)
+    assert _row('select ends_at from reservations where id=%s', a_rid)['ends_at'] == at(2, 8, 11)
     rb = _row('select starts_at, ends_at from reservations where id=%s', b_rid)
-    assert rb['starts_at'] == at(2, 8, 13) and rb['ends_at'] == at(2, 8, 23)
+    assert rb['starts_at'] == at(2, 8, 11) and rb['ends_at'] == at(2, 8, 21)
     assert _row("select 1 from notifications where event_code='queue_changed' and user_id=(select user_id from reservations where id=%s)", b_rid)
 
 
@@ -151,12 +177,12 @@ def test_tempo_so_conta_com_console_pronto(world, freeze):
     worker.tick()                                                   # 08:00 preparação começa, console não fica pronto
     assert _row('select status from console_preparations where reservation_id=%s', rid)['status'] == 'pending'
     _ADAPTERS['simulated'].fail_prepare.discard(str(world['console']['id']))
-    freeze(at(2, 8, 3))                                             # pronto 3 min depois do início
+    freeze(at(2, 8, 1))                                             # pronto antes do prazo local
     worker.tick()
     r = _row('select ends_at, blocked_until from reservations where id=%s', rid)
-    assert r['ends_at'] == at(2, 8, 13)                             # 10 min contados a partir de 08:03
+    assert r['ends_at'] == at(2, 8, 11)                             # 10 min contados a partir de 08:01
     s = _row('select contract_starts_at, contract_ends_at from game_sessions where reservation_id=%s', rid)
-    assert s['contract_starts_at'] == at(2, 8, 3) and s['contract_ends_at'] == at(2, 8, 13)
+    assert s['contract_starts_at'] == at(2, 8, 1) and s['contract_ends_at'] == at(2, 8, 11)
 
 
 def test_preparacao_alem_do_fim_original_nao_vira_ausencia(world, freeze, monkeypatch):
@@ -213,7 +239,7 @@ def test_atraso_nao_empurra_fila_para_fora_da_janela_do_jogo(world, freeze):
     assert pay(b, b_rid).status_code == 200
     worker.tick()
     _ADAPTERS['simulated'].fail_prepare.discard(str(world['console']['id']))
-    freeze(at(2, 9, 23))
+    freeze(at(2, 9, 21))
     worker.tick()
     assert _row('select starts_at from reservations where id=%s', b_rid)['starts_at'] == at(2, 9, 30)
     assert _row('select ends_at from reservations where id=%s', a_rid)['ends_at'] == at(2, 9, 30)

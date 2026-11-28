@@ -70,9 +70,10 @@ def test_video_webrtc_exige_token_e_nao_finge_no_simulador(world, freeze):
 
 def test_reconexao_revoga_token_anterior_e_atraso_nao_estende(world, freeze):
     api, r = confirmed(world, freeze)
+    freeze(at(2, 9, 0))
+    worker.tick()
     freeze(at(2, 9, 10))                                                      # entrou atrasado
     j1 = api.post(f"/reservations/{r['id']}/join", json={'input_device': 'gamepad'}).json()
-    assert j1['contract_ends_at'] == j1['contract_ends_at']
     assert api.get(f"/sessions/{j1['session_id']}").json()['remaining_seconds'] == 20 * 60   # termina 09:30
     api.post(f"/sessions/{j1['session_id']}/disconnect")
     freeze(at(2, 9, 15))
@@ -143,6 +144,8 @@ def test_aviso_antes_do_fim_e_ausencia(world, freeze):
 
 def test_encerrar_antes_libera_console(world, freeze):
     api, r = confirmed(world, freeze)
+    freeze(at(2, 9, 0))
+    worker.tick()
     freeze(at(2, 9, 5))
     j = api.post(f"/reservations/{r['id']}/join", json={'input_device': 'gamepad'}).json()
     api.post(f"/sessions/{j['session_id']}/end")

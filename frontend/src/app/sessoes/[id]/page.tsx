@@ -16,7 +16,7 @@ import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, money, t
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
-  console_ready?: boolean; preparation?: { status: string; message: string; started_at: string | null };
+  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 function Room() {
@@ -64,6 +64,8 @@ function Room() {
   // O botão só libera com o console PRONTO (acordado e jogo aberto), informado pelo servidor; até lá a tela
   // mostra o andamento da preparação e o tempo do cliente ainda não começou.
   const preparingConsole = r.status === 'confirmed' && startIn <= 0 && !r.console_ready;
+  const prepRemaining = r.preparation?.deadline_at ? (new Date(r.preparation.deadline_at).getTime() - now()) / 1000 : null;
+  const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
   const prepLabel = /PSN não encontrou o PS4/i.test(prepMessage)
     ? 'A PSN ainda não encontrou o console'
@@ -103,18 +105,25 @@ function Room() {
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
             <p>{dateTime(r.starts_at)} – {time(r.ends_at)} · {r.minutes} min</p>
             {startIn <= 300 && <Alert kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
+          </> : prepExpired ? <>
+            <Alert kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>
+            <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
+              <Link className="btn" href="/sessoes">Voltar para sessões</Link>
+              <Link className="btn" href="/suporte">Abrir suporte</Link>
+            </div>
           </> : preparingConsole ? <>
             <p className="muted" role="status">{prepLabel}</p>
-            {/* Contador do tempo de preparação (o tempo contratado só começa quando o console fica pronto). */}
-            <div className="countdown" aria-live="off">{duration(Math.max(0, (now() - new Date(r.preparation?.started_at || r.starts_at).getTime()) / 1000))}</div>
-            <p className="small muted">Seus {r.minutes} min ainda não começaram: contam a partir de quando o console estiver pronto.
-              O botão para jogar aparece assim que o agente confirmar a conexão e o jogo.</p>
+            {prepRemaining !== null && <>
+              <div className="small muted">Tempo máximo restante</div>
+              <div className="countdown" aria-live="off">{duration(Math.ceil(prepRemaining))}</div>
+            </>}
+            <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
             <div className="countdown">{duration((new Date(r.ends_at).getTime() - now()) / 1000)}</div>
           </>) : r.status === 'pending_payment' ? <Link className="btn primary" href={`/checkout/${r.id}`}>Concluir pagamento ({money(r.total_cents)})</Link>
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
-          {['confirmed', 'active'].includes(r.status) && (
+          {['confirmed', 'active'].includes(r.status) && !prepExpired && (
             <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
               {preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
           {err && <div style={{ marginTop: 10 }}><Alert kind="error">{err}</Alert></div>}
@@ -140,7 +149,7 @@ function Room() {
         </section>
       </div>
       <section className="card small"><h3>Política de alocação</h3><p className="muted">{r.allocation_policy}</p>
-        {r.status === 'confirmed' && !r.cancellation_request && (
+        {r.status === 'confirmed' && !prepExpired && !r.cancellation_request && (
           <div className="stack" style={{ maxWidth: 520 }}>
             <Field label="Solicitar cancelamento (motivo)"><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             <button className="btn danger" disabled={reason.length < 3} onClick={cancel}>Solicitar cancelamento</button>
