@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
 import GoogleButton from '@/components/GoogleButton';
 import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements } from '@/components/PasswordFields';
@@ -16,7 +16,8 @@ export default function Cadastro() {
   const router = useRouter();
   const { refresh } = useAuth();
   const features = useFeatures();
-  const [f, setF] = useState({ full_name: '', username: '', email: '', password: '', password_confirm: '', accept_terms: false, accept_privacy: false, marketing_opt_in: false });
+  const [f, setF] = useState({ full_name: '', username: '', email: '', password: '', password_confirm: '', accept_terms: false, accept_privacy: false, marketing_opt_in: false, owner_interest: false });
+  useEffect(() => { if (new URLSearchParams(window.location.search).has('alugar')) setF((c) => ({ ...c, owner_interest: true })); }, []);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,6 +62,7 @@ export default function Cadastro() {
         <div className={styles.consents}>
           <label className={settingsStyles.switchRow}><span>Li e aceito os <Link className="link-purple" href="/termos" target="_blank">termos de uso</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} /></label>
           <label className={settingsStyles.switchRow}><span>Li e aceito a <Link className="link-purple" href="/privacidade" target="_blank">política de privacidade</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_privacy} onChange={(e) => set('accept_privacy', e.target.checked)} /></label>
+          <label className={settingsStyles.switchRow}><span>Tenho interesse em <b>alugar o meu console</b> e ganhar dinheiro com ele (opcional). <Link className="link-purple" href="/alugue-seu-console" target="_blank">Saiba como</Link></span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.owner_interest} onChange={(e) => set('owner_interest', e.target.checked)} /></label>
           <label className={settingsStyles.switchRow}><span>Quero receber novidades e promoções por e-mail (opcional).</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.marketing_opt_in} onChange={(e) => set('marketing_opt_in', e.target.checked)} /></label>
         </div>
         <button className="btn primary block" disabled={busy || !meetsRequirements || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>

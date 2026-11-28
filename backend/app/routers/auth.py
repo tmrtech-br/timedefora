@@ -7,7 +7,7 @@ from ..config import settings
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, forbidden
 from ..core.db import tx
-from ..services import auth, google_oauth
+from ..services import auth, google_oauth, owners
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, set_session_cookies
 
@@ -23,6 +23,7 @@ class RegisterIn(BaseModel):
     accept_terms: bool = False
     accept_privacy: bool = False
     marketing_opt_in: bool = False
+    owner_interest: bool = False
 
 
 class LoginIn(BaseModel):
@@ -49,6 +50,9 @@ def register(body: RegisterIn, request: Request, response: Response):
     with tx() as conn:
         require_enabled(conn, 'signup_enabled', 'Novos cadastros estão desativados no momento.')
     user, token = auth.register(body.model_dump(), client_ip(request), request.headers.get('user-agent', ''))
+    if body.owner_interest:
+        with tx() as conn:
+            owners.register_interest(conn, str(user['id']), 'signup')
     set_session_cookies(response, token)
     return {'id': str(user['id']), 'status': user['status'],
             'message': 'Conta criada. Enviamos um código de 6 dígitos para o seu e-mail.'}

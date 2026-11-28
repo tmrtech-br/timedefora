@@ -7,7 +7,7 @@ from ..core import security, timeutil
 from ..core.db import all_, one, tx
 from ..core.deps import Principal, client_ip, optional_user
 from ..core.errors import not_found
-from ..services import catalog, scheduling
+from ..services import catalog, legal, scheduling
 from ..services.settings_store import PUBLIC_FLAGS, disabled_platforms, get_settings
 from .common import jsonable
 
@@ -210,7 +210,9 @@ def console_queue(console_id: str, p: Principal | None = Depends(optional_user))
 @router.get('/policies/{kind}')
 def policy(kind: str):
     with tx() as conn:
-        d = one(conn, 'select kind, version, title, body, published_at, requires_legal_review from policy_documents where kind=%s and is_current', (kind,))
+        d = one(conn, 'select id, kind, version, title, body, published_at, requires_legal_review from policy_documents where kind=%s and is_current', (kind,))
+        if d:
+            d['body'] = legal.render(conn, d['body'])
     if not d:
         raise not_found('Política não encontrada.')
     return jsonable(d)

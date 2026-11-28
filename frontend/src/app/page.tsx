@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
-import { ArrowRight, Clock3, Gamepad2, ListOrdered, Monitor, Ticket, Play, Radio, UserRound, ChevronsRight } from 'lucide-react';
+import { ArrowRight, BadgeDollarSign, Clock3, Gamepad2, Laptop, ListOrdered, Monitor, Smartphone, Ticket, Play, Radio, UserRound, ChevronsRight } from 'lucide-react';
 import GameCard from '@/components/GameCard';
+import { GamepadArt, PcArt, PhoneArt } from '@/components/DeviceArt';
 import { Alert, Empty, ErrorBox, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { minutesLabel, moneyShort } from '@/lib/format';
@@ -61,6 +62,32 @@ export default function HomePage() {
           {data.demo_mode && <span className="demo-tag">Dados de demonstração · consoles e pagamentos simulados</span>}
         </section>
       )}
+
+      <section className="rent-cta" aria-labelledby="rent-cta-title">
+        <div className="rent-cta-glow" aria-hidden />
+        <span className="rent-cta-badge"><BadgeDollarSign size={16} aria-hidden />Renda extra</span>
+        <div className="rent-cta-copy">
+          <h2 id="rent-cta-title">Tem um console parado? <span>Alugue e ganhe dinheiro.</span></h2>
+          <p>Enquanto você não está jogando, seu PlayStation trabalha para você. Você define os horários e recebe por Pix a cada sessão.</p>
+        </div>
+        <Link className="rent-cta-btn" href="/alugue-seu-console">Quero alugar meu console <ArrowRight size={18} aria-hidden /></Link>
+      </section>
+
+      <section className="devices" aria-labelledby="devices-title">
+        <div className="devices-head">
+          <span className="legal-eyebrow">Jogue em qualquer tela</span>
+          <h2 id="devices-title">No PC, no controle ou no celular</h2>
+          <p>Nada para instalar: abra o navegador, escolha o jogo e jogue em um console de verdade, transmitido em tempo real.</p>
+        </div>
+        <div className="devices-grid">
+          <article className="device-card" style={{ '--i': 0 } as React.CSSProperties}><PcArt />
+            <h3><Laptop size={18} aria-hidden />PC e notebook</h3><p>Jogue com teclado e mouse, com teclas personalizáveis, direto do navegador.</p></article>
+          <article className="device-card" style={{ '--i': 1 } as React.CSSProperties}><GamepadArt />
+            <h3><Gamepad2 size={18} aria-hidden />Controle</h3><p>Conecte seu controle por USB ou Bluetooth e sinta como se o console estivesse aí.</p></article>
+          <article className="device-card" style={{ '--i': 2 } as React.CSSProperties}><PhoneArt />
+            <h3><Smartphone size={18} aria-hidden />Celular</h3><p>Gire o telefone e use os controles na tela, ou pareie um controle Bluetooth.</p></article>
+        </div>
+      </section>
 
       <div className="section-title">
         <h2>Jogos em destaque</h2>

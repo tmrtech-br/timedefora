@@ -14,7 +14,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, current_user, optional_user
 from ..core.errors import bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth
+from ..services import auth, owners
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -28,7 +28,7 @@ def _profile(conn, user_id: str) -> dict:
                                               where ra.user_id=%s and ra.revoked_at is null''', (user_id,))]
     mfa = one(conn, 'select confirmed_at from mfa_factors where user_id=%s and disabled_at is null', (user_id,))
     out = pick(u, 'id', 'full_name', 'username', 'email', 'status', 'avatar_url', 'locale', 'timezone',
-               'created_at', 'last_login_at', 'marketing_opt_in')
+               'created_at', 'last_login_at', 'marketing_opt_in', 'owner_interest_at')
     out.update({'email_verified': u['email_verified_at'] is not None, 'roles': roles,
                 'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None})
     return out
@@ -458,3 +458,15 @@ def create_data_request(body: DataRequestIn, p: Principal = Depends(current_user
             raise conflict('request_open', 'Já existe uma solicitação deste tipo em andamento.')
         row = insert(conn, 'data_subject_requests', {'user_id': p.user_id, 'request_type': body.request_type, 'details': body.details})
     return jsonable(row)
+
+
+class OwnerInterestIn(BaseModel):
+    source: str = Field(default='landing', pattern='^(landing|signup|portal)$')
+
+
+@router.post('/owner-interest')
+def owner_interest(body: OwnerInterestIn, p: Principal = Depends(current_user)):
+    """Usuário quer alugar o próprio console: registra e avisa o suporte por e-mail."""
+    with tx(p.user_id) as conn:
+        created = owners.register_interest(conn, p.user_id, body.source)
+    return {'ok': True, 'already_registered': not created}

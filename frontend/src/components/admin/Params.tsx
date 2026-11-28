@@ -36,10 +36,12 @@ const POWER: { key: string; title: string; desc: string }[] = [
 const GAMES: { key: string; title: string; desc: string }[] = [
   { key: 'game_image_rights_enabled', title: 'Direitos de imagem e licença comercial dos jogos',
     desc: 'Ligado: o cadastro de jogo (equipe e proprietário) exibe "Trailer licenciado", "Direitos de imagem / observações" e o licenciamento comercial, e a venda só é liberada com a licença autorizada. Desligado (padrão): esses campos ficam ocultos e a venda não exige licença.' },
+  { key: 'owner_sale_email_enabled', title: 'E-mail ao proprietário a cada venda concluída',
+    desc: 'Ligado (padrão): quando o repasse de uma sessão é enviado, o proprietário recebe e-mail com o valor, os dados da sessão e a confirmação do envio para a conta cadastrada. Desligado: só o aviso no site.' },
 ];
 
 /** Ajustes avançados (antes em "Configurações avançadas"), cada um com explicação e exemplo. */
-type Advanced = { key: string; title: string; desc: string; example?: string; kind: 'list' | 'text' | 'select'; options?: [string, string][]; unit?: string };
+type Advanced = { key: string; title: string; desc: string; example?: string; kind: 'list' | 'text' | 'line' | 'select'; optional?: boolean; options?: [string, string][]; unit?: string };
 const ADVANCED: Advanced[] = [
   { key: 'reminder_minutes', kind: 'list', unit: 'min', title: 'Lembretes antes da reserva',
     desc: 'Quantos minutos antes do início o cliente recebe um aviso (e-mail e notificação) de que a reserva vai começar. Informe um ou mais valores separados por vírgula.',
@@ -55,10 +57,20 @@ const ADVANCED: Advanced[] = [
     example: 'Ex.: Atendimento por chamado no site. Resposta das 9h às 21h.' },
   { key: 'payout_provider', kind: 'select', title: 'Envio do repasse aos proprietários',
     desc: 'Como o valor dos proprietários é pago. "Manual": a equipe faz a transferência e marca o repasse como pago em Repasses a proprietários.',
-    options: [['manual', 'Manual (equipe paga e marca como pago)']] },
+    options: [['manual', 'Manual (equipe paga e marca como pago)'], ['sandbox', 'Sandbox — Pix simulado, confirma na hora (ambiente de testes)']] },
+  { key: 'company_legal_name', kind: 'line', title: 'Razão social da empresa',
+    desc: 'Nome jurídico da operadora da plataforma, exibido nos Termos de Uso, na Política de Privacidade e nos termos do proprietário.', example: 'Ex.: Time de Fora Tecnologia Ltda.' },
+  { key: 'company_document', kind: 'line', optional: true, title: 'CNPJ (ou CPF) da empresa',
+    desc: 'Documento da operadora exibido nos termos. Deixe vazio enquanto não houver CNPJ.', example: 'Ex.: 12.345.678/0001-90' },
+  { key: 'company_address', kind: 'line', optional: true, title: 'Endereço da sede',
+    desc: 'Endereço da operadora exibido nos termos (foro e identificação). Pode ficar vazio.', example: 'Ex.: Fortaleza/CE' },
+  { key: 'support_email', kind: 'line', optional: true, title: 'E-mail do suporte',
+    desc: 'Recebe os avisos de usuários interessados em alugar o console e de novas adesões, e aparece nos termos como contato e encarregado (LGPD). A equipe também é avisada no sino e por e-mail.', example: 'Ex.: suporte@timedefora.com.br' },
+  { key: 'instagram_handle', kind: 'line', optional: true, title: 'Instagram no rodapé',
+    desc: 'Perfil exibido no rodapé do site, sem o @. Deixe vazio para ocultar.', example: 'Ex.: timedeforaof' },
 ];
 const ADVANCED_LABEL = (a: Advanced, v: unknown) => a.kind === 'list' ? (Array.isArray(v) ? v.join(',') : String(v ?? ''))
-  : a.kind === 'select' ? a.options?.find(([x]) => x === v)?.[1] ?? String(v) : String(v ?? '');
+  : a.kind === 'select' ? a.options?.find(([x]) => x === v)?.[1] ?? String(v) : String(v ?? '') || '(vazio)';
 
 const NUMBERS: { key: string; title: string; unit: string; min: number; max: number }[] = [
   { key: 'prep_lead_minutes', title: 'Antecedência da preparação do console (com "Preparar antes do início" ligado)', unit: 'min', min: 1, max: 60 },
@@ -142,7 +154,7 @@ export default function Params() {
       <section className="card params-filters" aria-label="Filtrar parâmetros">
         <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => setQ(e.target.value.slice(0, 60))} /></label>
         <label className="field">Tipo<select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-          <option value="all">Todos</option><option value="platforms">Plataformas e consoles</option><option value="features">Funções</option><option value="games">Jogos</option>
+          <option value="all">Todos</option><option value="platforms">Plataformas e consoles</option><option value="features">Funções</option><option value="games">Jogos e proprietários</option>
           <option value="power">Console: ligar e hibernar</option><option value="rules">Regras de agenda e limites</option><option value="advanced">Avançado</option></select></label>
         <label className="field">Situação<select value={state} onChange={(e) => setState(e.target.value as typeof state)}>
           <option value="all">Todos</option><option value="on">Ativados</option><option value="off">Desativados</option></select></label>
@@ -222,7 +234,7 @@ export default function Params() {
             </div>}
           </section>}
 
-          {show('games', gameToggles.length) && <section className="card stack">{head('games', 'Jogos', gameToggles.length)}
+          {show('games', gameToggles.length) && <section className="card stack">{head('games', 'Jogos e proprietários', gameToggles.length)}
             {!isClosed('games') && <div className="params">
               {gameToggles.map((t) => {
                 const on = Boolean(v[t.key]);
@@ -277,7 +289,7 @@ export default function Params() {
                 const val = adv[a.key] ?? cur;
                 const list = val.split(',').map((x) => x.trim()).filter(Boolean);
                 const invalid = a.kind === 'list' ? !list.length || list.some((x) => !/^\d+$/.test(x))
-                  : a.kind === 'text' ? !val.trim() : !a.options?.some(([x]) => x === val);
+                  : a.kind === 'text' || a.kind === 'line' ? !a.optional && !val.trim() : !a.options?.some(([x]) => x === val);
                 const value = a.kind === 'list' ? list.map(Number) : val.trim();
                 return (
                   <div key={a.key} className="param param-advanced">
@@ -287,6 +299,7 @@ export default function Params() {
                     <div className="param-ctrl">
                       {a.kind === 'select' ? <select aria-label={a.title} value={val} onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value })}>
                         {a.options!.map(([x, label]) => <option key={x} value={x}>{label}</option>)}</select>
+                        : a.kind === 'line' ? <input aria-label={a.title} maxLength={200} value={val} onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value })} />
                         : a.kind === 'text' ? <textarea aria-label={a.title} maxLength={300} value={val} onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value })} />
                         : <input aria-label={a.title} inputMode="numeric" maxLength={60} value={val} aria-invalid={invalid || undefined}
                           onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value.replace(/[^\d,\s]/g, '') })} />}

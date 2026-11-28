@@ -30,7 +30,18 @@ class ManualProvider:
         return 'awaiting_manual', None
 
 
-PROVIDERS = {'manual': ManualProvider()}
+class SandboxProvider:
+    """Ambiente de testes: simula o envio por Pix (como a API de transferência de um banco/credenciadora) e confirma na hora,
+    com um identificador fim a fim fictício. Nenhum dinheiro é movimentado."""
+    name = 'sandbox'
+
+    def send(self, payout: dict, destination: dict) -> tuple[str, str | None]:
+        if not destination:
+            return 'waiting_destination', None
+        return 'paid', 'E' + security.new_token(12).upper().replace('-', '').replace('_', '')[:31]
+
+
+PROVIDERS = {'manual': ManualProvider(), 'sandbox': SandboxProvider()}
 
 
 def provider(conn):
@@ -89,12 +100,24 @@ def dispatch(conn, n=None) -> int:
 def _settle(conn, p: dict, n, by_user) -> None:
     conn.execute("update owner_payouts set status='paid', paid_at=%s, paid_by=%s, updated_at=%s where id=%s", (n, by_user, n, p['id']))
     conn.execute("update owner_settlements set status='paid', updated_at=%s where id=%s", (n, p['settlement_id']))
-    game = conn.execute('''select g.title from owner_settlements st join reservations r on r.id=st.reservation_id
-                           join games g on g.id=r.game_id where st.id=%s''', (p['settlement_id'],)).fetchone()
-    notifications.notify(conn, str(p['owner_user_id']), 'owner_payout_paid',
-                         {'valor': timeutil.money(p['amount_cents']), 'destino': p['destination_masked'] or 'sua conta',
-                          'jogo': game['title'] if game else ''},
-                         dedupe=f"owner_payout_paid:{p['id']}", link='/proprietario#recebimento')
+    sale = conn.execute('''select g.title, c.name console, r.code, r.starts_at, r.ends_at, r.minutes, st.base_cents, st.owner_share_bps
+                           from owner_settlements st join reservations r on r.id=st.reservation_id
+                           join games g on g.id=r.game_id left join consoles c on c.id=r.console_id where st.id=%s''',
+                        (p['settlement_id'],)).fetchone()
+    variables = {'valor': timeutil.money(p['amount_cents']), 'destino': p['destination_masked'] or 'sua conta',
+                 'jogo': sale['title'] if sale else ''}
+    if sale and get_settings(conn).get('owner_sale_email_enabled', True):
+        # E-mail completo da venda concluída (valor, sessão e confirmação do envio); o aviso curto fica só no site.
+        notifications.notify(conn, str(p['owner_user_id']), 'owner_sale_completed', {
+            **variables, 'codigo': sale['code'], 'console': sale['console'] or '—',
+            'inicio': timeutil.fmt(sale['starts_at']), 'fim': timeutil.fmt(sale['ends_at']), 'duracao': f"{sale['minutes']} min",
+            'valor_venda': timeutil.money(sale['base_cents']), 'percentual': f"{sale['owner_share_bps'] / 100:g}%".replace('.', ','),
+            'enviado_em': timeutil.fmt(n)}, dedupe=f"owner_sale_completed:{p['id']}", link='/proprietario#recebimento', in_app=False)
+        notifications.notify(conn, str(p['owner_user_id']), 'owner_payout_paid', variables,
+                             dedupe=f"owner_payout_paid:{p['id']}", link='/proprietario#recebimento', email=False)
+    else:
+        notifications.notify(conn, str(p['owner_user_id']), 'owner_payout_paid', variables,
+                             dedupe=f"owner_payout_paid:{p['id']}", link='/proprietario#recebimento')
 
 
 def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> dict:

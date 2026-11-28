@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { CreditCard, Gamepad2, Hourglass, Search, ShieldCheck, TimerReset, Users, Wrench } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CalendarClock, CreditCard, Gamepad2, Headphones, Hourglass, Laptop, PiggyBank, Plug, Search, ShieldCheck, Smartphone, TimerReset, Users, Wallet, Wrench, Zap } from 'lucide-react';
 import { PageHeader } from '@/components/ui';
 
 export const metadata = { title: 'Como funciona' };
@@ -15,6 +15,26 @@ const STEPS = [
     text: 'Na sala de espera escolha teclado e mouse ou controle USB/Bluetooth, teste a entrada e clique em “Começar a jogar”. O controle é só seu durante o período contratado.' },
   { icon: TimerReset, color: 'amber', title: 'Fim do tempo', tag: 'Avisos automáticos',
     text: 'Avisamos com 10, 5 e 1 minuto e 30 segundos restantes. No fim, o servidor encerra o controle automaticamente e chama o próximo jogador.' },
+];
+
+const OWNER_STEPS = [
+  { icon: ShieldCheck, title: 'Adesão', text: 'Demonstre interesse, leia e aceite cada cláusula dos termos do proprietário e confirme com a sua senha.' },
+  { icon: Plug, title: 'Cadastro do console', text: 'Conecte o PS4 ou PS5 e a conta PSN, escolha os jogos, o preço e os horários em que o console fica livre.' },
+  { icon: BadgeCheck, title: 'Aprovação', text: 'A equipe confere o cadastro, vincula o agente e testa a conexão. Aprovado, você publica para aluguel.' },
+  { icon: Wallet, title: 'Ganhos por sessão', text: 'A cada sessão concluída, sua parte é enviada por Pix e você recebe um e-mail com o valor e os dados da sessão.' },
+];
+
+const OWNER_BENEFITS = [
+  { icon: PiggyBank, text: 'Renda extra com o console que ficaria parado' },
+  { icon: CalendarClock, text: 'Você escolhe dias, horários, jogos e preço' },
+  { icon: Zap, text: 'Repasse automático por Pix após cada sessão' },
+  { icon: Headphones, text: 'Vendas, cobranças, reembolsos e suporte com a timedefora' },
+];
+
+const DEVICES = [
+  { icon: Laptop, title: 'PC e notebook', text: 'Teclado e mouse, com teclas personalizáveis.' },
+  { icon: Gamepad2, title: 'Controle', text: 'USB ou Bluetooth, direto no navegador.' },
+  { icon: Smartphone, title: 'Celular', text: 'Controles na tela ou controle Bluetooth.' },
 ];
 
 const RULES = [
@@ -48,6 +68,23 @@ export default function Page() {
       <section className="card how-rules" aria-labelledby="t-rules">
         <h2 id="t-rules">Regras importantes</h2>
         <ul>{RULES.map((r, i) => <li key={i}><r.icon size={18} aria-hidden /><span>{r.text}</span></li>)}</ul>
+      </section>
+
+      <section className="how-devices" aria-labelledby="t-devices">
+        <h2 id="t-devices">Jogue onde quiser</h2>
+        <div>{DEVICES.map((d) => <article key={d.title}><d.icon size={26} aria-hidden /><b>{d.title}</b><span>{d.text}</span></article>)}</div>
+      </section>
+
+      <section className="how-owner" aria-labelledby="t-owner">
+        <div className="how-owner-head">
+          <span className="legal-eyebrow">Para quem tem console</span>
+          <h2 id="t-owner">Como funciona para alugar o seu console</h2>
+          <p>Transforme o tempo em que o seu PlayStation fica desligado em renda. Você recebe uma porcentagem de cada sessão vendida.</p>
+        </div>
+        <ol className="how-owner-steps">{OWNER_STEPS.map((s, i) => <li key={s.title} style={{ ['--i' as string]: i }}>
+          <span><s.icon size={22} aria-hidden /></span><b>{i + 1}. {s.title}</b><p>{s.text}</p></li>)}</ol>
+        <ul className="how-owner-benefits">{OWNER_BENEFITS.map((b) => <li key={b.text}><b.icon size={18} aria-hidden />{b.text}</li>)}</ul>
+        <Link className="rent-cta-btn" href="/alugue-seu-console">Quero alugar meu console <ArrowRight size={18} aria-hidden /></Link>
       </section>
     </div>
   );

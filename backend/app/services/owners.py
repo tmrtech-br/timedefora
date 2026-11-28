@@ -1,0 +1,81 @@
+"""Programa de aluguel de console: interesse do usuário e adesão como proprietário (aceite por cláusula + senha)."""
+from psycopg.types.json import Jsonb
+
+from ..core import security, timeutil
+from ..core.db import audit_event, one
+from ..core.errors import conflict, forbidden, unprocessable
+from . import legal, notifications
+from .preparation import notify_staff
+from .settings_store import get_settings
+
+SOURCES = {'signup': 'Cadastro no site', 'landing': 'Página "Alugue seu console"', 'portal': 'Portal do proprietário'}
+
+
+def _notify_support(conn, event: str, variables: dict, dedupe: str, link: str) -> None:
+    """Avisa a equipe (sino + e-mail) e também o e-mail do suporte configurado em Parâmetros."""
+    notify_staff(conn, event, variables, dedupe=dedupe, link=link)
+    to = str(get_settings(conn).get('support_email') or '').strip()
+    if not to:
+        return
+    sender = one(conn, '''select u.id from users u join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
+                          join roles r on r.id=ra.role_id and r.code='superadmin'
+                          where u.deleted_at is null and u.status='active' order by u.created_at limit 1''')
+    if sender:
+        notifications.notify(conn, str(sender['id']), event, variables, dedupe=f'{dedupe}:support', link=link,
+                             email_to=to, in_app=False)
+
+
+def register_interest(conn, user_id: str, source: str) -> bool:
+    """Registra o interesse (uma vez) e avisa o suporte. Devolve False se já havia interesse registrado."""
+    user = one(conn, 'select id, full_name, username, email, owner_interest_at from users where id=%s for update', (user_id,))
+    if not user or user['owner_interest_at']:
+        return False
+    now = timeutil.now()
+    conn.execute('update users set owner_interest_at=%s, owner_interest_source=%s where id=%s', (now, source, user_id))
+    audit_event(conn, 'owner.interest', 'users', user_id, details={'source': source})
+    _notify_support(conn, 'owner_interest', {
+        'interessado': user['full_name'] or user['username'], 'email_interessado': user['email'], 'usuario_interessado': user['username'],
+        'origem': SOURCES.get(source, source), 'quando': timeutil.fmt(now)}, dedupe=f'owner_interest:{user_id}', link='/admin/usuarios')
+    return True
+
+
+def current_terms(conn) -> dict:
+    t = one(conn, "select id, version, title, body, published_at from policy_documents where kind='owner_terms' and is_current")
+    if not t:
+        raise unprocessable('no_terms', 'Termos do proprietário indisponíveis. Fale com o suporte.')
+    body = legal.render(conn, t['body'])
+    return {**t, 'body': body, 'sections': legal.sections(body)}
+
+
+def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: str) -> dict:
+    """Adesão: exige aceitar todas as cláusulas da versão vigente e confirmar a senha. Concede o papel de proprietário."""
+    if p.is_staff:
+        raise forbidden('Contas da equipe não podem ser proprietárias. Use uma conta pessoal.')
+    terms = current_terms(conn)
+    if str(policy_id) != str(terms['id']):
+        raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
+    if sorted(set(accepted_sections)) != list(range(len(terms['sections']))):
+        raise unprocessable('acceptance_required', 'Marque o aceite de todas as cláusulas para continuar.')
+    security.rate_limit(f'owner_enroll:{p.user_id}', 8, 900)
+    user = one(conn, 'select password_hash, full_name, username, email from users where id=%s', (p.user_id,))
+    if not user or not security.verify_password(user['password_hash'], password):
+        raise unprocessable('invalid_password', 'Senha incorreta. Digite a senha da sua conta para confirmar.',
+                            fields={'password': 'Senha incorreta.'})
+    now = timeutil.now()
+    if not one(conn, '''select 1 from role_assignments ra join roles r on r.id=ra.role_id
+                        where ra.user_id=%s and r.code='owner' and ra.revoked_at is null''', (p.user_id,)):
+        conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='owner' on conflict do nothing",
+                     (p.user_id,))
+    accepted = one(conn, '''insert into policy_acceptances(user_id, policy_id, context, ip, details) values (%s,%s,'owner_enrollment',%s,%s)
+                            on conflict (user_id, policy_id) where context='owner_enrollment' do nothing returning id''',
+                   (p.user_id, terms['id'], ip, Jsonb(
+                       {'sections': terms['sections'], 'password_confirmed': True, 'accepted_at': now.isoformat()})))
+    conn.execute('update users set owner_interest_at=coalesce(owner_interest_at, %s), owner_interest_source=coalesce(owner_interest_source, %s) where id=%s',
+                 (now, 'portal', p.user_id))
+    if accepted:
+        audit_event(conn, 'owner.terms_accepted', 'policy_acceptances', accepted['id'],
+                    details={'version': terms['version'], 'sections': len(terms['sections']), 'password_confirmed': True})
+        _notify_support(conn, 'owner_enrolled', {'interessado': user['full_name'] or user['username'], 'email_interessado': user['email'],
+                                                 'versao': terms['version'], 'quando': timeutil.fmt(now)},
+                        dedupe=f"owner_enrolled:{p.user_id}:{terms['id']}", link='/admin/aprovacoes')
+    return {'ok': True, 'version': terms['version']}

@@ -1,0 +1,98 @@
+'use client';
+import Link from 'next/link';
+import { useState } from 'react';
+import { Check, KeyRound, LockKeyhole, ScrollText, ShieldAlert, Sparkles } from 'lucide-react';
+import { Alert, ErrorBox, Skeleton, Switch } from '@/components/ui';
+import { PasswordField } from '@/components/PasswordFields';
+import { policySections } from '@/components/PolicyPage';
+import { ApiError, post } from '@/lib/api';
+import { useApi } from '@/lib/hooks';
+import { useAuth } from '@/lib/auth';
+import { dateTime } from '@/lib/format';
+
+export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
+  accepted_at: string | null; is_owner: boolean; is_staff: boolean };
+
+/** Adesão ao programa de aluguel: lê e aceita cada cláusula, confirma com a senha e libera o portal do proprietário. */
+export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms; onDone: () => void }) {
+  const { refresh } = useAuth();
+  const { intro, sections } = policySections(terms.body);
+  const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const total = sections.length;
+  const done = accepted.filter(Boolean).length;
+  const all = done === total && total > 0;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!all || !password || busy) return;
+    setBusy(true); setError('');
+    try {
+      await post('/owner/self-enroll', { policy_version_id: terms.id, accepted_sections: accepted.map((_, i) => i), password });
+      await refresh();
+      onDone();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível concluir a adesão.');
+    } finally { setBusy(false); }
+  }
+  return <form className="enroll" onSubmit={submit}>
+    <header className="enroll-hero">
+      <span><ScrollText size={30} aria-hidden /></span>
+      <div>
+        <span className="legal-eyebrow">{terms.is_owner ? 'Nova versão dos termos' : 'Adesão ao programa de aluguel'}</span>
+        <h2>{terms.title}</h2>
+        <p>Versão {terms.version} · vigente desde {dateTime(terms.published_at)}. Leia cada cláusula e marque o aceite. No fim, confirme com a senha da sua conta.</p>
+      </div>
+      <div className="enroll-progress" aria-label={`${done} de ${total} cláusulas aceitas`}>
+        <b>{done}/{total}</b><small>cláusulas aceitas</small>
+        <meter min={0} max={Math.max(1, total)} value={done} />
+      </div>
+    </header>
+    {intro.length > 0 && <div className="enroll-intro">{intro.map((p, i) => <p key={i}>{p}</p>)}</div>}
+    <ol className="enroll-list">
+      {sections.map((s, i) => {
+        const risk = /psn/i.test(s.title);
+        return <li key={s.title} className={`enroll-item${accepted[i] ? ' ok' : ''}${risk ? ' risk' : ''}`} style={{ '--i': i } as React.CSSProperties}>
+          <div className="enroll-item-head">
+            <span className="enroll-num">{accepted[i] ? <Check size={16} aria-hidden /> : i + 1}</span>
+            <h3>{s.title.replace(/^\d+\.\s*/, '')}</h3>
+            {risk && <span className="pill red"><ShieldAlert size={13} aria-hidden />Risco importante</span>}
+          </div>
+          <div className="enroll-text">{s.paragraphs.map((p, j) => <p key={j}>{p}</p>)}</div>
+          <Switch className="enroll-accept" checked={accepted[i]} onChange={(v) => setAccepted((cur) => cur.map((x, k) => k === i ? v : x))}
+            label={risk ? 'Li, entendi o risco de perder a conta PSN e aceito esta cláusula' : 'Li e aceito esta cláusula'} />
+        </li>;
+      })}
+    </ol>
+    <section className={`enroll-confirm${all ? ' ready' : ''}`}>
+      <div className="enroll-confirm-head"><span>{all ? <KeyRound size={20} aria-hidden /> : <LockKeyhole size={20} aria-hidden />}</span>
+        <div><h3>Confirme que é você</h3>
+          <p>{all ? 'Digite a senha da sua conta para registrar o aceite eletrônico (data, hora e IP ficam guardados).' : `Aceite as ${total - done} cláusula(s) restante(s) para continuar.`}</p></div></div>
+      <fieldset disabled={!all || busy} className="enroll-confirm-fields">
+        <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
+      </fieldset>
+      {error && <Alert kind="error">{error}</Alert>}
+      <div className="row">
+        <button className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{busy ? 'Confirmando…' : 'Aceitar e liberar o portal'}</button>
+        <Link className="btn" href="/alugue-seu-console">Ver como funciona</Link>
+      </div>
+    </section>
+  </form>;
+}
+
+/** Carrega os termos vigentes e decide entre adesão e portal. */
+export function useProgramTerms(enabled: boolean) {
+  return useApi<ProgramTerms>(enabled ? '/owner/program-terms' : null);
+}
+
+export function ProgramTermsState({ state, children }: { state: ReturnType<typeof useProgramTerms>; children: (t: ProgramTerms) => React.ReactNode }) {
+  if (state.error) {
+    const code = (state.error as ApiError).code;
+    return code === 'email_not_verified'
+      ? <Alert kind="warn"><span>Confirme seu e-mail para aderir ao programa. <Link className="link-purple" href="/verificar-email">Verificar e-mail</Link></span></Alert>
+      : <ErrorBox error={state.error} onRetry={state.reload} />;
+  }
+  if (!state.data) return <Skeleton h={320} />;
+  return <>{children(state.data)}</>;
+}

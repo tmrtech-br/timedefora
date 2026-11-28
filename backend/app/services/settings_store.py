@@ -44,13 +44,21 @@ DEFAULTS = {
     'wake_on_reservation_enabled': True,      # acordar o console já ao reservar (antes do pagamento), se a sessão for em breve
     # ---- Jogos: direitos de imagem e licença comercial. Desligado (padrão): campos ocultos e a venda não exige licença.
     'game_image_rights_enabled': False,
+    # ---- Empresa e contato (usados nos termos, na política de privacidade e no rodapé).
+    'company_legal_name': 'timedefora',       # razão social exibida nos termos
+    'company_document': '',                   # CNPJ (ou CPF) da operadora
+    'company_address': '',                    # endereço da sede
+    'support_email': '',                      # e-mail do suporte: recebe os interesses em alugar console
+    'instagram_handle': 'timedeforaof',       # Instagram do rodapé (sem @; vazio oculta)
+    # ---- Proprietários
+    'owner_sale_email_enabled': True,         # e-mail ao proprietário a cada venda concluída e repasse enviado
 }
 
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).
 PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
                 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
-                'game_image_rights_enabled')
+                'game_image_rights_enabled', 'instagram_handle', 'owner_share_bps')
 
 
 def disabled_platforms(conn) -> list[str]:

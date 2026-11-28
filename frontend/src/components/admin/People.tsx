@@ -33,7 +33,9 @@ function PermissionProfiles() {
   const [ask, askDialog] = useAsk();
   const [editing, setEditing] = useState<{ id?: string; role_code: string | null; name: string; description: string; overrides: Record<string, boolean>; version?: number } | null>(null);
   const menus = list.data?.catalog.filter((c) => c.kind === 'menu') ?? [];
-  const visibleCount = (o: Record<string, boolean>) => menus.filter((m) => o[m.key] !== false).length;
+  // Conta só as telas que o papel do perfil alcança (perfis personalizados: até o papel do usuário, contado sem limite).
+  const visibleCount = (o: Record<string, boolean>, role: string | null) =>
+    menus.filter((m) => o[m.key] !== false && (!role || ROLE_RANK[m.minimum] <= ROLE_RANK[role])).length;
   return <section className="card stack">
     <div className="spread"><div><h2 style={{ margin: 0 }}>Perfis de permissão</h2>
       <p className="small muted" style={{ margin: '4px 0 0' }}>Escolha quais telas cada perfil pode ver. Os perfis de papel valem para todos com aquele papel; perfis personalizados são atribuídos em “Permissões” de cada usuário. O papel continua limitando o acesso.</p></div>
@@ -45,8 +47,8 @@ function PermissionProfiles() {
       <header><ShieldCheck size={18} aria-hidden style={{ color: '#c790fc' }} /><h3>{pr.name}</h3>
         <span className="pill" style={{ marginLeft: 'auto' }}>{pr.role_code ? 'Papel' : `${pr.users} usuário(s)`}</span></header>
       <p>{pr.description || 'Sem descrição.'}</p>
-      <meter min={0} max={Math.max(1, menus.length)} value={visibleCount(pr.overrides)} aria-label="Telas liberadas" />
-      <p className="small">{visibleCount(pr.overrides)} de {menus.length} telas liberadas</p>
+      <meter min={0} max={Math.max(1, menus.length)} value={visibleCount(pr.overrides, pr.role_code)} aria-label="Telas liberadas" />
+      <p className="small">{visibleCount(pr.overrides, pr.role_code)} de {menus.length} telas liberadas</p>
       <div className="row">
         <button className="btn sm" onClick={() => setEditing({ id: pr.id, role_code: pr.role_code, name: pr.name, description: pr.description, overrides: pr.overrides, version: pr.version })}>Editar</button>
         {!pr.role_code && <button className="btn sm danger" disabled={busy} onClick={async () => {
@@ -141,7 +143,8 @@ export function Users() {
         }}>Limpar filtros</button></div>
       </form>
       <section className="card"><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => String(r.username)], ['Nome', (r) => String(r.full_name)], ['E-mail', (r) => String(r.email)],
-        ['Papéis', (r) => (r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')], ['Status', (r) => USER_STATUS[String(r.status)] ?? 'Indefinido'], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
+        ['Papéis', (r) => <div>{(r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')}
+          {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => USER_STATUS[String(r.status)] ?? 'Indefinido'], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
         ['Ações', (r) => <div className="user-actions">
           <button className="btn sm" onClick={async () => {
             const susp = r.status !== 'suspended';

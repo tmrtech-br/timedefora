@@ -68,6 +68,10 @@ T = {  # code: (subject/title, text, include_email)
     'refund_completed': ('Reembolso processado', 'O reembolso de {valor} referente à reserva {codigo} foi processado.', True),
     'cancellation_decided': ('Solicitação de cancelamento analisada', 'Sua solicitação para a reserva {codigo} foi {decisao}. Observação: {observacao}', True),
     'support_reply': ('Resposta no seu chamado', 'A equipe respondeu ao chamado "{assunto}". Veja: {link}', True),
+    'owner_interest': ('[timedefora] Interesse em alugar console: {interessado}', '{interessado} ({email_interessado}) demonstrou interesse em alugar o próprio console. Origem: {origem}. Data: {quando}. Painel: {link}', True),
+    'owner_enrolled': ('[timedefora] Novo proprietário: {interessado}', '{interessado} ({email_interessado}) aceitou os termos do proprietário (versão {versao}) em {quando}. Painel: {link}', True),
+    'owner_sale_completed': ('Venda concluída: você recebeu {valor}', 'Sessão {codigo} concluída. Jogo: {jogo}. Console: {console}. Início: {inicio}. Fim: {fim}. Duração: {duracao}. Valor pago pelo jogador: {valor_venda}. Sua parte ({percentual}): {valor}. Enviado para {destino} em {enviado_em}. Detalhes: {link}', True),
+    'owner_payout_paid': ('Repasse de {valor} enviado', 'Enviamos {valor} para {destino}, referente à sessão de {jogo}. Detalhes: {link}', True),
 }
 
 

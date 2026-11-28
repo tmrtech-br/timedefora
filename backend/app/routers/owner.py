@@ -16,6 +16,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
+from ..services import owners as owner_program
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -53,10 +54,35 @@ def current_terms(conn, lock: bool = False) -> dict:
     return terms
 
 
+class SelfEnrollIn(BaseModel):
+    policy_version_id: UUID
+    accepted_sections: list[int] = Field(max_length=50)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@router.get('/program-terms')
+def program_terms(p: Principal = Depends(verified_user)):
+    """Termos do proprietário vigentes (com cláusulas) para a adesão; diz se o usuário já aceitou esta versão."""
+    with tx() as conn:
+        terms = owner_program.current_terms(conn)
+        accepted = one(conn, '''select accepted_at from policy_acceptances
+                                where user_id=%s and policy_id=%s and context='owner_enrollment' ''', (p.user_id, terms['id']))
+    return jsonable({**terms, 'accepted_at': accepted['accepted_at'] if accepted else None,
+                     'is_owner': 'owner' in p.roles, 'is_staff': p.is_staff})
+
+
+@router.post('/self-enroll')
+def self_enroll(body: SelfEnrollIn, p: Principal = Depends(verified_user)):
+    """Adesão ao programa: aceite de todas as cláusulas + senha. Libera o portal do proprietário."""
+    with tx(p.user_id) as conn:
+        return owner_program.enroll(conn, p, body.policy_version_id, body.accepted_sections, body.password, actor_ip_var.get())
+
+
 @router.get('/terms')
 def terms(p: Principal = Depends(invited_owner)):
     with tx() as conn:
         policy = current_terms(conn)
+        policy = {**policy, 'body': owner_program.legal.render(conn, policy['body'])}
         accepted = one(conn, '''
             select accepted_at from policy_acceptances
             where user_id=%s and policy_id=%s and context='owner_enrollment'

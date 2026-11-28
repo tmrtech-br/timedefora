@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
-  Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, LogOut, Menu, Monitor, Receipt,
+  BadgeDollarSign, Bell, CirclePlay, CreditCard, Gamepad2, Headphones, Heart, Home, Info, Keyboard, ListOrdered, LogOut, Menu, Monitor, Receipt,
   PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, ShieldHalf, Smartphone, Tablet, UserRound, UserRoundPlus, X, Zap,
 } from 'lucide-react';
 import { useAuth, isStaff } from '@/lib/auth';
@@ -113,7 +113,8 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
             {link({ href: '/jogos?disponibilidade=available', label: 'Disponíveis', icon: Zap })}
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
             {isStaff(me) && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
-            {(me.roles.includes('owner') || me.roles.includes('superadmin')) && link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })}
+            {(me.roles.includes('owner') || me.roles.includes('superadmin')) ? link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })
+              : !isStaff(me) && link({ href: '/alugue-seu-console', label: 'Alugue seu console', icon: BadgeDollarSign })}
             <a href="#sair" aria-label="Sair" title={collapsed ? 'Sair' : undefined}
               onClick={async (e) => { e.preventDefault(); await logout(); onNavigate(); router.push('/'); }}>
               <LogOut aria-hidden /><span className="sidebar-label">Sair</span>
@@ -132,8 +133,16 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
 
 type Health = { payment_provider: string; payments_simulated: boolean };
 
+function InstagramIcon() {
+  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+    <rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+  </svg>;
+}
+
 export function Footer() {
   const [h, setH] = useState<Health | null>(null);
+  const features = useFeatures();
+  const instagram = (features?.instagram_handle ?? '').replace(/^@/, '').trim();
   useEffect(() => { get<Health>('/health').then(setH).catch(() => setH(null)); }, []);
   const realPayments = h && !h.payments_simulated;
   return (
@@ -147,13 +156,16 @@ export function Footer() {
           <div className="footer-item"><Headphones aria-hidden /><div><b>Suporte</b><small>Atendimento por chamado</small></div></div>
           <div className="footer-item footer-devices">
             <span className="icons" aria-hidden><Monitor /><Tablet /><Smartphone /></span>
-            <small>Jogue no PC e notebook<br />Móvel em validação</small>
+            <small>PC, controle<br />e celular</small>
           </div>
         </div>
       </footer>
       <div className="footer-legal">
         <Link href="/termos">Termos de uso</Link><Link href="/privacidade">Privacidade (LGPD)</Link>
-        <Link href="/politica-cancelamento">Cancelamento e reembolso</Link><span>Horários em America/Fortaleza</span>
+        <Link href="/politica-cancelamento">Cancelamento e reembolso</Link><Link href="/alugue-seu-console">Alugue seu console</Link>
+        {instagram && <a className="footer-instagram" href={`https://instagram.com/${instagram}`} target="_blank" rel="noopener noreferrer"
+          aria-label={`Instagram @${instagram}`}><InstagramIcon />@{instagram}</a>}
+        <span>Horários em America/Fortaleza</span>
       </div>
     </>
   );

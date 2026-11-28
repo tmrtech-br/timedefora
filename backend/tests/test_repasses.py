@@ -73,3 +73,25 @@ def test_repasse_espera_destino_cadastrado(world, freeze):
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select status from owner_payouts', ())['status'] == 'awaiting_manual'
+
+
+def test_repasse_sandbox_paga_e_envia_email_da_venda(world, freeze):
+    owner = make_user('dono_sandbox', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    admin, _ = admin_api('chefe_sandbox')
+    assert admin.put('/admin/settings/payout_provider', json={'value': 'sandbox', 'reason': 't'}).status_code == 200
+    freeze(at(2, 8, 0))
+    player = login(make_user('jogador_sandbox'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    worker.tick()
+    j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 5))
+    assert player.post(f"/sessions/{j['session_id']}/end").status_code == 200
+    freeze(at(2, 8, 16))
+    worker.tick()
+    with tx() as conn:
+        po = one(conn, 'select p.* from owner_payouts p join owner_settlements s on s.id=p.settlement_id where s.reservation_id=%s', (rid,))
+        assert po['status'] == 'paid' and po['provider'] == 'sandbox' and po['provider_ref'].startswith('E')
+        mail = one(conn, "select payload from notification_deliveries where event_code='owner_sale_completed' and user_id=%s", (owner['id'],))
+    assert mail and mail['payload']['codigo'] and mail['payload']['valor'].startswith('R$')

@@ -332,7 +332,7 @@ class AgentIn(BaseModel):
 def agents(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         rows = all_(conn, '''select id, name, host_name, description, location, agent_version, endpoint_url, status, is_simulated,
-                                    last_heartbeat_at, cpu_limit_pct, ram_limit_mb, network_limit_mbps, created_at,
+                                    last_heartbeat_at, cpu_limit_pct, ram_limit_mb, network_limit_mbps, created_at, available_to_owners,
                                     credential_hash is not null has_credential, outbound_token_enc is not null has_outbound_token
                              from console_agents order by name''')
     return jsonable(rows)
@@ -2032,7 +2032,7 @@ def decide(crid: uuid.UUID, body: DecideIn, p: Principal = Depends(ADMIN)):
 @router.get('/users')
 def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(OPERATOR)):
     with tx() as conn:
-        rows = all_(conn, '''select u.id, u.username, u.full_name, u.email, u.status, u.created_at, u.last_login_at,
+        rows = all_(conn, '''select u.id, u.username, u.full_name, u.email, u.status, u.created_at, u.last_login_at, u.owner_interest_at,
                                     coalesce((select array_agg(r.code) from role_assignments ra join roles r on r.id=ra.role_id
                                               where ra.user_id=u.id and ra.revoked_at is null), '{}') roles
                              from users u where u.deleted_at is null and (u.username ilike %s or u.email ilike %s or u.full_name ilike %s)
@@ -2537,6 +2537,16 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise unprocessable('validation_error', 'Antecedência da preparação: use de 1 a 60 minutos.')
     if key == 'player_video_max_kbps' and not 1000 <= body.value <= 15000:
         raise unprocessable('validation_error', 'Qualidade do vídeo: use de 1000 a 15000 kbps.')
+    if key == 'instagram_handle':
+        body.value = str(body.value).strip().lstrip('@')
+        if body.value and not re.match(r'^[A-Za-z0-9._]{1,30}$', body.value):
+            raise unprocessable('validation_error', 'Instagram: use só letras, números, ponto e sublinhado (até 30), sem @.')
+    if key == 'support_email' and body.value and not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', str(body.value).strip()):
+        raise unprocessable('validation_error', 'Informe um e-mail válido para o suporte.')
+    if key in ('company_legal_name', 'company_document', 'company_address', 'support_email') and len(str(body.value)) > 200:
+        raise unprocessable('validation_error', 'Use no máximo 200 caracteres.')
+    if key == 'company_legal_name' and len(str(body.value).strip()) < 2:
+        raise unprocessable('validation_error', 'Informe a razão social.')
     if key == 'owner_share_bps':
         if not p.has('superadmin') or not is_allowed(p.permissions, 'level:superadmin'):
             raise forbidden()
@@ -2751,3 +2761,7 @@ def owner_payout_paid(pid: uuid.UUID, body: PayoutPaidIn, p: Principal = Depends
     with tx(p.user_id) as conn:
         op.mark_paid(conn, pid, p.user_id, body.proof_url, body.notes)
     return {'ok': True}
+
+
+# ================================================================== simulador de pagamentos
+from . import payment_lab  # noqa: E402,F401  (registra as rotas /admin/payment-lab no router acima)
