@@ -381,7 +381,7 @@ class ConsoleRuntime:
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
-            self.d.sleep(12)                     # o jogo sai da tela preta de carregamento
+            self.d.sleep(8)                      # o jogo sai da tela preta de carregamento
             j.data['screenshot'] = self._evidence()
         if not game.get('detect'):
             self.ready_game = game.get('slug')

@@ -71,7 +71,7 @@ def _wait_title(state: StateReader, sleep: Callable, clock: Callable, limit: flo
         p = state.read()
         if p is not None and p.title_id and p.title_id != ignore:
             return p
-        sleep(3)
+        sleep(2)
     return None
 
 
@@ -79,7 +79,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               detect: bool = False, sleep: Callable = time.sleep, clock: Callable = time.monotonic,
               progress: Callable[[str], None] = lambda s: None, max_tiles: int = 5, settle: float = 45.0,
               expected_name: str = '', start: str = 'auto',
-              launch_timeout: float = 45.0, trace: Callable[[str], None] | None = None,
+              launch_timeout: float = 25.0, trace: Callable[[str], None] | None = None,
               screen: Callable[[], object] | None = None, read_name: Callable[[], str] | None = None,
               title_name: str = '') -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). Com detect=True, procura pelo nome (`expected_name`) abrindo os últimos jogos
