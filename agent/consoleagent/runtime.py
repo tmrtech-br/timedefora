@@ -385,7 +385,8 @@ class ConsoleRuntime:
                     pass
             log.info('diagnóstico do fluxo em %s', folder)
         try:
-            settle = float(game.get('settle_seconds') or self.cfg.game_settle_seconds)
+            configured_settle = game.get('settle_seconds')
+            settle = float(self.cfg.game_settle_seconds if configured_settle is None else configured_settle)
             by_name = bool(game.get('detect') or game.get('by_name'))
             r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
                           woke=self.woke, detect=by_name, sleep=self.d.sleep, progress=progress,

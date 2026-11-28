@@ -122,6 +122,23 @@ def test_jogo_certo_ja_aberto_nao_aperta_nada():
     assert r.path == 'já aberto' and ps4.presses == []
 
 
+def test_novidades_avanca_mesmo_se_o_primeiro_toque_se_perder():
+    ps4 = FakePS4('home')
+    ps4.focus = 1
+    ps4.drop = ['dpad_right']
+    result = run(ps4, read_name=ps4.focused_name, title_name='Far Cry 5')
+    assert result.title_id == 'CUSA05904' and ps4.screen == 'game'
+    assert ps4.presses == ['dpad_right', 'dpad_right', 'cross']
+
+
+def test_jogo_em_execucao_e_retomado_quando_o_console_exibe_novidades():
+    ps4 = FakePS4('home', running='CUSA05904')
+    ps4.focus = 1
+    result = run(ps4, read_name=ps4.focused_name, title_name='Far Cry 5')
+    assert result.path == 'já aberto' and ps4.screen == 'game'
+    assert ps4.presses == ['dpad_right', 'cross']
+
+
 def test_outro_jogo_aberto_fecha_e_abre_o_certo():
     ps4 = FakePS4('game', recent=('CUSA05904', 'CUSA00411'), running='CUSA00411')
     r = run(ps4)

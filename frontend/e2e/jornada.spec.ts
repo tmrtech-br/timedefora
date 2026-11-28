@@ -42,7 +42,6 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await expect(page.getByText(/Reserva provisória: conclua/)).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/07-checkout.png`, fullPage: true });
   await page.getByRole('button', { name: 'Pagar com Pix' }).click();
-  await acceptReservationPolicy(page, 'Pagar com Pix');
   await expect(page).toHaveURL(/checkout\/simulado/);
   await expect(page.getByRole('heading', { name: 'Pagamento SIMULADO' })).toBeVisible();
   await page.getByRole('button', { name: 'Simular pagamento aprovado' }).click();

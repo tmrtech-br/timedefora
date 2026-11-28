@@ -75,9 +75,13 @@ def _wait_title(state: StateReader, sleep: Callable, clock: Callable, limit: flo
     return None
 
 
+def _menu_anchor(name: str) -> bool:
+    return names_match(name, 'PlayStation Store') or names_match(name, 'Novidades') or names_match(name, "What's New")
+
+
 def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: str = '', *, woke: bool = False,
               detect: bool = False, sleep: Callable = time.sleep, clock: Callable = time.monotonic,
-              progress: Callable[[str], None] = lambda s: None, max_tiles: int = 5, settle: float = 45.0,
+              progress: Callable[[str], None] = lambda s: None, max_tiles: int = 5, settle: float = 8.0,
               expected_name: str = '', start: str = 'auto',
               launch_timeout: float = 25.0, trace: Callable[[str], None] | None = None,
               screen: Callable[[], object] | None = None, read_name: Callable[[], str] | None = None,
@@ -99,6 +103,8 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
     # start: 'auto' (pelo estado lido), 'welcome' (usuário diz: repouso/"Seja bem-vindo") ou 'menu' (já no menu do console)
     welcome = start == 'welcome' or (start == 'auto' and (
         (p is not None and p.online is False) or ((p is None or p.online is None) and woke)))
+    if welcome and start == 'auto' and read_name and _menu_anchor(read_name() or ''):
+        welcome = False
     if start == 'menu' and p is not None and p.online is False and p.source == 'psn':
         raise FlowError(_offline_hint(p))                   # no menu e offline: o perfil em uso é outra conta
     # ------------------------------------------------ "Seja bem-vindo": seleciona o último perfil
@@ -122,7 +128,21 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         p = _read(state, sleep) or p
 
     current = p.title_id if p else ''
+    target = expected_name if detect else (title_name or expected_name)
     if not detect and current == expected:
+        if read_name:
+            focus = read_name() or ''
+            if _menu_anchor(focus):
+                progress('retomando o jogo aberto pelo menu')
+                try:
+                    idx, _ = _scan(pad, sleep, read_name, max_tiles, target or p.title_name)
+                except NotHome:
+                    idx = None
+                if not idx:
+                    raise FlowError('O jogo está em execução, mas não foi encontrado no menu para retomá-lo.')
+                _tap(pad, 'cross', sleep, 2)
+            elif target and names_match(focus, target):
+                _tap(pad, 'cross', sleep, 2)
         progress('jogo já aberto; conferindo a imagem')
         return _ready(frame_ok, sleep, 3, FlowResult(expected, p.title_name, 'já aberto', 0, 'O jogo já estava aberto.'))
 
@@ -136,7 +156,6 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
 
     # ------------------------------------------------ pelo nome do ícone em foco (OCR): só abre o ícone certo
     if read_name is not None:
-        target = expected_name if detect else (title_name or expected_name)
         r = _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
                      launch_timeout, read_screen)
         if r is not None:
@@ -235,9 +254,12 @@ def _to_store(pad, sleep, read_name, attempts: int = 3) -> bool:
 
 def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int | None, list[str]]:
     """Vai ao início da fila (Store → Novidades) e anda para a direita lendo o nome do ícone em foco."""
-    if not _to_store(pad, sleep, read_name):
-        return None, []                                     # OCR indisponível: o chamador usa a posição
-    _tap(pad, 'dpad_right', sleep)                          # Novidades
+    anchor = read_name() or ''
+    if not (names_match(anchor, 'Novidades') or names_match(anchor, "What's New")):
+        if not names_match(anchor, 'PlayStation Store') and not _to_store(pad, sleep, read_name):
+            return None, []                                 # OCR indisponível: o chamador usa a posição
+        _tap(pad, 'dpad_right', sleep)                       # Novidades
+        anchor = read_name() or ''
     names: list[str] = []
     games = 0
     for i in range(1, max_tiles + MAX_APPS + 1):            # o limite conta só jogos; aplicativos não contam
@@ -245,10 +267,11 @@ def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int
             break
         _tap(pad, 'dpad_right', sleep, 1.0)                 # espera a animação do foco antes de ler
         name = read_name() or ''
-        if names and name and name == names[-1]:
+        previous = names[-1] if names else anchor
+        if name and name == previous:
             _tap(pad, 'dpad_right', sleep, 1.0)             # toque perdido? tenta andar mais uma vez
             name = read_name() or ''
-            if name == names[-1]:
+            if name == previous:
                 break                                       # não andou: fim da fila
         names.append(name)
         if stop_at and names_match(name, stop_at):
@@ -301,7 +324,7 @@ def _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, c
              launch_timeout, read_screen=None) -> FlowResult | None:
     """Abre pelo nome lido na tela. None = OCR indisponível/nome não achado (o chamador usa a posição)."""
     def home():
-        if current or path == 'menu' or seen_once[0]:
+        if (current or seen_once[0]) and not _menu_anchor(read_name() or ''):
             _tap(pad, 'ps', sleep, 3)
         seen_once[0] = True
 
