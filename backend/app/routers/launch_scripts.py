@@ -71,7 +71,7 @@ def _list(console_id: UUID, owner_id: str | None):
         console = _console(conn, console_id, owner_id)
         rows = all_(conn, '''
             select g.id game_id, g.title, g.slug, s.steps, s.images, s.updated_at, s.title_id, s.title_name, s.settle_seconds,
-                   s.evidence_png, s.detected_at
+                   s.evidence_png, s.detected_at, s.detection_submitted_at, s.detection_approved_at, s.detection_notes
             from games g left join game_launch_scripts s on s.game_id=g.id and s.console_id=%s
             where g.deleted_at is null and (s.id is not null or exists (
                 select 1 from console_game_assignments a where a.console_id=%s and a.game_id=g.id
@@ -122,16 +122,76 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
         _console(conn, console_id, owner_id)
         _linked_game(conn, console_id, game_id)
         n = timeutil.now()
+        # Código salvo pela equipe já vale como aprovado; pelo proprietário, volta para a conferência da equipe.
+        approved = n if owner_id is None else None
         conn.execute('''insert into game_launch_scripts(console_id, game_id, title_id, title_name, settle_seconds, updated_by, updated_at,
-                                                        evidence_png, detected_at, detected_by)
-                        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) on conflict (console_id, game_id) do update
+                                                        evidence_png, detected_at, detected_by,
+                                                        detection_submitted_at, detection_approved_at, detection_approved_by, detection_notes)
+                        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,null,%s,%s,null) on conflict (console_id, game_id) do update
                         set title_id=excluded.title_id, title_name=excluded.title_name, settle_seconds=excluded.settle_seconds,
                             updated_by=excluded.updated_by, updated_at=excluded.updated_at,
-                            evidence_png=excluded.evidence_png, detected_at=excluded.detected_at, detected_by=excluded.detected_by''',
+                            evidence_png=excluded.evidence_png, detected_at=excluded.detected_at, detected_by=excluded.detected_by,
+                            detection_submitted_at=null, detection_approved_at=excluded.detection_approved_at,
+                            detection_approved_by=excluded.detection_approved_by, detection_notes=null''',
                      (console_id, game_id, code, body.title_name.strip()[:120] or None, body.settle_seconds, p.user_id, n,
-                      shot, n if body.from_detection else None, p.user_id if body.from_detection else None))
+                      shot, n if body.from_detection else None, p.user_id if body.from_detection else None,
+                      approved, p.user_id if approved else None))
         audit_event(conn, 'console.game_title_saved', 'consoles', console_id, details={'game_id': str(game_id), 'title_id': code})
     return {'ok': True, 'title_id': code}
+
+
+def _pending_detection(conn, console_id: UUID) -> list[str]:
+    """Jogos vinculados ainda sem código reconhecido."""
+    rows = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
+                         left join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
+                         where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
+                           and g.deleted_at is null and s.title_id is null order by g.title''', (console_id, timeutil.now()))
+    return [r['title'] for r in rows]
+
+
+def _submit_detections(console_id: UUID, p: Principal):
+    """Proprietário envia os jogos reconhecidos (código + print) para a equipe conferir antes de publicar."""
+    with tx(p.user_id) as conn:
+        console = _console(conn, console_id, p.user_id)
+        missing = _pending_detection(conn, console_id)
+        if missing:
+            raise conflict('game_not_detected', 'Reconheça todos os jogos antes de enviar: ' + ', '.join(missing) + '.')
+        sent = conn.execute('''update game_launch_scripts set detection_submitted_at=%s, detection_notes=null
+                               where console_id=%s and title_id is not null and detection_approved_at is null''',
+                            (timeutil.now(), console_id)).rowcount
+        if not sent:
+            raise conflict('nothing_to_review', 'Nenhum reconhecimento novo para enviar: os jogos já estão aprovados.')
+        audit_event(conn, 'owner.detection_submitted', 'consoles', console_id, details={'games': sent})
+        from ..services.preparation import notify_staff
+        notify_staff(conn, 'staff_incident', {'incidente': 'Proprietário enviou o reconhecimento de jogos para aprovação',
+                                              'detalhe': f"Console {console['name']}: confira o print de cada jogo em Detectar jogo no console e aprove ou recuse"},
+                     dedupe=f'detection_submit:{console_id}:{int(timeutil.now().timestamp())}', link='/admin/aprovacoes')
+    return {'ok': True, 'submitted': sent}
+
+
+class DetectionReviewIn(BaseModel):
+    approve: bool
+    notes: str = Field(default='', max_length=500)
+
+
+def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, p: Principal):
+    with tx(p.user_id) as conn:
+        _console(conn, console_id, None)
+        row = one(conn, 'select title_id from game_launch_scripts where console_id=%s and game_id=%s', (console_id, game_id))
+        if not row or not row['title_id']:
+            raise conflict('game_not_detected', 'Este jogo ainda não foi reconhecido no console.')
+        if not body.approve and len(body.notes.strip()) < 3:
+            raise conflict('notes_required', 'Explique ao proprietário o que corrigir.')
+        if body.approve:
+            conn.execute('''update game_launch_scripts set detection_approved_at=%s, detection_approved_by=%s, detection_notes=null
+                            where console_id=%s and game_id=%s''', (timeutil.now(), p.user_id, console_id, game_id))
+        else:
+            conn.execute('''update game_launch_scripts set detection_approved_at=null, detection_approved_by=null,
+                            detection_submitted_at=null, detection_notes=%s where console_id=%s and game_id=%s''',
+                         (body.notes.strip(), console_id, game_id))
+        audit_event(conn, 'console.detection_approved' if body.approve else 'console.detection_rejected', 'consoles', console_id,
+                    details={'game_id': str(game_id)})
+    return {'ok': True}
 
 
 def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 'auto'):
@@ -246,6 +306,11 @@ def owner_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal = D
     return _save_title(console_id, game_id, body, p, p.user_id)
 
 
+@owner_router.post('/launch-scripts/submit')
+def owner_submit_detections(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    return _submit_detections(console_id, p)
+
+
 @owner_router.post('/launch-scripts/{game_id}/detect')
 def owner_detect(console_id: UUID, game_id: UUID, body: StartIn | None = None, p: Principal = Depends(enrolled_owner)):
     return _detect(console_id, game_id, p.user_id, (body or StartIn()).start)
@@ -290,6 +355,11 @@ def admin_test(console_id: UUID, game_id: UUID, body: TestIn, p: Principal = Dep
 @admin_router.put('/launch-scripts/{game_id}/title')
 def admin_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal = Depends(OPERATOR)):
     return _save_title(console_id, game_id, body, p, None)
+
+
+@admin_router.post('/launch-scripts/{game_id}/review')
+def admin_review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, p: Principal = Depends(OPERATOR)):
+    return _review_detection(console_id, game_id, body, p)
 
 
 @admin_router.post('/launch-scripts/{game_id}/detect')

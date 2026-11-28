@@ -17,7 +17,8 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "font-src 'self'",
-      "connect-src 'self'",
+      // speed.cloudflare.com: teste de velocidade da internet do proprietário (aba Teste do cadastro de console).
+      "connect-src 'self' https://speed.cloudflare.com",
       'frame-src https://player.twitch.tv https://player.kick.com',
       "frame-ancestors 'none'",
       "base-uri 'self'",

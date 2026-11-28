@@ -1,0 +1,100 @@
+'use client';
+import { useState } from 'react';
+import { Bell, Gamepad2, Info, LayoutGrid, Moon, Newspaper, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
+import { ModalShell } from '@/components/ui';
+
+/** Jogos fictícios só para a ilustração da tela inicial. */
+const DEMO_GAMES = [
+  { name: 'Gol de Placa 26', art: 'linear-gradient(140deg, #0f7a3d 0%, #13b45b 45%, #f7d046 100%)', glyph: '⚽' },
+  { name: 'Sombra Fria', art: 'linear-gradient(150deg, #1b1f35 0%, #3a4466 55%, #d33a3a 100%)', glyph: '◢' },
+  { name: 'Front 1944', art: 'linear-gradient(150deg, #3b2b1a 0%, #7d5a33 50%, #f39a3a 100%)', glyph: '✦' },
+  { name: 'Neon Drift', art: 'linear-gradient(150deg, #071a3d 0%, #1a5bd6 55%, #38e6ff 100%)', glyph: '◆' },
+];
+
+function RestIllustration() {
+  return <figure className="csg-scene csg-rest" aria-label="Ilustração: console em modo de repouso com a luz laranja acesa">
+    <div className="csg-rest-title"><Moon size={30} aria-hidden /><span>zzz</span></div>
+    <strong className="csg-rest-heading">Console em modo de repouso</strong>
+    <small>Em espera e pronto para ser ligado pela internet.</small>
+    <svg className="csg-console" viewBox="0 0 420 170" role="img" aria-hidden>
+      <defs>
+        <linearGradient id="csg-top" x1="0" x2="1"><stop offset="0" stopColor="#2a2840" /><stop offset="1" stopColor="#15141f" /></linearGradient>
+        <linearGradient id="csg-front" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#1d1c2b" /><stop offset="1" stopColor="#0b0b12" /></linearGradient>
+        <radialGradient id="csg-glow" cx=".5" cy=".5" r=".5"><stop offset="0" stopColor="#ff9a2f" stopOpacity=".9" /><stop offset="1" stopColor="#ff7a00" stopOpacity="0" /></radialGradient>
+      </defs>
+      <ellipse cx="210" cy="150" rx="190" ry="14" fill="#7b3cff" opacity=".28" />
+      <polygon points="60,40 360,40 400,92 20,92" fill="url(#csg-top)" />
+      <polygon points="210,40 226,40 246,92 216,92" fill="#0b0a12" opacity=".7" />
+      <polygon points="20,92 400,92 392,132 28,132" fill="url(#csg-front)" />
+      <line x1="216" y1="92" x2="214" y2="132" stroke="#05050a" strokeWidth="3" />
+      <ellipse cx="150" cy="112" rx="70" ry="9" fill="url(#csg-glow)" className="csg-pulse" />
+      <rect x="96" y="110" width="104" height="4" rx="2" fill="#ffae4a" className="csg-pulse" />
+      <text x="330" y="118" fill="#8a87a3" fontSize="11" fontFamily="inherit" letterSpacing="2">CONSOLE</text>
+    </svg>
+    <figcaption>Luz <b className="csg-orange">laranja</b> acesa = repouso. Luz apagada = desligado (o sistema não consegue ligar).</figcaption>
+  </figure>;
+}
+
+function MenuIllustration() {
+  return <figure className="csg-scene csg-menu" aria-label="Ilustração: tela inicial do console com Novidades selecionado">
+    <div className="csg-topbar">
+      <Gamepad2 size={18} aria-hidden /><Info size={16} aria-hidden />
+      <span className="csg-friends"><Users size={15} aria-hidden /><i>3</i></span>
+      <span className="csg-profile"><span className="csg-avatar">TF</span><span><b>Time de Fora</b><small><i /> Online</small></span></span>
+      <Trophy size={15} aria-hidden /><span className="csg-clock">20:34</span>
+    </div>
+    <div className="csg-tiles">
+      <div className="csg-tile csg-news"><Newspaper size={30} aria-hidden /><span>Novidades</span></div>
+      <div className="csg-tile csg-store"><ShoppingBag size={24} aria-hidden /></div>
+      {DEMO_GAMES.map((g) => <div key={g.name} className="csg-tile csg-game" style={{ background: g.art }}>
+        <span className="csg-glyph" aria-hidden>{g.glyph}</span><b>{g.name}</b></div>)}
+      <div className="csg-tile csg-library"><LayoutGrid size={22} aria-hidden /></div>
+    </div>
+    <div className="csg-feed-title"><b>Novidades</b><small>Atividades recentes da sua rede</small></div>
+    <div className="csg-feed">
+      <div><span className="csg-avatar sm">TF</span><p><b>Time de Fora</b> jogou {DEMO_GAMES[3].name}</p><i style={{ background: DEMO_GAMES[3].art }} /></div>
+      <div><span className="csg-avatar sm alt">TF</span><p><b>Time de Fora</b> jogou {DEMO_GAMES[1].name}</p><i style={{ background: DEMO_GAMES[1].art }} /></div>
+      <div><span className="csg-avatar sm"><Sparkles size={12} aria-hidden /></span><p><b>Time de Fora</b> ganhou um troféu em {DEMO_GAMES[0].name}</p><i style={{ background: DEMO_GAMES[0].art }} /></div>
+    </div>
+    <figcaption>O quadro <b>Novidades</b> (o primeiro à esquerda) selecionado e o perfil <b>Online</b>.</figcaption>
+  </figure>;
+}
+
+const REST_STEPS = [
+  { title: 'Ative a Reprodução Remota', text: 'Configurações › Configurações da conexão de Reprodução Remota › marque “Ativar Reprodução Remota”.' },
+  { title: 'Deixe o console ligar pela rede', text: 'Configurações › Configurações de economia de energia › Definir recursos disponíveis no modo de repouso › marque “Permanecer conectado à Internet” e “Ativar a ligação do sistema PS4 pela rede”.' },
+  { title: 'Ative como seu PS4 principal', text: 'Configurações › Gerenciamento de conta › Ativar como seu PS4 principal › Ativar (com a conta PSN vinculada no cadastro).' },
+  { title: 'Entre no modo de repouso', text: 'Segure o botão PS do controle › Energia › “Entrar no modo de repouso”. Espere a luz ficar laranja.' },
+  { title: 'Não desligue da tomada', text: 'Nunca use “Desligar o PS4”: com o console desligado (luz apagada) o sistema não consegue acordá-lo.' },
+];
+const MENU_STEPS = [
+  { title: 'Ligue e entre no perfil', text: 'Aperte o botão PS e escolha o perfil da conta PSN vinculada ao cadastro.' },
+  { title: 'Deixe o perfil Online', text: 'Na tela inicial, abra o seu Perfil › Definir status online › Online. Não use “Aparecer offline”.' },
+  { title: 'Abra o jogo uma vez', text: 'Abra o jogo cadastrado e feche (botão PS › segure Options › Fechar aplicativo). Ele passa a ser o primeiro da lista.' },
+  { title: 'Selecione “Novidades”', text: 'Na tela inicial, aperte ← até o quadro Novidades (o primeiro à esquerda) ficar em destaque.' },
+  { title: 'Deixe o controle parado', text: 'Não abra menus nem jogos: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
+];
+
+/** Botão + janela que mostra como o console deve ficar (em repouso ou no menu Novidades) e o passo a passo. */
+export default function ConsoleStateGuide({ label = 'Como deixar o console' }: { label?: string }) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'rest' | 'menu'>('rest');
+  const steps = tab === 'rest' ? REST_STEPS : MENU_STEPS;
+  return <>
+    <button type="button" className="btn sm" onClick={() => setOpen(true)}><Bell size={14} aria-hidden /> {label}</button>
+    {open && <ModalShell title="Como o console deve ficar" onClose={() => setOpen(false)} allowEscape>
+      <div className="stack csg">
+        <p className="small muted" style={{ margin: 0 }}>O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.</p>
+        <div className="csg-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'rest'} onClick={() => setTab('rest')}><Moon size={16} aria-hidden /> Em repouso <small>recomendado</small></button>
+          <button type="button" role="tab" aria-selected={tab === 'menu'} onClick={() => setTab('menu')}><Newspaper size={16} aria-hidden /> Menu “Novidades”</button>
+        </div>
+        <div className="csg-body" key={tab}>
+          {tab === 'rest' ? <RestIllustration /> : <MenuIllustration />}
+          <ol className="csg-steps">{steps.map((s, i) => <li key={s.title} style={{ animationDelay: `${i * 70}ms` }}>
+            <span>{i + 1}</span><div><b>{s.title}</b><p>{s.text}</p></div></li>)}</ol>
+        </div>
+      </div>
+    </ModalShell>}
+  </>;
+}

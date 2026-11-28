@@ -33,6 +33,10 @@ export const EMPTY_CONSOLE = { code: '', name: '', platform_code: 'PS4', model: 
 type ConsoleFields = typeof EMPTY_CONSOLE;
 type Review = { status: string; missing: string[]; tests_validated?: boolean; setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
+function Row({ k, v }: { k: string; v?: React.ReactNode }) {
+  return v ? <div><dt>{k}</dt><dd>{v}</dd></div> : null;
+}
+
 export function RegistrationSummary({ console: c, accounts }: { console: OwnerConsole; accounts: PsnAccount[] | null }) {
   const base = `/owner/consoles/${c.id}`;
   type Settings = { method?: string; network_route?: string; resolution?: string; fps?: number; bitrate_kbps?: number; console_identifier?: string };
@@ -45,21 +49,43 @@ export function RegistrationSummary({ console: c, accounts }: { console: OwnerCo
   const times = hours.data?.pending ?? hours.data?.hours;
   const account = accounts?.find((item) => item.id === (c.owner_requested_psn_account_id ?? c.psn_account_id));
   const days = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const connected = !!settings && settings.method !== 'unconfigured';
+  const usesPsn = ['PS4', 'PS5'].includes(c.platform_code);
   return <div className="owner-registration-summary">
-    <section><h3>Dados do console</h3><p><strong>{c.name}</strong> · {c.platform_code} · {c.code}</p>
-      {[c.model, c.serial_number, c.location].filter(Boolean).length > 0 && <p>{[c.model, c.serial_number, c.location].filter(Boolean).join(' · ')}</p>}
-      {c.description && <p>{c.description}</p>}</section>
-    <section><h3>Conexão e uso</h3>
-      <p>{settings && settings.method !== 'unconfigured' ? [
-        settings.network_route === 'internet_psn' ? 'Remote Play (PSN)' : settings.method,
-        settings.console_identifier, settings.resolution, settings.fps && `${settings.fps} fps`, settings.bitrate_kbps && `${settings.bitrate_kbps} kbps`,
-      ].filter(Boolean).join(' · ') : 'Conexão não configurada'}</p>
-      {['PS4', 'PS5'].includes(c.platform_code) && <p>{account ? `${account.label} · ${account.status === 'linked' ? 'PSN conectada' : 'Login PSN pendente'}` : 'Conta PSN não vinculada'}</p>}</section>
-    <section><h3>Jogos e preço</h3>
-      {games.data?.assignments?.length ? <ul>{games.data.assignments.map((item) => <li key={item.id}>{item.title} · {dateTime(item.starts_at)} – {dateTime(item.ends_at)}</li>)}</ul> : <p>Nenhum período vinculado.</p>}
-      {reviewed && <p>{money(reviewed.rate_cents)} por {reviewed.rate_unit === 'hour' ? 'hora' : 'minuto'} · {reviewed.min_minutes}–{reviewed.max_minutes} min</p>}</section>
-    <section><h3>Disponibilidade</h3>
-      {times?.length ? <ul>{times.map((item) => <li key={`${item.weekday}-${item.opens_at}`}>{days[item.weekday]} · {item.opens_at}–{item.closes_at}</li>)}</ul> : <p>Vale o período de cada jogo.</p>}</section>
+    <section style={{ '--i': 0 } as React.CSSProperties}>
+      <header><span><Gamepad2 size={18} aria-hidden /></span><h3>Dados do console</h3><Check size={16} className="ok" aria-label="Preenchido" /></header>
+      <p className="owner-summary-title">{c.name}<small>{c.platform_code} · {c.code}</small></p>
+      <dl><Row k="Modelo" v={c.model} /><Row k="Série" v={c.serial_number} /><Row k="Local" v={c.location} /></dl>
+      {c.description && <p className="owner-summary-note">{c.description}</p>}
+    </section>
+    <section style={{ '--i': 1 } as React.CSSProperties}>
+      <header><span><Radio size={18} aria-hidden /></span><h3>Conexão e uso</h3>{connected && <Check size={16} className="ok" aria-label="Configurado" />}</header>
+      {connected ? <dl>
+        <Row k="Tipo" v={settings!.network_route === 'internet_psn' ? 'Remote Play (PSN)' : settings!.method} />
+        <Row k="Identificação" v={settings!.console_identifier} />
+        <Row k="Imagem" v={[settings!.resolution, settings!.fps && `${settings!.fps} fps`].filter(Boolean).join(' · ')} />
+        <Row k="Taxa de vídeo" v={settings!.bitrate_kbps ? `${settings!.bitrate_kbps} kbps` : undefined} />
+      </dl> : <p className="owner-summary-note">Conexão não configurada</p>}
+      {usesPsn && <div className={`owner-summary-chip${account?.status === 'linked' ? ' ok' : ''}`}>
+        {account ? `${account.label} · ${account.status === 'linked' ? 'PSN conectada' : 'Login PSN pendente'}` : 'Conta PSN não vinculada'}</div>}
+    </section>
+    <section style={{ '--i': 2 } as React.CSSProperties}>
+      <header><span><CircleDollarSign size={18} aria-hidden /></span><h3>Jogos e preço</h3>{!!games.data?.assignments?.length && reviewed && <Check size={16} className="ok" aria-label="Configurado" />}</header>
+      {reviewed && <p className="owner-summary-price"><strong>{money(reviewed.rate_cents)}</strong><span>/ {reviewed.rate_unit === 'hour' ? 'hora' : 'minuto'}</span>
+        <small>Sessões de {reviewed.min_minutes} a {reviewed.max_minutes} min</small></p>}
+      {games.data?.assignments?.length ? <ul className="owner-summary-games">{games.data.assignments.map((item) => <li key={item.id}>
+        <b>{item.title.replace(/ \(aguardando validação\)$/, '')}</b><small>{dateTime(item.starts_at)} – {dateTime(item.ends_at)}</small></li>)}</ul>
+        : <p className="owner-summary-note">Nenhum período vinculado.</p>}
+    </section>
+    <section style={{ '--i': 3 } as React.CSSProperties}>
+      <header><span><CalendarClock size={18} aria-hidden /></span><h3>Disponibilidade</h3><Check size={16} className="ok" aria-label="Configurado" /></header>
+      <div className="owner-summary-week">{days.map((d, weekday) => {
+        const slot = times?.find((item) => item.weekday === weekday);
+        const on = !times?.length || !!slot;
+        return <div key={d} className={on ? 'on' : ''}><b>{d}</b><small>{slot ? `${slot.opens_at}–${slot.closes_at}` : on ? 'Livre' : 'Fechado'}</small></div>;
+      })}</div>
+      {!times?.length && <p className="owner-summary-note">Sem dias marcados: vale o período inteiro de cada jogo.</p>}
+    </section>
   </div>;
 }
 
@@ -121,6 +147,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const [step, setStep] = useState<number>();
   const [visited, setVisited] = useState(draft?.furthest ?? 0);
   const [advancing, setAdvancing] = useState(false);
+  const [scriptsKey, setScriptsKey] = useState(0);
   const tabsRef = useRef<HTMLElement>(null);
   const allowedFromServer = availableStep(review.data);
   const canTest = review.data?.status === 'approved';
@@ -206,6 +233,10 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     </nav>;
   }
   const picker = { consoles: current ? [current] : [], selected: id ?? '', setSelected: () => {} };
+  // Botão principal de cada etapa: dentro do cartão, à esquerda, como em "Dados do console".
+  const validateButton = <button type="button" className="btn primary" disabled={advancing} onClick={() => void validateAndAdvance()}>
+    Salvar e continuar <ArrowRight size={16} aria-hidden /></button>;
+  const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
   return <DraftFieldsContext.Provider value={fields}>
     <section className="owner-wizard stack" aria-labelledby="owner-wizard-title">
       <div className="spread">
@@ -226,29 +257,30 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
             {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} />}
             {current && index === USE && (['PS4', 'PS5'].includes(current.platform_code)
-              ? <OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} />
-              : <p className="small muted">Esta plataforma não usa conta PSN.</p>)}
-            {current && index === GAMES && <OwnerGames {...picker} wizard onReviewChange={refresh} onSaveDraft={saveDraft} />}
-            {current && index === PRICE && <OwnerPrice console={current} onReviewChange={refresh} />}
+              ? <OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} actions={validateButton} />
+              : <div className="card stack"><p className="small muted" style={{ margin: 0 }}>Esta plataforma não usa conta PSN.</p>
+                <div className="owner-step-actions">{validateButton}</div></div>)}
+            {current && index === GAMES && <OwnerGames {...picker} wizard onReviewChange={refresh} onSaveDraft={saveDraft} actions={validateButton} />}
+            {current && index === PRICE && <OwnerPrice console={current} onReviewChange={refresh} actions={validateButton} />}
             {current && index === AVAILABILITY && <OwnerHours {...picker} wizard onReviewChange={refresh} onAdvance={advance} />}
-            {current && index === REVIEW && <><RegistrationSummary console={current} accounts={accounts} />
-              <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} /></>}
-            {current && index === TEST && canTest && <OwnerReviewPanel consoleId={current.id} phase="test" onChange={refresh} />}
+            {current && index === REVIEW && <>
+              <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} />
+              <RegistrationSummary console={current} accounts={accounts} />
+              {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
+            {current && index === TEST && canTest && <>
+              <OwnerReviewPanel consoleId={current.id} phase="test" onChange={refresh} />
+              <div className="owner-step-actions">{nextButton}</div></>}
             {current && index === DETECT && canTest && <>
               <p className="small muted" style={{ margin: 0 }}>Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código pelo próprio
-                console e tira um print que vai para a equipe conferir. A publicação só é liberada com todos os jogos reconhecidos.</p>
-              <LaunchScripts base={`/owner/consoles/${current.id}`} />
-              <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={refresh}
-                onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} /></>}
+                console e tira um print. Depois envie o reconhecimento para a equipe conferir: a publicação só é liberada com todos os jogos aprovados.</p>
+              <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
+                onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} />
+              <LaunchScripts key={scriptsKey} base={`/owner/consoles/${current.id}`} /></>}
+            {(index === CONNECTION || index === AVAILABILITY) && pending && max > index && <div className="owner-step-actions">{nextButton}</div>}
           </>}
           <footer className="spread owner-wizard-footer">
             <button type="button" className="btn" onClick={() => index > 0 ? move(index - 1) : onClose()}><ArrowLeft size={16} aria-hidden /> Voltar</button>
-            <div className="row">
-              <button type="button" className="btn" onClick={saveDraft}>Salvar rascunho</button>
-              {(index === USE || index === GAMES || index === PRICE) && <button type="button" className="btn primary" disabled={advancing} onClick={() => void validateAndAdvance()}>Avançar <ArrowRight size={16} aria-hidden /></button>}
-              {((index === CONNECTION || index === AVAILABILITY) && pending && max > index || (index === REVIEW || index === TEST) && canTest) &&
-                <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>}
-            </div>
+            <button type="button" className="btn" onClick={saveDraft}>Salvar rascunho</button>
           </footer>
         </div>
       </div>

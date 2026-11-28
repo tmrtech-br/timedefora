@@ -1,15 +1,18 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Camera, FlaskConical, Plus, Save, Trash2, Wand2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, CircleHelp, FlaskConical, Plus, Save, Trash2, Wand2, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
+import ConsoleStateGuide from '@/components/owner/ConsoleStateGuide';
+import switchStyles from '@/app/configuracoes/settings.module.css';
 import { del, get, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 
 type RefImage = { png: string; width: number };
 type GameScript = { game_id: string; title: string; slug: string; steps: string[]; images: Record<string, RefImage>; updated_at: string | null;
-  title_id: string | null; title_name: string | null; settle_seconds: number | null; evidence_png: string | null; detected_at: string | null };
+  title_id: string | null; title_name: string | null; settle_seconds: number | null; evidence_png: string | null; detected_at: string | null;
+  detection_submitted_at?: string | null; detection_approved_at?: string | null; detection_notes?: string | null };
 type ScriptList = { console: { id: string; name: string; platform_code: string }; games: GameScript[]; agent_ready: boolean; buttons: string[];
   psn_online_id: string | null };
 type Start = 'auto' | 'welcome' | 'menu';
@@ -323,13 +326,41 @@ function OpeningProgress({ kind, title, result, log, started, busy, onConfirm, o
   </ModalShell>;
 }
 
+function ManualCodeHelp() {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="btn sm launch-help" aria-label="Como descobrir o código do jogo" onClick={() => setOpen(true)}>
+      <CircleHelp size={15} aria-hidden /> Ajuda</button>
+    {open && <ModalShell title="Como descobrir o código do jogo" onClose={() => setOpen(false)} allowEscape compact>
+      <div className="stack">
+        <p className="small muted" style={{ margin: 0 }}>O código tem 4 letras e 5 números: <b>CUSA</b> nos jogos de PS4 e <b>PPSA</b> nos de PS5 (ex.: CUSA05904).
+          Prefira o botão “Reconhecer jogo”: ele lê o código direto do console e tira o print para a equipe.</p>
+        <ol className="csg-steps">
+          <li><span>1</span><div><b>Na PlayStation Store pelo navegador</b><p>Abra a página do jogo em store.playstation.com. O código aparece no endereço da página
+            (ex.: …/UP9000-<b>CUSA05904</b>_00-…).</p></div></li>
+          <li><span>2</span><div><b>Na caixa do jogo físico</b><p>Procure na lateral ou na etiqueta do disco um código como <b>CUSA-05904</b>; digite sem o hífen.</p></div></li>
+          <li><span>3</span><div><b>Confira a versão da sua região</b><p>Cada região tem um código. Use o da versão instalada no seu console (Brasil/América: geralmente começa com UP).</p></div></li>
+        </ol>
+      </div>
+    </ModalShell>}
+  </>;
+}
+
 function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
-  base: string; game: GameScript; agentReady: boolean; account: string | null; onSaved: () => Promise<void>; onAdvanced: () => void;
+  base: string; game: GameScript; agentReady: boolean; account: string | null; onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
+  const staff = base.startsWith('/admin');
   const [startAt, setStartAt] = useState<Start>('auto');
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
+  const [manual, setManual] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [notes, setNotes] = useState('');
   const [open, setOpen] = useState(false);
+  const review = (approve: boolean) => run(async () => {
+    await post(`${base}/launch-scripts/${game.game_id}/review`, { approve, notes });
+    setRejecting(false); setNotes(''); await onSaved();
+  }, approve ? 'Reconhecimento aprovado.' : 'Reconhecimento recusado: o proprietário vai refazer.');
   const { busy, msg, run } = useAction();
   const running = job?.result.state === 'connecting';
   const track = (r: AgentResult) => setJob((j) => {
@@ -357,10 +388,27 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
 
   return <div className="card stack launch-opening">
     <div className="spread"><strong>{game.title}</strong>
-      {game.title_id ? <StatusPill status="ok" map={{ ok: `Reconhecido · ${game.title_id}` }} tone="green" />
-        : game.steps.length ? <StatusPill status="s" map={{ s: `Roteiro · ${game.steps.length} passos` }} tone="amber" />
-        : <StatusPill status="missing" map={{ missing: 'Não reconhecido' }} tone="red" />}</div>
+      <div className="row" style={{ gap: 6 }}>
+        {game.title_id ? <StatusPill status="ok" map={{ ok: `Reconhecido · ${game.title_id}` }} tone="green" />
+          : game.steps.length ? <StatusPill status="s" map={{ s: `Roteiro · ${game.steps.length} passos` }} tone="amber" />
+          : <StatusPill status="missing" map={{ missing: 'Não reconhecido' }} tone="red" />}
+        {game.title_id && (game.detection_approved_at ? <StatusPill status="a" map={{ a: 'Aprovado pela equipe' }} tone="green" />
+          : game.detection_submitted_at ? <StatusPill status="w" map={{ w: 'Aguardando a equipe' }} tone="amber" />
+          : <StatusPill status="n" map={{ n: 'Não enviado à equipe' }} tone="purple" />)}
+      </div></div>
     {msg}
+    {game.detection_notes && !game.detection_approved_at && <div className="owner-review-notes">
+      <span className="owner-review-notes-label">Equipe recusou o reconhecimento</span><p>{game.detection_notes}</p></div>}
+    {staff && game.title_id && !game.detection_approved_at && <div className="launch-review stack">
+      <b className="small">{game.detection_submitted_at ? 'O proprietário enviou este reconhecimento. Confira o print e aprove.' : 'Reconhecimento ainda não enviado pelo proprietário.'}</b>
+      {rejecting && <Field label="O que o proprietário precisa corrigir"><textarea maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>}
+      <div className="row">
+        {!rejecting && <button className="btn primary sm" disabled={busy} onClick={() => void review(true)}>Aprovar reconhecimento</button>}
+        {rejecting ? <><button className="btn danger sm" disabled={busy || notes.trim().length < 3} onClick={() => void review(false)}>Confirmar recusa</button>
+          <button className="btn sm" onClick={() => setRejecting(false)}>Cancelar</button></>
+          : <button className="btn danger sm" disabled={busy} onClick={() => setRejecting(true)}>Recusar</button>}
+      </div>
+    </div>}
     {game.title_id ? <p className="small muted" style={{ margin: 0 }}>O sistema abre <b>{game.title_name || game.title_id}</b> pelo menu do console
       e só libera o jogador depois que o próprio console confirmar o código {game.title_id}.
       {game.detected_at && <> Reconhecido em {new Date(game.detected_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}.</>}</p>
@@ -385,15 +433,22 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
       {(game.title_id || game.steps.length > 0) && <button className="btn sm" disabled={busy || running || !agentReady} onClick={() => void start('test')}>
         {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</button>}
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
-      <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>
+      {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
     </div>
-    <details className="small"><summary>Informar o código manualmente</summary>
-      <div className="row" style={{ marginTop: 6 }}>
+    <div className="launch-manual">
+      <div className="row" style={{ gap: 8 }}>
+        <label className={`${switchStyles.switchRow} owner-switch-row`}>
+          <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={manual} onChange={(e) => setManual(e.target.checked)} />
+          Informar o código do jogo manualmente</label>
+        <ManualCodeHelp />
+      </div>
+      {manual && <div className="row launch-manual-fields">
         <Field label="Código do jogo (CUSA/PPSA)"><input value={code} maxLength={12} placeholder="CUSA05904"
           onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))} /></Field>
-        <button className="btn sm" disabled={busy || !/^[A-Z]{4}\d{5}(_\d{2})?$/.test(code)}
+        <button className="btn" disabled={busy || !/^[A-Z]{4}\d{5}(_\d{2})?$/.test(code)}
           onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</button>
-      </div></details>
+      </div>}
+    </div>
     {job && open && <OpeningProgress kind={job.kind} title={game.title} result={job.result} log={job.log} started={job.started} busy={busy}
       onConfirm={(g) => void saveTitle(g, true)} onClose={() => setOpen(false)} />}
   </div>;
@@ -405,6 +460,7 @@ export default function LaunchScripts({ base }: { base: string }) {
   const [editing, setEditing] = useState<string>();
   const d = data.data;
   const game = d?.games.find((g) => g.game_id === editing);
+  const staff = base.startsWith('/admin');
   if (data.loading && !d) return <Loading />;
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
   if (!d) return null;
@@ -412,7 +468,11 @@ export default function LaunchScripts({ base }: { base: string }) {
     {!d.agent_ready && <Alert kind="info">Reconhecer e testar ficam disponíveis depois que o console for aprovado e a conexão for aplicada a um agente.</Alert>}
     {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={data.reload} onClose={() => setEditing(undefined)} />
       : d.games.length === 0 ? <p className="muted">Nenhum jogo vinculado a este console. Vincule os jogos no cadastro do console.</p>
-      : d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id} onSaved={data.reload}
-        onAdvanced={() => setEditing(g.game_id)} />)}
+      : <>
+        {!staff && <div className="row launch-guide"><span className="small muted">Antes de reconhecer, deixe o console em repouso ou no menu “Novidades”.</span>
+          <ConsoleStateGuide /></div>}
+        {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id} onSaved={data.reload}
+          onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+      </>}
   </div>;
 }

@@ -533,7 +533,22 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         hours_saved = ('hours' in c['pending'] or bool(c['pending'].get('availability_saved'))
                        or bool(one(conn, 'select 1 from console_operating_hours where console_id=%s', (console_id,))))
         validated = one(conn, 'select validated_at from console_connection_configs where console_id=%s', (console_id,))
+        net = one(conn, '''select network_download_mbps download_mbps, network_upload_mbps upload_mbps, network_latency_ms latency_ms,
+                           network_tested_at tested_at from consoles where id=%s''', (console_id,))
+        detections = one(conn, '''select count(*) filter (where s.title_id is null) missing,
+                                         count(*) filter (where s.title_id is not null and s.detection_approved_at is null and s.detection_submitted_at is not null) submitted,
+                                         count(*) filter (where s.title_id is not null and s.detection_approved_at is null and s.detection_submitted_at is null) unsent,
+                                         count(*) filter (where s.detection_approved_at is not null) approved, count(*) total
+                                  from (select distinct a.game_id from console_game_assignments a join games g on g.id=a.game_id
+                                        where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
+                                          and g.deleted_at is null) a
+                                  left join game_launch_scripts s on s.console_id=%s and s.game_id=a.game_id''',
+                         (console_id, timeutil.now(), console_id))
+        network = {**net, 'min_download_mbps': NETWORK_MIN_DOWNLOAD_MBPS, 'min_upload_mbps': NETWORK_MIN_UPLOAD_MBPS,
+                   'passed': network_ok({'network_tested_at': net['tested_at'], 'network_download_mbps': net['download_mbps'],
+                                         'network_upload_mbps': net['upload_mbps']})}
         return jsonable({**c, 'missing': list(issues.values()), 'pending_windows': pending_windows,
+                         'network': network, 'detections': detections,
                          'tests_validated': bool(validated and validated['validated_at']),
                          'setup': {'connection': 'connection' not in issues, 'psn': 'psn' not in issues,
                                    'games': 'games' not in issues, 'price': 'rate' not in issues, 'availability': hours_saved},
@@ -589,7 +604,49 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         if missing:
             raise conflict('game_not_detected', 'Detecte o jogo no console antes de publicar (aba Detectar jogo): '
                            + ', '.join(m['title'] for m in missing) + '.')
+        unapproved = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
+                                   join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
+                                   where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
+                                     and g.deleted_at is null and s.detection_approved_at is null order by g.title''',
+                          (console_id, timeutil.now()))
+        if unapproved:
+            raise conflict('detection_not_approved', 'A equipe precisa aprovar o reconhecimento antes da publicação: '
+                           + ', '.join(m['title'] for m in unapproved) + '.')
+        net = one(conn, 'select network_download_mbps, network_upload_mbps, network_tested_at from consoles where id=%s', (console_id,))
+        if not network_ok(net):
+            raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
+                           f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
     return admin._publish_console(console_id)
+
+
+# Internet mínima do local do console. O vídeo do Remote Play sai do console (upload); o download pedido pela operação
+# garante folga para a casa usar a rede ao mesmo tempo.
+NETWORK_MIN_DOWNLOAD_MBPS = 50
+NETWORK_MIN_UPLOAD_MBPS = 15
+
+
+class NetworkTestIn(BaseModel):
+    download_mbps: float = Field(ge=0, le=100_000)
+    upload_mbps: float = Field(ge=0, le=100_000)
+    latency_ms: int = Field(ge=0, le=60_000)
+
+
+def network_ok(row) -> bool:
+    return bool(row and row.get('network_tested_at') and float(row['network_download_mbps'] or 0) >= NETWORK_MIN_DOWNLOAD_MBPS
+                and float(row['network_upload_mbps'] or 0) >= NETWORK_MIN_UPLOAD_MBPS)
+
+
+@router.post('/consoles/{console_id}/network-test')
+def save_network_test(console_id: UUID, body: NetworkTestIn, p: Principal = Depends(enrolled_owner)):
+    """Resultado do teste de velocidade feito no navegador do proprietário, na mesma internet do console."""
+    with tx(p.user_id) as conn:
+        owned_console(conn, console_id, p.user_id, allow_published=True)
+        conn.execute('''update consoles set network_download_mbps=%s, network_upload_mbps=%s, network_latency_ms=%s, network_tested_at=%s
+                        where id=%s''', (round(body.download_mbps, 1), round(body.upload_mbps, 1), body.latency_ms, timeutil.now(), console_id))
+        audit_event(conn, 'owner.network_tested', 'consoles', console_id,
+                    details={'download_mbps': round(body.download_mbps, 1), 'upload_mbps': round(body.upload_mbps, 1), 'latency_ms': body.latency_ms})
+    passed = body.download_mbps >= NETWORK_MIN_DOWNLOAD_MBPS and body.upload_mbps >= NETWORK_MIN_UPLOAD_MBPS
+    return {'ok': passed, 'min_download_mbps': NETWORK_MIN_DOWNLOAD_MBPS, 'min_upload_mbps': NETWORK_MIN_UPLOAD_MBPS}
 
 
 @router.post('/consoles/{console_id}/unpublish')

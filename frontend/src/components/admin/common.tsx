@@ -176,12 +176,12 @@ export function useDelete() {
   return { remove, dialog };
 }
 
-export function NewRecord({ title, children, editingTitle, onClose }: { title: string; editingTitle?: string; onClose?: () => void; children: (close: () => void) => React.ReactNode }) {
+export function NewRecord({ title, children, editingTitle, onClose, wide = false }: { title: string; editingTitle?: string; onClose?: () => void; wide?: boolean; children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const close = () => { setOpen(false); onClose?.(); };
   return <>
     <div><button type="button" className="btn" onClick={() => setOpen(true)}>Novo cadastro</button></div>
-    {(open || editingTitle) && <Modal title={editingTitle ?? title} onClose={close} compact><div className="stack">{children(close)}</div></Modal>}
+    {(open || editingTitle) && <Modal title={editingTitle ?? title} onClose={close} compact={!wide}><div className="stack">{children(close)}</div></Modal>}
   </>;
 }
 

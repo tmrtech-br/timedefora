@@ -5,6 +5,7 @@ import { Alert, Field } from '@/components/ui';
 import { put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
+import switchStyles from '@/app/configuracoes/settings.module.css';
 import type { OwnerConsole } from './shared';
 import { useDraftValue } from './registrationDraft';
 
@@ -48,7 +49,9 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false }:
       <Field label="Manter ligado se houver reserva em (min)"><input type="number" min={0} max={240} disabled={locked}
         value={s.keep_awake_minutes} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field>
     </div>
-    <label className="check"><input type="checkbox" disabled={locked} checked={s.standby_after_session} onChange={(e) => set('standby_after_session', e.target.checked)} />
+    <label className={`${switchStyles.switchRow} owner-switch-row`}>
+      <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} disabled={locked} checked={s.standby_after_session}
+        onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
     <div><button className="btn primary" disabled={busy || locked || !isPs4} onClick={() => run(async () => {
       await put(`/owner/consoles/${c.id}/connection-settings`, { method: 'remote_play_native', network_route: 'internet_psn',

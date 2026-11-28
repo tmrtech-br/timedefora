@@ -8,6 +8,7 @@ import { useAction } from '@/components/admin/common';
 import type { GameWindow } from './OwnerGames';
 import { useDraftValue } from './registrationDraft';
 import { ConsolePicker, type OwnerConsole } from './shared';
+import switchStyles from '@/app/configuracoes/settings.module.css';
 
 type Hour = { weekday: number; opens_at: string; closes_at: string };
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -97,13 +98,21 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
       {data.data?.pending && <p className="small muted">{locked ? 'Os novos horários foram enviados para análise.' : 'Há horários salvos para enviar à análise.'} Os horários em vigor valem até a aprovação.</p>}
       {locked && <p className="small muted">Para editar, cancele o envio em Cadastro de console.</p>}
       <div className="owner-hours">
-        {rows.map((r, i) => <div key={DAYS[i]} className={`owner-hour${r.on ? ' on' : ''}`}>
-          <label className="check"><input type="checkbox" checked={r.on} disabled={locked} onChange={(e) => set(i, { on: e.target.checked })} />{DAYS[i]}</label>
-          <input type="time" step={60} value={r.opens_at} disabled={!r.on || locked} aria-label={`${DAYS[i]}: abre às`} onChange={(e) => set(i, { opens_at: e.target.value })} />
-          <span className="small muted">até</span>
-          <input type="time" step={60} value={r.closes_at} disabled={!r.on || locked} aria-label={`${DAYS[i]}: fecha às`} onChange={(e) => set(i, { closes_at: e.target.value })} />
-          {r.on && r.opens_at >= r.closes_at && <span className="small" style={{ color: '#ff8f9a' }}>Abertura antes do fechamento</span>}
-        </div>)}
+        {rows.map((r, i) => {
+          const wrong = r.on && r.opens_at >= r.closes_at;
+          return <div key={DAYS[i]} className={`owner-hour${r.on ? ' on' : ''}${wrong ? ' wrong' : ''}`}>
+            <label className="owner-hour-day">
+              <span>{DAYS[i]}</span>
+              <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={r.on} disabled={locked} onChange={(e) => set(i, { on: e.target.checked })} />
+            </label>
+            <div className="owner-hour-times">
+              <input type="time" step={60} value={r.opens_at} disabled={!r.on || locked} aria-label={`${DAYS[i]}: abre às`} onChange={(e) => set(i, { opens_at: e.target.value })} />
+              <span className="small muted">até</span>
+              <input type="time" step={60} value={r.closes_at} disabled={!r.on || locked} aria-label={`${DAYS[i]}: fecha às`} onChange={(e) => set(i, { closes_at: e.target.value })} />
+            </div>
+            <small className="owner-hour-note">{wrong ? 'Abertura deve ser antes do fechamento' : r.on ? 'Disponível' : 'Fechado'}</small>
+          </div>;
+        })}
       </div>
       <div className="row">
         <button className="btn primary" disabled={busy || invalid || locked || data.loading} onClick={() => run(async () => {

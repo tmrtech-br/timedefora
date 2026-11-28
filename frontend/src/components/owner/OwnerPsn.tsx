@@ -10,9 +10,9 @@ import { useDraftValue } from './registrationDraft';
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
 
 /** Contas PSN do proprietário: cadastrar, fazer o login Sony e vincular ao console (a equipe só confere o vínculo). */
-export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadConsoles, selected, setSelected, wizard = false, onSaveDraft }: {
+export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadConsoles, selected, setSelected, wizard = false, onSaveDraft, actions }: {
   consoles: OwnerConsole[] | null; accounts: PsnAccount[] | null; reloadAccounts: () => void; reloadConsoles: () => void;
-  selected: string; setSelected: (id: string) => void; wizard?: boolean; onSaveDraft?: () => void;
+  selected: string; setSelected: (id: string) => void; wizard?: boolean; onSaveDraft?: () => void; actions?: React.ReactNode;
 }) {
   const [label, setLabel] = useDraftValue('psnLabel', '');
   const [psnConsole, setPsnConsole] = useState('');
@@ -89,14 +89,11 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         {consoleAccount.status !== 'linked'
           ? <p className="small muted" style={{ margin: 0 }}>Entre na conta Sony usada neste console para liberar a conexão.</p>
           : <p className="small muted" style={{ margin: 0 }}>Conta conectada. A equipe confere o vínculo na aprovação.</p>}
-        <div className="row" style={{ gap: 8 }}>
-          <button className={`btn${consoleAccount.status === 'linked' ? '' : ' primary'}`} disabled={busy || consoleAccount.status === 'disabled'} onClick={() => startLogin(consoleAccount)}>
-            {consoleAccount.status === 'linked' ? 'Refazer login Sony' : 'Fazer login Sony'}</button>
-          {consoleAccount.status === 'linked' && <button className="btn" disabled={busy} onClick={() => testLogin(consoleAccount)}>Testar conta</button>}
-        </div>
+        {consoleAccount.status !== 'linked' && <p className="small muted" style={{ margin: 0 }}>Use o botão “Fazer login Sony” na lista de contas acima.</p>}
       </div>}
       {current && ['PS4', 'PS5'].includes(current.platform_code) && !consoleAccount && (accounts?.length ?? 0) === 0 &&
         <p className="small muted" style={{ margin: 0 }}>Cadastre uma conta em “Nova conta PSN” acima.</p>}
+      {actions && <div className="owner-step-actions">{actions}</div>}
     </div>
     {login && <Modal title="Login na conta Sony" onClose={() => { setLogin(undefined); setRedirectUrl(''); }}>
       {restartLogin ? <div className="card stack">

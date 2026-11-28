@@ -1,5 +1,6 @@
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, CircleDashed, Download, Gauge, RefreshCw, Rocket, Send, ShieldCheck, Upload, Wifi, XCircle } from 'lucide-react';
 import { CONSOLE_TESTS, ProgressModal } from '@/components/admin/ProgressModal';
 import { Alert, StatusPill } from '@/components/ui';
 import { post } from '@/lib/api';
@@ -7,11 +8,15 @@ import { dateTime, duration, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, useAction } from '@/components/admin/common';
 
+type Network = { download_mbps: number | null; upload_mbps: number | null; latency_ms: number | null; tested_at: string | null;
+  min_download_mbps: number; min_upload_mbps: number; passed: boolean };
+type Detections = { missing: number; submitted: number; unsent: number; approved: number; total: number };
 type Review = {
   status: 'draft' | 'submitted' | 'approved' | 'changes_pending' | 'rejected'; notes: string; submitted_at: string | null;
   reviewed_at: string | null; approved_at: string | null; is_published: boolean; agent_linked: boolean;
   pending: { rate?: { rate_cents: number; rate_unit: string; min_minutes: number; max_minutes: number } };
   missing: string[]; pending_windows: { id: string; title: string; starts_at: string; ends_at: string }[];
+  network?: Network; detections?: Detections;
 };
 type HistoryRow = { code: string; status: string; mode: string; minutes: number; starts_at: string; ends_at: string; total_cents: number;
   game: string; player: string; seconds_used: number | null; end_reason: string | null; first_connected_at: string | null };
@@ -27,6 +32,108 @@ const TEST_LABEL: Record<string, string> = { discover: 'Encontrar o console', pa
   video_audio: 'Imagem e áudio', controls: 'Controles', heartbeat: 'Agente', latency: 'Latência' };
 const RESULT_LABEL: Record<string, string> = { passed: '✓ Aprovado', failed: '✗ Falhou', not_available: '— Não se aplica' };
 
+/* ------------------------------------------------------------------ teste de internet */
+const SPEED = 'https://speed.cloudflare.com';
+const mbps = (bytes: number, ms: number) => (bytes * 8) / (ms / 1000) / 1e6;
+
+async function measureLatency() {
+  const samples: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const t = performance.now();
+    await fetch(`${SPEED}/__down?bytes=0&r=${Math.random()}`, { cache: 'no-store' });
+    samples.push(performance.now() - t);
+  }
+  return Math.round(Math.min(...samples.slice(1)));   // a primeira inclui o handshake
+}
+async function measureDownload(onProgress: (value: number) => void) {
+  const size = 12_500_000;
+  const start = performance.now();
+  let total = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    const response = await fetch(`${SPEED}/__down?bytes=${size}&r=${Math.random()}`, { cache: 'no-store' });
+    const reader = response.body?.getReader();
+    if (!reader) { total += (await response.arrayBuffer()).byteLength; return; }
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      onProgress(mbps(total, performance.now() - start));
+    }
+  }));
+  return mbps(total, performance.now() - start);
+}
+async function measureUpload() {
+  const chunk = new Uint8Array(4_000_000);
+  const start = performance.now();
+  await Promise.all(Array.from({ length: 4 }, () => fetch(`${SPEED}/__up?r=${Math.random()}`, { method: 'POST', body: chunk, cache: 'no-store' })));
+  return mbps(chunk.byteLength * 4, performance.now() - start);
+}
+
+function Meter({ icon, label, value, unit, min, lowerIsBetter = false }: {
+  icon: React.ReactNode; label: string; value: number | null; unit: string; min?: number; lowerIsBetter?: boolean;
+}) {
+  const ok = value == null || min == null ? null : lowerIsBetter ? value <= min : value >= min;
+  const fill = value == null || min == null ? 0 : Math.min(100, lowerIsBetter ? (min / Math.max(value, 1)) * 60 : (value / (min * 2)) * 100);
+  return <div className={`net-meter${ok === true ? ' ok' : ok === false ? ' low' : ''}`}>
+    <span className="net-meter-icon">{icon}</span>
+    <span className="net-meter-label">{label}</span>
+    <strong>{value == null ? '—' : value.toFixed(value >= 100 ? 0 : 1).replace('.', ',')}<small> {unit}</small></strong>
+    <span className="net-meter-bar"><i style={{ width: `${fill}%` }} /></span>
+    {min != null && <small className="net-meter-min">{lowerIsBetter ? 'Ideal até' : 'Mínimo'} {min} {unit}</small>}
+  </div>;
+}
+
+function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; network?: Network; onSaved: () => void }) {
+  const [phase, setPhase] = useState<'' | 'latency' | 'download' | 'upload' | 'saving'>('');
+  const [live, setLive] = useState<{ download: number | null; upload: number | null; latency: number | null } | null>(null);
+  const [error, setError] = useState('');
+  const shown = live ?? { download: network?.download_mbps ?? null, upload: network?.upload_mbps ?? null, latency: network?.latency_ms ?? null };
+  const minDown = network?.min_download_mbps ?? 50;
+  const minUp = network?.min_upload_mbps ?? 15;
+  const passed = live ? (live.download ?? 0) >= minDown && (live.upload ?? 0) >= minUp : !!network?.passed;
+  const tested = !!live || !!network?.tested_at;
+  async function start() {
+    setError('');
+    const result = { download: null as number | null, upload: null as number | null, latency: null as number | null };
+    setLive({ ...result });
+    try {
+      setPhase('latency'); result.latency = await measureLatency(); setLive({ ...result });
+      setPhase('download'); result.download = await measureDownload((v) => setLive({ ...result, download: v })); setLive({ ...result });
+      setPhase('upload'); result.upload = await measureUpload(); setLive({ ...result });
+      setPhase('saving');
+      await post(`/owner/consoles/${consoleId}/network-test`, { download_mbps: result.download, upload_mbps: result.upload, latency_ms: result.latency });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Não foi possível medir a internet. Verifique a conexão e tente de novo.');
+    } finally { setPhase(''); }
+  }
+  const PHASE: Record<string, string> = { latency: 'Medindo a resposta da rede…', download: 'Medindo o download…', upload: 'Medindo o upload…', saving: 'Salvando o resultado…' };
+  return <section className={`owner-test-block net-test${phase ? ' running' : ''}`}>
+    <header>
+      <span className="owner-test-icon"><Wifi size={20} aria-hidden /></span>
+      <div><h3>Internet do local do console</h3>
+        <p>Faça o teste <b>conectado na mesma internet do console</b> (de preferência pelo cabo ou perto do roteador). Mínimo de {minDown} Mbps de
+          download e {minUp} Mbps de upload: é o upload que leva a imagem do jogo até o jogador.</p></div>
+      {tested && !phase && <span className={`pill ${passed ? 'green' : 'red'}`}>{passed ? 'Internet aprovada' : 'Internet abaixo do mínimo'}</span>}
+    </header>
+    <div className="net-meters">
+      <Meter icon={<Download size={17} aria-hidden />} label="Download" value={shown.download} unit="Mbps" min={minDown} />
+      <Meter icon={<Upload size={17} aria-hidden />} label="Upload" value={shown.upload} unit="Mbps" min={minUp} />
+      <Meter icon={<Gauge size={17} aria-hidden />} label="Resposta (ping)" value={shown.latency} unit="ms" min={60} lowerIsBetter />
+    </div>
+    {phase && <p className="small net-phase" role="status"><span className="net-dot" />{PHASE[phase]}</p>}
+    {error && <Alert kind="error">{error}</Alert>}
+    {tested && !passed && !phase && <Alert kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
+      e teste de novo: a publicação só é liberada com a internet aprovada.</Alert>}
+    <div className="row">
+      <button className="btn primary" disabled={!!phase} onClick={() => void start()}>
+        <Gauge size={16} aria-hidden /> {phase ? 'Testando…' : tested ? 'Testar internet de novo' : 'Testar internet'}</button>
+      {network?.tested_at && !live && <span className="small muted">Último teste em {dateTime(network.tested_at)}</span>}
+    </div>
+  </section>;
+}
+
+/* ------------------------------------------------------------------ testes do console */
 /** Testes e diagnóstico do console (liberados depois da aprovação). A publicação só é liberada com todos aprovados. */
 function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidated: () => void }) {
   const path = `/owner/consoles/${consoleId}/diagnostics`;
@@ -40,15 +147,31 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
   // Só quando o console passa a ficar validado (não a cada renderização).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (v?.validated_at) onValidated(); }, [v?.validated_at]);
-  return <div className="stack owner-diagnostics">
-    <h3 style={{ margin: 0 }}>Testes e diagnóstico</h3>
+  const results = d?.run && !activeRun ? d.run.results : [];
+  return <section className="owner-test-block">
+    <header>
+      <span className="owner-test-icon"><ShieldCheck size={20} aria-hidden /></span>
+      <div><h3>Conexão com o console</h3>
+        <p>Deixe o console ligado (ou em repouso com Remote Play ativado) e a conta PSN conectada. O teste aplica a configuração, aguarda a
+          conexão e confere imagem, áudio, controles e o agente. Pela PSN pode levar alguns minutos.</p></div>
+      {v?.validated_at && <span className="pill green">Console aprovado</span>}
+    </header>
     {msg}
-    {v?.validated_at ? <Alert kind="ok">Todos os testes aprovados em {dateTime(v.validated_at)}. O console pode ser publicado.</Alert>
-      : <p className="small muted" style={{ margin: 0 }}>Deixe o console ligado (ou em repouso com Remote Play ativado) e a conta PSN conectada.
-        O teste aplica a configuração, aguarda a conexão e confere imagem, áudio, controles e o agente. Pela PSN pode levar alguns minutos.</p>}
+    {v?.validated_at && <Alert kind="ok">Todos os testes aprovados em {dateTime(v.validated_at)}.</Alert>}
+    {results.length > 0 && <ul className="owner-test-grid">{results.map((t) => {
+      const state = t.blocked_by ? 'skipped' : t.in_progress ? 'running' : t.result;
+      return <li key={t.test_type} className={state}>
+        {state === 'passed' ? <CheckCircle2 size={18} aria-hidden /> : state === 'failed' ? <XCircle size={18} aria-hidden /> : <CircleDashed size={18} aria-hidden />}
+        <div><b>{TEST_LABEL[t.test_type] ?? t.test_type}</b>
+          <span>{t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : RESULT_LABEL[t.result]?.replace(/^\S+\s/, '') ?? t.result}</span>
+          {t.result !== 'passed' && t.message && <small>{t.message}</small>}</div>
+      </li>;
+    })}</ul>}
+    {d?.run?.status === 'cancelled' && !activeRun && <p className="small muted" style={{ margin: 0 }}>Diagnóstico cancelado.</p>}
+    {d?.run?.error && !activeRun && <Alert kind="error">{d.run.error}</Alert>}
     <div><button className="btn primary" disabled={busy || !!activeRun} onClick={() => run(async () => {
       await post(path); await diag.reload();
-    })}>{activeRun ? 'Testando…' : v?.validated_at ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
+    })}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
     {activeRun && <ProgressModal
       status={activeRun.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun.status === 'running'
         ? currentTest === 'connection' && v?.network_route === 'internet_psn' ? 'Aguardando a conexão com o console pela PSN. Isso pode levar alguns minutos.' : 'Executando diagnóstico…'
@@ -74,37 +197,50 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
           await diag.reload();
         });
       }} />}
-    {d?.run && !activeRun && <ul className="small owner-tests">{d.run.results.map((t) => <li key={t.test_type} className={t.result}>
-      <b>{TEST_LABEL[t.test_type] ?? t.test_type}</b>: {t.blocked_by ? 'Não executado' : t.in_progress ? 'Conexão ainda em tentativa' : RESULT_LABEL[t.result] ?? t.result}
-      {t.result !== 'passed' && t.message ? ` — ${t.message}` : ''}</li>)}
-      {d.run.status === 'cancelled' && <li>Diagnóstico cancelado.</li>}
-      {d.run.error && <li className="failed">{d.run.error}</li>}</ul>}
-  </div>;
+  </section>;
+}
+
+/* ------------------------------------------------------------------ publicação */
+function PublishChecklist({ items }: { items: { label: string; ok: boolean; hint?: string }[] }) {
+  return <ul className="publish-checklist">{items.map((item) => <li key={item.label} className={item.ok ? 'ok' : ''}>
+    {item.ok ? <CheckCircle2 size={18} aria-hidden /> : <CircleDashed size={18} aria-hidden />}
+    <div><b>{item.label}</b>{item.hint && !item.ok && <small>{item.hint}</small>}</div>
+  </li>)}</ul>;
 }
 
 /** Situação da validação do console pela equipe + ações do proprietário + filas/sessões que o console teve. */
 export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished }: {
   consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void;
 }) {
-  const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, 15000);
+  const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
   const { run, msg, busy } = useAction();
   const r = review.data;
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
   const validated = !!diag.data?.validation?.validated_at;
   const pendingWindows = !!r?.pending_windows.length;
+  const det = r?.detections;
+  const detectionsApproved = !!det && det.total > 0 && det.approved === det.total;
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
-  return <section className="card stack" id="validacao">
-    <div className="spread"><h2 style={{ margin: 0 }}>{phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação'}</h2><div className="row">
-      {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
-      <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
-        await Promise.all([review.reload(), diag.reload()]); onChange();
-      }, 'Status atualizado.')}>Atualizar status</button>
-    </div></div>
+  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed;
+  const title = phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação';
+  const Icon = phase === 'review' ? Send : phase === 'test' ? ShieldCheck : Rocket;
+  return <section className={`card stack owner-review-card phase-${phase}`} id="validacao">
+    <div className="spread owner-review-head">
+      <div className="row" style={{ gap: 12 }}><span className="owner-test-icon"><Icon size={20} aria-hidden /></span>
+        <h2 style={{ margin: 0 }}>{title}</h2></div>
+      <div className="row">
+        {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
+        <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
+          await Promise.all([review.reload(), diag.reload()]); onChange();
+        }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
+      </div></div>
     {msg}{review.error && <Alert kind="error">{review.error.message}</Alert>}
     {r && <>
-      {phase === 'review' && r.status === 'submitted' && <p className="small muted">O cadastro foi enviado. A aba Teste será liberada após a aprovação da equipe.</p>}
-      {phase === 'review' && r.status === 'approved' && <p className="small muted">Cadastro aprovado. Abra a aba Teste para validar o console.</p>}
+      {phase === 'review' && r.status === 'submitted' && <p className="small muted" style={{ margin: 0 }}>O cadastro foi enviado. A aba Teste será liberada após a aprovação da equipe.</p>}
+      {phase === 'review' && r.status === 'approved' && <p className="small muted" style={{ margin: 0 }}>Cadastro aprovado. Abra a aba Teste para validar o console.</p>}
+      {phase === 'review' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && r.missing.length === 0 &&
+        <p className="small muted" style={{ margin: 0 }}>Tudo pronto. Confira o resumo abaixo e envie o cadastro para a equipe aprovar.</p>}
       {r.status === 'rejected' && <div className="owner-review-rejected" role="alert">
         <strong>Cadastro reprovado pela equipe{r.reviewed_at ? ` em ${dateTime(r.reviewed_at)}` : ''}</strong>
         <span className="owner-review-notes-label">Observações da equipe</span>
@@ -113,10 +249,10 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       </div>}
       {r.notes && !['rejected', 'approved'].includes(r.status) && <div className="owner-review-notes">
         <span className="owner-review-notes-label">Observações da equipe</span><p>{r.notes}</p></div>}
-      {r.status === 'changes_pending' && <p className="small muted">{pendingWindows
+      {r.status === 'changes_pending' && <p className="small muted" style={{ margin: 0 }}>{pendingWindows
         ? 'O jogo já está vinculado. Clique em “Enviar para análise” para a equipe aprovar o período.'
         : 'Clique em “Enviar para análise” para a equipe validar as alterações.'}</p>}
-      {r.status === 'submitted' && pendingWindows && <p className="small muted">O jogo já está vinculado. Aguarde a aprovação do período pela equipe.</p>}
+      {r.status === 'submitted' && pendingWindows && <p className="small muted" style={{ margin: 0 }}>O jogo já está vinculado. Aguarde a aprovação do período pela equipe.</p>}
       {(r.pending.rate || r.pending_windows.length > 0) && <div className="small">
         <b>Aguardando validação:</b>
         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
@@ -124,20 +260,35 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
             ({r.pending.rate.min_minutes} a {r.pending.rate.max_minutes} min)</li>}
           {r.pending_windows.map((w) => <li key={w.id}>{w.title}: {dateTime(w.starts_at)} – {dateTime(w.ends_at)}</li>)}
         </ul></div>}
-      {r.missing.length > 0 && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <div className="small muted">
-        Pendências para enviar <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{r.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+      {r.missing.length > 0 && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <div className="owner-missing">
+        <b>Pendências para enviar</b><ul>{r.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+      {phase === 'publish' && r.approved_at && !r.is_published && det && <PublishChecklist items={[
+        { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste.' },
+        { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste de internet na aba Teste.' },
+        { label: `Jogos reconhecidos (${det.total - det.missing}/${det.total})`, ok: det.total > 0 && det.missing === 0, hint: 'Clique em “Reconhecer jogo” em cada jogo abaixo.' },
+        { label: 'Reconhecimento aprovado pela equipe', ok: detectionsApproved,
+          hint: det.submitted > 0 ? 'Enviado: aguarde a equipe conferir os prints.' : 'Envie o reconhecimento para a equipe aprovar.' },
+        { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
+      ]} />}
       <div className="row">
         {phase !== 'test' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <button className="btn primary" disabled={busy || r.missing.length > 0}
-          onClick={() => act('submit', 'Enviado para análise. A equipe foi avisada.')}>Enviar para análise</button>}
+          onClick={() => act('submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</button>}
         {phase !== 'test' && r.status === 'submitted' && <button className="btn" disabled={busy} onClick={() => act('withdraw', 'Envio cancelado: você pode editar de novo.')}>Cancelar envio para editar</button>}
-        {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn primary" disabled={busy || !validated || pendingWindows} title={pendingWindows ? 'O período do jogo aguarda aprovação' : validated ? undefined : 'Rode os testes e o diagnóstico primeiro'}
+        {phase === 'publish' && r.approved_at && !r.is_published && det && det.unsent > 0 && det.missing === 0 &&
+          <button className="btn primary" disabled={busy} onClick={() => act('launch-scripts/submit', 'Reconhecimento enviado. A equipe vai conferir os prints.')}>
+            <Send size={16} aria-hidden /> Enviar reconhecimento para aprovação</button>}
+        {phase === 'publish' && r.approved_at && !r.is_published && <button className="btn orange" disabled={busy || !canPublish}
+          title={canPublish ? undefined : 'Conclua os itens da lista acima'}
           onClick={() => run(async () => {
             await post(`/owner/consoles/${consoleId}/publish`);
             onPublished?.();
-          })}>Publicar para aluguel</button>}
+          })}><Rocket size={16} aria-hidden /> Publicar para aluguel</button>}
         {phase === 'publish' && r.is_published && <button className="btn" disabled={busy} onClick={() => act('unpublish', 'Console fora do ar para novas reservas.')}>Tirar do ar</button>}
       </div>
-      {phase === 'test' && r.approved_at && <Diagnostics key={consoleId} consoleId={consoleId} onValidated={() => { review.reload(); diag.reload(); onChange(); }} />}
+      {phase === 'test' && r.approved_at && <>
+        <NetworkTest consoleId={consoleId} network={r.network} onSaved={() => { review.reload(); onChange(); }} />
+        <Diagnostics key={consoleId} consoleId={consoleId} onValidated={() => { review.reload(); diag.reload(); onChange(); }} />
+      </>}
     </>}
   </section>;
 }

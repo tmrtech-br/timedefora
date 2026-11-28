@@ -1,4 +1,5 @@
 'use client';
+import { CalendarRange, Clock3, Library, Pause, Pencil, Tag, Timer } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, StatusPill } from '@/components/ui';
 import { patch, post, put } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
@@ -14,6 +15,7 @@ type Games = { games: { id: string; title: string }[]; assignments: GameWindow[]
   owned_games?: { id: string; title: string; status?: string }[] };
 type Rate = { min_minutes: number; max_minutes: number; rate_unit: 'minute' | 'hour'; rate_cents: number; paused?: boolean };
 const DEFAULT_RATE: Rate = { min_minutes: 10, max_minutes: 120, rate_unit: 'minute', rate_cents: 100 };
+const sessionCost = (rate: Rate, minutes: number) => Math.round(rate.rate_unit === 'hour' ? rate.rate_cents * minutes / 60 : rate.rate_cents * minutes);
 
 function Price({ consoleId, value, locked, approved, onSaved }: { consoleId: string; value: Rate | null; locked: boolean; approved: boolean; onSaved: () => void }) {
   const [rate, setRate] = useDraftValue<Rate>('rate', value ?? DEFAULT_RATE);
@@ -22,10 +24,21 @@ function Price({ consoleId, value, locked, approved, onSaved }: { consoleId: str
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
   return <div className="stack">{msg}{deletion.dialog}
-    {value && <div className="stack">
-      <p style={{ margin: 0 }}><strong>{value.paused ? 'Aluguel pausado' : 'Preço em vigor'}</strong> · {money(value.rate_cents)} por {value.rate_unit === 'hour' ? 'hora' : 'minuto'} · sessões de {value.min_minutes} a {value.max_minutes} min</p>
-      <div className="row">
-        <button className="btn sm" disabled={busy || locked} onClick={() => setEditing(true)}>Alterar preço</button>
+    {value && <div className={`owner-price${value.paused ? ' paused' : ''}`}>
+      <div className="owner-price-hero">
+        <span className="owner-price-badge">{value.paused ? <><Pause size={13} aria-hidden /> Aluguel pausado</> : <><Tag size={13} aria-hidden /> Preço em vigor</>}</span>
+        <div className="owner-price-value"><strong>{money(value.rate_cents)}</strong><span>/ {value.rate_unit === 'hour' ? 'hora' : 'minuto'}</span></div>
+        <p>Valor que o jogador paga pelo tempo de uso do console.</p>
+      </div>
+      <dl className="owner-price-facts">
+        <div><dt><Clock3 size={15} aria-hidden /> Cobrança</dt><dd>Por {value.rate_unit === 'hour' ? 'hora' : 'minuto'}</dd></div>
+        <div><dt><Timer size={15} aria-hidden /> Sessão mínima</dt><dd>{value.min_minutes} min</dd>
+          <small>{money(sessionCost(value, value.min_minutes))} por sessão</small></div>
+        <div><dt><CalendarRange size={15} aria-hidden /> Sessão máxima</dt><dd>{value.max_minutes} min</dd>
+          <small>{money(sessionCost(value, value.max_minutes))} por sessão</small></div>
+      </dl>
+      <div className="row owner-price-actions">
+        <button className="btn sm" disabled={busy || locked || editing} onClick={() => setEditing(true)}><Pencil size={14} aria-hidden /> Alterar preço</button>
         <button className="btn sm" disabled={busy} onClick={() => run(async () => { await patch(`/owner/consoles/${consoleId}/availability`, { paused: !value.paused }); onSaved(); },
           value.paused ? 'Aluguel retomado.' : 'Aluguel pausado: novas reservas bloqueadas.')}>{value.paused ? 'Retomar aluguel' : 'Pausar aluguel'}</button>
         {!approved && <button className="btn sm danger" disabled={busy || locked} onClick={() => deletion.remove(`/owner/consoles/${consoleId}/availability`, 'Excluir o preço?',
@@ -54,18 +67,20 @@ function Price({ consoleId, value, locked, approved, onSaved }: { consoleId: str
   </div>;
 }
 
-export function OwnerPrice({ console: current, onReviewChange }: { console: OwnerConsole; onReviewChange: () => void }) {
+export function OwnerPrice({ console: current, onReviewChange, actions }: { console: OwnerConsole; onReviewChange: () => void; actions?: React.ReactNode }) {
   const rate = useApi<Rate | null>(`/owner/consoles/${current.id}/availability`);
   return <div className="card stack">
     {rate.loading ? <Loading /> : rate.error ? <ErrorBox error={rate.error} onRetry={rate.reload} /> :
       <Price consoleId={current.id} value={rate.data} locked={current.review_status === 'submitted'}
         approved={!!current.approved_at} onSaved={() => { void rate.reload(); onReviewChange(); }} />}
+    {actions && <div className="owner-step-actions">{actions}</div>}
   </div>;
 }
 
 /** Cadastro de jogos e vínculo aos períodos do console. */
-export default function OwnerGames({ consoles, selected, setSelected, onReviewChange, wizard = false, onSaveDraft }: {
+export default function OwnerGames({ consoles, selected, setSelected, onReviewChange, wizard = false, onSaveDraft, actions }: {
   consoles: OwnerConsole[] | null; selected: string; setSelected: (id: string) => void; onReviewChange: () => void; wizard?: boolean; onSaveDraft?: () => void;
+  actions?: React.ReactNode;
 }) {
   const current = consoles?.find((c) => c.id === selected);
   const games = useApi<Games>(current ? `/owner/consoles/${current.id}/games` : null);
@@ -81,7 +96,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
     {msg}{deletion.dialog}{locked && <Alert kind="info">Console em análise: para editar, cancele o envio em Cadastro de console.</Alert>}
     {current && games.data && <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Jogos</h2>
-        {!locked && <NewRecord title="Cadastrar jogo">{(close) => <form className="stack" onSubmit={(e) => {
+        {!locked && <NewRecord title="Cadastrar jogo" wide>{(close) => <form className="stack" onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
             const g = await post<{ id: string }>(`/owner/consoles/${current.id}/game-drafts`, gameRegistrationBody(gameDraft));
@@ -116,17 +131,20 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           await post(`/owner/consoles/${current.id}/submit`);
           onReviewChange();
         }, 'Alterações enviadas para análise.')}>Enviar alterações para análise</button></div>}
-      <DataTable rows={games.data.assignments} empty="Nenhum período cadastrado."
+      <DataTable limit={3} rows={games.data.assignments} empty="Nenhum período cadastrado."
         cols={[['Jogo', (a) => a.title.replace(/ \(aguardando validação\)$/, '')], ['De', (a) => dateTime(a.starts_at)], ['Até', (a) => dateTime(a.ends_at)],
           ['Situação', (a) => a.status === 'pending_review' ? 'Período aguardando aprovação' : a.game_status === 'draft' ? 'Jogo em revisão' : 'Período ativo'],
           ['', (a) => !locked && <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${current.id}/games/${a.id}`, `Excluir o período de ${a.title}?`,
             (request) => run(async () => { await request(); await games.reload(); }, 'Período excluído.'), 'Não é possível excluir um período com reservas.')}>Excluir</button>]]} />
       {games.data.assignments.length > 0 && <p className="small muted" style={{ margin: 0 }}>Depois da aprovação e dos testes, reconheça cada jogo na aba Detectar jogo
         para o sistema abrir e confirmar o jogo sozinho a cada aluguel.</p>}
-      {owned.length > 0 && <><h3 style={{ margin: '6px 0 0' }}>Meus jogos</h3>
-        <DataTable rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <StatusPill status={g.status ?? 'draft'} />],
+      {owned.length > 0 && <div className="owner-games-owned">
+        <div className="owner-section-divider" role="separator"><span><Library size={15} aria-hidden /> Meus jogos</span></div>
+        <p className="small muted" style={{ margin: 0 }}>Jogos que você cadastrou. Vincule cada um a um período acima para ele entrar no aluguel.</p>
+        <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <StatusPill status={g.status ?? 'draft'} />],
           ['', (g) => !locked && <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
-            (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.')}>Excluir jogo</button>]]} /></>}
+            (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.')}>Excluir jogo</button>]]} /></div>}
+      {actions && <div className="owner-step-actions">{actions}</div>}
     </div>}
   </section>;
 }
