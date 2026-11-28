@@ -77,7 +77,7 @@ function Catalog() {
         : data && data.length ? (
           <div className="games-grid" style={{ marginLeft: 0 }}>
             {data.map((g) => <div key={g.id}><GameCard g={g} favorite={favs.data?.includes(g.id)} onFavorite={toggleFav} />
-              <div className="small muted" style={{ padding: '4px 2px' }}>{g.status_label}{g.starting_price_cents != null && ` · a partir de ${money(g.starting_price_cents)}`}</div></div>)}
+              <div className="small muted" style={{ padding: '4px 2px' }}>{g.status_label}{!g.coming_soon && g.starting_price_cents != null && ` · a partir de ${money(g.starting_price_cents)}`}</div></div>)}
           </div>
         ) : !error && <Empty>Nenhum jogo encontrado para estes filtros.</Empty>}
     </>

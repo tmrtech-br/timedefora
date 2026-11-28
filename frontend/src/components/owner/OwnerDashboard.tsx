@@ -1,13 +1,13 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { FileDown } from 'lucide-react';
+import { CalendarCheck, CircleDollarSign, Clock3, FileDown, Gamepad2, Hourglass, PieChart, TrendingUp, Wallet } from 'lucide-react';
 import { Alert } from '@/components/ui';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { DataTable } from '@/components/admin/common';
 import DateFilter from '@/components/DateFilter';
-import { BarChart } from './shared';
+import { BarList, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 
 type Row = { code: string; status: string; minutes: number; total_cents: number; starts_at: string; game: string; console: string; day: string;
   seconds_used: number | null; end_reason: string | null; owner_cents: number | null; settlement_status: string | null; payout_status: string | null };
@@ -44,6 +44,17 @@ export default function OwnerDashboard() {
     rows.forEach((r) => { const x = m.get(r.game) ?? { min: 0, c: 0 }; x.min += Math.round((r.seconds_used ?? 0) / 60); x.c += r.owner_cents ?? 0; m.set(r.game, x); });
     return [...m.entries()].sort((a, b) => b[1].c - a[1].c);
   }, [rows]);
+  // Série diária contínua (dias sem reserva aparecem com zero).
+  const series = useMemo(() => {
+    if (!rep.data) return [];
+    const out: { day: string; n: number; c: number }[] = [];
+    const found = new Map(byDay.map((d) => [d.day, d]));
+    for (let t = Date.parse(rep.data.date_from + 'T12:00:00Z'); t <= Date.parse(rep.data.date_to + 'T12:00:00Z') && out.length < 400; t += 864e5) {
+      const iso = new Date(t).toISOString().slice(0, 10);
+      out.push(found.get(iso) ?? { day: iso, n: 0, c: 0 });
+    }
+    return out;
+  }, [rep.data, byDay]);
   const byStatus = useMemo(() => {
     const m = new Map<string, number>();
     rows.forEach((r) => m.set(STATUS[r.status] ?? r.status, (m.get(STATUS[r.status] ?? r.status) ?? 0) + 1));
@@ -74,23 +85,39 @@ export default function OwnerDashboard() {
       <button className="btn" disabled={!rep.data} onClick={exportPdf}><FileDown size={16} aria-hidden />Exportar PDF</button>
     </div>
     {rep.error && <Alert kind="error">{rep.error.message}</Alert>}
-    {rep.data && <p className="small muted" style={{ margin: 0 }}>Período: {day(rep.data.date_from)} a {day(rep.data.date_to)} (padrão: últimos 30 dias)</p>}
-    <div className="kpis owner-kpis">
-      <div className="card kpi"><span>Reservas</span><strong>{k.reservas}</strong></div>
-      <div className="card kpi"><span>Sessões concluídas</span><strong>{k.sessoes}</strong></div>
-      <div className="card kpi"><span>Minutos jogados</span><strong>{k.minutos}</strong></div>
-      <div className="card kpi"><span>Faturamento</span><strong>{money(k.faturamento)}</strong></div>
-      <div className="card kpi"><span>Meu ganho</span><strong>{money(k.ganho)}</strong></div>
-      <div className="card kpi"><span>Recebido</span><strong>{money(k.recebido)}</strong></div>
-      <div className="card kpi"><span>A receber</span><strong>{money(k.aReceber)}</strong></div>
-      <div className="card kpi"><span>Aproveitamento do tempo</span><strong>{k.ocupacaoMedia}%</strong></div>
-    </div>
-    <div className="grid2">
-      <div className="card"><BarChart title="Meu ganho por dia" data={byDay.map((d) => ({ label: day(d.day), value: d.c }))} format={money} /></div>
-      <div className="card"><BarChart title="Meu ganho por jogo" data={byGame.map(([g, x]) => ({ label: g, value: x.c }))} format={money} /></div>
-      <div className="card"><BarChart title="Minutos jogados por jogo" data={byGame.map(([g, x]) => ({ label: g, value: x.min }))} format={(v) => `${v} min`} /></div>
-      <div className="card"><BarChart title="Reservas por situação" data={byStatus} format={(v) => String(v)} /></div>
-    </div>
+    {rep.data && <header className="viz-hero">
+      <div><span className="viz-hero-eyebrow"><i aria-hidden />Meu console</span><h1>Dashboard</h1>
+        <p>{day(rep.data.date_from)} a {day(rep.data.date_to)}{filters.date_from || filters.date_to ? '' : ' · últimos 30 dias'}</p></div>
+      <div className="viz-hero-actions"><span className="viz-chip"><i style={{ background: STATUS_TONE.good }} />Recebido <b>{money(k.recebido)}</b></span>
+        <span className="viz-chip"><i style={{ background: STATUS_TONE.warning }} />A receber <b>{money(k.aReceber)}</b></span></div>
+    </header>}
+    {!rep.data && !rep.error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 118 }} />)}</div>}
+    {rep.data && <>
+      <div className="viz-kpis">
+        <KpiCard index={0} icon={Wallet} tone={SERIES[1]} label="Meu ganho" value={money(k.ganho)} spark={series.map((d) => d.c)} hint={`Recebido ${money(k.recebido)}`} />
+        <KpiCard index={1} icon={CircleDollarSign} tone={SERIES[0]} label="Faturamento das sessões" value={money(k.faturamento)} />
+        <KpiCard index={2} icon={CalendarCheck} tone={SERIES[3]} label="Reservas" value={String(k.reservas)} spark={series.map((d) => d.n)} hint={`${k.sessoes} concluídas`} />
+        <KpiCard index={3} icon={Clock3} tone={SERIES[2]} label="Minutos jogados" value={k.minutos.toLocaleString('pt-BR')} />
+        <KpiCard index={4} icon={Hourglass} tone={SERIES[4]} label="A receber" value={money(k.aReceber)} hint="Liberado após cada sessão concluída" />
+      </div>
+      <div className="viz-grid">
+        <VizCard index={1} className="viz-span-8" title="Meu ganho por dia" subtitle="Passe o mouse para ver cada dia" icon={TrendingUp}>
+          <TrendChart title="Meu ganho por dia" labels={series.map((d) => day(d.day))} format={money} axis={moneyAxis}
+            series={[{ key: 'ganho', label: 'Meu ganho', color: SERIES[1], values: series.map((d) => d.c) }]} />
+        </VizCard>
+        <VizCard index={2} className="viz-span-4" title="Reservas por situação" icon={PieChart}>
+          {byStatus.length ? <Donut center={String(k.reservas)} sub="reservas" parts={byStatus.slice(0, 5).map((x, i) => ({ ...x, color: SERIES[i % SERIES.length] }))} />
+            : <p className="small muted viz-empty">Nenhuma reserva no período.</p>}
+          <Gauge value={k.ocupacaoMedia} label="Aproveitamento do tempo" color={STATUS_TONE.good} />
+        </VizCard>
+        <VizCard index={3} className="viz-span-6" title="Meu ganho por jogo" icon={Gamepad2}>
+          <BarList rows={byGame.map(([g, x]) => ({ label: g, value: x.c }))} format={money} color={SERIES[0]} />
+        </VizCard>
+        <VizCard index={4} className="viz-span-6" title="Minutos jogados por jogo" icon={Clock3}>
+          <BarList rows={byGame.map(([g, x]) => ({ label: g, value: x.min }))} format={(v) => `${v} min`} color={SERIES[3]} />
+        </VizCard>
+      </div>
+    </>}
     <div className="card"><h3 style={{ marginTop: 0 }}>Reservas do período</h3>
       <DataTable limit={10} rows={rep.data?.rows ?? null} error={rep.error?.message} empty="Nenhuma reserva no período."
         cols={[['Reserva', (r) => r.code], ['Jogo', (r) => r.game], ['Console', (r) => r.console], ['Início', (r) => dateTime(r.starts_at)],

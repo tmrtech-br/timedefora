@@ -69,6 +69,8 @@ def expire_stale_holds(conn, console_ids: list | None = None, expired_consoles: 
 def game_sellable(conn, game: dict) -> None:
     if game is None or game['deleted_at'] or game['status'] != 'published':
         raise not_found('Jogo indisponível.')
+    if game.get('is_coming_soon'):
+        raise AppError(409, 'coming_soon', 'Este jogo chega em breve: ainda não está disponível para reserva.')
     if not get_settings(conn).get('game_image_rights_enabled'):
         return   # parâmetro "Direitos de imagem e licença" desligado: a venda não exige licença comercial
     if game['commercial_license_status'] != 'authorized' and not (game['is_demo'] and app_settings.allow_demo_sales):

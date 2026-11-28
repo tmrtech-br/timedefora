@@ -66,7 +66,8 @@ export function TrendChart({ labels, series, format = (v) => nf.format(v), axis 
   const n = labels.length;
   const x = (i: number) => L + (n <= 1 ? (W - L - R) / 2 : (i / (n - 1)) * (W - L - R));
   const y = (v: number) => T + (1 - v / max) * (H - T - B);
-  const ticks = [0, .25, .5, .75, 1].map((t) => t * max);
+  const empty = series.every((x) => x.values.every((v) => !v));
+  const ticks = empty ? [0] : [0, .25, .5, .75, 1].map((t) => t * max);
   const step = Math.max(1, Math.ceil(n / 8));
   function move(e: React.PointerEvent) {
     const svg = ref.current;
@@ -87,7 +88,7 @@ export function TrendChart({ labels, series, format = (v) => nf.format(v), axis 
           <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="viz-grid" />
           <text x={L - 8} y={y(t) + 4} className="viz-axis" textAnchor="end">{axis(t)}</text>
         </g>)}
-        {labels.map((l, i) => i % step === 0 || i === n - 1 ? <text key={i} x={x(i)} y={H - 8} className="viz-axis" textAnchor="middle">{l}</text> : null)}
+        {labels.map((l, i) => (i % step === 0 && n - 1 - i >= step / 2) || i === n - 1 ? <text key={i} x={x(i)} y={H - 8} className="viz-axis" textAnchor="middle">{l}</text> : null)}
         {series.map((s) => {
           const line = s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
           return <g key={s.key} className="viz-series">

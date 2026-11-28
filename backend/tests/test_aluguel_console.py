@@ -101,3 +101,26 @@ def test_agentes_listam_liberacao_para_proprietarios(world):
     assert sup.patch(f'/admin/agents/{aid}', json={'available_to_owners': True}).status_code == 200
     row = next(a for a in sup.get('/admin/agents').json() if a['id'] == aid)
     assert row['available_to_owners'] is True
+
+
+def test_jogo_em_breve_aparece_mas_nao_vende(world, freeze):
+    from conftest import at, reserve
+    sup, _ = admin_api('chefe_breve')
+    gid = str(world['game']['id'])
+    assert sup.patch(f'/admin/games/{gid}', json={'is_coming_soon': True}).status_code == 200
+    from fastapi.testclient import TestClient
+    from app.main import app
+    c = TestClient(app)
+    slug = world['game']['slug']
+    detail = c.get(f'/catalog/games/{slug}').json()
+    assert detail['coming_soon'] is True and detail['status'] == 'coming_soon' and detail['status_label'] == 'Em breve'
+    freeze(at(2, 8, 0))
+    r = reserve(login(make_user('quer_jogar_breve')), world, 10)
+    assert r.status_code == 409 and r.json()['code'] == 'coming_soon'
+
+
+def test_superadmin_ve_portal_de_dono_sem_aceite_vigente(world):
+    sup, _ = admin_api('chefe_vista')
+    owner = make_user('dono_sem_aceite', roles=('client', 'owner'))
+    assert login(owner).get('/owner/consoles').status_code == 403
+    assert sup.get('/owner/consoles', headers={'X-View-Owner': str(owner['id'])}).status_code == 200

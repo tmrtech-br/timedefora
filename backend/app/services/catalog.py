@@ -85,7 +85,10 @@ def card(conn, g: dict) -> dict:
             'banner_url': g['banner_url'], 'short_description': g['short_description'],
             'platforms': [{'code': p['code'], 'name': p['name'], 'family': p['family']} for p in plats],
             'genres': genre_labels(conn, g['id']), 'release_date': g['release_date'].isoformat() if g['release_date'] else None,
-            'is_demo': g['is_demo'], **live}
+            'is_demo': g['is_demo'], **live,
+            **({'status': 'coming_soon', 'status_label': 'Em breve', 'queue_size': 0, 'estimated_wait_minutes': None,
+                'next_start_at': None} if g.get('is_coming_soon') else {}),
+            'coming_soon': bool(g.get('is_coming_soon'))}
 
 
 PLATFORM_ON = """(not exists (select 1 from game_platforms gp where gp.game_id=games.id)
@@ -96,10 +99,11 @@ PLATFORM_ON = """(not exists (select 1 from game_platforms gp where gp.game_id=g
 def published_games(conn) -> list[dict]:
     """Jogos publicados, exceto os que só existem em plataformas desligadas nos Parâmetros."""
     return conn.execute(f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} "
-                        "order by featured_rank nulls last, title", (disabled_platforms(conn),)).fetchall()
+                        "order by is_coming_soon, featured_rank nulls last, title", (disabled_platforms(conn),)).fetchall()
 
 
 def featured(conn, games: list[dict]) -> tuple[dict | None, str]:
+    games = [g for g in games if not g.get('is_coming_soon')]   # "Em breve" nunca vira destaque da home
     manual = [g for g in games if g['featured_manual']]
     if manual:
         return manual[0], 'Destaque da semana'

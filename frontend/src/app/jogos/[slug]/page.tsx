@@ -142,7 +142,7 @@ export default function GamePage() {
   return (
     <div className="stack">
       {g.is_demo && <Alert kind="warn">Jogo de demonstração: console e pagamento <b>simulados</b>. Exploração comercial ainda não autorizada.</Alert>}
-      <div className="game-top">
+      <div className={`game-top${g.coming_soon ? " game-top-full" : ""}`}>
       <section className={`game-hero${banner ? ' has-banner' : ''}`}
         style={banner ? { '--game-banner': `url(${JSON.stringify(banner)})` } as React.CSSProperties : undefined}>
         {artwork ? <img src={artwork} alt={`Capa de ${g.title}`} onError={() => setFailedArt((urls) => [...urls, artwork])} />
@@ -160,7 +160,7 @@ export default function GamePage() {
           {g.requirements && <p className="small muted" style={{ margin: 0 }}>Requisitos de conexão: {g.requirements}</p>}
         </div>
       </section>
-      <section className="card game-availability" aria-labelledby="t-disp">
+      {!g.coming_soon && <section className="card game-availability" aria-labelledby="t-disp">
         <h2 id="t-disp"><CalendarClock size={18} aria-hidden /> Disponibilidade e fila</h2>
         <p className="small muted">{g.availability.notice}</p>
         {g.availability.consoles.map((c) => (
@@ -175,10 +175,16 @@ export default function GamePage() {
             </details>}
           </div>
         ))}
-      </section>
+      </section>}
       </div>
 
-      <div className="grid2">
+      {g.coming_soon ? <section className="card soon-panel" id="reservar" aria-labelledby="t-soon">
+        <span className="soon-ribbon static">Em breve</span>
+        <h2 id="t-soon">{g.title} chega em breve à timedefora</h2>
+        <p className="muted">Estamos preparando os consoles para este jogo. Favorite para acompanhar e ser um dos primeiros a jogar quando abrirmos as reservas.</p>
+        <div className="row"><button className="btn primary" onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</button>
+          <Link className="btn" href="/jogos">Ver jogos disponíveis</Link></div>
+      </section> : <div className="grid2">
         <section className="card" id="reservar" aria-labelledby="t-reservar">
           <h2 id="t-reservar">Escolha seu tempo</h2>
           {g.availability.consoles.length === 0 && <Alert kind="warn">Nenhum console disponível para este jogo no momento.</Alert>}
@@ -265,7 +271,7 @@ export default function GamePage() {
           {g.public_stream && <ShareStream title={g.title} live={g.public_stream.status === 'live'} />}
           <p className="small dim">Somente espectadores — este player não envia comandos ao console.</p>
         </section>
-      </div>
+      </div>}
 
     </div>
   );

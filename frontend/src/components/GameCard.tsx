@@ -10,7 +10,8 @@ export function platformLabel(g: G) {
 
 export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void }) {
   return (
-    <article className="game-card">
+    <article className={`game-card${g.coming_soon ? ' coming-soon' : ''}`}>
+      {g.coming_soon && <span className="soon-ribbon">Em breve</span>}
       <div className="game-art" style={g.cover_url ? { backgroundImage: `url(${g.cover_url})` } : undefined}>
         {!g.cover_url && <span className="ph"><Gamepad2 size={34} aria-hidden /></span>}
         {onFavorite && (
@@ -23,7 +24,7 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
         <strong title={g.title}>{g.title}</strong>
         <div className="game-meta">
           <span><Gamepad2 aria-hidden />{platformLabel(g)}</span>
-          <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>
+          {g.coming_soon ? <span className="soon-label">Em breve</span> : <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>}
         </div>
         <Link className="btn-card" href={`/jogos/${g.slug}`} onClick={() => rememberGamePreview(g)} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
       </div>

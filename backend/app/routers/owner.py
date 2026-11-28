@@ -40,6 +40,7 @@ def invited_owner(request: Request, p: Principal = Depends(verified_user)) -> Pr
             if not one(conn, '''select 1 from users u join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
                                 join roles r on r.id=ra.role_id and r.code='owner' where u.id=%s and u.deleted_at is null''', (owner_id,)):
                 raise not_found('Proprietário não encontrado.')
+        request.state.owner_view_by_staff = True
         return replace(p, user_id=str(owner_id), roles={'owner'})
     if 'owner' not in p.roles or p.is_staff:
         raise forbidden()
@@ -115,7 +116,9 @@ def enroll(body: EnrollmentIn, p: Principal = Depends(invited_owner)):
     return {'ok': True}
 
 
-def enrolled_owner(p: Principal = Depends(invited_owner)) -> Principal:
+def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> Principal:
+    if getattr(request.state, 'owner_view_by_staff', False):
+        return p   # visualização somente leitura da equipe: não depende do aceite do proprietário
     with tx() as conn:
         accepted = one(conn, '''
             select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
@@ -123,7 +126,7 @@ def enrolled_owner(p: Principal = Depends(invited_owner)) -> Principal:
               and d.is_current
         ''', (p.user_id,))
     if not accepted:
-        raise forbidden('Aceite os termos vigentes para acessar o portal.')
+        raise forbidden('Aceite a versão vigente dos termos do proprietário para acessar o portal.')
     return p
 
 

@@ -10,7 +10,7 @@ import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
 
 export type Game = Record<string, unknown> & { id: string; slug: string; title: string; status: string; commercial_license_status: string; platform_codes: string[]; genres: string[] };
 export const EMPTY_GAME = { slug: '', title: '', short_description: '', description: '', cover_url: '', banner_url: '', trailer_url: '', trailer_licensed: false, age_rating: '',
-  release_date: '', requirements: '', min_minutes: 10, max_minutes: 120, featured_manual: false, image_rights_notes: '', stream_rights_allowed: false, platform_codes: ['PS5'], genres: '' };
+  release_date: '', requirements: '', min_minutes: 10, max_minutes: 120, featured_manual: false, image_rights_notes: '', stream_rights_allowed: false, is_coming_soon: false, platform_codes: ['PS5'], genres: '' };
 const LIC: Record<string, string> = { not_verified: 'Não verificada', pending: 'Pendente', authorized: 'Autorizada', denied: 'Negada' };
 
 export function gameRegistrationBody(f: Record<string, unknown>) {
@@ -49,6 +49,7 @@ export function GameRegistrationFields({ f, set, owner = false }: { f: Record<st
           {imageRights && <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.trailer_licensed} onChange={(e) => set('trailer_licensed', e.target.checked)} />Trailer licenciado</label>}
           <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.stream_rights_allowed} onChange={(e) => set('stream_rights_allowed', e.target.checked)} />Transmissão pública autorizada</label>
           <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.featured_manual} onChange={(e) => set('featured_manual', e.target.checked)} />Destaque manual na home</label>
+          <label className={switchStyles.switchRow} title="Publicado aparece no catálogo em tons de cinza com o selo Em breve, sem permitir reserva"><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.is_coming_soon} onChange={(e) => set('is_coming_soon', e.target.checked)} />Em breve (vitrine, sem venda)</label>
         </div>}
   </>;
 }
@@ -67,7 +68,7 @@ export function GameSummary({ game }: { game: Game }) {
     { title: 'Mídia e exibição', fields: [
       ['Capa', shown(game.cover_url)], ['Banner', shown(game.banner_url)], ['Trailer', shown(game.trailer_url)],
       ...(imageRights ? [['Trailer licenciado', yesNo(game.trailer_licensed)] as [string, React.ReactNode]] : []),
-      ['Transmissão pública autorizada', yesNo(game.stream_rights_allowed)], ['Destaque manual na home', yesNo(game.featured_manual)],
+      ['Transmissão pública autorizada', yesNo(game.stream_rights_allowed)], ['Destaque manual na home', yesNo(game.featured_manual)], ['Em breve (vitrine)', yesNo(game.is_coming_soon)],
       ...(imageRights ? [['Direitos de imagem / observações', shown(game.image_rights_notes)] as [string, React.ReactNode]] : []),
     ] },
     { title: imageRights ? 'Reserva e licença comercial' : 'Reserva', fields: [
@@ -141,7 +142,7 @@ export default function Games() {
       <section className="card"><h2>Jogos cadastrados</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Jogo', (g) => g.title],
         ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
         ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
-        ['Demo', (g) => (g.is_demo ? 'sim' : 'não')],
+        ['Demo', (g) => (g.is_demo ? 'sim' : 'não')], ['Em breve', (g) => (g.is_coming_soon ? <span className="pill amber">em breve</span> : 'não')],
         ['Ações', (g) => <div className="row">
           <button className="btn sm" onClick={() => setViewing(g)}>Ver</button>
           <button className="btn sm" onClick={() => edit(g)}>Editar</button>

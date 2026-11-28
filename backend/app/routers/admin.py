@@ -167,13 +167,14 @@ class GameIn(BaseModel):
     featured_rank: int | None = None
     image_rights_notes: str = ''
     stream_rights_allowed: bool = False
+    is_coming_soon: bool = False
     platform_codes: list[str] = []
     genres: list[str] = []
 
 
 GAME_FIELDS = {'slug', 'title', 'short_description', 'description', 'cover_url', 'banner_url', 'trailer_url', 'trailer_licensed',
                'age_rating', 'release_date', 'requirements', 'status', 'min_minutes', 'max_minutes', 'featured_manual',
-               'featured_rank', 'image_rights_notes', 'stream_rights_allowed'}
+               'featured_rank', 'image_rights_notes', 'stream_rights_allowed', 'is_coming_soon'}
 
 
 def _set_game_relations(conn, game_id, platform_codes: list[str] | None, genres: list[str] | None) -> None:

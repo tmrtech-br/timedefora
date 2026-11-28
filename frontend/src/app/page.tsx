@@ -26,6 +26,15 @@ export default function HomePage() {
     <>
       <ErrorBox error={error} onRetry={reload} />
       {data?.sales_paused && <Alert kind="warn">Vendas temporariamente pausadas pela operação.</Alert>}
+      <section className="rent-cta" aria-labelledby="rent-cta-title">
+        <div className="rent-cta-glow" aria-hidden />
+        <span className="rent-cta-badge"><BadgeDollarSign size={16} aria-hidden />Renda extra</span>
+        <div className="rent-cta-copy">
+          <h2 id="rent-cta-title">Tem um console parado? <span>Alugue e ganhe dinheiro.</span></h2>
+          <p>Você define os horários e recebe por Pix a cada sessão.</p>
+        </div>
+        <Link className="rent-cta-btn" href="/alugue-seu-console">Quero alugar meu console <ArrowRight size={18} aria-hidden /></Link>
+      </section>
       {!data && !error && <div className="home-loading" role="status"><span className="sr-only">Carregando a página inicial</span><Skeleton h={410} /></div>}
       {data && (
         <section className="hero" aria-labelledby="hero-title">
@@ -63,16 +72,17 @@ export default function HomePage() {
         </section>
       )}
 
-      <section className="rent-cta" aria-labelledby="rent-cta-title">
-        <div className="rent-cta-glow" aria-hidden />
-        <span className="rent-cta-badge"><BadgeDollarSign size={16} aria-hidden />Renda extra</span>
-        <div className="rent-cta-copy">
-          <h2 id="rent-cta-title">Tem um console parado? <span>Alugue e ganhe dinheiro.</span></h2>
-          <p>Enquanto você não está jogando, seu PlayStation trabalha para você. Você define os horários e recebe por Pix a cada sessão.</p>
-        </div>
-        <Link className="rent-cta-btn" href="/alugue-seu-console">Quero alugar meu console <ArrowRight size={18} aria-hidden /></Link>
-      </section>
 
+
+      <div className="section-title">
+        <h2>Jogos em destaque</h2>
+        <Link className="link-purple" href="/jogos">Ver catálogo completo <ArrowRight size={16} aria-hidden /></Link>
+      </div>
+      <div className="games-grid">
+        {!data && !error ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />) : (data?.featured_games || []).map((g) => <GameCard key={g.id} g={g} />)}
+      </div>
+
+      {data && !data.featured_games.length && <div className="home-empty"><Empty>Nenhum jogo em destaque no momento.</Empty></div>}
       <section className="devices" aria-labelledby="devices-title">
         <div className="devices-head">
           <span className="legal-eyebrow">Jogue em qualquer tela</span>
@@ -88,16 +98,6 @@ export default function HomePage() {
             <h3><Smartphone size={18} aria-hidden />Celular</h3><p>Gire o telefone e use os controles na tela, ou pareie um controle Bluetooth.</p></article>
         </div>
       </section>
-
-      <div className="section-title">
-        <h2>Jogos em destaque</h2>
-        <Link className="link-purple" href="/jogos">Ver catálogo completo <ArrowRight size={16} aria-hidden /></Link>
-      </div>
-      <div className="games-grid">
-        {!data && !error ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} h={182} />) : (data?.featured_games || []).map((g) => <GameCard key={g.id} g={g} />)}
-      </div>
-
-      {data && !data.featured_games.length && <div className="home-empty"><Empty>Nenhum jogo em destaque no momento.</Empty></div>}
       <div className="lower-grid">
         <section className="panel live-panel" aria-labelledby="fila-ao-vivo">
           <div className="panel-title">

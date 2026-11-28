@@ -3,6 +3,7 @@ export type GameCard = {
   id: string; slug: string; title: string; cover_url: string | null; banner_url: string | null; short_description: string;
   platforms: Platform[]; genres: string[]; release_date: string | null; is_demo: boolean; status: string; status_label: string;
   queue_size: number; estimated_wait_minutes: number | null; next_start_at: string | null; starting_price_cents: number | null;
+  coming_soon?: boolean;
 };
 export type Me = {
   id: string; full_name: string; username: string; email: string; status: string; avatar_url: string | null;
