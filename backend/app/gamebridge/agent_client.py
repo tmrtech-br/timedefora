@@ -104,7 +104,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def test_controls(self, ref): return self._res(self._call(ref, 'test/controls'))
 
     def prepare_console(self, ref, game):
-        return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in ('id', 'slug', 'title', 'launch') if k in game},
+        # Repassa tudo que o agente usa para abrir o jogo: sem title_id/title_name ele cairia em "Sem roteiro para abrir".
+        keys = ('id', 'slug', 'title', 'launch', 'title_id', 'title_name', 'max_tiles', 'settle_seconds')
+        return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
                                                             'settings': ref.settings}))
 
     # Roteiros de abertura (painel): testar no console, acompanhar e capturar a tela para montar o roteiro.

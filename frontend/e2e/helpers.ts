@@ -1,5 +1,28 @@
 import { execSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
+import { expect, type Page } from '@playwright/test';
+
+export async function selectQueueMinutes(page: Page, minutes: number) {
+  await page.getByRole('radio', { name: /Informar minutos/ }).check();
+  const duration = page.getByLabel('Quantidade de minutos');
+  await expect(duration).toBeEnabled();
+  if (await duration.evaluate((field) => field.tagName === 'SELECT')) {
+    await duration.selectOption(String(minutes));
+  } else {
+    await duration.fill(String(minutes));
+  }
+}
+
+export async function acceptReservationPolicy(page: Page, action: string) {
+  const policy = page.getByRole('dialog');
+  const consent = policy.getByLabel(/Li e aceito a política/);
+  await expect(consent).toBeDisabled();
+  await policy.getByRole('region').focus();
+  await page.keyboard.press('End');
+  await expect(consent).toBeEnabled();
+  await consent.check();
+  await policy.getByRole('button', { name: action, exact: true }).click();
+}
 
 const PSQL = process.env.E2E_PSQL || 'psql -h /tmp -U postgres locaplay';
 

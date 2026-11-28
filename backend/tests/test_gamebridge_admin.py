@@ -405,3 +405,21 @@ def test_resposta_simulada_de_agente_real_nao_valida_console(freeze, monkeypatch
     cfg = api.get(f"/admin/consoles/{c['id']}").json()['connection']
     assert not any(cfg[k] for k in ('video_validated_at', 'audio_validated_at', 'control_validated_at', 'heartbeat_validated_at'))
     assert api.post(f"/admin/consoles/{c['id']}/publish").status_code == 409
+
+
+def test_preparacao_envia_ao_agente_o_codigo_e_o_nome_do_jogo(monkeypatch):
+    # Regressão: o adaptador descartava title_id/title_name e o agente caía em "Sem roteiro para abrir".
+    from app.gamebridge.agent_client import DirectRemotePlayAdapter
+    sent = {}
+
+    def fake_call(self, ref, action, payload=None, timeout=None):
+        sent.update(payload or {})
+        return {'ok': True, 'message': 'ok'}
+    monkeypatch.setattr(DirectRemotePlayAdapter, '_call', fake_call)
+    monkeypatch.setattr(DirectRemotePlayAdapter, '_res', lambda self, data: data)
+    ref = type('Ref', (), {'settings': {}})()
+    game = {'id': 'g1', 'slug': 'ghost', 'title': 'Ghost Recon', 'title_id': 'CUSA02902',
+            'title_name': "Tom Clancy's Ghost Recon® Wildlands", 'max_tiles': 5, 'settle_seconds': 30}
+    DirectRemotePlayAdapter.prepare_console(DirectRemotePlayAdapter.__new__(DirectRemotePlayAdapter), ref, game)
+    assert sent['game']['title_id'] == 'CUSA02902' and sent['game']['title_name'].startswith("Tom Clancy")
+    assert sent['game']['max_tiles'] == 5 and sent['game']['settle_seconds'] == 30

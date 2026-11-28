@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { lastCode, resetAdminMfa, SHOTS, totp, uid } from './helpers';
+import { acceptReservationPolicy, lastCode, resetAdminMfa, selectQueueMinutes, SHOTS, totp, uid } from './helpers';
 
 // Credenciais do superadmin do ambiente de TESTE (as mesmas usadas no seed --admin). Nunca use em produção.
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
@@ -14,9 +14,9 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await page.screenshot({ path: `${SHOTS}/05-cadastro.png`, fullPage: true });
   await page.getByLabel('Nome completo').fill('Jogador de Teste');
   await page.getByLabel('Nome de usuário público').fill(`e2e_${id}`);
-  await page.getByLabel('E-mail', { exact: true }).fill(email);
-  await page.getByLabel('Senha', { exact: true }).fill('Teste2026seguro');
-  await page.getByLabel('Confirmar senha').fill('Teste2026seguro');
+  await page.getByLabel(/^E-mail/).fill(email);
+  await page.getByLabel('Senha', { exact: true }).fill('Teste2026seguro!');
+  await page.getByLabel('Confirmar senha', { exact: true }).fill('Teste2026seguro!');
   await page.getByLabel(/termos de uso/).check();
   await page.getByLabel(/política de privacidade/).check();
   await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
@@ -34,25 +34,26 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   expect(free, 'precisa de um jogo com fila vazia no seed').toBeTruthy();
   await page.goto(`/jogos/${free.slug}`);
   await expect(page.getByText('Disponibilidade e fila')).toBeVisible();
-  await page.getByRole('radio', { name: /10 min/ }).click();
-  await expect(page.getByText(/Início estimado:/)).toBeVisible();
-  await page.getByLabel(/Li e aceito a política/).check();
-  await page.screenshot({ path: `${SHOTS}/06-detalhe-jogo.png`, fullPage: true });
+  await selectQueueMinutes(page, 10);
   await page.getByRole('button', { name: 'Reservar e ir para o pagamento' }).click();
+  await page.screenshot({ path: `${SHOTS}/06-detalhe-jogo.png`, fullPage: true });
+  await acceptReservationPolicy(page, 'Reservar e ir para o pagamento');
   await expect(page).toHaveURL(/\/checkout\//);
   await expect(page.getByText(/Reserva provisória: conclua/)).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/07-checkout.png`, fullPage: true });
   await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+  await acceptReservationPolicy(page, 'Pagar com Pix');
   await expect(page).toHaveURL(/checkout\/simulado/);
   await expect(page.getByRole('heading', { name: 'Pagamento SIMULADO' })).toBeVisible();
   await page.getByRole('button', { name: 'Simular pagamento aprovado' }).click();
   await expect(page.getByText('Pagamento confirmado!')).toBeVisible({ timeout: 15000 });
 
   await page.goto('/minhas-filas');
-  await expect(page.getByText('Sua posição: 1º')).toBeVisible();
+  await expect(page.getByText('Posição: 1º')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/08-minhas-filas.png`, fullPage: true });
   await page.getByRole('link', { name: 'Sala de espera' }).first().click();
   await expect(page.getByRole('heading', { name: 'Sala de espera' })).toBeVisible();
+  const reservationPath = new URL(page.url()).pathname;
   await page.getByRole('radio', { name: 'Teclado e mouse' }).click();
   await page.screenshot({ path: `${SHOTS}/09-sala-de-espera.png`, fullPage: true });
   // O início é arredondado para o minuto cheio: aguarda a liberação feita com o relógio do servidor
@@ -62,14 +63,15 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await expect(page.getByText('Sessão SIMULADA')).toBeVisible();
   await page.locator('.player').click();
   await page.keyboard.press('Space');
-  await expect(page.getByText(/comandos enviados: [1-9]/)).toBeVisible();
+  await expect(page.getByText('Entrada: ativo')).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/10-jogando.png`, fullPage: true });
-  page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Encerrar sessão' }).click();
-  await expect(page.getByText('Sessão encerrada.')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Encerrar a sessão agora?' }).getByRole('button', { name: 'Encerrar sessão' }).click();
+  await expect(page.getByRole('heading', { name: 'Sessão encerrada' })).toBeVisible();
   await page.keyboard.press('Space');   // após o fim, o servidor recusa
   await page.goto('/sessoes');
-  await expect(page.getByText('encerrada por você')).toBeVisible();
+  await page.getByRole('link', { name: 'Detalhes', exact: true }).and(page.locator(`[href="${reservationPath}"]`)).click();
+  await expect(page.getByRole('heading', { name: 'Detalhes da reserva' })).toBeVisible();
   await page.goto('/pagamentos');
   await expect(page.locator('table')).toContainText('simulado');
 });

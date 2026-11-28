@@ -326,6 +326,9 @@ class ConsoleRuntime:
         steps = list(launch.get('steps') or []) or (t.games.get(slug) if slug else None)
         source = 'do painel' if launch.get('steps') else 'do agente'
         j.step = f'abrindo "{title}"'
+        if not steps and (t.psn_account_id or t.local_host or t.direct):
+            # Sem roteiro e sem o código do jogo: fluxo padrão procurando o ícone pelo NOME do jogo no menu do console.
+            return self._standard_open(t, j, {**game, 'by_name': True}, title)
         if not steps:
             if self.cfg.require_game_script:
                 raise Fail(f'Sem roteiro para abrir "{title}": cadastre o roteiro no menu Roteiros do painel '
@@ -383,11 +386,12 @@ class ConsoleRuntime:
             log.info('diagnóstico do fluxo em %s', folder)
         try:
             settle = float(game.get('settle_seconds') or self.cfg.game_settle_seconds)
+            by_name = bool(game.get('detect') or game.get('by_name'))
             r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
-                          woke=self.woke, detect=bool(game.get('detect')), sleep=self.d.sleep, progress=progress,
+                          woke=self.woke, detect=by_name, sleep=self.d.sleep, progress=progress,
                           settle=0 if game.get('detect') else settle, trace=trace,
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
-                          expected_name=str(game.get('title') or '') if game.get('detect') else '',
+                          expected_name=str(game.get('title') or '') if by_name else '',
                           start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
                           screen=lambda: self.link.frame().image, read_name=self._focused_name, read_screen=self._screen_text,
                           title_name=str(game.get('title_name') or game.get('title') or ''))

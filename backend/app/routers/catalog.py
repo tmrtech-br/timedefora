@@ -98,6 +98,8 @@ def games(q: str = '', platform: str = '', genre: str = '', availability: str = 
            'price': lambda c: (c['starting_price_cents'] is None, c['starting_price_cents'] or 0),
            'release': lambda c: c['release_date'] or ''}[sort]
     cards.sort(key=key, reverse=(sort == 'release'))
+    if sort == 'popularity':
+        cards.sort(key=lambda c: AVAILABILITY_RANK.get(c['status'], 3))
     return cards
 
 
@@ -121,6 +123,10 @@ def features():
     with tx() as conn:
         st = get_settings(conn)
     return {k: st[k] for k in PUBLIC_FLAGS}
+
+
+AVAILABILITY_RANK = {'available': 0, 'in_use': 1, 'queue_open': 1, 'scheduled': 2, 'unavailable': 3, 'maintenance': 3,
+                     'closed': 3, 'coming_soon': 4}
 
 
 @router.get('/catalog/filters')
@@ -157,6 +163,8 @@ def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
         out['public_stream'] = jsonable(ch) if ch and g['stream_rights_allowed'] and streams_on else None
         out['is_favorite'] = bool(p and one(conn, 'select 1 from favorites where user_id=%s and game_id=%s', (p.user_id, g['id'])))
         cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+        if cp:
+            cp = {**cp, 'body': legal.render(conn, cp['body'])}
         out['cancellation_policy'] = jsonable(cp)
     return out
 

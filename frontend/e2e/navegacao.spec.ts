@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { SHOTS } from './helpers';
+import { selectQueueMinutes, SHOTS } from './helpers';
 
 test.describe('Página inicial e navegação', () => {
   test('home desktop apresenta marca, destaque e catálogo sem overflow', async ({ page }) => {
@@ -59,25 +59,17 @@ test.describe('Página inicial e navegação', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Zelda');
     await page.goto('/');
     await page.getByRole('link', { name: 'Assistir ao vivo' }).click();
-    await expect(page).toHaveURL(/\/jogos\/gta-vi#ao-vivo/);
+    await expect(page).toHaveURL(/\/jogos\/[^/#]+#ao-vivo$/);
     await expect(page.locator('#ao-vivo')).toContainText(/não configurada|Offline|Somente espectadores/);
-    await page.route('**/api/catalog/games/gta-vi', async (route) => {
-      const response = await route.fetch();
-      const game = await response.json();
-      game.availability.consoles = [{
-        console_id: 'demo', console_name: 'Console de teste', messages: [], queue_size: 0,
-        playing_now: null, current_window: null, next_window: null, queue: [],
-        packages: [{ minutes: 10, price_cents: 3000, fits: true }],
-      }];
-      await route.fulfill({ response, json: game });
-    });
-    await page.route('**/api/catalog/games/gta-vi/quote?*', (route) => route.fulfill({ json: { available: true } }));
     await page.goto('/');
     await page.getByRole('link', { name: 'Jogar agora' }).click();
-    await expect(page).toHaveURL(/\/jogos\/gta-vi#reservar/);
+    await expect(page).toHaveURL(/\/jogos\/[^/#]+#reservar$/);
     await expect(page.locator('#reservar')).toBeVisible();
-    await page.getByRole('radio', { name: /10 min/ }).click();
-    await page.getByLabel(/Li e aceito a política/).check();
+    const games = await (await page.request.get('/api/catalog/games')).json();
+    const available = games.find((game: { status: string }) => game.status === 'available');
+    expect(available).toBeTruthy();
+    await page.goto(`/jogos/${available.slug}#reservar`);
+    await selectQueueMinutes(page, 10);
     await page.getByRole('button', { name: 'Entrar para reservar' }).click();
     await expect(page).toHaveURL(/\/entrar\?proximo=/);
     for (const p of ['/minhas-filas', '/sessoes', '/perfil', '/configuracoes']) {

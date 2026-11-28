@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user as authenticated_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from ..services import console_power, notifications, payments, recovery, scheduling, sessions, support
+from ..services import console_power, legal, notifications, payments, recovery, scheduling, sessions, support
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -117,6 +117,8 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
         ''', (rid, r['user_id']))
         if not cp:
             cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
+        if cp:
+            cp = {**cp, 'body': legal.render(conn, cp['body'])}
         v['cancellation_policy'] = jsonable(cp)
         return v
 

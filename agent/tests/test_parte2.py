@@ -183,7 +183,7 @@ def test_preparar_rota_direta_acorda_conecta_e_abre_o_jogo():
     assert r2['ok'] and len(w.chiaki.started) == 1 and len([e for e in w.pad.events if e[0] == 'press']) == 3
 
 
-def test_roteiro_do_painel_tem_prioridade_e_sem_roteiro_a_preparacao_falha():
+def test_roteiro_do_painel_tem_prioridade():
     w = World(power='ligado')
     c = make(w)
     game = {'slug': 'gta-v', 'title': 'GTA V', 'launch': {'steps': ['ps', 'cross'], 'images': {}}}
@@ -193,9 +193,21 @@ def test_roteiro_do_painel_tem_prioridade_e_sem_roteiro_a_preparacao_falha():
     # teste do roteiro pelo painel roda de novo mesmo com o jogo já aberto
     r = until_done(c, 'script/test', {**LAN, 'game': game})
     assert r['ok'] is True and len([e for e in w.pad.events if e[0] == 'press']) == 4
-    # jogo sem roteiro (nem no painel nem no config.json): não libera o console
+
+
+def test_sem_roteiro_e_sem_codigo_procura_o_jogo_pelo_nome(monkeypatch):
+    # Jogo sem roteiro e sem código reconhecido: usa o fluxo padrão buscando o ícone pelo NOME (não falha com "Sem roteiro").
+    from consoleagent.runtime import ConsoleRuntime
+    seen = {}
+
+    def fake_standard(self, t, j, game, title):
+        seen.update(game)
+        self.ready_game = game.get('slug')
+        return f'"{title}" aberto pelo nome.'
+    monkeypatch.setattr(ConsoleRuntime, '_standard_open', fake_standard)
     r = until_done(make(World(power='ligado')), 'console/prepare', {**LAN, 'game': {'slug': 'outro', 'title': 'Outro'}})
-    assert r['ok'] is False and 'Sem roteiro para abrir "Outro"' in r['message'], r
+    assert r['ok'] is True and 'aberto pelo nome' in r['message'], r
+    assert seen.get('by_name') is True and seen.get('title') == 'Outro'
 
 
 def test_sem_registro_no_chiaki_falha_com_instrucao():

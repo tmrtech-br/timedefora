@@ -33,12 +33,33 @@ function Room() {
   const [msg, setMsg] = useState('');
   const [joining, setJoining] = useState(false);
   useEffect(() => { if (!kbAllowed && device === 'keyboard_mouse') setDevice('gamepad'); }, [kbAllowed, device]);
-  // Link de e-mail/notificação para uma reserva que já terminou: mostra o motivo na tela de sessões.
-  // (falha da plataforma com remarcação/estorno disponível fica aqui para o cliente escolher)
   const ended = r && !r.recovery && ['completed', 'no_show', 'cancelled', 'expired', 'needs_resolution', 'refunded'].includes(r.status);
-  useEffect(() => { if (ended && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [ended, r, router]);
+  const [liveReservationId, setLiveReservationId] = useState<string | null>(null);
+  const endedWhileOpen = ended && r.id === liveReservationId;
+  useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
+  useEffect(() => { if (endedWhileOpen && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [endedWhileOpen, r, router]);
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
+  if (ended && !endedWhileOpen) return <div className="stack">
+    <PageHeader title="Detalhes da reserva" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
+    {(r.resolution_notes || r.cancel_reason) && <Alert kind="warn">{r.resolution_notes || r.cancel_reason}</Alert>}
+    <section className="card session-summary">
+      <dl className="console-summary-grid">
+        <div><dt>Jogo</dt><dd>{r.game.title}</dd></div>
+        <div><dt>Console</dt><dd>{r.console_name}</dd></div>
+        <div><dt>Reserva</dt><dd><code>{r.code}</code></dd></div>
+        <div><dt>Situação</dt><dd>{RESERVATION_STATUS[r.status] ?? r.status}</dd></div>
+        <div><dt>{r.mode === 'queue' ? 'Modo' : 'Horário marcado'}</dt><dd>{r.mode === 'queue' ? 'Fila' : 'Horário fixo'}</dd></div>
+        <div><dt>Início</dt><dd>{dateTime(r.starts_at)}</dd></div>
+        <div><dt>Fim</dt><dd>{dateTime(r.ends_at)}</dd></div>
+        <div><dt>Tempo contratado</dt><dd>{r.minutes} min</dd></div>
+        <div><dt>Valor</dt><dd>{money(r.total_cents)}</dd></div>
+      </dl>
+    </section>
+    {r.cancellation_request && <Alert kind="info"><span>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</span></Alert>}
+    <div className="row"><Link className="btn" href="/sessoes">Voltar para sessões</Link><Link className="btn" href="/sessoes/historico">Histórico de sessões</Link>
+      <Link className="btn primary" href={`/jogos/${r.game.slug}`}>Jogar de novo</Link></div>
+  </div>;
   const startIn = (new Date(r.starts_at).getTime() - now()) / 1000;
   // O botão só libera com o console PRONTO (acordado e jogo aberto), informado pelo servidor; até lá a tela
   // mostra o andamento da preparação e o tempo do cliente ainda não começou.
