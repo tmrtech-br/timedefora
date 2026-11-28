@@ -2,15 +2,18 @@
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { CONSOLE_TESTS as TESTS, ProgressModal } from '@/components/admin/ProgressModal';
-import { useEffect, useId, useState } from 'react';
-import { Eraser } from 'lucide-react';
+import { createContext, useContext, useEffect, useId, useState } from 'react';
+import {
+  ArrowLeft, ArrowRight, CalendarClock, Check, Eraser, FlaskConical, Gamepad2, History, Link2, LockKeyhole, Radio, Rocket, ScanSearch, Trash2, Wrench,
+  type LucideIcon,
+} from 'lucide-react';
 import LaunchScripts from '@/components/LaunchScripts';
 import { Alert, Field, FieldHelp, Modal, PageHeader, StatusPill } from '@/components/ui';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import { DataTable, fromLocalInput, NewRecord, useAction, useConfirm } from './common';
+import { DataTable, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
@@ -50,7 +53,15 @@ const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
 const EMPTY_WINDOW = { game_id: '', starts_at: '', ends_at: '' };
 const localInput = (value?: string | null) => value ? new Date(Date.parse(value) - 10800000).toISOString().slice(0, 16) : '';
 
+/** Aba ativa do assistente de console (null = layout antigo em seções recolhíveis). */
+const ActiveTab = createContext<string | null>(null);
+
 function ConsoleSection({ group, title, summary, children }: { group: string; title: string; summary: string; children: React.ReactNode }) {
+  const active = useContext(ActiveTab);
+  if (active !== null) return active === title ? <div className="admin-wizard-panel" role="tabpanel" aria-label={title}>
+    {summary && <div className="admin-wizard-status"><span className="pill">{summary}</span></div>}
+    <div className="stack">{children}</div>
+  </div> : null;
   return <details className="card console-section" name={group}>
     <summary><strong>{title}</strong><span className="pill">{summary}</span></summary>
     <div className="stack console-section-content">{children}</div>
@@ -233,10 +244,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     <div className="stack">
       {confirmation}
       {msg}
-      <section className="card">
-        <div className="spread"><h2 style={{ margin: 0 }}>{c.name} <span className="small muted">{c.code} · {c.platform_code}</span></h2>
-          <div className="row"><StatusPill status={c.status} />{c.is_published ? <span className="pill green">publicado</span> : <span className="pill amber">não publicado</span>}</div></div>
-        <div className="grid3" style={{ marginTop: 12 }}>
+      <ConsoleSection group={group} title="Dados do console" summary={`${c.code} · ${c.platform_code}`}>
+        <div className="grid3">
           <Field label="Nome" required><input maxLength={60} value={basic.name} onChange={(e) => setBasic({ ...basic, name: e.target.value })} /></Field>
           <Field label="Tipo de console"><select value={basic.platform_code} onChange={(e) => setBasic({ ...basic, platform_code: e.target.value })}>
             {PLATFORMS.map((code) => <option key={code}>{code}</option>)}
@@ -246,8 +255,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           <Field label="Localização operacional"><input maxLength={120} value={basic.location} onChange={(e) => setBasic({ ...basic, location: e.target.value })} /></Field>
           <Field label="Descrição / observações"><input maxLength={500} value={basic.description} onChange={(e) => setBasic({ ...basic, description: e.target.value })} /></Field>
         </div>
-        <button className="btn" style={{ marginTop: 10 }} disabled={busy || basic.name.trim().length < 2} onClick={() => run(async () => { await patch(`/admin/consoles/${c.id}`, { ...basic, name: basic.name.trim(), serial_number: basic.serial_number || null }); onChange(); }, 'Dados salvos.')}>Salvar dados</button>
-      </section>
+        <div><button className="btn primary" disabled={busy || basic.name.trim().length < 2} onClick={() => run(async () => { await patch(`/admin/consoles/${c.id}`, { ...basic, name: basic.name.trim(), serial_number: basic.serial_number || null }); onChange(); }, 'Dados salvos.')}>Salvar dados</button></div>
+      </ConsoleSection>
 
       <ConsoleSection group={group} title="Método de conexão e transmissão" summary={savedMethod === 'unconfigured' ? 'Não configurado' : 'Configurado'}>
         
@@ -457,12 +466,115 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           Bloqueado se houver sessão ativa ou reservas futuras.</p>
         {onDelete && <div><button className="btn danger" onClick={onDelete}>Excluir este console</button></div>}
       </ConsoleSection>}
-        {publication && <div className="row">
-          <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}>Publicar</button>
+        {publication && <ConsoleSection group={group} title="Publicação" summary={c.is_published ? 'Publicado' : 'Não publicado'}>
+          <p className="small muted" style={{ margin: 0 }}>Publicar coloca o console à venda. Exige conexão validada nos testes e pelo menos um jogo vinculado.</p>
+          <div className="row">
+          <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
           <button className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</button>
-        </div>}
+        </div></ConsoleSection>}
     </div>
   );
+}
+
+type Tab = { title: string; icon: LucideIcon; hint: string; done?: boolean };
+
+export function consoleTabs(c: AdminConsole | null, { onboarding = false, publication = true, deletable = false } = {}): Tab[] {
+  const conn = c?.connection;
+  const tabs: (Tab | false)[] = [
+    { title: 'Dados do console', icon: Gamepad2, hint: c ? `${c.code} · ${c.platform_code}` : 'Código, nome e plataforma', done: !!c },
+    { title: 'Método de conexão e transmissão', icon: Radio, hint: conn && conn.method !== 'unconfigured' ? conn.method_label ?? 'Configurado' : 'Não configurado',
+      done: !!conn && conn.method !== 'unconfigured' },
+    { title: 'Vínculo de jogos', icon: Link2, hint: c?.current_assignment ? `Agora: ${c.current_assignment.title}` : 'Jogos e períodos' },
+    { title: 'Horário de funcionamento', icon: CalendarClock, hint: c?.hours?.length || c?.operating_starts_at ? 'Configurado' : 'Sem restrição' },
+    { title: 'Testes e diagnóstico', icon: FlaskConical, hint: conn?.validated_at ? 'Validado' : 'Pendente', done: !!conn?.validated_at },
+    { title: 'Detectar jogo no console', icon: ScanSearch, hint: 'Código e print' },
+    !onboarding && { title: 'Manutenção / status', icon: Wrench, hint: c?.status === 'maintenance' ? 'Em manutenção' : 'Em operação' },
+    !onboarding && { title: 'Histórico de métodos (rollback)', icon: History, hint: `${c?.method_history?.length ?? 0} alterações` },
+    publication && { title: 'Publicação', icon: Rocket, hint: c?.is_published ? 'Publicado' : 'Não publicado', done: !!c?.is_published },
+    !onboarding && deletable && { title: 'Excluir console', icon: Trash2, hint: 'Exige confirmação' },
+  ];
+  return tabs.filter(Boolean) as Tab[];
+}
+
+/** Navegação em abas no padrão do cadastro do proprietário (trilho vertical + abas no celular). */
+function WizardNav({ tabs, active, locked, onSelect, vertical }: { tabs: Tab[]; active: string; locked: boolean; onSelect: (title: string) => void; vertical: boolean }) {
+  return <nav className={vertical ? 'owner-wizard-rail' : 'owner-wizard-tabs'} aria-label={vertical ? 'Etapas do cadastro' : 'Progresso do cadastro'}>
+    {tabs.map(({ title, hint, done }, position) => {
+      const disabled = locked && position > 0;
+      return <button key={title} type="button" disabled={disabled} aria-current={title === active ? 'step' : undefined}
+        className={done && title !== active ? 'done' : undefined} onClick={() => onSelect(title)}>
+        <span className="owner-wizard-number">{done && title !== active ? <Check size={17} aria-hidden /> : disabled ? <LockKeyhole size={16} aria-hidden /> : position + 1}</span>
+        <span>{title}<small>{hint}</small></span>
+      </button>;
+    })}
+  </nav>;
+}
+
+/** Cadastro/edição de console pelo administrador, com abas como o cadastro do proprietário. */
+export function AdminConsoleWizard({ c, onCreated, onChange, onDelete, onboarding = false, publication = true }: {
+  c: AdminConsole | null; onCreated: (c: AdminConsole) => void; onChange: () => void; onDelete?: () => void; onboarding?: boolean; publication?: boolean;
+}) {
+  const tabs = consoleTabs(c, { onboarding, publication, deletable: !!onDelete });
+  const [active, setActive] = useState(c ? (onboarding ? tabs[1].title : tabs[0].title) : tabs[0].title);
+  const index = Math.max(0, tabs.findIndex((t) => t.title === active));
+  const tab = tabs[index];
+  const Icon = tab.icon;
+  useEffect(() => { if (!tabs.some((t) => t.title === active)) setActive(tabs[0].title); }, [tabs, active]);
+  return <section className="owner-wizard admin-console-wizard stack" aria-labelledby="admin-console-wizard-title">
+    <header className="owner-wizard-heading"><span><Gamepad2 size={29} aria-hidden /></span><div>
+      <h2 id="admin-console-wizard-title">{c ? c.name : 'Novo console'}</h2>
+      <p>{c ? `${c.code} · ${c.platform_code}` : 'Preencha os dados para liberar as demais etapas'}</p>
+    </div>
+      {c && <div className="row" style={{ marginLeft: 'auto' }}><StatusPill status={c.status} />
+        {c.is_published ? <span className="pill green">publicado</span> : <span className="pill amber">não publicado</span>}</div>}
+    </header>
+    <WizardNav tabs={tabs} active={active} locked={!c} onSelect={setActive} vertical={false} />
+    <progress className="owner-wizard-progress" value={index + 1} max={tabs.length} aria-label="Etapa do cadastro" />
+    <div className="owner-wizard-surface">
+      <WizardNav tabs={tabs} active={active} locked={!c} onSelect={setActive} vertical />
+      <div className="owner-wizard-content stack">
+        <header className="owner-wizard-step-heading"><Icon size={28} aria-hidden /><h3>{index + 1}. {tab.title}</h3></header>
+        {c ? <ActiveTab.Provider value={active}>
+          <ConsoleEditor key={c.id + JSON.stringify(c.connection.version)} c={c} onboarding={onboarding} publication={publication} onChange={onChange} onDelete={onDelete} />
+        </ActiveTab.Provider> : <NewConsoleForm onCreated={(created) => { onCreated(created); setActive(tabs[1].title); }} />}
+        <footer className="spread owner-wizard-footer">
+          <button type="button" className="btn" disabled={index === 0} onClick={() => setActive(tabs[index - 1].title)}><ArrowLeft size={16} aria-hidden /> Voltar</button>
+          <button type="button" className="btn" disabled={!c || index === tabs.length - 1} onClick={() => setActive(tabs[index + 1].title)}>Avançar <ArrowRight size={16} aria-hidden /></button>
+        </footer>
+      </div>
+    </div>
+  </section>;
+}
+
+const EMPTY_NEW = { code: '', name: '', platform_code: 'PS5', model: '', serial_number: '', location: '', description: '' };
+
+/** Etapa 1 do cadastro pelo administrador: qualquer plataforma; o console nasce "não configurado". */
+function NewConsoleForm({ onCreated }: { onCreated: (c: AdminConsole) => void }) {
+  const [f, setF] = useState(EMPTY_NEW);
+  const { run, msg, busy } = useAction();
+  const codeOk = /^[A-Z0-9-]{3,30}$/.test(f.code);
+  return <form className="stack" onSubmit={(e) => {
+    e.preventDefault();
+    if (!codeOk || f.name.trim().length < 2) return;
+    void run(async () => {
+      const created = await post<AdminConsole>('/admin/consoles', { ...f, name: f.name.trim(), serial_number: f.serial_number || null });
+      onCreated(await get<AdminConsole>(`/admin/consoles/${created.id}`));
+    }, 'Console criado como "não configurado". Configure a conexão.');
+  }}>
+    {msg}
+    <div className="grid2">
+      <Field label="Código do console" required hint="3 a 30 letras, números ou hífens (ex.: PS5-05)." error={f.code && !codeOk ? 'Use de 3 a 30 letras, números ou hífens.' : undefined}>
+        <input maxLength={30} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} /></Field>
+      <Field label="Nome" required><input maxLength={60} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="PS5 nº 05" /></Field>
+      <Field label="Plataforma" help="O administrador pode cadastrar qualquer plataforma; o proprietário só PS4/PS5.">
+        <select value={f.platform_code} onChange={(e) => setF({ ...f, platform_code: e.target.value })}>{PLATFORMS.map((p) => <option key={p}>{p}</option>)}</select></Field>
+      <Field label="Modelo"><input maxLength={120} value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} /></Field>
+      <Field label="Série / identificador"><input maxLength={120} value={f.serial_number} onChange={(e) => setF({ ...f, serial_number: e.target.value })} /></Field>
+      <Field label="Localização operacional"><input maxLength={120} value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></Field>
+    </div>
+    <Field label="Descrição / observações"><textarea maxLength={500} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+    <div><button className="btn primary" disabled={busy || !codeOk || f.name.trim().length < 2}>Salvar e continuar <ArrowRight size={16} aria-hidden /></button></div>
+  </form>;
 }
 
 function ConsoleSummary({ console: c }: { console: AdminConsole }) {
@@ -506,7 +618,7 @@ export default function Consoles({ registration = false }: { registration?: bool
   const [detail, setDetail] = useState<AdminConsole | null>(null);
   const [onboarding, setOnboarding] = useState(false);
   const [viewing, setViewing] = useState<AdminConsole | null>(null);
-  const [nc, setNc] = useState({ code: '', name: '', platform_code: 'PS5' });
+  const [creating, setCreating] = useState(false);
   const { run, msg } = useAction();
   const load = async (id: string) => setDetail(await get<AdminConsole>(`/admin/consoles/${id}`));
   const [delC, setDelC] = useState<{ id: string; code: string; name: string } | null>(null);
@@ -525,11 +637,7 @@ export default function Consoles({ registration = false }: { registration?: bool
       <PageHeader title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
       {msg}
       {!delC && del_.msg}
-      <NewRecord title="Novo console">{(close) => <div className="grid3">
-        <input className="btn" placeholder="Código (PS5-05)" value={nc.code} onChange={(e) => setNc({ ...nc, code: e.target.value.toUpperCase() })} />
-        <input className="btn" aria-label="Nome do console" placeholder="Nome (PS5 nº 05)" value={nc.name} onChange={(e) => setNc({ ...nc, name: e.target.value })} />
-        <select className="btn" value={nc.platform_code} onChange={(e) => setNc({ ...nc, platform_code: e.target.value })}>{['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((p) => <option key={p}>{p}</option>)}</select>
-        <button className="btn primary" disabled={nc.name.trim().length < 2} onClick={() => run(async () => { const c = await post<AdminConsole>('/admin/consoles', { ...nc, name: nc.name.trim() }); list.reload(); setOnboarding(true); setSel(c.id); setNc({ code: '', name: '', platform_code: 'PS5' }); close(); }, 'Console criado como "não configurado".')}>Cadastrar</button></div>}</NewRecord>
+      <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
       <section className="card"><h2>Consoles cadastrados</h2><DataTable rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
@@ -542,8 +650,11 @@ export default function Consoles({ registration = false }: { registration?: bool
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />
       </Modal>}
-      {detail && detail.id === sel && !delC && <Modal title={`${onboarding ? "Configurar" : "Editar"} ${detail.name}`} onClose={() => { setSel(null); setDetail(null); }}>
-        <ConsoleEditor key={detail.id + JSON.stringify(detail.connection.version)} c={detail} onboarding={onboarding} publication={!registration} onChange={() => { load(detail.id); list.reload(); }} onDelete={() => askDelete(detail)} />
+      {(creating || (detail && detail.id === sel)) && !delC && <Modal title={creating && !detail ? 'Novo cadastro de console' : `${onboarding ? 'Configurar' : 'Editar'} ${detail?.name ?? ''}`}
+        onClose={() => { setSel(null); setDetail(null); setCreating(false); }}>
+        <AdminConsoleWizard key={detail?.id ?? 'novo'} c={detail && detail.id === sel ? detail : null} onboarding={onboarding} publication={!registration}
+          onCreated={(created) => { list.reload(); setOnboarding(true); setSel(created.id); setDetail(created); setCreating(false); }}
+          onChange={() => { if (detail) load(detail.id); list.reload(); }} onDelete={detail ? () => askDelete(detail) : undefined} />
       </Modal>}
       {delC && (
         <Modal title="Excluir console" onClose={() => setDelC(null)}>

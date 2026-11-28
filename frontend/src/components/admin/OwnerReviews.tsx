@@ -6,9 +6,9 @@ import { patch, post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
-import { useAction } from './common';
+import { DataTable, useAction } from './common';
 import { GameSummary, type Game } from './Games';
-import LimitedScroll from '@/components/LimitedScroll';
+import { CalendarClock, Check, CircleDashed, Eye, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -50,71 +50,134 @@ function GameReview({ id, title, onClose, onPublished }: { id: string; title: st
   </Modal>;
 }
 
+type Check = { id: string; label: string; ok: boolean; detail: string };
+
+function reviewChecks(r: Review): Check[] {
+  const conn = r.pending.connection ?? (r.current_method && r.current_method !== 'unconfigured' ? { method: r.current_method } : null);
+  const usesPsn = ['PS4', 'PS5'].includes(r.platform_code);
+  const draftGames = r.windows.filter((w) => w.game_status !== 'published').length;
+  const rate = r.pending.rate ?? (r.rate_cents != null ? r : null);
+  return [
+    { id: 'sent', label: 'Enviado para análise', ok: r.status === 'submitted', detail: r.status === 'submitted' ? (r.submitted_at ? dateTime(r.submitted_at) : 'Enviado') : 'Proprietário ainda editando' },
+    { id: 'connection', label: 'Conexão configurada', ok: !!conn, detail: conn ? 'Remote Play definido' : 'Falta configurar a conexão' },
+    ...(usesPsn ? [{ id: 'psn', label: 'Conta PSN conectada', ok: r.psn_status === 'linked', detail: r.psn_label ? (PSN_STATUS[r.psn_status ?? ''] ?? r.psn_status ?? '—') : 'Conta não vinculada' }] : []),
+    { id: 'games', label: 'Jogos vinculados', ok: r.windows.length > 0, detail: r.windows.length ? `${r.windows.length} período(s)` : 'Nenhum jogo vinculado' },
+    { id: 'published', label: 'Jogos publicados', ok: r.windows.length > 0 && draftGames === 0, detail: draftGames ? `${draftGames} jogo(s) aguardando publicação` : 'Todos publicados' },
+    { id: 'rate', label: 'Tarifa definida', ok: !!rate, detail: rate ? rateText(rate as Review) : 'Sem tarifa' },
+    { id: 'agent', label: 'Agente vinculado', ok: !!r.agent_id, detail: r.agent_name ?? 'Escolha o agente ao aprovar' },
+  ];
+}
+
+function ProgressRing({ value, total }: { value: number; total: number }) {
+  const C = 2 * Math.PI * 32;
+  return <div className="rv-ring" aria-label={`${value} de ${total} itens validados`}>
+    <svg viewBox="0 0 78 78"><defs><linearGradient id="rv-grad" x1="0" x2="1"><stop offset="0" stopColor="#9b2ff0" /><stop offset="1" stopColor="#00a888" /></linearGradient></defs>
+      <circle className="bg" cx="39" cy="39" r="32" /><circle className="fg" cx="39" cy="39" r="32" strokeDasharray={`${(value / Math.max(1, total)) * C} ${C}`} /></svg>
+    <b>{value}/{total}</b>
+  </div>;
+}
+
 function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean }) {
   const [agent, setAgent] = useState(r.agent_id || '');
   const [notes, setNotes] = useState('');
   const [viewing, setViewing] = useState<Window | null>(null);
+  const [tab, setTab] = useState<'summary' | 'games' | 'hours' | 'decision'>('summary');
   const { run, msg, busy } = useAction();
   const draftGames = r.windows.filter((w) => w.game_status !== 'published');
   const psnPending = ['PS4', 'PS5'].includes(r.platform_code) && r.psn_status !== 'linked';
+  const checks = reviewChecks({ ...r, agent_id: agent || r.agent_id, agent_name: agents.find((a) => a.id === agent)?.name ?? r.agent_name });
+  const done = checks.filter((c) => c.ok).length;
+  const cn = r.pending.connection ?? (r.current_method && r.current_method !== 'unconfigured'
+    ? { method: r.current_method, network_route: r.current_route ?? undefined, resolution: r.current_resolution ?? undefined, fps: r.current_fps ?? undefined, bitrate_kbps: r.current_bitrate ?? undefined } as Conn : null);
+  const hours = r.pending.hours ?? r.hours;
+  const TABS = [['summary', 'Resumo', LayoutGrid], ['games', 'Jogos', Gamepad2, r.windows.length], ['hours', 'Horários', CalendarClock], ['decision', 'Decisão', Gavel]] as const;
   return (
-    <section className="card stack">
-      <div className="spread"><h2 style={{ margin: 0 }}>{r.name} <span className="small muted">({r.code} · {r.platform_code})</span></h2>
-        <StatusPill status={r.status} map={REVIEW_STATUS} /></div>
+    <div className="rv">
       {msg}
       {viewing && <GameReview id={viewing.game_id} title={viewing.title} onClose={() => setViewing(null)} onPublished={onDone} />}
-      <dl className="kv small">
-        <dt>Proprietário</dt><dd>{r.owner_name ? `${r.owner_name} · ` : ''}{r.owner_username} · {r.owner_email}</dd>
-        <dt>Tipo</dt><dd>{r.approved_at ? `Alterações de console aprovado (no ar: ${r.is_published ? 'sim' : 'não'})` : 'Console novo'}</dd>
-        <dt>Enviado em</dt><dd>{r.submitted_at ? dateTime(r.submitted_at) : '—'}</dd>
-        <dt>Modelo / local</dt><dd>{[r.model, r.location].filter(Boolean).join(' · ') || '—'}</dd>
-        <dt>Conta PSN</dt><dd>{r.psn_label ? <span>{r.psn_label}{r.psn_online_id ? ` (${r.psn_online_id})` : ''} · <b style={{ color: r.psn_status === 'linked' ? 'var(--green, #16a34a)' : 'var(--amber, #d97706)' }}>{r.psn_status === 'linked' ? '✓ ' : ''}{PSN_STATUS[r.psn_status ?? ''] ?? r.psn_status}</b></span> : '—'}</dd>
-        <dt>Tarifa atual</dt><dd>{rateText(r)}</dd>
-        {r.pending.rate && <><dt>Tarifa pedida</dt><dd><b>{rateText(r.pending.rate)}</b></dd></>}
-      </dl>
-      <div className="grid2 review-details">
-        <div><h3>Conexão e transmissão</h3>{(() => { const cn = r.pending.connection ?? (r.current_method && r.current_method !== 'unconfigured'
-          ? { method: r.current_method, network_route: r.current_route ?? undefined, resolution: r.current_resolution ?? undefined, fps: r.current_fps ?? undefined, bitrate_kbps: r.current_bitrate ?? undefined } : null);
-          return cn ? <dl className="kv small">
-            <dt>Método</dt><dd>Remote Play {cn.network_route === 'internet_psn' ? 'pela internet (PSN)' : `(${cn.network_route})`}</dd>
-            <dt>Identificação</dt><dd>{cn.console_identifier || '—'}</dd>
-            <dt>Transmissão</dt><dd>{cn.resolution} · {cn.fps} fps · {cn.bitrate_kbps} kbps</dd>
-            {cn.keep_awake_minutes != null && <><dt>Energia</dt><dd>{cn.standby_after_session ? 'Repouso quando ocioso' : 'Sempre ligado'} · mantém ligado {cn.keep_awake_minutes} min antes de reserva</dd></>}
-            {r.pending.connection && r.approved_at && <><dt /><dd><span className="pill amber">alteração pedida</span></dd></>}
-          </dl> : <p className="small muted">Não configurada.</p>; })()}</div>
-        <div><h3>Dias e horários</h3>{(() => { const hs = r.pending.hours ?? r.hours;
-          return hs.length ? <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{hs.map((h, i) => <li key={i}>{DAYS[h.weekday]}: {h.opens_at} às {h.closes_at}</li>)}
-            {r.pending.hours && r.approved_at && <li><span className="pill amber">alteração pedida</span></li>}</ul>
-            : <p className="small muted">Sem restrição de dia/horário (vale o período de cada jogo).</p>; })()}</div>
-      </div>
-      <h3 style={{ margin: 0 }}>Jogos e períodos</h3>
-      {r.windows.length ? <div className="review-games">{r.windows.map((w) =>
-        <div key={w.id} className="review-game">
-          {w.cover_url ? <img src={w.cover_url} alt={`Capa de ${w.title}`} /> : <div className="review-noimg">sem capa</div>}
-          <div className="small"><button className="link-purple review-game-link" onClick={() => setViewing(w)}>{w.title}</button> {w.status === 'pending_review' && <span className="pill amber">novo</span>}
-            {w.game_status !== 'published' && <span className="pill amber">jogo pendente</span>}
-            <br />{dateTime(w.starts_at)} – {dateTime(w.ends_at)}
-            <br /><span className="muted">{w.short_description || 'Sem descrição'} · {w.age_rating ? `Classificação ${w.age_rating}` : 'sem classificação'} · {w.min_minutes}–{w.max_minutes} min</span>
-            {w.banner_url && <><br /><a className="link-purple" href={w.banner_url} target="_blank" rel="noreferrer">Ver banner</a></>}</div>
-        </div>)}</div> : <p className="small muted">Nenhum período.</p>}
-      {draftGames.length > 0 && <p className="small muted">Abra o cadastro dos jogos pendentes para conferir as artes e a licença e publicar.</p>}
-      {psnPending && <p className="small muted">O proprietário precisa concluir o login Sony para liberar a aprovação.</p>}
-      <div className="grid2">
-        <Field label="Agente que vai controlar o console" hint="A aprovação vincula o console e a conta PSN a este agente."><select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!superadmin}>
-          <option value="">Selecione</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
-        <Field label="Motivo da recusa / observações" hint="Obrigatório para recusar: o proprietário vê este texto para corrigir e reenviar."><textarea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-      </div>
-      {r.status === 'changes_pending' && <p className="small muted">O proprietário ainda está editando; aprove depois que ele reenviar.</p>}
-      <div className="row">
-        <button className="btn primary" disabled={busy || !superadmin || r.status !== 'submitted' || !agent || !!draftGames.length || !r.windows.length || psnPending}
-          onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); }, 'Console aprovado e agente vinculado.')}>
-          Aprovar vínculo (agente + conta PSN)</button>
-        <button className="btn danger" disabled={busy || notes.trim().length < 5}
-          onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/reject`, { notes }); onDone(); }, 'Ajustes solicitados ao proprietário.')}>
-          Recusar com motivo</button>
-      </div>
-      {!superadmin && <p className="small muted">Somente superadministradores aprovam e vinculam o agente.</p>}
-    </section>
+      <header className="rv-hero">
+        <span className="rv-hero-icon"><Gamepad2 size={30} aria-hidden /></span>
+        <div><h3>{r.name}</h3>
+          <p>{r.code} · {r.platform_code} · {r.approved_at ? 'Alteração de console aprovado' : 'Console novo'}</p>
+          <div className="row" style={{ marginTop: 8 }}><StatusPill status={r.status} map={REVIEW_STATUS} />
+            {r.submitted_at && <span className="pill">Enviado {dateTime(r.submitted_at)}</span>}
+            {r.approved_at && <span className={`pill ${r.is_published ? 'green' : 'amber'}`}>{r.is_published ? 'No ar' : 'Fora do ar'}</span>}</div></div>
+        <ProgressRing value={done} total={checks.length} />
+      </header>
+      <div className="rv-checks">{checks.map((c, i) => <div key={c.id} className={`rv-check ${c.ok ? 'ok' : 'todo'}`} style={{ '--i': i } as React.CSSProperties}>
+        <span>{c.ok ? <Check size={15} aria-hidden /> : <CircleDashed size={15} aria-hidden />}</span>
+        <div>{c.label}<small>{c.detail}</small></div></div>)}</div>
+      <div className="rv-tabs" role="tablist">{TABS.map(([id, label, Icon, count]) =>
+        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+          <Icon size={15} aria-hidden />{label}{count != null && <span className="pill">{count}</span>}</button>)}</div>
+
+      {tab === 'summary' && <div className="rv-panel" role="tabpanel"><div className="rv-cards">
+        <section className="rv-card" style={{ '--i': 0 } as React.CSSProperties}><h4><UserRound size={16} aria-hidden />Proprietário</h4><dl>
+          <div><dt>Nome</dt><dd>{r.owner_name || '—'}</dd></div><div><dt>Usuário</dt><dd>{r.owner_username}</dd></div><div><dt>E-mail</dt><dd>{r.owner_email}</dd></div>
+        </dl></section>
+        <section className="rv-card" style={{ '--i': 1 } as React.CSSProperties}><h4><Gamepad2 size={16} aria-hidden />Console</h4><dl>
+          <div><dt>Modelo</dt><dd>{r.model || '—'}</dd></div><div><dt>Local</dt><dd>{r.location || '—'}</dd></div>
+          {r.description && <div><dt>Observações</dt><dd>{r.description}</dd></div>}
+        </dl></section>
+        <section className="rv-card" style={{ '--i': 2 } as React.CSSProperties}><h4><Radio size={16} aria-hidden />Conexão e transmissão
+          {r.pending.connection && r.approved_at && <span className="pill amber">alteração pedida</span>}</h4>
+          {cn ? <dl>
+            <div><dt>Método</dt><dd>Remote Play {cn.network_route === 'internet_psn' ? 'pela internet (PSN)' : cn.network_route ? `(${cn.network_route})` : ''}</dd></div>
+            <div><dt>Identificação</dt><dd>{cn.console_identifier || '—'}</dd></div>
+            <div><dt>Transmissão</dt><dd>{[cn.resolution, cn.fps && `${cn.fps} fps`, cn.bitrate_kbps && `${cn.bitrate_kbps} kbps`].filter(Boolean).join(' · ') || '—'}</dd></div>
+            {cn.keep_awake_minutes != null && <div><dt>Energia</dt><dd>{cn.standby_after_session ? 'Repouso quando ocioso' : 'Sempre ligado'} · {cn.keep_awake_minutes} min</dd></div>}
+          </dl> : <p className="small muted" style={{ margin: 0 }}>Não configurada.</p>}</section>
+        <section className="rv-card" style={{ '--i': 3 } as React.CSSProperties}><h4><Network size={16} aria-hidden />Conta PSN e tarifa</h4><dl>
+          <div><dt>Conta PSN</dt><dd>{r.psn_label ? `${r.psn_label}${r.psn_online_id ? ` (${r.psn_online_id})` : ''}` : '—'}</dd></div>
+          <div><dt>Situação</dt><dd style={{ color: r.psn_status === 'linked' ? '#8ff0b9' : '#ffd98a' }}>{PSN_STATUS[r.psn_status ?? ''] ?? r.psn_status ?? '—'}</dd></div>
+          <div><dt>Tarifa atual</dt><dd>{rateText(r)}</dd></div>
+          {r.pending.rate && <div><dt>Tarifa pedida</dt><dd><b>{rateText(r.pending.rate)}</b></dd></div>}
+        </dl></section>
+      </div></div>}
+
+      {tab === 'games' && <div className="rv-panel" role="tabpanel">
+        {r.windows.length ? <div className="rv-games">{r.windows.map((w, i) => <button key={w.id} type="button" className="rv-game" style={{ '--i': i } as React.CSSProperties}
+          onClick={() => setViewing(w)} aria-label={`Ver cadastro de ${w.title}`}>
+          {w.cover_url ? <img src={w.cover_url} alt="" /> : <span className="rv-noimg">sem capa</span>}
+          <div><b>{w.title}</b>
+            <span className="row">{w.status === 'pending_review' && <span className="pill amber">novo</span>}
+              <span className={`pill ${w.game_status === 'published' ? 'green' : 'amber'}`}>{w.game_status === 'published' ? 'jogo publicado' : 'jogo pendente'}</span></span>
+            <span className="muted">{dateTime(w.starts_at)} – {dateTime(w.ends_at)}</span>
+            <span className="dim">{w.age_rating ? `Classificação ${w.age_rating}` : 'Sem classificação'} · {w.min_minutes}–{w.max_minutes} min</span>
+          </div>
+        </button>)}</div> : <p className="small muted">Nenhum período.</p>}
+        {draftGames.length > 0 && <Alert kind="warn">Clique nos jogos pendentes para conferir as artes e publicar.</Alert>}
+      </div>}
+
+      {tab === 'hours' && <div className="rv-panel" role="tabpanel">
+        {r.pending.hours && r.approved_at && <span className="pill amber">alteração pedida</span>}
+        <div className="rv-week">{DAYS.map((d, weekday) => {
+          const slot = hours.filter((h) => h.weekday === weekday);
+          const on = !hours.length || slot.length > 0;
+          return <div key={d} className={on ? 'on' : ''}><b>{d}</b><small>{slot.length ? slot.map((h) => `${h.opens_at.slice(0, 5)}–${h.closes_at.slice(0, 5)}`).join(' ') : on ? 'Livre' : 'Fechado'}</small></div>;
+        })}</div>
+        {!hours.length && <p className="small muted" style={{ margin: 0 }}>Sem restrição de dia/horário: vale o período de cada jogo.</p>}
+      </div>}
+
+      {tab === 'decision' && <div className="rv-panel" role="tabpanel"><div className="rv-decision">
+        <div className="grid2">
+          <Field label="Agente que vai controlar o console" hint="A aprovação vincula o console e a conta PSN a este agente."><select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!superadmin}>
+            <option value="">Selecione</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+          <Field label="Motivo da recusa / observações" hint="Obrigatório para recusar: o proprietário vê este texto para corrigir e reenviar."><textarea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        </div>
+        {r.status === 'changes_pending' && <p className="small muted" style={{ margin: 0 }}>O proprietário ainda está editando; aprove depois que ele reenviar.</p>}
+        {psnPending && <p className="small muted" style={{ margin: 0 }}>O proprietário precisa concluir o login Sony para liberar a aprovação.</p>}
+        <div className="row">
+          <button className="btn primary" disabled={busy || !superadmin || r.status !== 'submitted' || !agent || !!draftGames.length || !r.windows.length || psnPending}
+            onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); }, 'Console aprovado e agente vinculado.')}>
+            <Check size={16} aria-hidden />Aprovar vínculo (agente + conta PSN)</button>
+          <button className="btn danger" disabled={busy || notes.trim().length < 5}
+            onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/reject`, { notes }); onDone(); }, 'Ajustes solicitados ao proprietário.')}>
+            Recusar com motivo</button>
+        </div>
+        {!superadmin && <p className="small muted" style={{ margin: 0 }}>Somente superadministradores aprovam e vinculam o agente.</p>}
+      </div></div>}
+    </div>
   );
 }
 
@@ -145,12 +208,21 @@ export default function OwnerReviews() {
           {(status || query) && <button className="btn" onClick={() => { setQuery(''); setStatus(''); }}>Limpar filtros</button>}</div>
       </section>
       {list.error && <Alert kind="error">{list.error.message}</Alert>}
-      {rows?.length === 0 && <section className="card"><p className="muted" style={{ margin: 0 }}>{status || normalized
-        ? 'Nenhum cadastro corresponde aos filtros.' : 'Nenhum console aguardando análise.'}</p></section>}
-      {!!rows?.length && <LimitedScroll label="Cadastros para aprovação" limit={5}>
-        {rows.map((r) => <div key={r.id} className="card spread"><strong>{r.name}</strong>
-          <button className="btn sm" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}>Ver</button></div>)}
-      </LimitedScroll>}
+      <section className="card"><h2>Cadastros para aprovação</h2>
+        <DataTable limit={8} rows={rows ?? (list.error ? [] : null)} empty={status || normalized ? 'Nenhum cadastro corresponde aos filtros.' : 'Nenhum console aguardando análise.'} cols={[
+          ['Console', (r) => <div className="review-grid-name"><span><Gamepad2 size={17} aria-hidden /></span>
+            <div><b>{r.name}</b><small>{r.platform_code} · {r.approved_at ? 'Alteração' : 'Novo'}</small></div></div>],
+          ['Proprietário', (r) => <div><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
+          ['Enviado em', (r) => r.submitted_at ? dateTime(r.submitted_at) : '—'],
+          ['Situação', (r) => { const c = reviewChecks(r); const ok = c.filter((x) => x.ok).length;
+            return <div className="stack" style={{ gap: 6 }}><StatusPill status={r.status} map={REVIEW_STATUS} />
+              <div className="review-progress"><meter min={0} max={c.length} value={ok} aria-label="Itens validados" /><small>{ok}/{c.length}</small></div></div>; }],
+          ['O que falta validar', (r) => { const todo = reviewChecks(r).filter((x) => !x.ok);
+            return todo.length ? <div className="review-missing">{todo.map((x) => <span key={x.id} className="pill amber" title={x.detail}>{x.label}</span>)}</div>
+              : <span className="pill green">Pronto para aprovar</span>; }],
+          ['Ações', (r) => <button className="btn sm primary" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}><Eye size={14} aria-hidden />Ver</button>],
+        ]} />
+      </section>
       {selected && <Modal title="Análise do cadastro" onClose={() => setOpened(undefined)} allowEscape>
         <ReviewCard key={selected.id} r={selected} agents={agents} superadmin={superadmin} onDone={list.reload} />
       </Modal>}

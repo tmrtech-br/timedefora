@@ -229,8 +229,17 @@ def test_jogo_sem_licenca_nao_vende_fora_do_modo_demo(world, freeze):
     freeze(at(2, 8, 0))
     with tx() as conn:
         conn.execute('update games set is_demo=false')
+        conn.execute("insert into global_settings(key, value) values ('game_image_rights_enabled', 'true'::jsonb)"
+                     " on conflict (key) do update set value=excluded.value")
     r = reserve(login(make_user()), world, 10)
     assert r.status_code == 409 and r.json()['code'] == 'not_licensed'
+
+
+def test_jogo_sem_licenca_vende_com_direitos_de_imagem_desligado(world, freeze):
+    freeze(at(2, 8, 0))
+    with tx() as conn:
+        conn.execute('update games set is_demo=false')
+    assert reserve(login(make_user()), world, 10).status_code == 201
 
 
 def test_horario_de_funcionamento_do_console(world, freeze):

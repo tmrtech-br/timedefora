@@ -2,8 +2,8 @@
 import DateFilter from '@/components/DateFilter';
 import { exportExcel, printReports } from './exportReport';
 import { useState } from 'react';
-import { Copy } from 'lucide-react';
-import { Alert, Field, Modal, PageHeader } from '@/components/ui';
+import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
+import { Alert, Field, Modal, PageHeader, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -15,11 +15,85 @@ const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejec
 
 type R = Record<string, unknown>;
 
+type CatalogItem = { key: string; label: string; kind: 'menu' | 'level' | 'action'; minimum: string };
 type PermissionDocument = {
   version: number;
   overrides: Record<string, boolean>;
-  catalog: { key: string; label: string; kind: 'menu' | 'level' | 'action'; minimum: string }[];
+  profile_id?: string | null;
+  profiles?: { id: string; name: string; role_code: string | null }[];
+  catalog: CatalogItem[];
 };
+type Profile = { id: string; name: string; description: string; role_code: string | null; overrides: Record<string, boolean>; version: number; users: number };
+const ROLE_RANK: Record<string, number> = { operator: 1, admin: 2, superadmin: 3 };
+
+/** Perfis de permissão: conjuntos de telas liberadas. Perfis de papel valem para todos daquele papel. */
+function PermissionProfiles() {
+  const list = useApi<{ profiles: Profile[]; catalog: CatalogItem[] }>('/admin/permission-profiles');
+  const { run, msg, busy } = useAction();
+  const [ask, askDialog] = useAsk();
+  const [editing, setEditing] = useState<{ id?: string; role_code: string | null; name: string; description: string; overrides: Record<string, boolean>; version?: number } | null>(null);
+  const menus = list.data?.catalog.filter((c) => c.kind === 'menu') ?? [];
+  const visibleCount = (o: Record<string, boolean>) => menus.filter((m) => o[m.key] !== false).length;
+  return <section className="card stack">
+    <div className="spread"><div><h2 style={{ margin: 0 }}>Perfis de permissão</h2>
+      <p className="small muted" style={{ margin: '4px 0 0' }}>Escolha quais telas cada perfil pode ver. Os perfis de papel valem para todos com aquele papel; perfis personalizados são atribuídos em “Permissões” de cada usuário. O papel continua limitando o acesso.</p></div>
+      <button className="btn primary" onClick={() => setEditing({ role_code: null, name: '', description: '', overrides: {} })}><ShieldPlus size={16} aria-hidden />Novo perfil</button></div>
+    {msg}{askDialog}
+    {list.error && <Alert kind="error">{list.error.message}</Alert>}
+    {!list.data && !list.error && <div className="skeleton" style={{ height: 120 }} />}
+    {list.data && <div className="perm-profiles">{list.data.profiles.map((pr, i) => <article key={pr.id} className="perm-profile" style={{ '--i': i } as React.CSSProperties}>
+      <header><ShieldCheck size={18} aria-hidden style={{ color: '#c790fc' }} /><h3>{pr.name}</h3>
+        <span className="pill" style={{ marginLeft: 'auto' }}>{pr.role_code ? 'Papel' : `${pr.users} usuário(s)`}</span></header>
+      <p>{pr.description || 'Sem descrição.'}</p>
+      <meter min={0} max={Math.max(1, menus.length)} value={visibleCount(pr.overrides)} aria-label="Telas liberadas" />
+      <p className="small">{visibleCount(pr.overrides)} de {menus.length} telas liberadas</p>
+      <div className="row">
+        <button className="btn sm" onClick={() => setEditing({ id: pr.id, role_code: pr.role_code, name: pr.name, description: pr.description, overrides: pr.overrides, version: pr.version })}>Editar</button>
+        {!pr.role_code && <button className="btn sm danger" disabled={busy} onClick={async () => {
+          const reason = await ask({ title: `Excluir o perfil ${pr.name}?`, label: 'Motivo da exclusão', danger: true, confirm: 'Excluir',
+            message: 'Os usuários com este perfil voltam a seguir apenas o perfil do papel.' });
+          if (reason) void run(async () => { await del(`/admin/permission-profiles/${pr.id}`, { reason }); await list.reload(); }, 'Perfil excluído.');
+        }}>Excluir</button>}
+      </div>
+    </article>)}</div>}
+    {editing && <Modal title={editing.id ? `Editar perfil ${editing.name}` : 'Novo perfil de permissão'} onClose={() => setEditing(null)}>
+      <form className="stack" onSubmit={(e) => {
+        e.preventDefault();
+        void run(async () => {
+          const body = { name: editing.name, description: editing.description, overrides: editing.overrides, version: editing.version };
+          if (editing.id) await put(`/admin/permission-profiles/${editing.id}`, body);
+          else await post('/admin/permission-profiles', body);
+          setEditing(null); await list.reload();
+        }, editing.id ? 'Perfil atualizado.' : 'Perfil criado.');
+      }}>
+        <div className="grid2">
+          <Field label="Nome do perfil" required><input minLength={2} maxLength={60} disabled={!!editing.role_code} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
+          <Field label="Descrição"><input maxLength={300} value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} /></Field>
+        </div>
+        <div className="spread"><b>Telas que este perfil pode ver</b><div className="row">
+          <button type="button" className="btn sm" onClick={() => setEditing({ ...editing, overrides: Object.fromEntries(Object.entries(editing.overrides).filter(([k]) => !k.startsWith('menu:'))) })}>Marcar todas</button>
+          <button type="button" className="btn sm" onClick={() => setEditing({ ...editing, overrides: { ...editing.overrides, ...Object.fromEntries(menus
+            .filter((m) => !(editing.role_code === 'superadmin' && m.key === 'menu:usuarios')).map((m) => [m.key, false])) } })}>Desmarcar todas</button></div></div>
+        <div className="perm-scroll"><div className="perm-menu-grid">{menus.map((m) => {
+          const on = editing.overrides[m.key] !== false;
+          const aboveRole = editing.role_code ? ROLE_RANK[m.minimum] > ROLE_RANK[editing.role_code] : false;
+          const locked = editing.role_code === 'superadmin' && m.key === 'menu:usuarios';
+          return <div key={m.key} className={`perm-menu-item${on && !aboveRole ? '' : ' off'}`}>
+            <span>{m.label}<small>{aboveRole ? `Exige ${ROLE_NAMES[m.minimum]}` : `A partir de ${ROLE_NAMES[m.minimum] ?? m.minimum}`}</small></span>
+            <Switch label={<span className="sr-only">{m.label}</span>} checked={on && !aboveRole} disabled={aboveRole || locked} onChange={(checked) => setEditing((cur) => {
+              if (!cur) return cur;
+              const overrides = { ...cur.overrides };
+              if (checked) delete overrides[m.key]; else overrides[m.key] = false;
+              return { ...cur, overrides };
+            })} />
+          </div>;
+        })}</div></div>
+        <div className="row"><button className="btn primary" type="submit" disabled={busy || editing.name.trim().length < 2}>{editing.id ? 'Salvar perfil' : 'Criar perfil'}</button>
+          <button className="btn" type="button" onClick={() => setEditing(null)}>Cancelar</button></div>
+      </form>
+    </Modal>}
+  </section>;
+}
 
 const ROLE_NAMES: Record<string, string> = {
   client: 'Cliente', operator: 'Operador', admin: 'Administrador', superadmin: 'Superadministrador', owner: 'Proprietário',
@@ -68,7 +142,7 @@ export function Users() {
       </form>
       <section className="card"><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => String(r.username)], ['Nome', (r) => String(r.full_name)], ['E-mail', (r) => String(r.email)],
         ['Papéis', (r) => (r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')], ['Status', (r) => USER_STATUS[String(r.status)] ?? 'Indefinido'], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
-        ['Ações', (r) => <div className="row">
+        ['Ações', (r) => <div className="user-actions">
           <button className="btn sm" onClick={async () => {
             const susp = r.status !== 'suspended';
             const reason = await ask({ title: `${susp ? 'Suspender' : 'Reativar'} ${String(r.username)}?`, label: susp ? 'Motivo da suspensão' : 'Motivo da reativação',
@@ -88,25 +162,30 @@ export function Users() {
             }}>Excluir</button>}
           {sup && <select className="btn sm" value="" onChange={(e) => { const [g, role] = e.target.value.split(':'); if (role) run(async () => { await post(`/admin/users/${r.id}/roles`, { role, grant: g === '+' }); list.reload(); }, 'Papéis atualizados.'); }}>
             <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {x}</option>)}</select>}</div>]]} /></section>
+      {sup && <PermissionProfiles />}
       {askDialog}
       {permissions && <Modal title={`Permissões de ${permissions.username}`} onClose={() => setPermissions(undefined)}>
         <form className="stack" onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
             await put(`/admin/users/${permissions.userId}/permissions`, {
-              version: permissions.version, overrides: permissions.overrides,
+              version: permissions.version, overrides: permissions.overrides, profile_id: permissions.profile_id || null,
             });
             setPermissions(undefined);
           }, 'Permissões atualizadas.');
         }}>
-          <p className="small muted">As permissões marcadas respeitam o papel da pessoa.</p>
-          <div className="stack" style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+          <Field label="Perfil de permissão" hint="Além do perfil do papel. Crie e edite perfis em “Perfis de permissão”.">
+            <select value={permissions.profile_id ?? ''} onChange={(e) => setPermissions({ ...permissions, profile_id: e.target.value || null })}>
+              <option value="">Somente o perfil do papel</option>
+              {permissions.profiles?.filter((pr) => !pr.role_code).map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+            </select></Field>
+          <p className="small muted" style={{ margin: 0 }}>Ajustes individuais (valem por cima do perfil). As permissões marcadas respeitam o papel da pessoa.</p>
+          <div className="perm-scroll">
             {(['menu', 'level', 'action'] as const).map((kind) => <fieldset key={kind} className="stack">
               <legend>{{ menu: 'Menus', level: 'Níveis de acesso', action: 'Ações' }[kind]}</legend>
               {permissions.catalog.filter((item) => item.kind === kind).map((item) => (
-                <label key={item.key} className="row">
-                  <input type="checkbox" checked={permissions.overrides[item.key] !== false} onChange={(event) => {
-                    const enabled = event.target.checked;
+                <Switch key={item.key} label={kind === 'action' ? permissionLabel(item.label) : item.label}
+                  checked={permissions.overrides[item.key] !== false} onChange={(enabled) => {
                     setPermissions((current) => {
                       if (!current) return current;
                       const overrides = { ...current.overrides };
@@ -115,14 +194,12 @@ export function Users() {
                       return { ...current, overrides };
                     });
                   }} />
-                  <span>{kind === 'action' ? permissionLabel(item.label) : item.label}</span>
-                </label>
               ))}
             </fieldset>)}
           </div>
           <div className="row">
             <button className="btn primary" type="submit" disabled={busy}>Salvar permissões</button>
-            <button className="btn" type="button" disabled={busy} onClick={() => setPermissions({ ...permissions, overrides: {} })}>Restaurar padrão do papel</button>
+            <button className="btn" type="button" disabled={busy} onClick={() => setPermissions({ ...permissions, overrides: {}, profile_id: null })}>Restaurar padrão do papel</button>
           </div>
         </form>
       </Modal>}
@@ -292,58 +369,16 @@ export function Audit() {
   );
 }
 
-// Chaves editadas na tela Parâmetros (com rótulos e validação próprios).
-const IN_PARAMS = new Set(['sales_paused', 'sales_paused_reason', 'disabled_platforms', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
-  'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled', 'support_tickets_enabled', 'share_button_enabled', 'hold_minutes', 'setup_minutes',
-  'scheduled_lead_minutes', 'queue_lead_minutes', 'booking_horizon_days', 'max_pending_holds_per_user', 'max_future_reservations_per_user',
-  'cancel_full_refund_min_minutes_before', 'no_show_tolerance_minutes', 'featured_window_days', 'agent_heartbeat_timeout_seconds',
-  'player_video_max_kbps']);
-
-/** Explicação curta de cada chave (exibida na tabela de Configurações operacionais). */
-const SETTING_HELP: Record<string, string> = {
-  reminder_minutes: 'Minutos antes do início em que o cliente recebe lembretes da reserva. Lista separada por vírgula (ex.: 15,10,5,1).',
-  session_end_warnings_seconds: 'Segundos antes do fim da sessão em que o jogador vê avisos de "tempo acabando". Lista separada por vírgula (ex.: 600,300,60,30).',
-  featured_metric: 'Critério do destaque "mais jogado" na home: minutes_played (minutos jogados), sessions_sold (sessões vendidas) ou revenue (receita).',
-  support_hours_text: 'Texto exibido na página de Suporte com o horário de atendimento.',
-  hold_minutes: 'Tempo que a reserva fica guardada aguardando o pagamento.',
-  setup_minutes: 'Intervalo de preparação/limpeza do console entre dois jogadores.',
-  queue_lead_minutes: 'Antecedência mínima para começar no modo fila (0 = assim que o console ficar livre).',
-  scheduled_lead_minutes: 'Antecedência mínima para comprar um horário marcado.',
-  booking_horizon_days: 'Até quantos dias à frente o cliente pode reservar.',
-  max_pending_holds_per_user: 'Quantas reservas aguardando pagamento um cliente pode ter ao mesmo tempo.',
-  max_future_reservations_per_user: 'Quantas reservas futuras um cliente pode ter ao mesmo tempo.',
-  cancel_full_refund_min_minutes_before: 'Cancelando com pelo menos esta antecedência (minutos), o cliente recebe reembolso integral.',
-  no_show_tolerance_minutes: 'Tolerância de atraso antes de considerar ausência (0 = o horário fica reservado até o fim).',
-  featured_window_days: 'Período (dias) usado para calcular os jogos em destaque.',
-  agent_heartbeat_timeout_seconds: 'Tempo sem sinal do agente local até o console ser marcado como offline.',
-  sales_paused: 'Pausa a venda de tempo novo (reservas pagas continuam valendo).',
-  sales_paused_reason: 'Mensagem mostrada aos clientes enquanto as vendas estiverem pausadas.',
-  disabled_platforms: 'Plataformas desligadas: consoles e jogos delas saem da venda.',
-};
-
 export function Settings() {
-  const s = useApi<{ values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[] }>('/admin/settings');
   const pol = useApi<R[]>('/admin/policies');
-  const [vals, setVals] = useState<Record<string, string>>({});
   const [p, setP] = useState({ kind: 'cancellation', version: '', title: '', body: '' });
   const { run, msg } = useAction();
-  const [ask, askDialog] = useAsk();
-  const parse = (k: string, raw: string) => { const d = s.data!.defaults[k]; return typeof d === 'boolean' ? raw === 'true' : typeof d === 'number' ? Number(raw) : Array.isArray(d) ? raw.split(',').map((x) => Number(x.trim())) : raw; };
   return (
     <div className="stack">
-      <PageHeader title="Configurações operacionais" subtitle="Alterações auditadas. Itens críticos exigem superadministrador." />
+      <PageHeader title="Políticas" subtitle="Termos de uso, privacidade e cancelamento. Cada publicação cria uma nova versão e fica na auditoria." />
       {msg}
-      <Alert kind="info"><span>Liga/desliga de funções, plataformas e regras de agenda ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>. Aqui ficam os ajustes avançados.</span></Alert>
-      <section className="card operational-settings"><h2>Configurações</h2><DataTable limit={5} error={s.error?.message} rows={s.data ? Object.entries(s.data.values).filter(([k]) => !IN_PARAMS.has(k)).map(([k, v]) => ({ id: k, k, v })) : null} cols={[['Chave', (r) => <span>{String(r.k)}{s.data!.critical.includes(String(r.k)) && <span className="pill amber" style={{ marginLeft: 6 }}>crítica</span>}</span>],
-        ['O que é', (r) => <span className="small muted" style={{ display: 'block', maxWidth: 380 }}>{SETTING_HELP[String(r.k)] || 'Ajuste avançado do sistema.'}</span>],
-        ['Valor', (r) => <input className="btn sm operational-setting-value" aria-label={String(r.k)} value={vals[String(r.k)] ?? (Array.isArray(r.v) ? (r.v as number[]).join(',') : String(r.v))} onChange={(e) => setVals({ ...vals, [String(r.k)]: e.target.value })} />],
-        ['', (r) => <button className="btn sm" disabled={vals[String(r.k)] === undefined} onClick={async () => {
-          const reason = await ask({ title: `Alterar "${String(r.k)}"?`, label: 'Motivo da alteração', minLength: 1, confirm: 'Salvar',
-            message: <>Novo valor: <code>{vals[String(r.k)]}</code>. A alteração vale na hora e fica na auditoria.</> });
-          if (reason !== null) run(async () => { await put(`/admin/settings/${r.k}`, { value: parse(String(r.k), vals[String(r.k)]), reason }); s.reload(); }, 'Configuração salva.');
-        }}>Salvar</button>]]} /></section>
-      {askDialog}
-      <section className="card stack compact-policy-card"><h2>Políticas (termos, privacidade, cancelamento)</h2>
+      <Alert kind="info"><span>Os ajustes do sistema (funções, regras de agenda, lembretes, avisos e textos) ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>.</span></Alert>
+      <section className="card stack compact-policy-card"><h2>Publicar nova versão</h2>
         <div className="grid3"><Field label="Tipo"><select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })}><option value="terms">Termos</option><option value="privacy">Privacidade</option><option value="cancellation">Cancelamento</option></select></Field>
           <Field label="Versão"><input maxLength={20} value={p.version} onChange={(e) => setP({ ...p, version: e.target.value })} /></Field><Field label="Título"><input maxLength={200} value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></Field></div>
         <Field label="Texto"><textarea maxLength={50000} style={{ minHeight: 108 }} value={p.body} onChange={(e) => setP({ ...p, body: e.target.value })} /></Field>

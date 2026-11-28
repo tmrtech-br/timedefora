@@ -1,9 +1,8 @@
 'use client';
 import DateFilter from '@/components/DateFilter';
-import LimitedScroll from '@/components/LimitedScroll';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { useMemo, useState } from 'react';
-import { Alert, Field, Modal, PageHeader } from '@/components/ui';
+import { Alert, Field, Modal, PageHeader, Switch } from '@/components/ui';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, minutesLabel, time } from '@/lib/format';
@@ -145,7 +144,15 @@ export default function Agenda() {
         </div>
         <div className="cal2">
           <div className="cal2-row"><span /><div className="cal2-ruler">{HOURS.map((h) => <span key={h} style={{ left: `${h / 24 * 100}%` }}>{String(h).padStart(2, '0')}h</span>)}</div></div>
-          <LimitedScroll label="Consoles no calendário do dia">
+          {(() => {
+            // Altura fixa das 5 primeiras linhas: acima disso a lista ganha barra de rolagem própria.
+            const rows = (cal.data?.consoles ?? []).map((c) => {
+              const lanes = laneOf(cal.data!.events.filter((e) => e.console_id === c.id && e.kind === 'reservation'));
+              return 30 + Math.max(1, ...Array.from(lanes.values()).map((x) => x + 1)) * 24;
+            });
+            const limit = rows.length > 5 ? rows.slice(0, 5).reduce((a, h) => a + h + 8, 0) : undefined;
+            return <div className="cal2-scroll" role="region" aria-label="Consoles no calendário do dia" tabIndex={limit ? 0 : undefined}
+              style={{ maxHeight: limit }} data-scrollable={Boolean(limit)}>
           {(cal.data?.consoles ?? []).map((c) => {
             const evs = cal.data!.events.filter((e) => e.console_id === c.id);
             const lanes = laneOf(evs.filter((e) => e.kind === 'reservation'));
@@ -167,7 +174,8 @@ export default function Agenda() {
                 </div>
               </div>);
           })}
-          </LimitedScroll>
+            </div>;
+          })()}
           {cal.data && !cal.data.consoles.length && <div className="empty">Nenhum console cadastrado.</div>}
         </div>
       </section>
@@ -195,7 +203,7 @@ export default function Agenda() {
             <p className="small muted" style={{ margin: 0 }}><b>{dlg.a.game_title}</b> em <b>{dlg.a.console_name}</b><br />Atual: {dateTime(dlg.a.starts_at)} → {dateTime(dlg.a.ends_at)}</p>
             {dlg.kind === 'end'
               ? <DateTimeField label="Novo fim" required value={dlg.ends_at} min={toLocalInput(dlg.a.starts_at)} onChange={(ends_at) => setDlg({ ...dlg, ends_at })} />
-              : <label className="check"><input type="checkbox" checked={dlg.refund} onChange={(e) => setDlg({ ...dlg, refund: e.target.checked })} />Cancelar e reembolsar as reservas afetadas</label>}
+              : <Switch label="Cancelar e reembolsar as reservas afetadas" checked={dlg.refund} onChange={(refund) => setDlg({ ...dlg, refund })} />}
             <Field label="Justificativa (registrada na auditoria)" required><input maxLength={500} value={dlg.reason} onChange={(e) => setDlg({ ...dlg, reason: e.target.value })} /></Field>
             {dlg.kind === 'end' && <p className="small dim" style={{ margin: 0 }}>Reservas que deixarem de caber na nova janela: “Salvar” bloqueia a alteração e lista as reservas; “Salvar e reembolsar” cancela e reembolsa essas reservas.</p>}
             {dlgErr && <Alert kind="error">{dlgErr}</Alert>}

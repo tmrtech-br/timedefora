@@ -6,7 +6,9 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends
+from dataclasses import replace
+
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, StrictBool
 
 from ..core.context import actor_ip_var
@@ -21,7 +23,23 @@ from . import admin, psn_accounts
 router = APIRouter(prefix='/owner', tags=['owner'])
 
 
-def invited_owner(p: Principal = Depends(verified_user)) -> Principal:
+VIEW_OWNER_HEADER = 'x-view-owner'
+
+
+def invited_owner(request: Request, p: Principal = Depends(verified_user)) -> Principal:
+    if p.has('superadmin'):
+        # Superadministrador visualiza o portal de um proprietário escolhido, somente leitura.
+        if request.method != 'GET':
+            raise forbidden('Visualização do portal do proprietário é somente leitura para a equipe.')
+        try:
+            owner_id = UUID(request.headers.get(VIEW_OWNER_HEADER, ''))
+        except ValueError:
+            raise unprocessable('owner_required', 'Escolha o proprietário que deseja visualizar.')
+        with tx() as conn:
+            if not one(conn, '''select 1 from users u join role_assignments ra on ra.user_id=u.id and ra.revoked_at is null
+                                join roles r on r.id=ra.role_id and r.code='owner' where u.id=%s and u.deleted_at is null''', (owner_id,)):
+                raise not_found('Proprietário não encontrado.')
+        return replace(p, user_id=str(owner_id), roles={'owner'})
     if 'owner' not in p.roles or p.is_staff:
         raise forbidden()
     return p

@@ -1,7 +1,7 @@
 'use client';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { useState } from 'react';
-import { Field, PageHeader } from '@/components/ui';
+import { Field, PageHeader, Switch } from '@/components/ui';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
@@ -29,7 +29,7 @@ export default function Pricing() {
         <Field label="Plataforma (opcional)"><select value={p.platform_code} onChange={(e) => setP({ ...p, platform_code: e.target.value })}><option value="">Todas</option>{['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((x) => <option key={x}>{x}</option>)}</select></Field>
         <Field label="Faixa horária início"><input type="time" value={p.local_start_time} onChange={(e) => setP({ ...p, local_start_time: e.target.value })} /></Field>
         <Field label="Faixa horária fim"><input type="time" value={p.local_end_time} onChange={(e) => setP({ ...p, local_end_time: e.target.value })} /></Field>
-        <label className="check field-check"><input type="checkbox" checked={p.is_promotion} onChange={(e) => setP({ ...p, is_promotion: e.target.checked })} />Promoção</label></div>
+        <Switch className="field-switch" label="Promoção" checked={p.is_promotion} onChange={(is_promotion) => setP({ ...p, is_promotion })} /></div>
         <div className="pricing-validity"><DateTimeField label="Válido até (opcional)" min={nowLocalInput()} value={p.valid_until} onChange={(valid_until) => setP({ ...p, valid_until })} /></div>
         <button className="btn primary" onClick={() => run(async () => {
           const price = Number(p.price.replace(',', '.'));

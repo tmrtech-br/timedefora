@@ -8,7 +8,7 @@ from . import timeutil
 from .context import actor_id_var
 from .db import get_pool
 from .errors import AppError, forbidden, unauthorized
-from .permissions import action_key, is_allowed, route_menu
+from .permissions import action_key, effective_permissions_sql, is_allowed, route_menu
 from .security import sha256
 
 SESSION_COOKIE = 'lp_session'
@@ -45,7 +45,7 @@ def load_principal(token: str | None) -> Principal | None:
     with get_pool().connection() as conn:
         row = conn.execute(
             """select s.id sid, s.mfa_verified_at, s.last_seen_at, u.*,
-                      coalesce((select overrides from user_permissions where user_id=u.id), '{}'::jsonb) permissions,
+                      """ + effective_permissions_sql('u.id') + """ permissions,
                       exists(select 1 from mfa_factors f where f.user_id=u.id and f.confirmed_at is not null and f.disabled_at is null) mfa_enabled,
                       coalesce((select array_agg(r.code) from role_assignments ra join roles r on r.id=ra.role_id
                                 where ra.user_id=u.id and ra.revoked_at is null), '{}') roles

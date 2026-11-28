@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { Clipboard } from 'lucide-react';
-import { Alert, Field, FieldHelp, Modal, PageHeader, StatusPill } from '@/components/ui';
+import { Alert, Field, FieldHelp, Modal, PageHeader, StatusPill, Switch } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -343,7 +343,7 @@ export default function Agents() {
         <NewRecord title="Novo agente" onClose={() => { setA(EMPTY_AGENT); setConfigFile(null); }}>{(close) => <>
           <div className="grid3">
             <AgentFields value={a} onChange={setA} />
-            <div className="row"><label className="check"><input type="checkbox" checked={a.is_simulated} onChange={(e) => setA({ ...a, is_simulated: e.target.checked })} />Agente SIMULADO (desenvolvimento)</label><FieldHelp text="Agente de desenvolvimento que opera sem console físico." /></div>
+            <Switch label="Agente SIMULADO (desenvolvimento)" help="Agente de desenvolvimento que opera sem console físico." checked={a.is_simulated} onChange={(is_simulated) => setA({ ...a, is_simulated })} />
           </div>
           {!a.is_simulated && <ConfigTarget file={configFile} onFile={setConfigFile} disabled={busy} />}
           <button className="btn primary" disabled={busy} onClick={() => run(async () => {
@@ -372,10 +372,10 @@ export default function Agents() {
           })}>{!a.is_simulated && configFile ? 'Cadastrar e atualizar config.json' : 'Cadastrar'}</button>
         </>}</NewRecord>
         <DataTable rows={agents.data} error={agents.error?.message} cols={[['Nome', (r) => String(r.name)], ['Host', (r) => String(r.host_name)], ['Status', (r) => <StatusPill status={String(r.status)} map={AGENT_STATUS} tone={({ online: 'green', offline: 'red', degraded: 'amber', unknown: '' } as Record<string, string>)[String(r.status)]} />], ['Simulado', (r) => (r.is_simulated ? 'sim' : 'não')],
-          ['Proprietários', (r) => (r.is_simulated ? '—' : <label className="check" title="Proprietários podem escolher este agente ao cadastrar o console">
-            <input type="checkbox" checked={Boolean(r.available_to_owners)} onChange={(e) => run(async () => {
-              await patch(`/admin/agents/${r.id}`, { available_to_owners: e.target.checked }); agents.reload();
-            }, e.target.checked ? 'Agente liberado para proprietários.' : 'Agente retirado da lista dos proprietários.')} />Liberado</label>)],
+          ['Proprietários', (r) => (r.is_simulated ? '—' : <Switch title="Proprietários podem escolher este agente ao cadastrar o console" label="Liberado"
+            checked={Boolean(r.available_to_owners)} onChange={(on) => run(async () => {
+              await patch(`/admin/agents/${r.id}`, { available_to_owners: on }); agents.reload();
+            }, on ? 'Agente liberado para proprietários.' : 'Agente retirado da lista dos proprietários.')} />)],
           ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <button className="btn sm" onClick={() => setSelectedAgent({ row: r })}>Ações</button>]]} />
       </section>
       <section className="card stack"><h2>Capturadoras HDMI</h2>
@@ -385,7 +385,7 @@ export default function Agents() {
           <Field label="Modelo" help="Modelo do equipamento."><input value={c.model} onChange={(e) => setC({ ...c, model: e.target.value })} /></Field>
           <Field label="Device ID" help="Identificador da capturadora no sistema operacional."><input value={c.device_identifier} onChange={(e) => setC({ ...c, device_identifier: e.target.value })} /></Field>
           <Field label="Entrada" help="Porta física que recebe o sinal HDMI."><input value={c.input_port} onChange={(e) => setC({ ...c, input_port: e.target.value })} /></Field>
-          <div className="row"><label className="check"><input type="checkbox" checked={c.supports_simultaneous_inputs} onChange={(e) => setC({ ...c, supports_simultaneous_inputs: e.target.checked })} />Captura entradas simultaneamente</label><FieldHelp text="O dispositivo consegue transmitir várias entradas ao mesmo tempo." /></div></div>
+          <Switch label="Captura entradas simultaneamente" help="O dispositivo consegue transmitir várias entradas ao mesmo tempo." checked={c.supports_simultaneous_inputs} onChange={(supports_simultaneous_inputs) => setC({ ...c, supports_simultaneous_inputs })} /></div>
         <button className="btn primary" disabled={busy} onClick={() => run(async () => {
           need(c.agent_id, 'Selecione o agente da capturadora.');
           need(c.manufacturer.trim() && c.model.trim(), 'Informe fabricante e modelo da capturadora.');
@@ -400,7 +400,7 @@ export default function Agents() {
         <NewRecord title="Novo adaptador" editingTitle={kId ? "Editar adaptador" : undefined} onClose={() => { setKId(''); setK(EMPTY_CONTROL); }}>{(close) => <><div className="grid3"><Field label="Agente" help="Computador que controla o dispositivo."><select value={k.agent_id} onChange={(e) => setK({ ...k, agent_id: e.target.value })}><option value="">Selecione</option>{agentOpts}</select></Field>
           <Field label="Tipo" help="Interface usada para enviar comandos."><select value={k.adapter_type} onChange={(e) => setK({ ...k, adapter_type: e.target.value })}><option value="usb_controller_interface">Interface USB</option><option value="bluetooth_controller_interface">Interface Bluetooth</option><option value="remote_play_input">Entrada via Remote Play</option><option value="other">Outro</option></select></Field>
           <Field label="Identificador" help="Identificador usado pelo agente para localizar o adaptador."><input value={k.identifier} onChange={(e) => setK({ ...k, identifier: e.target.value })} /></Field>
-          <div className="row"><label className="check"><input type="checkbox" checked={k.authorized} onChange={(e) => setK({ ...k, authorized: e.target.checked })} />Compatível e autorizado (verificado)</label><FieldHelp text="Autoriza o uso deste adaptador após verificar a compatibilidade." /></div></div>
+          <Switch label="Compatível e autorizado (verificado)" help="Autoriza o uso deste adaptador após verificar a compatibilidade." checked={k.authorized} onChange={(authorized) => setK({ ...k, authorized })} /></div>
         <button className="btn primary" disabled={busy} onClick={() => run(async () => {
           need(k.agent_id, 'Selecione o agente do adaptador de controle.');
           need(k.identifier.trim(), 'Informe o identificador do adaptador.');

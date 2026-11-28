@@ -3,8 +3,7 @@
 ADMIN_MENUS = {
     'overview': ('', 'Visão geral', 'operator'),
     'games platforms': ('jogos', 'Jogos', 'operator'),
-    'consoles connection-methods': ('consoles', 'Consoles e conexão', 'operator'),
-    'console-onboardings': ('cadastro-console', 'Cadastro de console', 'superadmin'),
+    'consoles connection-methods console-onboardings': ('consoles', 'Consoles e conexão', 'operator'),
     'psn-accounts': ('contas-psn', 'Contas PSN', 'admin'),
     'agents capture-devices control-adapters': ('agentes', 'Agentes e dispositivos', 'operator'),
     'assignments blackouts calendar': ('agenda', 'Vínculos e calendário', 'operator'),
@@ -14,13 +13,13 @@ ADMIN_MENUS = {
     'reservations': ('reservas', 'Reservas', 'operator'),
     'sessions incidents': ('sessoes', 'Sessões e incidentes', 'operator'),
     'payments refunds webhooks reports cancellation-requests': ('financeiro', 'Financeiro e relatórios', 'admin'),
-    'users': ('usuarios', 'Usuários e permissões', 'operator'),
+    'users permission-profiles': ('usuarios', 'Usuários e permissões', 'operator'),
     'notification-templates notification-deliveries': ('notificacoes', 'Notificações', 'admin'),
     'support': ('suporte', 'Suporte', 'operator'),
     'data-requests': ('lgpd', 'Solicitações LGPD', 'admin'),
     'audit': ('auditoria', 'Auditoria', 'admin'),
     'settings': ('parametros', 'Parâmetros', 'admin'),
-    'policies': ('configuracoes', 'Configurações avançadas e políticas', 'admin'),
+    'policies': ('configuracoes', 'Políticas', 'admin'),
     'owner-reviews': ('aprovacoes', 'Aprovação de consoles', 'admin'),
     'owner-payouts': ('repasses', 'Repasses a proprietários', 'admin'),
 }
@@ -47,3 +46,14 @@ def action_key(method: str, path: str) -> str:
 
 def is_allowed(overrides: dict[str, bool], *keys: str | None) -> bool:
     return all(overrides.get(key, True) for key in keys if key is not None)
+
+
+def effective_permissions_sql(user_id_expr: str) -> str:
+    """Permissões efetivas: perfil padrão do maior papel de equipe + perfil atribuído + ajustes individuais."""
+    return f"""(coalesce((select pr.overrides from permission_profiles pr
+                          join roles r on r.code=pr.role_code
+                          join role_assignments ra on ra.role_id=r.id and ra.user_id={user_id_expr} and ra.revoked_at is null
+                          order by case pr.role_code when 'superadmin' then 3 when 'admin' then 2 else 1 end desc limit 1), '{{}}'::jsonb)
+             || coalesce((select pp.overrides from user_permissions up join permission_profiles pp on pp.id=up.profile_id
+                          where up.user_id={user_id_expr}), '{{}}'::jsonb)
+             || coalesce((select up.overrides from user_permissions up where up.user_id={user_id_expr}), '{{}}'::jsonb))"""

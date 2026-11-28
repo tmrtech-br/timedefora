@@ -128,7 +128,22 @@ def overview(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), p: Princ
         alerts = all_(conn, '''select id, kind, description, started_at from service_incidents
                               where resolved_at is null and started_at >= %s and started_at < %s
                               order by started_at desc''', (first, end))
+        tz = timeutil.TZ.key
+        daily = all_(conn, f'''with days as (
+                select generate_series(%s::date, (%s::timestamptz at time zone '{tz}')::date, interval '1 day')::date d)
+              select days.d as "day",
+                coalesce((select sum(amount_cents) from payments where status='approved'
+                          and (approved_at at time zone '{tz}')::date = days.d), 0)::bigint revenue_cents,
+                coalesce((select count(*) from reservations where status in ('confirmed','active','completed','no_show')
+                          and (confirmed_at at time zone '{tz}')::date = days.d), 0)::int reservations,
+                coalesce((select sum(minutes) from reservations where status in ('confirmed','active','completed','no_show')
+                          and (confirmed_at at time zone '{tz}')::date = days.d), 0)::int minutes
+              from days order by days.d''', (first.date(), end - timedelta(microseconds=1)))
+        prev_first = (first - timedelta(days=1)).replace(day=1)
+        prev = one(conn, '''select coalesce(sum(amount_cents),0) revenue_cents from payments
+                            where status='approved' and approved_at >= %s and approved_at < %s''', (prev_first, first))
     return {'kpis': jsonable(k), 'utilization_month': jsonable(util), 'top_games_month': jsonable(top), 'alerts': jsonable(alerts),
+            'daily': jsonable(daily), 'previous_revenue_month': prev['revenue_cents'],
             'role': sorted(p.roles), 'period': f'{first.year:04d}-{first.month:02d}'}
 
 
@@ -2130,6 +2145,7 @@ def permission_catalog() -> list[dict]:
 class PermissionIn(BaseModel):
     version: int = Field(ge=0)
     overrides: dict[str, StrictBool] = Field(max_length=250)
+    profile_id: uuid.UUID | None = None
 
 
 @router.get('/users/{uid}/permissions')
@@ -2137,8 +2153,14 @@ def get_permissions(uid: uuid.UUID, p: Principal = Depends(SUPER)):
     with tx() as conn:
         if not one(conn, 'select id from users where id=%s and deleted_at is null', (uid,)):
             raise not_found()
-        saved = one(conn, 'select version, overrides from user_permissions where user_id=%s', (uid,))
-    return {**(saved or {'version': 0, 'overrides': {}}), 'catalog': permission_catalog()}
+        saved = one(conn, 'select version, overrides, profile_id from user_permissions where user_id=%s', (uid,))
+        profiles = all_(conn, 'select id, name, role_code from permission_profiles order by role_code nulls last, name')
+    catalog = permission_catalog()
+    known = {entry['key'] for entry in catalog}
+    saved = saved or {'version': 0, 'overrides': {}, 'profile_id': None}
+    return {'version': saved['version'], 'overrides': {k: v for k, v in saved['overrides'].items() if k in known},
+            'profile_id': str(saved['profile_id']) if saved['profile_id'] else None,
+            'profiles': jsonable(profiles), 'catalog': catalog}
 
 
 @router.put('/users/{uid}/permissions')
@@ -2151,20 +2173,98 @@ def set_permissions(uid: uuid.UUID, body: PermissionIn, p: Principal = Depends(S
     with tx(p.user_id) as conn:
         if not one(conn, 'select id from users where id=%s and deleted_at is null for update', (uid,)):
             raise not_found()
-        saved = one(conn, 'select version, overrides from user_permissions where user_id=%s', (uid,))
+        saved = one(conn, 'select version, overrides, profile_id from user_permissions where user_id=%s', (uid,))
         version = saved['version'] if saved else 0
         if version != body.version:
             raise conflict('permissions_changed', 'As permissões mudaram. Reabra o cadastro para atualizar.')
+        if body.profile_id and not one(conn, 'select 1 from permission_profiles where id=%s and role_code is null', (body.profile_id,)):
+            raise unprocessable('invalid_profile', 'Perfil de permissão inválido.')
         old = saved['overrides'] if saved else {}
-        if old == body.overrides:
+        old_profile = saved['profile_id'] if saved else None
+        if old == body.overrides and old_profile == body.profile_id:
             return {'version': version, 'overrides': old}
         conn.execute('''
-            insert into user_permissions(user_id, version, overrides) values (%s, %s, %s)
-            on conflict (user_id) do update set version=excluded.version, overrides=excluded.overrides
-        ''', (uid, version + 1, Jsonb(body.overrides)))
+            insert into user_permissions(user_id, version, overrides, profile_id) values (%s, %s, %s, %s)
+            on conflict (user_id) do update set version=excluded.version, overrides=excluded.overrides, profile_id=excluded.profile_id
+        ''', (uid, version + 1, Jsonb(body.overrides), body.profile_id))
         audit_event(conn, 'user.permissions_changed', 'users', uid,
-                    details={'previous': old, 'current': body.overrides})
+                    details={'previous': old, 'current': body.overrides,
+                             'profile_id': str(body.profile_id) if body.profile_id else None})
     return {'version': version + 1, 'overrides': body.overrides}
+
+
+# ------------------------------------------------------------------ perfis de permissão
+PROTECTED_SUPER_KEYS = {'menu:usuarios', 'level:superadmin', 'action:GET:/admin/permission-profiles',
+                        'action:PUT:/admin/permission-profiles/{pid}', 'action:GET:/admin/users',
+                        'action:GET:/admin/users/{uid}/permissions', 'action:PUT:/admin/users/{uid}/permissions'}
+
+
+class ProfileIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    description: str = Field(default='', max_length=300)
+    overrides: dict[str, StrictBool] = Field(default_factory=dict, max_length=250)
+    version: int | None = None
+
+
+def _check_profile_overrides(overrides: dict, role_code: str | None) -> dict:
+    catalog = {entry['key'] for entry in permission_catalog()}
+    if overrides.keys() - catalog:
+        raise unprocessable('invalid_permission', 'Uma ou mais permissões são desconhecidas.')
+    if role_code == 'superadmin' and any(overrides.get(k) is False for k in PROTECTED_SUPER_KEYS):
+        raise unprocessable('locked_permission', 'O perfil de superadministrador precisa manter acesso a Usuários e permissões.')
+    return {k: v for k, v in overrides.items() if v is False}
+
+
+@router.get('/permission-profiles')
+def list_profiles(p: Principal = Depends(SUPER)):
+    with tx() as conn:
+        rows = all_(conn, '''select pr.*, (select count(*) from user_permissions up where up.profile_id=pr.id)::int users
+                             from permission_profiles pr order by pr.role_code nulls last, pr.name''')
+    return {'profiles': jsonable(rows), 'catalog': permission_catalog()}
+
+
+@router.post('/permission-profiles', status_code=201)
+def create_profile(body: ProfileIn, p: Principal = Depends(SUPER)):
+    overrides = _check_profile_overrides(body.overrides, None)
+    with tx(p.user_id) as conn:
+        if one(conn, 'select 1 from permission_profiles where lower(name)=lower(%s)', (body.name.strip(),)):
+            raise conflict('name_taken', 'Já existe um perfil com este nome.')
+        row = insert(conn, 'permission_profiles', {'name': body.name.strip(), 'description': body.description.strip(),
+                                                   'overrides': Jsonb(overrides), 'created_by': p.user_id})
+    return jsonable(row)
+
+
+@router.put('/permission-profiles/{pid}')
+def update_profile(pid: uuid.UUID, body: ProfileIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        current = one(conn, 'select * from permission_profiles where id=%s for update', (pid,))
+        if not current:
+            raise not_found()
+        if body.version is not None and body.version != current['version']:
+            raise conflict('profile_changed', 'O perfil foi alterado por outra pessoa. Reabra para atualizar.')
+        overrides = _check_profile_overrides(body.overrides, current['role_code'])
+        if one(conn, 'select 1 from permission_profiles where lower(name)=lower(%s) and id<>%s', (body.name.strip(), pid)):
+            raise conflict('name_taken', 'Já existe um perfil com este nome.')
+        row = one(conn, '''update permission_profiles set name=%s, description=%s, overrides=%s, version=version+1
+                           where id=%s returning *''',
+                  (body.name.strip() if not current['role_code'] else current['name'], body.description.strip(), Jsonb(overrides), pid))
+        audit_event(conn, 'permission_profile.changed', 'permission_profiles', pid,
+                    details={'previous': current['overrides'], 'current': overrides})
+    return jsonable(row)
+
+
+@router.delete('/permission-profiles/{pid}')
+def delete_profile(pid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        current = one(conn, 'select * from permission_profiles where id=%s for update', (pid,))
+        if not current:
+            raise not_found()
+        if current['role_code']:
+            raise conflict('system_profile', 'Perfis padrão dos papéis não podem ser excluídos.')
+        conn.execute('update user_permissions set profile_id=null, version=version+1 where profile_id=%s', (pid,))
+        conn.execute('delete from permission_profiles where id=%s', (pid,))
+        audit_event(conn, 'permission_profile.deleted', 'permission_profiles', pid, reason=body.reason)
+    return {'ok': True}
 
 
 @router.post('/users/{uid}/roles')
@@ -2215,7 +2315,22 @@ def report_summary(date_from: datetime, date_to: datetime, p: Principal = Depend
         ref = one(conn, "select coalesce(sum(amount_cents),0) c from refunds where status='completed' and completed_at between %s and %s", (date_from, date_to))
         used = one(conn, '''select coalesce(sum(seconds_used),0)/60 minutes_played, count(*) sessions,
                                    count(*) filter (where end_reason='no_show') no_shows from game_sessions where contract_starts_at between %s and %s''', (date_from, date_to))
+        tz = timeutil.TZ.key
+        daily = all_(conn, f'''with days as (
+                select generate_series((%s::timestamptz at time zone '{tz}')::date, (%s::timestamptz at time zone '{tz}')::date, interval '1 day')::date d)
+              select days.d as "day",
+                coalesce((select sum(amount_cents) from payments where status in ('approved','refunded')
+                          and (created_at at time zone '{tz}')::date = days.d), 0)::bigint gross_cents,
+                coalesce((select sum(amount_cents) from refunds where status='completed'
+                          and (completed_at at time zone '{tz}')::date = days.d), 0)::bigint refunds_cents
+              from days order by days.d limit 400''', (date_from, date_to))
+        by_status = all_(conn, '''select status, count(*)::int count, coalesce(sum(amount_cents),0)::bigint amount_cents
+                                  from payments where created_at between %s and %s group by status order by 2 desc''', (date_from, date_to))
+        by_provider = all_(conn, '''select provider, count(*)::int count, coalesce(sum(amount_cents),0)::bigint amount_cents
+                                    from payments where status='approved' and approved_at between %s and %s group by provider order by 3 desc''',
+                           (date_from, date_to))
     return {'revenue_by_game': jsonable(rev_game), 'revenue_by_console': jsonable(rev_console),
+            'daily': jsonable(daily), 'payments_by_status': jsonable(by_status), 'revenue_by_provider': jsonable(by_provider),
             'gross_cents': tot['gross_cents'], 'refunds_cents': ref['c'], 'net_cents': tot['gross_cents'] - ref['c'],
             'chargebacks': tot['chargebacks'], **jsonable(used)}
 

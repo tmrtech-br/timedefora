@@ -10,7 +10,7 @@ from .core.context import actor_id_var
 from .core.db import audit_event, one, tx
 from .core.deps import Principal
 from .core.errors import AppError, forbidden
-from .core.permissions import action_key, is_allowed
+from .core.permissions import action_key, effective_permissions_sql, is_allowed
 from .routers.admin import PairIn, run_diagnostic_batch
 
 log = logging.getLogger('locaplay.diagnostics')
@@ -40,10 +40,10 @@ def _claim():
 
 def _principal(conn, actor_id, console_id=None) -> Principal:
     row = one(conn, '''
-        select u.*, coalesce(up.overrides,'{}'::jsonb) overrides,
+        select u.*, ''' + effective_permissions_sql('u.id') + ''' overrides,
           coalesce((select array_agg(r.code) from role_assignments ra join roles r on r.id=ra.role_id
                     where ra.user_id=u.id and ra.revoked_at is null),'{}') roles
-        from users u left join user_permissions up on up.user_id=u.id
+        from users u
         where u.id=%s and u.deleted_at is null and u.status='active'
     ''', (actor_id,))
     if not row:

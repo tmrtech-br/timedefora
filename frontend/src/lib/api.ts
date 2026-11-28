@@ -19,8 +19,13 @@ export function csrfToken(): string {
   return m ? decodeURIComponent(m[1]) : '';
 }
 
+/** Superadministrador visualizando o portal de um proprietário (somente leitura; o servidor valida). */
+let viewOwnerId: string | null = null;
+export function setViewOwner(id: string | null) { viewOwnerId = id; }
+
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  if (viewOwnerId && path.startsWith('/owner')) headers.set('X-View-Owner', viewOwnerId);
   let body = init.body;
   if (init.json !== undefined) {
     headers.set('Content-Type', 'application/json');

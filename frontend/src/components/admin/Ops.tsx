@@ -1,7 +1,7 @@
 'use client';
 import LimitedScroll from '@/components/LimitedScroll';
 import { useState } from 'react';
-import { Empty, ErrorBox, Field, Modal, PageHeader, StatusPill } from '@/components/ui';
+import { Empty, ErrorBox, Field, Modal, PageHeader, StatusPill, Switch } from '@/components/ui';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
@@ -239,7 +239,7 @@ export function Channels() {
           : <Field label="Nome do canal"><input value={f.channel_name} onChange={(e) => setF({ ...f, channel_name: e.target.value })} /></Field>}
         <Field label="Console"><select value={f.console_id} onChange={(e) => setF({ ...f, console_id: e.target.value })}><option value="">—</option>{consoles?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
         <Field label="Jogo"><select value={f.game_id} onChange={(e) => setF({ ...f, game_id: e.target.value })}><option value="">—</option>{games?.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></Field>
-        <label className="check field-check"><input type="checkbox" checked={f.privacy_mask_enabled} onChange={(e) => setF({ ...f, privacy_mask_enabled: e.target.checked })} />Máscara/corte de telas sensíveis ativo</label></div>
+        <Switch className="field-switch" label="Máscara/corte de telas sensíveis ativo" checked={f.privacy_mask_enabled} onChange={(privacy_mask_enabled) => setF({ ...f, privacy_mask_enabled })} /></div>
         <Field label="Observações (opcional)"><input maxLength={500} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         <button className="btn primary" onClick={() => run(async () => {
           need(Boolean(f.console_id || f.game_id), 'Escolha um console ou um jogo.');

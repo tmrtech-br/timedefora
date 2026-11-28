@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Field, Modal, PageHeader, StatusPill } from '@/components/ui';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { useFeatures } from '@/lib/features';
 import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
 
 export type Game = Record<string, unknown> & { id: string; slug: string; title: string; status: string; commercial_license_status: string; platform_codes: string[]; genres: string[] };
@@ -18,7 +19,13 @@ export function gameRegistrationBody(f: Record<string, unknown>) {
     max_minutes: Number(f.max_minutes), genres: String(f.genres).split(',').map((value) => value.trim()).filter(Boolean) };
 }
 
+/** Parâmetro "Direitos de imagem e licença" (padrão desligado): oculta os campos e a venda não exige licença. */
+export function useImageRights() {
+  return Boolean(useFeatures()?.game_image_rights_enabled);
+}
+
 export function GameRegistrationFields({ f, set, owner = false }: { f: Record<string, unknown>; set: (key: string, value: unknown) => void; owner?: boolean }) {
+  const imageRights = useImageRights();
   return <>
         <div className="grid3">
           <Field label="Título"><input maxLength={100} value={String(f.title)} onChange={(e) => set('title', e.target.value)} /></Field>
@@ -37,9 +44,9 @@ export function GameRegistrationFields({ f, set, owner = false }: { f: Record<st
         </div>
         <Field label="Descrição"><textarea maxLength={5000} value={String(f.description)} onChange={(e) => set('description', e.target.value)} /></Field>
         <Field label="Requisitos"><input maxLength={500} value={String(f.requirements)} onChange={(e) => set('requirements', e.target.value)} /></Field>
-        <Field label="Direitos de imagem / observações"><input maxLength={500} value={String(f.image_rights_notes)} onChange={(e) => set('image_rights_notes', e.target.value)} /></Field>
+        {imageRights && <Field label="Direitos de imagem / observações"><input maxLength={500} value={String(f.image_rights_notes)} onChange={(e) => set('image_rights_notes', e.target.value)} /></Field>}
         {!owner && <div className="row">
-          <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.trailer_licensed} onChange={(e) => set('trailer_licensed', e.target.checked)} />Trailer licenciado</label>
+          {imageRights && <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.trailer_licensed} onChange={(e) => set('trailer_licensed', e.target.checked)} />Trailer licenciado</label>}
           <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.stream_rights_allowed} onChange={(e) => set('stream_rights_allowed', e.target.checked)} />Transmissão pública autorizada</label>
           <label className={switchStyles.switchRow}><input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!f.featured_manual} onChange={(e) => set('featured_manual', e.target.checked)} />Destaque manual na home</label>
         </div>}
@@ -47,6 +54,7 @@ export function GameRegistrationFields({ f, set, owner = false }: { f: Record<st
 }
 
 export function GameSummary({ game }: { game: Game }) {
+  const imageRights = useImageRights();
   const shown = (value: unknown) => value == null || value === '' ? '—' : String(value);
   const yesNo = (value: unknown) => value ? 'Sim' : 'Não';
   const date = shown(game.release_date);
@@ -58,14 +66,15 @@ export function GameSummary({ game }: { game: Game }) {
     ] },
     { title: 'Mídia e exibição', fields: [
       ['Capa', shown(game.cover_url)], ['Banner', shown(game.banner_url)], ['Trailer', shown(game.trailer_url)],
-      ['Trailer licenciado', yesNo(game.trailer_licensed)], ['Transmissão pública autorizada', yesNo(game.stream_rights_allowed)],
-      ['Destaque manual na home', yesNo(game.featured_manual)], ['Direitos de imagem / observações', shown(game.image_rights_notes)],
+      ...(imageRights ? [['Trailer licenciado', yesNo(game.trailer_licensed)] as [string, React.ReactNode]] : []),
+      ['Transmissão pública autorizada', yesNo(game.stream_rights_allowed)], ['Destaque manual na home', yesNo(game.featured_manual)],
+      ...(imageRights ? [['Direitos de imagem / observações', shown(game.image_rights_notes)] as [string, React.ReactNode]] : []),
     ] },
-    { title: 'Reserva e licença comercial', fields: [
+    { title: imageRights ? 'Reserva e licença comercial' : 'Reserva', fields: [
       ['Status', <StatusPill status={game.status} />], ['Demonstração', yesNo(game.is_demo)],
       ['Duração mínima (min)', shown(game.min_minutes)], ['Duração máxima (min)', shown(game.max_minutes)],
-      ['Licença comercial', LIC[game.commercial_license_status] ?? '—'],
-      ['Documento de autorização', shown(game.commercial_license_doc_url)], ['Observações da licença', shown(game.commercial_license_notes)],
+      ...(imageRights ? [['Licença comercial', LIC[game.commercial_license_status] ?? '—'],
+        ['Documento de autorização', shown(game.commercial_license_doc_url)], ['Observações da licença', shown(game.commercial_license_notes)]] as [string, React.ReactNode][] : []),
     ] },
   ];
   return <div className="stack">{sections.map(({ title, fields }) => <section className="card" key={title}>
@@ -75,6 +84,7 @@ export function GameSummary({ game }: { game: Game }) {
 
 export default function Games() {
   const list = useApi<Game[]>('/admin/games', 5000);
+  const imageRights = useImageRights();
   const [f, setF] = useState<Record<string, unknown>>(EMPTY_GAME);
   const [editing, setEditing] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -99,7 +109,8 @@ export default function Games() {
   }, [requestedGame, list.data]);
   return (
     <div className="stack">
-      <PageHeader title="Jogos" subtitle="Cadastro independente de consoles. Venda real exige licença comercial autorizada." />
+      <PageHeader title="Jogos" subtitle={imageRights ? 'Cadastro independente de consoles. Venda real exige licença comercial autorizada.'
+        : 'Cadastro independente de consoles. Direitos de imagem e licença comercial desligados em Parâmetros: a venda não exige licença.'} />
       {msg}
       {deletion.dialog}
       <div><button className="btn primary" onClick={() => { setEditing(null); setF(EMPTY_GAME); setFormOpen(true); }}>Novo cadastro</button></div>
@@ -118,7 +129,7 @@ export default function Games() {
           }, editing ? 'Jogo atualizado.' : 'Jogo criado como rascunho.')}>{editing ? 'Salvar' : 'Cadastrar'}</button>
         </div>
       </div>
-      {editing && <section className="stack"><h2>Licenciamento comercial</h2>
+      {editing && imageRights && <section className="stack"><h2>Licenciamento comercial</h2>
         <div className="grid3"><Field label="Situação"><select value={lic.status} onChange={(e) => setLic({ ...lic, status: e.target.value })}>{Object.entries(LIC).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
           <Field label="Documento de autorização (URL)"><input maxLength={500} value={lic.doc_url} onChange={(e) => setLic({ ...lic, doc_url: e.target.value })} /></Field>
           <Field label="Observações"><input maxLength={500} value={lic.notes} onChange={(e) => setLic({ ...lic, notes: e.target.value })} /></Field></div>
@@ -128,7 +139,8 @@ export default function Games() {
         <GameSummary game={viewing} />
       </Modal>}
       <section className="card"><h2>Jogos cadastrados</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Jogo', (g) => g.title],
-        ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />], ['Licença', (g) => LIC[g.commercial_license_status]],
+        ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
+        ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
         ['Demo', (g) => (g.is_demo ? 'sim' : 'não')],
         ['Ações', (g) => <div className="row">
           <button className="btn sm" onClick={() => setViewing(g)}>Ver</button>

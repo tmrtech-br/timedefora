@@ -101,11 +101,6 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
   );
   return (
     <aside id="player-sidebar" className={`sidebar ${open ? 'open' : ''}`} aria-label="Menu do jogador">
-      <button className="btn sm sidebar-toggle" type="button" aria-controls="player-sections" aria-expanded={!collapsed}
-        aria-label={collapsed ? 'Expandir menu principal' : 'Recolher menu principal'}
-        title={collapsed ? 'Expandir menu principal' : 'Recolher menu principal'} onClick={onToggle}>
-        {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
-      </button>
       <nav id="player-sections" className="side-links">
         <div className="mobile-only">{TOP.filter((t) => t.href !== '/jogos').map(link)}{!me && link({ href: '/cadastrar', label: 'Cadastrar', icon: UserRoundPlus })}<div className="side-divider" /></div>
         {SIDE_MAIN.map(link)}
@@ -118,7 +113,7 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
             {link({ href: '/jogos?disponibilidade=available', label: 'Disponíveis', icon: Zap })}
             {link({ href: '/pagamentos', label: 'Pagamentos', icon: Receipt })}
             {isStaff(me) && link({ href: '/admin', label: 'Painel administrativo', icon: ShieldHalf })}
-            {me.roles.includes('owner') && link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })}
+            {(me.roles.includes('owner') || me.roles.includes('superadmin')) && link({ href: '/proprietario', label: 'Portal do proprietário', icon: Monitor })}
             <a href="#sair" aria-label="Sair" title={collapsed ? 'Sair' : undefined}
               onClick={async (e) => { e.preventDefault(); await logout(); onNavigate(); router.push('/'); }}>
               <LogOut aria-hidden /><span className="sidebar-label">Sair</span>
@@ -126,6 +121,11 @@ export function Sidebar({ open, collapsed, onToggle, onNavigate }: {
           </div>
         )}
       </nav>
+      <button className="btn sm sidebar-toggle sidebar-toggle-bottom" type="button" aria-controls="player-sections" aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Expandir menu principal' : 'Recolher menu principal'}
+        title={collapsed ? 'Expandir menu principal' : 'Recolher menu principal'} onClick={onToggle}>
+        {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
+      </button>
     </aside>
   );
 }

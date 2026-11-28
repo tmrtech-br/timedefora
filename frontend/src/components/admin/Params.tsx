@@ -32,6 +32,34 @@ const POWER: { key: string; title: string; desc: string }[] = [
   { key: 'wake_on_reservation_enabled', title: 'Ligar o console ao reservar', desc: 'Assim que o cliente escolhe o jogo e cria a reserva (antes de pagar), acorda o console se a sessão for começar em breve. Se não pagar, ele volta a hibernar quando a reserva expira.' },
 ];
 
+/** Cadastro de jogos. */
+const GAMES: { key: string; title: string; desc: string }[] = [
+  { key: 'game_image_rights_enabled', title: 'Direitos de imagem e licença comercial dos jogos',
+    desc: 'Ligado: o cadastro de jogo (equipe e proprietário) exibe "Trailer licenciado", "Direitos de imagem / observações" e o licenciamento comercial, e a venda só é liberada com a licença autorizada. Desligado (padrão): esses campos ficam ocultos e a venda não exige licença.' },
+];
+
+/** Ajustes avançados (antes em "Configurações avançadas"), cada um com explicação e exemplo. */
+type Advanced = { key: string; title: string; desc: string; example?: string; kind: 'list' | 'text' | 'select'; options?: [string, string][]; unit?: string };
+const ADVANCED: Advanced[] = [
+  { key: 'reminder_minutes', kind: 'list', unit: 'min', title: 'Lembretes antes da reserva',
+    desc: 'Quantos minutos antes do início o cliente recebe um aviso (e-mail e notificação) de que a reserva vai começar. Informe um ou mais valores separados por vírgula.',
+    example: 'Ex.: 15,10,5,1 → avisa 15, 10, 5 e 1 minuto antes.' },
+  { key: 'session_end_warnings_seconds', kind: 'list', unit: 's', title: 'Avisos de fim da sessão',
+    desc: 'Quantos segundos antes de acabar o tempo o jogador vê o aviso "seu tempo está acabando" na tela de jogo. Valores separados por vírgula.',
+    example: 'Ex.: 600,300,60,30 → avisa com 10 min, 5 min, 1 min e 30 s restantes.' },
+  { key: 'featured_metric', kind: 'select', title: 'Critério dos jogos em destaque ("mais jogados")',
+    desc: 'Como a home escolhe os jogos em destaque no período definido em "Período para calcular o mais jogado".',
+    options: [['minutes_played', 'Minutos jogados'], ['sessions_sold', 'Sessões vendidas'], ['revenue', 'Receita']] },
+  { key: 'support_hours_text', kind: 'text', title: 'Texto do horário de atendimento',
+    desc: 'Mensagem exibida na página de Suporte para informar quando a equipe responde os chamados.',
+    example: 'Ex.: Atendimento por chamado no site. Resposta das 9h às 21h.' },
+  { key: 'payout_provider', kind: 'select', title: 'Envio do repasse aos proprietários',
+    desc: 'Como o valor dos proprietários é pago. "Manual": a equipe faz a transferência e marca o repasse como pago em Repasses a proprietários.',
+    options: [['manual', 'Manual (equipe paga e marca como pago)']] },
+];
+const ADVANCED_LABEL = (a: Advanced, v: unknown) => a.kind === 'list' ? (Array.isArray(v) ? v.join(',') : String(v ?? ''))
+  : a.kind === 'select' ? a.options?.find(([x]) => x === v)?.[1] ?? String(v) : String(v ?? '');
+
 const NUMBERS: { key: string; title: string; unit: string; min: number; max: number }[] = [
   { key: 'prep_lead_minutes', title: 'Antecedência da preparação do console (com "Preparar antes do início" ligado)', unit: 'min', min: 1, max: 60 },
   { key: 'game_detect_max_tiles', title: 'Abrir o jogo pelo menu do console: quantos ícones (últimos jogos usados) percorrer até achar o jogo', unit: 'ícones', min: 1, max: 15 },
@@ -67,9 +95,10 @@ export default function Params() {
   const [pausedReason, setPausedReason] = useState<string | null>(null);
   // Filtros e seções recolhíveis (preferência do navegador; padrão: todas abertas).
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState<'all' | 'platforms' | 'features' | 'power' | 'rules'>('all');
+  const [kind, setKind] = useState<'all' | 'platforms' | 'features' | 'games' | 'power' | 'rules' | 'advanced'>('all');
+  const [adv, setAdv] = useState<Record<string, string>>({});
   const [state, setState] = useState<'all' | 'on' | 'off'>('all');
-  const ALL_CLOSED = { platforms: true, features: true, power: true, rules: true };
+  const ALL_CLOSED = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true };
   const [closed, setClosed] = useState<Record<string, boolean>>(() => {
     try { const saved = localStorage.getItem('lp_params_closed_v2'); return saved ? JSON.parse(saved) : ALL_CLOSED; } catch { return ALL_CLOSED; }
   });
@@ -113,8 +142,8 @@ export default function Params() {
       <section className="card params-filters" aria-label="Filtrar parâmetros">
         <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => setQ(e.target.value.slice(0, 60))} /></label>
         <label className="field">Tipo<select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-          <option value="all">Todos</option><option value="platforms">Plataformas e consoles</option><option value="features">Funções</option>
-          <option value="power">Console: ligar e hibernar</option><option value="rules">Regras de agenda e limites</option></select></label>
+          <option value="all">Todos</option><option value="platforms">Plataformas e consoles</option><option value="features">Funções</option><option value="games">Jogos</option>
+          <option value="power">Console: ligar e hibernar</option><option value="rules">Regras de agenda e limites</option><option value="advanced">Avançado</option></select></label>
         <label className="field">Situação<select value={state} onChange={(e) => setState(e.target.value as typeof state)}>
           <option value="all">Todos</option><option value="on">Ativados</option><option value="off">Desativados</option></select></label>
         <div className="params-filters-actions">
@@ -135,12 +164,15 @@ export default function Params() {
         const power = POWER.filter((t) => textOk(t.title, t.desc) && stateOk(v[t.key] !== false));
         // Regras numéricas não têm liga/desliga: aparecem só com "Situação: Todos".
         const numbers = NUMBERS.filter((n) => n.key in v && state === 'all' && textOk(n.title, n.unit));
+        const gameToggles = GAMES.filter((t) => textOk(t.title, t.desc) && stateOk(Boolean(v[t.key])));
+        const advanced = ADVANCED.filter((a) => a.key in v && state === 'all' && textOk(a.title, a.desc, a.example ?? ''));
         const show = (k: typeof kind, count: number) => (kind === 'all' || kind === k) && count > 0;
         const head = (id: string, title: string, count: number) => (
           <button type="button" className="params-section-head" aria-expanded={!isClosed(id)} onClick={() => toggleSection(id)}>
             <h2>{title}</h2><span className="pill">{count}</span><span className="params-chevron" aria-hidden>{isClosed(id) ? '▸' : '▾'}</span>
           </button>);
-        const nothing = !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length);
+        const nothing = !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
+          && !show('games', gameToggles.length) && !show('advanced', advanced.length);
         return <div className="parameter-cards">
           {nothing && <section className="card"><p className="muted" style={{ margin: 0 }}>Nenhum parâmetro encontrado com esses filtros.</p></section>}
 
@@ -190,6 +222,20 @@ export default function Params() {
             </div>}
           </section>}
 
+          {show('games', gameToggles.length) && <section className="card stack">{head('games', 'Jogos', gameToggles.length)}
+            {!isClosed('games') && <div className="params">
+              {gameToggles.map((t) => {
+                const on = Boolean(v[t.key]);
+                return (
+                  <div key={t.key} className={`param ${on ? '' : 'off'}`}>
+                    <div><h3>{t.title}</h3><p>{t.desc}</p></div>
+                    <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy}
+                      onClick={() => ask(t.key, !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}`)} />
+                  </div>);
+              })}
+            </div>}
+          </section>}
+
           {show('power', power.length) && <section className="card stack">{head('power', 'Console: ligar e hibernar', power.length)}
             {!isClosed('power') && <div className="params">
               {power.map((t) => {
@@ -219,6 +265,32 @@ export default function Params() {
                         onChange={(e) => setNums({ ...nums, [n.key]: e.target.value })} />
                       <span className="small dim">{n.unit}</span>
                       <button className="btn sm" disabled={busy || invalid || val === cur} onClick={() => ask(n.key, num, `${n.title}: ${cur} → ${num} ${n.unit}`)}>Salvar</button>
+                    </div>
+                  </div>);
+              })}
+            </div>}
+          </section>}
+          {show('advanced', advanced.length) && <section className="card stack">{head('advanced', 'Avançado', advanced.length)}
+            {!isClosed('advanced') && <div className="params">
+              {advanced.map((a) => {
+                const cur = a.kind === 'list' ? (v[a.key] as unknown[] | undefined ?? []).join(',') : String(v[a.key] ?? '');
+                const val = adv[a.key] ?? cur;
+                const list = val.split(',').map((x) => x.trim()).filter(Boolean);
+                const invalid = a.kind === 'list' ? !list.length || list.some((x) => !/^\d+$/.test(x))
+                  : a.kind === 'text' ? !val.trim() : !a.options?.some(([x]) => x === val);
+                const value = a.kind === 'list' ? list.map(Number) : val.trim();
+                return (
+                  <div key={a.key} className="param param-advanced">
+                    <div><h3>{a.title}</h3><p>{a.desc}</p>
+                      {a.example && <span className="param-example">{a.example}</span>}
+                      <p className="small dim" style={{ marginTop: 4 }}>Atual: {ADVANCED_LABEL(a, v[a.key])}{a.unit && a.kind === 'list' ? ` ${a.unit}` : ''} · padrão {ADVANCED_LABEL(a, s.data!.defaults[a.key])}</p></div>
+                    <div className="param-ctrl">
+                      {a.kind === 'select' ? <select aria-label={a.title} value={val} onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value })}>
+                        {a.options!.map(([x, label]) => <option key={x} value={x}>{label}</option>)}</select>
+                        : a.kind === 'text' ? <textarea aria-label={a.title} maxLength={300} value={val} onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value })} />
+                        : <input aria-label={a.title} inputMode="numeric" maxLength={60} value={val} aria-invalid={invalid || undefined}
+                          onChange={(e) => setAdv({ ...adv, [a.key]: e.target.value.replace(/[^\d,\s]/g, '') })} />}
+                      <button className="btn sm" disabled={busy || invalid || val === cur} onClick={() => ask(a.key, value, `${a.title}: ${ADVANCED_LABEL(a, v[a.key])} → ${ADVANCED_LABEL(a, value)}`)}>Salvar</button>
                     </div>
                   </div>);
               })}

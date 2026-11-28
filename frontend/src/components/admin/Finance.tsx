@@ -2,7 +2,9 @@
 import DateFilter from '@/components/DateFilter';
 import { exportExcel } from './exportReport';
 import { useState } from 'react';
-import { Alert, PageHeader, StatusPill } from '@/components/ui';
+import { BadgePercent, CalendarRange, Clock3, CreditCard, Gamepad2, Monitor, ReceiptText, RotateCcw, ShieldAlert, TrendingUp, UserX, Wallet } from 'lucide-react';
+import { BarList, Donut, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from './charts';
+import { Alert, StatusPill } from '@/components/ui';
 import { get, post } from '@/lib/api';
 import { downloadReportPdf } from '@/lib/reportPdf';
 import { useApi } from '@/lib/hooks';
@@ -10,7 +12,8 @@ import { dateTime, money, PAYMENT_STATUS } from '@/lib/format';
 import { DataTable, useAction, useAsk } from './common';
 
 type R = Record<string, unknown>;
-type Sum = { revenue_by_game: R[]; revenue_by_console: R[]; gross_cents: number; refunds_cents: number; net_cents: number; chargebacks: number; minutes_played: number; sessions: number; no_shows: number };
+type Sum = { daily?: { day: string; gross_cents: number; refunds_cents: number }[]; payments_by_status?: { status: string; count: number; amount_cents: number }[];
+  revenue_by_provider?: { provider: string; count: number; amount_cents: number }[]; revenue_by_game: R[]; revenue_by_console: R[]; gross_cents: number; refunds_cents: number; net_cents: number; chargebacks: number; minutes_played: number; sessions: number; no_shows: number };
 
 const CSV_REPORTS = { payments: 'Pagamentos', reservations: 'Reservas', sessions: 'Sessões', refunds: 'Reembolsos' };
 
@@ -27,6 +30,8 @@ function financialTables(report: Sum) {
   ];
 }
 
+const shift = (iso: string, days: number) => new Date(Date.parse(iso + 'T12:00:00Z') + days * 864e5).toISOString().slice(0, 10);
+
 export default function Finance() {
   const today = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const [from, setFrom] = useState(today.slice(0, 8) + '01');
@@ -41,7 +46,10 @@ export default function Finance() {
   const [ask, askDialog] = useAsk();
   return (
     <div className="stack">
-      <PageHeader title="Financeiro e relatórios">
+      <header className="viz-hero">
+        <div><span className="viz-hero-eyebrow"><i aria-hidden />Financeiro</span><h1>Financeiro e relatórios</h1>
+          <p>{from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')} · horário de Fortaleza</p></div>
+        <div className="viz-hero-actions">
           <button className="btn primary" disabled={busy || Boolean(rangeErr)} onClick={() => run(async () => {
             const report = await get<Sum>(`/admin/reports/summary?${range}`);
             downloadReportPdf('Relatório financeiro', `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}`,
@@ -52,21 +60,75 @@ export default function Finance() {
             exportExcel(`timedefora-financeiro-${from}-${to}`, financialTables(report), { title: 'Relatório financeiro',
               subtitle: `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}` });
           }, 'Planilha gerada.')}>Exportar Excel</button>
-      </PageHeader>
-      {msg}
-      <section className="card stack"><h2>Resumo e exportação</h2>
-        <div className="row finance-dates">
-          <DateFilter label="Data inicial" max={to || undefined} value={from} onChange={setFrom} />
-          <DateFilter label="Data final" min={from || undefined} value={to} onChange={setTo} />
-          {!rangeErr && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
-            <a key={kind} className="btn sm" href={`/api/admin/reports/export.csv?kind=${kind}&${range}`}>{label} (CSV)</a>)}</div>}
         </div>
-        {rangeErr && <Alert kind="error">{rangeErr}</Alert>}
-        {sum.data && !rangeErr && <div className="kpis">{[['Bruto', money(sum.data.gross_cents)], ['Reembolsos', money(sum.data.refunds_cents)], ['Líquido', money(sum.data.net_cents)], ['Contestações', sum.data.chargebacks],
-          ['Minutos jogados', sum.data.minutes_played], ['Sessões', sum.data.sessions], ['Ausências', sum.data.no_shows]].map(([l, v]) => <div key={String(l)} className="card kpi"><span>{l}</span><strong>{v}</strong></div>)}</div>}
-        <div className="grid2"><DataTable limit={5} rows={sum.data?.revenue_by_game || null} cols={[['Jogo', (r) => String(r.title)], ['Pagamentos', (r) => String(r.payments)], ['Receita', (r) => money(Number(r.revenue_cents))]]} />
-          <DataTable limit={5} rows={sum.data?.revenue_by_console || null} cols={[['Console', (r) => String(r.name)], ['Minutos vendidos', (r) => String(r.minutes_sold)], ['Receita', (r) => money(Number(r.revenue_cents))]]} /></div>
-      </section>
+      </header>
+      {msg}
+      <div className="viz-filterbar">
+        <DateFilter label="Data inicial" max={to || undefined} value={from} onChange={setFrom} />
+        <DateFilter label="Data final" min={from || undefined} value={to} onChange={setTo} />
+        <div className="viz-segment" role="group" aria-label="Períodos rápidos">
+          {([['Hoje', 0], ['7 dias', 6], ['30 dias', 29], ['Mês', -1]] as const).map(([label, days]) => <button key={label} type="button"
+            aria-pressed={days === -1 ? from === today.slice(0, 8) + '01' && to === today : to === today && from === shift(today, -days)}
+            onClick={() => { setTo(today); setFrom(days === -1 ? today.slice(0, 8) + '01' : shift(today, -days)); }}>{label}</button>)}
+        </div>
+        {!rangeErr && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
+          <a key={kind} className="btn sm" href={`/api/admin/reports/export.csv?kind=${kind}&${range}`}>{label} (CSV)</a>)}</div>}
+      </div>
+      {rangeErr && <Alert kind="error">{rangeErr}</Alert>}
+      {!sum.data && !rangeErr && !sum.error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 118 }} />)}</div>}
+      {sum.error && <Alert kind="error">{sum.error.message}</Alert>}
+      {sum.data && !rangeErr && (() => {
+        const d = sum.data;
+        const days = d.daily ?? [];
+        const refundRate = d.gross_cents ? (d.refunds_cents / d.gross_cents) * 100 : 0;
+        const ticket = d.sessions ? d.net_cents / d.sessions : 0;
+        const label = (iso: string) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+        const statusTone: Record<string, string> = { approved: STATUS_TONE.good, refunded: SERIES[3], pending: STATUS_TONE.warning, created: STATUS_TONE.warning,
+          rejected: STATUS_TONE.critical, cancelled: STATUS_TONE.neutral, expired: STATUS_TONE.neutral, charged_back: STATUS_TONE.critical };
+        const statusParts = (d.payments_by_status ?? []).slice(0, 5).map((p) => ({ label: PAYMENT_STATUS[p.status] ?? p.status, value: p.count, color: statusTone[p.status] ?? STATUS_TONE.neutral }));
+        const totalPayments = (d.payments_by_status ?? []).reduce((a, p) => a + p.count, 0);
+        return <>
+          <div className="viz-kpis">
+            <KpiCard index={0} icon={Wallet} tone={SERIES[0]} label="Receita bruta" value={money(d.gross_cents)} spark={days.map((x) => x.gross_cents)} />
+            <KpiCard index={1} icon={TrendingUp} tone={SERIES[1]} label="Receita líquida" value={money(d.net_cents)}
+              spark={days.map((x) => x.gross_cents - x.refunds_cents)} hint="Bruta − reembolsos" />
+            <KpiCard index={2} icon={RotateCcw} tone={SERIES[2]} label="Reembolsos" value={money(d.refunds_cents)}
+              hint={`${refundRate.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% da receita bruta`} spark={days.map((x) => x.refunds_cents)} />
+            <KpiCard index={3} icon={BadgePercent} tone={SERIES[3]} label="Ticket médio por sessão" value={money(Math.round(ticket))} hint={`${d.sessions} sessões`} />
+            <KpiCard index={4} icon={Clock3} tone={SERIES[4]} label="Minutos jogados" value={Number(d.minutes_played).toLocaleString('pt-BR')} />
+          </div>
+          <div className="viz-grid">
+            <VizCard index={1} className="viz-span-8" title="Receita × reembolsos por dia" subtitle="Passe o mouse para comparar cada dia" icon={CalendarRange}>
+              <TrendChart title="Receita bruta e reembolsos por dia" labels={days.map((x) => label(x.day))} format={(v) => money(v)} axis={moneyAxis} series={[
+                { key: 'gross', label: 'Receita bruta', color: SERIES[0], values: days.map((x) => x.gross_cents) },
+                { key: 'refunds', label: 'Reembolsos', color: SERIES[2], values: days.map((x) => x.refunds_cents) },
+              ]} />
+            </VizCard>
+            <VizCard index={2} className="viz-span-4" title="Pagamentos por situação" subtitle={`${totalPayments} no período`} icon={ReceiptText}>
+              {statusParts.length ? <Donut center={String(totalPayments)} sub="pagamentos" parts={statusParts} /> : <p className="small muted viz-empty">Nenhum pagamento no período.</p>}
+            </VizCard>
+            <VizCard index={3} className="viz-span-6" title="Receita por jogo" icon={Gamepad2}>
+              <BarList rows={d.revenue_by_game.map((r) => ({ label: String(r.title), value: Number(r.revenue_cents), note: `${r.payments} pagamento(s)` }))}
+                format={(v) => money(v)} color={SERIES[0]} />
+            </VizCard>
+            <VizCard index={4} className="viz-span-6" title="Receita por console" icon={Monitor}>
+              <BarList rows={d.revenue_by_console.map((r) => ({ label: String(r.name), value: Number(r.revenue_cents), note: `${r.minutes_sold} min vendidos` }))}
+                format={(v) => money(v)} color={SERIES[1]} />
+            </VizCard>
+            <VizCard index={5} className="viz-span-6" title="Meios de pagamento" subtitle="Pagamentos aprovados" icon={CreditCard}>
+              <BarList rows={(d.revenue_by_provider ?? []).map((r) => ({ label: r.provider === 'mercadopago' ? 'Mercado Pago' : r.provider === 'simulated' ? 'Simulado' : r.provider,
+                value: r.amount_cents, note: `${r.count} pagamento(s)` }))} format={(v) => money(v)} color={SERIES[3]} />
+            </VizCard>
+            <VizCard index={6} className="viz-span-6" title="Riscos do período" icon={ShieldAlert}>
+              <div className="viz-status-row">
+                <span className="viz-chip"><ShieldAlert size={14} aria-hidden />Contestações <b>{d.chargebacks}</b></span>
+                <span className="viz-chip"><UserX size={14} aria-hidden />Ausências <b>{d.no_shows}</b></span>
+                <span className="viz-chip"><RotateCcw size={14} aria-hidden />Taxa de reembolso <b>{refundRate.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</b></span>
+              </div>
+            </VizCard>
+          </div>
+        </>;
+      })()}
       <section className="card"><h2>Pagamentos</h2><DataTable rows={pays.data} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
         ['Provedor', (r) => String(r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={PAYMENT_STATUS} />],
         ['', (r) => <div className="row">{r.status === 'approved' && <button className="btn sm" onClick={async () => {

@@ -2,6 +2,7 @@
 import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { ApiError } from '@/lib/api';
+import switchStyles from '@/app/configuracoes/settings.module.css';
 import { SystemAlert, updateNoticeDialog, type NoticeKind } from './Toaster';
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: React.ReactNode }) {
@@ -155,3 +156,17 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
 }
 
 export const Modal = ModalShell;
+
+/** Liga/desliga no padrão do sistema (substitui o checkbox nativo). */
+export function Switch({ label, checked, onChange, disabled, help, title, className = '' }: {
+  label: React.ReactNode; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; help?: string; title?: string; className?: string;
+}) {
+  return <span className={`switch-field ${className}`} title={title}>
+    <label className={switchStyles.switchRow}>
+      <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked} disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}</span>
+    </label>
+    {help && <FieldHelp text={help} />}
+  </span>;
+}

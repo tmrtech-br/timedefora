@@ -13,13 +13,12 @@ import { isStaff, useAuth } from '@/lib/auth';
 
 const SECTIONS: [string, string, string][] = [
   ['', 'Visão geral', 'operator'], ['consoles', 'Consoles e conexão', 'operator'],
-  ['cadastro-console', 'Cadastro de console', 'superadmin'],
   ['contas-psn', 'Contas PSN', 'admin'], ['jogos', 'Jogos', 'operator'],
   ['agenda', 'Vínculos e calendário', 'operator'], ['agentes', 'Agentes e dispositivos', 'operator'], ['precos', 'Preços e cupons', 'operator'],
   ['filas', 'Filas', 'operator'], ['reservas', 'Reservas', 'operator'], ['sessoes', 'Sessões e incidentes', 'operator'],
   ['transmissoes', 'Transmissões', 'operator'], ['financeiro', 'Financeiro e relatórios', 'admin'], ['usuarios', 'Usuários e permissões', 'operator'],
   ['notificacoes', 'Notificações', 'admin'], ['suporte', 'Suporte', 'operator'], ['lgpd', 'Solicitações LGPD', 'admin'],
-  ['auditoria', 'Auditoria', 'admin'], ['parametros', 'Parâmetros', 'admin'], ['configuracoes', 'Configurações avançadas e políticas', 'admin'],
+  ['auditoria', 'Auditoria', 'admin'], ['parametros', 'Parâmetros', 'admin'], ['configuracoes', 'Políticas', 'admin'],
   ['aprovacoes', 'Aprovação de consoles', 'admin'], ['repasses', 'Repasses a proprietários', 'admin'],
   ['roteiros', 'Roteiros de abertura', 'operator'],
 ];
@@ -27,7 +26,7 @@ const ORDERED_SECTIONS = [...SECTIONS.slice(0, 2), ...SECTIONS.slice(2).sort((a,
 const RANK: Record<string, number> = { client: 0, operator: 1, admin: 2, superadmin: 3 };
 
 const NAV_ICONS: Record<string, LucideIcon> = {
-  '': LayoutDashboard, consoles: Monitor, 'cadastro-console': Gamepad2, 'contas-psn': Network,
+  '': LayoutDashboard, consoles: Monitor, 'contas-psn': Network,
   jogos: Gamepad2, agenda: CalendarDays, agentes: Server, precos: Tags, filas: ListOrdered,
   reservas: ClipboardList, sessoes: Monitor, transmissoes: Radio, financeiro: CreditCard,
   usuarios: Users, notificacoes: Bell, suporte: Headphones, lgpd: Shield,
@@ -52,12 +51,6 @@ function Guard({ children }: { children: React.ReactNode }) {
       <div className="admin-navigation">
         <div className="admin-nav-heading">
           <div className="small dim admin-role">Papel: {me!.roles.filter((r) => r !== 'client').join(', ')}</div>
-          <button className="btn sm admin-nav-toggle" type="button" aria-controls="admin-sections"
-            aria-expanded={!collapsed} aria-label={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
-            title={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
-            onClick={() => setCollapsed((value) => !value)}>
-            {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
-          </button>
         </div>
         <nav id="admin-sections" className="admin-nav" aria-label="Seções do painel">
           {sections.map(([k, label]) => {
@@ -70,6 +63,14 @@ function Guard({ children }: { children: React.ReactNode }) {
             </Link>;
           })}
         </nav>
+        <div className="admin-nav-footer">
+          <button className="btn sm admin-nav-toggle" type="button" aria-controls="admin-sections"
+            aria-expanded={!collapsed} aria-label={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+            title={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+            onClick={() => setCollapsed((value) => !value)}>
+            {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
+          </button>
+        </div>
       </div>
       <div style={{ minWidth: 0 }}>{denied ? <Alert kind="error">Você não tem acesso a esta seção.</Alert> :
         children}</div>

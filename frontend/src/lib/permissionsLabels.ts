@@ -9,6 +9,7 @@ const RESOURCES: Record<string, [string, string]> = {
   'notification-deliveries': ['entregas de notificação', 'entrega de notificação'],
   'data-requests': ['solicitações LGPD', 'solicitação LGPD'], policies: ['políticas', 'política'],
   settings: ['parâmetros', 'parâmetro'], refunds: ['estornos', 'estorno'], webhooks: ['webhooks', 'webhook'],
+  'permission-profiles': ['perfis de permissão', 'perfil de permissão'],
   queues: ['filas', 'fila'], 'cancellation-requests': ['solicitações de cancelamento', 'solicitação de cancelamento'],
 };
 const LABELS: Record<string, string> = {

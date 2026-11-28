@@ -81,6 +81,9 @@ def _html(text: str) -> str:
 def base(conn) -> None:
     for code, name, desc in ROLES:
         conn.execute('insert into roles(code, name, description) values (%s,%s,%s) on conflict (code) do nothing', (code, name, desc))
+    for role_code, name in (('operator', 'Operador'), ('admin', 'Administrador'), ('superadmin', 'Superadministrador')):
+        conn.execute('''insert into permission_profiles(name, description, role_code) values (%s, %s, %s)
+                        on conflict do nothing''', (name, f'Padrão para todos os {name.lower()}es.' if name.endswith('or') else f'Padrão para todos os {name.lower()}s.', role_code))
     for code, name, man, fam, rp in PLATFORMS:
         conn.execute('''insert into platforms(code, name, manufacturer, family, remote_play_capable) values (%s,%s,%s,%s,%s)
                         on conflict (code) do nothing''', (code, name, man, fam, rp))

@@ -7,6 +7,7 @@ import '@fontsource/poppins/latin-700-italic.css';
 import '@fontsource/poppins/latin-800-italic.css';
 import './globals.css';
 import './design.css';
+import './admin.css';
 import AppShell from '@/components/AppShell';
 import ChunkRecovery from '@/components/ChunkRecovery';
 import { AuthProvider } from '@/lib/auth';

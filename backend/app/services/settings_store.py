@@ -42,12 +42,15 @@ DEFAULTS = {
     'prep_lead_minutes': 5,                   # quantos minutos antes do início a preparação começa
     'game_detect_max_tiles': 5,               # abrir o jogo pelo menu: quantos ícones (últimos jogos usados) percorrer no máximo
     'wake_on_reservation_enabled': True,      # acordar o console já ao reservar (antes do pagamento), se a sessão for em breve
+    # ---- Jogos: direitos de imagem e licença comercial. Desligado (padrão): campos ocultos e a venda não exige licença.
+    'game_image_rights_enabled': False,
 }
 
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).
 PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
-                'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms')
+                'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
+                'game_image_rights_enabled')
 
 
 def disabled_platforms(conn) -> list[str]:
