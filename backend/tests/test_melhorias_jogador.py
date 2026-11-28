@@ -33,11 +33,13 @@ def test_teclas_personalizadas_salvam_validam_e_resetam():
     api = login(make_user('keys_user'))
     r = api.get('/me/input-bindings').json()
     assert r['keys'] is None and r['mouse_look'] is True                    # padrão do site
-    ok = api.put('/me/input-bindings', json={'keys': {'cross': 'ControlLeft', 'r1': 'Space'}, 'mouse_look': False, 'mouse_sensitivity': 1.5})
+    ok = api.put('/me/input-bindings', json={'keys': {'cross': 'ControlLeft', 'r1': 'Space'}, 'mouse_look': False, 'mouse_sensitivity': 1.5, 'show_stream_stats': True})
     assert ok.status_code == 200 and ok.json()['keys']['cross'] == 'ControlLeft'
     assert api.get('/me/input-bindings').json()['mouse_sensitivity'] == 1.5
+    assert api.get('/me/input-bindings').json()['show_stream_stats'] is True
     dup = api.put('/me/input-bindings', json={'keys': {'cross': 'Space', 'circle': 'Space'}})
     assert dup.status_code == 422 and 'keys' in dup.json()['fields']
     bad = api.put('/me/input-bindings', json={'keys': {'ps': 'KeyP'}})       # botão PS nunca é mapeável
     assert bad.status_code == 422
-    assert api.delete('/me/input-bindings').json()['keys'] is None
+    reset = api.delete('/me/input-bindings').json()
+    assert reset['keys'] is None and reset['show_stream_stats'] is False

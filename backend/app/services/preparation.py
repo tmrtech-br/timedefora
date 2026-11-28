@@ -136,11 +136,12 @@ def ensure_now(reservation_id) -> str:
         return ensure(conn, r)
 
 
-def refresh_due_from_room(reservation_id) -> None:
-    """Confere uma reserva da sala aberta mesmo quando o ciclo do worker está atrasado."""
+def refresh_due(reservation_id) -> None:
+    """Tenta preparar uma reserva confirmada sem depender do próximo ciclo do worker."""
     n = timeutil.now()
-    with tx() as conn:
-        r = conn.execute("""
+    try:
+        with tx() as conn:
+            r = conn.execute("""
             select r.* from reservations r
             left join console_preparations p on p.reservation_id=r.id
             where r.id=%s and r.status='confirmed' and r.starts_at <= %s
@@ -156,9 +157,11 @@ def refresh_due_from_room(reservation_id) -> None:
                     ))
               )
             for update of r skip locked
-        """, (reservation_id, n, n, n - timedelta(seconds=5), n)).fetchone()
-        if r:
-            ensure(conn, r, n)
+            """, (reservation_id, n, n, n - timedelta(seconds=5), n)).fetchone()
+            if r:
+                ensure(conn, r, n)
+    except Exception:
+        log.exception('Falha ao adiantar a preparação da reserva %s', reservation_id)
 
 
 def _fail(conn, r: dict, p: dict, message: str) -> None:

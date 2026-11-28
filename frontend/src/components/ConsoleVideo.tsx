@@ -13,12 +13,13 @@ const RETRY_MS = 6000;
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, onStats }: { sessionId: string; token: string; onStats?: (s: VideoStats) => void }) {
+export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, onStats }: {
+  sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
-  const [muted, setMuted] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
 
@@ -89,7 +90,8 @@ export default function ConsoleVideo({ sessionId, token, onStats }: { sessionId:
 
   // Métricas reais do navegador, a cada 2 s.
   useEffect(() => {
-    if (phase !== 'live' || !onStats) return;
+    if (!onStats) return;
+    if (phase !== 'live') { onStats(null); return; }
     const t = setInterval(async () => {
       const conn = pcRef.current;
       if (!conn) return;
@@ -132,7 +134,7 @@ export default function ConsoleVideo({ sessionId, token, onStats }: { sessionId:
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
         </div>)}
       {phase === 'live' && (
-        <button className="cv-sound" onClick={() => setMuted(!muted)} aria-label={muted ? 'Ativar som' : 'Silenciar'}>
+        <button className="cv-sound" onClick={onToggleSound} aria-keyshortcuts="Alt+F8" aria-label={muted ? 'Ativar som' : 'Silenciar'}>
           {muted ? <><VolumeX size={16} aria-hidden />Ativar som</> : <Volume2 size={16} aria-hidden />}</button>)}
     </div>
   );

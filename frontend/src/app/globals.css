@@ -546,6 +546,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .cv-overlay p { margin: 0; max-width: 520px; }
 .cv-sound { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(10, 8, 22, .7); color: #fff; font-size: 13px; cursor: pointer; }
 .cv-sound:hover { background: rgba(120, 45, 205, .7); }
+.play-stream-stats { position: absolute; top: 12px; left: 12px; z-index: 2; display: flex; gap: 10px; padding: 5px 9px; border-radius: 6px; background: #101018d9; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

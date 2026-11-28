@@ -37,8 +37,14 @@ export const DEFAULT_KEYS: Record<Action, string> = {
   ls_up: 'KeyW', ls_down: 'KeyS', ls_left: 'KeyA', ls_right: 'KeyD', rs_up: 'KeyI', rs_down: 'KeyK', rs_left: 'KeyJ', rs_right: 'KeyL',
 };
 
-export type Bindings = { keys: Record<Action, string>; mouse_look: boolean; mouse_sensitivity: number; custom: boolean };
-export const DEFAULT_BINDINGS: Bindings = { keys: DEFAULT_KEYS, mouse_look: true, mouse_sensitivity: 1, custom: false };
+export type Bindings = { keys: Record<Action, string>; mouse_look: boolean; mouse_sensitivity: number; show_stream_stats: boolean; custom: boolean };
+export const DEFAULT_BINDINGS: Bindings = { keys: DEFAULT_KEYS, mouse_look: true, mouse_sensitivity: 1, show_stream_stats: false, custom: false };
+export const SESSION_SHORTCUTS = { audio: 'F8', fullscreen: 'F9' } as const;
+const BINDINGS_UPDATED = 'lp-input-bindings-updated';
+
+function notifyBindingsUpdated() {
+  try { localStorage.setItem(BINDINGS_UPDATED, String(Date.now())); } catch { /* armazenamento indisponível */ }
+}
 
 const SPECIAL: Record<string, string> = {
   Space: 'Espaço', Enter: 'Enter', NumpadEnter: 'Enter', Escape: 'Esc', Backspace: 'Backspace', Tab: 'Tab', CapsLock: 'Caps Lock',
@@ -68,18 +74,25 @@ export function useBindings(enabled = true) {
   const [loaded, setLoaded] = useState(false);
   const load = useCallback(async () => {
     try {
-      const r = await get<{ keys: Partial<Record<Action, string>> | null; mouse_look: boolean; mouse_sensitivity: number }>('/me/input-bindings');
+      const r = await get<Omit<Bindings, 'keys' | 'custom'> & { keys: Partial<Record<Action, string>> | null }>('/me/input-bindings');
       setB({ keys: { ...DEFAULT_KEYS, ...(r.keys || {}) } as Record<Action, string>, mouse_look: r.mouse_look ?? true,
-        mouse_sensitivity: r.mouse_sensitivity ?? 1, custom: !!r.keys });
-    } catch { setB(DEFAULT_BINDINGS); }
+        mouse_sensitivity: r.mouse_sensitivity ?? 1, show_stream_stats: r.show_stream_stats ?? false, custom: !!r.keys });
+    } catch { /* mantém a última configuração válida desta aba */ }
     setLoaded(true);
   }, []);
-  useEffect(() => { if (enabled) load(); else setLoaded(true); }, [enabled, load]);
+  useEffect(() => {
+    if (!enabled) { setLoaded(true); return; }
+    void load();
+    const sync = (event: StorageEvent) => { if (event.key === BINDINGS_UPDATED) void load(); };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [enabled, load]);
   const save = async (next: Omit<Bindings, 'custom'>) => {
-    await put('/me/input-bindings', { keys: next.keys, mouse_look: next.mouse_look, mouse_sensitivity: next.mouse_sensitivity });
+    await put('/me/input-bindings', next);
     setB({ ...next, custom: true });
+    notifyBindingsUpdated();
   };
-  const reset = async () => { await del('/me/input-bindings'); setB(DEFAULT_BINDINGS); };
+  const reset = async () => { await del('/me/input-bindings'); setB(DEFAULT_BINDINGS); notifyBindingsUpdated(); };
   return { bindings: b, loaded, save, reset, reload: load };
 }
 

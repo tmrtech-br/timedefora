@@ -270,6 +270,7 @@ class BindingsIn(BaseModel):
     keys: dict[str, str] = Field(default_factory=dict)
     mouse_look: bool = True
     mouse_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
+    show_stream_stats: bool = False
 
 
 @router.get('/input-bindings')
@@ -277,7 +278,8 @@ def get_bindings(p: Principal = Depends(current_user)):
     """null em "keys" = o jogador ainda usa o padrão do site."""
     with tx() as conn:
         u = one(conn, 'select input_bindings from users where id=%s', (p.user_id,))
-    return u['input_bindings'] or {'keys': None, 'mouse_look': True, 'mouse_sensitivity': 1.0}
+    return {'keys': None, 'mouse_look': True, 'mouse_sensitivity': 1.0, 'show_stream_stats': False,
+            **(u['input_bindings'] or {})}
 
 
 @router.put('/input-bindings')
@@ -307,7 +309,7 @@ def reset_bindings(p: Principal = Depends(current_user)):
     with tx() as conn:
         require_enabled(conn, 'controls_menu_enabled', 'A personalização de teclado e mouse está desativada.')
         conn.execute('update users set input_bindings=null where id=%s', (p.user_id,))
-    return {'keys': None, 'mouse_look': True, 'mouse_sensitivity': 1.0}
+    return {'keys': None, 'mouse_look': True, 'mouse_sensitivity': 1.0, 'show_stream_stats': False}
 
 
 @router.get('/favorites')

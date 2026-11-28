@@ -75,8 +75,16 @@ def test_sala_de_espera_so_libera_com_console_pronto(world, freeze):
     assert room['console_ready'] is True and room['can_join'] is True
 
 
-def test_sala_de_espera_confere_console_sem_esperar_worker(world, freeze):
+def test_pagamento_no_horario_prepara_console_sem_esperar_worker(world, freeze):
+    _, rid = _paid(world, freeze, at(2, 8, 0))
+    assert _row('select status from console_preparations where reservation_id=%s', rid)['status'] == 'ready'
+
+
+def test_sala_de_espera_confere_console_sem_esperar_worker(world, freeze, monkeypatch):
+    refresh_due = preparation.refresh_due
+    monkeypatch.setattr(preparation, 'refresh_due', lambda _: None)
     user, rid = _paid(world, freeze, at(2, 8, 0))
+    monkeypatch.setattr(preparation, 'refresh_due', refresh_due)
     path = f'/reservations/{rid}/waiting-room'
     assert user.get(path).json()['console_ready'] is False
     assert user.get(path).json()['can_join'] is True

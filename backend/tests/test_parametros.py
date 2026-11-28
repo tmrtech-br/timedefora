@@ -91,7 +91,7 @@ def test_menu_controles_desligado_bloqueia_edicao_e_preserva_mapeamento():
     assert flags['controls_menu_enabled'] is False and flags['keyboard_mouse_enabled'] is True
     assert user.put(path, json={**bindings, 'keys': {'cross': 'KeyZ'}}).status_code == 409
     assert user.delete(path).status_code == 409
-    assert user.get(path).json() == bindings
+    assert user.get(path).json() == {**bindings, 'show_stream_stats': False}
     _set(adm, 'controls_menu_enabled', True)
     assert user.delete(path).status_code == 200
 

@@ -6,7 +6,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from . import notifications, scheduling
+from . import notifications, preparation, scheduling
 from .payment_providers import get_provider
 from .settings_store import get_settings
 
@@ -169,6 +169,10 @@ def process_mp_notification(data_id: str, webhook_id=None) -> str:
         if webhook_id:
             conn.execute("update webhook_events set processing_status='processed', processed_at=%s where id=%s",
                          (timeutil.now(), webhook_id))
+        if result == 'approved':
+            reservation_id = conn.execute('select reservation_id from payments where id=%s', (info.external_reference,)).fetchone()['reservation_id']
+    if result == 'approved':
+        preparation.refresh_due(reservation_id)
     return result
 
 
@@ -191,6 +195,8 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
         res = apply_status(conn, payment_id, outcome, 'webhook', {'simulated': True}, provider_payment_id,
                            p['amount_cents'], p['method'])
         conn.execute("update webhook_events set processing_status='processed', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
+    if res == 'approved':
+        preparation.refresh_due(p['reservation_id'])
     return res
 
 

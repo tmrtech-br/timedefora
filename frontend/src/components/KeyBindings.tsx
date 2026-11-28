@@ -5,7 +5,8 @@ import { RotateCcw, Save } from 'lucide-react';
 import { toast } from '@/components/Toaster';
 import { ApiError } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
-import { ACTIONS, type Action, type Bindings, DEFAULT_KEYS, RESERVED, codeLabel, useBindings } from '@/lib/keymap';
+import { ACTIONS, type Action, type Bindings, DEFAULT_KEYS, RESERVED, SESSION_SHORTCUTS, codeLabel, useBindings } from '@/lib/keymap';
+import { Switch } from './ui';
 
 /** Legenda das teclas do jogador (sala de espera e painel "Ver comandos" do jogo). */
 export function KeyLegend({ bindings, compact = false }: { bindings: Bindings; compact?: boolean }) {
@@ -31,10 +32,12 @@ export default function KeyBindingsEditor() {
   const [keys, setKeys] = useState<Record<Action, string>>(DEFAULT_KEYS);
   const [look, setLook] = useState(true);
   const [sens, setSens] = useState(1);
+  const [stats, setStats] = useState(false);
   const [listening, setListening] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (loaded) { setKeys(bindings.keys); setLook(bindings.mouse_look); setSens(bindings.mouse_sensitivity); } }, [loaded, bindings]);
-  const dirty = useMemo(() => JSON.stringify([keys, look, sens]) !== JSON.stringify([bindings.keys, bindings.mouse_look, bindings.mouse_sensitivity]), [keys, look, sens, bindings]);
+  useEffect(() => { if (loaded) { setKeys(bindings.keys); setLook(bindings.mouse_look); setSens(bindings.mouse_sensitivity); setStats(bindings.show_stream_stats); } }, [loaded, bindings]);
+  const dirty = useMemo(() => JSON.stringify([keys, look, sens, stats]) !==
+    JSON.stringify([bindings.keys, bindings.mouse_look, bindings.mouse_sensitivity, bindings.show_stream_stats]), [keys, look, sens, stats, bindings]);
 
   useEffect(() => {
     if (!listening) return;
@@ -63,7 +66,7 @@ export default function KeyBindingsEditor() {
 
   async function doSave() {
     setBusy(true);
-    try { await save({ keys, mouse_look: look, mouse_sensitivity: sens }); toast('ok', 'Controles salvos no seu perfil.'); }
+    try { await save({ keys, mouse_look: look, mouse_sensitivity: sens, show_stream_stats: stats }); toast('ok', 'Controles salvos no seu perfil.'); }
     catch (e) { toast('error', e instanceof ApiError ? e.message : 'Não foi possível salvar.'); }
     setBusy(false);
   }
@@ -97,6 +100,10 @@ export default function KeyBindingsEditor() {
             <label className="small" style={{ display: 'grid', gap: 4 }}>Sensibilidade: <b>{sens.toFixed(1)}×</b>
               <input type="range" min={0.1} max={3} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
             <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
+          </div>
+          <div className="kb-group"><h3>Durante a partida</h3>
+            <Switch label="Exibir FPS e latência na tela" checked={stats} onChange={setStats} />
+            <p className="small muted" style={{ margin: 0 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
           </div>
         </div>)}
       {listening && <p className="small" role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b>… <button type="button" className="btn sm kb-cancel" onClick={() => setListening(null)}>Cancelar</button></p>}

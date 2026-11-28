@@ -31,5 +31,6 @@ export function sendWebRtcControl(sessionId: string, command: ConsoleCommand): b
 }
 
 export function hasWebRtcControl(sessionId: string): boolean {
-  return channels.get(sessionId)?.readyState === 'open';
+  const channel = channels.get(sessionId);
+  return !!channel && channel.readyState === 'open' && channel.bufferedAmount <= 16_384;
 }

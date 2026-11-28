@@ -163,9 +163,12 @@ class CheckoutIn(BaseModel):
 
 
 @router.post('/reservations/{rid}/checkout')
-def checkout(rid: uuid.UUID, body: CheckoutIn, p: Principal = Depends(verified_user)):
+def checkout(rid: uuid.UUID, body: CheckoutIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
     security.rate_limit(f'checkout:{p.user_id}', 20, 600)
-    return payments.start_checkout(p, rid, body.method)
+    result = payments.start_checkout(p, rid, body.method)
+    if result.get('free'):
+        background.add_task(preparation.refresh_due, rid)
+    return result
 
 
 class SimOutcomeIn(BaseModel):
@@ -244,7 +247,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         v['console_ready'] = ready
         if not ready and r['status'] == 'confirmed' and r['starts_at'] <= n and (
                 (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
-            background.add_task(preparation.refresh_due_from_room, r['id'])
+            background.add_task(preparation.refresh_due, r['id'])
         el = recovery.eligibility(conn, r)              # falha da plataforma: oferece remarcar ou estorno
         v['recovery'] = {'minutes': el['minutes'], 'refund_cents': el['refund_cents']} if el else None
         v['can_join'] = ready and r['status'] in ('confirmed', 'active') and r['starts_at'] <= n < r['ends_at']

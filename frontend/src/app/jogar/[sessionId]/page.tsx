@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Power, Unplug, X } from 'lucide-react';
 import ConsoleVideo, { type VideoStats } from '@/components/ConsoleVideo';
 import TouchGamepad from '@/components/TouchGamepad';
-import { sendWebRtcControl } from '@/lib/webrtc-controls';
+import { hasWebRtcControl, sendWebRtcControl } from '@/lib/webrtc-controls';
 import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import SupportPanel from '@/components/SupportPanel';
@@ -15,7 +15,7 @@ import { csrfToken, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { useFeatures } from '@/lib/features';
-import { type Action, byCode, useBindings } from '@/lib/keymap';
+import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
 import { toast } from '@/components/Toaster';
 import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 
@@ -62,6 +62,7 @@ function Player() {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [ending, setEnding] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [muted, setMuted] = useState(true);
   const features = useFeatures();
   const shareOn = features?.share_button_enabled === true;   // Share bloqueado por padrão (Parâmetros)
   const { bindings } = useBindings();
@@ -109,7 +110,7 @@ function Player() {
   const [touchMode, setTouchMode] = useState(false);
   const [mobileFull, setMobileFull] = useState(false);
   useEffect(() => { try { setTouchMode(window.matchMedia('(pointer: coarse)').matches); } catch { /* sem matchMedia */ } }, []);
-  function fullScreen() {
+  const fullScreen = useCallback(() => {
     if (touchMode) {
       const next = !mobileFull;
       setMobileFull(next);
@@ -119,8 +120,16 @@ function Player() {
       } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       return;
     }
-    area.current?.requestFullscreen?.();
-  }
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void area.current?.requestFullscreen?.().catch(() => {});
+  }, [touchMode, mobileFull]);
+  const toggleSound = useCallback(() => {
+    const video = screen.current?.querySelector('video');
+    if (!video) return;
+    video.muted = !video.muted;
+    setMuted(video.muted);
+    if (!video.muted) void video.play().catch(() => {});
+  }, []);
   const send = useCallback(async (command: InputCommand) => {
     if (!token) return;
     if (sendWebRtcControl(sessionId, command)) { setInputStatus('ativo'); return; }
@@ -148,7 +157,7 @@ function Player() {
   useEffect(() => {
     if (!token) return;
     const held = new Set<Action>();
-    const mouse = { dx: 0, dy: 0 };
+    const mouse = { dx: 0, dy: 0, sampledAt: performance.now() };
     const padAxes: Record<string, number> = { left_x: 0, left_y: 0, right_x: 0, right_y: 0 };
     // Digitando num campo (ex.: suporte): as teclas são do texto, não do console.
     const typing = (e: Event) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)); };
@@ -164,8 +173,10 @@ function Player() {
       if (a === 'share' && !shareOn) { if (down) warnBlocked('Share'); return; }
       send({ type: 'button', name: a, pressed: down });
     };
-    const keyDown = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || e.repeat || typing(e)) return; e.preventDefault(); press(a, true); };
-    const keyUp = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || typing(e)) return; press(a, false); };
+    const isShortcut = (e: KeyboardEvent) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
+      && (e.code === SESSION_SHORTCUTS.audio || e.code === SESSION_SHORTCUTS.fullscreen);
+    const keyDown = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || e.repeat || typing(e) || isShortcut(e)) return; e.preventDefault(); press(a, true); };
+    const keyUp = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || typing(e) || isShortcut(e)) return; press(a, false); };
     const onScreen = (e: Event) => !!screen.current && screen.current.contains(e.target as Node);
     const mouseDown = (e: MouseEvent) => {
       if (!onScreen(e)) return;
@@ -179,29 +190,38 @@ function Player() {
       const a = codeToAction[`Mouse${e.button}`]; if (a) { e.preventDefault(); press(a, true); }
     };
     const mouseUp = (e: MouseEvent) => { const a = codeToAction[`Mouse${e.button}`]; if (a && (document.pointerLockElement || onScreen(e))) press(a, false); };
-    const mouseMove = (e: MouseEvent) => { if (document.pointerLockElement === screen.current) { mouse.dx += e.movementX; mouse.dy += e.movementY; } };
+    const mouseMove = (e: MouseEvent) => { if (screen.current && document.pointerLockElement === screen.current) { mouse.dx += e.movementX; mouse.dy += e.movementY; } };
     const noMenu = (e: MouseEvent) => { if (onScreen(e)) e.preventDefault(); };
     const lockChange = () => {
       const on = document.pointerLockElement === screen.current;
       setLocked(on);
+      mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = performance.now();
+      if (!on) applyKeySticks();
       if (on) toast('ok', 'Mouse preso no jogo. Aperte Esc para liberar o cursor.');
     };
     // Perder o foco da aba solta tudo (senão o personagem continuaria andando sozinho).
-    const blur = () => { held.clear(); applyKeySticks(); };
+    const blur = () => {
+      held.clear();
+      mouse.dx = 0; mouse.dy = 0;
+      applyKeySticks();
+      sendAxis('right_x', 0, true); sendAxis('right_y', 0, true);
+    };
     window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp);
     window.addEventListener('mousedown', mouseDown); window.addEventListener('mouseup', mouseUp);
     window.addEventListener('mousemove', mouseMove); window.addEventListener('contextmenu', noMenu); window.addEventListener('blur', blur);
     document.addEventListener('pointerlockchange', lockChange);
     let raf = 0;
-    const loop = () => {
-      // Mouse → analógico direito (câmera): deslocamento do quadro × sensibilidade, volta ao centro quando para.
-      if (document.pointerLockElement === screen.current && bindings.mouse_look) {
-        const k = 0.05 * bindings.mouse_sensitivity;
-        const clamp = (x: number) => Math.max(-1, Math.min(1, Math.round(x * k * 50) / 50));
+    const loop = (elapsed: number) => {
+      // Acumula todos os eventos até a próxima atualização do analógico.
+      const sampleInterval = hasWebRtcControl(sessionId) ? 32 : 64;
+      const sampleDuration = elapsed - mouse.sampledAt;
+      if (screen.current && document.pointerLockElement === screen.current && bindings.mouse_look && sampleDuration >= sampleInterval) {
+        const k = 0.008 * bindings.mouse_sensitivity * 64 / sampleDuration;
+        const stick = (pixels: number) => Math.round(Math.tanh(pixels * k) * 100) / 100;
         const keys = stickFromKeys();
-        sendAxis('right_x', mouse.dx ? clamp(mouse.dx) : keys.right_x, mouse.dx === 0);
-        sendAxis('right_y', mouse.dy ? clamp(mouse.dy) : keys.right_y, mouse.dy === 0);
-        mouse.dx = 0; mouse.dy = 0;
+        sendAxis('right_x', mouse.dx ? stick(mouse.dx) : keys.right_x, true);
+        sendAxis('right_y', mouse.dy ? stick(mouse.dy) : keys.right_y, true);
+        mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = elapsed;
       }
       const pad = (navigator.getGamepads?.() || []).find(Boolean);
       if (pad) {
@@ -228,7 +248,21 @@ function Player() {
       document.removeEventListener('pointerlockchange', lockChange);
       cancelAnimationFrame(raf);
     };
-  }, [token, send, sendAxis, shareOn, warnBlocked, codeToAction, bindings.mouse_look, bindings.mouse_sensitivity]);
+  }, [token, sessionId, send, sendAxis, shareOn, warnBlocked, codeToAction, bindings.mouse_look, bindings.mouse_sensitivity]);
+
+  useEffect(() => {
+    if (!token || !s?.status || !['ready', 'active'].includes(s.status) || takenOver || confirmEnd) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || !event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+      if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (event.code === SESSION_SHORTCUTS.audio) toggleSound();
+      else if (event.code === SESSION_SHORTCUTS.fullscreen) fullScreen();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [confirmEnd, fullScreen, s?.status, takenOver, toggleSound, token]);
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
@@ -276,11 +310,15 @@ function Player() {
           <div className={`play-area${side ? ' with-support' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} onStats={setVstats} />
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} onToggleSound={toggleSound} onStats={setVstats} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
               {touchMode && token && !s.simulated && <TouchGamepad send={send} shareOn={shareOn} />}
+              {bindings.show_stream_stats && token && !s.simulated && <div className="play-stream-stats">
+                <span>FPS {vstats?.fps ?? '—'}</span>
+                <span>RTT {vstats?.rtt_ms == null ? '—' : `${vstats.rtt_ms} ms`}</span>
+              </div>}
               {mobileFull && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
               {bindings.mouse_look && token && vstats && (locked
                 ? <span className="mouse-hint locked" role="status">🖱️ Mouse preso no jogo — aperte <kbd>Esc</kbd> para liberar</span>
@@ -295,12 +333,13 @@ function Player() {
                 <div className="support-body">
                   <KeyLegend bindings={bindings} compact />
                   <p className="small dim" style={{ margin: 0 }}>Controle USB/Bluetooth: os botões funcionam como no console. PS, Touchpad{!shareOn && ' e Share'} ficam bloqueados por segurança.</p>
-                  {features?.controls_menu_enabled && <p className="small" style={{ margin: 0 }}>Quer outras teclas? <a className="link-purple" href="/controles" target="_blank" rel="noopener noreferrer">Personalizar em nova aba</a> e depois recarregue esta página.</p>}
+                  <p className="small muted"><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
+                  {features?.controls_menu_enabled && <p className="small" style={{ margin: 0 }}><a className="link-purple" href="/controles" target="_blank" rel="noopener noreferrer">Personalizar em nova aba</a></p>}
                 </div>
               </aside>)}
           </div>
           <div className="row">
-            <button className="btn" onClick={fullScreen}><Maximize size={16} />Tela cheia</button>
+            <button className="btn" onClick={fullScreen} aria-keyshortcuts="Alt+F9"><Maximize size={16} />Tela cheia</button>
             <button className={`btn${touchMode ? ' primary' : ''}`} onClick={() => setTouchMode(!touchMode)} aria-pressed={touchMode}>
               <Gamepad2 size={16} />{touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}</button>
             <button className={`btn${side === 'controls' ? ' primary' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'}>
