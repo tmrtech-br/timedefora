@@ -136,6 +136,31 @@ def ensure_now(reservation_id) -> str:
         return ensure(conn, r)
 
 
+def refresh_due_from_room(reservation_id) -> None:
+    """Confere uma reserva da sala aberta mesmo quando o ciclo do worker está atrasado."""
+    n = timeutil.now()
+    with tx() as conn:
+        r = conn.execute("""
+            select r.* from reservations r
+            left join console_preparations p on p.reservation_id=r.id
+            where r.id=%s and r.status='confirmed' and r.starts_at <= %s
+              and (r.ends_at > %s or p.status='pending')
+              and (p.id is null or (p.status='pending' and p.updated_at <= %s))
+              and not exists (
+                  select 1 from reservations earlier
+                  where earlier.console_id=r.console_id and earlier.starts_at < r.starts_at
+                    and earlier.status='confirmed'
+                    and (earlier.blocked_until > %s or exists (
+                        select 1 from console_preparations ep
+                        where ep.reservation_id=earlier.id and ep.status='pending'
+                    ))
+              )
+            for update of r skip locked
+        """, (reservation_id, n, n, n - timedelta(seconds=5), n)).fetchone()
+        if r:
+            ensure(conn, r, n)
+
+
 def _fail(conn, r: dict, p: dict, message: str) -> None:
     n = timeutil.now()
     info = conn.execute("""select c.code, c.name console_name, g.title, u.username from consoles c, games g, users u

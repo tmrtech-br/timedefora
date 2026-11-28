@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user as authenticated_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from ..services import console_power, legal, notifications, payments, recovery, scheduling, sessions, support
+from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, sessions, support
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -225,7 +225,7 @@ class JoinIn(BaseModel):
 
 
 @router.get('/reservations/{rid}/waiting-room')
-def waiting_room(rid: uuid.UUID, p: Principal = Depends(current_user)):
+def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Depends(current_user)):
     with tx() as conn:
         r = one(conn, 'select * from reservations where id=%s', (rid,))
         if not r or str(r['user_id']) != p.user_id:
@@ -242,6 +242,9 @@ def waiting_room(rid: uuid.UUID, p: Principal = Depends(current_user)):
                             'message': (prep['last_message'] or '')[:300] if prep and not ready else '',
                             'started_at': prep['created_at'].isoformat() if prep else None}
         v['console_ready'] = ready
+        if not ready and r['status'] == 'confirmed' and r['starts_at'] <= n and (
+                (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
+            background.add_task(preparation.refresh_due_from_room, r['id'])
         el = recovery.eligibility(conn, r)              # falha da plataforma: oferece remarcar ou estorno
         v['recovery'] = {'minutes': el['minutes'], 'refund_cents': el['refund_cents']} if el else None
         v['can_join'] = ready and r['status'] in ('confirmed', 'active') and r['starts_at'] <= n < r['ends_at']

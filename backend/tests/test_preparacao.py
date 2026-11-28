@@ -75,6 +75,14 @@ def test_sala_de_espera_so_libera_com_console_pronto(world, freeze):
     assert room['console_ready'] is True and room['can_join'] is True
 
 
+def test_sala_de_espera_confere_console_sem_esperar_worker(world, freeze):
+    user, rid = _paid(world, freeze, at(2, 8, 0))
+    path = f'/reservations/{rid}/waiting-room'
+    assert user.get(path).json()['console_ready'] is False
+    assert user.get(path).json()['can_join'] is True
+    assert user.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
+
+
 def _setting(key, value):
     with tx() as conn:
         conn.execute('''insert into global_settings(key, value) values (%s, to_jsonb(%s::int))
