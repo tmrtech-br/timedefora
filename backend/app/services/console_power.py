@@ -46,13 +46,24 @@ def _busy(conn, console_id, exclude_session=None) -> bool:
 
 def _upcoming(conn, console_id, within: timedelta, exclude_reservation=None) -> bool:
     q = '''select 1 from reservations r where r.console_id=%s and r.status = any(%s) and r.starts_at <= %s
+           and r.ends_at > %s
            and not (r.status='pending_payment' and r.hold_expires_at <= %s)'''
     n = timeutil.now()
-    args: list = [console_id, list(OCCUPYING), n + within, n]
+    args: list = [console_id, list(OCCUPYING), n + within, n, n]
     if exclude_reservation:
         q += ' and r.id<>%s'
         args.append(exclude_reservation)
     return bool(conn.execute(q + ' limit 1', args).fetchone())
+
+
+def keep_connected_for_next(conn, ref, console_id, exclude_reservation=None) -> bool:
+    st = get_settings(conn)
+    if not st.get('keep_awake_for_next_enabled', True):
+        return False
+    minutes = keep_awake_minutes(ref)
+    if st.get('prewake_enabled', True):
+        minutes = max(minutes, int(st.get('prep_lead_minutes', 5) or 0))
+    return _upcoming(conn, console_id, timedelta(minutes=minutes), exclude_reservation)
 
 
 def should_standby(conn, ref, console_id, exclude_session=None, exclude_reservation=None) -> bool:
@@ -62,15 +73,11 @@ def should_standby(conn, ref, console_id, exclude_session=None, exclude_reservat
         return False
     if _busy(conn, console_id, exclude_session):
         return False
-    if conn.execute("select 1 from console_preparations where console_id=%s and status='pending' limit 1", (console_id,)).fetchone():
+    if conn.execute("""select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+                       where p.console_id=%s and p.status='pending' and r.status='confirmed'
+                         and r.id is distinct from %s::uuid limit 1""", (console_id, exclude_reservation)).fetchone():
         return False                                    # alguém está sendo preparado neste console
-    if st.get('keep_awake_for_next_enabled', True):
-        window = timedelta(minutes=keep_awake_minutes(ref))
-        if st.get('prewake_enabled', True):             # a próxima preparação começaria antes disso: não vale hibernar
-            window = max(window, timedelta(minutes=int(st.get('prep_lead_minutes', 5) or 0)))
-        if _upcoming(conn, console_id, window, exclude_reservation):
-            return False
-    return True
+    return not keep_connected_for_next(conn, ref, console_id, exclude_reservation)
 
 
 def wake_for_reservation(reservation_id) -> None:
@@ -119,7 +126,15 @@ def standby_if_idle(conn, console_id) -> bool:
     try:
         res = get_adapter(ref.method).stop_stream(ref, '', standby=True)
         log.info('console %s ocioso: %s', console_id, res.message[:120])
-        return True
+        return bool(res.ok and (res.data is None or res.data.get('standby', True)))
     except AdapterError as e:
         log.warning('console %s: falha ao hibernar ocioso: %s', console_id, e.message)
         return False
+
+
+def standby_after_cancel(console_id) -> None:
+    try:
+        with tx() as conn:
+            standby_if_idle(conn, console_id)
+    except Exception:
+        log.exception('Falha ao verificar repouso após cancelamento no console %s', console_id)

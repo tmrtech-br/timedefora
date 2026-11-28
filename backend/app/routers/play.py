@@ -128,13 +128,14 @@ class CancelIn(BaseModel):
 
 
 @router.post('/reservations/{rid}/cancel')
-def cancel(rid: uuid.UUID, body: CancelIn, p: Principal = Depends(current_user)):
+def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Principal = Depends(current_user)):
     with tx() as conn:
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
         if r['status'] == 'pending_payment':
             scheduling.release_reservation(conn, r, 'cancelled', body.reason, p.user_id)
+            background.add_task(console_power.standby_after_cancel, r['console_id'])
             return {'status': 'cancelled', 'message': 'Reserva provisória cancelada.'}
         if r['status'] != 'confirmed':
             raise conflict('not_cancellable', 'Esta reserva não pode ser cancelada pelo site. Abra um chamado no suporte.')
@@ -150,6 +151,7 @@ def cancel(rid: uuid.UUID, body: CancelIn, p: Principal = Depends(current_user))
             if pay:
                 payments.create_refund(conn, pay['id'], pay['amount_cents'], 'Cancelamento dentro da política', None)
             notifications.notify(conn, p.user_id, 'reservation_cancelled', {'codigo': r['code']}, dedupe=f"cancel:{r['id']}", link='/pagamentos')
+            background.add_task(console_power.standby_after_cancel, r['console_id'])
             return {'status': 'cancelled', 'message': 'Reserva cancelada e reembolso solicitado.'}
         if one(conn, "select 1 from cancellation_requests where reservation_id=%s and status='requested'", (r['id'],)):
             raise conflict('already_requested', 'Já existe uma solicitação em análise.')

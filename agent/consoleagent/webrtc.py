@@ -191,6 +191,7 @@ class WebRtcHub:
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
         self.peers[console_id] = entry
         if on_input is not None:
+            import json
             from remoteplay.media.webrtc_control import ControlChannel
             entry['control'] = ControlChannel(on_input).start()
             @pc.on('datachannel')
@@ -198,10 +199,21 @@ class WebRtcHub:
                 if channel.label != 'locaplay-controls':
                     channel.close()
                     return
+                last_probe = 0.0
+
                 @channel.on('message')
                 def _message(payload):
-                    if self.peers.get(console_id) is entry:
-                        entry['control'].submit(payload)
+                    nonlocal last_probe
+                    if self.peers.get(console_id) is not entry:
+                        return
+                    if isinstance(payload, str) and payload.startswith('ping:'):
+                        stamp = payload[5:]
+                        now = time.monotonic()
+                        if len(stamp) <= 15 and stamp.isascii() and stamp.isdecimal() and now - last_probe >= 0.5:
+                            last_probe = now
+                            channel.send(json.dumps({'pong': int(stamp)}))
+                        return
+                    entry['control'].submit(payload)
 
         @pc.on('connectionstatechange')
         async def _state():

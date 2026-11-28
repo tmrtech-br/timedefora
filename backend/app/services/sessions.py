@@ -251,7 +251,11 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
         try:
             # Depois de reorganizar a fila: a próxima reserva pode ter sido antecipada.
             # Continuação: o console segue ligado e com o jogo aberto (should_standby vê a nova sessão).
-            a.stop_stream(ref, str(s['id']), standby=should_standby(conn, ref, s))
+            standby = should_standby(conn, ref, s)
+            if not standby and (nxt or console_power.keep_connected_for_next(conn, ref, s['console_id'], s['reservation_id'])):
+                a.stop_stream(ref, str(s['id']), keep_connected=True)
+            else:
+                a.stop_stream(ref, str(s['id']), standby=standby)
         except AdapterError:
             pass
     if nxt:

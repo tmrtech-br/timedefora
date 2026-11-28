@@ -22,7 +22,7 @@ type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocat
 function Room() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data: r, error, reload } = useApi<Room>(`/reservations/${id}/waiting-room`, 5000);
+  const { data: r, error, reload } = useApi<Room>(`/reservations/${id}/waiting-room`, 2500);
   const now = useServerClock(r?.server_time);
   const [device, setDevice] = useState<'keyboard_mouse' | 'gamepad'>('gamepad');
   const features = useFeatures();
@@ -64,6 +64,13 @@ function Room() {
   // O botão só libera com o console PRONTO (acordado e jogo aberto), informado pelo servidor; até lá a tela
   // mostra o andamento da preparação e o tempo do cliente ainda não começou.
   const preparingConsole = r.status === 'confirmed' && startIn <= 0 && !r.console_ready;
+  const prepMessage = r.preparation?.message ?? '';
+  const prepLabel = /PSN não encontrou o PS4/i.test(prepMessage)
+    ? 'A PSN ainda não encontrou o console'
+    : /conectando ao console|aguardando a imagem|conexão.*console/i.test(prepMessage)
+    ? 'Conectando ao console pelo Remote Play'
+    : /já aberto|jogo aberto; aguardando/i.test(prepMessage) ? 'Conferindo a imagem do jogo'
+      : r.preparation?.status === 'waiting' ? 'Aguardando a preparação do console' : 'Preparando o jogo no console';
   const canJoin = ['confirmed', 'active'].includes(r.status) && startIn <= 0 && !!r.console_ready
     && new Date(r.ends_at).getTime() > now();
   async function join() {
@@ -97,11 +104,11 @@ function Room() {
             <p>{dateTime(r.starts_at)} – {time(r.ends_at)} · {r.minutes} min</p>
             {startIn <= 300 && <Alert kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
           </> : preparingConsole ? <>
-            <p className="muted">Ligando o console e abrindo o jogo há</p>
+            <p className="muted" role="status">{prepLabel}</p>
             {/* Contador do tempo de preparação (o tempo contratado só começa quando o console fica pronto). */}
             <div className="countdown" aria-live="off">{duration(Math.max(0, (now() - new Date(r.preparation?.started_at || r.starts_at).getTime()) / 1000))}</div>
             <p className="small muted">Seus {r.minutes} min ainda não começaram: contam a partir de quando o console estiver pronto.
-              O botão para jogar aparece assim que tudo estiver pronto (costuma levar de 1 a 3 minutos).</p>
+              O botão para jogar aparece assim que o agente confirmar a conexão e o jogo.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
             <div className="countdown">{duration((new Date(r.ends_at).getTime() - now()) / 1000)}</div>
@@ -110,8 +117,6 @@ function Room() {
           {['confirmed', 'active'].includes(r.status) && (
             <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
               {preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
-          {preparingConsole && <div style={{ marginTop: 10 }} role="status" aria-live="polite"><Alert kind="info">
-            {r.preparation?.status === 'waiting' ? 'Aguardando a vez de preparar o console…' : 'Ligando o console e abrindo o jogo. Isso pode levar alguns minutos.'}</Alert></div>}
           {err && <div style={{ marginTop: 10 }}><Alert kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
             <div className="waiting-queue">

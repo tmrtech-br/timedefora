@@ -156,9 +156,9 @@ def test_fim_de_sessao_pede_repouso_so_sem_reserva_proxima(world, freeze, monkey
     calls = []
     original = SimulatedAdapter.stop_stream
 
-    def stop(self, ref, session_id, standby=False):
-        calls.append(standby)
-        return original(self, ref, session_id, standby)
+    def stop(self, ref, session_id, standby=False, keep_connected=False):
+        calls.append((standby, keep_connected))
+        return original(self, ref, session_id, standby, keep_connected)
 
     monkeypatch.setattr(SimulatedAdapter, 'stop_stream', stop)
     api1, r1 = confirmed(world, freeze, start=(2, 9, 0), minutes=30)
@@ -171,7 +171,7 @@ def test_fim_de_sessao_pede_repouso_so_sem_reserva_proxima(world, freeze, monkey
     sid = api1.post(f"/reservations/{r1['id']}/join", json={'input_device': 'keyboard_mouse'}).json()['session_id']
     freeze(at(2, 9, 25))
     assert api1.post(f'/sessions/{sid}/end').status_code == 200
-    assert calls[-1] is False                     # reserva seguinte começa em menos de 15 min: mantém acordado
+    assert calls[-1] == (False, True)             # reserva seguinte começa em menos de 15 min: preserva a conexão
 
     with tx() as conn:
         conn.execute("update reservations set status='cancelled' where id=%s", (r2['id'],))
@@ -180,7 +180,7 @@ def test_fim_de_sessao_pede_repouso_so_sem_reserva_proxima(world, freeze, monkey
     sid = api3.post(f"/reservations/{r3['id']}/join", json={'input_device': 'keyboard_mouse'}).json()['session_id']
     freeze(at(2, 9, 40))
     assert api3.post(f'/sessions/{sid}/end').status_code == 200
-    assert calls[-1] is True                      # nada na agenda: o console pode hibernar
+    assert calls[-1] == (True, False)             # nada na agenda: o console pode hibernar
 
 
 def test_sessao_continua_na_proxima_reserva_do_mesmo_jogador(world, freeze):

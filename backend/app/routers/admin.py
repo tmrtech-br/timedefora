@@ -2730,16 +2730,26 @@ def reject_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Dep
 
 # ================================================================== repasses aos proprietários
 @router.get('/owner-payouts')
-def owner_payouts_list(status: str = 'open', p: Principal = Depends(ADMIN)):
+def owner_payouts_list(status: str = 'open', search: str = Query('', max_length=120),
+                       date_from: date | None = None, date_to: date | None = None,
+                       p: Principal = Depends(ADMIN)):
     """Repasses. 'open' = aguardando pagamento manual, sem destino ou com falha; mostra o destino completo para pagar."""
     from ..services import owner_payouts as op
     statuses = ['awaiting_manual', 'waiting_destination', 'failed', 'scheduled'] if status == 'open' else [status]
+    start = datetime.combine(date_from, time.min, timeutil.TZ) if date_from else None
+    end = datetime.combine(date_to, time.max, timeutil.TZ) if date_to else None
+    needle = search.strip().lower()
     with tx() as conn:
         rows = all_(conn, '''
             select po.*, u.username owner_username, u.email owner_email, g.title game, s.ended_at session_ended_at, r.code reservation_code
             from owner_payouts po join users u on u.id=po.owner_user_id join owner_settlements st on st.id=po.settlement_id
             join reservations r on r.id=st.reservation_id join games g on g.id=r.game_id join game_sessions s on s.id=st.session_id
-            where po.status = any(%s) order by po.scheduled_for limit 300''', (statuses,))
+            where (%s or po.status = any(%s))
+              and (%s::timestamptz is null or s.ended_at >= %s)
+              and (%s::timestamptz is null or s.ended_at <= %s)
+              and strpos(lower(concat_ws(' ', u.username, u.email, g.title, r.code)), %s) > 0
+            order by case when %s = 'paid' then po.scheduled_for end desc, po.scheduled_for, po.id limit 300''',
+                    (status == 'all', statuses, start, start, end, end, needle, status))
         for row in rows:
             if row['status'] in ('awaiting_manual', 'failed'):
                 d = op.destination(conn, row['owner_user_id'])

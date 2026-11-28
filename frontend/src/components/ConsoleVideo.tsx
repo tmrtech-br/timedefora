@@ -8,6 +8,19 @@ export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
 const MAX_AUTO = 8;          // ~1 min de tentativas automáticas (o console pode estar acordando/reconectando)
 const RETRY_MS = 6000;
+type Probe = { stamp: number; sentAt: number; receivedAt: number; rtt: number | null };
+
+function iceRoundTrip(report: RTCStatsReport): number | null {
+  let selected: string | undefined;
+  report.forEach((item) => { if (item.type === 'transport' && item.selectedCandidatePairId) selected = item.selectedCandidatePairId; });
+  const pair = selected ? report.get(selected) : Array.from(report.values()).find((item) =>
+    item.type === 'candidate-pair' && item.state === 'succeeded' && item.nominated);
+  if (Number.isFinite(pair?.currentRoundTripTime)) return pair.currentRoundTripTime * 1000;
+  if (pair?.responsesReceived > 0 && Number.isFinite(pair.totalRoundTripTime)) {
+    return pair.totalRoundTripTime * 1000 / pair.responsesReceived;
+  }
+  return null;
+}
 
 /**
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
@@ -18,6 +31,8 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const controlRef = useRef<RTCDataChannel | null>(null);
+  const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -49,6 +64,17 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
         const conn = new RTCPeerConnection({ iceServers: cfg.ice_servers || [] });
         pc.current = conn; pcRef.current = conn;
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
+        controlRef.current = control;
+        control.onmessage = (event) => {
+          if (closed || conn !== pcRef.current) return;
+          try {
+            const { pong } = JSON.parse(event.data);
+            const sample = probe.current;
+            if (pong !== sample.stamp) return;
+            sample.receivedAt = performance.now();
+            sample.rtt = sample.receivedAt - sample.sentAt;
+          } catch { /* mensagem que não é uma resposta de latência */ }
+        };
         unregisterControl = registerWebRtcControls(sessionId, control);
         conn.addTransceiver('video', { direction: 'recvonly' });
         conn.addTransceiver('audio', { direction: 'recvonly' });
@@ -85,7 +111,11 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
         retryLater('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
       }
     })();
-    return () => { closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; };
+    return () => {
+      closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null;
+      controlRef.current = null;
+      probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
+    };
   }, [call, attempt, retryLater]);
 
   // Métricas reais do navegador, a cada 2 s.
@@ -95,26 +125,36 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
     const t = setInterval(async () => {
       const conn = pcRef.current;
       if (!conn) return;
-      const rep = await conn.getStats();
-      let inbound: RTCInboundRtpStreamStats | undefined; let rtt: number | null = null;
-      rep.forEach((s) => {
+      const rep = await conn.getStats().catch(() => null);
+      if (conn !== pcRef.current) return;
+      let inbound: RTCInboundRtpStreamStats | undefined;
+      rep?.forEach((s) => {
         if (s.type === 'inbound-rtp' && (s as RTCInboundRtpStreamStats).kind === 'video') inbound = s as RTCInboundRtpStreamStats;
-        if (s.type === 'candidate-pair' && (s as RTCIceCandidatePairStats).state === 'succeeded' && (s as RTCIceCandidatePairStats).nominated)
-          rtt = (s as RTCIceCandidatePairStats).currentRoundTripTime ?? null;
       });
-      if (!inbound) return;
-      const now = performance.now(), bytes = inbound.bytesReceived ?? 0, frames = inbound.framesDecoded ?? 0;
+      const now = performance.now();
+      const sample = probe.current;
+      const rtt = (rep && iceRoundTrip(rep)) ?? (now - sample.receivedAt < 8000 ? sample.rtt : null);
+      const channel = controlRef.current;
+      if (channel?.readyState === 'open' && channel.bufferedAmount < 1024) {
+        sample.stamp += 1;
+        sample.sentAt = now;
+        try { channel.send(`ping:${sample.stamp}`); } catch { /* canal fechou durante a coleta */ }
+      }
+      if (!inbound) {
+        onStats({ fps: null, rtt_ms: rtt === null ? null : Math.round(rtt), bitrate_kbps: null, jitter_ms: null, packet_loss_pct: null });
+        return;
+      }
+      const bytes = inbound.bytesReceived ?? 0, frames = inbound.framesDecoded ?? 0;
       const lost = inbound.packetsLost ?? 0, recv = inbound.packetsReceived ?? 0;
       const p = last.current;
       last.current = { t: now, bytes, frames, lost, recv };
-      if (!p) return;
-      const dt = (now - p.t) / 1000, dLost = lost - p.lost, dRecv = recv - p.recv;
+      const dt = p ? (now - p.t) / 1000 : 0, dLost = p ? lost - p.lost : 0, dRecv = p ? recv - p.recv : 0;
       onStats({
-        fps: inbound.framesPerSecond ?? Math.round((frames - p.frames) / dt),
-        bitrate_kbps: Math.round(((bytes - p.bytes) * 8) / dt / 1000),
-        rtt_ms: rtt !== null ? Math.round(rtt * 1000) : null,
+        fps: inbound.framesPerSecond ?? (p && dt > 0 ? Math.round((frames - p.frames) / dt) : null),
+        bitrate_kbps: p && dt > 0 ? Math.round(((bytes - p.bytes) * 8) / dt / 1000) : null,
+        rtt_ms: rtt !== null ? Math.round(rtt) : null,
         jitter_ms: inbound.jitter !== undefined ? Math.round(inbound.jitter * 1000) : null,
-        packet_loss_pct: dLost + dRecv > 0 ? Math.round((dLost / (dLost + dRecv)) * 1000) / 10 : 0,
+        packet_loss_pct: dLost + dRecv > 0 ? Math.round((dLost / (dLost + dRecv)) * 1000) / 10 : null,
       });
     }, 2000);
     return () => clearInterval(t);

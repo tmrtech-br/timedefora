@@ -47,10 +47,13 @@ def test_repasse_agendado_10_min_e_pago_manual(world, freeze):
     admin, _ = admin_api('chefe_repasse')
     lst = admin.get('/admin/owner-payouts').json()
     assert lst[0]['destination']['pix_key'] == 'dono@exemplo.com'
+    assert len(admin.get('/admin/owner-payouts?status=awaiting_manual&search=DONO&date_from=2026-12-02&date_to=2026-12-02').json()) == 1
+    assert admin.get('/admin/owner-payouts?date_from=2026-12-03').json() == []
     assert admin.post(f"/admin/owner-payouts/{po['id']}/mark-paid", json={'proof_url': 'https://banco/comprovante', 'notes': 'Pix'}).status_code == 200
     with tx() as conn:
         assert one(conn, 'select status from owner_settlements where id=%s', (st['id'],))['status'] == 'paid'
     assert dono.get('/owner/payouts').json()[0]['status'] == 'paid'
+    assert len(admin.get('/admin/owner-payouts?status=paid').json()) == 1
     assert admin.post(f"/admin/owner-payouts/{po['id']}/mark-paid", json={}).status_code == 409
 
 

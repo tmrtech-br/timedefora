@@ -28,6 +28,7 @@ const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
 const AXES = ['left_x', 'left_y', 'right_x', 'right_y'] as const;
 type AxisName = typeof AXES[number];
 const DEADZONE = 0.12;
+const MOUSE_HOLD_MS = 64;
 const STICK_KEYS: Partial<Record<Action, [AxisName, number]>> = {
   ls_left: ['left_x', -1], ls_right: ['left_x', 1], ls_up: ['left_y', -1], ls_down: ['left_y', 1],
   rs_left: ['right_x', -1], rs_right: ['right_x', 1], rs_up: ['right_y', -1], rs_down: ['right_y', 1],
@@ -157,7 +158,7 @@ function Player() {
   useEffect(() => {
     if (!token) return;
     const held = new Set<Action>();
-    const mouse = { dx: 0, dy: 0, sampledAt: performance.now() };
+    const mouse = { dx: 0, dy: 0, sampledAt: performance.now(), lastMovement: 0 };
     const padAxes: Record<string, number> = { left_x: 0, left_y: 0, right_x: 0, right_y: 0 };
     // Digitando num campo (ex.: suporte): as teclas são do texto, não do console.
     const typing = (e: Event) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)); };
@@ -190,19 +191,22 @@ function Player() {
       const a = codeToAction[`Mouse${e.button}`]; if (a) { e.preventDefault(); press(a, true); }
     };
     const mouseUp = (e: MouseEvent) => { const a = codeToAction[`Mouse${e.button}`]; if (a && (document.pointerLockElement || onScreen(e))) press(a, false); };
-    const mouseMove = (e: MouseEvent) => { if (screen.current && document.pointerLockElement === screen.current) { mouse.dx += e.movementX; mouse.dy += e.movementY; } };
+    const mouseMove = (e: MouseEvent) => {
+      if (!screen.current || document.pointerLockElement !== screen.current || (!e.movementX && !e.movementY)) return;
+      mouse.dx += e.movementX; mouse.dy += e.movementY; mouse.lastMovement = performance.now();
+    };
     const noMenu = (e: MouseEvent) => { if (onScreen(e)) e.preventDefault(); };
     const lockChange = () => {
       const on = document.pointerLockElement === screen.current;
       setLocked(on);
-      mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = performance.now();
+      mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = performance.now(); mouse.lastMovement = 0;
       if (!on) applyKeySticks();
       if (on) toast('ok', 'Mouse preso no jogo. Aperte Esc para liberar o cursor.');
     };
     // Perder o foco da aba solta tudo (senão o personagem continuaria andando sozinho).
     const blur = () => {
       held.clear();
-      mouse.dx = 0; mouse.dy = 0;
+      mouse.dx = 0; mouse.dy = 0; mouse.lastMovement = 0;
       applyKeySticks();
       sendAxis('right_x', 0, true); sendAxis('right_y', 0, true);
     };
@@ -216,11 +220,16 @@ function Player() {
       const sampleInterval = hasWebRtcControl(sessionId) ? 32 : 64;
       const sampleDuration = elapsed - mouse.sampledAt;
       if (screen.current && document.pointerLockElement === screen.current && bindings.mouse_look && sampleDuration >= sampleInterval) {
-        const k = 0.008 * bindings.mouse_sensitivity * 64 / sampleDuration;
-        const stick = (pixels: number) => Math.round(Math.tanh(pixels * k) * 100) / 100;
+        const gain = 0.012 * bindings.mouse_sensitivity * 64 / sampleDuration;
+        const stick = (pixels: number) => {
+          const movement = Math.abs(pixels) * gain;
+          return Math.round(Math.sign(pixels) * (DEADZONE + (1 - DEADZONE) * movement / (1 + movement)) * 100) / 100;
+        };
         const keys = stickFromKeys();
-        sendAxis('right_x', mouse.dx ? stick(mouse.dx) : keys.right_x, true);
-        sendAxis('right_y', mouse.dy ? stick(mouse.dy) : keys.right_y, true);
+        if (mouse.dx || mouse.dy || elapsed - mouse.lastMovement >= MOUSE_HOLD_MS) {
+          sendAxis('right_x', mouse.dx ? stick(mouse.dx) : keys.right_x, true);
+          sendAxis('right_y', mouse.dy ? stick(mouse.dy) : keys.right_y, true);
+        }
         mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = elapsed;
       }
       const pad = (navigator.getGamepads?.() || []).find(Boolean);
@@ -321,7 +330,7 @@ function Player() {
               </div>}
               {mobileFull && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
               {bindings.mouse_look && token && vstats && (locked
-                ? <span className="mouse-hint locked" role="status">🖱️ Mouse preso no jogo — aperte <kbd>Esc</kbd> para liberar</span>
+                ? <span className="mouse-hint locked" role="status">Mouse {bindings.mouse_sensitivity.toFixed(1)}× · <kbd>Esc</kbd> libera</span>
                 : <span className="mouse-hint">Clique na imagem para usar o mouse como câmera · <kbd>Esc</kbd> libera</span>)}
             </div>
             {s.reservation_id && <SupportPanel open={side === 'support'} onClose={() => { setSide(null); screen.current?.focus(); }} reservationId={s.reservation_id}

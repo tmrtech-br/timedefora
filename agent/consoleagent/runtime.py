@@ -104,6 +104,7 @@ class Job:
     message: str = ''
     started: float = field(default_factory=time.monotonic)
     data: dict = field(default_factory=dict)        # ex.: jogo reconhecido (title ID, nome)
+    previous_error: str = ''
 
 
 class ConsoleRuntime:
@@ -153,7 +154,8 @@ class ConsoleRuntime:
                     and slug == self.ready_game):
                 self.job = Job(kind, slug, 'ok', 'pronto', 'Console já conectado com este jogo aberto.')
                 return self.job
-            self.job = j = Job(kind, slug)
+            previous_error = j.message if reusable and j.state == 'failed' and not force else ''
+            self.job = j = Job(kind, slug, previous_error=previous_error)
         th = threading.Thread(target=self._run, args=(t, j, game), daemon=True, name=f'job-{kind}-{t.console_id[:8]}')
         th.start()
         th.join(wait)                                              # resposta rápida quando já está tudo pronto

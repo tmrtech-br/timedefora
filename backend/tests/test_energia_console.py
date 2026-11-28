@@ -26,10 +26,10 @@ def _calls(monkeypatch):
         calls['connect'] += 1
         return orig_prepare(ref, game)
 
-    def stop_stream(ref, session_id, standby=False):
+    def stop_stream(ref, session_id, standby=False, keep_connected=False):
         if standby:
             calls['standby'] += 1
-        return orig_stop(ref, session_id, standby)
+        return orig_stop(ref, session_id, standby, keep_connected)
     monkeypatch.setattr(sim, 'prepare_console', prepare)
     monkeypatch.setattr(sim, 'stop_stream', stop_stream)
     return calls
@@ -100,6 +100,19 @@ def test_reserva_nao_paga_expira_e_console_volta_a_hibernar(world, freeze, monke
     with tx() as conn:
         assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'expired'
     assert calls['idle_checked'] == 1
+
+
+def test_preparacao_cancelada_nao_bloqueia_repouso(world, freeze):
+    freeze(at(2, 8, 0))
+    user = login(make_user('energia_cancelada'))
+    rid = reserve(user, world, 10).json()['id']
+    cid = world['console']['id']
+    with tx() as conn:
+        conn.execute('insert into console_preparations (reservation_id, console_id) values (%s, %s)', (rid, cid))
+    assert user.post(f'/reservations/{rid}/cancel', json={'reason': 'Não vou jogar'}).status_code == 200
+    with tx() as conn:
+        ref = console_ref(conn, cid)
+        assert console_power.should_standby(conn, ref, cid)
 
 
 def _standby_counting(calls):

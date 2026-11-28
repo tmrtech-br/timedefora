@@ -112,6 +112,9 @@ def ensure(conn, r: dict, n=None) -> str:
             _start_clock(conn, r, p, n)
             return 'ready'
         msg, permanent = (res.message or 'Console não ficou pronto.'), False
+        previous_error = (res.data or {}).get('previous_error')
+        if previous_error:
+            msg = previous_error if n >= limit else f'{msg} Última falha: {previous_error}'
         if res.ok and res.simulated:
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
     except AdapterError as e:
@@ -157,7 +160,7 @@ def refresh_due(reservation_id) -> None:
                     ))
               )
             for update of r skip locked
-            """, (reservation_id, n, n, n - timedelta(seconds=5), n)).fetchone()
+            """, (reservation_id, n, n, n - timedelta(seconds=3), n)).fetchone()
             if r:
                 ensure(conn, r, n)
     except Exception:

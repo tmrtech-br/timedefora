@@ -78,9 +78,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def poll_connection(self, ref):
         return self._res(self._call(ref, 'connect', {'settings': ref.settings, 'poll_only': True}))
     def start_stream(self, ref, session_id): return self._res(self._call(ref, 'stream/start', {'session_id': session_id}))
-    def stop_stream(self, ref, session_id, standby=False):
+    def stop_stream(self, ref, session_id, standby=False, keep_connected=False):
         # standby=True: o agente pede repouso ao console (hoje só na rota PSN) e encerra a conexão.
-        return self._res(self._call(ref, 'stream/stop', {'session_id': session_id, 'standby': bool(standby)},
+        return self._res(self._call(ref, 'stream/stop', {'session_id': session_id, 'standby': bool(standby), 'keep_connected': keep_connected},
                                     timeout=15.0 if standby else None))
     def get_stream_status(self, ref, session_id): return self._res(self._call(ref, 'stream/status', {'session_id': session_id}))
 

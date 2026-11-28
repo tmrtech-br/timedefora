@@ -229,7 +229,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 ok, msg = r.standby()       # a API decide: hibernar ao fim e sem reserva próxima
                 return _result(True, f'Sessão encerrada no console. {msg}', 'stopped', {'standby': ok})
             r.revoke(sid or None)
-            if cfg.stop_chiaki_after_session:
+            if cfg.stop_chiaki_after_session and not body.get('keep_connected'):
                 r.disconnect()
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
         if action == 'test/video-audio':
@@ -275,7 +275,8 @@ def _job(j) -> dict:
     if j.state == 'failed':
         return _result(False, j.message, 'error', {'step': j.step, **(j.data or {})})
     secs = int(time.monotonic() - j.started)
-    return _result(False, f'Em andamento ({secs}s): {j.step}…', 'connecting', {'step': j.step, 'running': True})
+    return _result(False, f'Em andamento ({secs}s): {j.step}…', 'connecting',
+                   {'step': j.step, 'running': True, 'previous_error': j.previous_error})
 
 
 def _snapshot(t, r: ConsoleRuntime) -> dict:
