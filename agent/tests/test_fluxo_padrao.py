@@ -22,6 +22,14 @@ class FakePS4:
         if self.drop and name in self.drop:              # toque perdido pela rede
             self.drop.remove(name)
             return
+        if self.screen == 'options':                     # menu de opções do jogo aberto
+            self.screen = 'closing' if name == 'cross' else 'home'
+            return
+        if self.screen == 'closing':                     # "O aplicativo será fechado" → OK
+            if name == 'cross':
+                self.running = ''
+            self.screen = 'home'
+            return
         if self.dialog:
             if name == 'cross':
                 self._launch(self.dialog)
@@ -36,7 +44,9 @@ class FakePS4:
         elif self.screen in ('game', 'app') and name == 'ps':
             self.screen, self.focus = 'home', 2          # volta ao menu com foco no jogo aberto
         elif self.screen == 'home':
-            if name == 'dpad_left':
+            if name == 'options' and self.running and self.focus >= 2 and self.recent[self.focus - 2] == self.running:
+                self.screen = 'options'
+            elif name == 'dpad_left':
                 self.focus = max(0, self.focus - 1)
             elif name == 'dpad_right':
                 self.focus = min(len(self.recent) + 1, self.focus + 1)
@@ -66,6 +76,9 @@ class FakePS4:
         row = ['PlayStation Store', 'Novidades'] + [self.names.get(t, 'Jogo ' + t) for t in self.recent]
         return row[min(self.focus, len(row) - 1)]
 
+    def screen_text(self):
+        return ['Fechar aplicativo', 'Informações'] if self.screen == 'options' else []
+
     def image(self):
         """Imagem da tela: muda quando sai do menu (jogo ou aplicativo aberto)."""
         from PIL import Image
@@ -74,7 +87,8 @@ class FakePS4:
     # estado (presença)
     def read(self):
         online = self.screen not in ('welcome', 'profiles') and not self.appear_offline
-        return Presence(online, self.running if online else '', 'Jogo ' + self.running if self.running else '', 'psn')
+        name = self.names.get(self.running, 'Jogo ' + self.running) if self.running else ''
+        return Presence(online, self.running if online else '', name, 'psn')
 
 
 def run(ps4, expected='CUSA05904', **kw):
@@ -162,7 +176,7 @@ def test_toque_perdido_pela_rede_refaz_a_navegacao():
 
 def test_reconhecer_pelo_nome_fecha_o_errado_e_tenta_o_proximo():
     ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
-    r = run(ps4, expected='', detect=True, expected_name='jogo cusa05904')
+    r = run(ps4, expected='', detect=True, expected_name='Far Cry 5')
     assert r.title_id == 'CUSA05904' and r.tile == 2
     assert [s['title_id'] for s in r.seen] == ['CUSA00411', 'CUSA05904']
 
@@ -209,7 +223,7 @@ def test_para_no_primeiro_icone_que_nao_e_jogo():
 
 
 def _name_run(ps4, **kw):
-    return run(ps4, read_name=ps4.focused_name, **kw)
+    return run(ps4, read_name=ps4.focused_name, read_screen=ps4.screen_text, **kw)
 
 
 def test_pelo_nome_ignora_app_e_abre_so_o_jogo_certo():
@@ -233,6 +247,7 @@ def test_reconhecer_nome_inexistente_abre_so_jogos_e_lista_os_codigos():
     except FlowError as e:
         assert sorted(x['title_id'] for x in e.seen) == ['CUSA00411', 'CUSA05904']
         assert 'PlayStation Plus' in str(e) and 'Escolha o jogo certo' in str(e)
+    assert ps4.running == ''                              # não achou: não deixa jogo aberto
 
 
 def test_app_aberto_volta_ao_menu_antes_de_ler_os_nomes():
@@ -248,3 +263,10 @@ def test_aplicativos_do_menu_nao_contam_como_jogo():
         assert is_app(name), name
     for name in ('Far cry@ 5', "Tom Clancy's Ghost Recon@ Wildlanc", 'FIFA 16', 'Max Payne 3'):
         assert not is_app(name), name
+
+
+def test_limite_conta_so_jogos():
+    ps4 = FakePS4('home', recent=('APP-PSPLUS', 'APP-TV', 'CUSA00411', 'APP-VIDEO', 'CUSA05904'))
+    ps4.names.update({'APP-TV': 'TV e vídeo', 'APP-VIDEO': 'PlayStation Video'})
+    r = _name_run(ps4, expected='CUSA05904', title_name='Far Cry 5', max_tiles=2)
+    assert r.title_id == 'CUSA05904'                      # 2 jogos no limite, apesar dos 3 aplicativos no caminho

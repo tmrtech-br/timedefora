@@ -81,6 +81,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               expected_name: str = '', start: str = 'auto',
               launch_timeout: float = 25.0, trace: Callable[[str], None] | None = None,
               screen: Callable[[], object] | None = None, read_name: Callable[[], str] | None = None,
+              read_screen: Callable[[], list[str]] | None = None,
               title_name: str = '') -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). Com detect=True, procura pelo nome (`expected_name`) abrindo os últimos jogos
     usados, um ícone por vez (fecha o errado e tenta o próximo), e informa o código; sem nome, aceita o 1º que abrir."""
@@ -137,7 +138,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
     if read_name is not None:
         target = expected_name if detect else (title_name or expected_name)
         r = _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
-                     launch_timeout)
+                     launch_timeout, read_screen)
         if r is not None:
             if r.title_id and (detect or r.title_id == expected):
                 progress('jogo aberto; aguardando carregar')
@@ -194,7 +195,9 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
 APP_PARTS = ('playstation plus', 'playstation store', 'novidades', 'video', 'share factory', 'sharefactory', 'biblioteca',
              'configurac', 'navegador', 'internet browser', 'spotify', 'youtube', 'netflix', 'twitch', 'media player',
              'amazon', 'disney', 'globoplay', 'crunchyroll', 'hbo', 'playstation now', 'ps now', 'remote play',
-             'playstation vr', 'playstation vue', 'playstation app', 'app do ps5', 'ps5 app', 'galeria de captura')
+             'playstation vr', 'playstation vue', 'playstation app', 'app do ps5', 'ps5 app', 'galeria de captura',
+             'reprodutor de midia', 'ao vivo do playstation', 'playstation live', 'live from playstation', 'usb music',
+             'musica', 'navegador da internet', 'web browser', 'plex', 'pluto tv', 'deezer', 'apple tv')
 APP_WORDS = ('tv', 'ps5', 'vr')
 
 
@@ -205,6 +208,9 @@ def is_app(name: str) -> bool:
     compact = n.replace(' ', '')
     return (not n or any(part in n or part.replace(' ', '') in compact for part in APP_PARTS)
             or any(word in n.split() for word in APP_WORDS))
+
+
+MAX_APPS = 10            # aplicativos entre os jogos do menu que podem ser pulados numa varredura
 
 
 class NotHome(Exception):
@@ -233,7 +239,10 @@ def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int
         return None, []                                     # OCR indisponível: o chamador usa a posição
     _tap(pad, 'dpad_right', sleep)                          # Novidades
     names: list[str] = []
-    for i in range(1, max_tiles + 1):
+    games = 0
+    for i in range(1, max_tiles + MAX_APPS + 1):            # o limite conta só jogos; aplicativos não contam
+        if games >= max_tiles:
+            break
         _tap(pad, 'dpad_right', sleep, 1.0)                 # espera a animação do foco antes de ler
         name = read_name() or ''
         if names and name and name == names[-1]:
@@ -244,6 +253,8 @@ def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int
         names.append(name)
         if stop_at and names_match(name, stop_at):
             return i, names
+        if not is_app(name):
+            games += 1
     return None, names
 
 
@@ -254,8 +265,40 @@ def _open_focused(pad, state, sleep, clock, current: str, launch_timeout: float)
     return _wait_title(state, sleep, clock, launch_timeout, current)
 
 
+def _close_running(pad, state, sleep, clock, read_screen, progress, read_name) -> bool:
+    """Fecha o jogo aberto: PS (menu, foco no jogo em execução) → Options → "Fechar aplicativo" → OK.
+    Só aperta ✕ se o OCR achar "Fechar aplicativo" na tela; confirma pelo console que nenhum jogo ficou aberto."""
+    p = state.read()
+    if p is None or not p.title_id:
+        return True
+    progress(f'fechando {p.title_name or p.title_id} (nenhum jogo deixado aberto)')
+    _tap(pad, 'ps', sleep, 3)
+    # O foco do menu pode estar em outro ícone (o último app usado vai para o início): acha o jogo aberto pelo nome.
+    try:
+        idx, _ = _scan(pad, sleep, read_name, 15, p.title_name or p.title_id)
+    except NotHome:
+        return False
+    if not idx:
+        return False
+    _tap(pad, 'options', sleep, 2)
+    text = ' '.join(read_screen() or [])
+    from .vision import contains_text
+    if not contains_text(text, 'Fechar aplicativo'):
+        _tap(pad, 'circle', sleep)                          # menu inesperado: volta sem fechar nada
+        return False
+    _tap(pad, 'cross', sleep, 2)                            # "Fechar aplicativo" é o 1º item das opções do jogo aberto
+    _tap(pad, 'cross', sleep, 3)                            # "O aplicativo será fechado" → OK
+    deadline = clock() + 15
+    while clock() < deadline:
+        q = state.read()
+        if q is not None and not q.title_id:
+            return True
+        sleep(2)
+    return False
+
+
 def _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
-             launch_timeout) -> FlowResult | None:
+             launch_timeout, read_screen=None) -> FlowResult | None:
     """Abre pelo nome lido na tela. None = OCR indisponível/nome não achado (o chamador usa a posição)."""
     def home():
         if current or path == 'menu' or seen_once[0]:
@@ -308,8 +351,12 @@ def _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, c
         if opened is not None:
             seen.append({'title_id': opened.title_id, 'title_name': opened.title_name})
             current = opened.title_id
+    closed = _close_running(pad, state, sleep, clock, read_screen, progress, read_name) if read_screen else False
+    progress(f'"{target}" não encontrado pelo nome no menu do console')
     shown = ', '.join(f"{s['title_name'] or s['title_id']} ({s['title_id']})" for s in seen) or 'nenhum'
-    raise FlowError(f'"{target}" não está entre os ícones do menu do console (até {max_tiles}): '
+    if seen and not closed:
+        shown += ' (o último jogo aberto pode ter ficado aberto no console)'
+    raise FlowError(f'"{target}" não está entre os jogos do menu do console (até {max_tiles} jogos): '
                     f'{", ".join(n for n in names if n) or "nenhum nome lido"}. Jogos abertos: {shown}. '
                     'Escolha o jogo certo na lista.', seen)
 

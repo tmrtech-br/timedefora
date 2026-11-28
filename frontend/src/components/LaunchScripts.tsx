@@ -260,11 +260,11 @@ const PATH_LABEL: Record<string, string> = { 'perfil+menu': 'tela de boas-vindas
   'já aberto': 'o jogo já estava aberto', 'outro jogo fechado': 'outro jogo estava aberto: fechou e abriu o certo' };
 
 const STAGES: { id: string; label: string; match: RegExp }[] = [
-  { id: 'connect', label: 'Conectar ao console (acorda se estiver em repouso)', match: /conectando|imagem do console|procurando|acordando|verificando|iniciando/i },
+  { id: 'connect', label: 'Conectar ao console (acorda se estiver em repouso)', match: /conectando|imagem do console|procurando o console|acordando|verificando|iniciando/i },
   { id: 'state', label: 'Ler o estado do console', match: /lendo o estado/i },
   { id: 'profile', label: 'Tela de boas-vindas: PS e ✕ no perfil', match: /selecionando o perfil/i },
-  { id: 'menu', label: 'Abrir o jogo pelo menu do console', match: /abrindo o jogo pelo menu/i },
-  { id: 'confirm', label: 'Confirmar o código do jogo pelo console', match: /aguardando o console abrir|jogo aberto|já aberto|conferindo/i },
+  { id: 'menu', label: 'Procurar o jogo pelo nome no menu do console', match: /pelo nome|abrindo o jogo pelo menu|abrindo ".*"|ler o código|não é um jogo/i },
+  { id: 'confirm', label: 'Confirmar o código do jogo pelo console', match: /aguardando o console abrir|jogo aberto|já aberto|conferindo|fechando/i },
   { id: 'evidence', label: 'Tirar o print para a equipe', match: /print/i },
 ];
 
@@ -279,7 +279,10 @@ function OpeningProgress({ kind, title, result, log, started, busy, onConfirm, o
   const others = (d.seen ?? []).filter((g) => g.title_id !== d.title_id);
   const stages = STAGES.filter((s) => kind === 'detect' || s.id !== 'evidence');
   const reached = (id: string) => log.some((l) => STAGES.find((s) => s.id === id)!.match.test(l.text));
-  const lastIdx = Math.max(-1, ...stages.map((s, i) => (reached(s.id) ? i : -1)));
+  const reachedIdx = Math.max(-1, ...stages.map((s, i) => (reached(s.id) ? i : -1)));
+  // Falha: a etapa é a do passo em que o agente parou (data.step), não a última que apareceu no registro.
+  const failedIdx = !running && !result.ok ? stages.findIndex((s) => s.match.test(String(d.step || ''))) : -1;
+  const lastIdx = failedIdx >= 0 ? failedIdx : reachedIdx;
   const states = stages.map((s, i) => {
     if (!running && result.ok) return s.id === 'profile' && !reached('profile') ? 'Não necessário' : 'Concluído';
     if (i < lastIdx) return s.id === 'profile' && !reached('profile') ? 'Não necessário' : 'Concluído';

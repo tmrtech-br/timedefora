@@ -389,7 +389,7 @@ class ConsoleRuntime:
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
                           expected_name=str(game.get('title') or '') if game.get('detect') else '',
                           start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
-                          screen=lambda: self.link.frame().image, read_name=self._focused_name,
+                          screen=lambda: self.link.frame().image, read_name=self._focused_name, read_screen=self._screen_text,
                           title_name=str(game.get('title_name') or game.get('title') or ''))
         except FlowError as e:
             j.data = {'seen': e.seen}
@@ -402,6 +402,14 @@ class ConsoleRuntime:
         if not game.get('detect'):
             self.ready_game = game.get('slug')
         return f'{r.message} Caminho: {r.path}. Jogo confirmado pelo console.'
+
+    def _screen_text(self) -> list[str]:
+        try:
+            from .vision import read_text
+            img = self.link.frame().image
+            return read_text(img) if img is not None else []
+        except Exception:
+            return []
 
     def _focused_name(self) -> str:
         """Nome do ícone em foco no menu do PS4 (texto grande à direita do ícone), lido por OCR."""
