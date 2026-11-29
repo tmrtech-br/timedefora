@@ -104,6 +104,7 @@ class RPStream:
         self._port = STREAM_PORT if not is_test else TEST_STREAM_PORT
         self._session = session
         self._av_handler = AVHandler(self._session)
+        self._native_ctr = False
         self._is_test = is_test
         self._test = StreamTest(self) if is_test else None
         self._state = None
@@ -160,6 +161,7 @@ class RPStream:
 
     def add_receiver(self, receiver):
         """Add Receiver."""
+        self._native_ctr = getattr(receiver, 'native_ctr', False)
         self._av_handler.add_receiver(receiver)
 
     def _set_ready(self):
@@ -397,7 +399,7 @@ class RPStream:
             self._session.error = "Stream Handshake failed"
             # self._stop_event.set()
             return False
-        self._cipher = self._ecdh.init_ciphers()
+        self._cipher = self._ecdh.init_ciphers(native_ctr=self._native_ctr)
         return True
 
     def _disconnect(self):

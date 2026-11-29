@@ -43,6 +43,7 @@ class AgentConfig:
     video_max_width: int = 1280                # largura máxima enviada (menos = menos banda e CPU)
     video_max_kbps: int = 6000                 # teto da taxa de vídeo ao navegador (o navegador regula abaixo disso)
     experimental_h264_passthrough: bool = False
+    remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
     video_h264_preset: str | None = None       # null preserva o caminho original
     video_h264_hardware: str | None = None    # nvenc ou qsv, somente em sessões H.264
     video_h264_limit_bitrate: bool = False    # VBV do libx264 por sessão
