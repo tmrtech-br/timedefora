@@ -243,7 +243,8 @@ class DirectLink:
     path = 'Remote Play direto (pyremoteplay incorporada)'
     SESSION_TIMEOUT = 30.0
 
-    def __init__(self):
+    def __init__(self, *, native_ctr=False):
+        self._native_ctr = native_ctr
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self.device = None
@@ -361,7 +362,7 @@ class DirectLink:
         user = self._user_for(dev, t, profiles)
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
-        self.receiver = _make_receiver(AVReceiver)
+        self.receiver = _make_receiver(AVReceiver, native_ctr=self._native_ctr)
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -482,8 +483,8 @@ class PsnLink(DirectLink):
 
     path = 'Remote Play do PS4 pela PSN'
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *, native_ctr=False):
+        super().__init__(native_ctr=native_ctr)
         self._connection = None
         self._session = None
         self._controller = None
@@ -493,7 +494,7 @@ class PsnLink(DirectLink):
         if t.platform != 'PS4' or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
-        self.receiver = _make_receiver(AVReceiver)
+        self.receiver = _make_receiver(AVReceiver, native_ctr=self._native_ctr)
         self.error = ''
         try:
             self._run(self._connect_remote(t), 80)
@@ -625,7 +626,7 @@ def _log_psn_end(task: asyncio.Task) -> None:
         log.warning('Remote Play PSN: conexão encerrada: %s: %s', exc.__class__.__name__, exc)
 
 
-def _make_receiver(AVReceiver):
+def _make_receiver(AVReceiver, *, native_ctr=False):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
 
@@ -633,6 +634,7 @@ def _make_receiver(AVReceiver):
             super().__init__()
             from remoteplay.media.encoded_h264 import EncodedH264Buffer
             self.encoded = EncodedH264Buffer()
+            self.native_ctr = native_ctr
             self.video_format = 'yuv420p'
             self.latest_video = None
             self.video_frames = 0

@@ -5,6 +5,7 @@ from struct import pack_into
 from Cryptodome.Cipher import AES
 from Cryptodome.Hash import HMAC, SHA256
 from Cryptodome.Random import get_random_bytes
+from Cryptodome.Util import Counter
 from Cryptodome.Util.strxor import strxor
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -138,6 +139,19 @@ def decrypt_encrypt(
     return enc_data
 
 
+def decrypt_ctr_native(key: bytes, init_vector: bytes, key_pos: int, data: bytes) -> bytes:
+    """LocaPlay (GPL-3.0): equivalent to the vendored get_key_stream + XOR."""
+    if not data:
+        return b""
+    block, skip = divmod(key_pos, 16)
+    initial = (int.from_bytes(init_vector, "little") + block + 1) % (1 << 128)
+    counter = Counter.new(128, initial_value=initial, little_endian=True)
+    cipher = AES.new(key, AES.MODE_CTR, counter=counter)
+    if skip:
+        cipher.decrypt(bytes(skip))
+    return cipher.decrypt(data)
+
+
 class BaseCipher:
     """Base AES CTR Cipher.
 
@@ -232,8 +246,9 @@ class BaseCipher:
 class RemoteCipher(BaseCipher):
     """Cipher for receiving packets."""
 
-    def __init__(self, handshake_key, secret):
+    def __init__(self, handshake_key, secret, *, native_ctr=False):
         super().__init__(handshake_key, secret)
+        self._decrypt = decrypt_ctr_native if native_ctr else decrypt_encrypt
         self._base_index = 3
         self.name = "Remote"
         self._init_cipher()
@@ -244,7 +259,7 @@ class RemoteCipher(BaseCipher):
         # A janela de keystreams só andava para a frente: pacote fora de ordem (comum pela internet/PSN)
         # era decifrado com o bloco errado e virava "Invalid data" no decodificador; também não era
         # seguro entre a thread de mídia e a do laço de rede.
-        return decrypt_encrypt(self.base_key, self.base_iv, key_pos, data)
+        return self._decrypt(self.base_key, self.base_iv, key_pos, data)
 
     def verify_gmac(self, data: bytes, key_pos: int, gmac: bytes) -> bool:
         """Verify GMAC."""
@@ -290,9 +305,9 @@ class LocalCipher(BaseCipher):
 class StreamCipher:
     """Collection of Local and Remote Ciphers."""
 
-    def __init__(self, handshake_key, secret):
+    def __init__(self, handshake_key, secret, *, native_ctr=False):
         self._local_cipher = LocalCipher(handshake_key, secret)
-        self._remote_cipher = RemoteCipher(handshake_key, secret)
+        self._remote_cipher = RemoteCipher(handshake_key, secret, native_ctr=native_ctr)
         self._handshake_key = handshake_key
         self._secret = secret
 
@@ -511,6 +526,6 @@ class StreamECDH:
         self._secret = StreamECDH.get_secret(self._local_ec, remote_key)
         return True
 
-    def init_ciphers(self) -> StreamCipher:
+    def init_ciphers(self, *, native_ctr=False) -> StreamCipher:
         """Return Stream Cipher."""
-        return StreamCipher(self.handshake_key, self._secret)
+        return StreamCipher(self.handshake_key, self._secret, native_ctr=native_ctr)
