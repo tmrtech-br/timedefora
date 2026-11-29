@@ -2,7 +2,7 @@ import LogoIcon from '@/components/LogoIcon';
 
 export default function AuthCard({ title, subtitle, children }: { title: React.ReactNode; subtitle?: string; children: React.ReactNode }) {
   return (
-    <div style={{ display: 'grid', placeItems: 'center', minHeight: '60vh' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', placeItems: 'center', minHeight: '60vh' }}>
       <div className="card" style={{ width: 'min(460px, 100%)', padding: 28 }}>
         <div style={{ display: 'grid', placeItems: 'center', marginBottom: 10 }}>
           <span style={{ display: 'grid', placeItems: 'center', width: 60, height: 60, borderRadius: 16, border: '1px solid var(--line)', background: 'var(--bg2)', color: 'var(--purple)' }}><LogoIcon className="auth-logo" /></span>

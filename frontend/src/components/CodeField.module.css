@@ -1,0 +1,17 @@
+/* o botão se posiciona pela caixa do campo, não pelo rótulo ou pelo erro */
+.box { position: relative; }
+.box input { width: 100%; min-width: 0; padding-inline: 46px; text-align: center; }
+.box input[aria-invalid='true'] { border-color: var(--red); }
+.digits { font-size: 22px; letter-spacing: .3em; }
+.text { font-size: 18px; letter-spacing: .08em; }
+.paste:global(.icon-btn) {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  margin-top: -17px;
+  color: var(--muted);
+}
+.paste:hover { color: var(--cyan); border-color: var(--cyan); }
+.error { color: #ff9aa4; font-size: 13px; line-height: 1.45; }

@@ -1,8 +1,9 @@
 'use client';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useId, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
-import { Alert } from '@/components/ui';
+import StatusPanel from '@/components/StatusPanel';
 import { ApiError, post } from '@/lib/api';
 import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements } from '@/components/PasswordFields';
 
@@ -10,7 +11,9 @@ function Reset() {
   const token = useSearchParams().get('token') || '';
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
-  const [msg, setMsg] = useState<{ k: 'ok' | 'error'; t: string } | null>(null);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState('');
+  const [expired, setExpired] = useState('');
   const [saving, setSaving] = useState(false);
   const requirementsId = useId();
   const confirmationId = useId();
@@ -20,31 +23,46 @@ function Reset() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
-    setMsg(null);
+    setError('');
     setSaving(true);
     try {
-      const result = await post<{ message: string }>('/auth/password/reset', { token, password: pw, password_confirm: pw2 });
+      await post('/auth/password/reset', { token, password: pw, password_confirm: pw2 });
       setPw('');
       setPw2('');
-      setMsg({ k: 'ok', t: result.message });
+      setDone(true);
     }
-    catch (err) { setMsg({ k: 'error', t: err instanceof ApiError ? err.message : 'Erro.' }); }
+    catch (err) {
+      if (err instanceof ApiError && err.code === 'invalid_token') setExpired(err.message);
+      else setError(err instanceof ApiError ? err.message : 'Não foi possível salvar. Tente novamente.');
+    }
     finally { setSaving(false); }
   }
-  if (!token) return <AuthCard title="Link inválido"><Alert kind="error">Abra o link enviado por e-mail.</Alert></AuthCard>;
+  if (!token || expired) return (
+    <AuthCard title="Link inválido">
+      <StatusPanel kind="error" title={expired ? 'Este link não vale mais' : 'Este link está incompleto'}
+        actions={<><Link className="btn primary" href="/recuperar-senha">Pedir novo link</Link><Link className="btn" href="/entrar">Voltar para entrar</Link></>}>
+        <p>{expired || 'Abra o link exatamente como chegou no e-mail ou peça um novo.'}</p>
+      </StatusPanel>
+    </AuthCard>
+  );
+  if (done) return (
+    <AuthCard title="Senha alterada">
+      <StatusPanel kind="ok" title="Sua nova senha está valendo" actions={<a className="btn primary" href="/entrar">Entrar</a>}>
+        <p>Todas as sessões foram encerradas. Entre novamente com a nova senha.</p>
+      </StatusPanel>
+    </AuthCard>
+  );
   return (
     <AuthCard title="Criar nova senha">
-      {msg && <Alert kind={msg.k}>{msg.t}</Alert>}
-      {msg?.k === 'ok' ? <a className="btn primary block" href="/entrar">Entrar</a> : (
-        <form className="stack" onSubmit={submit}>
-          <PasswordField label="Nova senha" value={pw} onChange={setPw} describedBy={requirementsId} />
-          <PasswordRequirements password={pw} id={requirementsId} />
-          <PasswordField label="Confirmar nova senha" value={pw2} onChange={setPw2}
-            describedBy={confirmationId} invalid={mismatch} />
-          <PasswordConfirmation id={confirmationId} value={pw2} mismatch={mismatch} />
-          <button className="btn primary block" disabled={!canSubmit}>{saving ? 'Salvando…' : 'Salvar senha'}</button>
-        </form>
-      )}
+      <form className="stack" onSubmit={submit}>
+        <PasswordField label="Nova senha" value={pw} onChange={(value) => { setPw(value); setError(''); }} describedBy={requirementsId} />
+        <PasswordRequirements password={pw} id={requirementsId} />
+        <PasswordField label="Confirmar nova senha" value={pw2} onChange={(value) => { setPw2(value); setError(''); }}
+          describedBy={confirmationId} invalid={mismatch} />
+        <PasswordConfirmation id={confirmationId} value={pw2} mismatch={mismatch} />
+        {error && <StatusPanel kind="error" title={error} />}
+        <button className="btn primary block" disabled={!canSubmit}>{saving ? 'Salvando…' : 'Salvar senha'}</button>
+      </form>
     </AuthCard>
   );
 }
