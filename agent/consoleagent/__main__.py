@@ -8,11 +8,47 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
+import re
 import sys
 
 from . import VERSION, discovery
 from .config import ConfigError, load
+
+
+_ADDRESS = re.compile(r'(?<![\w.])(?:(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w]))')
+
+
+def _mask(match):
+    try:
+        address = ipaddress.ip_address(match.group(0))
+    except ValueError:
+        return match.group(0)                      # horário ou outro número com dois-pontos
+    return match.group(0) if address.is_loopback else '<ip>'
+
+
+class MaskAddresses(logging.Filter):
+    """O registro pode ficar gravado em disco: troca endereços (menos o do próprio PC) por <ip>."""
+
+    def filter(self, record):
+        try:
+            text = record.getMessage()
+            masked = _ADDRESS.sub(_mask, text)
+        except Exception:  # noqa: BLE001 - uma linha mal formatada segue o tratamento padrão do logging
+            return True
+        if masked != text:
+            record.msg, record.args = masked, ()
+        return True
+
+
+def configure_logging():
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s', datefmt='%H:%M:%S')
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(MaskAddresses())
+    # Em INFO, o aioice lista os endereços de quem conecta; o httpx repete o sinal de vida a cada 30 s.
+    for name in ('aioice', 'httpx'):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def main() -> int:
@@ -30,7 +66,7 @@ def main() -> int:
     ap.add_argument('--route', default='lan', choices=['lan', 'internet_port_forward', 'internet_psn'], help='rota para --check')
     ap.add_argument('--host', help='endereço do console (IP na rede local; para chiaki pela internet: IP público/DDNS)')
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s', datefmt='%H:%M:%S')
+    configure_logging()
 
     if args.discover:
         host = None if args.discover.lower() == 'broadcast' else args.discover
