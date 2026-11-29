@@ -148,10 +148,13 @@ class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
-                 max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False):
+                 max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
+                 video_h264_preset: str | None = None, prefer_h264: bool = False):
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
+        self.video_h264_preset = video_h264_preset
+        self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
         self._negotiating: dict[str, asyncio.Lock] = {}
         self.max_kbps = max_kbps
@@ -235,14 +238,16 @@ class WebRtcHub:
         metrics = VideoTelemetry()
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
-        observed = observe_sender(video_sender, metrics, lambda codec: encoder_for(codec, max_kbps))
-        if encoded is not None:
+        observed = observe_sender(video_sender, metrics,
+                                  lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset))
+        if encoded is not None or self.prefer_h264:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
-            h264 = [c for c in RTCRtpSender.getCapabilities('video').codecs if c.mimeType.lower() == 'video/h264']
-            if not h264:
+            capabilities = RTCRtpSender.getCapabilities('video').codecs
+            h264 = [c for c in capabilities if c.mimeType.lower() == 'video/h264']
+            if not h264 and encoded is not None:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
-            transceiver.setCodecPreferences(h264)
+            transceiver.setCodecPreferences(h264 if encoded is not None else h264 + [c for c in capabilities if c not in h264])
         note = 'vídeo'
         if self.audio:
             a = link.audio_track() or make_audio_track()

@@ -57,3 +57,23 @@ def test_two_encoder_limits_with_concurrent_feedback():
         assert a.target_bitrate == 1_200_000
         assert b.target_bitrate == 4_000_000
         assert module.MAX_BITRATE == original_limit
+
+
+def test_libx264_preset_encodes_and_preserves_rtp_timestamp():
+    from fractions import Fraction
+
+    import av
+    from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+    from consoleagent.video_encoder import encoder_for
+
+    codec = RTCRtpCodecParameters(mimeType='video/H264', clockRate=90000)
+    encoder = encoder_for(codec, 4000, preset='veryfast')
+    frame = av.VideoFrame(64, 64, 'yuv420p')
+    for plane in frame.planes:
+        plane.update(bytes([128]) * plane.buffer_size)
+    frame.pts, frame.time_base = 1, Fraction(1, 30)
+    payloads, timestamp = encoder.encode(frame, True)
+    assert payloads and timestamp == 3000
+    assert encoder.preset == 'veryfast'
+    assert encoder.codec.name == 'libx264'
+    assert encoder.codec.profile == 'Baseline'

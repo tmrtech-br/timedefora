@@ -43,6 +43,8 @@ class AgentConfig:
     video_max_width: int = 1280                # largura máxima enviada (menos = menos banda e CPU)
     video_max_kbps: int = 6000                 # teto da taxa de vídeo ao navegador (o navegador regula abaixo disso)
     experimental_h264_passthrough: bool = False
+    video_h264_preset: str | None = None       # null preserva o caminho original
+    prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     extra: dict = field(default_factory=dict)
 
@@ -67,6 +69,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if cfg.video_h264_preset not in (None, 'medium', 'veryfast', 'superfast', 'ultrafast'):
+        raise ConfigError('video_h264_preset deve ser null, medium, veryfast, superfast ou ultrafast.')
     if not (1 <= int(cfg.listen_port) <= 65535):
         raise ConfigError('listen_port inválida.')
     if int(cfg.heartbeat_seconds) < 5:
