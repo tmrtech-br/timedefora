@@ -2,7 +2,8 @@
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { useEffect, useState } from 'react';
-import { Field, Modal, PageHeader, StatusPill } from '@/components/ui';
+import { Field, Modal, StatusPill } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useFeatures } from '@/lib/features';
@@ -110,7 +111,7 @@ export default function Games() {
   }, [requestedGame, list.data]);
   return (
     <div className="stack">
-      <PageHeader title="Jogos" subtitle={imageRights ? 'Cadastro independente de consoles. Venda real exige licença comercial autorizada.'
+      <AdminHeader eyebrow="Catálogo" title="Jogos" subtitle={imageRights ? 'Cadastro independente de consoles. Venda real exige licença comercial autorizada.'
         : 'Cadastro independente de consoles. Direitos de imagem e licença comercial desligados em Parâmetros: a venda não exige licença.'} />
       {msg}
       {deletion.dialog}

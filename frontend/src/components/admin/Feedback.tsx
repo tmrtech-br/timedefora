@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import Stars from '@/components/Stars';
-import { PageHeader, Switch } from '@/components/ui';
+import { Switch } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { useApi } from '@/lib/hooks';
 import { dateTime, duration } from '@/lib/format';
 import { DataTable } from './common';
@@ -28,7 +29,7 @@ export default function Feedback() {
   const summary = data?.summary;
   return (
     <div className="stack">
-      <PageHeader title="Avaliações das partidas" subtitle="O que os jogadores acharam. Use os comentários para decidir o que melhorar." />
+      <AdminHeader eyebrow="Atendimento" title="Avaliações das partidas" subtitle="O que os jogadores acharam. Use os comentários para decidir o que melhorar." />
       <section className={`card ${styles.summary}`} aria-label="Resumo das avaliações">
         <div className={styles.average}>
           <strong>{summary?.average != null ? summary.average.toLocaleString('pt-BR', { minimumFractionDigits: 1 }) : '—'}</strong>

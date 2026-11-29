@@ -8,7 +8,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import LaunchScripts from '@/components/LaunchScripts';
-import { Alert, Field, FieldHelp, Modal, PageHeader, StatusPill } from '@/components/ui';
+import { Alert, Field, FieldHelp, Modal, StatusPill } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
@@ -262,9 +263,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         
         <Field label="Método (obrigatório)" help="Define a integração usada para transmitir vídeo e enviar comandos ao console."><select value={m} onChange={(e) => set('method', e.target.value)}>
           {methods?.filter((x) => x.method === savedMethod || !['simulated', 'native_remote_play'].includes(x.method)).map((x) => <option key={x.method} value={x.method} disabled={!x.applicable}>{x.label}{!x.applicable ? ' — não aplicável a esta plataforma' : ''}</option>)}</select></Field>
-        {m === 'remote_play_chiaki' && cfg.network_route !== 'lan' && <Alert kind="warn"><span><b>Console em outra rede (pela internet):</b> mais atraso e menos estabilidade que na rede local;
+        {m === 'remote_play_chiaki' && cfg.network_route !== 'lan' && <Alert inline kind="warn"><span><b>Console em outra rede (pela internet):</b> mais atraso e menos estabilidade que na rede local;
           ligar o console do modo de repouso pode não funcionar; o PS4 deve ficar em modo de repouso com "Permanecer conectado à Internet" ativo. Indicado para testes — para clientes, prefira um agente na mesma rede do console.</span></Alert>}
-        {info && <Alert key={m} kind={info.status === 'simulated' ? 'warn' : 'info'}><span><b>{info.label}</b> · {info.operational ? 'operacional' : 'NÃO validado com hardware'}<br />{info.guide}</span></Alert>}
+        {info && <Alert inline key={m} kind={info.status === 'simulated' ? 'warn' : 'info'}><span><b>{info.label}</b> · {info.operational ? 'operacional' : 'NÃO validado com hardware'}<br />{info.guide}</span></Alert>}
         {canSetOwnerAgent && <Field label="Agente autorizado para o proprietário" help="Agente que o proprietário pode selecionar durante o cadastro.">
           <select disabled={busy} value={c.owner_onboarding_agent_id ?? ''} onChange={(e) => {
             const agent_id = e.target.value;
@@ -634,7 +635,7 @@ export default function Consoles({ registration = false }: { registration?: bool
   useEffect(() => { if (sel) load(sel); }, [sel]);
   return (
     <div className="stack">
-      <PageHeader title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
+      <AdminHeader eyebrow="Consoles" title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
       {msg}
       {!delC && del_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>

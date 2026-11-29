@@ -3,7 +3,7 @@ import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from
 import { Loader2 } from 'lucide-react';
 import type { ApiError } from '@/lib/api';
 import switchStyles from '@/app/configuracoes/settings.module.css';
-import { SystemAlert, updateNoticeDialog, type NoticeKind } from './Toaster';
+import { SystemAlert, InlineNotice, updateNoticeDialog, type NoticeKind } from './Toaster';
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: React.ReactNode }) {
   return (
@@ -14,7 +14,9 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
   );
 }
 
-export function Alert({ kind = 'info', children, dismissible = true }: { kind?: NoticeKind; children: React.ReactNode; dismissible?: boolean }) {
+/** `inline`: informação que não pode sumir (destino de pagamento, bloqueio, erro de tela). Sem ela, é aviso flutuante. */
+export function Alert({ kind = 'info', children, dismissible = true, inline = false }: { kind?: NoticeKind; children: React.ReactNode; dismissible?: boolean; inline?: boolean }) {
+  if (inline) return <InlineNotice kind={kind}>{children}</InlineNotice>;
   return <SystemAlert key={typeof children === 'string' ? `${kind}:${children}` : kind} kind={kind} dismissible={dismissible}>{children}</SystemAlert>;
 }
 
@@ -45,6 +47,21 @@ const TEXTAREA_MAX = 2000;
 const COUNTED_TYPES = new Set(['text', 'search', 'tel', 'url']);
 
 type ControlProps = { type?: string; value?: unknown; maxLength?: number; onBlur?: (e: React.FocusEvent) => void; [k: string]: unknown };
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/** Mensagem do sistema para cada falha de validação, no lugar do balão do navegador. */
+export function validationMessage(el: Control): string {
+  const v = el.validity;
+  if (v.valid) return '';
+  if (v.customError) return el.validationMessage;
+  if (v.valueMissing) return el.type === 'checkbox' ? 'Marque este campo.' : el.tagName === 'SELECT' ? 'Selecione uma opção.' : 'Preencha este campo.';
+  if (v.typeMismatch) return el.type === 'email' ? 'Informe um e-mail válido.' : el.type === 'url' ? 'Informe um endereço válido, começando com https://.' : 'Confira o formato deste campo.';
+  if (v.patternMismatch) return el.title || 'Confira o formato deste campo.';
+  if (v.tooShort) return `Use pelo menos ${(el as HTMLInputElement).minLength} caracteres.`;
+  if (v.rangeUnderflow) return `O valor mínimo é ${(el as HTMLInputElement).min}.`;
+  if (v.rangeOverflow) return `O valor máximo é ${(el as HTMLInputElement).max}.`;
+  return 'Informe um valor válido.';
+}
 
 /**
  * Campo com rótulo, dica, erro, contador de caracteres e obrigatoriedade.
@@ -54,27 +71,39 @@ type ControlProps = { type?: string; value?: unknown; maxLength?: number; onBlur
 export function Field({ label, error, children, hint, help, required }: { label: string; error?: string; children: React.ReactNode; hint?: string; help?: string; required?: boolean }) {
   const id = useId();
   const [touched, setTouched] = useState(false);
+  const [nativeError, setNativeError] = useState('');
   const el = isValidElement<ControlProps>(children) ? children : null;
   const tag = el && typeof el.type === 'string' ? el.type : '';
   const props = (el?.props || {}) as ControlProps;
   const isText = tag === 'textarea' || (tag === 'input' && COUNTED_TYPES.has(props.type ?? 'text'));
   const max = isText ? (props.maxLength ?? (tag === 'textarea' ? TEXTAREA_MAX : TEXT_MAX)) : props.maxLength;
   const value = typeof props.value === 'string' ? props.value : null;
-  const emptyErr = required && touched && value !== null && !value.trim() ? 'Preencha este campo.' : undefined;
-  const shownError = error || emptyErr;
+  const mandatory = Boolean(required || props.required);
+  const emptyErr = mandatory && touched && value !== null && !value.trim() ? 'Preencha este campo.' : undefined;
+  const shownError = error || nativeError || emptyErr;
   const describedBy = [hint && !shownError ? `${id}-hint` : '', shownError ? `${id}-err` : '', isText && value !== null ? `${id}-count` : ''].filter(Boolean).join(' ') || undefined;
   const control = el
     ? cloneElement(el, {
       id, 'aria-describedby': describedBy, 'aria-invalid': shownError ? true : undefined,
       ...(max ? { maxLength: max } : {}), ...(required ? { required: true, 'aria-required': true } : {}),
       onBlur: (e: React.FocusEvent) => { setTouched(true); props.onBlur?.(e); },
+      onInvalid: (e: React.FormEvent<Control>) => {
+        e.preventDefault();                       // sem o balão do navegador: a mensagem aparece abaixo do campo
+        const node = e.currentTarget;
+        setNativeError(validationMessage(node));
+        if (node.form?.querySelector('input:invalid, select:invalid, textarea:invalid') === node) node.focus();
+      },
+      onInput: (e: React.FormEvent<Control>) => {
+        if (nativeError) setNativeError(validationMessage(e.currentTarget));
+        (props.onInput as ((event: React.FormEvent) => void) | undefined)?.(e);
+      },
     })
     : children;
   const near = max && value !== null && value.length >= max * 0.9;
   return (
     <div className={`field ${shownError ? 'invalid' : ''}`}>
       <div className="field-label">
-        <label htmlFor={id}>{label}{required && <span className="req" aria-hidden> *</span>}</label>
+        <label htmlFor={id}>{label}{mandatory && <span className="req" aria-hidden> *</span>}</label>
         {help && <FieldHelp text={help} />}
       </div>
       {control}

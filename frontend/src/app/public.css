@@ -76,7 +76,7 @@
 .enroll-progress { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 120px; }
 .enroll-progress b { font-size: 26px; } .enroll-progress small { color: var(--muted); font-size: 11.5px; }
 .enroll-progress meter { width: 120px; height: 8px; }
-.enroll-intro { text-align: justify; hyphens: auto; padding: 14px 18px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .02); color: #e5e0f5; line-height: 1.65; }
+.enroll-intro { text-align: start; padding: 14px 18px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .02); color: #e5e0f5; line-height: 1.65; }
 .enroll-intro p { margin: 0; }
 .enroll-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .enroll-item { padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92));
@@ -88,7 +88,7 @@
 .enroll-item-head h3 { margin: 0; font-size: 16px; flex: 1; }
 .enroll-num { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; background: #322443; color: #dec3f8; font-weight: 700; font-size: 13px; }
 .enroll-item.ok .enroll-num { background: #28ca72; color: #0c2318; }
-.enroll-text p { margin: 0 0 8px; color: #ddd6ef; line-height: 1.65; font-size: 14px; text-align: justify; hyphens: auto; }
+.enroll-text p { margin: 0 0 8px; color: #ddd6ef; line-height: 1.65; font-size: 14px; text-align: start; }
 .enroll-accept { margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .03); border: 1px dashed var(--line2); width: 100%; }
 .enroll-item.ok .enroll-accept { border-style: solid; border-color: rgba(47, 224, 124, .35); }
 .enroll-confirm { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 16px;
@@ -391,3 +391,9 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .rent-final-risk svg { flex-shrink: 0; margin-top: 2px; color: #ff7a87; }
 .rent-final-risk a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .rent .rent-risk { scroll-margin-top: calc(var(--header-h) + 16px); }
+
+.enroll-bar { position: sticky; top: calc(var(--header-h) + 8px); z-index: 15; display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+  border: 1px solid var(--line2); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 20px rgb(0 0 0 / 40%); font-size: 13.5px; }
+.enroll-bar b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.enroll-bar span { color: var(--muted); }
+.enroll-bar meter { flex: 1; min-width: 60px; height: 8px; margin-inline-start: 6px; }

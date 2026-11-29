@@ -98,7 +98,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   const today = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
   return <section className="stack" id="jogos">
     {!wizard && <div className="card"><ConsolePicker consoles={consoles} value={selected} onChange={setSelected} /></div>}
-    {msg}{deletion.dialog}{locked && <Alert kind="info">Console em análise: para editar, cancele o envio em Cadastro de console.</Alert>}
+    {msg}{deletion.dialog}{locked && <Alert inline kind="info">Console em análise: para editar, cancele o envio em Cadastro de console.</Alert>}
     {current && games.data && <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Jogos</h2>
         {!locked && <NewRecord title="Cadastrar jogo" wide>{(close) => <form className="stack" onSubmit={(e) => {

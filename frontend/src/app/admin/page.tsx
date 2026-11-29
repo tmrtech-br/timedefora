@@ -1,11 +1,12 @@
 'use client';
 import { useState } from 'react';
 import {
-  Activity, AlarmClock, CircleAlert, Clock3, CreditCard, Download, FileText, Gamepad2, ListOrdered, MailWarning, Monitor, MonitorPlay,
+  Activity, AlarmClock, CircleAlert, Clock3, CreditCard, Gamepad2, ListOrdered, MailWarning, Monitor, MonitorPlay,
   TrendingUp, Users, Wallet, Wrench,
 } from 'lucide-react';
-import { toast } from '@/components/Toaster';
-import { exportExcel, printReports } from '@/components/admin/exportReport';
+import { exportExcel } from '@/components/admin/exportReport';
+import { ExportButtons } from '@/components/admin/AdminHeader';
+import { downloadReportPdf } from '@/lib/reportPdf';
 import { BarList, compact, Donut, Gauge, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from '@/components/admin/charts';
 import { Empty, ErrorBox, Field, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
@@ -91,12 +92,9 @@ export default function Overview() {
           <p>Indicadores da operação, reservas e receita · <span style={{ textTransform: 'capitalize' }}>{MONTHS[Number(month) - 1]}</span> de {year}</p>
         </div>
         <div className="viz-hero-actions">
-          <button className="btn primary" disabled={!data} onClick={() => {
-            if (!printReports(exportHeader, reportData)) toast('error', 'Permita a abertura da janela para salvar o relatório em PDF.');
-          }}><FileText size={16} aria-hidden />Exportar PDF</button>
-          <button className="btn" disabled={!data} onClick={() => exportExcel(`visao-geral-${period}`, reportData, exportHeader)}>
-            <Download size={16} aria-hidden />Exportar Excel
-          </button>
+          <ExportButtons disabled={!data}
+            onPdf={() => downloadReportPdf(exportHeader.title, `Período dos indicadores mensais: ${periodLabel}`, reportData, `timedefora-visao-geral-${period}.pdf`)}
+            onExcel={() => exportExcel(`visao-geral-${period}`, reportData, exportHeader)} />
         </div>
       </header>
       <ErrorBox error={error} onRetry={reload} />
@@ -142,7 +140,7 @@ export default function Overview() {
         </div>
 
         <div className="viz-grid">
-          <VizCard index={1} className="viz-span-8" title="Evolução diária" subtitle="Passe o mouse para ver o valor de cada dia" icon={Activity}
+          <VizCard index={1} className="viz-span-8" title="Evolução diária" subtitle="Toque ou passe o mouse para ver o valor de cada dia" icon={Activity}
             action={<div className="viz-segment" role="group" aria-label="Métrica do gráfico">
               {([['revenue', 'Receita'], ['minutes', 'Minutos'], ['reservations', 'Reservas']] as const).map(([key, label]) =>
                 <button key={key} type="button" aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}

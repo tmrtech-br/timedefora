@@ -71,12 +71,18 @@ export default function OwnerDashboard() {
         ['A receber', money(k.aReceber)], ['Aproveitamento médio do tempo', `${k.ocupacaoMedia}%`]] },
       { title: 'Por dia', headers: ['Dia', 'Reservas', 'Meu ganho'], rows: byDay.map((d) => [day(d.day), d.n, money(d.c)]) },
       { title: 'Por jogo', headers: ['Jogo', 'Minutos', 'Meu ganho'], rows: byGame.map(([g, x]) => [g, x.min, money(x.c)]) },
-      { title: 'Reservas', headers: ['Reserva · jogo · console', 'Início', 'Situação · valor'],
-        rows: rows.map((r) => [`${r.code} · ${r.game} · ${r.console}`, dateTime(r.starts_at), `${STATUS[r.status] ?? r.status} · ${money(r.total_cents)}`]) },
+      { title: 'Reservas', headers: ['Reserva', 'Jogo', 'Console', 'Início', 'Situação', 'Valor'],
+        rows: rows.map((r) => [r.code, r.game, r.console, dateTime(r.starts_at), STATUS[r.status] ?? r.status, money(r.total_cents)]) },
     ], `relatorio-proprietario-${rep.data.date_from}-${rep.data.date_to}.pdf`);
   }
 
   return <section className="stack" id="dashboard">
+    {rep.data && <header className="viz-hero">
+      <div><span className="viz-hero-eyebrow"><i aria-hidden />Meu console</span><h1>Resumo</h1>
+        <p>{day(rep.data.date_from)} a {day(rep.data.date_to)}{filters.date_from || filters.date_to ? '' : ' · últimos 30 dias'}</p></div>
+      <div className="viz-hero-actions"><span className="viz-chip"><i style={{ background: STATUS_TONE.good }} />Recebido <b>{money(k.recebido)}</b></span>
+        <span className="viz-chip"><i style={{ background: STATUS_TONE.warning }} />A receber <b>{money(k.aReceber)}</b></span></div>
+    </header>}
     <div className="card owner-filters">
       <DateFilter label="De" value={filters.date_from} max={filters.date_to || undefined} onChange={(v) => setFilters({ ...filters, date_from: v })} />
       <DateFilter label="Até" value={filters.date_to} min={filters.date_from || undefined} onChange={(v) => setFilters({ ...filters, date_to: v })} />
@@ -84,13 +90,7 @@ export default function OwnerDashboard() {
         <option value="">Todos</option>{rep.data?.consoles.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <button className="btn" disabled={!rep.data} onClick={exportPdf}><FileDown size={16} aria-hidden />Exportar PDF</button>
     </div>
-    {rep.error && <Alert kind="error">{rep.error.message}</Alert>}
-    {rep.data && <header className="viz-hero">
-      <div><span className="viz-hero-eyebrow"><i aria-hidden />Meu console</span><h1>Dashboard</h1>
-        <p>{day(rep.data.date_from)} a {day(rep.data.date_to)}{filters.date_from || filters.date_to ? '' : ' · últimos 30 dias'}</p></div>
-      <div className="viz-hero-actions"><span className="viz-chip"><i style={{ background: STATUS_TONE.good }} />Recebido <b>{money(k.recebido)}</b></span>
-        <span className="viz-chip"><i style={{ background: STATUS_TONE.warning }} />A receber <b>{money(k.aReceber)}</b></span></div>
-    </header>}
+    {rep.error && <Alert inline kind="error">{rep.error.message}</Alert>}
     {!rep.data && !rep.error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 118 }} />)}</div>}
     {rep.data && <>
       <div className="viz-kpis">
@@ -101,7 +101,7 @@ export default function OwnerDashboard() {
         <KpiCard index={4} icon={Hourglass} tone={SERIES[4]} label="A receber" value={money(k.aReceber)} hint="Liberado após cada sessão concluída" />
       </div>
       <div className="viz-grid">
-        <VizCard index={1} className="viz-span-8" title="Meu ganho por dia" subtitle="Passe o mouse para ver cada dia" icon={TrendingUp}>
+        <VizCard index={1} className="viz-span-8" title="Meu ganho por dia" subtitle="Toque ou passe o mouse para ver cada dia" icon={TrendingUp}>
           <TrendChart title="Meu ganho por dia" labels={series.map((d) => day(d.day))} format={money} axis={moneyAxis}
             series={[{ key: 'ganho', label: 'Meu ganho', color: SERIES[1], values: series.map((d) => d.c) }]} />
         </VizCard>

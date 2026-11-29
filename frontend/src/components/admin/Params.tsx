@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { Alert, Field, Modal, PageHeader } from '@/components/ui';
+import { Alert, Field, Modal } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
@@ -148,7 +149,7 @@ export default function Params() {
   if (!s.data) return <div className="skeleton" style={{ height: 300 }} />;
   return (
     <div className="stack">
-      <PageHeader title="Parâmetros do sistema" subtitle="Ligue e desligue funções. Cada alteração vale na hora, é aplicada no servidor e fica registrada na auditoria." />
+      <AdminHeader eyebrow="Sistema" title="Parâmetros do sistema" subtitle="Ligue e desligue funções. Cada alteração vale na hora, é aplicada no servidor e fica registrada na auditoria." />
       {msg}
 
       <section className="card params-filters" aria-label="Filtrar parâmetros">
@@ -324,7 +325,7 @@ export default function Params() {
       {pending && (
         <Modal title="Confirmar alteração" onClose={() => setPending(null)}>
           <div className="stack">
-            <Alert kind="warn">{pending.label}</Alert>
+            <Alert inline kind="warn">{pending.label}</Alert>
             <Field label="Motivo (registrado na auditoria)" hint="Opcional, mas recomendado."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             <div className="row"><button className="btn primary" disabled={busy} onClick={confirm}>Confirmar</button><button className="btn" onClick={() => setPending(null)}>Cancelar</button></div>
           </div>

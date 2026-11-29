@@ -3,7 +3,8 @@ import { useState } from 'react';
 import {
   ArrowDownToLine, BadgeCheck, Ban, Building2, CreditCard, FlaskConical, Gavel, QrCode, RotateCcw, Send, Trash2, Trophy, UserRound, Wallet,
 } from 'lucide-react';
-import { Alert, Field, PageHeader, StatusPill } from '@/components/ui';
+import { Alert, Field, StatusPill } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { del, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
@@ -46,9 +47,9 @@ export default function PaymentLab() {
 
   return (
     <div className="stack">
-      <PageHeader title="Simulador de pagamentos" subtitle="Laboratório isolado: simula Pix e cartão com cada credenciadora, estornos, contestação, repasse ao proprietário e transferência para a conta da empresa. Nenhuma venda real é afetada." />
+      <AdminHeader eyebrow="Financeiro" title="Simulador de pagamentos" subtitle="Laboratório isolado: simula Pix e cartão com cada credenciadora, estornos, contestação, repasse ao proprietário e transferência para a conta da empresa. Nenhuma venda real é afetada." />
       {msg}
-      {prov.data && <Alert kind="info">{prov.data.disclaimer}</Alert>}
+      {prov.data && <Alert inline kind="info">{prov.data.disclaimer}</Alert>}
 
       <section className="lab-compare" aria-label="Comparativo de credenciadoras">
         {Object.entries(providers).map(([id, p], i) => {
@@ -118,7 +119,7 @@ export default function PaymentLab() {
             <button className="btn sm" disabled={busy || selected.ledger.owner_pending_cents <= 0} onClick={() => act(selected, 'payout')}><Send size={15} aria-hidden />Repassar ao proprietário</button>
             <button className="btn sm" disabled={busy || selected.ledger.company_pending_cents <= 0} onClick={() => act(selected, 'transfer')}><ArrowDownToLine size={15} aria-hidden />Transferir para a empresa</button>
           </div>
-          {selected.ledger.owner_pending_cents < 0 && <Alert kind="warn">Repasse pago acima do devido após estorno/contestação: {money(-selected.ledger.owner_pending_cents)} será compensado em repasses futuros do proprietário.</Alert>}
+          {selected.ledger.owner_pending_cents < 0 && <Alert inline kind="warn">Repasse pago acima do devido após estorno/contestação: {money(-selected.ledger.owner_pending_cents)} será compensado em repasses futuros do proprietário.</Alert>}
 
           <ol className="lab-timeline">{selected.events.map((e, i) => {
             const Icon = EVENT_ICON[e.type] ?? FlaskConical;

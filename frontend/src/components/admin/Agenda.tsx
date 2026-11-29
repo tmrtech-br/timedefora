@@ -2,7 +2,8 @@
 import DateFilter from '@/components/DateFilter';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { useMemo, useState } from 'react';
-import { Alert, Field, Modal, PageHeader, Switch } from '@/components/ui';
+import { Alert, Field, Modal, Switch } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, minutesLabel, time } from '@/lib/format';
@@ -112,7 +113,7 @@ export default function Agenda() {
 
   return (
     <div className="stack">
-      <PageHeader title="Vínculos jogo × console e calendário" subtitle="Janelas por período, sem sobreposição. Horário de Brasília." />
+      <AdminHeader eyebrow="Operação" title="Vínculos jogo × console e calendário" subtitle="Janelas por período, sem sobreposição. Horário de Brasília." />
       {msg}
       {deletion.dialog}
       <NewRecord title="Novo vínculo">{(close) => <>
@@ -206,7 +207,7 @@ export default function Agenda() {
               : <Switch label="Cancelar e reembolsar as reservas afetadas" checked={dlg.refund} onChange={(refund) => setDlg({ ...dlg, refund })} />}
             <Field label="Justificativa (registrada na auditoria)" required><input maxLength={500} value={dlg.reason} onChange={(e) => setDlg({ ...dlg, reason: e.target.value })} /></Field>
             {dlg.kind === 'end' && <p className="small dim" style={{ margin: 0 }}>Reservas que deixarem de caber na nova janela: “Salvar” bloqueia a alteração e lista as reservas; “Salvar e reembolsar” cancela e reembolsa essas reservas.</p>}
-            {dlgErr && <Alert kind="error">{dlgErr}</Alert>}
+            {dlgErr && <Alert inline kind="error">{dlgErr}</Alert>}
             <div className="row">
               {dlg.kind === 'end' ? <>
                 <button className="btn primary" disabled={busy} onClick={() => confirmDialog(false)}>Salvar</button>

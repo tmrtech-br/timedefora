@@ -23,5 +23,5 @@ const MAP: Record<string, React.ComponentType> = { consoles: Consoles, jogos: Ga
 export default function Section() {
   const { section } = useParams<{ section: string }>();
   const C = MAP[section];
-  return C ? <C /> : <Alert kind="error">Seção não encontrada.</Alert>;
+  return C ? <C /> : <Alert inline kind="error">Seção não encontrada.</Alert>;
 }

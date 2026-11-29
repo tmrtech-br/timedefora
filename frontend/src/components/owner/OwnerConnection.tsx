@@ -31,8 +31,8 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false }:
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
-    {msg}{!wizard && data.data?.pending && <Alert kind="info">Configuração salva{c.approved_at ? ': clique em "Aplicar configuração e testar" em Validação e publicação.' : ' e enviada junto com a análise.'}</Alert>}
-    {!isPs4 && <Alert kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
+    {msg}{!wizard && data.data?.pending && <Alert inline kind="info">Configuração salva{c.approved_at ? ': clique em "Aplicar configuração e testar" em Validação e publicação.' : ' e enviada junto com a análise.'}</Alert>}
+    {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
     <div className="stack" style={{ gap: 6 }}>
       <span className="small muted">Tipo de conexão</span>
       <div className="owner-wizard-method"><Wifi size={21} aria-hidden /><strong>Remote Play (PSN)</strong><CheckCircle2 size={18} aria-hidden /></div>

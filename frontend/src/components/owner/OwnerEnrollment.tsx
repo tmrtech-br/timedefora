@@ -8,7 +8,6 @@ import { policySections } from '@/components/PolicyPage';
 import { ApiError, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
-import { dateTime } from '@/lib/format';
 
 export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
   accepted_at: string | null; is_owner: boolean; is_staff: boolean };
@@ -42,13 +41,14 @@ export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms
       <div>
         <span className="legal-eyebrow">{terms.is_owner ? 'Nova versão dos termos' : 'Adesão ao programa de aluguel'}</span>
         <h2>{terms.title}</h2>
-        <p>Versão {terms.version} · vigente desde {dateTime(terms.published_at)}. Leia cada cláusula e marque o aceite. No fim, confirme com a senha da sua conta.</p>
-      </div>
-      <div className="enroll-progress" aria-label={`${done} de ${total} cláusulas aceitas`}>
-        <b>{done}/{total}</b><small>cláusulas aceitas</small>
-        <meter min={0} max={Math.max(1, total)} value={done} />
+        <p>Versão {terms.version} · vigente desde {new Date(terms.published_at).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' })}. Leia cada cláusula e marque o aceite. No fim, confirme com a senha da sua conta.</p>
       </div>
     </header>
+    {/* fica presa no alto durante a leitura */}
+    <div className="enroll-bar" role="status" aria-label={`${done} de ${total} cláusulas aceitas`}>
+      <b>{done}/{total}</b><span>cláusulas aceitas</span>
+      <meter min={0} max={Math.max(1, total)} value={done} aria-hidden />
+    </div>
     {intro.length > 0 && <div className="enroll-intro">{intro.map((p, i) => <p key={i}>{p}</p>)}</div>}
     <ol className="enroll-list">
       {sections.map((s, i) => {
@@ -72,7 +72,7 @@ export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms
       <fieldset disabled={!all || busy} className="enroll-confirm-fields">
         <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
       </fieldset>
-      {error && <Alert kind="error">{error}</Alert>}
+      {error && <Alert inline kind="error">{error}</Alert>}
       <div className="row">
         <button className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{busy ? 'Confirmando…' : 'Aceitar e liberar o portal'}</button>
         <Link className="btn" href="/alugue-seu-console">Ver como funciona</Link>
@@ -90,7 +90,7 @@ export function ProgramTermsState({ state, children }: { state: ReturnType<typeo
   if (state.error) {
     const code = (state.error as ApiError).code;
     return code === 'email_not_verified'
-      ? <Alert kind="warn"><span>Confirme seu e-mail para aderir ao programa. <Link className="link-purple" href="/verificar-email">Verificar e-mail</Link></span></Alert>
+      ? <Alert inline kind="warn"><span>Confirme seu e-mail para aderir ao programa. <Link className="link-purple" href="/verificar-email">Verificar e-mail</Link></span></Alert>
       : <ErrorBox error={state.error} onRetry={state.reload} />;
   }
   if (!state.data) return <Skeleton h={320} />;

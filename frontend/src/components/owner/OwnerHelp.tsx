@@ -15,8 +15,8 @@ const STEPS = [
     text: 'Com tudo preenchido, clique em "Enviar para análise". A equipe confere o cadastro e as artes e vincula o console e a conta PSN ao agente.' },
   { icon: FlaskConical, color: '#f472d0', title: 'Teste a conexão', tag: 'Teste',
     text: 'Após a aprovação, clique em "Aplicar configuração e testar". O diagnóstico confere imagem, áudio, controles e o agente.' },
-  { icon: BadgeCheck, color: '#5ee8a8', title: 'Publique e acompanhe', tag: 'Dashboard',
-    text: 'Com os testes aprovados, publique o console para aluguel e acompanhe reservas, sessões e ganhos no Dashboard. Alterações voltam para a validação e o console segue no ar com a versão aprovada.' },
+  { icon: BadgeCheck, color: '#5ee8a8', title: 'Publique e acompanhe', tag: 'Resumo',
+    text: 'Com os testes aprovados, publique o console para aluguel e acompanhe reservas, sessões e ganhos no Resumo. Alterações voltam para a validação e o console segue no ar com a versão aprovada.' },
 ];
 
 /** Passo a passo do cadastro do console (cartões em zigue-zague ligados por setas, como na referência). */
@@ -24,7 +24,7 @@ export default function OwnerHelp({ onSupport }: { onSupport: () => void }) {
   return <section className="stack" id="ajuda">
     <ol className="zigzag" aria-label="Passo a passo do cadastro do console">
       {STEPS.map((s, i) => (
-        <li key={s.title} className={`zz-item ${i % 2 ? 'right' : 'left'}${i === STEPS.length - 1 ? ' last' : ''}`} style={{ ['--c' as string]: s.color }}>
+        <li key={s.title} className={`zz-item ${i % 2 ? 'right' : 'left'}${i === STEPS.length - 1 ? ' last' : ''}`} style={{ ['--c' as string]: s.color, ['--i' as string]: i }}>
           <span className="zz-node" aria-hidden><s.icon size={22} /></span>
           <article className="zz-card">
             <header><span className="zz-step">Passo {i + 1}</span><span className="zz-tag">{s.tag}</span></header>

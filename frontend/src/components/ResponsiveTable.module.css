@@ -18,4 +18,8 @@
   .actions > * { display: flex; width: 100%; }
   .actions > div > * { flex: 1; }
   .cards.cards tbody td.actions :global(.btn) { height: 40px; font-size: 13.5px; }
+  .actions > * { flex-wrap: wrap; white-space: normal; }
+  .cards.cards tbody td:empty { display: none; }
+  /* lista com limite de itens continua com rolagem própria no celular */
+  .cards.cards.cards:global(.table-wrap)[data-limited='true'] { overflow-y: auto; padding-inline-end: 4px; }
 }
