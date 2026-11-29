@@ -434,7 +434,10 @@ class DirectLink:
             from remoteplay.media.idr import send_idr_request
 
             def send():
-                if self.receiver is receiver and session.stream and not session.is_stopped:
+                now = time.monotonic()
+                if (self.receiver is receiver and session.stream and not session.is_stopped
+                        and now - receiver.last_idr_request >= 1):
+                    receiver.last_idr_request = now
                     send_idr_request(session.stream)
 
             if self._loop and self._loop.is_running():
@@ -650,6 +653,7 @@ def _make_receiver(AVReceiver, passthrough=False):
             self.latest_video = None
             self.video_frames = 0
             self.video_access_units = 0
+            self.last_idr_request = float('-inf')
             self.last_video_at = 0.0
             self.created_at = time.monotonic()
             self._audio = deque(maxlen=50)

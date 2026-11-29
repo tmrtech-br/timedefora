@@ -141,3 +141,90 @@ def test_pli_fir_and_remb_are_forwarded_to_the_passthrough_track():
         assert events == ['idr', 'aiortc', 'idr', 'aiortc', 500_000]
 
     asyncio.run(run())
+
+
+def test_two_loopback_offers_keep_video_control_and_feedback_independent():
+    import asyncio
+    import json
+
+    import av
+    from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+    from aiortc.rtp import RTCP_PSFB_APP, RtcpPsfbPacket, pack_remb_fci
+    import numpy as np
+    from consoleagent.links import _make_receiver, make_receiver_audio_track
+    from consoleagent.webrtc import WebRtcHub
+
+    async def run():
+        hub = WebRtcHub(audio=True, prefer_h264=True)
+        hub.ice = []
+        clients = [RTCPeerConnection(RTCConfiguration(iceServers=[])) for _ in range(2)]
+        applied = [[], []]
+
+        async def connect(index, pc):
+            console_id = f'console-{index}'
+            value = (54, 190)[index]
+            max_kbps = (1200, 5000)[index]
+            pc.addTransceiver('video', direction='recvonly')
+            pc.addTransceiver('audio', direction='recvonly')
+            data = pc.createDataChannel('locaplay-controls', ordered=False, maxRetransmits=0)
+            audio_frames, video_frames = asyncio.Queue(), asyncio.Queue()
+            ready = asyncio.Event()
+            data.on('open', ready.set)
+            pc.on('track', lambda track: (audio_frames if track.kind == 'audio' else video_frames).put_nowait(track))
+
+            def video_frame():
+                frame = av.VideoFrame(64, 64, 'yuv420p')
+                for plane, color in zip(frame.planes, (value, 128, 128)):
+                    plane.update(bytes([color]) * plane.buffer_size)
+                return frame
+
+            await pc.setLocalDescription(await pc.createOffer())
+            offer = {'sdp': pc.localDescription.sdp, 'type': 'offer', 'max_kbps': max_kbps}
+            receiver = _make_receiver(object)
+            frequency = (400, 800)[index]
+            signal = (12_000 * np.sin(np.arange(960) * 2 * np.pi * frequency / 48_000)).astype(np.int16)
+            for _ in range(50):
+                samples = np.repeat(signal, 2).reshape(1, -1)
+                audio = av.AudioFrame.from_ndarray(samples, format='s16', layout='stereo')
+                audio.sample_rate = 48_000
+                receiver.handle_audio(audio)
+            link = SimpleNamespace(video_frame=video_frame, receiver=receiver)
+            link.audio_track = lambda: make_receiver_audio_track(link)
+            answer, _ = await hub.answer(console_id, f'session-{index}', offer, link, applied[index].append)
+            await pc.setRemoteDescription(RTCSessionDescription(**answer))
+            track = await asyncio.wait_for(video_frames.get(), 5)
+            audio_track = await asyncio.wait_for(audio_frames.get(), 5)
+            for _ in range(4):
+                audio = await asyncio.wait_for(audio_track.recv(), 5)
+            channel = audio.to_ndarray().reshape(-1, 2)[:, 0]
+            observed_frequency = np.argmax(abs(np.fft.rfft(channel))) * 48_000 / len(channel)
+            assert observed_frequency == frequency
+            frame = await asyncio.wait_for(track.recv(), 5)
+            assert abs(frame.to_ndarray(format='yuv420p')[:64].mean() - value) < 5
+            await asyncio.wait_for(ready.wait(), 5)
+            data.send(json.dumps({'type': 'button', 'name': ('cross', 'circle')[index], 'pressed': True, 'seq': 1}))
+            entry = hub.peers[console_id]
+            sender = next(s for s in entry['pc'].getSenders() if s.track and s.track.kind == 'video')
+            encoder = sender._RTCRtpSender__encoder
+            assert encoder.codec.name == 'libx264'
+            await sender._handle_rtcp_packet(RtcpPsfbPacket(
+                fmt=RTCP_PSFB_APP, ssrc=1, media_ssrc=0, fci=pack_remb_fci(4_000_000, [sender._ssrc])))
+            assert encoder.target_bitrate == (1_200_000, 4_000_000)[index]
+            await asyncio.wait_for(entry['control'].queue.join(), 5)
+            return track
+
+        try:
+            tracks = await asyncio.gather(*(connect(index, pc) for index, pc in enumerate(clients)))
+            for _ in range(100):
+                if all(applied):
+                    break
+                await asyncio.sleep(.01)
+            assert [commands[0]['name'] for commands in applied] == ['cross', 'circle']
+            await hub.close('console-0')
+            next_frame = await asyncio.wait_for(tracks[1].recv(), 5)
+            assert next_frame is not None and 'console-1' in hub.peers
+        finally:
+            await asyncio.gather(*(pc.close() for pc in clients))
+            await asyncio.gather(*(hub.close(f'console-{n}') for n in range(2)))
+
+    asyncio.run(run())

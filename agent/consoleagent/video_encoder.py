@@ -106,7 +106,7 @@ class HardwareH264(PresetH264):
         if self.hardware == 'nvenc':
             context.options = {'profile': 'baseline', 'level': '3.1', 'preset': 'p4', 'tune': 'ull',
                                'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
-                               'rc-lookahead': '0', 'maxrate': rb, 'bufsize': rb}
+                               'rc-lookahead': '0', 'delay': '0', 'maxrate': rb, 'bufsize': rb}
         else:
             context.options = {'profile': 'baseline', 'level': '31', 'preset': 'veryfast',
                                'async_depth': '1', 'look_ahead': '0', 'forced_idr': '1',
@@ -130,7 +130,8 @@ class HardwareH264(PresetH264):
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
-            if tuple(signature(h264.H264Encoder._encode_frame).parameters) == ('self', 'frame', 'force_keyframe'):
+            encode_frame = getattr(h264.H264Encoder, '_encode_frame', None)
+            if encode_frame and tuple(signature(encode_frame).parameters) == ('self', 'frame', 'force_keyframe'):
                 if hardware in ('nvenc', 'qsv'):
                     return HardwareH264(max_kbps, preset, hardware)
                 if preset:

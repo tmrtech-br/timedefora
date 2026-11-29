@@ -196,7 +196,11 @@ class WebRtcHub:
         """
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
-            return await self._answer(console_id, session_id, offer, link, on_input)
+            try:
+                return await self._answer(console_id, session_id, offer, link, on_input)
+            except (Exception, asyncio.CancelledError):
+                await self.close(console_id, session_id)
+                raise
 
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
