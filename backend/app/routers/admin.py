@@ -2488,7 +2488,8 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
             raise not_found()
         if d['request_type'] == 'deletion' and body.status == 'completed':
             # Anonimização: mantém registros financeiros exigidos por lei, remove dados pessoais identificáveis.
-            anon = f"removido-{str(d['user_id'])[:8]}"
+            # sem hífen: o banco só aceita letras, números, _ e . no nome de usuário
+            anon = f"removido_{str(d['user_id'])[:8]}"
             conn.execute('''update users set full_name='Usuário removido', username=%s, email=%s, password_hash=null, avatar_url=null,
                             status='deleted', deleted_at=%s where id=%s''', (anon, f'{anon}@removido.invalid', timeutil.now(), d['user_id']))
             conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='account_deleted' where user_id=%s and revoked_at is null", (timeutil.now(), d['user_id']))
