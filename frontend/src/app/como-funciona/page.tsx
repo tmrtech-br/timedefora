@@ -1,6 +1,8 @@
 import Link from 'next/link';
-import { ArrowRight, BadgeCheck, CalendarClock, CreditCard, Gamepad2, Headphones, Hourglass, Laptop, PiggyBank, Plug, Search, ShieldCheck, Smartphone, TimerReset, Users, Wallet, Wrench, Zap } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CalendarClock, CreditCard, Gamepad2, Headphones, Hourglass, PiggyBank, Plug, Search, ShieldCheck, TimerReset, Users, Wallet, Wrench, Zap } from 'lucide-react';
+import { GamepadArt, PcArt, PhoneArt } from '@/components/DeviceArt';
 import { PageHeader } from '@/components/ui';
+import s from './page.module.css';
 
 export const metadata = { title: 'Como funciona' };
 
@@ -32,9 +34,9 @@ const OWNER_BENEFITS = [
 ];
 
 const DEVICES = [
-  { icon: Laptop, title: 'PC e notebook', text: 'Teclado e mouse, com teclas personalizáveis.' },
-  { icon: Gamepad2, title: 'Controle', text: 'USB ou Bluetooth, direto no navegador.' },
-  { icon: Smartphone, title: 'Celular', text: 'Controles na tela ou controle Bluetooth.' },
+  { Art: PcArt, title: 'PC e notebook', text: 'Teclado e mouse, com teclas personalizáveis.' },
+  { Art: GamepadArt, title: 'Controle', text: 'USB ou Bluetooth, direto no navegador.' },
+  { Art: PhoneArt, title: 'Celular', text: 'Controles na tela ou controle Bluetooth.' },
 ];
 
 const RULES = [
@@ -68,11 +70,14 @@ export default function Page() {
       <section className="card how-rules" aria-labelledby="t-rules">
         <h2 id="t-rules">Regras importantes</h2>
         <ul>{RULES.map((r, i) => <li key={i}><r.icon size={18} aria-hidden /><span>{r.text}</span></li>)}</ul>
+        <Link className={s.play} href="/jogos">Escolher um jogo <ArrowRight size={18} aria-hidden /></Link>
       </section>
 
-      <section className="how-devices" aria-labelledby="t-devices">
-        <h2 id="t-devices">Jogue onde quiser</h2>
-        <div>{DEVICES.map((d) => <article key={d.title}><d.icon size={26} aria-hidden /><b>{d.title}</b><span>{d.text}</span></article>)}</div>
+      <section aria-labelledby="t-devices">
+        <h2 id="t-devices" className={s.sectionTitle}>Jogue onde quiser</h2>
+        <ul className={s.devices}>
+          {DEVICES.map(({ Art, title, text }) => <li key={title}><Art /><h3>{title}</h3><p>{text}</p></li>)}
+        </ul>
       </section>
 
       <section className="how-owner" aria-labelledby="t-owner">
