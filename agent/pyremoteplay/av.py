@@ -54,7 +54,7 @@ class AVHandler:
                 "video",
                 v_header,
                 self._receiver.handle_video_data,
-                self._send_corrupt,
+                self._send_video_corrupt,
             )
             self._a_stream = AVStream(
                 "audio",
@@ -126,6 +126,12 @@ class AVHandler:
             self._a_stream.reset_counters()
             self._last_congestion = now
             self._schedule_congestion()
+
+    def _send_video_corrupt(self, last_complete: int, current: int):
+        notify = getattr(self._receiver, 'video_discontinuity', None)
+        if notify is not None:
+            notify()
+        self._send_corrupt(last_complete, current)
 
     def _send_corrupt(self, last_complete: int, current: int):
         """Handle corrupt frame.

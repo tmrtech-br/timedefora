@@ -45,6 +45,7 @@ class AgentConfig:
     experimental_h264_passthrough: bool = False
     remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
     video_h264_preset: str | None = None       # null preserva o caminho original
+    video_h264_hardware: str | None = None    # nvenc ou qsv, somente em sessões H.264
     video_h264_limit_bitrate: bool = False    # VBV do libx264 por sessão
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
@@ -71,6 +72,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if cfg.video_h264_hardware not in (None, 'nvenc', 'qsv'):
+        raise ConfigError('video_h264_hardware deve ser null, nvenc ou qsv.')
     if cfg.video_h264_preset not in (None, 'medium', 'veryfast', 'superfast', 'ultrafast'):
         raise ConfigError('video_h264_preset deve ser null, medium, veryfast, superfast ou ultrafast.')
     if not (1 <= int(cfg.listen_port) <= 65535):

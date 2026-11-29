@@ -243,7 +243,8 @@ class DirectLink:
     path = 'Remote Play direto (pyremoteplay incorporada)'
     SESSION_TIMEOUT = 30.0
 
-    def __init__(self, *, native_ctr=False):
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False):
+        self._passthrough = experimental_h264_passthrough
         self._native_ctr = native_ctr
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -362,7 +363,7 @@ class DirectLink:
         user = self._user_for(dev, t, profiles)
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
-        self.receiver = _make_receiver(AVReceiver, native_ctr=self._native_ctr)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -424,11 +425,26 @@ class DirectLink:
             self.receiver = None
 
     # ------------------------------------------------------------ mídia
-    def encoded_video_track(self):
-        if self.receiver and self.device and self.device.session:
-            if str(getattr(self.device.session, 'codec', '')).lower() == 'h264':
-                return self.receiver.encoded.make_track()
-        return None
+    def encoded_video_track(self, fallback_track):
+        receiver = self.receiver
+        session = getattr(receiver, '_session', None)
+        if receiver is None or receiver.encoded is None or getattr(session, 'codec', None) != 'h264':
+            return None
+
+        def request_idr():
+            from remoteplay.media.idr import send_idr_request
+
+            def send():
+                now = time.monotonic()
+                if (self.receiver is receiver and session.stream and not session.is_stopped
+                        and now - receiver.last_idr_request >= 1):
+                    receiver.last_idr_request = now
+                    send_idr_request(session.stream)
+
+            if self._loop and self._loop.is_running():
+                self._loop.call_soon_threadsafe(send)
+
+        return receiver.encoded.make_track(request_idr, fallback_track)
 
     def video_frame(self):
         return self.receiver.latest_video if self.receiver else None
@@ -483,8 +499,8 @@ class PsnLink(DirectLink):
 
     path = 'Remote Play do PS4 pela PSN'
 
-    def __init__(self, *, native_ctr=False):
-        super().__init__(native_ctr=native_ctr)
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False):
+        super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr)
         self._connection = None
         self._session = None
         self._controller = None
@@ -494,7 +510,7 @@ class PsnLink(DirectLink):
         if t.platform != 'PS4' or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
-        self.receiver = _make_receiver(AVReceiver, native_ctr=self._native_ctr)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
         self.error = ''
         try:
             self._run(self._connect_remote(t), 80)
@@ -626,19 +642,20 @@ def _log_psn_end(task: asyncio.Task) -> None:
         log.warning('Remote Play PSN: conexão encerrada: %s: %s', exc.__class__.__name__, exc)
 
 
-def _make_receiver(AVReceiver, *, native_ctr=False):
+def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
 
         def __init__(self):
             super().__init__()
             from remoteplay.media.encoded_h264 import EncodedH264Buffer
-            self.encoded = EncodedH264Buffer()
+            self.encoded = EncodedH264Buffer() if passthrough else None
             self.native_ctr = native_ctr
             self.video_format = 'yuv420p'
             self.latest_video = None
             self.video_frames = 0
             self.video_access_units = 0
+            self.last_idr_request = float('-inf')
             self.last_video_at = 0.0
             self.created_at = time.monotonic()
             self._audio = deque(maxlen=50)
@@ -647,9 +664,13 @@ def _make_receiver(AVReceiver, *, native_ctr=False):
 
         def handle_video_data(self, buf):
             self.video_access_units += 1
-            if getattr(self._session, 'codec', '') == 'h264':
+            if self.encoded is not None and getattr(self._session, 'codec', '') == 'h264':
                 self.encoded.push(buf)
             super().handle_video_data(buf)
+
+        def video_discontinuity(self):
+            if self.encoded is not None:
+                self.encoded.discontinuity()
 
         def handle_video(self, frame):
             self.latest_video = frame

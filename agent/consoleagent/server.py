@@ -56,6 +56,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
+        video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
     )
     app.state.webrtc = hub
@@ -74,9 +75,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if r is not None:                                     # método do console mudou no painel: troca o link
             r.disconnect()
         if kind == 'psn':
-            link = PsnLink(native_ctr=cfg.remoteplay_native_ctr)
+            link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                           native_ctr=cfg.remoteplay_native_ctr)
         elif kind == 'direct':
-            link = DirectLink(native_ctr=cfg.remoteplay_native_ctr)
+            link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                              native_ctr=cfg.remoteplay_native_ctr)
         else:
             link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
         runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
@@ -142,8 +145,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         except WebRtcUnavailable as e:
             return _result(False, str(e), 'degraded')
         except Exception as e:  # nunca derrubar o agente por falha de negociação
-            log.exception('falha ao negociar WebRTC')
-            return _result(False, f'Falha ao iniciar o vídeo: {e.__class__.__name__}: {e}', 'error')
+            log.warning('Falha ao negociar WebRTC (%s).', type(e).__name__)
+            return _result(False, 'Falha ao iniciar o vídeo. Tente novamente.', 'error')
         return _result(True, msg, 'streaming', {'answer': answer})
 
     def handle(console_id: str, action: str, body: dict):

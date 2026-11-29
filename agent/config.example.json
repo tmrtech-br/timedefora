@@ -16,9 +16,12 @@
   "video_max_width": 1280,
   "video_max_kbps": 6000,
   "video_h264_preset": null,
+  "video_h264_hardware": null,
   "video_h264_limit_bitrate": false,
   "remoteplay_native_ctr": false,
   "prefer_h264": false,
+  "experimental_h264_passthrough": false,
+  "remoteplay_native_ctr": false,
   "stream_audio": true,
   "consoles": {
     "PS4-118": {

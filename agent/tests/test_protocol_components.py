@@ -291,7 +291,7 @@ async def test_web_rtc_control_queue_calls_real_callback_once_per_valid_packet()
         await channel.stop()
 
 
-def test_encoded_h264_buffer_waits_for_idr_and_drops_older_frames():
+def test_encoded_h264_buffer_preserves_order_and_recovers_only_on_idr():
     q = EncodedH264Buffer(max_frames=2)
     sps_pps = b'\x00\x00\x00\x01\x67\x42\x00\x00\x01\x68\xce'
     p = b'\x00\x00\x01\x41\x11'
@@ -299,9 +299,19 @@ def test_encoded_h264_buffer_waits_for_idr_and_drops_older_frames():
     assert q.nal_types(sps_pps+idr) == (7, 8, 5)
     assert not q.push(p)
     assert q.push(sps_pps+idr)
+    assert q.push(p)
+    assert q.next_frame(0) == (1, sps_pps + idr)
+    assert q.next_frame(1) == (2, p)
     assert q.push(p) and q.push(p)
-    assert q.next_frame(0)[0] == 3
-    assert q.dropped == 1
+    assert not q.push(p)
+    assert q.next_frame(2) is None
+    assert q.dropped == 4
+    assert not q.push(p)
+    assert q.push(idr)
+    assert q.next_frame(2)[1] == sps_pps + idr
+    q.discontinuity()
+    assert q.push(sps_pps[:6] + idr)
+    assert q.next_frame(0)[1] == sps_pps + idr
 
 
 @pytest.mark.asyncio
