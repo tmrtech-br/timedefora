@@ -243,3 +243,27 @@ def test_atraso_nao_empurra_fila_para_fora_da_janela_do_jogo(world, freeze):
     worker.tick()
     assert _row('select starts_at from reservations where id=%s', b_rid)['starts_at'] == at(2, 9, 30)
     assert _row('select ends_at from reservations where id=%s', a_rid)['ends_at'] == at(2, 9, 30)
+
+
+def test_preparacao_de_reserva_cancelada_nao_trava_teste_de_roteiro(world, freeze):
+    from app.core.errors import AppError
+    from app.routers import launch_scripts
+
+    cid = str(world['console']['id'])
+    _ADAPTERS['simulated'].fail_prepare.add(cid)
+    _, rid = _paid(world, freeze, at(2, 8, 0))
+    worker.tick()
+
+    def blocked_by_preparation():
+        try:
+            with tx() as conn:
+                launch_scripts._agent(conn, world['console']['id'], 'prepare_console')
+        except AppError as e:
+            return e.code == 'preparing'
+        return False
+
+    assert blocked_by_preparation()
+    with tx() as conn:
+        conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
+    assert _row('select status from console_preparations where reservation_id=%s', rid)['status'] == 'pending'
+    assert not blocked_by_preparation()

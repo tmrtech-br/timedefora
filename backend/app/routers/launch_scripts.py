@@ -217,7 +217,9 @@ def _agent(conn, console_id: UUID, action: str):
     """Adaptador do console para testar/capturar; nunca com jogador no console."""
     if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (console_id,)):
         raise conflict('session_active', 'Há uma sessão de jogo em andamento neste console. Teste o roteiro depois.')
-    if one(conn, "select 1 from console_preparations where console_id=%s and status='pending'", (console_id,)):
+    # Reserva cancelada deixa a preparação 'pending' para trás: só vale a de reserva ainda confirmada.
+    if one(conn, """select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+                    where p.console_id=%s and p.status='pending' and r.status='confirmed'""", (console_id,)):
         raise conflict('preparing', 'O console está sendo preparado para uma reserva. Teste o roteiro depois.')
     ref = console_ref(conn, console_id)
     if not ref.agent_endpoint or ref.method == 'unconfigured':
