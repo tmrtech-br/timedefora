@@ -176,12 +176,13 @@ class WebRtcHub:
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
-                 video_h264_hardware: str | None = None):
+                 video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False):
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
         self.video_h264_preset = video_h264_preset
         self.video_h264_hardware = video_h264_hardware
+        self.video_h264_limit_bitrate = video_h264_limit_bitrate
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
         self._negotiating: dict[str, asyncio.Lock] = {}
@@ -272,7 +273,7 @@ class WebRtcHub:
         max_kbps = offer.get('max_kbps', self.max_kbps)
         observed = observe_sender(video_sender, metrics,
                                   lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
-                                                            hardware=self.video_h264_hardware))
+                                                            hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate))
         if encoded is not None:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)

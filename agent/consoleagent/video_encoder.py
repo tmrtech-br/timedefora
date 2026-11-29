@@ -37,9 +37,10 @@ class SessionVP8(SessionBitrate, vpx.Vp8Encoder):
 
 
 class PresetH264(SessionH264):
-    def __init__(self, max_kbps, preset):
+    def __init__(self, max_kbps, preset, limit_bitrate=False):
         super().__init__(max_kbps)
         self.preset = preset
+        self.limit_bitrate = limit_bitrate
 
     def _open(self, frame, bitrate):
         context = av.CodecContext.create('libx264', 'w')
@@ -50,6 +51,8 @@ class PresetH264(SessionH264):
         context.time_base = 1 / context.framerate
         context.profile = 'Baseline'
         context.options = {'level': '31', 'tune': 'zerolatency', 'preset': self.preset}
+        if self.limit_bitrate:
+            context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
         return context
 
@@ -75,8 +78,8 @@ class PresetH264(SessionH264):
 
 
 class HardwareH264(PresetH264):
-    def __init__(self, max_kbps, preset, hardware):
-        super().__init__(max_kbps, preset or 'veryfast')
+    def __init__(self, max_kbps, preset, hardware, limit_bitrate=False):
+        super().__init__(max_kbps, preset or 'veryfast', limit_bitrate)
         self.hardware = hardware
         self._opened_at = 0.0
 
@@ -111,6 +114,8 @@ class HardwareH264(PresetH264):
             context.options = {'profile': 'baseline', 'level': '31', 'preset': 'veryfast',
                                'async_depth': '1', 'look_ahead': '0', 'forced_idr': '1',
                                'maxrate': rb, 'bufsize': rb}
+        if self.limit_bitrate:
+            context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
         return context
 
@@ -127,15 +132,15 @@ class HardwareH264(PresetH264):
             yield from super()._encode_frame(frame, True)
 
 
-def encoder_for(codec, max_kbps, *, preset=None, hardware=None):
+def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
             encode_frame = getattr(h264.H264Encoder, '_encode_frame', None)
             if encode_frame and tuple(signature(encode_frame).parameters) == ('self', 'frame', 'force_keyframe'):
                 if hardware in ('nvenc', 'qsv'):
-                    return HardwareH264(max_kbps, preset, hardware)
-                if preset:
-                    return PresetH264(max_kbps, preset)
+                    return HardwareH264(max_kbps, preset, hardware, limit_bitrate)
+                if preset or limit_bitrate:
+                    return PresetH264(max_kbps, preset or 'medium', limit_bitrate)
             return SessionH264(max_kbps)
         if codec.mimeType.lower() == 'video/vp8':
             return SessionVP8(max_kbps)

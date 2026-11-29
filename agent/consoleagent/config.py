@@ -45,6 +45,7 @@ class AgentConfig:
     experimental_h264_passthrough: bool = False
     video_h264_preset: str | None = None       # null preserva o caminho original
     video_h264_hardware: str | None = None    # nvenc ou qsv, somente em sessões H.264
+    video_h264_limit_bitrate: bool = False    # VBV do libx264 por sessão
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     extra: dict = field(default_factory=dict)
