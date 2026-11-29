@@ -31,6 +31,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // O proxy /api corta em 30 s por padrão; o teste de conexão do painel espera o console até 60 s.
   experimental: { proxyTimeout: 90_000 },
+  // A página de planos foi retirada: quem tiver o endereço salvo cai no catálogo.
+  async redirects() {
+    return [{ source: '/planos', destination: '/jogos', permanent: false }];
+  },
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${API_URL}/:path*` }];
   },

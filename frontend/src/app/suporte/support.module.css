@@ -104,7 +104,10 @@
 .conversationMeta { margin: 0; color: var(--muted); font-size: .85rem; }
 .conversationScroll { display: grid; gap: 10px; max-height: min(46dvh, 480px); overflow-y: auto; padding: 2px; }
 .message { overflow-wrap: anywhere; }
-.message[data-staff='true'] { border-color: #c7b2ff65; }
+.message[data-staff='true'] { margin-inline-start: clamp(0px, 4vw, 32px); border-color: #8f6bd9; background: color-mix(in srgb, var(--purple2) 18%, var(--panel)); }
+.message[data-staff='false'] { margin-inline-end: clamp(0px, 4vw, 32px); }
+.back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; min-height: 32px; color: var(--purple); font-weight: 600; }
+.back:hover { text-decoration: underline; text-underline-offset: 4px; }
 .message p { white-space: pre-wrap; margin: 6px 0 0; }
 
 @media (max-width: 720px) {
