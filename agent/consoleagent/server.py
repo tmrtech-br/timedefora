@@ -56,6 +56,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
+        video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
     )
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn

@@ -33,9 +33,10 @@ class SessionVP8(SessionBitrate, vpx.Vp8Encoder):
 
 
 class PresetH264(SessionH264):
-    def __init__(self, max_kbps, preset):
+    def __init__(self, max_kbps, preset, limit_bitrate=False):
         super().__init__(max_kbps)
         self.preset = preset
+        self.limit_bitrate = limit_bitrate
 
     def _open(self, frame, bitrate):
         context = av.CodecContext.create('libx264', 'w')
@@ -46,6 +47,8 @@ class PresetH264(SessionH264):
         context.time_base = 1 / context.framerate
         context.profile = 'Baseline'
         context.options = {'level': '31', 'tune': 'zerolatency', 'preset': self.preset}
+        if self.limit_bitrate:
+            context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
         return context
 
@@ -64,12 +67,13 @@ class PresetH264(SessionH264):
             yield from self._split_bitstream(data)
 
 
-def encoder_for(codec, max_kbps, *, preset=None):
+def encoder_for(codec, max_kbps, *, preset=None, limit_bitrate=False):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
-            if (preset and tuple(signature(h264.H264Encoder._encode_frame).parameters)
-                    == ('self', 'frame', 'force_keyframe')):
-                return PresetH264(max_kbps, preset)
+            encode_frame = getattr(h264.H264Encoder, '_encode_frame', None)
+            if ((preset or limit_bitrate) and encode_frame and
+                    tuple(signature(encode_frame).parameters) == ('self', 'frame', 'force_keyframe')):
+                return PresetH264(max_kbps, preset or 'medium', limit_bitrate)
             return SessionH264(max_kbps)
         if codec.mimeType.lower() == 'video/vp8':
             return SessionVP8(max_kbps)
