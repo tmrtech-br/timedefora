@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
-import { post, put } from '@/lib/api';
+import { ApiError, post, put } from '@/lib/api';
 import { time } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
@@ -76,6 +76,8 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
   const data = useApi<{ hours: Hour[]; pending: Hour[] | null }>(current ? `/owner/consoles/${current.id}/hours` : null);
   const [rows, setRows, cached] = useDraftValue<DayRow[]>('hours', DAYS.map(() => ({ on: false, opens_at: '08:00', closes_at: '22:00' })));
   const { busy, msg, run } = useAction();
+  const [suggestions, setSuggestions] = useState<{ starts_at: string; ends_at: string }[]>([]);
+  const date = (value: string) => new Date(value).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   useEffect(() => {
     const src = data.data?.pending ?? data.data?.hours;
     if (!src || cached) return;
@@ -114,9 +116,25 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
           </div>;
         })}
       </div>
+      {!!suggestions.length && <div aria-live="polite">
+        <strong>Faixas com vagas para revisar</strong>
+        <ul>{suggestions.map(span => <li key={span.starts_at}>{date(span.starts_at)} a {date(span.ends_at)}</li>)}</ul>
+      </div>}
       <div className="row">
         <button className="btn primary" disabled={busy || invalid || locked || data.loading} onClick={() => run(async () => {
-          const result = await put<{ pending: boolean }>(`/owner/consoles/${current.id}/hours`, { hours: rows.flatMap((r, wd) => (r.on ? [{ weekday: wd, opens_at: r.opens_at, closes_at: r.closes_at }] : [])) });
+          const payload = { hours: rows.flatMap((r, weekday) => r.on
+            ? [{ weekday, opens_at: r.opens_at, closes_at: r.closes_at }] : []) };
+          setSuggestions([]);
+          let result: { pending: boolean };
+          try {
+            if (current.approved_at) await post(`/owner/consoles/${current.id}/hours/capacity-preview`, payload);
+            result = await put<{ pending: boolean }>(`/owner/consoles/${current.id}/hours`, payload);
+          } catch (error) {
+            if (error instanceof ApiError && Array.isArray(error.data.suggestions)) {
+              setSuggestions(error.data.suggestions);
+            }
+            throw error;
+          }
           try {
             if (result.pending && !wizard) await post(`/owner/consoles/${current.id}/submit`);
             onAdvance?.();

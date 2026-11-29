@@ -35,6 +35,7 @@ const rateText = (r: { min_minutes: number | null; max_minutes: number | null; r
 function GameReview({ id, title, onClose, onPublished }: { id: string; title: string; onClose: () => void; onPublished: () => void }) {
   const game = useApi<Game>(`/admin/games/${id}`);
   const { run, msg, busy } = useAction();
+
   return <Modal title={`Cadastro de ${title}`} onClose={onClose} allowEscape>
     <div className="stack">
       {msg}
@@ -78,12 +79,25 @@ function ProgressRing({ value, total }: { value: number; total: number }) {
   </div>;
 }
 
+type AgentProjection = {
+  id: string;
+  name: string;
+  max_simultaneous_consoles: number;
+  peak: number;
+  projected_peak: number;
+  suggestions: { starts_at: string; ends_at: string }[];
+  conflicts: { starts_at: string; ends_at: string; consoles: string[] }[];
+};
+
 function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean }) {
   const [agent, setAgent] = useState(r.agent_id || '');
   const [notes, setNotes] = useState('');
   const [viewing, setViewing] = useState<Window | null>(null);
   const [tab, setTab] = useState<'summary' | 'games' | 'hours' | 'decision'>('summary');
   const { run, msg, busy } = useAction();
+  const projections = useApi<AgentProjection[]>(tab === 'decision' ? `/admin/owner-reviews/${r.id}/agent-capacity` : null);
+  const selected = projections.data?.find(item => item.id === agent);
+  const allFull = projections.data?.length && projections.data.every(item => item.conflicts.length);
   const draftGames = r.windows.filter((w) => w.game_status !== 'published');
   const psnPending = ['PS4', 'PS5'].includes(r.platform_code) && r.psn_status !== 'linked';
   const checks = reviewChecks({ ...r, agent_id: agent || r.agent_id, agent_name: agents.find((a) => a.id === agent)?.name ?? r.agent_name });
@@ -163,15 +177,41 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
       {tab === 'decision' && <div className="rv-panel" role="tabpanel"><div className="rv-decision">
         <div className="grid2">
           <Field label="Agente que vai controlar o console" hint="A aprovação vincula o console e a conta PSN a este agente."><select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!superadmin}>
-            <option value="">Selecione</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+            <option value="">Selecione</option>{projections.data?.map(item => {
+              const first = item.conflicts[0];
+              const capacity = item.max_simultaneous_consoles;
+              return <option key={item.id} value={item.id} disabled={!!first}>
+                {item.name} · {first ? `lotado de ${dateTime(first.starts_at)} a ${dateTime(first.ends_at)} (${capacity}/${capacity})`
+                    : `pico ${item.peak}/${capacity}, passará a ${item.projected_peak}/${capacity}`}
+              </option>;
+            })}</select></Field>
           <Field label="Motivo da recusa / observações" hint="Obrigatório para recusar: o proprietário vê este texto para corrigir e reenviar."><textarea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         </div>
+        {projections.error && <Alert inline kind="error">{projections.error.message}</Alert>}
+        {!!allFull && <Alert inline kind="warn">Nenhum agente tem vaga em todas as faixas. Solicite ajustes nos horários e reavalie o cadastro.</Alert>}
+        {projections.data?.filter(item => item.conflicts.length).map(item => <details key={item.id}>
+          <summary>{item.name} · Faixas sem capacidade</summary>
+          <ul>{item.conflicts.map(span => <li key={span.starts_at}>
+            {dateTime(span.starts_at)} a {dateTime(span.ends_at)} · {span.consoles.join(', ')}
+          </li>)}</ul>
+        </details>)}
         {r.status === 'changes_pending' && <p className="small muted" style={{ margin: 0 }}>O proprietário ainda está editando; aprove depois que ele reenviar.</p>}
         {psnPending && <p className="small muted" style={{ margin: 0 }}>O proprietário precisa concluir o login Sony para liberar a aprovação.</p>}
         <div className="row">
-          <button className="btn primary" disabled={busy || !superadmin || r.status !== 'submitted' || !agent || !!draftGames.length || !r.windows.length || psnPending}
+          <button className="btn primary" disabled={busy || !superadmin || r.status !== 'submitted' || !selected || !!selected.conflicts.length || !!draftGames.length || !r.windows.length || psnPending}
             onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); }, 'Console aprovado e agente vinculado.')}>
             <Check size={16} aria-hidden />Aprovar vínculo (agente + conta PSN)</button>
+          {!!allFull && <button className="btn" disabled={busy || r.status !== 'submitted'}
+            onClick={() => run(async () => {
+              const available = projections.data?.flatMap(item => item.suggestions.slice(0, 1).map(
+                span => `${item.name}: ${dateTime(span.starts_at)} a ${dateTime(span.ends_at)}`,
+              )).slice(0, 3).join('; ');
+              const suggested = 'Os agentes estão com a capacidade preenchida em parte dos horários solicitados. '
+                + (available ? `Faixas com vaga para revisar: ${available}. ` : '')
+                + 'Ajuste os horários e reenvie o cadastro para conferência.';
+              await post(`/admin/owner-reviews/${r.id}/await-capacity`, { notes: notes.trim() || suggested });
+              onDone();
+            }, 'Cadastro devolvido para ajustar os horários.')}>Devolver por falta de vaga</button>}
           <button className="btn danger" disabled={busy || notes.trim().length < 5}
             onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/reject`, { notes }); onDone(); }, 'Ajustes solicitados ao proprietário.')}>
             Recusar com motivo</button>

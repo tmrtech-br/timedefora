@@ -4,15 +4,16 @@ import { Clipboard } from 'lucide-react';
 import { Alert, Field, FieldHelp, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
-import { del, patch, post } from '@/lib/api';
+import { ApiError, del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime } from '@/lib/format';
+import { useAuth } from '@/lib/auth';
 import { DataTable, need, NewRecord, useAction, useDelete } from './common';
 import styles from './agents.module.css';
 
 const AGENT_STATUS: Record<string, string> = { online: 'online', offline: 'offline', degraded: 'instável', unknown: 'aguardando primeiro sinal' };
 
-const EMPTY_AGENT = { name: '', host_name: '', endpoint_url: '', location: '', is_simulated: false };
+const EMPTY_AGENT = { name: '', host_name: '', endpoint_url: '', location: '', is_simulated: false, max_simultaneous_consoles: '4' };
 const EMPTY_CAPTURE = { agent_id: '', manufacturer: '', model: '', device_identifier: '', input_port: 'HDMI-1', supports_simultaneous_inputs: false };
 const EMPTY_CONTROL = { agent_id: '', adapter_type: 'usb_controller_interface', identifier: '', manufacturer: '', model: '', authorized: false };
 
@@ -70,9 +71,86 @@ function formValues<T extends Record<string, string | boolean>>(initial: T, row:
 
 const CONFIG_HELP = 'Selecione a pasta que contém o config.json no PC do ConsoleAgent. Na instalação padrão, a pasta é E:\\LocadoraOnline\\locaplay\\agent. Autorize a pasta quando o navegador solicitar. O painel grava somente depois de confirmar a ação.';
 
+type AgentOccupancy = {
+  capacity: number;
+  peak: number;
+  consoles: { id: string; code: string; name: string; unrestricted_hours: boolean }[];
+  intervals: { starts_at: string; ends_at: string; consoles: string[] }[];
+};
+
+const weekDay = new Intl.DateTimeFormat('pt-BR', {
+  weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'America/Sao_Paulo',
+});
+const clock = new Intl.DateTimeFormat('pt-BR', {
+  hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo',
+});
+const dayMs = 24 * 60 * 60 * 1000;
+
+function weekStart(week: number) {
+  const local = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const day = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 3);
+  return day + (week * 7 - local.getUTCDay()) * dayMs;
+}
+
+function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
+  const { me } = useAuth();
+  const [showReport, setShowReport] = useState(false);
+  const [week, setWeek] = useState(0);
+  const canReport = me?.roles.some(role => role === 'admin' || role === 'superadmin');
+  const usage = useApi<{ starts_at: string; ends_at: string; guaranteed: number; used_consoles: string[] }[]>(
+    canReport && showReport ? `/admin/agents/${id}/capacity-report` : null,
+  );
+  if (!value) return null;
+  const start = weekStart(week);
+  return <details>
+    <summary>Pico de uso: {value.peak}/{value.capacity} · Consoles vinculados: {value.consoles.length}</summary>
+    {value.peak > value.capacity && <p role="status">Agente acima da capacidade cadastrada.</p>}
+    <ul>{value.consoles.map(console => <li key={console.id}>
+      {console.code} · {console.name}{console.unrestricted_hours && ' · sem restrição semanal'}
+    </li>)}</ul>
+    <h4>Ocupação semanal</h4>
+    <div className="row">
+      <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
+      <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+    </div>
+    <div className={styles.capacityWeek} aria-label="Ocupação semanal">
+      {Array.from({ length: 7 }, (_, day) => {
+        const startDay = start + day * dayMs;
+        const endDay = startDay + dayMs;
+        const bands = value.intervals.filter(span => Date.parse(span.starts_at) < endDay && Date.parse(span.ends_at) > startDay);
+        return <section key={startDay}>
+          <strong>{weekDay.format(startDay)}</strong>
+          {bands.length ? <ul>{bands.map(span => {
+            const full = span.consoles.length >= value.capacity;
+            const starts = Math.max(Date.parse(span.starts_at), startDay);
+            const ends = Math.min(Date.parse(span.ends_at), endDay);
+            return <li key={span.starts_at} className={full ? styles.capacityFull : undefined}>
+              {clock.format(starts)}–{ends === endDay ? '24:00' : clock.format(ends)} · {span.consoles.length}/{value.capacity}
+              {full && ' · Cheia'}<br />{span.consoles.join(', ')}
+            </li>;
+          })}</ul> : <p className="small muted">Sem ocupação</p>}
+        </section>;
+      })}
+    </div>
+    {canReport && <button type="button" className="btn sm" onClick={() => setShowReport(!showReport)}>
+      {showReport ? 'Ocultar uso recente' : 'Ver uso dos últimos sete dias'}
+    </button>}
+    {showReport && <DataTable rows={usage.data} error={usage.error?.message}
+      cols={[
+        ['Faixa', span => `${dateTime(span.starts_at)} a ${dateTime(span.ends_at)}`],
+        ['Vagas garantidas', span => String(span.guaranteed)],
+        ['Consoles usados', span => span.used_consoles.join(', ') || 'Nenhum'],
+      ]} />}
+  </details>;
+}
+
 function AgentFields({ value, onChange }: { value: typeof EMPTY_AGENT; onChange: (value: typeof EMPTY_AGENT) => void }) {
   return <>
     <Field label="Nome" help="Nome exibido no painel."><input value={value.name} onChange={(e) => onChange({ ...value, name: e.target.value })} /></Field>
+    <Field label="Consoles simultâneos que este PC suporta" required>
+      <input type="number" min={1} step={1} required value={value.max_simultaneous_consoles}
+        onChange={e => onChange({ ...value, max_simultaneous_consoles: e.target.value })} />
+    </Field>
     <Field label="Host" help="Nome de rede ou IP do computador do agente."><input maxLength={253} value={value.host_name} onChange={(e) => onChange({ ...value, host_name: e.target.value })} /></Field>
     <Field label="Endpoint do agente" help="Endereço que o FastAPI consegue alcançar. Para outro PC, use HTTPS acessível pela rede ou VPN." hint="No mesmo PC do FastAPI em homologação: http://127.0.0.1:8765"><input maxLength={500} value={value.endpoint_url} onChange={(e) => onChange({ ...value, endpoint_url: e.target.value })} placeholder="https://agente-01.vpn.local" /></Field>
     <Field label="Localização" help="Local físico do agente."><input maxLength={120} value={value.location} onChange={(e) => onChange({ ...value, location: e.target.value })} /></Field>
@@ -85,7 +163,9 @@ function agentPayload(value: typeof EMPTY_AGENT) {
   need(agent.host_name.trim(), 'Informe o host do agente.');
   const endpoint = agent.endpoint_url.trim();
   need(!endpoint || endpoint.startsWith('https://') || isLocalAgent(endpoint), 'Use HTTPS ou o endereço local do FastAPI em homologação.');
-  return { ...agent, endpoint_url: endpoint || null };
+  const capacity = Number(agent.max_simultaneous_consoles);
+  need(Number.isInteger(capacity) && capacity >= 1, 'Informe uma capacidade inteira de pelo menos 1.');
+  return { ...agent, max_simultaneous_consoles: capacity, endpoint_url: endpoint || null };
 }
 
 async function chooseConfig() {
@@ -198,6 +278,7 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
   const [password, setPassword] = useState('');
   const [summary, setSummary] = useState(initialSummary ?? '');
   const [error, setError] = useState('');
+  const [conflicts, setConflicts] = useState<AgentOccupancy['intervals']>([]);
   const [busy, setBusy] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const endpoint = String(record.endpoint_url ?? '');
@@ -207,6 +288,7 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
     if (!action || busy || deleted) return;
     setBusy(true);
     setError('');
+    setConflicts([]);
     setSummary('');
     try {
       const base = `/admin/agents/${agent.id}`;
@@ -236,6 +318,9 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
       if (action !== 'rotate') setAction('');
       onChange(action === 'rotate');
     } catch (failure) {
+      if (failure instanceof ApiError && Array.isArray(failure.data.conflicts)) {
+        setConflicts(failure.data.conflicts);
+      }
       setError(failure instanceof Error ? failure.message : 'Não foi possível executar a ação.');
     } finally { setPassword(''); setBusy(false); }
   }
@@ -251,6 +336,7 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           <dt>Status</dt><dd><StatusPill status={String(agent.status)} map={AGENT_STATUS} /></dd>
           <dt>Último heartbeat</dt><dd>{dateTime(agent.last_heartbeat_at as string)}</dd>
         </dl>
+        <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
         {!deleted && <form className="stack" onSubmit={(event) => { event.preventDefault(); void execute(); }}>
         <Field label="Ação"><select value={action} disabled={busy} onChange={(event) => {
           setAction(event.target.value);
@@ -274,6 +360,9 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
       </div>
       {summary && <p role="status">{summary}</p>}
       {error && <p role="alert" className="field invalid"><span className="err">{error}</span></p>}
+      {!!conflicts.length && <ul>{conflicts.map(span => <li key={span.starts_at}>
+        {dateTime(span.starts_at)} a {dateTime(span.ends_at)} · {span.consoles.join(', ')}
+      </li>)}</ul>}
       {showCredentials && <>
         <section className={styles.startup} aria-labelledby="agent-credentials-title">
           <h3 id="agent-credentials-title">Como aplicar os tokens</h3>
@@ -377,6 +466,11 @@ export default function Agents() {
             checked={Boolean(r.available_to_owners)} onChange={(on) => run(async () => {
               await patch(`/admin/agents/${r.id}`, { available_to_owners: on }); agents.reload();
             }, on ? 'Agente liberado para proprietários.' : 'Agente retirado da lista dos proprietários.')} />)],
+          ['Pico de uso', r => {
+            const occupancy = r.occupancy as AgentOccupancy | undefined;
+            return occupancy ? `${occupancy.peak}/${occupancy.capacity}` : '—';
+          }],
+          ['Consoles vinculados', r => String((r.occupancy as AgentOccupancy | undefined)?.consoles.length ?? '—')],
           ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <button className="btn sm" onClick={() => setSelectedAgent({ row: r })}>Ações</button>]]} />
       </section>
       <section className="card stack"><h2>Capturadoras HDMI</h2>

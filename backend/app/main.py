@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
-from .core.db import close_pool, get_pool, tx
+from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
 from .core.errors import AppError
 from .gamebridge import CONTRACT_VERSION
@@ -113,8 +113,18 @@ async def security_middleware(request: Request, call_next):
     return response
 
 
+def _record_capacity_rejection(path, error):
+    with tx() as conn:
+        audit_event(conn, 'agent.capacity_rejected', 'console_agents', error.extra.get('agent_id'),
+                    details={'path': path, 'code': error.code, **error.extra})
+
+
 @app.exception_handler(AppError)
 async def app_error(request: Request, exc: AppError):
+    if exc.code in ('agent_capacity', 'agent_runtime_capacity') and request.method != 'GET':
+        await run_in_threadpool(_record_capacity_rejection, request.url.path, exc)
+        if exc.code == 'agent_runtime_capacity':
+            log.error('Capacidade garantida indisponível: %s', exc.extra)
     headers = {'Retry-After': str(exc.extra['retry_after'])} if 'retry_after' in exc.extra else None
     return JSONResponse({'detail': exc.message, 'code': exc.code, **exc.extra}, status_code=exc.status, headers=headers)
 

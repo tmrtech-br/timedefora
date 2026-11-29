@@ -12,6 +12,7 @@ from .core.deps import Principal
 from .core.errors import AppError, forbidden
 from .core.permissions import action_key, effective_permissions_sql, is_allowed
 from .routers.admin import PairIn, run_diagnostic_batch
+from .services import agent_capacity
 
 log = logging.getLogger('locaplay.diagnostics')
 
@@ -25,17 +26,29 @@ def _claim():
               error='Execução interrompida. Inicie um novo diagnóstico.'
             where status in ('running','cancelling') and started_at<%s
         ''', (now, now - timedelta(minutes=20)))
-        return one(conn, '''
-            update console_diagnostic_runs set status='running', started_at=%s
-            where id=(
-                select j.id from console_diagnostic_runs j
-                where j.status='queued' and not exists (
-                    select 1 from game_sessions s where s.console_id=j.console_id and s.status in ('ready','active')
-                )
-                order by j.created_at limit 1 for update of j skip locked
+        job = one(conn, '''
+            select j.id, j.console_id from console_diagnostic_runs j
+            where j.status='queued' and not exists (
+                select 1 from game_sessions s where s.console_id=j.console_id and s.status in ('ready','active')
             )
+            order by j.created_at limit 1 for update of j skip locked
+        ''')
+        if not job:
+            return None
+        try:
+            agent_capacity.require_diagnostic_slot(conn, job['console_id'])
+        except AppError as exc:
+            if exc.code not in ('agent_capacity', 'agent_runtime_capacity'):
+                raise
+            conn.execute('''
+                update console_diagnostic_runs set status='failed', error=%s, finished_at=%s,
+                    pairing_code_enc=null where id=%s
+            ''', (exc.message, now, job['id']))
+            return None
+        return one(conn, '''
+            update console_diagnostic_runs set status='running', started_at=%s where id=%s
             returning id, console_id, requested_by, pairing_code_enc, test_type
-        ''', (now,))
+        ''', (now, job['id']))
 
 
 def _principal(conn, actor_id, console_id=None) -> Principal:

@@ -21,7 +21,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..services import session_feedback
+from ..services import agent_capacity, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import notifications, owner_settlements, payments, scheduling, sessions, support
 from ..services.consoles import console_ref
@@ -328,16 +328,55 @@ class AgentIn(BaseModel):
     cpu_limit_pct: int | None = None
     ram_limit_mb: int | None = None
     network_limit_mbps: int | None = None
+    max_simultaneous_consoles: int = Field(default=4, ge=1, le=2147483647, strict=True)
 
 
 @router.get('/agents')
 def agents(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         rows = all_(conn, '''select id, name, host_name, description, location, agent_version, endpoint_url, status, is_simulated,
-                                    last_heartbeat_at, cpu_limit_pct, ram_limit_mb, network_limit_mbps, created_at, available_to_owners,
+                                    last_heartbeat_at, cpu_limit_pct, ram_limit_mb, network_limit_mbps, created_at, available_to_owners, max_simultaneous_consoles,
                                     credential_hash is not null has_credential, outbound_token_enc is not null has_outbound_token
                              from console_agents order by name''')
+        for row in rows:
+            row['occupancy'] = agent_capacity.report(conn, row['id'], row['max_simultaneous_consoles'])
     return jsonable(rows)
+
+
+@router.get('/agents/{aid}/capacity-report')
+def agent_capacity_report(aid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        agent = one(conn, 'select max_simultaneous_consoles capacity from console_agents where id=%s', (aid,))
+        if not agent:
+            raise not_found()
+        return jsonable(agent_capacity.recent_usage(conn, aid, agent['capacity']))
+
+
+@router.get('/agent-capacity/rejections')
+def capacity_rejections(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(all_(conn, '''
+            select occurred_at, actor_user_id, details from audit_logs
+            where action='agent.capacity_rejected' order by occurred_at desc limit 500
+        '''))
+
+
+@router.get('/owner-reviews/{cid}/agent-capacity')
+def review_agent_capacity(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        if not one(conn, 'select id from consoles where id=%s and owner_user_id is not null and deleted_at is null', (cid,)):
+            raise not_found()
+        rows = all_(conn, 'select id, name, max_simultaneous_consoles from console_agents order by name')
+        for row in rows:
+            capacity = row['max_simultaneous_consoles']
+            before = agent_capacity.report(conn, row['id'], capacity)
+            row['peak'] = before['peak']
+            now = timeutil.now()
+            row['suggestions'] = agent_capacity.free_bands(before, now, now + timedelta(days=7))[:5]
+            projected = agent_capacity.report(conn, row['id'], capacity, candidate=cid)
+            row['projected_peak'] = projected['peak']
+            row['conflicts'] = list(agent_capacity.added_conflicts(projected, before))
+        return jsonable(rows)
 
 
 def _check_agent_endpoint(url: str | None) -> None:
@@ -366,7 +405,15 @@ def create_agent(body: AgentIn, p: Principal = Depends(ADMIN)):
 def patch_agent(aid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
     _check_agent_endpoint(str(body['endpoint_url']) if body.get('endpoint_url') else None)
     with tx() as conn:
-        row = _patch(conn, 'console_agents', aid, body, {'name', 'host_name', 'description', 'location', 'endpoint_url',
+        if 'max_simultaneous_consoles' in body:
+            capacity = body['max_simultaneous_consoles']
+            if type(capacity) is not int or not 1 <= capacity <= 2147483647:
+                raise unprocessable('validation_error', 'Informe uma capacidade inteira de pelo menos 1.',
+                                    fields={'max_simultaneous_consoles': 'Informe um inteiro maior ou igual a 1.'})
+            current = agent_capacity.lock_agent(conn, aid)
+            if capacity < current:
+                agent_capacity.validate(conn, aid, capacity=capacity)
+        row = _patch(conn, 'console_agents', aid, body, {'max_simultaneous_consoles', 'name', 'host_name', 'description', 'location', 'endpoint_url',
                                                          'cpu_limit_pct', 'ram_limit_mb', 'network_limit_mbps', 'available_to_owners'})
     row.pop('credential_hash', None)
     row.pop('outbound_token_enc', None)
@@ -734,6 +781,8 @@ def set_console_status(cid: uuid.UUID, body: StatusIn, p: Principal = Depends(OP
         else:
             cfg = one(conn, 'select validated_at from console_connection_configs where console_id=%s', (cid,))
             conn.execute('update consoles set status=%s where id=%s', ('online' if cfg and cfg['validated_at'] else 'unconfigured', cid))
+            if c['status'] == 'disabled':
+                agent_capacity.validate(conn, agent_capacity.for_console(conn, cid))
         audit_event(conn, 'console.status_changed', 'consoles', cid, reason=body.reason, details={'status': body.status})
         return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
@@ -765,6 +814,11 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
             raise conflict('has_reservations', f'Não é possível excluir: {len(fut)} reserva(s) futura(s) neste console. '
                            'Coloque em manutenção com reembolso (ou remarque as reservas) antes de excluir.',
                            reservations=[{'code': r['code'], 'starts_at': r['starts_at'].isoformat()} for r in fut])
+        if one(conn, '''
+            select 1 from reservations where console_id=%s
+            and status='pending_payment' and hold_expires_at>%s
+        ''', (cid, timeutil.now())):
+            raise conflict('has_reservations', 'Aguarde as reservas provisórias terminarem antes de excluir.')
         audit_event(conn, 'console.deleted', 'consoles', cid, reason=body.reason)
         previous = console_ref(conn, cid)
         conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (timeutil.now(), cid))
@@ -925,6 +979,11 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
         # Qualquer alteração exige nova validação completa.
         data.update({'video_validated_at': None, 'audio_validated_at': None, 'control_validated_at': None,
                      'heartbeat_validated_at': None, 'validated_at': None, 'validated_by': None, 'version': cfg['version'] + 1})
+        if connection_changed and body.agent_id != cfg['agent_id']:
+            for agent_id in sorted({cfg['agent_id'], body.agent_id} - {None}):
+                agent_capacity.lock_agent(conn, agent_id)
+            if body.agent_id:
+                agent_capacity.validate(conn, body.agent_id, candidate=cid)
         update(conn, 'console_connection_configs', cfg['id'], data)
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
                      ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
@@ -1254,6 +1313,7 @@ def set_owner_agent(cid: uuid.UUID, body: OwnerAgentIn, p: Principal = Depends(S
         if console['is_published']:
             raise conflict('console_published', 'Despublique o console antes de trocar o agente do proprietário.')
         psn_accounts._agent(conn, body.agent_id)
+        agent_capacity.validate(conn, body.agent_id, candidate=cid)
         conn.execute('''
             update consoles set owner_onboarding_agent_id=%s,
               owner_requested_psn_account_id=case when owner_onboarding_agent_id=%s then owner_requested_psn_account_id end
@@ -1289,7 +1349,16 @@ def _publish_console(cid: uuid.UUID, require_assignment: bool = False):
                 if window and window['game_status'] == 'draft':
                     raise conflict('game_pending_review', 'O jogo vinculado ainda está em revisão. Aguarde a publicação do jogo pela equipe.')
                 raise conflict('assignment_required', 'Vincule um jogo publicado a um período que ainda não terminou.')
-            conn.execute('update consoles set is_published=true where id=%s', (cid,))
+            current_agent = agent_capacity.for_console(conn, cid)
+            cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
+            target = (cfg and cfg['agent_id']) or current_agent
+            for agent_id in sorted({current_agent, target} - {None}):
+                agent_capacity.lock_agent(conn, agent_id)
+            previous = agent_capacity.snapshot(conn, current_agent)
+            conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
+            published_agent = agent_capacity.for_console(conn, cid)
+            agent_capacity.validate(conn, published_agent,
+                                    previous=previous if current_agent == published_agent else None)
             audit_event(conn, 'console.published', 'consoles', cid)
             return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
     except psycopg.errors.CheckViolation:
@@ -1299,7 +1368,7 @@ def _publish_console(cid: uuid.UUID, require_assignment: bool = False):
 @router.post('/consoles/{cid}/unpublish')
 def unpublish_console(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        conn.execute('update consoles set is_published=false where id=%s', (cid,))
+        conn.execute('update consoles set is_published=false, agent_capacity_released=true where id=%s', (cid,))
         return {'ok': True, 'message': 'Console despublicado. Reservas existentes foram mantidas; novas vendas bloqueadas.'}
 
 
@@ -1319,6 +1388,8 @@ def set_hours(cid: uuid.UUID, body: HoursIn, p: Principal = Depends(ADMIN)):
         console = one(conn, 'select operating_starts_at, operating_ends_at from consoles where id=%s and deleted_at is null for update', (cid,))
         if not console:
             raise not_found()
+        agent = agent_capacity.for_console(conn, cid)
+        previous = agent_capacity.snapshot(conn, agent)
         if update_bounds:
             if a and any(r['starts_at'] < a or r['ends_at'] > b for r in _future_paid(conn, console_id=cid)):
                 raise conflict('affected_reservations', 'O período informado excluiria reservas existentes.')
@@ -1332,6 +1403,7 @@ def set_hours(cid: uuid.UUID, body: HoursIn, p: Principal = Depends(ADMIN)):
             if not 0 <= wd <= 6 or o >= c:
                 raise unprocessable('validation_error', 'Horário inválido.')
             insert(conn, 'console_operating_hours', {'console_id': cid, 'weekday': wd, 'opens_at': o, 'closes_at': c})
+        agent_capacity.validate(conn, agent, previous=previous)
     return {'ok': True}
 
 
@@ -1403,6 +1475,8 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
                     status = 'pending_review'                  # console aprovado: a nova janela aguarda a equipe
                     conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (c['id'],))
             _check_platform(conn, body.console_id, body.game_id)
+            agent = agent_capacity.for_console(conn, body.console_id)
+            previous = agent_capacity.snapshot(conn, agent)
             for i in range(count):
                 off = step * i if step else timedelta(0)
                 s, e = body.starts_at + off, body.ends_at + off
@@ -1414,6 +1488,8 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
                     'notes': body.notes + (' [há manutenção/bloqueio dentro desta janela]' if blk else ''),
                     'created_by': actor_id, 'updated_by': actor_id})
                 created.append(row)
+            agent_capacity.validate(conn, agent, previous=previous,
+                                    candidate=body.console_id if status == 'pending_review' else None)
     except psycopg.errors.ExclusionViolation:
         raise conflict('overlap', 'Conflito: este console já possui um jogo vinculado em parte deste período.')
     return jsonable(created if count > 1 else created[0])
@@ -1441,8 +1517,11 @@ def patch_assignment(aid: uuid.UUID, body: AssignmentPatch, p: Principal = Depen
             affected = [r for r in all_(conn, """select * from reservations where assignment_id=%s and status in ('pending_payment','confirmed','active')""", (aid,))
                         if not (r['starts_at'] >= s and r['ends_at'] <= e)]
             _resolve_affected(conn, affected, body.resolution, body.reason, p.user_id)
+            agent = agent_capacity.for_console(conn, a['console_id'])
+            previous = agent_capacity.snapshot(conn, agent)
             row = update(conn, 'console_game_assignments', aid, {k: v for k, v in {'starts_at': s, 'ends_at': e, 'notes': body.notes,
                                                                                    'updated_by': p.user_id}.items() if v is not None})
+            agent_capacity.validate(conn, agent, previous=previous)
             audit_event(conn, 'assignment.changed', 'console_game_assignments', aid, reason=body.reason)
             return jsonable(row)
     except psycopg.errors.ExclusionViolation:
@@ -2568,8 +2647,14 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             known = {r['code'] for r in conn.execute('select code from platforms').fetchall()}
             if not all(isinstance(v, str) and v in known for v in body.value):
                 raise unprocessable('validation_error', 'Plataforma desconhecida.')
+        occupancy_before = {}
+        if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
+            agents = all_(conn, 'select id from console_agents order by id')
+            occupancy_before = {row['id']: agent_capacity.snapshot(conn, row['id']) for row in agents}
         conn.execute('''insert into global_settings(key, value, updated_by) values (%s,%s,%s)
                         on conflict (key) do update set value=excluded.value, updated_by=excluded.updated_by''', (key, Jsonb(body.value), p.user_id))
+        for agent_id, before in occupancy_before.items():
+            agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value})
     return {'ok': True}
 
@@ -2680,11 +2765,12 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
             if not agent:
                 raise unprocessable('agent_required', 'Escolha o agente que vai controlar este console.')
             psn_accounts._agent(conn, agent)
+            agent_capacity.validate(conn, agent, candidate=cid)
             if c['platform_code'] in ('PS4', 'PS5') and account['agent_id'] not in (None, agent):
                 raise conflict('psn_agent_mismatch', 'Escolha o agente já vinculado à conta PSN ou solicite a correção do vínculo.')
             if body.agent_id and c['is_published'] and str(body.agent_id) != str(c['owner_onboarding_agent_id'] or c['cfg_agent']):
                 raise conflict('console_published', 'Despublique o console antes de trocar o agente.')
-            conn.execute('update consoles set owner_onboarding_agent_id=%s where id=%s', (agent, cid))
+            conn.execute('update consoles set owner_onboarding_agent_id=%s, agent_capacity_released=false where id=%s', (agent, cid))
             # Conta PSN pedida pelo proprietário passa a usar o agente aprovado (o login Sony é feito por ele).
             if c['owner_requested_psn_account_id']:
                 try:
@@ -2713,6 +2799,27 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
             _notify_owner_review(conn, cid, True, body.notes)
     except psycopg.errors.ExclusionViolation:
         raise conflict('overlap', 'Uma janela pedida pelo proprietário conflita com outra já ativa neste console. Recuse e peça ajuste.')
+    return {'ok': True}
+
+
+@router.post('/owner-reviews/{cid}/await-capacity')
+def return_for_capacity(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = Depends(ADMIN)):
+    notes = body.notes.strip()
+    if len(notes) < 5:
+        raise unprocessable('notes_required', 'Informe ao proprietário quais horários precisam de ajuste.')
+    with tx(p.user_id) as conn:
+        row = one(conn, '''
+            select id from consoles where id=%s and owner_user_id is not null
+            and owner_review_status='submitted' and deleted_at is null for update
+        ''', (cid,))
+        if not row:
+            raise conflict('not_submitted', 'O console precisa estar em análise.')
+        conn.execute('''
+            update consoles set owner_review_status='changes_pending', owner_review_notes=%s,
+            owner_reviewed_at=%s, owner_reviewed_by=%s where id=%s
+        ''', (notes, timeutil.now(), p.user_id, cid))
+        audit_event(conn, 'owner.console_awaiting_capacity', 'consoles', cid, reason=notes)
+        _notify_owner_review(conn, cid, False, notes)
     return {'ok': True}
 
 

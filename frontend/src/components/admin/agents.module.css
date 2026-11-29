@@ -57,3 +57,25 @@
 @media (max-width: 760px) {
   .overview { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
+
+.capacityWeek {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 8px;
+  margin-block: 12px;
+}
+
+.capacityWeek section {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.capacityWeek ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.capacityWeek li { padding-block: 3px; font-size: .8rem; }
+.capacityFull { font-weight: 700; color: var(--warn, #eab65a); }

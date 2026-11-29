@@ -16,7 +16,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import owners as owner_program
+from ..services import agent_capacity, owners as owner_program
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -700,7 +700,7 @@ def save_network_test(console_id: UUID, body: NetworkTestIn, p: Principal = Depe
 def owner_unpublish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
         owned_console(conn, console_id, p.user_id, allow_published=True)
-        conn.execute('update consoles set is_published=false where id=%s', (console_id,))
+        conn.execute('update consoles set is_published=false, agent_capacity_released=true where id=%s', (console_id,))
         audit_event(conn, 'owner.console_unpublished', 'consoles', console_id)
     return {'ok': True, 'message': 'Console fora do ar para novas reservas. As já pagas continuam valendo.'}
 
@@ -871,6 +871,18 @@ def apply_hours(conn, console_id, hours: list[dict]) -> None:
                                                  'opens_at': h['opens_at'], 'closes_at': h['closes_at']})
 
 
+@router.post('/consoles/{console_id}/hours/capacity-preview')
+def preview_hours(console_id: UUID, body: HoursIn, p: Principal = Depends(enrolled_owner)):
+    hours = _valid_hours(body.hours)
+    with tx() as conn:
+        row = owned_console(conn, console_id, p.user_id)
+        if row['owner_approved_at'] is not None:
+            agent = agent_capacity.for_console(conn, console_id)
+            previous = agent_capacity.snapshot(conn, agent)
+            agent_capacity.validate(conn, agent, candidate=console_id, candidate_hours=hours, previous=previous)
+    return {'ok': True}
+
+
 @router.put('/consoles/{console_id}/hours')
 def put_hours(console_id: UUID, body: HoursIn, p: Principal = Depends(enrolled_owner)):
     hours = _valid_hours(body.hours)
@@ -880,6 +892,9 @@ def put_hours(console_id: UUID, body: HoursIn, p: Principal = Depends(enrolled_o
             conn.execute('''update consoles set owner_review_status='changes_pending',
                             owner_pending = owner_pending || jsonb_build_object('hours', %s::jsonb, 'availability_saved', true) where id=%s''',
                          (json.dumps(hours), console_id))
+            agent = agent_capacity.for_console(conn, console_id)
+            previous = agent_capacity.snapshot(conn, agent)
+            agent_capacity.validate(conn, agent, candidate=console_id, previous=previous)
             return {'hours': hours, 'pending': True}
         apply_hours(conn, console_id, hours)
         conn.execute("update consoles set owner_pending=owner_pending || '{\"availability_saved\":true}'::jsonb where id=%s", (console_id,))
