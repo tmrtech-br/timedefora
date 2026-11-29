@@ -116,7 +116,7 @@ function Player() {
     try { const coarse = window.matchMedia('(pointer: coarse)').matches; setTouchMode(coarse); setIsMobile(coarse); } catch { /* sem matchMedia */ }
   }, []);
   const fullScreen = useCallback(() => {
-    if (touchMode) {
+    if (isMobile) {
       const next = !mobileFull;
       setMobileFull(next);
       if (next) {
@@ -127,7 +127,7 @@ function Player() {
     }
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else void area.current?.requestFullscreen?.().catch(() => {});
-  }, [touchMode, mobileFull]);
+  }, [isMobile, mobileFull]);
   const toggleSound = useCallback(() => {
     const video = screen.current?.querySelector('video');
     if (!video) return;
@@ -320,9 +320,14 @@ function Player() {
         </section>
       ) : (
         <>
-          {isMobile && !mobileFull && <Alert kind="info"><span>Para jogar no celular, <b>coloque o aparelho na horizontal</b> e toque em <b>Tela cheia</b>.{' '}
-            <button className="btn sm" onClick={fullScreen}><Maximize size={14} aria-hidden />Tela cheia</button></span></Alert>}
-          <div className={`play-area${side ? ' with-support' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
+          {isMobile && !mobileFull && (
+            <div className="alert info play-mobile-guide">
+              <p>Para jogar no celular, <b>coloque o aparelho na horizontal</b> e toque em <b>Tela cheia</b>.</p>
+              <button type="button" className="btn sm" onClick={fullScreen}><Maximize size={14} aria-hidden />Tela cheia</button>
+            </div>
+          )}
+          <div className={`play-area${side ? ' with-support' : ''}${isMobile ? ' touch-device' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
+            {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
                 ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} onToggleSound={toggleSound} onStats={setVstats} />
