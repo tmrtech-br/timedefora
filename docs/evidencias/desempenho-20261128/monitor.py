@@ -23,7 +23,10 @@ API_PID = int(sys.argv[6]) if len(sys.argv) > 6 else None
 METRICS_LOG = sys.argv[7] if len(sys.argv) > 7 else None
 METRICS_FIELDS = frozenset(('stream_id', 'codec', 'perfil_nivel', 'encoder', 'preset', 'decoder', 'resolucao',
                             'fps_recebido', 'fps_enviado', 'bitrate_alvo_bps', 'bitrate_efetivo_bps', 'encode_media_ms',
-                            'encode_p95_ms', 'quadros_sem_payload', 'rota_ice', 'aparelho', 'limite_taxa', 'ctr_nativo'))
+                            'encode_p95_ms', 'quadros_sem_payload', 'rota_ice', 'aparelho', 'limite_taxa', 'ctr_nativo',
+                            'rede_relatorios', 'rede_pacotes_perdidos', 'rede_perda_max_pct', 'rede_jitter_max_ms',
+                            'rede_rtt_ms', 'pedidos_quadro_chave', 'reenvios_pedidos', 'reenvios_pacotes',
+                            'banda_estimada_min_bps', 'banda_estimada_ultima_bps', 'rtcp_silencio_max_s'))
 
 
 def role(p, name):

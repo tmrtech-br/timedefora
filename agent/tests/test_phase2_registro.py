@@ -35,6 +35,8 @@ def test_coletor_aceita_todos_os_campos_do_registro():
     source = MONITOR.read_text(encoding='utf-8')
     start = source.index('METRICS_FIELDS')
     allowed = source[start:source.index('))', start)]
-    for key in [*_row(True), 'aparelho', 'decoder', 'fps_recebido', 'rota_ice', 'ctr_nativo']:
+    from consoleagent.media_telemetry import NetworkTelemetry
+    rede = NetworkTelemetry(1).snapshot(None)
+    for key in [*_row(True), *rede, 'aparelho', 'decoder', 'fps_recebido', 'rota_ice', 'ctr_nativo']:
         assert f"'{key}'" in allowed, key
     json.dumps(_row(True))

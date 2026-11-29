@@ -11,8 +11,96 @@ from collections import deque
 log = logging.getLogger(__name__)
 
 
+class NetworkTelemetry:
+    """Rede vista pelo aparelho do jogador, a partir dos relatórios RTCP do navegador. Só números agregados."""
+
+    def __init__(self, ssrc, now=time.monotonic):
+        self.ssrc, self._now = ssrc, now
+        self.last_seen = now()
+        self.lost_total = self.lost_reported = 0
+        self._reset()
+
+    def _reset(self):
+        self.reports = self.keyframe_requests = self.nacks = self.nack_packets = 0
+        self.fraction_max = self.jitter_max = self.remb_min = self.remb_last = None
+        self.silence_max = 0.0
+
+    def record(self, packet):
+        from aiortc import rtp
+
+        if not isinstance(packet, (rtp.RtcpRrPacket, rtp.RtcpSrPacket, rtp.RtcpRtpfbPacket, rtp.RtcpPsfbPacket)):
+            return
+        now = self._now()
+        self.silence_max = max(self.silence_max, now - self.last_seen)
+        self.last_seen = now
+        if isinstance(packet, (rtp.RtcpRrPacket, rtp.RtcpSrPacket)):
+            for report in packet.reports:
+                if report.ssrc != self.ssrc:
+                    continue
+                self.reports += 1
+                self.lost_total = report.packets_lost
+                self.fraction_max = max(self.fraction_max or 0, report.fraction_lost)
+                self.jitter_max = max(self.jitter_max or 0, report.jitter)
+        elif isinstance(packet, rtp.RtcpRtpfbPacket):
+            if packet.fmt == rtp.RTCP_RTPFB_NACK:
+                self.nacks += 1
+                self.nack_packets += len(packet.lost)
+        elif packet.fmt in (rtp.RTCP_PSFB_PLI, rtp.RTCP_PSFB_FIR):
+            self.keyframe_requests += 1
+        elif packet.fmt == rtp.RTCP_PSFB_APP:
+            try:
+                bitrate, ssrcs = rtp.unpack_remb_fci(packet.fci)
+            except ValueError:
+                return
+            if self.ssrc in ssrcs:
+                self.remb_last = bitrate
+                self.remb_min = bitrate if self.remb_min is None else min(self.remb_min, bitrate)
+
+    def snapshot(self, rtt):
+        lost = max(0, self.lost_total - self.lost_reported)
+        self.lost_reported = self.lost_total
+        row = {
+            'rede_relatorios': self.reports,
+            'rede_pacotes_perdidos': lost,
+            'rede_perda_max_pct': None if self.fraction_max is None else round(self.fraction_max * 100 / 256, 1),
+            'rede_jitter_max_ms': None if self.jitter_max is None else round(self.jitter_max / 90, 1),  # relógio de vídeo: 90 kHz
+            'rede_rtt_ms': None if rtt is None or not self.reports else round(rtt * 1000, 1),
+            'pedidos_quadro_chave': self.keyframe_requests,
+            'reenvios_pedidos': self.nacks,
+            'reenvios_pacotes': self.nack_packets,
+            'banda_estimada_min_bps': self.remb_min,
+            'banda_estimada_ultima_bps': self.remb_last,
+            # maior intervalo sem nenhum relatório do aparelho (continua contando entre janelas)
+            'rtcp_silencio_max_s': round(max(self.silence_max, self._now() - self.last_seen), 1),
+        }
+        self._reset()
+        return row
+
+
+def observe_network(sender, metrics):
+    """Conta os relatórios antes de o aiortc tratá-los; uma falha na medição nunca interrompe o tratamento."""
+    original = getattr(sender, '_handle_rtcp_packet', None)
+    ssrc = getattr(sender, '_ssrc', None)
+    if original is None or ssrc is None:
+        log.warning('Medição de rede indisponível nesta versão do aiortc.')
+        return
+    metrics.network = NetworkTelemetry(ssrc)
+    metrics.rtt_source = lambda: getattr(sender, '_RTCRtpSender__rtt', None)
+
+    async def handle(packet):
+        await original(packet)
+        try:
+            metrics.network.record(packet)
+        except Exception:  # noqa: BLE001 - medição não pode afetar o vídeo
+            log.debug('Relatório de rede ignorado pela medição.', exc_info=True)
+
+    sender._handle_rtcp_packet = handle
+
+
 class VideoTelemetry:
     def __init__(self):
+        self.network = None
+        self.rtt_source = lambda: None
         self.encode_ms = deque(maxlen=900)
         self.stream_id = uuid.uuid4().hex
         self.size = [0, 0]
@@ -46,6 +134,8 @@ class VideoTelemetry:
             'quadros_sem_payload': self.empty, 'resolucao': self.size, 'limite_taxa': self.limit_bitrate,
         }
         self.frames = self.bytes = self.empty = 0
+        if self.network is not None:
+            row.update(self.network.snapshot(self.rtt_source()))
         return row
 
 
@@ -113,6 +203,7 @@ def observe_sender(sender, metrics, encoder_factory=None):
         return result
 
     sender._next_encoded_frame = next_frame
+    observe_network(sender, metrics)
     return True
 
 
