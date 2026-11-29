@@ -144,20 +144,6 @@ def make_audio_track():
     return LoopbackAudioTrack()
 
 
-def set_bitrate(max_kbps: int) -> None:
-    """A biblioteca limita o vídeo a 1,5 Mbps (VP8) / 3 Mbps (H.264) — pouco para 720p de jogo. Ajusta teto e partida;
-    o navegador continua regulando dentro desse intervalo conforme a rede do jogador (controle de congestionamento)."""
-    try:
-        from aiortc.codecs import h264, vpx
-    except ImportError:
-        return
-    top = max(1000, int(max_kbps)) * 1000
-    for mod in (vpx, h264):
-        mod.MAX_BITRATE = top
-        mod.DEFAULT_BITRATE = min(top, 2_500_000)
-        mod.MIN_BITRATE = min(mod.MIN_BITRATE, top)
-
-
 class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
@@ -168,7 +154,7 @@ class WebRtcHub:
         self.experimental_h264_passthrough = experimental_h264_passthrough
         self.peers: dict[str, dict] = {}
         self._negotiating: dict[str, asyncio.Lock] = {}
-        set_bitrate(max_kbps)
+        self.max_kbps = max_kbps
 
     async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None) -> tuple[dict, str]:
         """Uma negociação por console de cada vez.
@@ -247,7 +233,9 @@ class WebRtcHub:
         entry['video'] = encoded or make_video_track(link.video_frame, self.max_width)
         video_sender = pc.addTrack(entry['video'])
         metrics = VideoTelemetry()
-        observed = observe_sender(video_sender, metrics)
+        from .video_encoder import encoder_for
+        max_kbps = offer.get('max_kbps', self.max_kbps)
+        observed = observe_sender(video_sender, metrics, lambda codec: encoder_for(codec, max_kbps))
         if encoded is not None:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)

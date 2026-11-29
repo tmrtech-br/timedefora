@@ -26,3 +26,34 @@ def test_telemetry_aggregates_without_copying_ice_addresses():
     )
     ice = SimpleNamespace(_connection=SimpleNamespace(_nominated={1: pair}))
     assert ice_route(ice) == 'turn'
+
+
+def test_audio_monitor_does_not_consume_player_queue():
+    from consoleagent.links import _make_receiver
+
+    a, b = _make_receiver(object), _make_receiver(object)
+    a.handle_audio('audio_a')
+    b.handle_audio('audio_b')
+    assert a.audio_snapshot() == ['audio_a']
+    assert a.pop_audio() == 'audio_a'
+    assert a.audio_snapshot() == ['audio_a']
+    assert b.pop_audio() == 'audio_b'
+
+
+def test_two_encoder_limits_with_concurrent_feedback():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from aiortc.codecs import h264, vpx
+    from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+    from consoleagent.video_encoder import encoder_for
+
+    for module, codec_name in ((h264, 'H264'), (vpx, 'VP8')):
+        codec = RTCRtpCodecParameters(mimeType=f'video/{codec_name}', clockRate=90000)
+        original_limit = module.MAX_BITRATE
+        a = encoder_for(codec, 1200)
+        b = encoder_for(codec, 5000)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda encoder: setattr(encoder, 'target_bitrate', 4_000_000), (a, b)))
+        assert a.target_bitrate == 1_200_000
+        assert b.target_bitrate == 4_000_000
+        assert module.MAX_BITRATE == original_limit

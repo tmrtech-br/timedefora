@@ -640,6 +640,7 @@ def _make_receiver(AVReceiver):
             self.last_video_at = 0.0
             self.created_at = time.monotonic()
             self._audio = deque(maxlen=50)
+            self._monitor_audio = deque(maxlen=50)
             self._lock = threading.Lock()
 
         def handle_video_data(self, buf):
@@ -656,12 +657,11 @@ def _make_receiver(AVReceiver):
         def handle_audio(self, frame):
             with self._lock:
                 self._audio.append(frame)
+                self._monitor_audio.append(frame)
 
         def audio_snapshot(self):
             with self._lock:
-                out = list(self._audio)
-                self._audio.clear()
-            return out
+                return list(self._monitor_audio)
 
         def pop_audio(self):
             with self._lock:
