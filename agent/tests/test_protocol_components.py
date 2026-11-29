@@ -309,6 +309,9 @@ def test_encoded_h264_buffer_preserves_order_and_recovers_only_on_idr():
     assert not q.push(p)
     assert q.push(idr)
     assert q.next_frame(2)[1] == sps_pps + idr
+    q.discontinuity()
+    assert q.push(sps_pps[:6] + idr)
+    assert q.next_frame(0)[1] == sps_pps + idr
 
 
 @pytest.mark.asyncio

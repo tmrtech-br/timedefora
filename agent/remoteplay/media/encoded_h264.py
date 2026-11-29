@@ -62,8 +62,8 @@ class EncodedH264Buffer:
                 self.dropped += 1
                 return False
             if 5 in types:
-                if not {7, 8}.issubset(types):
-                    raw = b''.join(self._parameters[kind] for kind in (7, 8) if kind not in types) + raw
+                raw = (self._parameters[7] + self._parameters[8]
+                       + b''.join(unit for kind, unit in units if kind not in (7, 8)))
                 self._needs_idr = False
             self._counter += 1
             self._frames.append((self._counter, raw, time.monotonic() if arrival is None else arrival))
