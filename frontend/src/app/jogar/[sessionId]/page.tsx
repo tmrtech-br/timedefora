@@ -10,6 +10,7 @@ import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import SupportPanel from '@/components/SupportPanel';
 import SessionRating from '@/components/SessionRating';
+import RotateHint from '@/components/RotateHint';
 import { GAMEPAD_BUTTONS } from '@/components/InputTester';
 import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
 import { csrfToken, post } from '@/lib/api';
@@ -295,6 +296,7 @@ function Player() {
     <div className="stack">
       <div className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
         <div className={`countdown${!ended && left <= 60 ? ' urgent' : ''}`} style={{ fontSize: 34 }} aria-live="polite">{duration(left)}</div></div>
+      <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
       {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
