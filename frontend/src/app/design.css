@@ -241,3 +241,13 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   .hero-dots { flex-wrap: wrap; }
   .hero-dots button { width: 22px; }
 }
+
+/* ---------- Alinhamento dos cartoes de jogo ---------- */
+/* Plataforma e fila sempre em uma linha; a etiqueta "Em breve" nao muda a altura. */
+.game-card .game-meta { flex-wrap: nowrap; align-items: center; gap: 8px; height: 22px; }
+.game-card .game-meta > span { flex-shrink: 0; white-space: nowrap; }
+.game-card .game-meta > .game-platform { flex-shrink: 1; min-width: 0; }
+.game-platform > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-platform > svg { flex-shrink: 0; }
+/* No catalogo o texto de preco fica fora do cartao: cartoes e textos da mesma fileira dividem as mesmas alturas. */
+.games-grid > div:has(> .game-card) { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }

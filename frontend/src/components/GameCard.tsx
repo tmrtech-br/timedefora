@@ -5,7 +5,7 @@ import type { GameCard as G } from '@/lib/types';
 import { rememberGamePreview } from '@/lib/gamePreview';
 
 export function platformLabel(g: G) {
-  return g.platforms.map((p) => (p.code === 'SWITCH' ? 'Nintendo Switch' : p.code === 'XBOX_SERIES' ? 'Xbox Series' : p.code)).join(' · ') || '—';
+  return g.platforms.map((p) => (p.code === 'SWITCH' ? 'Switch' : p.code === 'XBOX_SERIES' ? 'Xbox Series' : p.code)).join(' · ') || '—';
 }
 
 export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void }) {
@@ -23,7 +23,7 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
       <div className="game-info">
         <strong title={g.title}>{g.title}</strong>
         <div className="game-meta">
-          <span><Gamepad2 aria-hidden />{platformLabel(g)}</span>
+          <span className="game-platform" title={platformLabel(g)}><Gamepad2 aria-hidden /><span>{platformLabel(g)}</span></span>
           {g.coming_soon ? <span className="soon-label">Em breve</span> : <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>}
         </div>
         <Link className="btn-card" href={`/jogos/${g.slug}`} onClick={() => rememberGamePreview(g)} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
