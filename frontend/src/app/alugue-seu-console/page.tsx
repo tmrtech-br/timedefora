@@ -2,10 +2,10 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import {
-  ArrowRight, BadgeCheck, CalendarClock, CircleCheckBig, Clock3, Gamepad2, Headphones, Lock, PiggyBank, Plug, Rocket,
+  ArrowRight, BadgeCheck, CalendarClock, CircleCheckBig, Gamepad2, Headphones, Lock, PiggyBank, Plug,
   ShieldAlert, ShieldCheck, Sparkles, UserRoundCheck, Wallet, Wifi, Zap,
 } from 'lucide-react';
-import { ConsoleCashArt } from '@/components/DeviceArt';
+import ConsoleRentArt from '@/components/ConsoleRentArt';
 import { Alert } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { isStaff, useAuth } from '@/lib/auth';
@@ -18,7 +18,7 @@ const STEPS = [
   { icon: ShieldCheck, title: 'Aceite os termos', text: 'Leia cada cláusula, marque o aceite e confirme com a sua senha. O portal do proprietário é liberado.' },
   { icon: Plug, title: 'Cadastre o console', text: 'Informe o console, conecte a conta PSN, escolha os jogos, o preço e os horários livres.' },
   { icon: BadgeCheck, title: 'Aprovação e teste', text: 'A equipe confere tudo e faz um teste de conexão. Depois de aprovado, você publica.' },
-  { icon: Wallet, title: 'Receba por sessão', text: 'A cada sessão concluída, sua parte cai por Pix na conta que você cadastrou — e chega um e-mail com os detalhes.' },
+  { icon: Wallet, title: 'Receba por sessão', text: 'A cada sessão concluída, sua parte cai por Pix na conta que você cadastrou, e chega um e-mail com os detalhes.' },
 ];
 
 const BENEFITS = [
@@ -34,9 +34,23 @@ const NEEDS = [
   { icon: Gamepad2, text: 'PlayStation 4 ou PlayStation 5 próprio, com os jogos que deseja oferecer' },
   { icon: Wifi, text: 'Internet estável (de preferência cabo), com teste de velocidade feito pelo portal' },
   { icon: Plug, text: 'Console ligado ou em repouso com “Permanecer conectado” nos horários disponíveis' },
-  { icon: UserRoundCheck, text: 'Conta PSN ativa — recomendamos uma conta dedicada ao aluguel' },
+  { icon: UserRoundCheck, text: 'Conta PSN ativa. Recomendamos uma conta dedicada ao aluguel' },
   { icon: Wallet, text: 'Chave Pix ou conta bancária em seu nome para receber os repasses' },
 ];
+
+/** Barra do simulador: controle nativo (teclado e toque), com o valor em destaque e os limites embaixo. */
+function Slider({ id, label, min, max, value, onChange, format }: {
+  id: string; label: string; min: number; max: number; value: number; onChange: (value: number) => void; format: (value: number) => string;
+}) {
+  return (
+    <div className="rent-range">
+      <div className="rent-range-head"><label htmlFor={id}>{label}</label><b aria-hidden>{format(value)}</b></div>
+      <input id={id} type="range" min={min} max={max} value={value} aria-valuetext={format(value)} onChange={(e) => onChange(Number(e.target.value))}
+        style={{ '--p': (value - min) / (max - min) } as React.CSSProperties} />
+      <div className="rent-range-limits" aria-hidden><span>{format(min)}</span><span>{format(max)}</span></div>
+    </div>
+  );
+}
 
 export default function RentYourConsole() {
   const { me } = useAuth();
@@ -76,7 +90,7 @@ export default function RentYourConsole() {
         <div className="rent-hero-copy">
           <span className="legal-eyebrow">Programa de proprietários timedefora</span>
           <h1>Seu console parado pode <span>pagar as suas contas.</span></h1>
-          <p>Alugue o tempo ocioso do seu PlayStation para jogadores de todo o Brasil. Você escolhe quando, quais jogos e quanto cobrar — e recebe <b>{share.toLocaleString('pt-BR')}%</b> de cada sessão, por Pix.</p>
+          <p>Alugue o tempo ocioso do seu PlayStation para jogadores de todo o Brasil. Você escolhe quando, quais jogos e quanto cobrar. Você recebe <b>{share.toLocaleString('pt-BR')}%</b> de cada sessão, por Pix.</p>
           <div className="rent-hero-actions">{cta}<a className="btn-ghost" href="#como-funciona">Como funciona</a></div>
           {state === 'done' && <Alert kind="ok">Recebemos seu interesse! Nossa equipe foi avisada por e-mail. Você já pode aderir pelo portal.</Alert>}
           {state === 'already' && <Alert kind="info">Seu interesse já estava registrado. Continue pela adesão no portal.</Alert>}
@@ -88,17 +102,15 @@ export default function RentYourConsole() {
             <li><CircleCheckBig size={16} aria-hidden />Pix a cada sessão</li>
           </ul>
         </div>
-        <div className="rent-hero-art"><ConsoleCashArt /></div>
+        <div className="rent-hero-art"><ConsoleRentArt /></div>
       </section>
 
       <section className="rent-calc" aria-labelledby="calc-title">
         <div>
           <h2 id="calc-title"><PiggyBank size={22} aria-hidden />Simule seus ganhos</h2>
           <p className="muted">Estimativa para 30 dias. O preço é definido por você e aprovado pela equipe.</p>
-          <label className="rent-range">Horas alugadas por dia <b>{hours} h</b>
-            <input type="range" min={1} max={12} value={hours} onChange={(e) => setHours(Number(e.target.value))} /></label>
-          <label className="rent-range">Preço por hora para o jogador <b>{money(price * 100)}</b>
-            <input type="range" min={5} max={30} value={price} onChange={(e) => setPrice(Number(e.target.value))} /></label>
+          <Slider id="rent-hours" label="Horas alugadas por dia" min={1} max={12} value={hours} onChange={setHours} format={(v) => `${v} h`} />
+          <Slider id="rent-price" label="Preço por hora para o jogador" min={5} max={30} value={price} onChange={setPrice} format={(v) => money(v * 100)} />
         </div>
         <div className="rent-calc-result">
           <small>Você poderia receber cerca de</small>
@@ -127,29 +139,39 @@ export default function RentYourConsole() {
         </div>
         <div className="rent-split">
           <h2>Como o valor é dividido</h2>
-          <div className="rent-split-bar" role="img" aria-label={`Proprietário ${share}%, plataforma ${100 - share}%`}>
-            <span style={{ width: `${share}%` }}>Você · {share.toLocaleString('pt-BR')}%</span>
-            <span style={{ width: `${100 - share}%` }}>Plataforma · {(100 - share).toLocaleString('pt-BR')}%</span>
+          <div className="rent-split-bar" aria-hidden>
+            <span style={{ width: `${share}%` }} />
+            <span style={{ width: `${100 - share}%` }} />
           </div>
+          <dl className="rent-split-legend">
+            <div><dt>Você</dt><dd>{share.toLocaleString('pt-BR')}%</dd></div>
+            <div><dt>Plataforma</dt><dd>{(100 - share).toLocaleString('pt-BR')}%</dd></div>
+          </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
-            Sem chave Pix ou conta cadastrada não há envio — os valores ficam guardados até você cadastrar.</p>
+            Sem chave Pix ou conta cadastrada não há envio. Os valores ficam guardados até você cadastrar.</p>
         </div>
       </section>
 
-      <section className="rent-risk">
+      <section className="rent-final">
+        <h2>Pronto para fazer seu console trabalhar por você?</h2>
+        <p>Depois da aprovação, você publica o console e recebe por cada sessão concluída.</p>
+        <div className="rent-final-actions">
+          {cta}
+          <Link className="rent-support-btn" href="/suporte">
+            <span className="rent-support-icon" aria-hidden><Headphones size={18} /></span>
+            Falar com o suporte
+            <ArrowRight className="rent-support-arrow" size={17} aria-hidden />
+          </Link>
+        </div>
+        <p className="rent-final-risk"><ShieldAlert size={16} aria-hidden /><span>Antes de aderir, <a href="#risco-psn">leia o risco para sua conta PSN</a>.</span></p>
+      </section>
+
+      <section className="rent-risk" id="risco-psn">
         <ShieldAlert size={26} aria-hidden />
         <div><h2>Transparência: o risco da conta PSN</h2>
           <p>Os termos da PlayStation Network são da Sony e proíbem uso comercial e compartilhamento de acesso. Por isso a Sony pode suspender ou banir a conta
             (e até o console) usados no aluguel. Recomendamos uma conta dedicada, sem cartão salvo. Tudo isso está nos{' '}
             <Link className="link-purple" href="/proprietario">termos do proprietário</Link>, que você aceita cláusula por cláusula antes de começar.</p></div>
-      </section>
-
-      <section className="rent-final">
-        <Rocket size={30} aria-hidden />
-        <h2>Pronto para fazer seu console trabalhar por você?</h2>
-        <p>Leva poucos minutos para começar: console ligado, jogadores chegando e Pix caindo na sua conta.</p>
-        {cta}
-        <p className="small dim"><Clock3 size={13} aria-hidden /> Dúvidas? Fale com o <Link className="link-purple" href="/suporte">suporte</Link>.</p>
       </section>
     </div>
   );

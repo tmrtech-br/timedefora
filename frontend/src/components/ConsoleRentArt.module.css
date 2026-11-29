@@ -1,0 +1,33 @@
+.art { display: block; width: 100%; max-width: 480px; height: auto; }
+
+/* Sem movimento, o desenho fica no momento "alugado". */
+.light { stroke: #a66ae6; }
+.power { fill: #a66ae6; }
+.stateFree, .statePaid, .pix { opacity: 0; }
+
+/* Ciclo de 9 s: livre (0 a 3 s), alugado (3 a 6,3 s), Pix (6,3 a 9 s). */
+@media (prefers-reduced-motion: no-preference) {
+  .stateFree { animation: free 9s linear infinite; }
+  .stateRented { animation: rented 9s linear infinite; }
+  .statePaid { animation: paid 9s linear infinite; }
+  .light { animation: light 9s linear infinite; }
+  .power { animation: power 9s linear infinite; }
+  .game { animation: rented 9s linear infinite; }
+  .stream { animation: rented 9s linear infinite, flow .9s linear infinite; }
+  .pix { animation: pix 9s cubic-bezier(.77, 0, .175, 1) infinite; }
+}
+
+@keyframes free { 0%, 30% { opacity: 1; } 34%, 96% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes rented { 0%, 32% { opacity: 0; } 36%, 67% { opacity: 1; } 71%, 100% { opacity: 0; } }
+@keyframes paid { 0%, 69% { opacity: 0; } 73%, 96% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes light { 0%, 31% { stroke: #2fe07c; } 36%, 68% { stroke: #a66ae6; } 73%, 96% { stroke: #ffbf3c; } 100% { stroke: #2fe07c; } }
+@keyframes power { 0%, 31% { fill: #2fe07c; } 36%, 68% { fill: #a66ae6; } 73%, 96% { fill: #ffbf3c; } 100% { fill: #2fe07c; } }
+/* os traços correm do console para o jogador */
+@keyframes flow { to { stroke-dashoffset: -22; } }
+/* o Pix sai da tela do jogador e chega ao console */
+@keyframes pix {
+  0%, 70% { opacity: 0; transform: translateX(0); }
+  74% { opacity: 1; transform: translateX(0); }
+  90%, 95% { opacity: 1; transform: translateX(-86px); }
+  100% { opacity: 0; transform: translateX(-86px); }
+}

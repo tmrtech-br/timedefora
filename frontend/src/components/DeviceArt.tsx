@@ -60,38 +60,3 @@ export function PhoneArt() {
     {diamond(162, 103, 11.5).map(([x, y], i) => <circle key={i} cx={x} cy={y} r="5.5" fill="#ffffff" fillOpacity=".12" stroke={FACE[i]} strokeWidth="1.6" />)}
   </svg>;
 }
-
-export function ConsoleCashArt() {
-  // Console de mesa em perspectiva (duas lâminas com fenda e barra de luz), sobre um anel de luz roxo — sem marcas de terceiros.
-  return <svg viewBox="0 0 320 230" className="device-art console-cash" role="img" aria-label="Console de videogame gerando dinheiro">
-    <defs>
-      <linearGradient id="cc-top" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stopColor="#3b3552" /><stop offset=".55" stopColor="#24203a" /><stop offset="1" stopColor="#15121f" /></linearGradient>
-      <linearGradient id="cc-front" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#1f1b2e" /><stop offset="1" stopColor="#0c0a14" /></linearGradient>
-      <linearGradient id="cc-side" x1="0" x2="1"><stop offset="0" stopColor="#16131f" /><stop offset="1" stopColor="#2a2540" /></linearGradient>
-      <linearGradient id="cc-light" x1="0" x2="1"><stop offset="0" stopColor="#ff9a2f" stopOpacity="0" /><stop offset=".25" stopColor="#ffb347" /><stop offset=".75" stopColor="#ff8a1e" /><stop offset="1" stopColor="#ff9a2f" stopOpacity="0" /></linearGradient>
-      <radialGradient id="cc-floor" cx=".5" cy=".5" r=".5"><stop offset="0" stopColor="#b13cff" stopOpacity=".5" /><stop offset=".7" stopColor="#7a22d6" stopOpacity=".12" /><stop offset="1" stopColor="#7a22d6" stopOpacity="0" /></radialGradient>
-    </defs>
-    <ellipse cx="160" cy="168" rx="150" ry="44" fill="url(#cc-floor)" />
-    <ellipse cx="160" cy="168" rx="138" ry="38" fill="none" stroke="#c46bff" strokeWidth="2" opacity=".8" className="device-anim-ring" />
-    {/* lâmina inferior */}
-    <path d="M44 150 L196 178 L282 136 L130 112 Z" fill="url(#cc-top)" />
-    <path d="M44 150 L196 178 L196 200 L44 172 Z" fill="url(#cc-front)" />
-    <path d="M196 178 L282 136 L282 158 L196 200 Z" fill="url(#cc-side)" />
-    {/* fenda com barra de luz */}
-    {/* lâmina superior (mais curta à frente, característica do console) */}
-    <path d="M58 122 L198 148 L276 110 L138 86 Z" fill="url(#cc-top)" stroke="#4a4266" strokeWidth=".8" />
-    <path d="M58 122 L198 148 L198 168 L58 142 Z" fill="url(#cc-front)" />
-    <path d="M198 148 L276 110 L276 130 L198 168 Z" fill="url(#cc-side)" />
-    <path d="M64 143 L196 168 L196 172 L64 147 Z" fill="url(#cc-light)" className="device-anim-light" />
-    <path d="M150 104 L228 118" stroke="#0e0c16" strokeWidth="2.2" />
-    <path d="M150 104 L170 99" stroke="#4a4266" strokeWidth="1" />
-    <path d="M62 124 L196 149" stroke="#5a5280" strokeWidth=".8" opacity=".7" />
-    <g className="device-anim-coins">
-      <g transform="translate(46 52)"><g className="coin"><circle r="17" fill="#ffbf3c" stroke="#b9821c" strokeWidth="2.5" /><text y="6" textAnchor="middle" fontSize="15" fontWeight="800" fill="#6b4500">R$</text></g></g>
-      <g transform="translate(272 46)"><g className="coin"><circle r="14" fill="#ffbf3c" stroke="#b9821c" strokeWidth="2.5" /><text y="5" textAnchor="middle" fontSize="12" fontWeight="800" fill="#6b4500">R$</text></g></g>
-      <g transform="translate(250 92)"><g className="coin"><circle r="11" fill="#2fe07c" stroke="#178a4a" strokeWidth="2" /><text y="5" textAnchor="middle" fontSize="13" fontWeight="800" fill="#0c3a20">+</text></g></g>
-    </g>
-    <path d="M24 108 l18 -16 l14 10 l22 -26" fill="none" stroke="#2fe07c" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M70 70 l8 6 l-10 2" fill="none" stroke="#2fe07c" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" transform="translate(0 6)" />
-  </svg>;
-}
