@@ -110,7 +110,11 @@ function Player() {
   // <div> entrar em tela cheia de verdade).
   const [touchMode, setTouchMode] = useState(false);
   const [mobileFull, setMobileFull] = useState(false);
-  useEffect(() => { try { setTouchMode(window.matchMedia('(pointer: coarse)').matches); } catch { /* sem matchMedia */ } }, []);
+  // Aparelho de toque, independente de o controle na tela estar ligado ou oculto.
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    try { const coarse = window.matchMedia('(pointer: coarse)').matches; setTouchMode(coarse); setIsMobile(coarse); } catch { /* sem matchMedia */ }
+  }, []);
   const fullScreen = useCallback(() => {
     if (touchMode) {
       const next = !mobileFull;
@@ -316,6 +320,8 @@ function Player() {
         </section>
       ) : (
         <>
+          {isMobile && !mobileFull && <Alert kind="info"><span>Para jogar no celular, <b>coloque o aparelho na horizontal</b> e toque em <b>Tela cheia</b>.{' '}
+            <button className="btn sm" onClick={fullScreen}><Maximize size={14} aria-hidden />Tela cheia</button></span></Alert>}
           <div className={`play-area${side ? ' with-support' : ''}${mobileFull ? ' mobile-full' : ''}`} ref={area}>
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
