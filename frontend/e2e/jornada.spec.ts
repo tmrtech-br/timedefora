@@ -15,8 +15,8 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await page.getByLabel('Nome completo').fill('Jogador de Teste');
   await page.getByLabel('Nome de usuário público').fill(`e2e_${id}`);
   await page.getByLabel(/^E-mail/).fill(email);
-  await page.getByLabel('Senha', { exact: true }).fill('Teste2026seguro!');
-  await page.getByLabel('Confirmar senha', { exact: true }).fill('Teste2026seguro!');
+  await page.getByLabel(/^Senha( \*)?$/).fill('Teste2026seguro!');
+  await page.getByLabel(/^Confirmar senha( \*)?$/).fill('Teste2026seguro!');
   await page.getByLabel(/termos de uso/).check();
   await page.getByLabel(/política de privacidade/).check();
   await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
@@ -83,7 +83,7 @@ test('painel administrativo exige MFA e permite configurar console', async ({ pa
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/entrar/);           // painel exige login
   await page.getByLabel('E-mail').fill(ADMIN_EMAIL);
-  await page.getByLabel('Senha').fill(ADMIN_PASSWORD);
+  await page.getByLabel(/^Senha/).first().fill(ADMIN_PASSWORD);
   await page.getByRole('button', { name: 'Entrar' }).click();
   await page.waitForURL((u) => !u.pathname.startsWith('/entrar'));
   await page.goto('/admin');

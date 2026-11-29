@@ -718,7 +718,7 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None) -> di
             remaining = int((cur['ends_at'] - n).total_seconds() // 60)
             info['current_window'] = {'starts_at': cur['starts_at'].isoformat(), 'ends_at': cur['ends_at'].isoformat(),
                                       'remaining_minutes': remaining}
-            info['messages'].append(f"{game['title']} disponível até {timeutil.fmt(cur['ends_at'])} (horário de Fortaleza).")
+            info['messages'].append(f"{game['title']} disponível até {timeutil.fmt(cur['ends_at'])} (horário de Brasília).")
             info['messages'].append(f'Restam {timeutil.fmt_minutes(remaining)} para o encerramento da janela atual.')
             longest = _longest_free(conn, c['id'], cur, setup, lead, maximum)
             info['last_free_minutes'] = longest

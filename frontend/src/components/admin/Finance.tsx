@@ -48,7 +48,7 @@ export default function Finance() {
     <div className="stack">
       <header className="viz-hero">
         <div><span className="viz-hero-eyebrow"><i aria-hidden />Financeiro</span><h1>Financeiro e relatórios</h1>
-          <p>{from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')} · horário de Fortaleza</p></div>
+          <p>{from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')} · horário de Brasília</p></div>
         <div className="viz-hero-actions">
           <button className="btn primary" disabled={busy || Boolean(rangeErr)} onClick={() => run(async () => {
             const report = await get<Sum>(`/admin/reports/summary?${range}`);

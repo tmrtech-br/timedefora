@@ -49,7 +49,7 @@ function Checkout() {
           <dt>Console</dt><dd>{r.console_name}</dd>
           <dt>Tempo</dt><dd>{r.minutes} minutos</dd>
           <dt>{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
-          <dt>Término</dt><dd>{dateTime(r.ends_at)} (horário de Fortaleza)</dd>
+          <dt>Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
           <dt>Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
           {r.discount_cents > 0 && <><dt>Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
         </dl>

@@ -112,7 +112,7 @@ export default function Agenda() {
 
   return (
     <div className="stack">
-      <PageHeader title="Vínculos jogo × console e calendário" subtitle="Janelas por período, sem sobreposição. Horários em America/Fortaleza." />
+      <PageHeader title="Vínculos jogo × console e calendário" subtitle="Janelas por período, sem sobreposição. Horário de Brasília." />
       {msg}
       {deletion.dialog}
       <NewRecord title="Novo vínculo">{(close) => <>

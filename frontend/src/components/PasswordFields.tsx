@@ -31,7 +31,7 @@ export function PasswordField({ label, value, onChange, describedBy, invalid, er
 
   return (
     <div className="field">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>{label}<span className="req" aria-hidden> *</span></label>
       <div className={styles.input}>
         <input id={id} type={visible ? 'text' : 'password'} autoComplete={autoComplete}
           autoCapitalize="none" spellCheck={false} value={value} required aria-describedby={[describedBy, error && id + '-error'].filter(Boolean).join(' ') || undefined}

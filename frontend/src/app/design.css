@@ -251,3 +251,5 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .game-platform > svg { flex-shrink: 0; }
 /* No catalogo o texto de preco fica fora do cartao: cartoes e textos da mesma fileira dividem as mesmas alturas. */
 .games-grid > div:has(> .game-card) { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+
+.auth-logo { width: 44px; height: 33px; }

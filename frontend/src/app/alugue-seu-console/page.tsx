@@ -55,12 +55,14 @@ function Slider({ id, label, min, max, value, onChange, format }: {
 export default function RentYourConsole() {
   const { me } = useAuth();
   const features = useFeatures();
-  const share = (features?.owner_share_bps ?? 3000) / 100;
+  // Sem o valor do painel (carregando ou falha na busca) a pagina nao mostra percentual nenhum.
+  const share = features?.owner_share_bps != null ? features.owner_share_bps / 100 : null;
+  const pct = (value: number) => `${value.toLocaleString('pt-BR')}%`;
   const [hours, setHours] = useState(3);
   const [price, setPrice] = useState(12);
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'already'>('idle');
   const [error, setError] = useState('');
-  const monthly = Math.round(hours * 30 * price * 100 * (share / 100));
+  const monthly = share === null ? null : Math.round(hours * 30 * price * 100 * (share / 100));
   const owner = me?.roles.includes('owner');
   const staff = isStaff(me);
 
@@ -90,7 +92,7 @@ export default function RentYourConsole() {
         <div className="rent-hero-copy">
           <span className="legal-eyebrow">Programa de proprietários timedefora</span>
           <h1>Seu console parado pode <span>pagar as suas contas.</span></h1>
-          <p>Alugue o tempo ocioso do seu PlayStation para jogadores de todo o Brasil. Você escolhe quando, quais jogos e quanto cobrar. Você recebe <b>{share.toLocaleString('pt-BR')}%</b> de cada sessão, por Pix.</p>
+          <p>Alugue o tempo ocioso do seu PlayStation para jogadores de todo o Brasil. Você escolhe quando, quais jogos e quanto cobrar. {share === null ? 'Você recebe uma parte de cada sessão, por Pix.' : <>Você recebe <b>{pct(share)}</b> de cada sessão, por Pix.</>}</p>
           <div className="rent-hero-actions">{cta}<a className="btn-ghost" href="#como-funciona">Como funciona</a></div>
           {state === 'done' && <Alert kind="ok">Recebemos seu interesse! Nossa equipe foi avisada por e-mail. Você já pode aderir pelo portal.</Alert>}
           {state === 'already' && <Alert kind="info">Seu interesse já estava registrado. Continue pela adesão no portal.</Alert>}
@@ -114,8 +116,8 @@ export default function RentYourConsole() {
         </div>
         <div className="rent-calc-result">
           <small>Você poderia receber cerca de</small>
-          <strong>{money(monthly)}</strong>
-          <small>por mês ({share.toLocaleString('pt-BR')}% de {money(hours * 30 * price * 100)} em vendas)</small>
+          <strong>{monthly === null ? '…' : money(monthly)}</strong>
+          <small>{share === null ? 'Consultando o percentual atual' : `por mês (${pct(share)} de ${money(hours * 30 * price * 100)} em vendas)`}</small>
           <p className="dim small">Simulação ilustrativa: os ganhos dependem da procura, dos jogos e dos horários. Não é garantia de renda.</p>
         </div>
       </section>
@@ -140,12 +142,11 @@ export default function RentYourConsole() {
         <div className="rent-split">
           <h2>Como o valor é dividido</h2>
           <div className="rent-split-bar" aria-hidden>
-            <span style={{ width: `${share}%` }} />
-            <span style={{ width: `${100 - share}%` }} />
+            {share !== null && <><span style={{ width: `${share}%` }} /><span style={{ width: `${100 - share}%` }} /></>}
           </div>
           <dl className="rent-split-legend">
-            <div><dt>Você</dt><dd>{share.toLocaleString('pt-BR')}%</dd></div>
-            <div><dt>Plataforma</dt><dd>{(100 - share).toLocaleString('pt-BR')}%</dd></div>
+            <div><dt>Você</dt><dd>{share === null ? '…' : pct(share)}</dd></div>
+            <div><dt>Plataforma</dt><dd>{share === null ? '…' : pct(100 - share)}</dd></div>
           </dl>
           <p className="small muted">A parte da plataforma cobre taxas de pagamento, servidores, transmissão, atendimento aos jogadores e divulgação.
             Sem chave Pix ou conta cadastrada não há envio. Os valores ficam guardados até você cadastrar.</p>
