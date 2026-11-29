@@ -330,8 +330,9 @@ class AVStream:
 
         # New Video Frame.
         if packet.frame_index != self.frame:
-            if self._last_complete + 1 != packet.frame_index:
-                self._callback_corrupt(self._last_complete + 1, packet.frame_index)
+            next_expected = (self._last_complete + 1) & 0xffff
+            if next_expected != packet.frame_index:
+                self._callback_corrupt(next_expected, packet.frame_index)
             self._set_new_frame(packet)
 
         # Check if packet is in order
