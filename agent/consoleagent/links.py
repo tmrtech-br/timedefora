@@ -636,12 +636,14 @@ def _make_receiver(AVReceiver):
             self.video_format = 'yuv420p'
             self.latest_video = None
             self.video_frames = 0
+            self.video_access_units = 0
             self.last_video_at = 0.0
             self.created_at = time.monotonic()
             self._audio = deque(maxlen=50)
             self._lock = threading.Lock()
 
         def handle_video_data(self, buf):
+            self.video_access_units += 1
             if getattr(self._session, 'codec', '') == 'h264':
                 self.encoded.push(buf)
             super().handle_video_data(buf)

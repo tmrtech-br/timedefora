@@ -19,6 +19,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
+from .media_telemetry import VideoTelemetry, observe_sender, report_video
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
@@ -245,6 +246,8 @@ class WebRtcHub:
             encoded = link.encoded_video_track()
         entry['video'] = encoded or make_video_track(link.video_frame, self.max_width)
         video_sender = pc.addTrack(entry['video'])
+        metrics = VideoTelemetry()
+        observed = observe_sender(video_sender, metrics)
         if encoded is not None:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
@@ -263,6 +266,11 @@ class WebRtcHub:
                 note += ' (áudio indisponível: instale soundcard no agente)'
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
+        if observed:
+            family = offer.get('device_family')
+            if family not in ('ios', 'android', 'desktop'):
+                family = None
+            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family))
         return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}, f'Transmissão de {note} iniciada.'
 
     async def close(self, console_id: str, session_id: str | None = None) -> None:
@@ -271,6 +279,8 @@ class WebRtcHub:
         if not e or (session_id and e['session_id'] != session_id):
             return
         self.peers.pop(console_id, None)
+        if e.get('telemetry') is not None:
+            e['telemetry'].cancel()
         if e.get('control') is not None:
             asyncio.create_task(e['control'].stop())
         for t in (e['video'], e['audio']):

@@ -323,8 +323,16 @@ class WebRtcOfferIn(BaseModel):
 
 
 @router.post('/sessions/{sid}/webrtc')
-def session_webrtc(sid: uuid.UUID, body: WebRtcOfferIn, x_input_token: str = Header(default='')):
-    return sessions.webrtc_offer(sid, x_input_token, body.offer)
+def session_webrtc(sid: uuid.UUID, body: WebRtcOfferIn, x_input_token: str = Header(default=''),
+                   user_agent: str = Header(default='')):
+    ua = user_agent.lower()
+    if any(device in ua for device in ('iphone', 'ipad', 'ipod')):
+        family = 'ios'
+    elif 'android' in ua:
+        family = 'android'
+    else:
+        family = 'desktop' if ua else None
+    return sessions.webrtc_offer(sid, x_input_token, {**body.offer, 'device_family': family})
 
 
 @router.get('/sessions/{sid}')
