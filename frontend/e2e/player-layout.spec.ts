@@ -51,6 +51,13 @@ for (const [engine, deviceName] of [['webkit', 'iPhone 13'], ['chromium', 'Pixel
       const screenshot = async (view: string) => {
         await page.screenshot({ path: info.outputPath(`${phase}-${view}.png`), fullPage: true });
       };
+      // celular em pé: aparece a animação para girar o aparelho; no computador ela não existe
+      const rotateDialog = page.getByRole('dialog', { name: 'Vire o aparelho para jogar' });
+      if (mobile && phase !== 'before') {
+        await expect(rotateDialog).toBeVisible();
+        await rotateDialog.getByRole('button', { name: 'Continuar assim mesmo' }).click();
+      }
+      await expect(rotateDialog).toHaveCount(0);
       await screenshot(mobile ? 'retrato' : 'desktop');
       const hint = page.getByText('Clique na imagem para usar o mouse como câmera');
       if (!mobile) {
