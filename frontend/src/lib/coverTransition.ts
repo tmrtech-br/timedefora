@@ -1,6 +1,8 @@
 import type { MouseEvent } from 'react';
 
-type Transition = { skipTransition: () => void };
+type Transition = { skipTransition: () => void; ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void> };
+/** A tela fica parada enquanto a transição espera; por isso o limite é curto. */
+const MAX_WAIT_MS = 250;
 type Doc = Document & { startViewTransition?: (update: () => Promise<void>) => Transition };
 
 /** Espera a capa da página de destino aparecer; devolve false se demorar demais. */
@@ -31,6 +33,8 @@ export function openWithCover(event: MouseEvent<HTMLElement>, href: string, navi
   const transition = doc.startViewTransition(async () => {
     art.style.viewTransitionName = '';
     navigate(href);
-    if (!await whenCoverShows(href, 900)) transition.skipTransition();
+    if (!await whenCoverShows(href, MAX_WAIT_MS)) transition.skipTransition();
   });
+  // desistir da animação é esperado quando a página demora: não é erro
+  for (const step of [transition.ready, transition.finished, transition.updateCallbackDone]) step.catch(() => {});
 }
