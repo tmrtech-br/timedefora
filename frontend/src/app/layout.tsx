@@ -10,6 +10,7 @@ import './design.css';
 import './admin.css';
 import './public.css';
 import './motion.css';
+import MaintenanceGate from '@/components/MaintenanceGate';
 import AppShell from '@/components/AppShell';
 import ChunkRecovery from '@/components/ChunkRecovery';
 import { AuthProvider } from '@/lib/auth';
@@ -26,7 +27,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         <ChunkRecovery />
         <AuthProvider>
-          <AppShell>{children}</AppShell>
+          <MaintenanceGate><AppShell>{children}</AppShell></MaintenanceGate>
         </AuthProvider>
       </body>
     </html>

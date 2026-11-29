@@ -6,7 +6,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from . import notifications, preparation, scheduling
+from . import maintenance, notifications, preparation, scheduling
 from .payment_providers import get_provider
 from .settings_store import get_settings
 
@@ -26,6 +26,7 @@ def start_checkout(user, reservation_id, method: str) -> dict:
     if method not in ('pix', 'card'):
         raise bad_request('invalid_method', 'Escolha Pix ou cartão.')
     with tx() as conn:
+        maintenance.lock(conn, shared=True)
         if method == 'card' and not get_settings(conn).get('card_payments_enabled', False):
             raise bad_request('card_disabled', 'No momento aceitamos apenas Pix.')
         r = conn.execute('select r.*, g.title from reservations r join games g on g.id=r.game_id where r.id=%s for update',
@@ -60,6 +61,7 @@ def start_checkout(user, reservation_id, method: str) -> dict:
 def apply_status(conn, payment_id, new_status: str, source: str, details: dict | None = None,
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:
+    maintenance.lock(conn, shared=True)
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
     if not p:
         raise not_found('Pagamento não encontrado.')

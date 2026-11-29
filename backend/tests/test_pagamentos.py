@@ -195,3 +195,28 @@ def test_aviso_atrasado_usa_horario_de_aprovacao(world, freeze):
         payments.apply_status(conn, pid, 'approved', 'webhook', {}, 'mp-1', None, 'pix', approved_at=at(2, 8, 1))
         r = one(conn, 'select status, starts_at, ends_at from reservations where id=%s', (rid,))
     assert r['status'] == 'confirmed' and r['starts_at'] == at(2, 8, 1) and r['ends_at'] == at(2, 8, 11)
+
+
+def test_webhook_processa_pagamento_durante_manutencao(world, freeze, mp):
+    from conftest import admin_api
+
+    admin, _ = admin_api()
+    api = login(make_user())
+    r = reserve(api, world, 30, 'scheduled', at(2, 9)).json()
+    checkout = api.post(f"/reservations/{r['id']}/checkout", json={'method': 'pix'})
+    assert checkout.status_code == 200, checkout.text
+    pid = checkout.json()['payment_id']
+    scheduled = admin.put('/admin/maintenance', json={
+        'starts_at': at(2, 7, 1).isoformat(), 'ends_at': at(2, 7, 30).isoformat(),
+    })
+    assert scheduled.status_code == 200, scheduled.text
+
+    freeze(at(2, 7, 2))
+    assert api.get('/me').status_code == 503
+    mp['228'] = ProviderPayment('228', 'approved', 'accredited', pid, 5000, 'pix')
+    payload = {'type': 'payment', 'data': {'id': '228'}}
+    response = Api().post('/webhooks/mercadopago?data.id=228&type=payment', json=payload, headers=sign('228'))
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'approved'
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (r['id'],))['status'] == 'confirmed'

@@ -18,7 +18,7 @@ from ..config import settings as app_settings
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import notifications
+from . import maintenance, notifications
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -110,7 +110,11 @@ def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) 
            order by 1""",
         (console_id, list(OCCUPYING), timeutil.now(), b, a, exclude_reservation, console_id, b, a,
          timeutil.now(), console_id, a)).fetchall()
-    return [(r['s'], r['e']) for r in rows]
+    intervals = [(r['s'], r['e']) for r in rows]
+    window = maintenance.booking_block(conn)
+    if window:
+        intervals.append(window)
+    return sorted(intervals)
 
 
 def _hours(conn, console_id) -> list[dict]:
@@ -421,6 +425,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
             raise unprocessable('validation_error', 'O horário deve estar em minutos exatos.')
     if not accept_policy:
         raise unprocessable('policy_required', 'É necessário aceitar a política de agendamento, ausência e cancelamento.')
+    current = maintenance.require_booking_open(conn)
     st = get_settings(conn)
     if mode == 'queue' and not st['queue_mode_enabled']:
         raise AppError(409, 'feature_disabled', 'A compra em modo fila está desativada no momento.')
@@ -430,6 +435,11 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
         raise AppError(409, 'feature_disabled', 'O uso de cupons está desativado no momento.')
     if st['sales_paused']:
         raise AppError(409, 'sales_paused', 'Vendas pausadas temporariamente. ' + (st.get('sales_paused_reason') or ''))
+    if current['state'] == 'scheduled' and mode == 'scheduled':
+        a, b = maintenance.booking_block(conn)
+        blocked_until = start_at + timedelta(minutes=minutes + int(st['setup_minutes'])) + join_bonus(st)
+        if a < blocked_until and start_at < b:
+            raise conflict('maintenance_window', 'O horário solicitado coincide com a manutenção programada.')
     game = conn.execute('select * from games where id=%s', (game_id,)).fetchone()
     game_sellable(conn, game)
     n = timeutil.now()
@@ -503,6 +513,9 @@ def push_queue_after(conn, r: dict, needed_until):
                            where r.console_id=%s and r.id<>%s and r.status = any(%s) and r.starts_at >= %s
                            order by r.starts_at for update of r''',
                         (r['console_id'], r['id'], list(OCCUPYING), r['blocked_until'])).fetchall()
+    window = maintenance.booking_block(conn)
+    if maintenance.intersects(window, r['starts_at'], needed_until):
+        return max(r['blocked_until'], window[0])
     cursor, moves = needed_until, []
     for x in rows:
         if x['starts_at'] >= cursor:
@@ -510,7 +523,8 @@ def push_queue_after(conn, r: dict, needed_until):
         delta = cursor - x['starts_at']
         # Não move: horário marcado, já em sessão, ou o novo horário sairia da janela do jogo / operação do console.
         limit = min((t for t in (x['window_end'], x['operating_ends_at']) if t is not None), default=None)
-        if x['mode'] != 'queue' or x['has_session'] or (limit is not None and x['ends_at'] + delta > limit):
+        enters_maintenance = maintenance.intersects(window, x['starts_at'] + delta, x['blocked_until'] + delta)
+        if enters_maintenance or x['mode'] != 'queue' or x['has_session'] or (limit is not None and x['ends_at'] + delta > limit):
             return x['starts_at'] if not moves else moves[0][0]['starts_at']
         moves.append((x, delta))
         cursor = x['blocked_until'] + delta
@@ -547,7 +561,9 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
         return r['status']
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     paid_at = min(approved_at, n) if approved_at else n     # aprovação no provedor (aviso pode atrasar)
-    if r['status'] == 'pending_payment' and r['hold_expires_at'] > paid_at:
+    overlaps_maintenance = maintenance.intersects(
+        maintenance.booking_block(conn), r['starts_at'], r['blocked_until'])
+    if r['status'] == 'pending_payment' and r['hold_expires_at'] > paid_at and not overlaps_maintenance:
         _start_at_payment(conn, r, paid_at)
         conn.execute("update reservations set status='confirmed', confirmed_at=%s, hold_expires_at=null where id=%s", (n, r['id']))
         conn.execute("update reservation_holds set released_at=%s, release_reason='paid' where reservation_id=%s and released_at is null", (n, r['id']))

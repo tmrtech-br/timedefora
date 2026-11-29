@@ -4,6 +4,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -11,15 +12,28 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
-from .core.db import close_pool, get_pool
+from .core.db import close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
 from .core.errors import AppError
 from .gamebridge import CONTRACT_VERSION
-from .routers import admin, auth, catalog, launch_scripts, me, owner, play, psn_accounts
+from .routers import admin, auth, catalog, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
 from .routers.me import MEDIA_DIR
+from .services import maintenance
 
 log = logging.getLogger('locaplay')
 CSRF_EXEMPT_PREFIXES = ('/webhooks/', '/agents/')
+
+MAINTENANCE_OPEN = {
+    ('POST', '/auth/login'), ('POST', '/auth/logout'), ('POST', '/auth/mfa/verify'),
+    ('GET', '/auth/google/status'), ('GET', '/auth/google/start'), ('GET', '/auth/google/callback'),
+    ('GET', '/maintenance'), ('GET', '/health'),
+    ('POST', '/webhooks/mercadopago'), ('POST', '/agents/heartbeat'),
+}
+
+
+def _maintenance_status():
+    with tx() as conn:
+        return maintenance.status(conn)
 
 
 @asynccontextmanager
@@ -66,7 +80,29 @@ async def security_middleware(request: Request, call_next):
         request.state.principal = p
         if p:
             actor_id_var.set(p.user_id)
-    response = await call_next(request)
+    principal = request.state.principal
+    superadmin = principal and principal.has('superadmin') and (
+        not settings.require_admin_mfa or principal.mfa_verified
+    )
+    current = None
+    if not superadmin and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
+        current = await run_in_threadpool(_maintenance_status)
+    if current and current['state'] == 'active':
+        if request.method == 'GET' and path == '/me/session':
+            response = JSONResponse({'authenticated': bool(principal)})
+        else:
+            response = JSONResponse({
+                'code': 'maintenance', 'detail': current['message'],
+                'ends_at': current['ends_at'], 'overdue': current['overdue'],
+            }, status_code=503)
+        # A resposta ? criada fora do middleware CORS do FastAPI.
+        origin = request.headers.get('origin')
+        if origin in settings.cors_origins:
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers['Access-Control-Allow-Credentials'] = 'true'
+            response.headers['Vary'] = 'Origin'
+    else:
+        response = await call_next(request)
     response.headers['X-Request-ID'] = rid[:64]
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-Frame-Options'] = 'DENY'
@@ -114,7 +150,7 @@ def health():
 
 
 for r in (auth.router, me.router, catalog.router, play.router, admin.router, psn_accounts.router, owner.router,
-          launch_scripts.owner_router, launch_scripts.admin_router):
+          launch_scripts.owner_router, launch_scripts.admin_router, maintenance_routes.router):
     app.include_router(r)
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)

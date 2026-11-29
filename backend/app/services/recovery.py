@@ -81,6 +81,9 @@ def options(conn, r: dict) -> dict:
 
 
 def reschedule(conn, user, r: dict, game_id=None) -> dict:
+    from . import maintenance
+
+    maintenance.require_booking_open(conn)
     el = eligibility(conn, r)
     if not el:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação disponível.')

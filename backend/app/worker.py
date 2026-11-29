@@ -13,7 +13,7 @@ from .core import timeutil
 from .core.db import get_pool, insert, tx
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import console_power, notifications, owner_payouts, payments, preparation, scheduling, sessions
+from .services import console_power, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions
 from .services.consoles import console_ref
 from .services.settings_store import get_settings
 
@@ -190,6 +190,7 @@ def tick() -> dict:
             with tx() as conn:
                 out['sessions_ended'] = _end_expired_sessions(conn, n)
             with tx() as conn:
+                maintenance.lock(conn, shared=True)
                 out['consoles_prepared'] = _prepare_upcoming(conn, n)
             with tx() as conn:
                 out['sessions_started'] = _start_due_sessions(conn, n)

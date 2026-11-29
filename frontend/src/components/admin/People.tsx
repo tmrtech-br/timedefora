@@ -1,4 +1,5 @@
 'use client';
+import MaintenanceControls from './MaintenanceControls';
 import DateFilter from '@/components/DateFilter';
 import { exportExcel } from './exportReport';
 import { useState } from 'react';
@@ -220,6 +221,7 @@ export function Notifications() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Templates HTML/texto, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
+      <MaintenanceControls />
       {msg}
       {edit && <Modal title={`Editar ${String(edit.code)} · ${String(edit.channel)}`} onClose={() => setEdit(null)}>
         <div className="stack">
