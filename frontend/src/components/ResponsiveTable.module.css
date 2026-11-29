@@ -1,0 +1,21 @@
+/*
+ * No celular, cada linha da tabela vira um cartão; no computador nada muda.
+ * Uso: classe `cards` no contêiner `.table-wrap` e `data-label` em cada célula com rótulo.
+ * A célula de ações recebe a classe `actions` e não tem rótulo.
+ * A classe `.cards` aparece repetida para vencer as regras de altura e largura das tabelas.
+ */
+@media (max-width: 700px) {
+  .cards.cards.cards:global(.table-wrap) { max-height: none; overflow: visible; padding: 0; border: 0; background: none; }
+  .cards.cards table { display: block; min-width: 0; white-space: normal; }
+  .cards.cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cards.cards tbody { display: grid; gap: 10px; }
+  .cards.cards tbody tr { display: grid; gap: 8px; height: auto; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .cards.cards tbody td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); column-gap: 10px; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .cards.cards tbody td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 3; color: var(--muted); }
+  .cards.cards tbody td > * { justify-self: start; }
+  .cards.cards tbody td.actions { display: block; margin-top: 4px; }
+  .cards.cards tbody td.actions::before { content: none; }
+  .actions > * { display: flex; width: 100%; }
+  .actions > div > * { flex: 1; }
+  .cards.cards tbody td.actions :global(.btn) { height: 40px; font-size: 13.5px; }
+}

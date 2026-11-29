@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
+import table from '@/components/ResponsiveTable.module.css';
 import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 import { SESSION_STATUS, dateTime, duration, time } from '@/lib/format';
@@ -30,23 +31,23 @@ function Historico() {
       </PageHeader>
       <ErrorBox error={error} onRetry={reload} />
       {data?.length ? (
-        <div className="table-wrap card max10">
-          <table className="table">
+        <div className={`table-wrap card max10 ${table.cards}`}>
+          <table className="table" role="table">
             <thead><tr><th>Jogo</th><th>Contratado</th><th>Primeira conexão</th><th>Tempo usado</th><th>Encerramento</th></tr></thead>
             <tbody>
               {data.map((entry) => (
-                <tr key={entry.id}>
-                  <td>{entry.title}<div className="small dim">{entry.code}</div></td>
-                  <td>{dateTime(entry.contract_starts_at)} – {time(entry.contract_ends_at)}</td>
-                  <td>{dateTime(entry.first_connected_at)}</td>
-                  <td>{duration(entry.seconds_used)}</td>
-                  <td>{entry.end_reason ? END_REASON[entry.end_reason] || entry.end_reason : SESSION_STATUS[entry.status] || entry.status}</td>
+                <tr key={entry.id} role="row">
+                  <td role="cell" data-label="Jogo">{entry.title}<div className="small dim">{entry.code}</div></td>
+                  <td role="cell" data-label="Contratado">{dateTime(entry.contract_starts_at)} – {time(entry.contract_ends_at)}</td>
+                  <td role="cell" data-label="1ª conexão">{dateTime(entry.first_connected_at)}</td>
+                  <td role="cell" data-label="Tempo usado">{duration(entry.seconds_used)}</td>
+                  <td role="cell" data-label="Encerramento">{entry.end_reason ? END_REASON[entry.end_reason] || entry.end_reason : SESSION_STATUS[entry.status] || entry.status}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      ) : !error && (data ? <Empty>Nenhuma sessão jogada.</Empty> : <Skeleton h={100} />)}
+      ) : !error && (data ? <Empty>Nenhuma sessão jogada.<div style={{ marginTop: 14 }}><Link className="btn primary" href="/jogos">Ver jogos</Link></div></Empty> : <Skeleton h={100} />)}
     </>
   );
 }

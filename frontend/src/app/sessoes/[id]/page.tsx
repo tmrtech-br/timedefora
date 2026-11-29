@@ -8,11 +8,12 @@ import RecoveryPanel from '@/components/RecoveryPanel';
 import NetworkTest from '@/components/NetworkTest';
 import { useFeatures } from '@/lib/features';
 import QueueList from '@/components/QueueList';
+import StatusPanel from '@/components/StatusPanel';
 import RequireAuth from '@/components/RequireAuth';
 import { Alert, ErrorBox, Field, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
-import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, money, time } from '@/lib/format';
+import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, money, moneyWithCents, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
@@ -42,23 +43,23 @@ function Room() {
   if (!r) return <Skeleton h={300} />;
   if (ended && !endedWhileOpen) return <div className="stack">
     <PageHeader title="Detalhes da reserva" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
-    {(r.resolution_notes || r.cancel_reason) && <Alert kind="warn">{r.resolution_notes || r.cancel_reason}</Alert>}
-    <section className="card session-summary">
-      <dl className="console-summary-grid">
-        <div><dt>Jogo</dt><dd>{r.game.title}</dd></div>
-        <div><dt>Console</dt><dd>{r.console_name}</dd></div>
-        <div><dt>Reserva</dt><dd><code>{r.code}</code></dd></div>
-        <div><dt>Situação</dt><dd>{RESERVATION_STATUS[r.status] ?? r.status}</dd></div>
-        <div><dt>{r.mode === 'queue' ? 'Modo' : 'Horário marcado'}</dt><dd>{r.mode === 'queue' ? 'Fila' : 'Horário fixo'}</dd></div>
-        <div><dt>Início</dt><dd>{dateTime(r.starts_at)}</dd></div>
-        <div><dt>Fim</dt><dd>{dateTime(r.ends_at)}</dd></div>
-        <div><dt>Tempo contratado</dt><dd>{r.minutes} min</dd></div>
-        <div><dt>Valor</dt><dd>{money(r.total_cents)}</dd></div>
+    {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}>
+      <p>{r.resolution_notes || r.cancel_reason}</p>
+    </StatusPanel>}
+    <section className="card" style={{ maxWidth: 560 }}>
+      <dl className="kv">
+        <dt>Tipo de reserva</dt><dd>{r.mode === 'queue' ? 'Fila' : 'Horário fixo'}</dd>
+        <dt>Início</dt><dd>{dateTime(r.starts_at)}</dd>
+        <dt>Fim</dt><dd>{dateTime(r.ends_at)}</dd>
+        <dt>Tempo contratado</dt><dd>{r.minutes} min</dd>
+        <dt>Valor</dt><dd>{moneyWithCents(r.total_cents)}</dd>
       </dl>
     </section>
-    {r.cancellation_request && <Alert kind="info"><span>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</span></Alert>}
+    {r.cancellation_request && <StatusPanel kind="info" title={`Solicitação de cancelamento: ${CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}`}>
+      {r.cancellation_request.decision_notes && <p>{r.cancellation_request.decision_notes}</p>}
+    </StatusPanel>}
     <div className="row"><Link className="btn" href="/sessoes">Voltar para sessões</Link><Link className="btn" href="/sessoes/historico">Histórico de sessões</Link>
-      <Link className="btn primary" href={`/jogos/${r.game.slug}`}>Jogar de novo</Link></div>
+      <Link className="btn primary" href={`/jogos/${r.game.slug}`}>{r.status === 'completed' ? 'Jogar de novo' : 'Reservar de novo'}</Link></div>
   </div>;
   const startIn = (new Date(r.starts_at).getTime() - now()) / 1000;
   // O botão só libera com o console PRONTO (acordado e jogo aberto), informado pelo servidor; até lá a tela

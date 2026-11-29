@@ -186,10 +186,10 @@ export function NewRecord({ title, children, editingTitle, onClose, wide = false
 }
 
 /** Confirmação "sim/não" no padrão do site (substitui o confirm() do navegador). */
-type ConfirmOptions = { title: string; message: React.ReactNode; confirm?: string; danger?: boolean };
+type ConfirmOptions = { title: string; message: React.ReactNode; confirm?: string; danger?: boolean; compact?: boolean };
 
 export function ConfirmDialog({ options, onClose }: { options: ConfirmOptions; onClose: (confirmed: boolean) => void }) {
-  return <Modal title={options.title} onClose={() => onClose(false)}>
+  return <Modal title={options.title} compact={options.compact} onClose={() => onClose(false)}>
     <div className="stack">
       <div className="small muted">{options.message}</div>
       <div className="row">
@@ -201,8 +201,8 @@ export function ConfirmDialog({ options, onClose }: { options: ConfirmOptions; o
 }
 
 export function useConfirm(): [(o: ConfirmOptions) => Promise<boolean>, React.ReactNode] {
-  const [state, setState] = useState<{ o: { title: string; message: React.ReactNode; confirm?: string; danger?: boolean }; resolve: (v: boolean) => void } | null>(null);
-  const ask = (o: { title: string; message: React.ReactNode; confirm?: string; danger?: boolean }) => new Promise<boolean>((resolve) => setState({ o, resolve }));
+  const [state, setState] = useState<{ o: ConfirmOptions; resolve: (v: boolean) => void } | null>(null);
+  const ask = (o: ConfirmOptions) => new Promise<boolean>((resolve) => setState({ o, resolve }));
   const close = (v: boolean) => { state?.resolve(v); setState(null); };
   const dialog = state ? <ConfirmDialog options={state.o} onClose={close} /> : null;
   return [ask, dialog];
