@@ -12,16 +12,18 @@
 .toggle:global(.switch):focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 .toggle:global(.switch):disabled { opacity: .75; cursor: default; }
 .notifications { container: notification-card / inline-size; }
-.reminders { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 12px; border: 0; padding: 0; margin: 0; }
-.reminders legend { margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.reminders { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 18px; min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px; }
+.reminders legend { padding-inline: 6px; font-size: 13.5px; }
 .reminders .switchRow { display: grid; grid-template-columns: 42px 46px; gap: 6px; white-space: nowrap; }
-@container notification-card (min-width: 412px) {
+@container notification-card (min-width: 440px) {
   .reminders { grid-template-columns: repeat(4, max-content); }
 }
-.details { flex: 1; min-width: min(100%, 220px); }
+.request_form { display: grid; gap: 8px; }
+.request_form > button { justify-self: start; }
 .request { overflow-wrap: anywhere; }
-.session > span { min-width: 0; overflow-wrap: anywhere; }
-.session > button { flex-shrink: 0; }
+.session { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-block: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.session:last-child { border-bottom: 0; }
+.session p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 13.5px; }
 .totp:global(.stack), .totp :global(.mfa-qr) { gap: 6px; }
 .totp :global(.field) { gap: 3px; }
 .totp > p { margin: 0; }

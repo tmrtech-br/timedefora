@@ -1,7 +1,6 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
 import { Empty, ErrorBox, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { toast } from '@/components/Toaster';
@@ -13,11 +12,20 @@ import styles from './notifications.module.css';
 
 type Notification = { id: string; title: string; body: string; link: string | null; read_at: string | null; created_at: string };
 
+const PAGE_SIZE = 10;
+
+/** No site, o botão "Abrir" já leva ao destino: o endereço escrito (usado no e-mail) sai do texto. */
+function withoutAddress(body: string): string {
+  return body
+    .replace(/\s*(?:Acompanhe(?: em)?|Veja(?: no portal do proprietário)?|Detalhes|Painel)\s*:\s*https?:\/\/\S+/g, '')
+    .replace(/\s*:\s*https?:\/\/\S+/g, '.');
+}
+
 function NotificationCard({ item, onOpen }: { item: Notification; onOpen: (item: Notification) => void }) {
   return (
     <article className={`card ${styles.notification}`} data-unread={!item.read_at}>
-      <div className="spread"><b>{item.title}</b><time className="small dim" dateTime={item.created_at}>{dateTime(item.created_at)}</time></div>
-      <p className="muted">{item.body}</p>
+      <div className="spread"><span className={styles.heading}><b>{item.title}</b>{!item.read_at && <span className="pill purple">Nova</span>}</span><time className="small dim" dateTime={item.created_at}>{dateTime(item.created_at)}</time></div>
+      <p className="muted">{item.link ? withoutAddress(item.body) : item.body}</p>
       {item.link && <Link className="link-purple small" href={item.link} onClick={() => onOpen(item)}>Abrir</Link>}
     </article>
   );
@@ -28,6 +36,7 @@ function Notificacoes() {
   const { me, refresh } = useAuth();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [visible, setVisible] = useState(PAGE_SIZE);
 
   async function readAll() {
     setBusy(true);
@@ -75,7 +84,10 @@ function Notificacoes() {
         </div>
       </PageHeader>
       <ErrorBox error={error} onRetry={reload} />
-      {data?.length ? <LimitedScroll label="Lista de notificações">{data.map((item) => <NotificationCard key={item.id} item={item} onOpen={open} />)}</LimitedScroll> : !error && (
+      {data?.length ? <div className="stack">
+        {data.slice(0, visible).map((item) => <NotificationCard key={item.id} item={item} onOpen={open} />)}
+        {data.length > visible && <button type="button" className={`btn ${styles.more}`} onClick={() => setVisible(visible + PAGE_SIZE)}>Ver mais ({data.length - visible})</button>}
+      </div> : !error && (
         data ? <Empty>Nenhuma notificação.</Empty> : <Skeleton h={200} />
       )}
       {confirm && <Modal title="Limpar notificações?" showCloseButton={false} onClose={() => setConfirm(false)}>

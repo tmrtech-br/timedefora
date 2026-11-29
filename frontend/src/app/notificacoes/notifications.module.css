@@ -1,3 +1,5 @@
 .notification { overflow-wrap: anywhere; }
 .notification[data-unread='true'] { border-color: #c7b2ff80; }
 .notification p { margin: 6px 0; white-space: pre-wrap; }
+.heading { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.more { align-self: center; }

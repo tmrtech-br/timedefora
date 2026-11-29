@@ -2,22 +2,31 @@
 import { useState } from 'react';
 import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
+import { useConfirm } from '@/components/admin/common';
 import QrCode from '@/components/QrCode';
 import { toast } from '@/components/Toaster';
 import { Alert, Empty, ErrorBox, Field, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, del, get, post, put } from '@/lib/api';
 import { isStaff, useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
+import { describeDevice } from '@/lib/device';
 import { DATA_REQUEST_STATUS, dateTime } from '@/lib/format';
 import styles from './settings.module.css';
 
 type Prefs = { email_queue_updates: boolean; email_reminders: boolean; email_marketing: boolean; in_app_enabled: boolean; reminder_minutes: number[] };
 type Sess = { id: string; ip: string; user_agent: string; created_at: string; last_seen_at: string; current: boolean };
 type DR = { id: string; request_type: string; status: string; created_at: string; resolution: string | null };
-const DR_LABEL: Record<string, string> = { access: 'Acesso', rectification: 'Retificação', deletion: 'Exclusão da conta', portability: 'Portabilidade', consent_revocation: 'Revogar consentimento' };
+const DR_LABEL: Record<string, string> = { access: 'Acesso aos meus dados', rectification: 'Correção dos meus dados', deletion: 'Exclusão da conta', portability: 'Portabilidade dos dados', consent_revocation: 'Revogação de consentimento' };
+const DR_HELP: Record<string, string> = {
+  access: 'Pede à equipe informações sobre os dados que temos sobre você.',
+  rectification: 'Pede a correção de um dado errado. Diga qual nos detalhes.',
+  deletion: 'Pede a exclusão da sua conta e dos seus dados. A equipe analisa o pedido.',
+  portability: 'Pede seus dados para levar a outro serviço.',
+  consent_revocation: 'Retira uma autorização que você deu antes. Diga qual nos detalhes.',
+};
 const NOTIFICATION_OPTIONS = [
   ['in_app_enabled', 'Notificações no site'],
-  ['email_reminders', 'E-mails de lembrete (15/10/1 min). O aviso de 5 minutos e o “sua vez chegou” são sempre enviados.'],
+  ['email_reminders', 'E-mails de lembrete antes da sua vez'],
   ['email_queue_updates', 'E-mails de mudança na fila'],
   ['email_marketing', 'Novidades e promoções (opcional)'],
 ] as const;
@@ -35,6 +44,7 @@ function Config() {
   const sessions = useApi<Sess[]>('/me/sessions');
   const drs = useApi<DR[]>('/me/data-requests');
   const [savingPrefs, setSavingPrefs] = useState(false);
+  const [sure, confirmation] = useConfirm();
   const [mfa, setMfa] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
   const [recovery, setRecovery] = useState<string[]>([]);
@@ -57,9 +67,20 @@ function Config() {
     }
   }
   async function exportData() {
-    const data = await get('/me/export');
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = 'meus-dados-timedefora.json'; a.click(); URL.revokeObjectURL(url);
+    try {
+      const data = await get('/me/export');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'meus-dados-timedefora.json'; a.click(); URL.revokeObjectURL(url);
+    } catch (error) {
+      toast('error', error instanceof ApiError ? error.message : 'Não foi possível baixar seus dados. Tente novamente.');
+    }
+  }
+  async function sendRequest() {
+    if (dr.request_type === 'deletion' && !await sure({
+      title: 'Pedir a exclusão da conta?', confirm: 'Enviar pedido de exclusão', danger: true, compact: true,
+      message: 'O pedido será enviado à equipe para análise. A conta não é apagada na hora.',
+    })) return;
+    await run(async () => { await post('/me/data-requests', dr); setDr({ ...dr, details: '' }); drs.reload(); }, 'Solicitação registrada.');
   }
   if (!me) return null;
   const p = prefs.data;
@@ -74,11 +95,12 @@ function Config() {
             {NOTIFICATION_OPTIONS.map(([key, label]) => <NotificationSwitch key={key} label={label} checked={p[key]} disabled={savingPrefs}
               onChange={(checked) => void savePrefs({ [key]: checked })} />)}
             <fieldset className={styles.reminders}>
-              <legend>Avisos antes da vez</legend>
+              <legend>Quando avisar antes da sua vez</legend>
               {[15, 10, 5, 1].map((minutes) => <NotificationSwitch key={minutes} label={`${minutes} min`}
                 checked={minutes === 5 || p.reminder_minutes.includes(minutes)} disabled={savingPrefs || minutes === 5}
                 onChange={(checked) => void savePrefs({ reminder_minutes: checked ? [...p.reminder_minutes, minutes] : p.reminder_minutes.filter((value) => value !== minutes) })} />)}
             </fieldset>
+            <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
           </>}
         </section>
         {isStaff(me) && <section className={`card stack ${styles.totp}`}>
@@ -102,11 +124,13 @@ function Config() {
         <section className="card stack">
           <h2>Privacidade e dados (LGPD)</h2>
           <div className="row"><button className="btn" onClick={exportData}>Baixar meus dados (JSON)</button><a className="btn" href="/privacidade">Política de privacidade</a></div>
-          <div className="row">
-            <select className="btn" value={dr.request_type} onChange={(e) => setDr({ ...dr, request_type: e.target.value })} aria-label="Tipo de solicitação">
-              {Object.entries(DR_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-            <input className={`btn ${styles.details}`} placeholder="Detalhes (opcional)" maxLength={500} value={dr.details} onChange={(e) => setDr({ ...dr, details: e.target.value })} />
-            <button className="btn primary" onClick={() => run(async () => { await post('/me/data-requests', dr); drs.reload(); }, 'Solicitação registrada.')}>Enviar solicitação</button>
+          <div className={styles.request_form}>
+            <Field label="O que você quer pedir" hint={DR_HELP[dr.request_type]}>
+              <select value={dr.request_type} onChange={(e) => setDr({ ...dr, request_type: e.target.value })}>
+                {Object.entries(DR_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            </Field>
+            <Field label="Detalhes (opcional)"><input maxLength={500} value={dr.details} onChange={(e) => setDr({ ...dr, details: e.target.value })} /></Field>
+            <button type="button" className="btn primary" onClick={() => void sendRequest()}>Enviar solicitação</button>
           </div>
           {!!drs.data?.length && <LimitedScroll label="Solicitações de privacidade" limit={2}>
             {drs.data.map((d) => <div key={d.id} className={`small ${styles.request}`}>{DR_LABEL[d.request_type]} · {DATA_REQUEST_STATUS[d.status] || d.status} · {dateTime(d.created_at)} {d.resolution && `— ${d.resolution}`}</div>)}
@@ -117,14 +141,18 @@ function Config() {
           <ErrorBox error={sessions.error} onRetry={sessions.reload} />
           {sessions.data?.length ? <LimitedScroll label="Lista de sessões ativas">
             {sessions.data.map((session) => (
-              <div key={session.id} className={`spread small ${styles.session}`}>
-                <span>{session.current && <span className="pill green">Esta sessão</span>} {session.user_agent?.slice(0, 60) || 'Navegador'} · {session.ip} · Último acesso em {dateTime(session.last_seen_at)}</span>
-                {!session.current && <button className="btn sm danger" onClick={() => run(async () => { await del(`/me/sessions/${session.id}`); await sessions.reload(); }, 'Sessão encerrada.')}>Encerrar</button>}
+              <div key={session.id} className={styles.session}>
+                <div title={session.user_agent || undefined}>
+                  <p><b>{describeDevice(session.user_agent)}</b>{session.current && <span className="pill green">Esta sessão</span>}</p>
+                  <p className="small muted">Último acesso em {dateTime(session.last_seen_at)} · IP {session.ip}</p>
+                </div>
+                {!session.current && <button type="button" className="btn sm danger" onClick={() => run(async () => { await del(`/me/sessions/${session.id}`); await sessions.reload(); }, 'Sessão encerrada.')}>Encerrar</button>}
               </div>
             ))}
           </LimitedScroll> : !sessions.error && (sessions.data ? <Empty>Nenhuma sessão ativa.</Empty> : <Skeleton h={100} />)}
         </section>
       </div>
+      {confirmation}
     </div>
   );
 }

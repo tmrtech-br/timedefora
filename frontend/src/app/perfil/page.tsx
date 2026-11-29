@@ -5,16 +5,18 @@ import { Camera } from 'lucide-react';
 import GoogleButton from '@/components/GoogleButton';
 import PasswordForm from '@/components/PasswordForm';
 import RequireAuth from '@/components/RequireAuth';
+import { useConfirm } from '@/components/admin/common';
 import { Alert, Field, Modal, PageHeader } from '@/components/ui';
 import { ApiError, api, del, patch, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, moneyWithCents } from '@/lib/format';
 import styles from './profile.module.css';
 
 type Stats = { minutes_played: number; sessions: number; total_spent_cents: number; favorites: number; top_games: { title: string; minutes: number }[] };
 type Link_ = { id: string; provider: string; link_type: string; provider_email: string | null; public_url: string | null; display_name: string | null };
 
+const playedTime = (minutes: number) => minutes < 60 ? `${minutes} min` : `${(minutes / 60).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} h`;
 const providerNames: Record<string, string> = { google: 'Google', twitch: 'Twitch', kick: 'Kick', discord: 'Discord' };
 
 function Perfil() {
@@ -26,6 +28,7 @@ function Perfil() {
   const [msg, setMsg] = useState<{ k: 'ok' | 'error'; t: string } | null>(sp.get('google') === 'vinculado' ? { k: 'ok', t: 'Conta Google vinculada.' } : sp.get('google') === 'ja_vinculado' ? { k: 'error', t: 'Esta conta Google já está vinculada a outro usuário.' } : null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [sure, confirmation] = useConfirm();
   const avatarInput = useRef<HTMLInputElement>(null);
   const [profile, setProfile] = useState({ provider: 'twitch', public_url: '' });
   useEffect(() => { if (me) setF({ full_name: me.full_name, username: me.username }); }, [me]);
@@ -36,6 +39,12 @@ function Perfil() {
   async function upload(file: File) {
     const fd = new FormData(); fd.append('file', file);
     await run(() => api('/me/avatar', { method: 'POST', body: fd }), 'Avatar atualizado.');
+  }
+  async function removeLink(link: Link_) {
+    const name = providerNames[link.provider] ?? link.provider;
+    if (!await sure({ title: `Remover a conta ${name}?`, confirm: 'Remover', danger: true, compact: true,
+      message: link.provider === 'google' ? 'Você deixará de entrar com esta conta Google.' : 'O link do perfil público sairá da sua conta.' })) return;
+    await run(async () => { await del(`/me/linked-accounts/${link.id}`); links.reload(); }, 'Conta removida.');
   }
   if (!me) return null;
   const passwordTitle = me.has_password ? 'Alterar senha' : 'Definir senha';
@@ -71,10 +80,10 @@ function Perfil() {
         </section>
         <section className={`card stack ${styles.compact} ${styles.stats}`}>
           <h2>Estatísticas</h2>
-          {stats.data && <dl className="kv"><dt>Horas jogadas</dt><dd>{(stats.data.minutes_played / 60).toFixed(1)} h</dd><dt>Sessões</dt><dd>{stats.data.sessions}</dd>
-            <dt>Total gasto</dt><dd>{money(stats.data.total_spent_cents)}</dd><dt>Favoritos</dt><dd>{stats.data.favorites}</dd>
+          {stats.data && <dl className="kv"><dt>Tempo jogado</dt><dd>{playedTime(stats.data.minutes_played)}</dd><dt>Sessões</dt><dd>{stats.data.sessions}</dd>
+            <dt>Total gasto</dt><dd>{moneyWithCents(stats.data.total_spent_cents)}</dd><dt>Favoritos</dt><dd>{stats.data.favorites}</dd>
             <dt>Mais jogados</dt><dd>{stats.data.top_games.map((t) => `${t.title} (${t.minutes} min)`).join(', ') || '—'}</dd></dl>}
-          <p className="small dim">Conta criada em {dateTime(me.created_at)}. Conquistas internas: em breve.</p>
+          <p className="small dim">Conta criada em {dateTime(me.created_at)}.</p>
         </section>
         <section className={`card stack ${styles.compact} ${styles.linked}`}>
           <h2>Contas vinculadas</h2>
@@ -92,7 +101,7 @@ function Perfil() {
                     <a className="link-purple" href={l.public_url} target="_blank" rel="noopener noreferrer">{l.display_name || 'Abrir perfil'}</a>
                   ) : <span>{l.provider_email || l.display_name || 'Conta vinculada'}</span>}
                 </span>
-                <button className="btn sm danger" onClick={() => run(async () => { await del(`/me/linked-accounts/${l.id}`); links.reload(); }, 'Desvinculado.')}>Remover</button>
+                <button type="button" className="btn sm danger" onClick={() => void removeLink(l)}>Remover</button>
               </div>
             );
           })}
@@ -109,6 +118,7 @@ function Perfil() {
       {passwordOpen && <Modal title={passwordTitle} onClose={() => setPasswordOpen(false)} allowEscape compact>
         <PasswordForm hasPassword={me.has_password} onChanged={refresh} className={styles.form} />
       </Modal>}
+      {confirmation}
     </div>
   );
 }

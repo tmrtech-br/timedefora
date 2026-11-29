@@ -75,7 +75,7 @@ export default function PasswordForm({ hasPassword, onChanged, className }: {
         invalid={mismatch} error={errors.new_password_confirm} onChange={(value) => setField('new_password_confirm', value)} />
       <PasswordConfirmation id={confirmationId} value={form.new_password_confirm} mismatch={mismatch} />
       <button className="btn primary" type="submit" disabled={saving || !meetsRequirements || form.new_password !== form.new_password_confirm}>
-        {saving ? 'Salvando?' : hasPassword ? 'Alterar senha' : 'Definir senha'}
+        {saving ? 'Salvando…' : hasPassword ? 'Alterar senha' : 'Definir senha'}
       </button>
     </form>
   );
