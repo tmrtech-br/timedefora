@@ -102,3 +102,42 @@ def test_hardware_failure_falls_back_for_this_encoder_only(monkeypatch, caplog):
     assert a.hardware is None and b.hardware == 'qsv'
     assert a.target_bitrate == b.target_bitrate == 2_500_000
     assert 'fallback' in caplog.text and 'falha simulada' not in caplog.text
+
+
+def test_idr_uses_takion_control_channel_and_no_payload_fields():
+    from pyremoteplay.takion_pb2 import TakionMessage
+    from remoteplay.media.idr import send_idr_request
+
+    sent = []
+    send_idr_request(SimpleNamespace(send_data=lambda *args: sent.append(args)))
+    payload, flag, channel, protocol = sent[0]
+    assert (flag, channel, protocol) == (1, 2, True)
+    assert TakionMessage.FromString(payload).ListFields()[0][1] == TakionMessage.IDRREQUEST
+
+
+def test_pli_fir_and_remb_are_forwarded_to_the_passthrough_track():
+    import asyncio
+
+    from aiortc.rtp import RTCP_PSFB_APP, RTCP_PSFB_FIR, RTCP_PSFB_PLI, RtcpPsfbPacket, pack_remb_fci
+    from consoleagent.webrtc import connect_passthrough_feedback
+
+    async def run():
+        events = []
+        sender = SimpleNamespace(_ssrc=12, _send_keyframe=lambda: events.append('aiortc'))
+
+        async def original(packet):
+            if packet.fmt in (RTCP_PSFB_PLI, RTCP_PSFB_FIR):
+                sender._send_keyframe()
+
+        sender._handle_rtcp_packet = original
+        track = SimpleNamespace(fallback=False, request_keyframe=lambda: events.append('idr'),
+                                apply_bandwidth=lambda bitrate: events.append(bitrate))
+        connect_passthrough_feedback(sender, track)
+        for fmt in (RTCP_PSFB_PLI, RTCP_PSFB_FIR):
+            await sender._handle_rtcp_packet(RtcpPsfbPacket(fmt=fmt, ssrc=2, media_ssrc=12))
+        for ssrc in (13, 12):
+            await sender._handle_rtcp_packet(RtcpPsfbPacket(
+                fmt=RTCP_PSFB_APP, ssrc=2, media_ssrc=0, fci=pack_remb_fci(500_000, [ssrc])))
+        assert events == ['idr', 'aiortc', 'idr', 'aiortc', 500_000]
+
+    asyncio.run(run())

@@ -74,9 +74,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if r is not None:                                     # método do console mudou no painel: troca o link
             r.disconnect()
         if kind == 'psn':
-            link = PsnLink()
+            link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough)
         elif kind == 'direct':
-            link = DirectLink()
+            link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough)
         else:
             link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
         runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))

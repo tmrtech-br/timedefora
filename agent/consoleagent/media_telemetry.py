@@ -102,6 +102,9 @@ def observe_sender(sender, metrics, encoder_factory=None):
 
     async def next_frame(codec, track):
         if getattr(sender, slot) is None:
+            configure = getattr(track, 'configure_codec', None)
+            if configure is not None:
+                configure(codec)
             metrics.codec = codec.mimeType
             metrics.profile_level = codec.parameters.get('profile-level-id')
             encoder = (encoder_factory or get_encoder)(codec)

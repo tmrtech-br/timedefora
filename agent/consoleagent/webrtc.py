@@ -144,6 +144,32 @@ def make_audio_track():
     return LoopbackAudioTrack()
 
 
+def connect_passthrough_feedback(sender, track):
+    from aiortc.rtp import RTCP_PSFB_APP, RtcpPsfbPacket, unpack_remb_fci
+
+    handle_feedback = sender._handle_rtcp_packet
+    send_keyframe = sender._send_keyframe
+
+    def keyframe():
+        if not track.fallback:
+            track.request_keyframe()
+        send_keyframe()
+
+    async def feedback(packet):
+        if not track.fallback and isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_APP:
+            try:
+                bitrate, ssrcs = unpack_remb_fci(packet.fci)
+            except ValueError:
+                pass
+            else:
+                if sender._ssrc in ssrcs:
+                    track.apply_bandwidth(bitrate)
+        await handle_feedback(packet)
+
+    sender._send_keyframe = keyframe
+    sender._handle_rtcp_packet = feedback
+
+
 class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
@@ -231,10 +257,11 @@ class WebRtcHub:
 
         # Por padrão, codifique os quadros decodificados com o codec negociado
         # pelo navegador e deixe o encoder gerar os quadros-chave da sessão.
+        decoded = make_video_track(link.video_frame, self.max_width)
         encoded = None
         if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
-            encoded = link.encoded_video_track()
-        entry['video'] = encoded or make_video_track(link.video_frame, self.max_width)
+            encoded = link.encoded_video_track(decoded)
+        entry['video'] = encoded or decoded
         video_sender = pc.addTrack(entry['video'])
         metrics = VideoTelemetry()
         from .video_encoder import encoder_for
@@ -242,6 +269,11 @@ class WebRtcHub:
         observed = observe_sender(video_sender, metrics,
                                   lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
                                                             hardware=self.video_h264_hardware))
+        if encoded is not None:
+            if observed:
+                connect_passthrough_feedback(video_sender, encoded)
+            else:
+                encoded.use_fallback()
         if encoded is not None or self.prefer_h264:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
@@ -249,7 +281,7 @@ class WebRtcHub:
             h264 = [c for c in capabilities if c.mimeType.lower() == 'video/h264']
             if not h264 and encoded is not None:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
-            transceiver.setCodecPreferences(h264 if encoded is not None else h264 + [c for c in capabilities if c not in h264])
+            transceiver.setCodecPreferences(h264 + [c for c in capabilities if c not in h264])
         await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         note = 'vídeo'
         if self.audio:

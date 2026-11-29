@@ -18,6 +18,7 @@
   "video_h264_preset": null,
   "video_h264_hardware": null,
   "prefer_h264": false,
+  "experimental_h264_passthrough": false,
   "stream_audio": true,
   "consoles": {
     "PS4-118": {
