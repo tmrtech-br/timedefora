@@ -149,11 +149,13 @@ class WebRtcHub:
 
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
-                 video_h264_preset: str | None = None, prefer_h264: bool = False):
+                 video_h264_preset: str | None = None, prefer_h264: bool = False,
+                 video_h264_hardware: str | None = None):
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
         self.video_h264_preset = video_h264_preset
+        self.video_h264_hardware = video_h264_hardware
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
         self._negotiating: dict[str, asyncio.Lock] = {}
@@ -227,7 +229,6 @@ class WebRtcHub:
                     await self.close(console_id)
                 raise RuntimeError(f'tempo esgotado em "{name}" ({limit:.0f}s)') from None
 
-        await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         # Por padrão, codifique os quadros decodificados com o codec negociado
         # pelo navegador e deixe o encoder gerar os quadros-chave da sessão.
         encoded = None
@@ -239,7 +240,8 @@ class WebRtcHub:
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
         observed = observe_sender(video_sender, metrics,
-                                  lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset))
+                                  lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
+                                                            hardware=self.video_h264_hardware))
         if encoded is not None or self.prefer_h264:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
@@ -248,6 +250,7 @@ class WebRtcHub:
             if not h264 and encoded is not None:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
             transceiver.setCodecPreferences(h264 if encoded is not None else h264 + [c for c in capabilities if c not in h264])
+        await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         note = 'vídeo'
         if self.audio:
             a = link.audio_track() or make_audio_track()

@@ -1,10 +1,14 @@
 """Adaptação por sender para as implementações de vídeo do aiortc 1.17.0."""
+import logging
+import time
 from fractions import Fraction
 from inspect import signature
 
 import aiortc
 import av
 from aiortc.codecs import get_encoder, h264, vpx
+
+log = logging.getLogger(__name__)
 
 
 class SessionBitrate:
@@ -51,25 +55,86 @@ class PresetH264(SessionH264):
 
     def _encode_frame(self, frame, force_keyframe):
         bitrate = self.target_bitrate
-        if self.codec and ((frame.width, frame.height) != (self.codec.width, self.codec.height)
-                           or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10):
+        if self.codec and self._needs_reset(frame, bitrate):
             self.reset()
         if self.codec is None:
             self.codec = self._open(frame, bitrate)
             force_keyframe = True
         picture = av.video.frame.PictureType
+        if frame.format.name != self.codec.pix_fmt:
+            frame = frame.reformat(format=self.codec.pix_fmt)
         frame.pict_type = picture.I if force_keyframe else picture.NONE
         data = b''.join(bytes(packet) for packet in self.codec.encode(frame))
         if data:
             yield from self._split_bitstream(data)
 
 
-def encoder_for(codec, max_kbps, *, preset=None):
+    def _needs_reset(self, frame, bitrate):
+        return ((frame.width, frame.height) != (self.codec.width, self.codec.height)
+                or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10)
+
+
+class HardwareH264(PresetH264):
+    def __init__(self, max_kbps, preset, hardware):
+        super().__init__(max_kbps, preset or 'veryfast')
+        self.hardware = hardware
+        self._opened_at = 0.0
+
+    def _needs_reset(self, frame, bitrate):
+        if self.hardware and (frame.width, frame.height) == (self.codec.width, self.codec.height):
+            if time.monotonic() - self._opened_at < 2:
+                return False
+        return super()._needs_reset(frame, bitrate)
+
+    def _open(self, frame, bitrate):
+        if self.hardware:
+            context = self._open_hardware(frame, bitrate)
+            self._opened_at = time.monotonic()
+            return context
+        return super()._open(frame, bitrate)
+
+    def _open_hardware(self, frame, bitrate):
+        context = av.CodecContext.create(f'h264_{self.hardware}', 'w')
+        context.width, context.height = frame.width, frame.height
+        context.bit_rate = bitrate
+        context.pix_fmt = 'nv12'
+        context.framerate = Fraction(h264.MAX_FRAME_RATE)
+        context.time_base = 1 / context.framerate
+        context.gop_size = 60
+        context.max_b_frames = 0
+        rb = str(bitrate)
+        if self.hardware == 'nvenc':
+            context.options = {'profile': 'baseline', 'level': '3.1', 'preset': 'p4', 'tune': 'ull',
+                               'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
+                               'rc-lookahead': '0', 'maxrate': rb, 'bufsize': rb}
+        else:
+            context.options = {'profile': 'baseline', 'level': '31', 'preset': 'veryfast',
+                               'async_depth': '1', 'look_ahead': '0', 'forced_idr': '1',
+                               'maxrate': rb, 'bufsize': rb}
+        context.open()
+        return context
+
+    def _encode_frame(self, frame, force_keyframe):
+        try:
+            yield from super()._encode_frame(frame, force_keyframe)
+        except (av.FFmpegError, ValueError) as error:
+            if self.hardware is None:
+                raise
+            log.warning('Encoder %s falhou (%s). Ativando fallback libx264 nesta sessão.',
+                        self.hardware, type(error).__name__)
+            self.hardware = None
+            self.reset()
+            yield from super()._encode_frame(frame, True)
+
+
+def encoder_for(codec, max_kbps, *, preset=None, hardware=None):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
-            if (preset and tuple(signature(h264.H264Encoder._encode_frame).parameters)
-                    == ('self', 'frame', 'force_keyframe')):
-                return PresetH264(max_kbps, preset)
+            if tuple(signature(h264.H264Encoder._encode_frame).parameters) == ('self', 'frame', 'force_keyframe'):
+                if hardware in ('nvenc', 'qsv'):
+                    return HardwareH264(max_kbps, preset, hardware)
+                if preset:
+                    return PresetH264(max_kbps, preset)
             return SessionH264(max_kbps)
         if codec.mimeType.lower() == 'video/vp8':
             return SessionVP8(max_kbps)

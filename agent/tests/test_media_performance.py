@@ -77,3 +77,28 @@ def test_libx264_preset_encodes_and_preserves_rtp_timestamp():
     assert encoder.preset == 'veryfast'
     assert encoder.codec.name == 'libx264'
     assert encoder.codec.profile == 'Baseline'
+
+
+def test_hardware_failure_falls_back_for_this_encoder_only(monkeypatch, caplog):
+    from fractions import Fraction
+
+    import av
+    from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+    from consoleagent.video_encoder import HardwareH264, encoder_for
+
+    def fail(self, frame, bitrate):
+        raise av.error.ExternalError(1, 'falha simulada')
+
+    codec = RTCRtpCodecParameters(mimeType='video/H264', clockRate=90000)
+    a = encoder_for(codec, 4000, preset='veryfast', hardware='nvenc')
+    b = encoder_for(codec, 2500, hardware='qsv')
+    monkeypatch.setattr(HardwareH264, '_open_hardware', fail)
+    frame = av.VideoFrame(64, 64, 'yuv420p')
+    for plane in frame.planes:
+        plane.update(bytes([128]) * plane.buffer_size)
+    frame.pts, frame.time_base = 1, Fraction(1, 30)
+    payloads, _ = a.encode(frame)
+    assert payloads and a.codec.name == 'libx264'
+    assert a.hardware is None and b.hardware == 'qsv'
+    assert a.target_bitrate == b.target_bitrate == 2_500_000
+    assert 'fallback' in caplog.text and 'falha simulada' not in caplog.text
