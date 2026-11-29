@@ -11,7 +11,7 @@ test.describe('Página inicial e navegação', () => {
     await expect(page.locator('.hero-panel .price-line')).toHaveCount(2);
     await expect(page.locator('.hero-panel')).toContainText('10 min — R$ 30');
     await expect(page.locator('.hero-panel')).toContainText('30 min — R$ 50');
-    await expect(page.locator('.hero-panel')).toContainText('Fila:');
+    await expect(page.locator('.hero-panel')).toContainText(/Fila:|Livre agora|Indisponível/);
     await expect(page.locator('.games-grid .game-card')).toHaveCount(6);
     for (const t of ['GTA VI', 'Zelda', 'God of War', 'Spider-Man', 'Forza', 'EA FC']) await expect(page.locator('.games-grid')).toContainText(t);
     await expect(page.locator('.live-panel')).toContainText(/Jogando agora|Nenhuma fila ativa/);

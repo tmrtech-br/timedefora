@@ -1,0 +1,142 @@
+'use client';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Clock3, Gamepad2, ListOrdered, Pause, Play, Radio } from 'lucide-react';
+import { get } from '@/lib/api';
+import { minutesLabel, moneyShort } from '@/lib/format';
+import type { GameCard as G } from '@/lib/types';
+
+type Package = { minutes: number; price_cents: number };
+export type HeroGame = G & { packages?: Package[] };
+
+const INTERVAL_MS = 7000;
+const SWIPE_PX = 50;
+
+/** Jogos que passam no topo: o destaque primeiro, depois os demais que ja podem ser jogados e tem banner. */
+export function heroSlides(featured: HeroGame | null | undefined, others: G[]): HeroGame[] {
+  const extra = others.filter((g) => g.id !== featured?.id && !g.coming_soon && g.banner_url);
+  return featured ? [featured, ...extra] : extra;
+}
+
+export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGame[]; streams: boolean; demo: boolean }) {
+  const [slug, setSlug] = useState('');
+  const [userPaused, setUserPaused] = useState(false);
+  const [holding, setHolding] = useState(false);   // mouse ou teclado nos botoes: o destino do clique nao muda
+  const [still, setStill] = useState(true);        // movimento reduzido ou aba escondida
+  const [seen, setSeen] = useState<string[]>([]);  // banners ja pedidos
+  const [prices, setPrices] = useState<Record<string, Package[]>>({});
+  const touch = useRef<number | null>(null);
+
+  const count = slides.length;
+  const index = Math.max(0, slides.findIndex((s) => s.slug === slug));
+  const game: HeroGame | undefined = slides[index];
+  const many = count > 1;
+  const playing = many && !userPaused && !holding && !still;
+  const go = (step: number) => setSlug(slides[(index + step + count) % count].slug);
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setStill(query.matches || document.visibilityState === 'hidden');
+    update();
+    query.addEventListener('change', update);
+    document.addEventListener('visibilitychange', update);
+    return () => { query.removeEventListener('change', update); document.removeEventListener('visibilitychange', update); };
+  }, []);
+
+  const nextSlug = many ? slides[(index + 1) % count].slug : '';
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setTimeout(() => setSlug(nextSlug), INTERVAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [playing, nextSlug, game?.slug]);
+
+  // Carrega so o banner atual e o proximo.
+  useEffect(() => {
+    setSeen((old) => {
+      const add = [game?.slug, nextSlug].filter((s): s is string => !!s && !old.includes(s));
+      return add.length ? [...old, ...add] : old;
+    });
+  }, [game?.slug, nextSlug]);
+
+  // A home so traz os pacotes do destaque; os dos outros jogos vem da pagina de cada um.
+  const needsPrices = !!game && !game.packages && !prices[game.slug];
+  useEffect(() => {
+    if (!needsPrices || !game) return;
+    let active = true;
+    get<{ packages: Package[] }>(`/catalog/games/${game.slug}`)
+      .then((d) => { if (active) setPrices((old) => ({ ...old, [game.slug]: d.packages })); })
+      .catch(() => { /* sem preco agora; tenta de novo na proxima passagem */ });
+    return () => { active = false; };
+  }, [needsPrices, game?.slug]);
+
+  const packages = game ? game.packages ?? prices[game.slug] : undefined;
+  const online = !!game && ['available', 'in_use', 'queue_open'].includes(game.status);
+  const free = game?.status === 'available' && game.queue_size === 0;
+  // Segura a troca com o mouse ou com o foco do teclado sobre os controles do destaque.
+  const hold = {
+    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setHolding(true); },
+    onPointerLeave: () => setHolding(false),
+    onFocus: (e: React.FocusEvent) => { if (e.target.matches(':focus-visible')) setHolding(true); },
+    onBlur: () => setHolding(false),
+  };
+
+  return (
+    <section className={`hero${many ? ' hero-carousel' : ''}`} aria-labelledby="hero-title" aria-roledescription={many ? 'carrossel' : undefined}
+      onTouchStart={(e) => { touch.current = e.touches[0].clientX; }}
+      onTouchEnd={(e) => {
+        const moved = touch.current === null ? 0 : e.changedTouches[0].clientX - touch.current;
+        touch.current = null;
+        if (many && Math.abs(moved) > SWIPE_PX) go(moved < 0 ? 1 : -1);
+      }}>
+      {slides.length === 0 && <div className="hero-art" aria-hidden="true" />}
+      {slides.map((s, i) => (
+        <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}`} aria-hidden="true"
+          style={s.banner_url && (i === index || seen.includes(s.slug))
+            ? { backgroundImage: `url(${JSON.stringify(s.banner_url)}), url("/assets/locaplay-studio.webp")` } : undefined} />
+      ))}
+      <div className="hero-copy">
+        <h1 id="hero-title">timede<span className="hero-title-accent">fora</span></h1>
+        <p className="hero-lead">Sua locadora de games na nuvem.</p>
+        {game ? <>
+          <div className="hero-feature-slot" aria-live={playing ? 'off' : 'polite'}>
+            <p className="hero-feature" key={game.slug}><strong>{game.title}</strong>{game.short_description && <span>{game.short_description}</span>}</p>
+          </div>
+          <div className="hero-actions" {...hold}>
+            <Link className="btn-primary" href={`/jogos/${game.slug}#reservar`} aria-label={`Jogar agora: ${game.title}`}><Play size={18} aria-hidden />Jogar agora</Link>
+            {streams && <Link className="btn-ghost" href={`/jogos/${game.slug}#ao-vivo`} aria-label={`Assistir ao vivo: ${game.title}`}><Radio size={18} aria-hidden />Assistir ao vivo</Link>}
+          </div>
+        </> : <p>Nenhum jogo publicado ainda.</p>}
+      </div>
+      {game && (
+        <aside className="hero-panel" aria-label="Pacotes e disponibilidade">
+          {packages?.slice(0, 3).map((p) => (
+            <div className="price-line" key={p.minutes}><Clock3 aria-hidden /><span>{p.minutes} min — {moneyShort(p.price_cents)}</span></div>
+          ))}
+          {!packages && <div className="muted-line">Consultando preços…</div>}
+          {packages && !packages.length && <div className="muted-line">Pacotes ainda não configurados</div>}
+          <hr />
+          {free ? <div className="console-ok"><Gamepad2 size={22} aria-hidden />Livre agora</div>
+            : online || game.queue_size > 0 ? <>
+              <div className="muted-line"><ListOrdered aria-hidden />Fila: <span className="hl">{game.queue_size} {game.queue_size === 1 ? 'jogador' : 'jogadores'}</span></div>
+              {game.estimated_wait_minutes != null && <div className="muted-line"><Clock3 aria-hidden />Tempo estimado: <strong>~ {minutesLabel(game.estimated_wait_minutes)}</strong></div>}
+            </> : <div className="console-ok off"><Gamepad2 size={22} aria-hidden />Indisponível no momento</div>}
+        </aside>
+      )}
+      {many && (
+        <div className="hero-nav" role="group" aria-label="Trocar o jogo em destaque" {...hold}>
+          <button type="button" onClick={() => go(-1)} aria-label="Jogo anterior"><ChevronLeft size={18} aria-hidden /></button>
+          <div className="hero-dots">
+            {slides.map((s, i) => (
+              <button type="button" key={s.slug} onClick={() => setSlug(s.slug)} aria-label={`Mostrar ${s.title}`} aria-current={i === index ? 'true' : undefined}><span /></button>
+            ))}
+          </div>
+          <button type="button" onClick={() => go(1)} aria-label="Próximo jogo"><ChevronRight size={18} aria-hidden /></button>
+          <button type="button" onClick={() => setUserPaused((v) => !v)} aria-label={userPaused ? 'Retomar a troca automática' : 'Pausar a troca automática'}>
+            {userPaused ? <Play size={15} aria-hidden /> : <Pause size={15} aria-hidden />}
+          </button>
+        </div>
+      )}
+      {demo && <span className="demo-tag">Dados de demonstração · consoles e pagamentos simulados</span>}
+    </section>
+  );
+}

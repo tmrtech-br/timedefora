@@ -236,7 +236,7 @@
   .legal-hero, .legal-section, .enroll-hero, .enroll-item, .enroll-confirm, .rent-cta, .rent-cta-btn, .device-card, .device-art, .device-art *,
   .rent-hero-copy, .rent-steps li, .how-owner-steps li, .rent-benefits article, .rent-final > svg, .lab-provider, .lab-detail, .lab-flow-step, .lab-timeline li { animation: none !important; }
 }
-/* Faixa compacta da home, de ponta a ponta acima do destaque. */
+/* Faixa compacta da home, de ponta a ponta depois dos jogos em destaque. */
 section.rent-cta { margin: 0; border-radius: 0; border-width: 0 0 1px; padding: 10px var(--page-gutter, 16px); }
 section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 @media (max-width: 860px) { section.rent-cta { grid-template-columns: 1fr; gap: 8px; } section.rent-cta .rent-cta-badge { justify-self: start; } }

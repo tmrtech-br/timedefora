@@ -150,8 +150,8 @@ export function Footer() {
       <footer className="footer">
         <span className="slogan">A locadora voltou. Agora na sua casa.</span>
         <div className="footer-items">
-          <div className="footer-item pix"><Zap aria-hidden /><div><b>Pix</b><small>{realPayments ? 'Pagamento instantâneo' : 'Ambiente de testes'}</small></div></div>
-          <div className="footer-item"><CreditCard aria-hidden /><div><b>Cartão</b><small>{realPayments ? 'Crédito e débito' : 'Modo sandbox'}</small></div></div>
+          <div className="footer-item pix"><Zap aria-hidden /><div><b>Pix</b><small>Pagamento instantâneo</small></div></div>
+          <div className="footer-item"><CreditCard aria-hidden /><div><b>Cartão</b><small>Crédito e débito</small></div></div>
           <div className="footer-item"><ShieldCheck aria-hidden /><div><b>Segurança</b><small>Seus dados protegidos</small></div></div>
           <div className="footer-item"><Headphones aria-hidden /><div><b>Suporte</b><small>Atendimento por chamado</small></div></div>
           <div className="footer-item footer-devices">
@@ -165,7 +165,8 @@ export function Footer() {
         <Link href="/politica-cancelamento">Cancelamento e reembolso</Link><Link href="/alugue-seu-console">Alugue seu console</Link>
         {instagram && <a className="footer-instagram" href={`https://instagram.com/${instagram}`} target="_blank" rel="noopener noreferrer"
           aria-label={`Instagram @${instagram}`}><InstagramIcon />@{instagram}</a>}
-        <span>Horários em America/Fortaleza</span>
+        <span>Horário de Brasília</span>
+        {h && !realPayments && <span className="footer-test">Pagamentos em modo de teste: nenhuma cobrança real.</span>}
       </div>
     </>
   );

@@ -207,3 +207,37 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 @media (max-width: 350px) {
   .catalog-filters { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- Rodape e faixa de aluguel ---------- */
+.footer-test { color: #ffd98a; }
+.content > section.rent-cta { margin-top: 32px; border-width: 1px 0; }
+
+/* ---------- Ilustracoes dos aparelhos: paradas, para ficarem alinhadas entre si ---------- */
+.device-card .device-art { height: 170px; animation: none; }
+@media (max-width: 860px) { .device-card .device-art { height: 150px; } }
+
+/* ---------- Carrossel do topo da home ---------- */
+.hero-art.hero-slide { opacity: 0; transition: opacity .6s cubic-bezier(.23, 1, .32, 1); }
+.hero-art.hero-slide.on { opacity: 1; }
+/* Altura fixa para o nome e a descricao: os botoes nao mudam de lugar na troca. */
+.hero-feature-slot { height: 66px; overflow: hidden; }
+.hero-feature-slot .hero-feature { margin: 0; animation: hero-text .25s cubic-bezier(.23, 1, .32, 1); }
+.hero-feature-slot strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-feature-slot .hero-feature span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@keyframes hero-text { from { opacity: 0; } to { opacity: 1; } }
+.hero.hero-carousel { padding-bottom: 78px; }
+.hero-nav { position: absolute; z-index: 3; left: calc(var(--page-gutter) - 8px); bottom: 16px; display: flex; align-items: center; gap: 4px; }
+.hero-nav button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; transition: background-color .16s ease, transform .14s cubic-bezier(.23, 1, .32, 1); }
+.hero-nav button:hover { background: #ffffff1f; }
+.hero-nav button:active { transform: scale(.94); }
+.hero-dots { display: flex; }
+.hero-dots button { width: 28px; }
+.hero-dots span { width: 18px; height: 4px; border-radius: 2px; background: #ffffff66; }
+.hero-dots button[aria-current='true'] span { background: var(--purple); }
+@media (max-width: 760px) {
+  .hero.hero-carousel { padding-bottom: 96px; }
+  .hero-carousel .hero-panel { min-height: 132px; }
+  .hero-nav { bottom: 42px; max-width: calc(100% - 2 * var(--page-gutter) + 16px); }
+  .hero-dots { flex-wrap: wrap; }
+  .hero-dots button { width: 22px; }
+}
