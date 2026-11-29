@@ -354,7 +354,13 @@ html:has(.modal-shell[open]) { overflow: hidden; }
   .grid2, .grid3 { grid-template-columns: 1fr; }
   .countdown { font-size: 38px; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* Reduzir movimento: some o que se desloca, mas fica o retorno de que algo está acontecendo.
+   O indicador de carregamento continua girando (mais devagar) e mudanças de cor e opacidade seguem suaves. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spin), *::before, *::after { animation: none !important; }
+  * { transition-property: opacity, color, background-color, border-color !important; scroll-behavior: auto !important; }
+  .spin { animation-duration: 1.6s !important; }
+}
 
 /* ---------------------------------------------------------------- selects (seta própria; lista sempre escura) */
 select, .field select, select.btn { -webkit-appearance: none; -moz-appearance: none; appearance: none; color-scheme: dark; cursor: pointer;

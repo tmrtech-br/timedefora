@@ -20,3 +20,10 @@
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
   .game-card:hover .game-art::before { transform: scale(1.07); }
 }
+
+/* a capa viaja do cartão até a página do jogo (só quando a navegação parte de um cartão) */
+@media (prefers-reduced-motion: no-preference) {
+  .game-hero img { view-transition-name: game-cover; }
+  ::view-transition-group(game-cover) { animation-duration: .34s; animation-timing-function: cubic-bezier(.23, 1, .32, 1); }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s; }
+}
