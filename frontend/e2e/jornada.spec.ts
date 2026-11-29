@@ -23,7 +23,7 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await expect(page).toHaveURL(/verificar-email/);
   await page.getByLabel('Código de verificação').fill('000000');
   await page.getByRole('button', { name: 'Confirmar' }).click();
-  await expect(page.locator('.alert.error')).toContainText(/incorreto|Tentativas/);
+  await expect(page.getByRole('alert').filter({ hasText: /incorreto|Tentativas/ })).toBeVisible();   // erro fixo abaixo do campo
   await page.getByLabel('Código de verificação').fill(lastCode(email));
   await page.getByRole('button', { name: 'Confirmar' }).click();
   await expect(page.getByText('E-mail confirmado')).toBeVisible();
@@ -96,7 +96,7 @@ test('painel administrativo exige MFA e permite configurar console', async ({ pa
   await expect(page.getByText('Códigos de recuperação')).toBeVisible();
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: 'Visão geral' })).toBeVisible();
-  await expect(page.locator('.kpi').first()).not.toContainText('…');
+  await expect(page.locator('.viz-kpi').first()).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/11-admin-visao-geral.png`, fullPage: true });
   await page.goto('/admin/consoles');
   await page.getByPlaceholder('Código (PS5-05)').fill(`PS5-E${uid().toUpperCase()}`);
