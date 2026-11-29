@@ -22,6 +22,17 @@ Use o Python e o py-spy do ambiente separado. Localize os PIDs do agente e da AP
 
 Inicie o segundo comando em outro terminal durante um trecho estável. Ele amostra CPU e depois GIL, em janelas consecutivas. Compare o perfil com as threads mais ocupadas e com a coluna do próprio monitor. Revise as pilhas e as métricas antes de compartilhar. Para comparar o custo da coleta, faça um trecho equivalente com coletor e profiler parados e anote a CPU total no Gerenciador de Tarefas.
 
+## Fase 2 — Compare uma mudança por vez
+
+Use o branch local `desempenho-fase2`. Ele reúne as três mudanças do agente sem os commits de GPU e passthrough. Aplique cada etapa entre sessões, com autorização, e guarde a configuração anterior. Em todas as rodadas, deixe `prefer_h264` como `false`, use o mesmo iPhone, Ghost Recon Wildlands, a mesma cena e a mesma rede, e confirme H.264 no registro.
+
+1. **Rodada 1, somente veryfast.** Use o recorte até `241e14b` e coloque `"video_h264_preset": "veryfast"`. Compare com 2,17 threads em média, p95 de 3,31 e 29,93 FPS enviados. Observe também os FPS no navegador, texto fino, imagem em movimento, som e atraso. Reprove se houver piora repetível de imagem, áudio ou latência, queda de sessão, ou ausência de ganho de CPU com qualidade equivalente. Volte o preset a `null` para repetir a base.
+2. **Rodada 2, acrescente o limite de taxa.** Inclua `bc56daf` e coloque `"video_h264_limit_bitrate": true`. Compare picos nas janelas do coletor, especialmente em cenas com cortes e movimento. As janelas da instrumentação têm cerca de 10 s. Para picos de 1 s, use uma coleta de um segundo no navegador ou no transporte, identificando a fonte dos bytes. Reprove se os picos problemáticos persistirem ou se houver piora visível de nitidez, atraso, FPS ou áudio. Volte a opção para `false` e mantenha o preset aprovado.
+3. **Rodada 3, acrescente CTR nativo.** Inclua `cfd9393` e coloque `"remoteplay_native_ctr": true`. Use as mesmas janelas com e sem profiler e procure por erros de decodificação, imagem corrompida e reconexões. Compare CPU e amostras com GIL com a rodada anterior. Reprove se surgirem falhas de imagem, áudio, FPS ou estabilidade, ou se o custo medido não melhorar de forma repetível. Volte a opção para `false` e mantenha as opções já aprovadas.
+4. **Dois consoles.** Faça uma rodada em paralelo no mesmo processo, mantendo os aparelhos e cenas fixos. Compare com cada sessão sozinha e, se a janela permitir, repita com CTR desligado. Verifique FPS por jogador, GIL, CPU, latência, filas e isolamento. Reprove por queda, cruzamento de comandos/áudio/vídeo, atraso maior que a referência, CPU média acima de 75% ou p95 acima de 90%. O critério de FPS permanece 28 em 95% das janelas de um segundo por jogador.
+
+A correção do player está em `9fc1f79`. Pode ser publicada sozinha e não tem opção de configuração. Para voltar, reverta somente esse commit na próxima janela de publicação.
+
 ## B — Um console com otimizações
 
 Repita a linha de base com uma opção por vez, usando o mesmo aparelho, jogo e cena. Observe textos finos, movimento rápido, tempo de resposta, interrupções e sincronia.
