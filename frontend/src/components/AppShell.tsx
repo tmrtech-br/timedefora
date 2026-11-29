@@ -10,19 +10,7 @@ import { useAuth, isStaff } from '@/lib/auth';
 import { get } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import Toaster from '@/components/Toaster';
-
-function LogoIcon() {
-  // Ícone próprio (cartucho de videogame) — identidade timedefora
-  return (
-    <svg className="logo-icon" viewBox="0 0 48 36" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
-      <path d="M14 2h20a3 3 0 0 1 3 3v22h-3v5H14v-5h-3V5a3 3 0 0 1 3-3Z" />
-      <path d="M16 6.5h16" strokeWidth="1.6" />
-      <rect x="15" y="11" width="18" height="12" rx="1.5" strokeWidth="1.8" />
-      <path d="M19.5 15v4M17.5 17h4" strokeWidth="1.6" />
-      <circle cx="27" cy="16" r=".6" fill="currentColor" /><circle cx="29.5" cy="18.5" r=".6" fill="currentColor" />
-    </svg>
-  );
-}
+import LogoIcon from '@/components/LogoIcon';
 
 const TOP = [
   { href: '/', label: 'Início', icon: Home },
@@ -150,8 +138,8 @@ export function Footer() {
       <footer className="footer">
         <span className="slogan">A locadora voltou. Agora na sua casa.</span>
         <div className="footer-items">
-          <div className="footer-item pix"><Zap aria-hidden /><div><b>Pix</b><small>{realPayments ? 'Pagamento instantâneo' : 'Ambiente de testes'}</small></div></div>
-          <div className="footer-item"><CreditCard aria-hidden /><div><b>Cartão</b><small>{realPayments ? 'Crédito e débito' : 'Modo sandbox'}</small></div></div>
+          <div className="footer-item pix"><Zap aria-hidden /><div><b>Pix</b><small>Pagamento instantâneo</small></div></div>
+          <div className="footer-item"><CreditCard aria-hidden /><div><b>Cartão</b><small>Crédito e débito</small></div></div>
           <div className="footer-item"><ShieldCheck aria-hidden /><div><b>Segurança</b><small>Seus dados protegidos</small></div></div>
           <div className="footer-item"><Headphones aria-hidden /><div><b>Suporte</b><small>Atendimento por chamado</small></div></div>
           <div className="footer-item footer-devices">
@@ -165,7 +153,8 @@ export function Footer() {
         <Link href="/politica-cancelamento">Cancelamento e reembolso</Link><Link href="/alugue-seu-console">Alugue seu console</Link>
         {instagram && <a className="footer-instagram" href={`https://instagram.com/${instagram}`} target="_blank" rel="noopener noreferrer"
           aria-label={`Instagram @${instagram}`}><InstagramIcon />@{instagram}</a>}
-        <span>Horários em America/Fortaleza</span>
+        <span>Horário de Brasília</span>
+        {h && !realPayments && <span className="footer-test">Pagamentos em modo de teste: nenhuma cobrança real.</span>}
       </div>
     </>
   );

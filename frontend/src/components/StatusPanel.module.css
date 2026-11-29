@@ -1,0 +1,19 @@
+.panel {
+  --tone: var(--purple);
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tone) 10%, var(--panel));
+}
+.ok { --tone: var(--green); }
+.error { --tone: var(--red); }
+.warn { --tone: var(--amber); }
+.info { --tone: var(--purple); }
+.icon { flex: none; width: 22px; height: 22px; margin-top: 1px; color: var(--tone); }
+.body { display: grid; gap: 6px; min-width: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.body p { margin: 0; }
+.title { font-size: 16px; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }

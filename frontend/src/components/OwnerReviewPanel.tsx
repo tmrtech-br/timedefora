@@ -122,8 +122,8 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
       <Meter icon={<Gauge size={17} aria-hidden />} label="Resposta (ping)" value={shown.latency} unit="ms" min={60} lowerIsBetter />
     </div>
     {phase && <p className="small net-phase" role="status"><span className="net-dot" />{PHASE[phase]}</p>}
-    {error && <Alert kind="error">{error}</Alert>}
-    {tested && !passed && !phase && <Alert kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
+    {error && <Alert inline kind="error">{error}</Alert>}
+    {tested && !passed && !phase && <Alert inline kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
       e teste de novo: a publicação só é liberada com a internet aprovada.</Alert>}
     <div className="row">
       <button className="btn primary" disabled={!!phase} onClick={() => void start()}>
@@ -157,7 +157,7 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
       {v?.validated_at && <span className="pill green">Console aprovado</span>}
     </header>
     {msg}
-    {v?.validated_at && <Alert kind="ok">Todos os testes aprovados em {dateTime(v.validated_at)}.</Alert>}
+    {v?.validated_at && <Alert inline kind="ok">Todos os testes aprovados em {dateTime(v.validated_at)}.</Alert>}
     {results.length > 0 && <ul className="owner-test-grid">{results.map((t) => {
       const state = t.blocked_by ? 'skipped' : t.in_progress ? 'running' : t.result;
       return <li key={t.test_type} className={state}>
@@ -168,7 +168,7 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
       </li>;
     })}</ul>}
     {d?.run?.status === 'cancelled' && !activeRun && <p className="small muted" style={{ margin: 0 }}>Diagnóstico cancelado.</p>}
-    {d?.run?.error && !activeRun && <Alert kind="error">{d.run.error}</Alert>}
+    {d?.run?.error && !activeRun && <Alert inline kind="error">{d.run.error}</Alert>}
     <div><button className="btn primary" disabled={busy || !!activeRun} onClick={() => run(async () => {
       await post(path); await diag.reload();
     })}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
@@ -235,7 +235,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
           await Promise.all([review.reload(), diag.reload()]); onChange();
         }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
       </div></div>
-    {msg}{review.error && <Alert kind="error">{review.error.message}</Alert>}
+    {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
     {r && <>
       {phase === 'review' && r.status === 'submitted' && <p className="small muted" style={{ margin: 0 }}>O cadastro foi enviado. A aba Teste será liberada após a aprovação da equipe.</p>}
       {phase === 'review' && r.status === 'approved' && <p className="small muted" style={{ margin: 0 }}>Cadastro aprovado. Abra a aba Teste para validar o console.</p>}

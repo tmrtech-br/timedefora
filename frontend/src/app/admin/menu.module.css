@@ -1,0 +1,37 @@
+.mobileToggle { display: none; }
+.group { display: flex; flex-direction: column; gap: 2px; }
+.groupToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 4px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.groupToggle:hover { background: var(--panel2); color: var(--text); }
+.groupToggle[data-current='true'] { color: var(--purple); }
+.groupToggle svg { flex: none; transition: transform .16s ease; }
+.groupToggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.items { display: flex; flex-direction: column; gap: 2px; padding-inline-start: 10px; }
+.items[data-icons='true'] { padding-inline-start: 0; }
+.group[data-icons='true'] { padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--line); }
+
+@media (max-width: 1024px) {
+  .mobileToggle { display: flex; width: 100%; height: auto; min-height: 44px; justify-content: flex-start; gap: 10px; }
+  .mobileToggle > span { flex: 1; text-align: start; }
+  .mobileToggle[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+  .nav:global(.admin-nav) { flex-direction: column; flex-wrap: nowrap; margin-top: 8px; }
+  .nav:global(.admin-nav)[data-open='false'] { display: none; }
+  /* no celular o menu é a própria lista: o botão de recolher para ícones não se aplica */
+  .navigation > :global(.admin-nav-footer), .navigation > :global(.admin-nav-heading) { display: none; }
+}

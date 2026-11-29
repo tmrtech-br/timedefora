@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Alert, Field, Modal, PageHeader, StatusPill } from '@/components/ui';
+import { Alert, Field, Modal, StatusPill } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -146,7 +147,7 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
             <span className="dim">{w.age_rating ? `Classificação ${w.age_rating}` : 'Sem classificação'} · {w.min_minutes}–{w.max_minutes} min</span>
           </div>
         </button>)}</div> : <p className="small muted">Nenhum período.</p>}
-        {draftGames.length > 0 && <Alert kind="warn">Clique nos jogos pendentes para conferir as artes e publicar.</Alert>}
+        {draftGames.length > 0 && <Alert inline kind="warn">Clique nos jogos pendentes para conferir as artes e publicar.</Alert>}
       </div>}
 
       {tab === 'hours' && <div className="rv-panel" role="tabpanel">
@@ -195,7 +196,7 @@ export default function OwnerReviews() {
   const selected = list.data?.find((r) => r.id === opened);
   return (
     <div className="stack">
-      <PageHeader title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
+      <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
       <section className="card stack">
         <div className="grid2">
           <Field label="Buscar cadastro"><input type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
@@ -207,7 +208,7 @@ export default function OwnerReviews() {
         <div className="row"><button className="btn" onClick={() => void list.reload()}>Atualizar status</button>
           {(status || query) && <button className="btn" onClick={() => { setQuery(''); setStatus(''); }}>Limpar filtros</button>}</div>
       </section>
-      {list.error && <Alert kind="error">{list.error.message}</Alert>}
+      {list.error && <Alert inline kind="error">{list.error.message}</Alert>}
       <section className="card"><h2>Cadastros para aprovação</h2>
         <DataTable limit={8} rows={rows ?? (list.error ? [] : null)} empty={status || normalized ? 'Nenhum cadastro corresponde aos filtros.' : 'Nenhum console aguardando análise.'} cols={[
           ['Console', (r) => <div className="review-grid-name"><span><Gamepad2 size={17} aria-hidden /></span>

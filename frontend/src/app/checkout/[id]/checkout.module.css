@@ -1,0 +1,17 @@
+.clock { display: block; font-size: 30px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.pay { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.pay button { height: 56px; font-size: 15px; }
+.cancel {
+  align-self: center;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13.5px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.cancel:hover:not(:disabled) { color: var(--red); }
+.cancel:disabled { opacity: .5; cursor: default; }

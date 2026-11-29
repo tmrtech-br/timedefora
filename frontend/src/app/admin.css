@@ -257,3 +257,16 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 /* ---------- Agenda: 5 consoles visíveis, demais com rolagem ---------- */
 .cal2-scroll { display: grid; gap: 6px; align-content: start; width: max-content; min-width: 100%; }
 .cal2-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; scrollbar-color: var(--purple) var(--bg2); scrollbar-width: thin; }
+
+.viz-bars-scroll { overflow-y: auto; padding-inline-end: 8px; scrollbar-color: var(--purple) var(--bg2); scrollbar-width: thin; }
+.viz-bars-scroll li { flex: none; }
+/* campo com erro precisa aparecer mesmo nas barras de filtro, que escondem o rodapé dos campos */
+.viz-filterbar .field-foot:has(.err) { display: flex; }
+
+/* Usuarios: celulas centralizadas e acoes numa grade de botoes do mesmo tamanho */
+.users-grid .table th, .users-grid .table td { vertical-align: middle; }
+.users-email { overflow-wrap: anywhere; }
+.users-grid .user-actions { display: grid; grid-template-columns: repeat(2, minmax(104px, 1fr)); gap: 6px; white-space: nowrap; }
+.users-grid .user-actions > * { width: 100%; }
+/* cartoes de perfil com as mesmas linhas, mesmo quando a descricao ocupa duas */
+.perm-profile > p:first-of-type { line-height: 1.6; min-height: 3.2em; }

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
 import GoogleButton from '@/components/GoogleButton';
+import { PasswordField } from '@/components/PasswordFields';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -41,8 +42,8 @@ function LoginForm() {
     <AuthCard title={<>Entrar no timede<span style={{ color: "var(--purple)" }}>fora</span></>} subtitle="Acesse sua conta para reservar e jogar.">
       {error && <Alert kind="error">{error}</Alert>}
       <form className="stack" onSubmit={submit} noValidate>
-        <Field label="E-mail"><input maxLength={254} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-        <Field label="Senha"><input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <Field label="E-mail" required><input maxLength={254} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
+        <PasswordField label="Senha" value={password} onChange={setPassword} autoComplete="current-password" />
         <button className="btn primary block" disabled={busy || !email || !password}>{busy ? 'Entrando…' : 'Entrar'}</button>
       </form>
       <GoogleButton />

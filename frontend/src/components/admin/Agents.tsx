@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import { Clipboard } from 'lucide-react';
-import { Alert, Field, FieldHelp, Modal, PageHeader, StatusPill, Switch } from '@/components/ui';
+import { Alert, Field, FieldHelp, Modal, StatusPill, Switch } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
 import { del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -325,7 +326,7 @@ export default function Agents() {
 
   return (
     <div className="stack">
-      <PageHeader title="Agentes locais e dispositivos" subtitle="PC ao lado dos consoles: captura, encode, stream e interfaces de controle." />
+      <AdminHeader eyebrow="Consoles" title="Agentes locais e dispositivos" subtitle="PC ao lado dos consoles: captura, encode, stream e interfaces de controle." />
       {msg}
       {deletion.dialog}
       {selectedAgent && <AgentActions key={String(selectedAgent.row.id)} agent={agents.data?.find((agent) => agent.id === selectedAgent.row.id) ?? selectedAgent.row}

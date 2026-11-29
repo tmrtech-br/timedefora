@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user as authenticated_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, sessions, support
+from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, support
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -362,12 +362,31 @@ def sessions_history(p: Principal = Depends(current_user)):
     return jsonable(rows)
 
 
+class FeedbackIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default='', max_length=1000)
+
+
+@router.get('/sessions/{sid}/feedback')
+def session_feedback_state(sid: uuid.UUID, p: Principal = Depends(current_user)):
+    with tx() as conn:
+        return jsonable(session_feedback.state(conn, p.user_id, sid))
+
+
+@router.post('/sessions/{sid}/feedback', status_code=201)
+def rate_session(sid: uuid.UUID, body: FeedbackIn, p: Principal = Depends(current_user)):
+    security.rate_limit(f'feedback:{p.user_id}', 20, 600)
+    with tx() as conn:
+        return jsonable(session_feedback.create(conn, p.user_id, sid, body.rating, body.comment))
+
+
 # ----------------------------------------------------------------- suporte
 class TicketIn(BaseModel):
     subject: str = Field(min_length=3, max_length=140)
     category: str = 'geral'
     message: str = Field(min_length=3, max_length=5000)
     reservation_id: uuid.UUID | None = None
+    read_owner_terms: bool = False
 
 
 @router.get('/support/tickets')
@@ -391,8 +410,10 @@ def hide_ticket(tid: uuid.UUID, p: Principal = Depends(current_user)):
 
 @router.post('/support/tickets', status_code=201)
 def open_ticket(body: TicketIn, p: Principal = Depends(current_user)):
-    if body.category not in ('geral', 'pagamento', 'sessao', 'conta', 'reembolso', 'tecnico'):
+    if body.category not in ('geral', 'pagamento', 'sessao', 'conta', 'reembolso', 'tecnico', 'aluguel'):
         raise bad_request('invalid_category', 'Categoria inválida.')
+    if body.category == 'aluguel' and not body.read_owner_terms:
+        raise bad_request('owner_terms_not_read', 'Marque que você leu os termos para alugar o console.')
     with tx() as conn:
         require_enabled(conn, 'support_tickets_enabled', 'A abertura de novos chamados está desativada no momento.')
     security.rate_limit(f'ticket:{p.user_id}', 5, 3600)
@@ -403,6 +424,12 @@ def open_ticket(body: TicketIn, p: Principal = Depends(current_user)):
                                              'reservation_id': body.reservation_id,
                                              'priority': 'high' if body.category in ('sessao', 'pagamento') else 'normal'})
         insert(conn, 'support_messages', {'ticket_id': t['id'], 'author_user_id': p.user_id, 'body': body.message})
+        if body.category == 'aluguel':
+            # Registra qual versao o usuario declarou ter lido. Nao e a adesao ao programa (essa e clausula por clausula).
+            terms = one(conn, "select id, version from policy_documents where kind='owner_terms' and is_current")
+            if terms:
+                audit_event(conn, 'support.owner_terms_read', 'support_tickets', t['id'],
+                            details={'policy_id': str(terms['id']), 'version': terms['version']})
     return jsonable(t)
 
 

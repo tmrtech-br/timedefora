@@ -1,12 +1,13 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
-import { RotateCcw, Save } from 'lucide-react';
+import { ChevronDown, RotateCcw, Save } from 'lucide-react';
 import { toast } from '@/components/Toaster';
 import { ApiError } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { ACTIONS, type Action, type Bindings, DEFAULT_KEYS, RESERVED, SESSION_SHORTCUTS, codeLabel, useBindings } from '@/lib/keymap';
 import { Switch } from './ui';
+import styles from './KeyBindings.module.css';
 
 /** Legenda das teclas do jogador (sala de espera e painel "Ver comandos" do jogo). */
 export function KeyLegend({ bindings, compact = false }: { bindings: Bindings; compact?: boolean }) {
@@ -26,6 +27,33 @@ export function KeyLegend({ bindings, compact = false }: { bindings: Bindings; c
   );
 }
 
+const COMPACT = '(max-width: 700px)';
+
+function useCompact() {
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia(COMPACT);
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return compact;
+}
+
+/** Grupo de ajustes. No celular abre e fecha; no computador fica sempre aberto. */
+function Group({ title, compact, open, onToggle, children }: { title: string; compact: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const expanded = !compact || open;
+  return (
+    <div className="kb-group">
+      <h3 className={compact ? styles.groupTitle : undefined}>
+        {compact ? <button type="button" className={styles.groupToggle} aria-expanded={expanded} onClick={onToggle}>{title}<ChevronDown size={18} aria-hidden /></button> : title}
+      </h3>
+      <div className={styles.groupBody} hidden={!expanded}>{children}</div>
+    </div>
+  );
+}
+
 /** Editor do mapeamento: clique na ação e pressione a tecla ou o botão do mouse. */
 export default function KeyBindingsEditor() {
   const { bindings, loaded, save, reset } = useBindings();
@@ -35,6 +63,8 @@ export default function KeyBindingsEditor() {
   const [stats, setStats] = useState(false);
   const [listening, setListening] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
+  const compact = useCompact();
+  const [openGroups, setOpenGroups] = useState<string[]>([]);
   useEffect(() => { if (loaded) { setKeys(bindings.keys); setLook(bindings.mouse_look); setSens(bindings.mouse_sensitivity); setStats(bindings.show_stream_stats); } }, [loaded, bindings]);
   const dirty = useMemo(() => JSON.stringify([keys, look, sens, stats]) !==
     JSON.stringify([bindings.keys, bindings.mouse_look, bindings.mouse_sensitivity, bindings.show_stream_stats]), [keys, look, sens, stats, bindings]);
@@ -77,6 +107,10 @@ export default function KeyBindingsEditor() {
   }
 
   const groups = Array.from(new Set(ACTIONS.map((a) => a.group)));
+  const group = (title: string) => ({
+    title, compact, open: openGroups.includes(title),
+    onToggle: () => setOpenGroups((list) => list.includes(title) ? list.filter((item) => item !== title) : [...list, title]),
+  });
   return (
     <section className="card stack" id="controles">
       <div className="spread"><h2 style={{ margin: 0 }}>Mapeamento dos controles</h2>
@@ -86,7 +120,7 @@ export default function KeyBindingsEditor() {
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
         <div className="kb-groups">
           {groups.map((g) => (
-            <div key={g} className="kb-group"><h3>{g}</h3>
+            <Group key={g} {...group(g)}>
               {ACTIONS.filter((a) => a.group === g).map((a) => (
                 <div key={a.id} className="kb-row">
                   <span><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> {a.label}</span>
@@ -94,20 +128,20 @@ export default function KeyBindingsEditor() {
                     onClick={() => setListening(listening === a.id ? null : a.id)} aria-label={`${a.label}: ${codeLabel(keys[a.id])}. Clique para trocar.`}>
                     {listening === a.id ? 'Pressione…' : codeLabel(keys[a.id])}</button>
                 </div>))}
-            </div>))}
-          <div className="kb-group"><h3>Mouse</h3>
-            <label className="check"><input type="checkbox" checked={look} onChange={(e) => setLook(e.target.checked)} />Mover o mouse controla a câmera (analógico direito)</label>
-            <label className="small" style={{ display: 'grid', gap: 4 }}>Sensibilidade: <b>{sens.toFixed(1)}×</b>
-              <input type="range" min={0.1} max={3} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
+            </Group>))}
+          <Group {...group('Mouse')}>
+            <Switch label="Mover o mouse controla a câmera (analógico direito)" checked={look} onChange={setLook} />
+            <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
+              <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / 2.9 } as CSSProperties} min={0.1} max={3} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
             <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
-          </div>
-          <div className="kb-group"><h3>Durante a partida</h3>
+          </Group>
+          <Group {...group('Durante a partida')}>
             <Switch label="Exibir FPS e latência na tela" checked={stats} onChange={setStats} />
             <p className="small muted" style={{ margin: 0 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
-          </div>
+          </Group>
         </div>)}
       {listening && <p className="small" role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b>… <button type="button" className="btn sm kb-cancel" onClick={() => setListening(null)}>Cancelar</button></p>}
-      <div className="row">
+      <div className={`row ${styles.actions}`} data-dirty={dirty}>
         <button className="btn primary" disabled={busy || !dirty} onClick={doSave}><Save size={16} aria-hidden />Salvar controles</button>
         <button className="btn" disabled={busy || !bindings.custom} onClick={doReset}><RotateCcw size={16} aria-hidden />Voltar ao padrão</button>
       </div>

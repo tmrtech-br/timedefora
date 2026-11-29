@@ -58,6 +58,7 @@ const LABELS: Record<string, string> = {
   'POST /admin/console-onboardings/{cid}/publish': 'Publicar cadastro de console',
   'PUT /admin/console-onboardings/{cid}/owner-agent': 'Autorizar agente do proprietário',
   'GET /admin/support/tickets': 'Listar chamados de suporte',
+  'GET /admin/feedback': 'Consultar avaliações das partidas',
   'PATCH /admin/support/tickets/{tid}': 'Atualizar chamado de suporte',
 };
 

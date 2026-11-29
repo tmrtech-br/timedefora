@@ -1,0 +1,56 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: rgb(9 7 18 / 96%);
+  text-align: center;
+  overscroll-behavior: contain;
+}
+.overlay h2 { margin: 6px 0 0; font-size: 22px; }
+.overlay p { max-width: 320px; margin: 0; color: var(--muted); line-height: 1.55; }
+.skip { margin-top: 18px; }
+
+.art { width: min(230px, 62vw); height: auto; overflow: visible; }
+.body { fill: #1b1530; stroke: #c9a6ff; stroke-width: 4; }
+.screen { fill: var(--purple2); opacity: .55; }
+.dot { fill: #c9a6ff; }
+.play { fill: #fff; }
+.arrow, .arrowHead { fill: none; stroke: var(--cyan); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* sem animação, o desenho já mostra o aparelho deitado */
+.phone { transform: rotate(-90deg); transform-origin: 100px 104px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* em pé, gira para a horizontal, descansa e volta */
+  .phone { animation: rotate-phone 2.8s cubic-bezier(.65, 0, .35, 1) infinite; }
+  .arrow { stroke-dasharray: 160; animation: rotate-arrow 2.8s ease-in-out infinite; }
+  .arrowHead { animation: rotate-arrow-head 2.8s ease-in-out infinite; }
+  .screen { animation: rotate-screen 2.8s ease-in-out infinite; }
+}
+@keyframes rotate-phone {
+  0%, 18% { transform: rotate(0deg); }
+  52%, 82% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes rotate-arrow {
+  0% { stroke-dashoffset: -160; opacity: 0; }
+  10% { opacity: 1; }
+  48%, 78% { stroke-dashoffset: 0; opacity: 1; }
+  92%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes rotate-arrow-head {
+  0%, 30% { opacity: 0; }
+  48%, 78% { opacity: 1; }
+  92%, 100% { opacity: 0; }
+}
+/* a tela "acende" quando o aparelho chega à horizontal */
+@keyframes rotate-screen {
+  0%, 40%, 100% { opacity: .35; }
+  55%, 80% { opacity: 1; }
+}

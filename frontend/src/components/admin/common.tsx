@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, type ApiError } from '@/lib/api';
+import cards from '@/components/ResponsiveTable.module.css';
 
 /** Nomes dos campos da API em português (para mensagens de validação). */
 export const FIELD_LABELS: Record<string, string> = {
@@ -69,12 +70,16 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
     measure();
     return () => observer.disconnect();
   }, [rows, limit]);
-  if (error) return <Alert kind="error">{error}</Alert>;
+  if (error) return <Alert inline kind="error">{error}</Alert>;
   if (!rows) return <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />;
   if (!rows.length) return <div className="empty">{empty}</div>;
   return (
-    <div className="table-wrap scrollable-grid" ref={viewport} tabIndex={rows.length > limit ? 0 : undefined} aria-label={rows.length > limit ? 'Tabela com rolagem' : undefined}><table className="table"><thead><tr>{cols.map(([h]) => <th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{rows.map((r, i) => <tr key={String(r.id ?? i)}>{cols.map(([h, f]) => <td key={h}>{f(r)}</td>)}</tr>)}</tbody></table></div>
+    <div className={`table-wrap scrollable-grid ${cards.cards}`} data-limited={rows.length > limit} ref={viewport} tabIndex={rows.length > limit ? 0 : undefined} aria-label={rows.length > limit ? 'Tabela com rolagem' : undefined}><table className="table" role="table"><thead><tr>{cols.map(([h]) => <th key={h}>{h || <span className="sr-only">Ações</span>}</th>)}</tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={String(r.id ?? i)} role="row">{cols.map(([h, f]) => {
+        // no celular cada célula leva o nome da coluna; as de ação ocupam a linha toda, sem rótulo
+        const action = h === '' || h === 'Ações';
+        return <td key={h} role="cell" data-label={action ? undefined : h} className={action ? cards.actions : undefined}>{f(r)}</td>;
+      })}</tr>)}</tbody></table></div>
   );
 }
 
@@ -186,10 +191,10 @@ export function NewRecord({ title, children, editingTitle, onClose, wide = false
 }
 
 /** Confirmação "sim/não" no padrão do site (substitui o confirm() do navegador). */
-type ConfirmOptions = { title: string; message: React.ReactNode; confirm?: string; danger?: boolean };
+type ConfirmOptions = { title: string; message: React.ReactNode; confirm?: string; danger?: boolean; compact?: boolean };
 
 export function ConfirmDialog({ options, onClose }: { options: ConfirmOptions; onClose: (confirmed: boolean) => void }) {
-  return <Modal title={options.title} onClose={() => onClose(false)}>
+  return <Modal title={options.title} compact={options.compact} onClose={() => onClose(false)}>
     <div className="stack">
       <div className="small muted">{options.message}</div>
       <div className="row">
@@ -201,8 +206,8 @@ export function ConfirmDialog({ options, onClose }: { options: ConfirmOptions; o
 }
 
 export function useConfirm(): [(o: ConfirmOptions) => Promise<boolean>, React.ReactNode] {
-  const [state, setState] = useState<{ o: { title: string; message: React.ReactNode; confirm?: string; danger?: boolean }; resolve: (v: boolean) => void } | null>(null);
-  const ask = (o: { title: string; message: React.ReactNode; confirm?: string; danger?: boolean }) => new Promise<boolean>((resolve) => setState({ o, resolve }));
+  const [state, setState] = useState<{ o: ConfirmOptions; resolve: (v: boolean) => void } | null>(null);
+  const ask = (o: ConfirmOptions) => new Promise<boolean>((resolve) => setState({ o, resolve }));
   const close = (v: boolean) => { state?.resolve(v); setState(null); };
   const dialog = state ? <ConfirmDialog options={state.o} onClose={close} /> : null;
   return [ask, dialog];

@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import DateFilter from '@/components/DateFilter';
-import { Alert, Field, Modal, PageHeader } from '@/components/ui';
+import { Alert, Field, Modal } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -38,7 +39,7 @@ export default function OwnerPayouts() {
   const { run, msg, busy } = useAction();
   const total = (list.data ?? []).filter((p) => p.status === 'awaiting_manual').reduce((s, p) => s + p.amount_cents, 0);
   return (<div className="stack">
-    <PageHeader title="Repasses a proprietários" subtitle="Parte do proprietário de cada sessão concluída sem problemas." />
+    <AdminHeader eyebrow="Financeiro" title="Repasses a proprietários" subtitle="Parte do proprietário de cada sessão concluída sem problemas." />
     <section className="card stack">
       {total > 0 && <div><span className="pill amber">A pagar neste filtro: {money(total)}</span></div>}
       <p className="small muted" style={{ margin: 0 }}>Gerados 10 min após uma sessão concluída sem problemas. Pague pelo banco (Pix ou transferência) e marque como pago:
@@ -66,7 +67,7 @@ export default function OwnerPayouts() {
             ? <button className="btn sm primary" onClick={() => { setPaying(p); setProof(''); setNotes(''); }}>Marcar como pago</button> : null]]} />
       {paying && <Modal title={`Repasse de ${money(paying.amount_cents)} para ${paying.owner_username}`} onClose={() => setPaying(null)}>
         <div className="stack">
-          <Alert kind="info"><DestinationText d={paying.destination} kind={paying.destination_kind} /></Alert>
+          <Alert inline kind="info"><DestinationText d={paying.destination} kind={paying.destination_kind} /></Alert>
           <Field label="Link do comprovante (opcional)" hint="https://…"><input maxLength={500} value={proof} onChange={(e) => setProof(e.target.value)} /></Field>
           <Field label="Observação (opcional)"><input maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
           <div className="row">

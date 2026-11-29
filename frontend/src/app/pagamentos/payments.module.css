@@ -20,9 +20,19 @@
 .scroll th, .scroll td { vertical-align: middle; }
 .scroll thead tr { height: var(--heading-height); }
 .scroll tbody tr { height: var(--payment-height); }
-.method { display: grid; grid-template-columns: 7.25rem max-content; align-items: center; gap: 6px; }
+.method { display: flex; align-items: center; gap: 8px; }
+
+/* no computador os campos seguem na grade do formulário; no celular ficam recolhidos */
+.extra { display: contents; }
+.filters .toggle { display: none; }
 
 @media (max-width: 970px) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters > :first-child { grid-column: 1 / -1; }
+}
+
+@media (max-width: 640px) {
+  .filters .toggle { display: inline-flex; }
+  .extra { display: none; }
+  .extra[data-open='true'] { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }

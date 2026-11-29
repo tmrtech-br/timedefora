@@ -1,0 +1,23 @@
+.field { position: relative; }
+.list {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  max-height: 280px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 55%);
+}
+.list li { display: flex; gap: 12px; align-items: baseline; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.list li[data-active='true'] { background: var(--panel2); }
+.list li[aria-selected='true'] { color: var(--purple); }
+.list b { flex: none; width: 2.4em; font-variant-numeric: tabular-nums; }
+.list span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.list small { color: var(--muted); font-size: 11.5px; }
+.list .none { color: var(--muted); font-size: 12.5px; cursor: default; }

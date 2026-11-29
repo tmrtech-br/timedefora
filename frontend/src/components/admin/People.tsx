@@ -1,9 +1,11 @@
 'use client';
 import DateFilter from '@/components/DateFilter';
-import { exportExcel, printReports } from './exportReport';
+import { exportExcel } from './exportReport';
 import { useState } from 'react';
 import { Copy, ShieldCheck, ShieldPlus } from 'lucide-react';
-import { Alert, Field, Modal, PageHeader, Switch } from '@/components/ui';
+import { Alert, Field, Modal, Switch } from '@/components/ui';
+import AdminHeader, { ExportButtons } from './AdminHeader';
+import { downloadReportPdf } from '@/lib/reportPdf';
 import { toast } from '@/components/Toaster';
 import { del, get, patch, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -41,7 +43,7 @@ function PermissionProfiles() {
       <p className="small muted" style={{ margin: '4px 0 0' }}>Escolha quais telas cada perfil pode ver. Os perfis de papel valem para todos com aquele papel; perfis personalizados são atribuídos em “Permissões” de cada usuário. O papel continua limitando o acesso.</p></div>
       <button className="btn primary" onClick={() => setEditing({ role_code: null, name: '', description: '', overrides: {} })}><ShieldPlus size={16} aria-hidden />Novo perfil</button></div>
     {msg}{askDialog}
-    {list.error && <Alert kind="error">{list.error.message}</Alert>}
+    {list.error && <Alert inline kind="error">{list.error.message}</Alert>}
     {!list.data && !list.error && <div className="skeleton" style={{ height: 120 }} />}
     {list.data && <div className="perm-profiles">{list.data.profiles.map((pr, i) => <article key={pr.id} className="perm-profile" style={{ '--i': i } as React.CSSProperties}>
       <header><ShieldCheck size={18} aria-hidden style={{ color: '#c790fc' }} /><h3>{pr.name}</h3>
@@ -120,7 +122,7 @@ export function Users() {
   const [permissions, setPermissions] = useState<PermissionDocument & { userId: string; username: string }>();
   return (
     <div className="stack">
-      <PageHeader title="Usuários e permissões" subtitle="Senhas, tokens e dados sensíveis nunca são exibidos." />
+      <AdminHeader eyebrow="Sistema" title="Usuários e permissões" subtitle="Senhas, tokens e dados sensíveis nunca são exibidos." />
       {msg}
       <form className="card stack audit-filters" onSubmit={(e) => {
         e.preventDefault();
@@ -142,7 +144,7 @@ export function Users() {
           setDraft(empty); setFilters(empty);
         }}>Limpar filtros</button></div>
       </form>
-      <section className="card"><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => String(r.username)], ['Nome', (r) => String(r.full_name)], ['E-mail', (r) => String(r.email)],
+      <section className="card users-grid"><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
         ['Papéis', (r) => <div>{(r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')}
           {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => USER_STATUS[String(r.status)] ?? 'Indefinido'], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
         ['Ações', (r) => <div className="user-actions">
@@ -163,8 +165,8 @@ export function Users() {
                 message: 'A conta perde o acesso e o histórico operacional é preservado.', danger: true, confirm: 'Excluir' });
               if (reason) void run(async () => { await del(`/admin/users/${r.id}`, { reason }); await list.reload(); }, 'Usuário excluído.');
             }}>Excluir</button>}
-          {sup && <select className="btn sm" value="" onChange={(e) => { const [g, role] = e.target.value.split(':'); if (role) run(async () => { await post(`/admin/users/${r.id}/roles`, { role, grant: g === '+' }); list.reload(); }, 'Papéis atualizados.'); }}>
-            <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {x}</option>)}</select>}</div>]]} /></section>
+          {sup && <select className="btn sm" aria-label={`Alterar papéis de ${String(r.username)}`} value="" onChange={(e) => { const [g, role] = e.target.value.split(':'); if (role) run(async () => { await post(`/admin/users/${r.id}/roles`, { role, grant: g === '+' }); list.reload(); }, 'Papéis atualizados.'); }}>
+            <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {ROLE_NAMES[x] ?? x}</option>)}</select>}</div>]]} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
       {permissions && <Modal title={`Permissões de ${permissions.username}`} onClose={() => setPermissions(undefined)}>
@@ -217,7 +219,7 @@ export function Notifications() {
   const { run, msg } = useAction();
   return (
     <div className="stack">
-      <PageHeader title="Notificações" subtitle="Templates HTML/texto, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
+      <AdminHeader eyebrow="Sistema" title="Notificações" subtitle="Templates HTML/texto, entregas, falhas e reenvio. Variáveis entre chaves, ex.: {nome_usuario}." />
       {msg}
       {edit && <Modal title={`Editar ${String(edit.code)} · ${String(edit.channel)}`} onClose={() => setEdit(null)}>
         <div className="stack">
@@ -242,7 +244,7 @@ export function Support() {
   const { run, msg } = useAction();
   return (
     <div className="stack">
-      <PageHeader title="Suporte" />
+      <AdminHeader eyebrow="Atendimento" title="Suporte" />
       {msg}
       <div className="row">
         <select className="btn" aria-label="Status do chamado" value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Abertos</option><option value="in_progress">Em andamento</option><option value="resolved">Resolvidos</option><option value="closed">Fechados</option><option value="">Todos</option></select>
@@ -253,7 +255,7 @@ export function Support() {
           {Boolean(r.hidden_by_user_at) && <div className="small muted">Removido da lista pelo usuário em {dateTime(String(r.hidden_by_user_at))}</div>}</div>
       )], ['Usuário', (r) => String(r.username)], ['Categoria', (r) => TICKET_CATEGORY[String(r.category)] ?? 'Outra'],
         ['Prioridade', (r) => TICKET_PRIORITY[String(r.priority)] ?? '—'], ['Atualizado', (r) => dateTime(String(r.updated_at))],
-        ['Status', (r) => <select className="btn sm" value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/support/tickets/${r.id}`, { status: e.target.value }); list.reload(); })}>
+        ['Status', (r) => <select className="btn sm" aria-label={`Status do chamado ${String(r.subject)}`} value={String(r.status)} onChange={(e) => run(async () => { await patch(`/admin/support/tickets/${r.id}`, { status: e.target.value }); list.reload(); })}>
           {Object.entries(TICKET_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>]]} /></section>
     </div>
   );
@@ -265,7 +267,7 @@ export function Lgpd() {
   const [ask, askDialog] = useAsk();
   return (
     <div className="stack">
-      <PageHeader title="Solicitações LGPD" subtitle="Exclusão anonimiza dados pessoais e preserva registros financeiros obrigatórios." />
+      <AdminHeader eyebrow="Atendimento" title="Solicitações LGPD" subtitle="Exclusão anonimiza dados pessoais e preserva registros financeiros obrigatórios." />
       {msg}
       <section className="card"><h2>Solicitações LGPD</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => String(r.username)], ['Tipo', (r) => DATA_REQUEST_TYPE[String(r.request_type)] ?? 'Outro'], ['Detalhes', (r) => String(r.details)],
         ['Status', (r) => DATA_REQUEST_STATUS[String(r.status)] ?? 'Indefinido'], ['Criada', (r) => dateTime(String(r.created_at))],
@@ -292,7 +294,7 @@ export function Audit() {
       String(r.action), String(r.table_name ?? ''), String(r.record_id ?? ''), String(r.actor_username || 'Sistema'),
       ((r.changed_fields as string[]) || []).join(', '), String(r.reason ?? '')]) };
   const reportHeader = {
-    title: 'Relatório de auditoria', landscape: true,
+    title: 'Relatório de auditoria',
     subtitle: `${report.rows.length.toLocaleString('pt-BR')} registros · Emitido em ${dateTime(new Date().toISOString())}`,
   };
   function applyQuery(next: string) {
@@ -304,12 +306,11 @@ export function Audit() {
   const [copied, setCopied] = useState(false);
   return (
     <div className="stack">
-      <PageHeader title="Auditoria" subtitle="Alterações no banco de dados e ações administrativas.">
-        <button className="btn" disabled={list.loading || Boolean(list.error) || !report.rows.length} onClick={() => exportExcel('auditoria', [report], reportHeader)}>Exportar para Excel</button>
-        <button className="btn" disabled={list.loading || Boolean(list.error) || !report.rows.length} onClick={() => {
-          if (!printReports(reportHeader, [report])) toast('error', 'Permita a abertura da janela para salvar o relatório em PDF.');
-        }}>Salvar como PDF</button>
-      </PageHeader>
+      <AdminHeader eyebrow="Sistema" title="Auditoria" subtitle="Alterações no banco de dados e ações administrativas.">
+        <ExportButtons disabled={list.loading || Boolean(list.error) || !report.rows.length}
+          onPdf={() => downloadReportPdf(reportHeader.title, `${report.rows.length.toLocaleString('pt-BR')} registros`, [report], 'timedefora-auditoria.pdf', { landscape: true })}
+          onExcel={() => exportExcel('auditoria', [report], reportHeader)} />
+      </AdminHeader>
       <form className="card stack audit-filters" onSubmit={(e) => {
         e.preventDefault();
         const { from, to, ...fields } = draft;
@@ -378,9 +379,9 @@ export function Settings() {
   const { run, msg } = useAction();
   return (
     <div className="stack">
-      <PageHeader title="Políticas" subtitle="Termos de uso, privacidade e cancelamento. Cada publicação cria uma nova versão e fica na auditoria." />
+      <AdminHeader eyebrow="Sistema" title="Políticas" subtitle="Termos de uso, privacidade e cancelamento. Cada publicação cria uma nova versão e fica na auditoria." />
       {msg}
-      <Alert kind="info"><span>Os ajustes do sistema (funções, regras de agenda, lembretes, avisos e textos) ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>.</span></Alert>
+      <Alert inline kind="info"><span>Os ajustes do sistema (funções, regras de agenda, lembretes, avisos e textos) ficam em <a className="link-purple" href="/admin/parametros">Parâmetros</a>.</span></Alert>
       <section className="card stack compact-policy-card"><h2>Publicar nova versão</h2>
         <div className="grid3"><Field label="Tipo"><select value={p.kind} onChange={(e) => setP({ ...p, kind: e.target.value })}><option value="terms">Termos</option><option value="privacy">Privacidade</option><option value="cancellation">Cancelamento</option></select></Field>
           <Field label="Versão"><input maxLength={20} value={p.version} onChange={(e) => setP({ ...p, version: e.target.value })} /></Field><Field label="Título"><input maxLength={200} value={p.title} onChange={(e) => setP({ ...p, title: e.target.value })} /></Field></div>

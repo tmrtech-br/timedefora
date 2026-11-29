@@ -27,7 +27,7 @@
 @media (min-width: 901px) {
   .profileCards {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "personal linked" "stats linked";
+    grid-template-areas: "personal stats" "linked linked";
   }
   .personal:global(.stack) {
     grid-area: personal;
@@ -38,8 +38,10 @@
   .personal > h2 { grid-column: 1 / -1; }
   .personal > .avatarButton { grid-column: 1; grid-row: 2 / 5; }
   .personal > :global(.field), .personal > a, .personal > .actions { grid-column: 2; }
-  .stats { grid-area: stats; }
+  .stats:global(.stack) { grid-area: stats; gap: 14px; }
+  .stats > p:last-child { margin-top: auto; }
   .linked { grid-area: linked; }
+  .linked > :global(.btn) { align-self: flex-start; width: auto; min-width: 320px; }
 }
 .avatarButton {
   position: relative;
@@ -87,4 +89,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .avatarOverlay { transition: none; }
+}
+@media (max-width: 900px) {
+  .personal > .avatarButton { align-self: center; }
 }

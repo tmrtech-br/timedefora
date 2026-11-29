@@ -104,6 +104,7 @@ def base(conn) -> None:
                             on conflict (code, channel) do nothing''', (code, subj, text, _html(text)))
     # Em instalações novas, o seed insere os modelos depois da execução das migrations.
     conn.execute((MIGRATIONS_DIR / '030_visual_emails_transacionais.sql').read_text(encoding='utf-8'))
+    conn.execute((MIGRATIONS_DIR / '049_emails_tema_claro.sql').read_text(encoding='utf-8'))
 
 
 def admin(conn) -> None:

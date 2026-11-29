@@ -1,5 +1,5 @@
 'use client';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 /**
@@ -110,18 +110,37 @@ export function TrendChart({ labels, series, format = (v) => nf.format(v), axis 
 }
 
 /** Barras horizontais ordenadas (ranking), com dica ao passar o mouse. */
-export function BarList({ rows, format = (v) => nf.format(v), color = SERIES[0], empty = 'Sem dados no período.', limit = 8, extra }: {
+export function BarList({ rows, format = (v) => nf.format(v), color = SERIES[0], empty = 'Sem dados no período.', limit = 8, visible, extra }: {
   rows: { label: string; value: number; note?: string }[]; format?: (v: number) => string; color?: string; empty?: string; limit?: number;
+  /** Mostra só esta quantidade de itens e põe o restante numa rolagem (sem agrupar em "Outros"). */
+  visible?: number;
   extra?: (row: { label: string; value: number; note?: string }) => React.ReactNode;
 }) {
   const sorted = useMemo(() => [...rows].sort((a, b) => b.value - a.value), [rows]);
-  const shown = sorted.slice(0, limit);
-  const rest = sorted.slice(limit);
+  const max_items = visible ? sorted.length : limit;
+  const shown = sorted.slice(0, max_items);
+  const rest = sorted.slice(max_items);
+  const list = useRef<HTMLUListElement>(null);
+  const [height, setHeight] = useState<number>();
+  const scrolls = Boolean(visible && sorted.length > visible);
+  useEffect(() => {
+    const node = list.current;
+    if (!node || !scrolls) { setHeight(undefined); return; }
+    const measure = () => {
+      const last = node.children[visible! - 1] as HTMLElement | undefined;
+      if (last) setHeight(Math.ceil(last.offsetTop - (node.children[0] as HTMLElement).offsetTop + last.offsetHeight));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [scrolls, visible, sorted]);
   const max = Math.max(1, ...sorted.map((r) => r.value));
   const total = sorted.reduce((a, r) => a + r.value, 0);
   if (!sorted.length) return <p className="small muted viz-empty">{empty}</p>;
   const all = rest.length ? [...shown, { label: `Outros (${rest.length})`, value: rest.reduce((a, r) => a + r.value, 0) }] : shown;
-  return <ul className="viz-bars">
+  return <ul ref={list} className={`viz-bars${scrolls ? ' viz-bars-scroll' : ''}`} style={{ maxHeight: height }} tabIndex={scrolls ? 0 : undefined}
+    aria-label={scrolls ? 'Lista com rolagem' : undefined}>
     {all.map((r, i) => <li key={r.label} style={{ '--i': i } as React.CSSProperties}
       title={`${r.label}: ${format(r.value)}${total ? ` (${Math.round((r.value / total) * 100)}%)` : ''}`}>
       <div className="viz-bar-label"><span>{r.label}</span><strong>{format(r.value)}</strong></div>

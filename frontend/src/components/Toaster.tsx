@@ -30,6 +30,17 @@ function Notice({ kind, children, onDismiss }: { kind: NoticeKind; children: Rea
   );
 }
 
+/** Mesmo visual de aviso, parado no lugar onde foi escrito. */
+export function InlineNotice({ kind, children }: { kind: NoticeKind; children: ReactNode }) {
+  const Icon = icons[kind];
+  return (
+    <div className={`alert ${kind}`}>
+      <Icon aria-hidden />
+      <div role={kind === 'error' ? 'alert' : 'status'} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{children}</div>
+    </div>
+  );
+}
+
 export function SystemAlert({ kind, children, dismissible }: { kind: NoticeKind; children: ReactNode; dismissible: boolean }) {
   const viewport = useContext(NoticeViewport);
   const [dismissed, setDismissed] = useState(false);

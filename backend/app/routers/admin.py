@@ -21,6 +21,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
+from ..services import session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import notifications, owner_settlements, payments, scheduling, sessions, support
 from ..services.consoles import console_ref
@@ -2466,6 +2467,13 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
             raise unprocessable('validation_error', 'Status ou prioridade inválidos.')
 
 
+@router.get('/feedback')
+def feedback_report(rating: int | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
+                    p: Principal = Depends(OPERATOR)):
+    with tx() as conn:
+        return jsonable(session_feedback.report(conn, rating, with_comment))
+
+
 @router.get('/data-requests')
 def data_requests(p: Principal = Depends(ADMIN)):
     with tx() as conn:
@@ -2494,6 +2502,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
                             status='deleted', deleted_at=%s where id=%s''', (anon, f'{anon}@removido.invalid', timeutil.now(), d['user_id']))
             conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='account_deleted' where user_id=%s and revoked_at is null", (timeutil.now(), d['user_id']))
             conn.execute('update linked_accounts set unlinked_at=%s where user_id=%s and unlinked_at is null', (timeutil.now(), d['user_id']))
+            conn.execute("update session_feedback set comment='' where user_id=%s", (d['user_id'],))   # texto livre pode identificar
         conn.execute('update data_subject_requests set status=%s, resolution=%s, resolved_by=%s, resolved_at=%s where id=%s',
                      (body.status, body.resolution, p.user_id, timeutil.now() if body.status != 'in_progress' else None, did))
     return {'ok': True}

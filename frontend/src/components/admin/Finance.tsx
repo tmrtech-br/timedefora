@@ -1,6 +1,7 @@
 'use client';
 import DateFilter from '@/components/DateFilter';
 import { exportExcel } from './exportReport';
+import { ExportButtons } from './AdminHeader';
 import { useState } from 'react';
 import { BadgePercent, CalendarRange, Clock3, CreditCard, Gamepad2, Monitor, ReceiptText, RotateCcw, ShieldAlert, TrendingUp, UserX, Wallet } from 'lucide-react';
 import { BarList, Donut, KpiCard, moneyAxis, SERIES, STATUS_TONE, TrendChart, VizCard } from './charts';
@@ -14,6 +15,11 @@ import { DataTable, useAction, useAsk } from './common';
 type R = Record<string, unknown>;
 type Sum = { daily?: { day: string; gross_cents: number; refunds_cents: number }[]; payments_by_status?: { status: string; count: number; amount_cents: number }[];
   revenue_by_provider?: { provider: string; count: number; amount_cents: number }[]; revenue_by_game: R[]; revenue_by_console: R[]; gross_cents: number; refunds_cents: number; net_cents: number; chargebacks: number; minutes_played: number; sessions: number; no_shows: number };
+
+const PROVIDER: Record<string, string> = { mercadopago: 'Mercado Pago', simulated: 'Simulado', manual: 'Manual' };
+const REFUND_STATUS: Record<string, string> = { requested: 'Solicitado', processing: 'Em processamento', completed: 'Concluído', failed: 'Falhou' };
+const WEBHOOK_STATUS: Record<string, string> = { received: 'Recebido', processed: 'Processado', ignored: 'Ignorado', failed: 'Falhou' };
+const label_of = (map: Record<string, string>, value: unknown) => map[String(value)] ?? String(value);
 
 const CSV_REPORTS = { payments: 'Pagamentos', reservations: 'Reservas', sessions: 'Sessões', refunds: 'Reembolsos' };
 
@@ -48,18 +54,19 @@ export default function Finance() {
     <div className="stack">
       <header className="viz-hero">
         <div><span className="viz-hero-eyebrow"><i aria-hidden />Financeiro</span><h1>Financeiro e relatórios</h1>
-          <p>{from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')} · horário de Fortaleza</p></div>
+          <p>{from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')} · horário de Brasília</p></div>
         <div className="viz-hero-actions">
-          <button className="btn primary" disabled={busy || Boolean(rangeErr)} onClick={() => run(async () => {
-            const report = await get<Sum>(`/admin/reports/summary?${range}`);
-            downloadReportPdf('Relatório financeiro', `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}`,
-              financialTables(report), `timedefora-financeiro-${from}-${to}.pdf`);
-          }, 'Relatório PDF gerado.')}>Exportar PDF</button>
-          <button className="btn" disabled={busy || Boolean(rangeErr)} onClick={() => run(async () => {
-            const report = await get<Sum>(`/admin/reports/summary?${range}`);
-            exportExcel(`timedefora-financeiro-${from}-${to}`, financialTables(report), { title: 'Relatório financeiro',
-              subtitle: `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}` });
-          }, 'Planilha gerada.')}>Exportar Excel</button>
+          <ExportButtons disabled={busy || Boolean(rangeErr)}
+            onPdf={() => void run(async () => {
+              const report = await get<Sum>(`/admin/reports/summary?${range}`);
+              downloadReportPdf('Relatório financeiro', `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}`,
+                financialTables(report), `timedefora-financeiro-${from}-${to}.pdf`);
+            }, 'Relatório PDF gerado.')}
+            onExcel={() => void run(async () => {
+              const report = await get<Sum>(`/admin/reports/summary?${range}`);
+              exportExcel(`timedefora-financeiro-${from}-${to}`, financialTables(report), { title: 'Relatório financeiro',
+                subtitle: `${from.split('-').reverse().join('/')} a ${to.split('-').reverse().join('/')}` });
+            }, 'Planilha gerada.')} />
         </div>
       </header>
       {msg}
@@ -74,9 +81,9 @@ export default function Finance() {
         {!rangeErr && <div className="row finance-csv">{Object.entries(CSV_REPORTS).map(([kind, label]) =>
           <a key={kind} className="btn sm" href={`/api/admin/reports/export.csv?kind=${kind}&${range}`}>{label} (CSV)</a>)}</div>}
       </div>
-      {rangeErr && <Alert kind="error">{rangeErr}</Alert>}
+      {rangeErr && <Alert inline kind="error">{rangeErr}</Alert>}
       {!sum.data && !rangeErr && !sum.error && <div className="viz-kpis">{Array.from({ length: 4 }, (_, i) => <div key={i} className="skeleton" style={{ height: 118 }} />)}</div>}
-      {sum.error && <Alert kind="error">{sum.error.message}</Alert>}
+      {sum.error && <Alert inline kind="error">{sum.error.message}</Alert>}
       {sum.data && !rangeErr && (() => {
         const d = sum.data;
         const days = d.daily ?? [];
@@ -98,7 +105,7 @@ export default function Finance() {
             <KpiCard index={4} icon={Clock3} tone={SERIES[4]} label="Minutos jogados" value={Number(d.minutes_played).toLocaleString('pt-BR')} />
           </div>
           <div className="viz-grid">
-            <VizCard index={1} className="viz-span-8" title="Receita × reembolsos por dia" subtitle="Passe o mouse para comparar cada dia" icon={CalendarRange}>
+            <VizCard index={1} className="viz-span-8" title="Receita × reembolsos por dia" subtitle="Toque ou passe o mouse para comparar cada dia" icon={CalendarRange}>
               <TrendChart title="Receita bruta e reembolsos por dia" labels={days.map((x) => label(x.day))} format={(v) => money(v)} axis={moneyAxis} series={[
                 { key: 'gross', label: 'Receita bruta', color: SERIES[0], values: days.map((x) => x.gross_cents) },
                 { key: 'refunds', label: 'Reembolsos', color: SERIES[2], values: days.map((x) => x.refunds_cents) },
@@ -109,15 +116,15 @@ export default function Finance() {
             </VizCard>
             <VizCard index={3} className="viz-span-6" title="Receita por jogo" icon={Gamepad2}>
               <BarList rows={d.revenue_by_game.map((r) => ({ label: String(r.title), value: Number(r.revenue_cents), note: `${r.payments} pagamento(s)` }))}
-                format={(v) => money(v)} color={SERIES[0]} />
+                format={(v) => money(v)} color={SERIES[0]} visible={3} />
             </VizCard>
             <VizCard index={4} className="viz-span-6" title="Receita por console" icon={Monitor}>
               <BarList rows={d.revenue_by_console.map((r) => ({ label: String(r.name), value: Number(r.revenue_cents), note: `${r.minutes_sold} min vendidos` }))}
-                format={(v) => money(v)} color={SERIES[1]} />
+                format={(v) => money(v)} color={SERIES[1]} visible={3} />
             </VizCard>
             <VizCard index={5} className="viz-span-6" title="Meios de pagamento" subtitle="Pagamentos aprovados" icon={CreditCard}>
-              <BarList rows={(d.revenue_by_provider ?? []).map((r) => ({ label: r.provider === 'mercadopago' ? 'Mercado Pago' : r.provider === 'simulated' ? 'Simulado' : r.provider,
-                value: r.amount_cents, note: `${r.count} pagamento(s)` }))} format={(v) => money(v)} color={SERIES[3]} />
+              <BarList rows={(d.revenue_by_provider ?? []).map((r) => ({ label: label_of(PROVIDER, r.provider),
+                value: r.amount_cents, note: `${r.count} pagamento(s)` }))} format={(v) => money(v)} color={SERIES[3]} visible={3} />
             </VizCard>
             <VizCard index={6} className="viz-span-6" title="Riscos do período" icon={ShieldAlert}>
               <div className="viz-status-row">
@@ -129,8 +136,8 @@ export default function Finance() {
           </div>
         </>;
       })()}
-      <section className="card"><h2>Pagamentos</h2><DataTable rows={pays.data} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
-        ['Provedor', (r) => String(r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={PAYMENT_STATUS} />],
+      <section className="card"><h2>Pagamentos</h2><DataTable limit={5} rows={pays.data} error={pays.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Usuário', (r) => String(r.username)],
+        ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Valor', (r) => money(Number(r.amount_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={PAYMENT_STATUS} />],
         ['', (r) => <div className="row">{r.status === 'approved' && <button className="btn sm" onClick={async () => {
           const max = Number(r.amount_cents) / 100;
           const v = await ask({ title: `Reembolsar ${String(r.reservation_code)}?`, label: 'Valor do reembolso (R$)', inputMode: 'decimal', minLength: 1,
@@ -141,9 +148,9 @@ export default function Finance() {
           if (reason) run(async () => { await post(`/admin/payments/${r.id}/refund`, { amount_cents: Math.round(Number(v.replace(',', '.')) * 100), reason }); pays.reload(); refunds.reload(); }, 'Reembolso processado.');
         }}>Reembolsar</button>}
           {r.provider === 'mercadopago' && <button className="btn sm" onClick={() => run(async () => { await post(`/admin/payments/${r.id}/reconcile`); pays.reload(); }, 'Conciliado.')}>Conciliar</button>}</div>]]} /></section>
-      <section className="card"><h2>Reembolsos</h2><DataTable rows={refunds.data} error={refunds.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Valor', (r) => money(Number(r.amount_cents))], ['Motivo', (r) => String(r.reason)], ['Status', (r) => String(r.status)]]} /></section>
-      <section className="card"><h2>Webhooks recebidos</h2><DataTable rows={hooks.data} error={hooks.error?.message} cols={[['Recebido', (r) => dateTime(String(r.received_at))], ['Provedor', (r) => String(r.provider)], ['Recurso', (r) => String(r.resource_id)],
-        ['Assinatura', (r) => (r.signature_valid ? 'válida' : 'inválida')], ['Processamento', (r) => String(r.processing_status)], ['Erro', (r) => String(r.error || '')]]} /></section>
+      <section className="card"><h2>Reembolsos</h2><DataTable limit={5} rows={refunds.data} error={refunds.error?.message} cols={[['Data', (r) => dateTime(String(r.created_at))], ['Reserva', (r) => String(r.reservation_code)], ['Valor', (r) => money(Number(r.amount_cents))], ['Motivo', (r) => String(r.reason)], ['Status', (r) => label_of(REFUND_STATUS, r.status)]]} /></section>
+      <section className="card"><h2>Webhooks recebidos</h2><DataTable limit={5} rows={hooks.data} error={hooks.error?.message} cols={[['Recebido', (r) => dateTime(String(r.received_at))], ['Provedor', (r) => label_of(PROVIDER, r.provider)], ['Recurso', (r) => String(r.resource_id)],
+        ['Assinatura', (r) => (r.signature_valid ? 'válida' : 'inválida')], ['Processamento', (r) => label_of(WEBHOOK_STATUS, r.processing_status)], ['Erro', (r) => String(r.error || '')]]} /></section>
       {askDialog}
     </div>
   );

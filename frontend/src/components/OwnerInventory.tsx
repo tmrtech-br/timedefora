@@ -12,6 +12,7 @@ import { DataTable, useAction } from '@/components/admin/common';
 import OwnerDashboard from '@/components/owner/OwnerDashboard';
 import OwnerConsoles from '@/components/owner/OwnerConsoles';
 import OwnerHelp from '@/components/owner/OwnerHelp';
+import BankSelect from '@/components/BankSelect';
 import SupportPanel from '@/components/SupportPanel';
 import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 
@@ -21,7 +22,7 @@ const PAYOUT_LABEL: Record<string, string> = { scheduled: 'Agendado', waiting_de
   processing: 'Enviando', paid: 'Pago', failed: 'Em análise pela equipe' };
 
 const MENU = [
-  { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
+  { id: 'dashboard', label: 'Resumo', icon: BarChart3 },
   { id: 'cadastro', label: 'Cadastro', icon: MonitorSmartphone },
   { id: 'recebimento', label: 'Configurações bancárias', icon: Landmark },
   { id: 'suporte', label: 'Suporte', icon: Headphones },
@@ -58,8 +59,8 @@ export default function OwnerInventory() {
         onClick={(e) => { e.preventDefault(); go(m.id); }}><m.icon size={16} aria-hidden />{m.label}</a>)}
     </nav>
     <div className="stack">
-      <h2 className="owner-title">{title}</h2>
-      {consoles.error && <Alert kind="error">{consoles.error.message}</Alert>}
+      {tab !== 'dashboard' && <h2 className="owner-title">{title}</h2>}
+      {consoles.error && <Alert inline kind="error">{consoles.error.message}</Alert>}
       {tab === 'dashboard' && <OwnerDashboard />}
       {tab === 'cadastro' && me && <OwnerConsoles key={me.id} ownerId={me.id} consoles={consoles.data} accounts={accounts.data}
         reload={consoles.reload} reloadAccounts={accounts.reload} onSupport={openSupport} />}
@@ -79,7 +80,7 @@ function Payments() {
       <h2 style={{ margin: 0 }}>Onde receber</h2>
       <p className="small muted" style={{ margin: 0 }}>Sua parte de cada sessão concluída sem problemas é enviada para este destino a partir de 10 minutos após o fim
         da sessão. Pix ou transferência por Pix para a sua conta, sem custo.</p>
-      {destination.data && <Alert kind="ok">Atual: {destination.data.kind === 'pix' ? 'Pix' : 'Conta bancária'} · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>}
+      {destination.data && <Alert inline kind="ok">Atual: {destination.data.kind === 'pix' ? 'Pix' : 'Conta bancária'} · {destination.data.masked} (desde {dateTime(destination.data.updated_at)})</Alert>}
       <PayoutForm onSaved={destination.reload} />
     </div>
     <div className="card stack"><h2 style={{ margin: 0 }}>Meus repasses</h2>
@@ -104,11 +105,11 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
       <option value="pix">Pix</option><option value="bank">Conta bancária</option></select></Field>
     {kind === 'pix' ? <Field label="Chave Pix"><input name="pix_key" required minLength={5} maxLength={140} autoComplete="off" /></Field>
       : <div className="grid3">
-        <Field label="Código do banco"><input name="bank_code" required pattern="[0-9]{3}" inputMode="numeric" /></Field>
-        <Field label="Agência"><input name="branch" required pattern="[0-9]{1,8}" inputMode="numeric" /></Field>
+        <BankSelect name="bank_code" />
+        <Field label="Agência"><input name="branch" required pattern="[0-9]{1,8}" title="Somente números, até 8." inputMode="numeric" /></Field>
         <Field label="Conta com dígito"><input name="account_number" required maxLength={18} autoComplete="off" /></Field>
         <Field label="Tipo de conta"><select name="account_type"><option value="checking">Corrente</option><option value="savings">Poupança</option></select></Field>
-        <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" inputMode="numeric" autoComplete="off" /></Field>
+        <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" title="Informe os 11 números do CPF ou os 14 do CNPJ." inputMode="numeric" autoComplete="off" /></Field>
       </div>}
     <div><button className="btn primary" disabled={busy}>Salvar dados de recebimento</button></div>
   </form>;

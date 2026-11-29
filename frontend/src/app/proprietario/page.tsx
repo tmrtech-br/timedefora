@@ -35,8 +35,8 @@ function SuperadminOwnerView() {
       </select></Field>
       <p>Visualização da equipe (superadministrador): você vê as telas como o proprietário escolhido. Alterações ficam bloqueadas — apenas o proprietário edita.</p>
     </div>
-    {error && <Alert kind="error">{error}</Alert>}
-    {owners && !owners.length && <Alert kind="info">Nenhum proprietário cadastrado.</Alert>}
+    {error && <Alert inline kind="error">{error}</Alert>}
+    {owners && !owners.length && <Alert inline kind="info">Nenhum proprietário cadastrado.</Alert>}
     {ready && <OwnerInventory key={ready} />}
   </section>;
 }
@@ -47,7 +47,7 @@ function OwnerPortal() {
   const staff = isStaff(me);
   const terms = useProgramTerms(!staff);
   if (superadmin) return <SuperadminOwnerView />;
-  if (staff) return <Alert kind="error">Contas da equipe não participam do programa de aluguel. Use uma conta pessoal.</Alert>;
+  if (staff) return <Alert inline kind="error">Contas da equipe não participam do programa de aluguel. Use uma conta pessoal.</Alert>;
   return (
     <section aria-labelledby="owner-title">
       <h1 id="owner-title">Portal do proprietário</h1>

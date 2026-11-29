@@ -1,0 +1,29 @@
+/* Efeitos de clique e de zoom nas capas. Importado por ultimo; para desligar, remova o import no layout.
+   So com movimento liberado no aparelho. `scale` soma com o `transform` que alguns botoes ja usam no hover. */
+@media (prefers-reduced-motion: no-preference) {
+  /* ---------- Resposta ao clique ---------- */
+  .btn, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark, .btn-card {
+    transition: background-color .16s ease, border-color .16s ease, color .16s ease, scale .14s cubic-bezier(.23, 1, .32, 1);
+  }
+  .rent-cta-btn { transition: transform .15s ease, scale .14s cubic-bezier(.23, 1, .32, 1); }
+  .icon-btn, .fav-btn { transition: background-color .16s ease, scale .14s cubic-bezier(.23, 1, .32, 1); }
+  :is(.btn, .btn-primary, .btn-ghost, .btn-signup, .btn-outline-dark, .btn-card, .rent-cta-btn):active:not(:disabled) { scale: .97; }
+  :is(.icon-btn, .fav-btn):active:not(:disabled) { scale: .92; }  /* botoes pequenos precisam de um pouco mais para aparecer */
+
+  /* ---------- Zoom nas capas ---------- */
+  /* A imagem passa para uma camada propria: o selo "Em breve" e o coracao nao se mexem. */
+  .game-art { overflow: hidden; }
+  .game-art::before { content: ''; position: absolute; inset: 0; background: inherit; transition: transform .3s cubic-bezier(.23, 1, .32, 1); }
+}
+
+/* Zoom so com mouse; no toque o efeito ficaria preso depois do clique. */
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .game-card:hover .game-art::before { transform: scale(1.07); }
+}
+
+/* a capa viaja do cartão até a página do jogo (só quando a navegação parte de um cartão) */
+@media (prefers-reduced-motion: no-preference) {
+  .game-hero img { view-transition-name: game-cover; }
+  ::view-transition-group(game-cover) { animation-duration: .34s; animation-timing-function: cubic-bezier(.23, 1, .32, 1); }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s; }
+}

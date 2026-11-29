@@ -1,7 +1,8 @@
 'use client';
 import SonyLoginForm from '@/components/SonyLoginForm';
 import { useState, type ReactNode } from 'react';
-import { Field, Modal, PageHeader, StatusPill } from '@/components/ui';
+import { Field, Modal, StatusPill } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { DataTable, NewRecord, useAction, useDelete } from './common';
@@ -144,7 +145,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
 
   return (
     <div className="stack">
-      <PageHeader title="Contas PSN" subtitle="Vincule contas PlayStation aos agentes e consulte a autenticação de cada conta." />
+      <AdminHeader eyebrow="Consoles" title="Contas PSN" subtitle="Vincule contas PlayStation aos agentes e consulte a autenticação de cada conta." />
       {msg}{deletion.dialog}
       <NewRecord title="Nova conta PSN">{(close) => <>
         <div className="grid2">

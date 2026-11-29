@@ -10,10 +10,11 @@ import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
 import { useFeatures } from '@/lib/features';
 import TicketConversation from './TicketConversation';
+import OwnerTermsCheck from './OwnerTermsCheck';
 import styles from './support.module.css';
 
 type SupportTicket = { id: string; subject: string; category: string; status: string; updated_at: string };
-const INITIAL_FORM = { subject: '', category: 'geral', message: '' };
+const INITIAL_FORM = { subject: '', category: 'geral', message: '', read_owner_terms: false };
 
 const FAQ = [
   { icon: ListOrdered, title: 'Como funciona a fila?', answer: 'Ao comprar em modo fila, você recebe um horário estimado. Se alguém antes de você cancelar ou terminar mais cedo, sua vez pode ser antecipada. Avisamos por notificação. Depois da confirmação, o horário nunca é adiado.' },
@@ -34,9 +35,11 @@ export default function Suporte() {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState('');
 
+  const termsMissing = form.category === 'aluguel' && !form.read_owner_terms;
+
   async function open(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending || form.subject.trim().length < 3 || form.message.trim().length < 3) return;
+    if (sending || form.subject.trim().length < 3 || form.message.trim().length < 3 || termsMissing) return;
     setSending(true);
     try {
       await post('/support/tickets', { ...form, subject: form.subject.trim(), message: form.message.trim() });
@@ -71,7 +74,7 @@ export default function Suporte() {
 
   return (
     <>
-      <PageHeader title="Central de suporte" subtitle="Encontre respostas rápidas ou fale com a nossa equipe em horário comercial de Fortaleza." />
+      <PageHeader title="Central de suporte" subtitle={`Encontre respostas rápidas ou fale com a nossa equipe.${features?.support_hours_text ? ` ${features.support_hours_text}` : ''}`} />
       <div className={styles.page}>
         <div className={styles.columns}>
           <section className={styles.panel} aria-labelledby="support-faq">
@@ -84,6 +87,7 @@ export default function Suporte() {
                 </details>
               ))}
             </div>
+            <Link className={styles.howLink} href="/como-funciona">Ver como funciona <ArrowUpRight size={16} aria-hidden /></Link>
           </section>
 
           <section className={styles.panel} aria-labelledby="support-new">
@@ -92,17 +96,23 @@ export default function Suporte() {
               <Alert kind="warn">A abertura de novos chamados está temporariamente desativada.</Alert>
             ) : loadingAccount ? <Loading /> : !me ? (
               <div className={styles.signIn}>
-                <p>Entre para enviar uma mensagem e acompanhar as respostas da equipe.</p>
+                <p>Entre na sua conta para falar com a equipe. Depois de entrar, você pode:</p>
+                <ul>
+                  <li><Send size={18} aria-hidden /><span><b>Abrir um chamado</b>Escolha o assunto e descreva o que aconteceu.</span></li>
+                  <li><MessagesSquare size={18} aria-hidden /><span><b>Acompanhar as respostas</b>A conversa com a equipe fica nesta página.</span></li>
+                  <li><Ticket size={18} aria-hidden /><span><b>Ver seus chamados</b>Consulte a situação de cada um.</span></li>
+                </ul>
                 <Link className="btn primary" href="/entrar?proximo=/suporte">Entrar na conta <ArrowUpRight size={15} aria-hidden /></Link>
               </div>
             ) : (
               <form key={formVersion} className={styles.form} onSubmit={open}>
                 <Field label="Assunto" required><input value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder="Resuma o que aconteceu" maxLength={140} /></Field>
-                <Field label="Categoria"><select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                <Field label="Categoria"><select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value, read_owner_terms: false })}>
                   {Object.entries(TICKET_CATEGORY).map(([value, label]) => <option key={value} value={value}>{value === 'sessao' ? 'Sessão de jogo' : label}</option>)}
                 </select></Field>
+                {form.category === 'aluguel' && <OwnerTermsCheck checked={form.read_owner_terms} onChange={(read_owner_terms) => setForm((current) => ({ ...current, read_owner_terms }))} />}
                 <Field label="Mensagem" required><textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Conte os detalhes para a equipe" rows={4} maxLength={5000} /></Field>
-                <button className="btn primary" type="submit" disabled={sending || form.subject.trim().length < 3 || form.message.trim().length < 3}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
+                <button className="btn primary" type="submit" disabled={sending || form.subject.trim().length < 3 || form.message.trim().length < 3 || termsMissing}><Send size={15} aria-hidden /> {sending ? 'Enviando…' : 'Enviar chamado'}</button>
               </form>
             )}
           </section>

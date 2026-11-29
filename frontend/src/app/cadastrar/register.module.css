@@ -11,3 +11,6 @@
   gap: 7px;
   margin: 4px 0 6px;
 }
+
+/* o link faz parte da frase: sem caixa propria, para nao quebrar a linha de forma estranha */
+.consents :global(.link-purple) { display: inline; min-height: 0; font-size: inherit; }

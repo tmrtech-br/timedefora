@@ -1,7 +1,8 @@
 'use client';
 import LimitedScroll from '@/components/LimitedScroll';
 import { useState } from 'react';
-import { Empty, ErrorBox, Field, Modal, PageHeader, StatusPill, Switch } from '@/components/ui';
+import { Empty, ErrorBox, Field, Modal, StatusPill, Switch } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
@@ -32,7 +33,7 @@ export function Queues() {
   })).filter((c) => !matchesEntries || c.entries.length > 0);
   return (
     <div className="stack">
-      <PageHeader title="Filas" subtitle="Atualização automática a cada 5 segundos." />
+      <AdminHeader eyebrow="Operação" title="Filas" subtitle="Atualização automática a cada 5 segundos." />
       <form className="card stack audit-filters" onSubmit={(e) => { e.preventDefault(); setFilters(draft); setExpanded(undefined); }}>
         <div className="audit-filter-grid">
           <Field label="Console"><select value={draft.console} onChange={(e) => setDraft({ ...draft, console: e.target.value })}>
@@ -81,10 +82,10 @@ export function Reservations() {
   const [resched, setResched] = useState<{ id: string; start: string; reason: string } | null>(null);
   return (
     <div className="stack">
-      <PageHeader title="Reservas" subtitle="Cancelamentos e remarcações exigem justificativa e ficam auditados." />
+      <AdminHeader eyebrow="Operação" title="Reservas" subtitle="Cancelamentos e remarcações exigem justificativa e ficam auditados." />
       {msg}
-      <div className="row"><select className="btn" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <input className="btn" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="row"><select className="btn" aria-label="Filtrar reservas por status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option>{Object.entries(RESERVATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <input className="btn" aria-label="Buscar por código ou usuário" placeholder="Código ou usuário" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <section className="card"><h2>Reservas</h2><DataTable rows={list.data} error={list.error?.message} cols={[['Código', (r) => String(r.code)], ['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.game_title} · ${r.console_name}`],
         ['Período', (r) => `${dateTime(String(r.starts_at))}–${time(String(r.ends_at))}`], ['Total', (r) => money(Number(r.total_cents))], ['Status', (r) => <StatusPill status={String(r.status)} map={RESERVATION_STATUS} />],
         ['Ações', (r) => ['pending_payment', 'confirmed', 'active', 'needs_resolution'].includes(String(r.status)) ? <div className="row">
@@ -132,7 +133,7 @@ export function Sessions() {
   const [res, setRes] = useState<{ id: string; label: string; compensation: string; notes: string; ownerRental: boolean; fault: string; ownerCents: string } | null>(null);
   return (
     <div className="stack">
-      <PageHeader title="Sessões ativas e incidentes" />
+      <AdminHeader eyebrow="Operação" title="Sessões ativas e incidentes" />
       {msg}
       <section className="card"><h2>Sessões ativas</h2><DataTable rows={s.data} error={s.error?.message} empty="Nenhuma sessão ativa." cols={[['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.title} · ${r.console_name}`],
         ['Término', (r) => time(String(r.contract_ends_at))], ['Entrada', (r) => INPUT_LABEL[String(r.input_device)] || '—'], ['Método', (r) => String(r.adapter_method)],
@@ -149,12 +150,12 @@ export function Sessions() {
           }}>Falha → compensar</button></div>]]} /></section>
       {askDialog}
       <section className="card stack"><h2>Incidentes</h2>
-        <div className="row"><select className="btn" value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select>
+        <div className="row"><select className="btn" aria-label="Tipo de incidente" value={i.kind} onChange={(e) => setI({ ...i, kind: e.target.value })}><option value="console_failure">Falha de console</option><option value="stream_failure">Falha de stream</option><option value="agent_offline">Agente offline</option><option value="platform_delay">Atraso da plataforma</option><option value="other">Outro</option></select>
           <select className="btn" aria-label="Reserva afetada" value={i.reservationId} onChange={(e) => setI({ ...i, reservationId: e.target.value })}>
             <option value="">Sem reserva associada</option>
             {s.data?.map((item) => <option key={String(item.id)} value={String(item.reservation_id)}>{String(item.code)} · {String(item.console_name)}</option>)}
           </select>
-          <input className="btn" style={{ flex: 1 }} placeholder="Descrição" value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} />
+          <input className="btn" style={{ flex: 1 }} aria-label="Descrição do incidente" placeholder="Descrição" value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} />
           <button className="btn" onClick={() => run(async () => {
             await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
             inc.reload();
@@ -230,7 +231,7 @@ export function Channels() {
   function stopEditing() { setEditing(null); setF(EMPTY); }
   return (
     <div className="stack">
-      <PageHeader title="Transmissões públicas" subtitle="Somente espectadores. Nunca exiba credenciais, telas de compra/configuração ou dados pessoais." />
+      <AdminHeader eyebrow="Operação" title="Transmissões públicas" subtitle="Somente espectadores. Nunca exiba credenciais, telas de compra/configuração ou dados pessoais." />
       {msg}
       {deletion.dialog}
       <NewRecord title="Nova transmissão" editingTitle={editing ? 'Editar transmissão' : undefined} onClose={stopEditing}>{(close) => <><div className="grid3">

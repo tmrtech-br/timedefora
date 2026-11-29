@@ -36,4 +36,4 @@ export const CANCEL_REQUEST_STATUS: Record<string, string> = { requested: 'Em an
 export const DATA_REQUEST_STATUS: Record<string, string> = { open: 'Aberta', in_progress: 'Em andamento', completed: 'Concluída', rejected: 'Recusada' };
 export const SESSION_STATUS: Record<string, string> = { ready: 'Pronta', active: 'Em andamento', ended: 'Encerrada', expired: 'Expirada', failed: 'Falhou' };
 export const TICKET_STATUS: Record<string, string> = { open: 'Aberto', in_progress: 'Em andamento', resolved: 'Resolvido', closed: 'Fechado' };
-export const TICKET_CATEGORY: Record<string, string> = { geral: 'Geral', pagamento: 'Pagamento', sessao: 'Sessão', conta: 'Conta', reembolso: 'Reembolso', tecnico: 'Técnico' };
+export const TICKET_CATEGORY: Record<string, string> = { geral: 'Geral', pagamento: 'Pagamento', sessao: 'Sessão', conta: 'Conta', reembolso: 'Reembolso', tecnico: 'Técnico', aluguel: 'Aluguel de console' };

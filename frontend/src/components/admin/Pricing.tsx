@@ -1,7 +1,8 @@
 'use client';
 import DateTimeField, { isLocalDateTime } from './DateTimeField';
 import { useState } from 'react';
-import { Field, PageHeader, Switch } from '@/components/ui';
+import { Field, Switch } from '@/components/ui';
+import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
@@ -18,7 +19,7 @@ export default function Pricing() {
   const pkgGame = games?.find((g) => g.id === p.game_id);
   return (
     <div className="stack">
-      <PageHeader title="Preços, pacotes e cupons" subtitle="Preços resolvidos no servidor (jogo > console > plataforma > geral, e por faixa horária)." />
+      <AdminHeader eyebrow="Catálogo" title="Preços, pacotes e cupons" subtitle="Preços resolvidos no servidor (jogo > console > plataforma > geral, e por faixa horária)." />
       {msg}
       {deletion.dialog}
       <section className="card stack"><h2>Pacotes</h2><NewRecord title="Novo pacote">{(close) => <><div className="grid3">

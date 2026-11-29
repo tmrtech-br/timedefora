@@ -1,0 +1,49 @@
+.groupToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.groupToggle svg { flex: none; transition: transform .16s ease; }
+.groupToggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.groupTitle:global(h3) { margin: 0; }
+.groupBody { display: grid; gap: 6px; }
+.groupBody[hidden] { display: none; }
+
+/* barra de sensibilidade no mesmo desenho do simulador de "Alugue seu console"; --p vai de 0 a 1 */
+.range { --thumb: 22px; --end: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--p)); appearance: none; -webkit-appearance: none; width: 100%; height: 36px; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: pan-y; }
+.range::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, var(--purple2) var(--end), #343440 var(--end)); }
+.range::-webkit-slider-thumb { -webkit-appearance: none; box-sizing: border-box; width: var(--thumb); height: var(--thumb); margin-top: -7px; border: 5px solid #fff; border-radius: 50%; background: var(--purple2); box-shadow: 0 2px 8px #0009; }
+.range::-moz-range-track { height: 8px; border-radius: 4px; background: #343440; }
+.range::-moz-range-progress { height: 8px; border-radius: 4px; background: var(--purple2); }
+.range::-moz-range-thumb { box-sizing: border-box; width: var(--thumb); height: var(--thumb); border: 5px solid #fff; border-radius: 50%; background: var(--purple2); }
+.range:focus-visible { outline: none; }
+.range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.range:focus-visible::-moz-range-thumb { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.range:disabled { opacity: .45; cursor: default; }
+
+/* no celular, com alteração pendente, os botões ficam presos no pé da tela */
+@media (max-width: 700px) {
+  .actions[data-dirty='true'] {
+    position: sticky;
+    bottom: 8px;
+    z-index: 5;
+    padding: 10px;
+    border: 1px solid var(--line2);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+    flex-wrap: nowrap;
+  }
+  .actions[data-dirty='true'] > button { flex: 1 1 0; min-width: 0; height: auto; min-height: 40px; padding-inline: 8px; }
+  .actions[data-dirty='true'] > button svg { display: none; }
+}
