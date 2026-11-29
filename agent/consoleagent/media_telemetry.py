@@ -18,6 +18,7 @@ class VideoTelemetry:
         self.size = [0, 0]
         self.frames = self.bytes = self.empty = 0
         self.codec = self.profile_level = self.encoder = self.preset = self.target = None
+        self.limit_bitrate = False
 
     def record_encode(self, seconds, width, height):
         self.encode_ms.append(seconds * 1000)
@@ -42,7 +43,7 @@ class VideoTelemetry:
             'bitrate_efetivo_bps': round(self.bytes * 8 / seconds),
             'encode_media_ms': round(sum(times) / len(times), 2) if times else None,
             'encode_p95_ms': round(times[math.ceil(len(times) * .95) - 1], 2) if times else None,
-            'quadros_sem_payload': self.empty, 'resolucao': self.size,
+            'quadros_sem_payload': self.empty, 'resolucao': self.size, 'limite_taxa': self.limit_bitrate,
         }
         self.frames = self.bytes = self.empty = 0
         return row
@@ -81,6 +82,7 @@ class ObservedEncoder:
         self.metrics.target = getattr(self.encoder, 'target_bitrate', None)
         if self.metrics.encoder == 'libx264':
             self.metrics.preset = getattr(self.encoder, 'preset', 'medium')
+        self.metrics.limit_bitrate = bool(self.metrics.encoder == 'libx264' and getattr(self.encoder, 'limit_bitrate', False))
         return answer
 
     def pack(self, packet):
@@ -129,6 +131,7 @@ async def report_video(metrics, sender, link, family):
         row.update(
             aparelho=family,
             decoder=getattr(decoder, 'name', None),
+            ctr_nativo=bool(getattr(receiver, 'native_ctr', False)),
             fps_recebido=round((frames - previous_frames) / elapsed, 2)
             if receiver is not None and receiver is previous_receiver else None,
             rota_ice=ice_route(sender.transport.transport),
