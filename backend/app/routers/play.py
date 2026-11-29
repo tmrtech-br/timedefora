@@ -11,7 +11,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user as authenticated_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, sessions, support
+from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, support
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -360,6 +360,24 @@ def sessions_history(p: Principal = Depends(current_user)):
                              from game_sessions s join reservations r on r.id=s.reservation_id join games g on g.id=r.game_id
                              where s.user_id=%s order by s.contract_starts_at desc limit 200''', (p.user_id,))
     return jsonable(rows)
+
+
+class FeedbackIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default='', max_length=1000)
+
+
+@router.get('/sessions/{sid}/feedback')
+def session_feedback_state(sid: uuid.UUID, p: Principal = Depends(current_user)):
+    with tx() as conn:
+        return jsonable(session_feedback.state(conn, p.user_id, sid))
+
+
+@router.post('/sessions/{sid}/feedback', status_code=201)
+def rate_session(sid: uuid.UUID, body: FeedbackIn, p: Principal = Depends(current_user)):
+    security.rate_limit(f'feedback:{p.user_id}', 20, 600)
+    with tx() as conn:
+        return jsonable(session_feedback.create(conn, p.user_id, sid, body.rating, body.comment))
 
 
 # ----------------------------------------------------------------- suporte

@@ -16,6 +16,7 @@ ADMIN_MENUS = {
     'users permission-profiles': ('usuarios', 'Usuários e permissões', 'operator'),
     'notification-templates notification-deliveries': ('notificacoes', 'Notificações', 'admin'),
     'support': ('suporte', 'Suporte', 'operator'),
+    'feedback': ('avaliacoes', 'Avaliações', 'operator'),
     'data-requests': ('lgpd', 'Solicitações LGPD', 'admin'),
     'audit': ('auditoria', 'Auditoria', 'admin'),
     'settings': ('parametros', 'Parâmetros', 'admin'),

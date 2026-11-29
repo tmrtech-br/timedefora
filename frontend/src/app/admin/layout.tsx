@@ -4,7 +4,7 @@ import { useState } from 'react';
 import {
   Bell, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
   LayoutDashboard, ListOrdered, Monitor, Network, PanelLeftClose, PanelLeftOpen,
-  ListChecks, Radio, Server, Settings2, Shield, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
+  ListChecks, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import RequireAuth from '@/components/RequireAuth';
@@ -17,7 +17,7 @@ const SECTIONS: [string, string, string][] = [
   ['agenda', 'Vínculos e calendário', 'operator'], ['agentes', 'Agentes e dispositivos', 'operator'], ['precos', 'Preços e cupons', 'operator'],
   ['filas', 'Filas', 'operator'], ['reservas', 'Reservas', 'operator'], ['sessoes', 'Sessões e incidentes', 'operator'],
   ['transmissoes', 'Transmissões', 'operator'], ['financeiro', 'Financeiro e relatórios', 'admin'], ['usuarios', 'Usuários e permissões', 'operator'],
-  ['notificacoes', 'Notificações', 'admin'], ['suporte', 'Suporte', 'operator'], ['lgpd', 'Solicitações LGPD', 'admin'],
+  ['notificacoes', 'Notificações', 'admin'], ['suporte', 'Suporte', 'operator'], ['avaliacoes', 'Avaliações', 'operator'], ['lgpd', 'Solicitações LGPD', 'admin'],
   ['auditoria', 'Auditoria', 'admin'], ['parametros', 'Parâmetros', 'admin'], ['configuracoes', 'Políticas', 'admin'],
   ['aprovacoes', 'Aprovação de consoles', 'admin'], ['repasses', 'Repasses a proprietários', 'admin'],
   ['roteiros', 'Roteiros de abertura', 'operator'], ['simulador-pagamentos', 'Simulador de pagamentos', 'admin'],
@@ -29,7 +29,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   '': LayoutDashboard, consoles: Monitor, 'contas-psn': Network,
   jogos: Gamepad2, agenda: CalendarDays, agentes: Server, precos: Tags, filas: ListOrdered,
   reservas: ClipboardList, sessoes: Monitor, transmissoes: Radio, financeiro: CreditCard,
-  usuarios: Users, notificacoes: Bell, suporte: Headphones, lgpd: Shield,
+  usuarios: Users, notificacoes: Bell, suporte: Headphones, avaliacoes: Star, lgpd: Shield,
   auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical,
 };
 

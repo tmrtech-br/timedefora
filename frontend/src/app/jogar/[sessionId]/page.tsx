@@ -9,6 +9,7 @@ import { hasWebRtcControl, sendWebRtcControl } from '@/lib/webrtc-controls';
 import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import SupportPanel from '@/components/SupportPanel';
+import SessionRating from '@/components/SessionRating';
 import { GAMEPAD_BUTTONS } from '@/components/InputTester';
 import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
 import { csrfToken, post } from '@/lib/api';
@@ -310,6 +311,7 @@ function Player() {
           <Gamepad2 size={44} aria-hidden />
           <h2>Sessão encerrada</h2>
           <p className="muted">{(s.end_reason && END_REASON[s.end_reason]) || 'O tempo contratado terminou.'} O controle do console foi liberado para o próximo jogador.</p>
+          <SessionRating sessionId={sessionId} />
           <div className="row" style={{ justifyContent: 'center' }}>
             {s.end_reason === 'failure' && s.reservation_id && <Link className="btn primary" href={`/sessoes/${s.reservation_id}`}>
               <CalendarPlus size={16} aria-hidden />Remarcar ou receber estorno</Link>}

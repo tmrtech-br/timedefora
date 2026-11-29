@@ -1,0 +1,19 @@
+.summary { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 24px; align-items: center; }
+.average { display: grid; justify-items: center; gap: 6px; text-align: center; }
+.average strong { font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+.bars { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.bars li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 2.5rem; gap: 10px; align-items: center; font-size: 13px; }
+.bars li > span:last-child { text-align: end; font-variant-numeric: tabular-nums; }
+.bars i { display: block; height: 8px; overflow: hidden; border-radius: 4px; background: var(--bg2); }
+.bars b { display: block; height: 100%; background: var(--amber); }
+.comment { min-width: 220px; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.cards { display: none; margin: 0; padding: 0; list-style: none; }
+.cards li { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); overflow-wrap: anywhere; }
+.cards p { margin: 0; white-space: pre-wrap; }
+
+@media (max-width: 640px) {
+  .summary { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .cards { display: grid; gap: 10px; }
+  .table { display: none; }
+}
