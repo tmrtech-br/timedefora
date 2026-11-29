@@ -340,9 +340,11 @@ def stats(p: Principal = Depends(current_user)):
     with tx() as conn:
         s = one(conn, '''select coalesce(sum(seconds_used),0) secs, count(*) filter (where status in ('ended','expired')) sessions
                          from game_sessions where user_id=%s''', (p.user_id,))
-        spent = one(conn, "select coalesce(sum(amount_cents),0) c from payments where user_id=%s and status='approved'", (p.user_id,))
+        # 'refunded' também entra na soma: o reembolso é descontado abaixo e não pode ser descontado duas vezes.
+        spent = one(conn, """select coalesce(sum(amount_cents),0) c from payments
+                             where user_id=%s and status in ('approved','refunded')""", (p.user_id,))
         refunded = one(conn, '''select coalesce(sum(r.amount_cents),0) c from refunds r join payments pm on pm.id=r.payment_id
-                                where pm.user_id=%s and r.status='completed' ''', (p.user_id,))
+                                where pm.user_id=%s and pm.status in ('approved','refunded') and r.status='completed' ''', (p.user_id,))
         fav = one(conn, 'select count(*) n from favorites where user_id=%s', (p.user_id,))
         top = all_(conn, '''select g.title, sum(s.seconds_used) secs from game_sessions s join reservations r on r.id=s.reservation_id
                             join games g on g.id=r.game_id where s.user_id=%s group by g.title order by 2 desc limit 3''', (p.user_id,))
