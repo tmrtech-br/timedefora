@@ -115,3 +115,26 @@ def test_r2_dirty_cancelled_retry_confirms_stop_before_reconnect(monkeypatch):
     old.cancelled.set()  # uma parada anterior foi solicitada, mas ainda não executada
     ready = rt.start_job(target(), 'prepare', game)
     assert ready.state == 'ok' and link.starts == 2 and link.stops == 1
+
+
+@pytest.mark.parametrize('invalidate', ['session-ended', 'identity-lost'])
+def test_r3_new_reservation_reopens_game_when_ready_identity_is_invalid(monkeypatch, invalidate):
+    rt, link = runtime(monkeypatch)
+    opened = []
+    def opening(t, j, game):
+        opened.append(game['reservation_id'])
+        rt.ready_game = game['slug']
+        return 'aberto'
+    monkeypatch.setattr(rt, '_open_game', opening)
+    first = rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'first'})
+    assert first.state == 'ok'
+    if invalidate == 'session-ended':
+        assert rt.start_session('session')[0]
+        rt.revoke('session')
+    else:
+        rt.ready_identity = None
+    ready = rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'second'})
+    assert ready is not first and ready.state == 'ok'
+    assert opened == ['first', 'second']
+    assert rt.ready_game == 'a' and rt.ready_identity == ready.identity
+    assert link.starts == 1 and link.stops == 0

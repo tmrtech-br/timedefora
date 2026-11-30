@@ -234,7 +234,8 @@ class ConsoleRuntime:
                 j.reuse_logged = True
             if reusable and j.state == 'running':
                 return j
-            if reusable and j.state == 'ok' and self.streaming and not game.get('force'):
+            ready_valid = kind != 'prepare' or (self.ready_game == slug and self.ready_identity == identity)
+            if reusable and j.state == 'ok' and self.streaming and ready_valid and not game.get('force'):
                 return j
             reset_connection = bool(j and (
                 j.connection_identity != connection_identity or j.game_slug != slug
@@ -581,17 +582,19 @@ class ConsoleRuntime:
         self.ensure_pad().apply(command)
 
     def revoke(self, session_id: str | None = None) -> None:
-        if session_id and self.session_id and session_id != self.session_id:
-            return                                                   # pedido de outra sessão: não afeta a atual
-        if self.session_id:
-            # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
-            self.ready_game = None
-        self.session_id = None
-        if self.pad is not None:
-            try:
-                self.pad.reset()
-            except Exception as e:
-                log.warning('falha ao soltar os controles: %s', e)
+        with self._lock:
+            if session_id and self.session_id and session_id != self.session_id:
+                return                                                   # pedido de outra sessão: não afeta a atual
+            if self.session_id:
+                # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
+                self.ready_game = None
+                self.ready_identity = None
+            self.session_id = None
+            if self.pad is not None:
+                try:
+                    self.pad.reset()
+                except Exception as e:
+                    log.warning('falha ao soltar os controles: %s', e)
 
     def _cancel_idle(self, reservation_id=None, preparation_only=False):
         with self._lock:
