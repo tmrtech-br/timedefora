@@ -148,9 +148,10 @@ def _finish(conn, r, p, adapter, res, error, n):
     if error is None:
         if res.ok and (adapter.simulated or not res.simulated):
             if n >= limit:
-                _fail(conn, r, p, _timeout_message(p))
+                _fail(conn, r, p, _timeout_message(p), completed_attempt=True)
                 return 'failed'
-            conn.execute("""update console_preparations set status='ready', simulated=%s, last_message=%s, ready_at=%s
+            conn.execute("""update console_preparations set status='ready', attempt_until=null,
+                            simulated=%s, last_message=%s, ready_at=%s
                             where id=%s""", (adapter.simulated or res.simulated, res.message[:500], n, p['id']))
             _start_clock(conn, r, p, n)
             return 'ready'
@@ -162,11 +163,11 @@ def _finish(conn, r, p, adapter, res, error, n):
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
     else:
         msg, permanent = error.message, error.code in PERMANENT
-    conn.execute('update console_preparations set last_message=%s where id=%s', (msg[:500], p['id']))
     timed_out = n >= limit
     if permanent or timed_out:
-        _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}) if timed_out else msg)
+        _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}) if timed_out else msg, completed_attempt=True)
         return 'failed'
+    conn.execute('update console_preparations set last_message=%s, attempt_until=null where id=%s', (msg[:500], p['id']))
     return 'pending'
 
 
@@ -214,17 +215,16 @@ def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error
                          (reservation_id,)).fetchone()
         if not p or (p['id'], p['attempts']) != attempt:
             return 'pending'
-        conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
-        if r['status'] != 'confirmed' or p['status'] != 'pending':
+        if (r['status'] != 'confirmed' or p['status'] != 'pending'
+                or any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at'))
+                or console_ref(conn, r['console_id']) != ref):
+            conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
             return 'discarded'
-        if any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at')):
-            return 'pending'
-        if console_ref(conn, r['console_id']) != ref:
-            return 'pending'
         n = timeutil.now()
         if blocked_by_maintenance(conn, r):
+            conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
             defer_for_maintenance(conn, r, n)
-            return 'failed'
+            return 'discarded'
         return _finish(conn, r, p, adapter, res, error, n)
 
 
@@ -286,7 +286,7 @@ def defer_for_maintenance(conn, r: dict, n) -> None:
                          dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
 
 
-def _fail(conn, r: dict, p: dict, message: str) -> None:
+def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> None:
     n = timeutil.now()
     info = conn.execute("""select c.code, c.name console_name, g.title, u.username from consoles c, games g, users u
                            where c.id=%s and g.id=%s and u.id=%s""", (r['console_id'], r['game_id'], r['user_id'])).fetchone() or {}
@@ -294,8 +294,9 @@ def _fail(conn, r: dict, p: dict, message: str) -> None:
         'console_id': r['console_id'], 'reservation_id': r['id'], 'kind': 'console_failure',
         'description': f"Console {info.get('code', '?')} não ficou pronto para a reserva {r['code']} "
                        f"({info.get('title', '?')}, {info.get('username', '?')}): {message}"[:1000]})
-    conn.execute("update console_preparations set status='failed', failed_at=%s, last_message=%s, incident_id=%s where id=%s",
-                 (n, message[:500], inc['id'], p['id']))
+    conn.execute("""update console_preparations set status='failed', failed_at=%s, last_message=%s, incident_id=%s,
+                    attempt_until=case when %s then null else attempt_until end where id=%s""",
+                 (n, message[:500], inc['id'], completed_attempt, p['id']))
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s where id=%s and status='confirmed'""",
                  ('O console não ficou pronto no horário por um problema técnico. Seu tempo não foi consumido: '
                   'a equipe vai remarcar ou reembolsar a reserva.', r['id']))

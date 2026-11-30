@@ -102,17 +102,39 @@ def test_worker_prepara_e_libera_sessao(world, freeze):
     assert user.get('/me/queues').json()[0]['queue']['status'] == 'playing'
 
 
+def test_preparacao_grava_so_as_atualizacoes_de_tentativa_e_resultado(world, freeze):
+    _, rid = _paid(world, freeze, at(2, 8))
+    worker.tick()
+    p = _row('select id from console_preparations where reservation_id=%s', rid)
+    audit = _row("""select count(*) as updates from audit_logs
+                    where table_name='console_preparations' and record_id=%s and lower(action)='update'""", str(p['id']))
+    assert audit['updates'] == 2
+
+
 def test_erro_ao_iniciar_reserva_nao_interrompe_tick(world, freeze, monkeypatch, caplog):
     from app.services import sessions
+    from test_agent_capacity import _console
 
     _, rid = _paid(world, freeze, at(2, 8))
+    with tx() as conn:
+        _console(conn, world, 'OUTRO-CONSOLE', starts=at(2, 8, 1), ends=at(2, 10))
+    other = login(make_user('segundo_jogador'))
+    booked = reserve(other, world, 10)
+    assert booked.status_code == 201, booked.text
+    other_id = booked.json()['id']
+    assert pay(other, other_id).status_code == 200
+    prepare = sessions.prepare_session
 
-    def fail(*args):
-        raise RuntimeError('falha injetada ao iniciar sessão')
+    def fail_first(conn, reservation):
+        if str(reservation['id']) == rid:
+            raise RuntimeError('falha injetada ao iniciar sessão')
+        return prepare(conn, reservation)
 
-    monkeypatch.setattr(sessions, 'prepare_session', fail)
+    monkeypatch.setattr(sessions, 'prepare_session', fail_first)
+    freeze(at(2, 8, 1))
     result = worker.tick()
-    assert result['sessions_started'] == 0 and 'reconciled' in result
+    assert result['sessions_started'] == 1 and 'reconciled' in result
+    assert _row('select status from game_sessions where reservation_id=%s', other_id)['status'] == 'ready'
     assert rid in caplog.text
 
 
