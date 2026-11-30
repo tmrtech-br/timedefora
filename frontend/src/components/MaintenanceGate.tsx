@@ -24,18 +24,22 @@ export function maintenanceDate(value?: string) {
 export default function MaintenanceGate({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<MaintenanceState>();
   const [unavailable, setUnavailable] = useState(false);
-  const { me } = useAuth();
+  const { me, refresh: refreshAuth } = useAuth();
   const pathname = usePathname();
   const superadmin = me?.roles.includes('superadmin') && (!me.mfa_enabled || me.mfa_verified);
   const authPage = pathname === '/entrar' || pathname === '/mfa';
 
   useEffect(() => {
     let cancelled = false;
+    let wasActive = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
         const state = await get<MaintenanceState>('/maintenance');
+        if (cancelled) return;
+        if (wasActive && state.state !== 'active') await refreshAuth();
         if (!cancelled) {
+          wasActive = state.state === 'active';
           setStatus(state);
           setUnavailable(false);
         }
@@ -50,7 +54,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
       cancelled = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [refreshAuth]);
 
   const active = status?.state === 'active';
   if ((!authPage && active && !superadmin) || (!authPage && unavailable && !status)) {
