@@ -106,14 +106,20 @@ export default function Params() {
   const [reason, setReason] = useState('');
   const [nums, setNums] = useState<Record<string, string>>({});
   const [pausedReason, setPausedReason] = useState<string | null>(null);
-  // Filtros e seções recolhíveis (preferência do navegador; padrão: todas abertas).
+  // Filtros e seções recolhíveis (preferência do navegador; no máximo uma aberta por vez).
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<'all' | 'platforms' | 'features' | 'games' | 'power' | 'rules' | 'advanced'>('all');
   const [adv, setAdv] = useState<Record<string, string>>({});
   const [state, setState] = useState<'all' | 'on' | 'off'>('all');
-  const ALL_CLOSED = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true };
+  const ALL_CLOSED: Record<string, boolean> = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true };
+  function normalizeClosed(raw: unknown): Record<string, boolean> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ALL_CLOSED;
+    const obj = raw as Record<string, unknown>;
+    const openId = Object.keys(ALL_CLOSED).find((id) => obj[id] === false);
+    return openId ? { ...ALL_CLOSED, [openId]: false } : ALL_CLOSED;
+  }
   const [closed, setClosed] = useState<Record<string, boolean>>(() => {
-    try { const saved = localStorage.getItem('lp_params_closed_v2'); return saved ? JSON.parse(saved) : ALL_CLOSED; } catch { return ALL_CLOSED; }
+    try { const saved = localStorage.getItem('lp_params_closed_v2'); return saved ? normalizeClosed(JSON.parse(saved)) : ALL_CLOSED; } catch { return ALL_CLOSED; }
   });
   function saveClosed(next: Record<string, boolean>) {
     setClosed(next);
@@ -122,7 +128,10 @@ export default function Params() {
   // Com filtro ativo as seções com resultado abrem sozinhas (senão o resultado ficaria escondido).
   const filtering = Boolean(q.trim()) || kind !== 'all' || state !== 'all';
   const isClosed = (id: string) => !filtering && Boolean(closed[id]);
-  function toggleSection(id: string) { saveClosed({ ...closed, [id]: !isClosed(id) }); }
+  function toggleSection(id: string) {
+    if (filtering) return;
+    saveClosed(closed[id] === false ? ALL_CLOSED : { ...ALL_CLOSED, [id]: false });
+  }
   const norm = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const textOk = (...parts: string[]) => !q.trim() || norm(parts.join(' ')).includes(norm(q.trim()));
   const stateOk = (on: boolean) => state === 'all' || (state === 'on') === on;
@@ -160,7 +169,6 @@ export default function Params() {
         <label className="field">Situação<select value={state} onChange={(e) => setState(e.target.value as typeof state)}>
           <option value="all">Todos</option><option value="on">Ativados</option><option value="off">Desativados</option></select></label>
         <div className="params-filters-actions">
-          <button type="button" className="btn sm" onClick={() => saveClosed({})}>Expandir tudo</button>
           <button type="button" className="btn sm" onClick={() => saveClosed(ALL_CLOSED)}>Recolher tudo</button>
           {filtering && <button type="button" className="btn sm" onClick={() => { setQ(''); setKind('all'); setState('all'); }}>Limpar filtros</button>}
         </div>
