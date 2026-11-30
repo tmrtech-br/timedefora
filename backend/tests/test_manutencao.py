@@ -95,6 +95,18 @@ def test_superadmin_sem_mfa_pode_cadastrar_durante_manutencao(world):
     assert second.delete('/admin/maintenance').status_code == 200
 
 
+def test_superadmin_com_mfa_opcional_acessa_manutencao_sem_cadastro(world, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, 'require_admin_mfa', False)
+    admin = login(make_user(roles=('client', 'superadmin')))
+    assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
+    profile = admin.get('/me/session').json()['user']
+    assert not profile['mfa_enabled'] and not profile['admin_mfa_required']
+    assert profile['maintenance_access']
+    assert admin.delete('/admin/maintenance').status_code == 200
+
+
 def test_programacao_bloqueia_so_a_janela_e_encerra_sozinha(world, freeze):
     admin, _ = admin_api()
     player = login(make_user())
