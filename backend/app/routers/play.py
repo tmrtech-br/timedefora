@@ -5,6 +5,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
 from ..core import security, timeutil
@@ -216,7 +217,7 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
             conn.execute("update webhook_events set processing_status='ignored', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
         return {'status': 'ignored'}
     try:
-        status = payments.process_mp_notification(data_id, ev['id'])
+        status = await run_in_threadpool(payments.process_mp_notification, data_id, ev['id'])
     except AppError as e:
         with tx() as conn:
             conn.execute("update webhook_events set processing_status='failed', error=%s where id=%s", (e.message, ev['id']))
