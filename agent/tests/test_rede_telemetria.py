@@ -4,9 +4,11 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from aiortc import RTCPeerConnection, VideoStreamTrack
+from aiortc.rtcrtpparameters import RTCRtpCodecParameters
 from aiortc.rtp import (RTCP_PSFB_APP, RTCP_PSFB_PLI, RTCP_RTPFB_NACK, RtcpPsfbPacket, RtcpReceiverInfo,
-                        RtcpRrPacket, RtcpRtpfbPacket, pack_remb_fci)
+                        RtcpRrPacket, RtcpRtpfbPacket, RtcpSrPacket, pack_remb_fci)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from consoleagent.media_telemetry import NetworkTelemetry, VideoTelemetry, observe_sender  # noqa: E402
@@ -70,12 +72,48 @@ def test_falha_na_medicao_nao_impede_o_tratamento_original():
     assert len(seen) == 1
 
 
-def test_conexao_real_local_recebe_relatorios_do_navegador():
+def test_relatorios_sem_sender_report_nao_inventam_rtt():
+    async def run():
+        pc = RTCPeerConnection()
+        sender = pc.addTrack(VideoStreamTrack())
+        # O handler original exige o codec que seria negociado na conexão.
+        sender._RTCRtpSender__codec = RTCRtpCodecParameters(
+            mimeType='video/VP8', clockRate=90_000, payloadType=96)
+        metrics = VideoTelemetry()
+        assert observe_sender(sender, metrics)
+        try:
+            for _ in range(2):
+                packet = _rr(0, 0, 0)
+                packet.reports[0].ssrc = sender._ssrc
+                await sender._handle_rtcp_packet(packet)
+            row = metrics.snapshot(5)
+            assert row['rede_relatorios'] == 2
+            assert row['rede_rtt_ms'] is None
+        finally:
+            await pc.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('atrasar_sr', [False, True], ids=['normal', 'dois-rr-antes-do-sr'])
+def test_conexao_real_local_recebe_relatorios_do_navegador(atrasar_sr):
     async def run():
         a, b = RTCPeerConnection(), RTCPeerConnection()
         sender = a.addTrack(VideoStreamTrack())
         metrics = VideoTelemetry()
         assert observe_sender(sender, metrics)
+        if atrasar_sr:
+            # Reproduz a ordem válida RR, RR, SR, RR, independentemente dos
+            # intervalos aleatórios de RTCP: os dois primeiros RR têm LSR=0.
+            receiver = b.addTransceiver('video', direction='recvonly').receiver
+            original = receiver._handle_rtcp_packet
+
+            async def receive(packet):
+                if isinstance(packet, RtcpSrPacket) and metrics.network.reports < 2:
+                    return
+                await original(packet)
+
+            receiver._handle_rtcp_packet = receive
 
         @b.on('track')
         def on_track(track):
@@ -94,7 +132,9 @@ def test_conexao_real_local_recebe_relatorios_do_navegador():
         try:
             for _ in range(60):
                 await asyncio.sleep(0.25)
-                if metrics.network and metrics.network.reports >= 2:
+                # RR pode chegar antes do SR (LSR/DLSR ainda zerados).
+                # Contar relatórios não garante que o aiortc já mediu o RTT.
+                if metrics.network and metrics.network.reports >= 2 and metrics.rtt_source() is not None:
                     break
             return metrics.snapshot(5)
         finally:
