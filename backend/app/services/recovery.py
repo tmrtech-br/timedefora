@@ -18,6 +18,7 @@ from . import notifications, payments, scheduling
 from .settings_store import get_settings
 
 MAX_RECOVERY_OPTIONS = 12
+MAX_OPTIONS_PER_GAME = 2
 
 
 def _root(conn, r: dict) -> dict:
@@ -87,9 +88,18 @@ def options(conn, r: dict) -> dict:
     minutes = el['minutes']
     slots = scheduling.recovery_queue_slots(conn, minutes) if minutes else []
     slots.sort(key=lambda pair: (str(pair[0]['game_id']) != str(r['game_id']), pair[1].start, pair[1].console_code, pair[0]['title']))
+    selected, counts = [], {}
+    for game, slot in slots:
+        key = str(game['game_id'])
+        if counts.get(key, 0) >= MAX_OPTIONS_PER_GAME:
+            continue
+        selected.append((game, slot))
+        counts[key] = counts.get(key, 0) + 1
+        if len(selected) == MAX_RECOVERY_OPTIONS:
+            break
     suggestions = [{'game_id': str(g['game_id']), 'title': g['title'], 'slug': g['slug'], 'cover_url': g['cover_url'],
                     'starts_at': slot.start.isoformat(), 'console': slot.console_name, 'console_id': slot.console_id}
-                   for g, slot in slots[:MAX_RECOVERY_OPTIONS]]
+                   for g, slot in selected]
     same = next((o for o in suggestions if o['game_id'] == str(r['game_id'])), None)
     other = [o for o in suggestions if o['game_id'] != str(r['game_id'])]
     return {'minutes': minutes, 'refund_cents': el['refund_cents'],
