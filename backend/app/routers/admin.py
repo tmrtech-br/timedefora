@@ -989,8 +989,7 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
                      ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
         view = _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
-        # A abertura da sessão usa a mesma trava do console.
-        _release_agent_connection(previous)
+    _release_agent_connection(previous)
     return view
 
 
