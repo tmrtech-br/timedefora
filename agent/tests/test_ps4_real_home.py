@@ -102,8 +102,8 @@ def test_real_ocr_fixture_fits_runtime_budget_with_slow_reads(monkeypatch):
         clock.now += 2
         return value
 
-    monkeypatch.setattr(rt, '_focused_name', lambda: reading(GAME_FOCUS if menu.index else NEWS_FOCUS))
-    monkeypatch.setattr(rt, '_screen_text', lambda: reading(GAME_LINES if menu.index else NEWS_LINES))
+    monkeypatch.setattr(rt, '_focused_name', lambda image=None: reading(GAME_FOCUS if menu.index else NEWS_FOCUS))
+    monkeypatch.setattr(rt, '_screen_text', lambda image=None: reading(GAME_LINES if menu.index else NEWS_LINES))
     assert rt._resume_game(target(), job) == 'Jogo reaberto.'
     assert [name for name, _ in menu.pressed] == ['dpad_right', 'cross']
     assert clock.now < min(1045, rt._down_since + 120 - 8)

@@ -15,6 +15,9 @@ from dataclasses import dataclass
 
 MATCH_THRESHOLD = 0.82          # correlação mínima para considerar a imagem de referência "na tela"
 WORK_WIDTH = 640                # a busca por imagem roda numa cópia reduzida da tela (rápido)
+PS4_HOME_BLOCKED = ('fechar', 'close', 'excluir', 'delete', 'sair', 'log out', 'selecionar usuario',
+                    'selecao de usuario', 'selecione um usuario', 'quem esta usando este controle',
+                    'switch user', 'seja bem vindo', 'welcome', 'sera fechado', 'will be closed')
 
 
 class VisionUnavailable(Exception):
@@ -42,10 +45,7 @@ def ps4_home_screen(focus: str, lines: list[str], *, anchor=False) -> bool:
         return False
     if anchor and name not in {'novidades', 'what s new', 'playstation store'}:
         return False
-    blocked = ('fechar', 'close', 'excluir', 'delete', 'sair', 'log out', 'selecionar usuario',
-               'selecao de usuario', 'selecione um usuario', 'quem esta usando este controle',
-               'switch user', 'seja bem vindo', 'welcome', 'sera fechado', 'will be closed')
-    if any(word in line for line in text for word in blocked):
+    if any(word in line for line in text for word in PS4_HOME_BLOCKED):
         return False
     if name == 'novidades':
         # OCR real pt-BR: a âncora tem seta para baixo, sem "Iniciar". O feed

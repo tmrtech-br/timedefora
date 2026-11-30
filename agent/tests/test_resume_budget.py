@@ -5,6 +5,7 @@ import pytest
 
 from consoleagent.presence import Presence
 from consoleagent.runtime import Job
+from PIL import Image
 from test_job_isolation import runtime, target
 
 
@@ -33,10 +34,10 @@ def setup_resume(monkeypatch, *, elapsed=30, latency=2):
         advance(latency)
         return value
 
-    def focused():
+    def focused(image=None):
         return slow(names[min(menu.index, 3)])
 
-    def lines():
+    def lines(image=None):
         return slow([names[min(menu.index, 3)], 'Iniciar'])
 
     def press(name, hold):
@@ -51,7 +52,8 @@ def setup_resume(monkeypatch, *, elapsed=30, latency=2):
     monkeypatch.setattr(rt, '_screen_text', lines)
     state = SimpleNamespace(available=True, read=lambda: slow(Presence(True, 'CUSA00001' if menu.opened else '')))
     monkeypatch.setattr(presence, 'StateReader', lambda *args: state)
-    monkeypatch.setattr(link, 'frame', lambda: slow(SimpleNamespace(ok=True)))
+    image = Image.new('RGB', (1280, 720))
+    monkeypatch.setattr(link, 'frame', lambda: slow(SimpleNamespace(ok=True, image=image)))
     return rt, job, menu, clock
 
 
