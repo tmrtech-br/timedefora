@@ -242,3 +242,21 @@ def test_reserva_normal_nao_tem_recuperacao(world, freeze):
     pay(api, rid)
     assert api.get(f'/reservations/{rid}/waiting-room').json()['recovery'] is None
     assert api.get(f'/reservations/{rid}/recovery').status_code == 409
+
+
+@pytest.mark.parametrize('depth', [1, 2])
+def test_estorno_remarcado_preserva_valor_por_minuto_da_raiz(world, freeze, depth):
+    api, rid, payment = _falhou_durante_sessao(world, freeze)
+    for _ in range(depth):
+        response = api.post(f'/reservations/{rid}/reschedule', json={})
+        assert response.status_code == 200, response.text
+        rid = response.json()['reservation_id']
+        with tx() as conn:
+            conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))
+        options = api.get(f'/reservations/{rid}/recovery')
+        assert options.status_code == 200, options.text
+        assert options.json()['minutes'] == 30
+        assert options.json()['refund_cents'] == 5000
+    response = api.post(f'/reservations/{rid}/platform-refund')
+    assert response.status_code == 200, response.text
+    assert response.json()['amount_cents'] == 5000

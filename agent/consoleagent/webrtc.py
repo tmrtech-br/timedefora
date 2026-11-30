@@ -85,6 +85,11 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280):
     return ConsoleVideoTrack()
 
 
+def make_link_video_track(link, max_width: int = 1280):
+    """A trilha decodificada acompanha a troca de receiver na mesma conexão do navegador."""
+    return make_video_track(lambda: link.video_frame() if link.running else None, max_width)
+
+
 def make_audio_track():
     """Áudio da saída padrão do PC (loopback). None se a biblioteca soundcard não estiver instalada."""
     try:
@@ -262,7 +267,9 @@ class WebRtcHub:
 
         # Por padrão, codifique os quadros decodificados com o codec negociado
         # pelo navegador e deixe o encoder gerar os quadros-chave da sessão.
-        decoded = make_video_track(link.video_frame, self.max_width)
+        # O método consulta o receiver atual; nunca retransmitir o último quadro de um link morto.
+        # Repasse H.264 prende o receiver: o cliente refaz a oferta ao mudar video_generation.
+        decoded = make_link_video_track(link, self.max_width)
         encoded = None
         if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)

@@ -26,8 +26,9 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, onStats }: {
+export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, onToggleSound, onStats }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
+  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -46,21 +47,31 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
   }, [sessionId, token]);
   // Tentativas automáticas (console reconectando, rede oscilando). Sessão encerrada/acesso revogado não tenta de novo.
   const auto = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  // Contador de reconexões confirmado pela API nesta sessão; preparo e reinício
+  // do agente não alteram este valor e não derrubam uma oferta que já funciona.
+  useEffect(() => { auto.current = 0; }, [paused, videoGeneration]);
   const retryLater = useCallback((reason: string) => {
+    if (pausedRef.current || retryTimer.current) return;
     if (auto.current >= MAX_AUTO) { setPhase('failed'); setError(reason); return; }
     auto.current += 1;
     setPhase('retrying');
-    setTimeout(() => setAttempt((x) => x + 1), RETRY_MS);
+    retryTimer.current = setTimeout(() => { retryTimer.current = null; setAttempt((x) => x + 1); }, RETRY_MS);
   }, []);
 
   useEffect(() => {
     let closed = false;
     const pc = { current: null as RTCPeerConnection | null };
     let unregisterControl: (() => void) | null = null;
+    if (paused) { setPhase('retrying'); return; }
+    const abort = new AbortController();
     (async () => {
       setPhase('connecting'); setError('');
       try {
-        const cfg = await call('webrtc-config');
+        const cfg = await call('webrtc-config', { signal: abort.signal });
+        if (closed) return;
         const conn = new RTCPeerConnection({ iceServers: cfg.ice_servers || [] });
         pc.current = conn; pcRef.current = conn;
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
@@ -101,7 +112,8 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
           const t = setTimeout(ok, 3000);
           conn.onicegatheringstatechange = () => { if (conn.iceGatheringState === 'complete') { clearTimeout(t); ok(); } };
         });
-        const res = await call('webrtc', { method: 'POST', body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
+        if (closed) return;
+        const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
         if (closed) return;
         await conn.setRemoteDescription(res.answer);
       } catch (e) {
@@ -112,11 +124,14 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
       }
     })();
     return () => {
+      abort.abort();
+      if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
       closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null;
+      if (video.current) video.current.srcObject = null;
       controlRef.current = null;
       probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
     };
-  }, [call, attempt, retryLater]);
+  }, [call, attempt, retryLater, paused, videoGeneration]);
 
   // Métricas reais do navegador, a cada 2 s.
   useEffect(() => {
@@ -164,16 +179,19 @@ export default function ConsoleVideo({ sessionId, token, muted, onToggleSound, o
     <div className="console-video">
       <video ref={video} autoPlay playsInline muted={muted} aria-label="Imagem do console"
         onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }} />
-      {phase !== 'live' && (
+      {(paused || phase !== 'live') && (
         <div className="cv-overlay" role="status">
-          {phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
+          {paused ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{reconnectSeconds === undefined ? 'Vídeo e controles pausados' : 'Reconectando ao console'}</p>
+            <p className="small">{reconnectSeconds === undefined ? 'A sessão está em outra aba ou aparelho.'
+              : `Tentaremos reconectar por mais ${reconnectSeconds} segundos. Os controles estão pausados.`}</p></>
+            : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
             <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
             : phase === 'retrying' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Reconectando ao console…</p>
               <p className="small">A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa {auto.current} de {MAX_AUTO})</p></>
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
         </div>)}
-      {phase === 'live' && (
+      {!paused && phase === 'live' && (
         <button className="cv-sound" onClick={onToggleSound} aria-keyshortcuts="Alt+F8" aria-label={muted ? 'Ativar som' : 'Silenciar'}>
           {muted ? <><VolumeX size={16} aria-hidden />Ativar som</> : <Volume2 size={16} aria-hidden />}</button>)}
     </div>

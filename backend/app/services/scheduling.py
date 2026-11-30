@@ -86,15 +86,52 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
              and (c.owner_user_id is null or exists (
                  select 1 from owner_console_rates rate where rate.console_id=c.id and not rate.paused
              ))
-             and exists (select 1 from console_game_assignments a where a.console_id=c.id and a.game_id=%s
+             and exists (select 1 from console_game_assignments a where a.console_id=c.id and (%s::uuid is null or a.game_id=%s)
                          and a.status='active' and a.ends_at > %s)
              and not exists (select 1 from platforms pl where pl.id=c.platform_id and pl.code = any(%s))"""
-    params: list = [game_id, timeutil.now(), disabled_platforms(conn)]
+    params: list = [game_id, game_id, timeutil.now(), disabled_platforms(conn)]
     if console_id:
         q += ' and c.id=%s'
         params.append(console_id)
     q += ' order by c.id' + (' for update of c' if lock else '')
     return conn.execute(q, params).fetchall()
+
+
+def recovery_queue_slots(conn, minutes: int) -> list[tuple[dict, Slot]]:
+    """Todas as filas publicadas: lê janelas em lote e agenda/capacidade uma vez por console."""
+    st, n = get_settings(conn), timeutil.now()
+    horizon = n + timedelta(days=int(st['booking_horizon_days']))
+    setup, extra = int(st['setup_minutes']), join_bonus(st)
+    block = timedelta(minutes=minutes + setup) + extra
+    consoles = eligible_consoles(conn, None)
+    if not consoles:
+        return []
+    windows = conn.execute('''select a.*, g.title, g.slug, g.cover_url from console_game_assignments a
+        join games g on g.id=a.game_id where a.console_id=any(%s) and a.status='active'
+        and a.ends_at>%s and a.starts_at<%s and g.status='published' and g.deleted_at is null
+        order by a.console_id, a.game_id, a.starts_at''', ([c['id'] for c in consoles], n, horizon)).fetchall()
+    by_console = {}
+    for window in windows:
+        by_console.setdefault(window['console_id'], []).append(window)
+    out = []
+    for c in consoles:
+        busy = _busy(conn, c['id'], n, horizon + block)
+        hours = _hours(conn, c['id'])
+        seen = set()
+        for w in by_console.get(c['id'], []):
+            if w['game_id'] in seen:
+                continue
+            start = max(n + timedelta(minutes=int(st['queue_lead_minutes'])), w['starts_at'])
+            end = min(w['ends_at'], horizon)
+            if c['operating_starts_at']:
+                start, end = max(start, c['operating_starts_at']), min(end, c['operating_ends_at'])
+            start = _first_free_start(_ceil_minute(start), end, minutes, setup, extra, hours, busy)
+            if start is None:
+                continue
+            seen.add(w['game_id'])
+            out.append((w, Slot(str(c['id']), c['code'], c['name'], str(w['id']), w['starts_at'], w['ends_at'],
+                                start, start + timedelta(minutes=minutes), start + block)))
+    return out
 
 
 def lock_consoles_for_capacity(conn, console_ids) -> None:

@@ -227,13 +227,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             except Fail as e:
                 return _result(False, str(e), 'error')
         if action == 'stream/start':
-            ok, msg = r.start_session(sid)
-            if not ok and not (r.job and r.job.state == 'running'):
-                r.start_job(t, 'connect', wait=0)            # tenta reconectar em segundo plano
+            if r.session_retired(sid):
+                return _error(403, 'input_revoked', 'Esta sessão já foi encerrada.')
+            ok, msg = r.start_stream(t, sid)
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
-            return _result(r.streaming, 'Transmitindo.' if r.streaming else 'Console desconectado.',
-                           'streaming' if r.streaming else 'stopped', {'session_active': bool(r.session_id)})
+            state = r.stream_status()
+            return _result(state['streaming'], 'Transmitindo.' if state['streaming'] else 'Console desconectado.',
+                           'streaming' if state['streaming'] else 'stopped', state)
         if action == 'input':
             try:
                 r.input(sid, body.get('command') or {})
@@ -249,6 +250,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             r.revoke(sid or None)
             return _result(True, 'Controle revogado.', 'streaming' if r.streaming else 'stopped')
         if action == 'stream/stop':
+            r.retire_session(sid)
             if body.get('preparation_only') and body.get('reservation_id') and not body.get('standby'):
                 # O repouso pode estar desabilitado ou haver outra reserva próxima.
                 # A limpeza continua obrigatória e nunca revoga a sessão de um jogador.

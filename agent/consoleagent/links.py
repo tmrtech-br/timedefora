@@ -384,6 +384,10 @@ class DirectLink:
         dev.controller.start()
         self.error = ''
 
+    @property
+    def last_video_at(self) -> float:
+        return self.receiver.last_video_at if self.receiver else 0.0
+
     STALE_SECONDS = 10.0          # sem quadro novo por mais que isso = conexão morta (ex.: console entrou em repouso)
 
     @property

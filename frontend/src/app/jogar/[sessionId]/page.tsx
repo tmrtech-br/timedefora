@@ -10,6 +10,7 @@ import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import SupportPanel from '@/components/SupportPanel';
 import SessionRating from '@/components/SessionRating';
+import RecoveryPanel from '@/components/RecoveryPanel';
 import RotateHint from '@/components/RotateHint';
 import { GAMEPAD_BUTTONS } from '@/components/InputTester';
 import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
@@ -23,6 +24,8 @@ import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
+  console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
+    uncredited_seconds: number; recovery_available: boolean };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
@@ -97,6 +100,21 @@ function Player() {
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
   const takenOver = !!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection;
+  const reconnecting = s?.console_connection?.state === 'reconnecting';
+  const inputAllowed = !!token && s?.status === 'active' && !reconnecting && !takenOver;
+  const inputAllowedRef = useRef(false);
+  inputAllowedRef.current = inputAllowed;
+  const wasReconnecting = useRef(false);
+  useEffect(() => {
+    if (reconnecting) {
+      prev.current = []; axes.current = {}; axesAt.current = {};
+      if (document.pointerLockElement) document.exitPointerLock();
+      setLocked(false);
+    } else if (wasReconnecting.current && s?.status === 'active') {
+      toast('ok', 'Console reconectado. A imagem e os controles estão voltando.');
+    }
+    wasReconnecting.current = reconnecting;
+  }, [reconnecting, s?.status]);
   const [reclaiming, setReclaiming] = useState(false);
   async function playHere() {
     if (!s?.reservation_id) return;
@@ -138,7 +156,7 @@ function Player() {
     if (!video.muted) void video.play().catch(() => {});
   }, []);
   const send = useCallback(async (command: InputCommand) => {
-    if (!token) return;
+    if (!token || !inputAllowedRef.current) return;
     if (sendWebRtcControl(sessionId, command)) { setInputStatus('ativo'); return; }
     const res = await fetch(`/api/sessions/${sessionId}/input`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Input-Token': token, 'X-CSRF-Token': csrfToken() }, body: JSON.stringify({ command }) });
     if (res.status === 400) {
@@ -162,7 +180,7 @@ function Player() {
 
   // ------------------------------------------------------------------ teclado, mouse e controle
   useEffect(() => {
-    if (!token) return;
+    if (!inputAllowed) return;
     const held = new Set<Action>();
     const mouse = { dx: 0, dy: 0, sampledAt: performance.now(), lastMovement: 0 };
     const padAxes: Record<string, number> = { left_x: 0, left_y: 0, right_x: 0, right_y: 0 };
@@ -262,8 +280,9 @@ function Player() {
       window.removeEventListener('mousemove', mouseMove); window.removeEventListener('contextmenu', noMenu); window.removeEventListener('blur', blur);
       document.removeEventListener('pointerlockchange', lockChange);
       cancelAnimationFrame(raf);
+      held.clear(); prev.current = []; axes.current = {}; axesAt.current = {};
     };
-  }, [token, sessionId, send, sendAxis, shareOn, warnBlocked, codeToAction, bindings.mouse_look, bindings.mouse_sensitivity]);
+  }, [inputAllowed, sessionId, send, sendAxis, shareOn, warnBlocked, codeToAction, bindings.mouse_look, bindings.mouse_sensitivity]);
 
   useEffect(() => {
     if (!token || !s?.status || !['ready', 'active'].includes(s.status) || takenOver || confirmEnd) return;
@@ -281,9 +300,12 @@ function Player() {
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
-  const left = Math.max(0, (new Date(s.contract_ends_at).getTime() - now()) / 1000);
-  const ended = !['ready', 'active'].includes(s.status) || left <= 0;
-  const warn = ended ? '' : timeWarning(left);
+  const timerAt = reconnecting && s.console_connection?.since ? Date.parse(s.console_connection.since) : now();
+  const left = Math.max(0, (new Date(s.contract_ends_at).getTime() - timerAt) / 1000);
+  const ended = !['ready', 'active'].includes(s.status);
+  const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
+  const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
+  const warn = ended || reconnecting ? '' : timeWarning(left);
 
   async function endNow() {
     setEnding(true);
@@ -299,6 +321,10 @@ function Player() {
       <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
+      {reconnecting && <Alert kind="warn"><span role="status"><b>Reconectando ao console</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
+        {' '}Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.</span></Alert>}
+      {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
+        Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
       {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
         <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button></span></Alert>}
 
@@ -315,8 +341,9 @@ function Player() {
           <p className="muted">{(s.end_reason && END_REASON[s.end_reason]) || 'O tempo contratado terminou.'} O controle do console foi liberado para o próximo jogador.</p>
           <SessionRating sessionId={sessionId} />
           <div className="row" style={{ justifyContent: 'center' }}>
-            {s.end_reason === 'failure' && s.reservation_id && <Link className="btn primary" href={`/sessoes/${s.reservation_id}`}>
+            {recoveryAvailable && s.reservation_id && <Link className="btn primary" href={`/sessoes/${s.reservation_id}`}>
               <CalendarPlus size={16} aria-hidden />Remarcar ou receber estorno</Link>}
+            {recoveryAvailable && <Link className="btn" href="/suporte"><Headphones size={16} aria-hidden />Falar com o suporte</Link>}
             {s.slug && <Link className={`btn${s.end_reason === 'failure' ? '' : ' primary'}`} href={`/jogos/${s.slug}`}><CalendarPlus size={16} aria-hidden />Jogar de novo — nova reserva</Link>}
             <Link className="btn" href="/jogos"><ListOrdered size={16} aria-hidden />Ver outros jogos</Link>
             <Link className="btn" href="/sessoes">Minhas sessões</Link>
@@ -334,11 +361,13 @@ function Player() {
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} onToggleSound={toggleSound} onStats={setVstats} />
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={reconnecting || takenOver}
+                    videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
+                    onToggleSound={toggleSound} onStats={setVstats} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
-              {touchMode && token && !s.simulated && <TouchGamepad send={send} shareOn={shareOn} />}
+              {touchMode && inputAllowed && !s.simulated && <TouchGamepad send={send} shareOn={shareOn} />}
               {bindings.show_stream_stats && token && !s.simulated && <div className="play-stream-stats">
                 <span>FPS {vstats?.fps ?? '—'}</span>
                 <span>RTT {vstats?.rtt_ms == null ? '—' : `${vstats.rtt_ms} ms`}</span>
@@ -381,10 +410,13 @@ function Player() {
         </>
       )}
 
+      {ended && recoveryAvailable && s.reservation_id && <RecoveryPanel reservationId={s.reservation_id} gameTitle={s.game} />}
       {confirmEnd && (
         <Modal title="Encerrar a sessão agora?" onClose={() => setConfirmEnd(false)}>
           <div className="stack">
             <p style={{ margin: 0 }}>Ainda restam <b>{duration(left)}</b>. Ao encerrar, o controle é liberado para o próximo jogador e <b>o tempo restante não é transferido</b>.</p>
+            {(reconnecting || (s.console_connection?.uncredited_seconds || 0) > 0) && <p className="small">
+              O tempo perdido por falha do console continua protegido: ao encerrar, você poderá escolher remarcar ou pedir o estorno proporcional.</p>}
             <p className="small muted" style={{ margin: 0 }}>Só quer pausar? Use <b>Sair (posso voltar)</b>: você pode voltar enquanto o seu horário não terminar.</p>
             <div className="row">
               <button className="btn danger" disabled={ending} onClick={endNow}><Power size={16} />{ending ? 'Encerrando…' : 'Encerrar sessão'}</button>
