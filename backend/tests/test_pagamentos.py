@@ -378,8 +378,27 @@ def test_repetir_estorno_parcial_nao_cria_segundo_estorno(world, monkeypatch):
         first = payments.create_refund(conn, payment['id'], 100, 'Estorno de teste', None)
     with tx() as conn:
         repeated = payments.create_refund(conn, payment['id'], 100, 'Estorno de teste', None)
-    assert repeated['id'] == first['id']
-    assert keys == [f"refund-{first['id']}"]
+    assert repeated['id'] != first['id']
+    assert keys == [f"refund-{first['id']}", f"refund-{repeated['id']}"]
+
+
+def test_mesma_intencao_de_estorno_continua_idempotente_apos_conclusao(world):
+    import uuid
+    from conftest import admin_api
+
+    admin, _ = admin_api()
+    player = login(make_user())
+    rid = reserve(player, world, 30, 'scheduled', at(2, 9)).json()['id']
+    assert pay(player, rid).status_code == 200
+    with tx() as conn:
+        payment = one(conn, 'select id from payments where reservation_id=%s', (rid,))
+    body = {'amount_cents': 100, 'reason': 'Estorno parcial de teste', 'intent_id': str(uuid.uuid4())}
+    first = admin.post(f"/admin/payments/{payment['id']}/refund", json=body)
+    repeated = admin.post(f"/admin/payments/{payment['id']}/refund", json=body)
+    assert first.status_code == repeated.status_code == 200
+    assert first.json()['id'] == repeated.json()['id']
+    changed = admin.post(f"/admin/payments/{payment['id']}/refund", json={**body, 'amount_cents': 101})
+    assert changed.status_code == 409
 
 
 @pytest.mark.parametrize('operation', ['checkout', 'refund', 'end'])

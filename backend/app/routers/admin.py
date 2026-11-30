@@ -2081,12 +2081,13 @@ def admin_payments(status: str | None = None, p: Principal = Depends(ADMIN)):
 class RefundIn(BaseModel):
     amount_cents: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=500)
+    intent_id: uuid.UUID | None = None
 
 
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id)
+        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id)
     return jsonable(refund)
 
 
