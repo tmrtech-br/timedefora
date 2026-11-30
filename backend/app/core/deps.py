@@ -38,6 +38,12 @@ class Principal:
     def has(self, minimum: str) -> bool:
         return any(ROLE_RANK.get(r, -1) >= ROLE_RANK[minimum] for r in self.roles)
 
+    @property
+    def maintenance_access(self) -> bool:
+        return self.has('superadmin') and (
+            not settings.require_admin_mfa or (self.mfa_enabled and self.mfa_verified)
+        )
+
 
 def load_principal(token: str | None) -> Principal | None:
     if not token:

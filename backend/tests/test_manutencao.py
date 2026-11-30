@@ -76,6 +76,25 @@ def test_superadmin_conclui_mfa_em_outra_sessao_durante_manutencao(world, freeze
     assert other_device.delete('/admin/maintenance').status_code == 200
 
 
+def test_superadmin_sem_mfa_pode_cadastrar_durante_manutencao(world):
+    import pyotp
+    from app.core import timeutil
+
+    admin, _ = admin_api()
+    assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
+    second = login(make_user('sem_mfa', roles=('client', 'superadmin')))
+    profile = second.get('/me/session').json()['user']
+    assert not profile['mfa_enabled'] and not profile['maintenance_access']
+    assert second.get('/me').status_code == 503
+    assert second.delete('/admin/maintenance').status_code == 503
+    setup = second.post('/me/mfa/setup')
+    assert setup.status_code == 200, setup.text
+    code = pyotp.TOTP(setup.json()['secret']).at(timeutil.now())
+    assert second.post('/me/mfa/confirm', json={'code': code}).status_code == 200
+    assert second.get('/me/session').json()['user']['maintenance_access']
+    assert second.delete('/admin/maintenance').status_code == 200
+
+
 def test_programacao_bloqueia_so_a_janela_e_encerra_sozinha(world, freeze):
     admin, _ = admin_api()
     player = login(make_user())

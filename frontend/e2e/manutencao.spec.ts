@@ -42,6 +42,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
         const json = path === '/api/maintenance' ? { state: 'active' }
           : path === '/api/me/session' ? { authenticated: true, user: {
             roles: ['superadmin'], username: 'admin_teste', email_verified: true, mfa_enabled: true, mfa_verified: verified,
+            maintenance_access: verified,
           } } : [];
         await route.fulfill({ json });
       });

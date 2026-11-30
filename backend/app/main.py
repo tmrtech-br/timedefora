@@ -81,11 +81,10 @@ async def security_middleware(request: Request, call_next):
         if p:
             actor_id_var.set(p.user_id)
     principal = request.state.principal
-    superadmin = principal and principal.has('superadmin') and (
-        not settings.require_admin_mfa or principal.mfa_verified
-    )
-    superadmin_mfa_session = (request.method, path) == ('GET', '/me/session') and (
-        principal and principal.has('superadmin') and principal.mfa_enabled
+    superadmin = principal and principal.maintenance_access
+    superadmin_mfa_session = principal and principal.has('superadmin') and (
+        (request.method, path) == ('GET', '/me/session') or
+        (not principal.mfa_enabled and request.method == 'POST' and path in ('/me/mfa/setup', '/me/mfa/confirm'))
     )
     current = None
     if not (superadmin or superadmin_mfa_session) and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
