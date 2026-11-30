@@ -20,6 +20,7 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import tx
 from ..gamebridge import AdapterError, get_adapter
+from . import maintenance
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -86,6 +87,8 @@ def wake_for_reservation(reservation_id) -> None:
         with tx() as conn:
             st = get_settings(conn)
             if not st.get('wake_on_reservation_enabled', True):
+                return
+            if maintenance.status(conn)['state'] == 'active':
                 return
             r = conn.execute('''select r.id, r.console_id, r.starts_at, r.status, g.id game_id, g.slug, g.title
                                 from reservations r join games g on g.id=r.game_id where r.id=%s''', (reservation_id,)).fetchone()

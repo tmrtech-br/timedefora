@@ -6,6 +6,30 @@ from threading import Barrier
 from conftest import Api, admin_api, at, login, make_user, reserve
 
 
+def test_manutencao_atrasada_impede_preparacao_e_inicio(world, freeze):
+    from app import worker
+    from app.core.db import one, tx
+    from app.services import maintenance
+    from conftest import pay
+
+    admin, _ = admin_api()
+    player = login(make_user())
+    reserved = reserve(player, world, 10, 'scheduled', at(2, 9))
+    assert reserved.status_code == 201, reserved.text
+    rid = reserved.json()['id']
+    assert pay(player, rid).status_code == 200
+    response = admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()})
+    assert response.status_code == 200, response.text
+
+    freeze(at(2, 9))
+    worker.tick()
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'needs_resolution'
+        assert one(conn, 'select id from console_preparations where reservation_id=%s', (rid,)) is None
+        assert one(conn, 'select id from game_sessions where reservation_id=%s', (rid,)) is None
+        assert maintenance.intersects(maintenance.booking_block(conn), at(3, 11), at(3, 12))
+
+
 def schedule(api, start=at(2, 8), end=at(2, 9)):
     return api.put('/admin/maintenance', json={
         'starts_at': start.isoformat(), 'ends_at': end.isoformat(), 'message': 'Manutenção em teste.',

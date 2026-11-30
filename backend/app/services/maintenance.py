@@ -41,13 +41,15 @@ def booking_block(conn):
     if current['state'] == 'off':
         return None
     starts = datetime.fromisoformat(current['starts_at'])
+    if current['overdue']:
+        return starts, None
     # Um início imediatamente após o término ainda precisa de tempo de preparação.
     ends = datetime.fromisoformat(current['ends_at']) + preparation_margin(get_settings(conn))
     return starts, ends
 
 
 def intersects(window, starts, ends):
-    return window is not None and window[0] < ends and starts < window[1]
+    return window is not None and window[0] < ends and (window[1] is None or starts < window[1])
 
 
 def require_booking_open(conn):

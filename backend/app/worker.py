@@ -85,6 +85,22 @@ def _start_due_sessions(conn, n) -> int:
     return count
 
 
+def _resolve_maintenance_reservations(conn, n) -> None:
+    maintenance.lock(conn, shared=True)
+    if maintenance.status(conn)['state'] != 'active':
+        return
+    window = maintenance.booking_block(conn)
+    if window is None:
+        return
+    lead = preparation.lead(conn)
+    rows = conn.execute("""select * from reservations where status='confirmed'
+                           and starts_at <= %s and blocked_until > %s
+                           order by starts_at for update skip locked""", (n + lead, window[0])).fetchall()
+    for r in rows:
+        if maintenance.intersects(window, r['starts_at'] - lead, r['blocked_until']):
+            preparation.defer_for_maintenance(conn, r, n)
+
+
 def _end_expired_sessions(conn, n) -> int:
     rows = conn.execute("""select * from game_sessions where status in ('ready','active') and contract_ends_at <= %s
                            for update skip locked""", (n,)).fetchall()
@@ -188,6 +204,7 @@ def tick() -> dict:
                 except Exception:
                     log.exception('falha ao avaliar hibernação do console %s', console_id)
             with tx() as conn:
+                _resolve_maintenance_reservations(conn, n)
                 out['sessions_ended'] = _end_expired_sessions(conn, n)
             with tx() as conn:
                 maintenance.lock(conn, shared=True)

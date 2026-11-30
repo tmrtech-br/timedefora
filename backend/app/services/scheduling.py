@@ -113,7 +113,7 @@ def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) 
     intervals = [(r['s'], r['e']) for r in rows]
     window = maintenance.booking_block(conn)
     if window:
-        intervals.append(window)
+        intervals.append((window[0], b if window[1] is None else window[1]))
     return sorted(intervals)
 
 
@@ -436,9 +436,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     if st['sales_paused']:
         raise AppError(409, 'sales_paused', 'Vendas pausadas temporariamente. ' + (st.get('sales_paused_reason') or ''))
     if current['state'] == 'scheduled' and mode == 'scheduled':
-        a, b = maintenance.booking_block(conn)
         blocked_until = start_at + timedelta(minutes=minutes + int(st['setup_minutes'])) + join_bonus(st)
-        if a < blocked_until and start_at < b:
+        if maintenance.intersects(maintenance.booking_block(conn), start_at, blocked_until):
             raise conflict('maintenance_window', 'O horário solicitado coincide com a manutenção programada.')
     game = conn.execute('select * from games where id=%s', (game_id,)).fetchone()
     game_sellable(conn, game)
@@ -589,7 +588,7 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
         recompute_queue(conn, r['console_id'])
         return 'confirmed'
     if r['status'] in ('pending_payment', 'expired'):
-        still_ok = r['starts_at'] > n and not any(
+        still_ok = not overlaps_maintenance and r['starts_at'] > n and not any(
             bs < r['blocked_until'] and be > r['starts_at'] for bs, be in _busy(conn, r['console_id'], r['starts_at'], r['blocked_until'], r['id']))
         a = conn.execute("select * from console_game_assignments where id=%s and status='active'", (r['assignment_id'],)).fetchone()
         if (still_ok and a and fits_window(r['starts_at'], r['minutes'], a['starts_at'], a['ends_at'])

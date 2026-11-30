@@ -19,7 +19,7 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..gamebridge import AdapterError, get_adapter
-from . import notifications, scheduling
+from . import maintenance, notifications, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -97,6 +97,9 @@ def _console_busy(conn, r) -> bool:
 def ensure(conn, r: dict, n=None) -> str:
     """Executa/atualiza a preparação da reserva. Retorna 'ready', 'pending' ou 'failed'."""
     n = max(n, timeutil.now()) if n is not None else timeutil.now()
+    if blocked_by_maintenance(conn, r):
+        defer_for_maintenance(conn, r, n)
+        return 'failed'
     p = _row(conn, r, n)
     if p['status'] in ('ready', 'failed'):
         return p['status']
@@ -192,6 +195,22 @@ def refresh_due(reservation_id) -> None:
                 ensure(conn, r, n)
     except Exception:
         log.exception('Falha ao adiantar a preparação da reserva %s', reservation_id)
+
+
+def blocked_by_maintenance(conn, r: dict) -> bool:
+    return maintenance.status(conn)['state'] == 'active' and maintenance.intersects(
+        maintenance.booking_block(conn), r['starts_at'] - lead(conn), r['blocked_until'])
+
+
+def defer_for_maintenance(conn, r: dict, n) -> None:
+    note = ('A manutenção impediu a preparação do console. Seu tempo não foi consumido. '
+            'A equipe vai remarcar ou reembolsar a reserva.')
+    conn.execute("update reservations set status='needs_resolution', resolution_notes=%s where id=%s", (note, r['id']))
+    conn.execute("""update console_preparations set status='failed', failed_at=%s, last_message=%s
+                    where reservation_id=%s and status='pending'""", (n, note, r['id']))
+    scheduling.recompute_queue(conn, r['console_id'])
+    notifications.notify(conn, str(r['user_id']), 'needs_resolution', {'codigo': r['code']},
+                         dedupe=f"needs_resolution:{r['id']}", link='/sessoes')
 
 
 def _fail(conn, r: dict, p: dict, message: str) -> None:
