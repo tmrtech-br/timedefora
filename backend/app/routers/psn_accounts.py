@@ -39,10 +39,12 @@ class FinishLogin(BaseModel):
     redirect_url: str = Field(min_length=10, max_length=8192)
 
 
-def _account(conn, account_id, lock=False, owner_user_id: str | None = None):
+def _account(conn, account_id, lock=False, owner_user_id: str | None = None, *, allow_operation=False):
     row = one(conn, 'select * from psn_accounts where id=%s' + (' for update' if lock else ''), (account_id,))
     if not row or (owner_user_id is not None and str(row['owner_user_id']) != owner_user_id):
         raise not_found('Conta PSN não encontrada.')
+    if row['agent_action'] and not allow_operation:
+        raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
     return row
 
 
@@ -65,8 +67,38 @@ def _agent_target(conn, row) -> tuple[str, str]:
     return f"{a['endpoint_url'].rstrip('/')}/v1/psn/accounts/{row['id']}", security.decrypt(a['outbound_token_enc'])
 
 
-def _call_agent(conn, row, suffix: str, payload: dict | None = None, method='POST') -> dict:
-    return _send_agent(_agent_target(conn, row), suffix, payload, method)
+def _claim_agent_action(conn, row, action):
+    lease = one(conn, '''
+        update psn_accounts set agent_action=%s, agent_action_until=clock_timestamp() + interval '90 seconds'
+        where id=%s and (agent_action is null or
+            (agent_action=%s and agent_action_until <= clock_timestamp()))
+        returning agent_action_until
+    ''', (action, row['id'], action))
+    if not lease:
+        raise conflict('psn_operation_pending', 'Existe uma operação pendente para a conta PSN.')
+    return lease['agent_action_until']
+
+
+def _check_action(conn, account_id, lease):
+    row = _account(conn, account_id, lock=True, allow_operation=True)
+    if row['agent_action_until'] != lease:
+        raise conflict('psn_operation_changed', 'A operação da conta PSN mudou. Recarregue a página.')
+
+
+def _execute_agent_action(account_id, target, suffix, lease, *, method='POST', best_effort=False):
+    try:
+        _send_agent(target, suffix, None, method)
+    except AppError as error:
+        if best_effort or (method == 'DELETE' and error.status == 404):
+            return
+        with tx() as conn:
+            if error.status < 500:
+                conn.execute('''update psn_accounts set agent_action=null, agent_action_until=null
+                                where id=%s and agent_action_until=%s''', (account_id, lease))
+            else:
+                conn.execute('''update psn_accounts set agent_action_until=clock_timestamp()
+                                where id=%s and agent_action_until=%s''', (account_id, lease))
+        raise
 
 
 def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = None, method='POST') -> dict:
@@ -131,40 +163,71 @@ def change_account(account_id: uuid.UUID, body: ChangeAccount, p: Principal = De
         values['label'] = values['label'].strip()
         if len(values['label']) < 2:
             raise unprocessable('invalid_label', 'Informe um rótulo com pelo menos dois caracteres.')
+    target = lease = None
     with tx() as conn:
-        row = _account(conn, account_id, lock=True)
+        row = _account(conn, account_id, lock=True, allow_operation='status' in values)
         if 'label' in values and values['label'] != row['label']:
             if one(conn, 'select 1 from psn_accounts where agent_id=%s and lower(label)=lower(%s) and id<>%s',
                    (row['agent_id'], values['label'], account_id)):
                 raise conflict('label_taken', 'Já existe uma conta PSN com esse rótulo neste agente.')
-        if row['agent_id'] is not None and values.get('status') == 'disabled':
-            _call_agent(conn, row, '/disable')
-        elif row['agent_id'] is not None and values.get('status') == 'pending':
-            _call_agent(conn, row, '/enable')
-        values['updated_at'] = datetime.now(timezone.utc)
-        updated = update(conn, 'psn_accounts', account_id, values)
-        audit_event(conn, 'psn.account_changed', 'psn_accounts', account_id,
-                    details={'fields': sorted(k for k in values if k != 'updated_at')})
-        return jsonable(updated)
+        if row['agent_id'] is not None and 'status' in values:
+            target = _agent_target(conn, row)
+            lease = _claim_agent_action(conn, row, values['status'])
+        else:
+            return _save_account_change(conn, account_id, values)
+    _execute_agent_action(account_id, target, '/disable' if values['status'] == 'disabled' else '/enable', lease)
+    with tx() as conn:
+        _check_action(conn, account_id, lease)
+        return _save_account_change(conn, account_id, values)
+
+
+def _save_account_change(conn, account_id, values):
+    updated = update(conn, 'psn_accounts', account_id, {
+        **values, 'updated_at': datetime.now(timezone.utc), 'agent_action': None, 'agent_action_until': None,
+    })
+    audit_event(conn, 'psn.account_changed', 'psn_accounts', account_id, details={'fields': sorted(values)})
+    return jsonable(updated)
 
 
 @router.delete('/{account_id}')
 def remove_account(account_id: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    return remove_account_record(account_id, body.reason)
+
+
+def remove_account_record(account_id, reason, *, owner_id=None):
+    target = lease = None
     with tx() as conn:
-        row = _account(conn, account_id, lock=True)
-        used = all_(conn, '''select c.code from console_connection_configs cfg
+        row = _account(conn, account_id, lock=True, owner_user_id=owner_id, allow_operation=True)
+        used = all_(conn, '''select c.code, c.name from console_connection_configs cfg
                              join consoles c on c.id=cfg.console_id
                              where cfg.psn_account_id=%s and c.deleted_at is null order by c.code''', (account_id,))
         if used:
-            codes = ', '.join(console['code'] for console in used)
-            raise conflict('account_in_use',
-                           f'Abra Consoles e conexão e use Desvincular conta PSN nos consoles vinculados ({codes}) antes de excluir a conta.')
-        clear_deleted_console_bindings(conn, account_id)
+            codes = ', '.join(console['name' if owner_id else 'code'] for console in used)
+            raise conflict('account_in_use', f'Desvincule a conta PSN dos consoles ({codes}) antes de excluir a conta.')
         if row['agent_id'] is not None:
-            _call_agent(conn, row, '', method='DELETE')
-        audit_event(conn, 'psn.account_deleted', 'psn_accounts', account_id, reason=body.reason)
-        conn.execute('delete from psn_accounts where id=%s', (account_id,))
+            try:
+                target = _agent_target(conn, row)
+            except AppError:
+                if owner_id is None:
+                    raise
+        if target is None:
+            _delete_account_record(conn, account_id, reason, owner_id)
+            return {'ok': True}
+        lease = _claim_agent_action(conn, row, 'delete')
+    _execute_agent_action(account_id, target, '', lease, method='DELETE', best_effort=owner_id is not None)
+    with tx() as conn:
+        _check_action(conn, account_id, lease)
+        _delete_account_record(conn, account_id, reason, owner_id)
     return {'ok': True}
+
+
+def _delete_account_record(conn, account_id, reason, owner_id):
+    if owner_id is not None:
+        conn.execute('update consoles set owner_requested_psn_account_id=null where owner_requested_psn_account_id=%s', (account_id,))
+    clear_deleted_console_bindings(conn, account_id)
+    audit_event(conn, 'owner.psn_account_deleted' if owner_id else 'psn.account_deleted',
+                'psn_accounts', account_id, reason=reason)
+    conn.execute('delete from psn_accounts where id=%s', (account_id,))
 
 
 def clear_deleted_console_bindings(conn, account_id):
@@ -340,24 +403,28 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
         raise forbidden('A importação do Chiaki está desabilitada.', code='chiaki_import_disabled')
     with tx() as conn:
         row = _account(conn, account_id)
-        response = _call_agent(conn, row, '/import/chiaki', {'label': row['label']})
+        target = _agent_target(conn, row)
+    response = _send_agent(target, '/import/chiaki', {'label': row['label']})
+    with tx() as conn:
         audit_event(conn, 'psn.chiaki_credentials_imported', 'psn_accounts', account_id)
-        return {'ok': response.get('ok', False), 'message': response.get('message', '')}
+    return {'ok': response.get('ok', False), 'message': response.get('message', '')}
 
 
 @router.post('/{account_id}/devices')
 def list_devices(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         row = _account(conn, account_id)
-        # Consulta PS5 na PSN; NÃO garante conexão, vídeo, áudio ou holepunch.
-        return _call_agent(conn, row, '/devices')
+        target = _agent_target(conn, row)
+    # Consulta PS5 na PSN; NÃO garante conexão, vídeo, áudio ou holepunch.
+    return _send_agent(target, '/devices')
 
 
 @router.post('/{account_id}/devices/ps4-lan')
 def discover_ps4(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         row = _account(conn, account_id)
-        return _call_agent(conn, row, '/devices/ps4-lan')
+        target = _agent_target(conn, row)
+    return _send_agent(target, '/devices/ps4-lan')
 
 
 @router.post('/{account_id}/diagnose/ps4-psn')
@@ -366,4 +433,5 @@ def diagnose_ps4_psn(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
         row = _account(conn, account_id)
         if row['status'] != 'linked':
             raise conflict('account_not_linked', 'Vincule e valide a conta PSN antes de iniciar o diagnóstico.')
-        return _call_agent(conn, row, '/diagnose/ps4-psn')
+        target = _agent_target(conn, row)
+    return _send_agent(target, '/diagnose/ps4-psn')

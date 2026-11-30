@@ -8,6 +8,8 @@ from conftest import Api, admin_api, login, make_user
 
 
 def test_admin_manages_psn_metadata_and_agent_failures(monkeypatch):
+    from app.core.errors import AppError
+
     admin, _ = admin_api()
     client = login(make_user())
     base = '/admin/psn-accounts'
@@ -53,6 +55,35 @@ def test_admin_manages_psn_metadata_and_agent_failures(monkeypatch):
     monkeypatch.setattr(psn_accounts.settings, 'psn_chiaki_import_enabled', True)
     assert admin.get(base + '/options').json() == {'chiaki_import_enabled': True}
     assert admin.post(path + '/import/chiaki').json()['ok'] is True
+
+    def read_devices(target, suffix, payload=None, method='POST'):
+        with tx() as conn:
+            conn.execute('lock table psn_accounts in access exclusive mode nowait')
+        return {'ok': True, 'devices': []}
+
+    with monkeypatch.context() as scope:
+        scope.setattr(psn_accounts, '_send_agent', read_devices)
+        devices = admin.post(path + '/devices')
+        assert devices.status_code == 200 and devices.json()['devices'] == []
+
+    calls = []
+
+    def disable(target, suffix, payload, method):
+        with tx() as conn:
+            row = conn.execute('select agent_action from psn_accounts where id=%s for update nowait', (account['id'],)).fetchone()
+            assert row['agent_action'] == 'disabled'
+        calls.append(suffix)
+        if len(calls) == 1:
+            raise AppError(502, 'agent_unreachable', 'Resposta de teste perdida')
+        return {'ok': True}
+
+    with monkeypatch.context() as scope:
+        scope.setattr(psn_accounts, '_send_agent', disable)
+        assert admin.patch(path, json={'status': 'disabled'}).status_code == 502
+        assert admin.patch(path, json={'status': 'pending'}).status_code == 409
+        updated = admin.patch(path, json={'status': 'disabled'})
+        assert updated.status_code == 200 and updated.json()['status'] == 'disabled'
+    assert calls == ['/disable', '/disable']
     assert admin.patch(path, json={'status': 'disabled'}).status_code == 200
     assert admin.post(path + '/login/finish', json={'redirect_url': 'https://example.test/redirect'}).status_code == 409
     assert admin.delete(path).status_code == 200
@@ -72,9 +103,13 @@ def test_psn_metadata_has_row_level_security():
 
 
 def test_native_internet_ps4_uses_linked_account_without_device_uid(monkeypatch):
+    from app.core import security
+
     admin, _ = admin_api()
     with tx() as conn:
-        agent = insert(conn, 'console_agents', {'name': 'pc-psn', 'host_name': 'pc', 'is_simulated': False})
+        agent = insert(conn, 'console_agents', {'name': 'pc-psn', 'host_name': 'pc', 'is_simulated': False,
+                                                'endpoint_url': 'http://127.0.0.1:18765',
+                                                'outbound_token_enc': security.encrypt('token-sintetico')})
         account = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'Conta PSN', 'status': 'linked'})
 
     def connection_url(code, platform):
@@ -127,6 +162,11 @@ def test_native_internet_ps4_uses_linked_account_without_device_uid(monkeypatch)
         # Simulate a console deleted before its PSN binding was cleared.
         conn.execute('''update console_connection_configs set psn_account_id=%s, psn_device_uid=%s
                         where console_id=%s''', (account['id'], 'ab' * 32, ps5_url.split('/')[-2]))
-    monkeypatch.setattr(psn_accounts, '_call_agent', lambda *args, **kwargs: {'ok': True})
+    def delete_on_agent(*args, **kwargs):
+        with tx() as conn:
+            conn.execute('select id from psn_accounts where id=%s for update nowait', (account['id'],)).fetchone()
+        return {'ok': True}
+
+    monkeypatch.setattr(psn_accounts, '_send_agent', delete_on_agent)
     assert admin.delete(f"/admin/psn-accounts/{account['id']}").status_code == 200
     assert admin.get('/admin/psn-accounts').json() == []
