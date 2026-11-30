@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Stars from '@/components/Stars';
 import { Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
@@ -20,6 +20,8 @@ type Report = {
 const END: Record<string, string> = { time_up: 'Tempo encerrado', user_ended: 'Encerrada pelo jogador', admin: 'Encerrada pela equipe', failure: 'Falha da plataforma' };
 const DEVICE: Record<string, string> = { gamepad: 'Controle', keyboard_mouse: 'Teclado e mouse' };
 
+const VISIBLE_LIMIT = 5;
+
 const matchInfo = (r: Item) => `${END[r.end_reason ?? ''] ?? 'Encerrada'} · ${duration(r.seconds_used)} jogados · ${DEVICE[r.input_device] ?? r.input_device}`;
 
 export default function Feedback() {
@@ -27,6 +29,30 @@ export default function Feedback() {
   const [withComment, setWithComment] = useState(false);
   const { data, error } = useApi<Report>(`/admin/feedback?${new URLSearchParams({ ...(rating && { rating }), ...(withComment && { with_comment: 'true' }) })}`, 30000);
   const summary = data?.summary;
+  const items = data?.items ?? null;
+  const cardsScrollable = (items?.length ?? 0) > VISIBLE_LIMIT;
+  const cardsRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    const container = cardsRef.current;
+    const fifth = container?.querySelector<HTMLLIElement>(`li:nth-child(${VISIBLE_LIMIT})`);
+    if (!container || !fifth || !cardsScrollable) {
+      container?.style.removeProperty('max-height');
+      return;
+    }
+    const measure = () => {
+      if (!fifth.getBoundingClientRect().height) {
+        container.style.removeProperty('max-height');
+        return;
+      }
+      container.style.maxHeight = `${Math.ceil(fifth.getBoundingClientRect().bottom - container.getBoundingClientRect().top + container.scrollTop)}px`;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    Array.from(container.children).slice(0, VISIBLE_LIMIT).forEach((item) => observer.observe(item));
+    measure();
+    return () => observer.disconnect();
+  }, [items, cardsScrollable]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Atendimento" title="Avaliações das partidas" subtitle="O que os jogadores acharam. Use os comentários para decidir o que melhorar." />
@@ -53,7 +79,13 @@ export default function Feedback() {
       </div>
       <section className="card"><h2>Avaliações recebidas</h2>
         {/* no celular a tabela esconderia o comentário: vira uma lista de cartões */}
-        <ul className={styles.cards}>
+        <ul
+          ref={cardsRef}
+          className={`${styles.cards} limited-scroll`}
+          data-scrollable={cardsScrollable || undefined}
+          tabIndex={cardsScrollable ? 0 : undefined}
+          aria-label={cardsScrollable ? 'Avaliações recebidas com rolagem' : undefined}
+        >
           {data?.items.map((r) => (
             <li key={r.id}>
               <div className="spread"><Stars value={r.rating} size={16} /><span className="small muted">{dateTime(r.created_at)}</span></div>
@@ -65,7 +97,7 @@ export default function Feedback() {
           {data && !data.items.length && <li className="muted">Nenhuma avaliação encontrada.</li>}
           {!data && <li className="muted">{error?.message ?? 'Carregando…'}</li>}
         </ul>
-        <div className={styles.table}><DataTable limit={8} rows={data?.items ?? null} error={error?.message} empty="Nenhuma avaliação encontrada." cols={[
+        <div className={styles.table}><DataTable limit={VISIBLE_LIMIT} rows={items} error={error?.message} empty="Nenhuma avaliação encontrada." cols={[
           ['Quando', (r) => dateTime(r.created_at)],
           ['Nota', (r) => <Stars value={r.rating} size={15} />],
           ['Comentário', (r) => r.comment ? <div className={styles.comment}>{r.comment}</div> : <span className="muted">—</span>],
