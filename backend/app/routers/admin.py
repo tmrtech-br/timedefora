@@ -1899,7 +1899,8 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(
         try:
             with conn.transaction():
                 conn.execute("""update reservations set console_id=%s, assignment_id=%s, starts_at=%s, ends_at=%s, blocked_until=%s,
-                                mode='scheduled', status='confirmed', confirmed_at=coalesce(confirmed_at,%s), resolution_notes=%s where id=%s""",
+                                mode='scheduled', status='confirmed', confirmed_at=coalesce(confirmed_at,%s),
+                                resolution_notes=%s, resolution_maintenance_start=null where id=%s""",
                              (sl.console_id, sl.assignment_id, sl.start, sl.end, sl.blocked_until, timeutil.now(), body.reason, rid))
                 conn.execute('delete from console_preparations where reservation_id=%s', (rid,))
         except psycopg.errors.ExclusionViolation:

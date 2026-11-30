@@ -81,7 +81,8 @@ def save(conn, starts, ends, message, *, extend=False):
         join users u on u.id=r.user_id
         join consoles c on c.id=r.console_id
         where ((r.starts_at - %s < %s and r.blocked_until > %s and
-                (r.status in ('confirmed','active','needs_resolution') or
+                (r.status in ('confirmed','active') or
+                 (r.status='needs_resolution' and (r.resolution_maintenance_start is distinct from %s::timestamptz or not %s)) or
                  (r.status='pending_payment' and r.hold_expires_at > %s)))
                or exists (select 1 from game_sessions s where s.reservation_id=r.id
                           and s.status in ('ready','active') and s.contract_starts_at < %s
@@ -90,7 +91,7 @@ def save(conn, starts, ends, message, *, extend=False):
                    exists (select 1 from console_preparations p where p.reservation_id=r.id
                            and p.status='pending' and r.blocked_until > %s)))
         order by r.starts_at, r.code
-        """, (preparation_margin(get_settings(conn)), ends, max(start, now), now,
+        """, (preparation_margin(get_settings(conn)), ends, max(start, now), start, extend, now,
               ends, max(start, now), ends, max(start, now))).fetchall()
     if conflicts:
         raise conflict('maintenance_conflicts', 'Há compromissos no período.', conflicts=[

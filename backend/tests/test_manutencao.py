@@ -30,6 +30,23 @@ def test_manutencao_atrasada_impede_preparacao_e_inicio(world, freeze):
         assert maintenance.intersects(maintenance.booking_block(conn), at(3, 11), at(3, 12))
 
 
+def test_pode_estender_manutencao_depois_de_encaminhar_reserva_para_resolucao(world, freeze):
+    from app import worker
+    from conftest import pay
+
+    admin, _ = admin_api()
+    player = login(make_user())
+    booked = reserve(player, world, 10, 'scheduled', at(2, 9))
+    assert booked.status_code == 201, booked.text
+    assert pay(player, booked.json()['id']).status_code == 200
+    assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
+    freeze(at(2, 9))
+    worker.tick()
+
+    extended = admin.patch('/admin/maintenance', json={'ends_at': at(2, 10).isoformat()})
+    assert extended.status_code == 200, extended.text
+
+
 def schedule(api, start=at(2, 8), end=at(2, 9)):
     return api.put('/admin/maintenance', json={
         'starts_at': start.isoformat(), 'ends_at': end.isoformat(), 'message': 'Manutenção em teste.',

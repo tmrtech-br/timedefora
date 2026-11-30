@@ -252,7 +252,9 @@ def blocked_by_maintenance(conn, r: dict) -> bool:
 def defer_for_maintenance(conn, r: dict, n) -> None:
     note = ('A manutenção impediu a preparação do console. Seu tempo não foi consumido. '
             'A equipe vai remarcar ou reembolsar a reserva.')
-    conn.execute("update reservations set status='needs_resolution', resolution_notes=%s where id=%s", (note, r['id']))
+    conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s,
+                    resolution_maintenance_start=%s where id=%s""",
+                 (note, maintenance.status(conn)['starts_at'], r['id']))
     conn.execute("""update console_preparations set status='failed', failed_at=%s, last_message=%s
                     where reservation_id=%s and status='pending'""", (n, note, r['id']))
     scheduling.recompute_queue(conn, r['console_id'])
