@@ -14,6 +14,56 @@ def confirmed(world, freeze, start=(2, 9, 0), minutes=30, user='jogador1'):
     return api, r
 
 
+def test_limpeza_em_voo_impede_preparacao_e_diagnostico(world, freeze, monkeypatch):
+    from app.core.db import insert
+    from app.gamebridge.simulated import SimulatedAdapter
+    from app.services import sessions, preparation
+    from app.diagnostic_worker import _claim
+    from conftest import admin_api
+
+    admin, _ = admin_api()
+    api, old = confirmed(world, freeze, start=(2, 8, 10), minutes=10)
+    freeze(at(2, 8, 10))
+    worker.tick()
+    with tx() as conn:
+        session = one(conn, 'select * from game_sessions where reservation_id=%s', (old['id'],))
+        conn.execute("update game_sessions set status='ended', agent_cleanup_pending=true where id=%s", (session['id'],))
+        conn.execute("update reservations set status='completed' where id=%s", (old['id'],))
+    next_id = reserve(api, world, 10, 'scheduled', at(2, 8, 30)).json()['id']
+    assert pay(api, next_id).status_code == 200
+    freeze(at(2, 8, 30))
+    with tx() as conn:
+        job = insert(conn, 'console_diagnostic_runs', {'console_id': world['console']['id'],
+                     'requested_by': session['user_id'], 'created_at': at(2, 8, 30)})
+    original = SimulatedAdapter.stop_stream
+    def stop(adapter, *args, **kwargs):
+        assert preparation.ensure_now(next_id) == 'pending'
+        assert _claim() is None
+        response = admin.post(f"/admin/consoles/{world['console']['id']}/tests/heartbeat")
+        assert response.status_code == 409, response.text
+        return original(adapter, *args, **kwargs)
+    monkeypatch.setattr(SimulatedAdapter, 'stop_stream', stop)
+    sessions.dispatch_agent_cleanup(session['id'])
+    assert preparation.ensure_now(next_id) == 'ready'
+    with tx() as conn:
+        assert one(conn, 'select status from console_diagnostic_runs where id=%s', (job['id'],))['status'] == 'queued'
+
+
+def test_excecao_na_limpeza_nao_interrompe_tick(world, freeze, monkeypatch, caplog):
+    from app.gamebridge.simulated import SimulatedAdapter
+
+    _, old = confirmed(world, freeze, start=(2, 8, 10), minutes=10)
+    freeze(at(2, 8, 10))
+    worker.tick()
+    def crash(*args, **kwargs):
+        raise RuntimeError('falha inesperada de limpeza')
+    monkeypatch.setattr(SimulatedAdapter, 'revoke_input', crash)
+    freeze(at(2, 8, 21))
+    result = worker.tick()
+    assert 'reconciled' in result and 'consoles_prepared' in result
+    assert 'falha inesperada de limpeza' in caplog.text
+
+
 def test_sem_reserva_valida_nao_ha_controle(world, freeze):
     api, r = confirmed(world, freeze)
     freeze(at(2, 8, 30))

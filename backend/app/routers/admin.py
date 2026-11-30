@@ -1014,6 +1014,38 @@ class PairIn(BaseModel):
     code: str | None = Field(default=None, max_length=12)
 
 
+def _manual_diagnostic(cid, principal, execute):
+    with tx() as conn:
+        if not one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,)):
+            raise not_found()
+        busy = one(conn, """select 1 from game_sessions where console_id=%s and agent_cleanup_pending
+                            union all select 1 from console_preparations where console_id=%s
+                            and attempt_until > clock_timestamp()
+                            union all select 1 from console_diagnostic_runs where console_id=%s
+                            and status in ('queued','running','cancelling') limit 1""", (cid, cid, cid))
+        if busy:
+            raise conflict('console_operation_pending', 'Aguarde o encerramento ou a preparação do console antes de testar.')
+        agent_capacity.require_diagnostic_slot(conn, cid)
+        try:
+            with conn.transaction():
+                run = insert(conn, 'console_diagnostic_runs', {
+                    'console_id': cid, 'requested_by': principal.user_id, 'status': 'running',
+                    'started_at': timeutil.now(), 'created_at': timeutil.now(),
+                })
+        except psycopg.errors.UniqueViolation:
+            raise conflict('diagnostic_in_progress', 'Já existe um diagnóstico para este console.')
+    status = 'failed'
+    try:
+        result = execute(run['id'])
+        status = 'completed'
+        return result
+    finally:
+        with tx() as conn:
+            conn.execute("""update console_diagnostic_runs set status=case when status='cancelling' then 'cancelled' else %s end,
+                            finished_at=%s, pairing_code_enc=null where id=%s and status in ('running','cancelling')""",
+                         (status, timeutil.now(), run['id']))
+
+
 @router.post('/consoles/{cid}/diagnostics/run-all')
 def run_all_tests(cid: uuid.UUID, body: PairIn | None = None, p: Principal = Depends(ADMIN)):
     return {'results': run_diagnostic_batch(cid, body, p)}
@@ -1023,6 +1055,9 @@ def run_diagnostic_batch(cid: uuid.UUID, body: PairIn | None, p: Principal, on_r
                          *, test_type: str | None = None, run_id: uuid.UUID | None = None):
     if not is_allowed(p.permissions, action_key('POST', '/admin/consoles/{cid}/tests/{test_type}')):
         raise forbidden()
+    if run_id is None:
+        return _manual_diagnostic(cid, p, lambda claimed: run_diagnostic_batch(
+            cid, body, p, on_result, test_type=test_type, run_id=claimed))
     with tx() as conn:
         config = one(conn, '''
             select cfg.method, cfg.network_route from consoles c
@@ -1172,6 +1207,8 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
     if test_type == 'psn_auth' and not is_allowed(p.permissions, 'menu:contas-psn',
                                                   action_key('POST', '/admin/psn-accounts/{account_id}/test')):
         raise forbidden()
+    if run_id is None:
+        return _manual_diagnostic(cid, p, lambda claimed: _run_test(cid, test_type, body, p, run_id=claimed))
     with tx() as conn:
         c = one(conn, 'select * from consoles where id=%s and deleted_at is null', (cid,))
         if not c:

@@ -4,6 +4,7 @@
 - Um único controlador por console (índice único parcial em game_sessions).
 - O fim do tempo é aplicado pelo SERVIDOR (worker) mesmo sem navegador aberto; comandos após o fim são recusados.
 """
+import logging
 from datetime import timedelta
 
 from psycopg.types.json import Jsonb
@@ -15,6 +16,8 @@ from ..gamebridge import AdapterError, get_adapter
 from . import console_power, notifications, owner_settlements, preparation, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
+
+log = logging.getLogger('locaplay.sessions')
 
 
 def _event(conn, session_id, kind: str, details: dict | None = None) -> None:
@@ -259,11 +262,27 @@ def dispatch_agent_cleanup(session_id=None, *, limit=50):
                                and (agent_cleanup_attempt_until is null or agent_cleanup_attempt_until <= clock_timestamp())
                                order by ended_at limit %s""", (session_id, session_id, limit)).fetchall()
     for row in rows:
-        _cleanup_agent(row['id'])
+        try:
+            _cleanup_agent(row['id'])
+        except Exception:
+            log.exception('Falha ao encerrar a conexão da sessão %s', row['id'])
 
 
 def _cleanup_agent(session_id):
     with tx() as conn:
+        hint = conn.execute('select console_id from game_sessions where id=%s', (session_id,)).fetchone()
+        if not hint:
+            return
+        conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
+        busy = conn.execute("""select 1 from console_preparations where console_id=%s
+                               and attempt_until > clock_timestamp()
+                               union all select 1 from console_diagnostic_runs where console_id=%s
+                               and status in ('running','cancelling')
+                               union all select 1 from game_sessions where console_id=%s and id<>%s
+                               and agent_cleanup_attempt_until > clock_timestamp() limit 1""",
+                            (hint['console_id'], hint['console_id'], hint['console_id'], session_id)).fetchone()
+        if busy:
+            return
         s = conn.execute("""update game_sessions
                             set agent_cleanup_attempt_until=clock_timestamp() + interval '60 seconds'
                             where id=%s and agent_cleanup_pending

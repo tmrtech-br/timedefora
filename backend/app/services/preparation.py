@@ -110,6 +110,10 @@ def _claim(conn, reservation_id, n):
         return 'ready'
     if r['status'] != 'confirmed':
         return 'failed'
+    if conn.execute("""select 1 from game_sessions where console_id=%s and agent_cleanup_pending
+                       union all select 1 from console_diagnostic_runs where console_id=%s
+                       and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():
+        return 'pending'
     if blocked_by_maintenance(conn, r):
         defer_for_maintenance(conn, r, n)
         return 'failed'

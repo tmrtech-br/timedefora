@@ -42,6 +42,14 @@ def _claim():
             ''', (now,))
             if not job:
                 return None
+            conn.execute('select id from consoles where id=%s for update', (job['console_id'],))
+            busy = one(conn, """select 1 from game_sessions where console_id=%s and agent_cleanup_pending
+                                union all select 1 from console_preparations where console_id=%s
+                                and attempt_until > clock_timestamp() limit 1""", (job['console_id'], job['console_id']))
+            if busy:
+                conn.execute('update console_diagnostic_runs set retry_after=%s where id=%s',
+                             (now + timedelta(seconds=15), job['id']))
+                continue
             try:
                 agent_capacity.require_diagnostic_slot(conn, job['console_id'])
             except AppError as exc:
