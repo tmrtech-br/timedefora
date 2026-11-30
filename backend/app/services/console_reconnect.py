@@ -24,6 +24,7 @@ _wake = threading.Event()
 MAX_PENDING = 4
 POLL_INTERVAL = 2.0
 STATUS_QUERY_TIMEOUT = 5.0
+FINAL_OBSERVATION_GRACE = STATUS_QUERY_TIMEOUT + POLL_INTERVAL
 
 
 def lock_session(conn, session_id, *, skip_locked=False):
@@ -172,7 +173,10 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
             conn.execute('''update session_console_outages set agent_sequence=%s where session_id=%s
                             and ended_at is null and agent_sequence is null''', (sequence, session_id))
         if s['console_down_since']:
-            if observed_at >= s['console_reconnect_deadline'] or must_release(conn, s, observed_at):
+            if (observed_at > s['console_reconnect_deadline'] or
+                    (not data['streaming'] and observed_at == s['console_reconnect_deadline']) or
+                    (not historical and must_release(conn, s, observed_at))):
+                _log_end(s, 'agent_down' if not data['streaming'] else 'late_recovery', observed_at)
                 sessions.end_session(conn, s, 'failure')
                 return True
             if data['streaming']:
@@ -224,30 +228,36 @@ def resolve_console_outages(n):
             s = lock_session(conn, row['id'], skip_locked=True)
             if s and s['status'] == 'active' and s['console_down_since'] and (
                     n >= s['console_reconnect_deadline'] or must_release(conn, s, n)):
-                if not must_release(conn, s, n) and observation_in_flight(s['id'], s['console_reconnect_deadline'], n):
+                boundary = failure_boundary(conn, s)
+                failed = conn.execute('''select details from session_events where session_id=%s
+                    and event_type='console_status_failed'
+                    and (details->>'requested_at')::timestamptz >= %s
+                    order by created_at desc limit 1''', (s['id'], boundary)).fetchone()
+                observed = s['console_observed_at'] and s['console_observed_at'] >= boundary
+                if not observed and not failed and n < boundary + timedelta(seconds=FINAL_OBSERVATION_GRACE):
                     continue
+                _log_end(s, 'agent_down' if observed else 'query_failed' if failed else 'wait_ceiling',
+                         s['console_observed_at'])
                 sessions.end_session(conn, s, 'failure')
 
 
-def observation_in_flight(session_id, deadline, now):
-    """Aguarda a resposta já pedida, incluindo a última consulta na borda do prazo, com teto real."""
-    with _pending_lock:
-        meta = _probe_meta.get(session_id)
-        future = _pending.get(session_id)
-        if future is None or not meta:
-            return False
-        expires_at = meta['expires_at']
-        if future.done():
-            try:
-                completed_at = future.result()[2]
-            except Exception:
-                return False
-            if completed_at <= expires_at:
-                expires_at += POLL_INTERVAL  # somente para aplicar uma resposta que já chegou a tempo
-        return (not (meta['stop_event'] and meta['stop_event'].is_set())
-                and _probe_clock() <= expires_at
-                and meta['requested_at'] <= deadline + timedelta(seconds=POLL_INTERVAL)
-                and now <= deadline + timedelta(seconds=STATUS_QUERY_TIMEOUT + POLL_INTERVAL))
+def failure_boundary(conn, s):
+    """Âncora persistente: reinícios e claims de consulta nunca renovam a espera."""
+    _, nxt, tail = next_occupant(conn, s)
+    return min(s['console_reconnect_deadline'], nxt - tail) if nxt else s['console_reconnect_deadline']
+
+
+def _log_end(s, result, observed_at):
+    log.info('console_end result=%s last_observed_at=%s query_observed_at=%s deadline=%s',
+             result, s['console_observed_at'], observed_at, s['console_reconnect_deadline'])
+
+
+def _record_failed_query(sid, requested_at):
+    from . import sessions
+    with tx() as conn:
+        s = lock_session(conn, sid, skip_locked=True)
+        if s and s['status'] == 'active' and s['console_down_since'] and requested_at >= failure_boundary(conn, s):
+            sessions._event(conn, sid, 'console_status_failed', {'requested_at': requested_at.isoformat()})
 
 
 def defer_time_up(s, now):
@@ -279,9 +289,11 @@ def _apply_completed():
             if meta and meta['stop_event'] and meta['stop_event'].is_set():
                 continue
             data, observed_at, completed_at = future.result()
-            if meta and completed_at > meta['expires_at']:
-                continue
+            # Resposta lenta ainda contém o histórico autoritativo da volta. A espera
+            # máxima é decidida no banco, nunca pelo timeout local deste processo.
             apply_console_status(sid, data, observed_at)
+            if data is None and meta:
+                _record_failed_query(sid, meta['requested_at'])
         except Exception:
             log.exception('Falha ao processar status do console')
         finally:
