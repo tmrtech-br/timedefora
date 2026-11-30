@@ -91,6 +91,8 @@ def test_deadline_expired_counts_only_played_time_even_agent_unreachable(world, 
     observe(sid, n, seconds=10)
     n = freeze(n + timedelta(seconds=111))
     sessions.resolve_console_outages(n)
+    assert row(sid)['status'] == 'active'
+    sessions.resolve_console_outages(freeze(n + timedelta(seconds=6)))
     s = row(sid)
     assert s['end_reason'] == 'failure' and s['seconds_used'] == 290
     with tx() as conn:
@@ -240,6 +242,8 @@ def test_next_occupant_releases_console_during_open_outage(world, freeze):
     n = freeze(at(2, 8, 29))
     observe(sid, n, seconds=0)
     sessions.resolve_console_outages(freeze(at(2, 8, 30)))
+    assert row(sid)['status'] == 'active'
+    sessions.resolve_console_outages(freeze(at(2, 8, 30) + timedelta(seconds=7)))
     assert row(sid)['end_reason'] == 'failure'
     assert row(sid)['seconds_used'] == 29 * 60
 

@@ -19,6 +19,18 @@ def event(action, *, console_id='', slug='', reservation_id='', session_id='', r
              _label(session_id, 8), _label(result))
 
 
+def resume_skipped(reason, *, focus='', expected=''):
+    """Diagnóstico no agent.log sem gravar texto arbitrário de OCR/perfil."""
+    from .vision import normalize
+    name = normalize(focus)
+    public = {'novidades', 'what s new', 'playstation store', 'biblioteca', 'library'}
+    if name in public or (expected and name == normalize(expected)):
+        label = name.replace(' ', '_')[:80]
+    else:
+        label = 'nao_reconhecido'
+    LOG.info('event=resume.skipped reason=%s focus=%s', _label(reason), label)
+
+
 class LifecycleOnly(logging.Filter):
     def filter(self, record):
         # Tracebacks/mensagens de rede podem conter tokens, contas e endereços.

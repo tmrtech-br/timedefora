@@ -180,6 +180,20 @@ def load_profiles():
     return Profiles.load(profiles_path())
 
 
+class CheckedPad:
+    """Toques do roteiro serializados com revoke/stop e checados antes de enviar."""
+
+    def __init__(self, pad, check, lock):
+        self.pad, self.check, self.lock = pad, check, lock
+
+    def press(self, name, hold=0.12):
+        with self.lock:
+            self.check()
+            if name not in ('dpad_right', 'cross'):
+                raise PermissionError('Comando não permitido na retomada.')
+            self.pad.press(name, hold)
+
+
 class DirectPad:
     """Controle do jogador enviado direto na sessão Remote Play deste console (não existe controle virtual no Windows)."""
 

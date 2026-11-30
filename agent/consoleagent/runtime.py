@@ -123,6 +123,7 @@ class Job:
     preparation_game: dict = field(default_factory=dict, repr=False)
 
     reconnect_session: str | None = None
+    reopening_game: bool = False
     activation_session: str | None = None
 
     def is_protected(self) -> bool:
@@ -134,6 +135,9 @@ class ConsoleRuntime:
     MONITOR_INTERVAL = 1.0
     RECONNECT_INTERVAL = 5.0
     RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
+    REOPEN_LIMIT = 45.0
+    REOPEN_OBSERVATION_MARGIN = 8.0  # polling 2 s + consulta 5 s + aplicação 1 s
+    REOPEN_MIN_START = 15.0
 
     def __init__(self, cfg: AgentConfig, deps: Deps):
         self.cfg, self.d = cfg, deps
@@ -202,8 +206,10 @@ class ConsoleRuntime:
                     self._outage_sequence += 1
                     self._recovery_at = None
                     self._outages.append({'sequence': self._outage_sequence, 'start': self._down_since, 'end': None})
-                self._drop_pad()
+                if not (self.job and self.job.reconnect_session and self.job.state == 'running'):
+                    self._drop_pad()
             return {'session_active': bool(self.session_id), 'session_id': self.session_id, 'streaming': streaming,
+                    'reopening_game': bool(self.job and self.job.reopening_game and self.job.state == 'running'),
                     'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
                     'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
                     'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
@@ -251,7 +257,8 @@ class ConsoleRuntime:
     def _check_cancelled(self):
         j = getattr(self._current, 'job', None)
         if j is not None and (j.cancelled.is_set() or
-                              (j.reconnect_session and j.reconnect_session != self.session_id) or
+                              (j.reconnect_session and (j.reconnect_session != self.session_id or
+                                                        self.session_retired(j.reconnect_session))) or
                               (j.activation_session and self.session_retired(j.activation_session))):
             raise Cancelled()
 
@@ -353,8 +360,8 @@ class ConsoleRuntime:
         protected = inherit.protected if inherit else kind == 'prepare' and bool(game.get('reservation_id'))
         import copy
         preparation_game = copy.deepcopy(inherit.preparation_game if inherit else
-                                         game if kind == 'prepare' and reservation_id else {})
-        if preparation_game:
+                                         game if kind == 'prepare' else {})
+        if preparation_game and reservation_id:
             preparation_game['reservation_id'] = reservation_id
         if inherit and protected and not self.session_id and preparation_game:
             # Uma conexão nova pode voltar ao menu. Sem jogador, confirmar o jogo de novo
@@ -391,6 +398,8 @@ class ConsoleRuntime:
                 self._check_cancelled()
                 if j.kind == 'prepare':
                     j.message += ' ' + self._open_game(t, j, game or {})
+                elif j.reconnect_session:
+                    j.message += ' ' + self._resume_game(t, j)
                 self._check_cancelled()
                 if (game or {}).get('force'):
                     self._end_panel_test()
@@ -609,6 +618,103 @@ class ConsoleRuntime:
         checked = ' Jogo confirmado na tela.' if screen.confirmed else ' (roteiro sem confirmação visual do jogo)'
         return f'Roteiro de abertura de "{title}" executado ({len(steps)} passos, roteiro {source}).{checked}'
 
+    def _resume_game(self, t: Target, j: Job) -> str:
+        """Falha de abertura é não fatal com vídeo: devolve o controle, sem insistir."""
+        from .presence import PsnPresence, StateReader, normalize_title
+        from .standard_flow import resume_game
+        from .links import CheckedPad
+        from .telemetry import resume_skipped
+        game = j.preparation_game
+        code = normalize_title(str(game.get('title_id') or ''))
+        expected = str(game.get('title_name') or game.get('title') or '').strip()
+        if not code or not expected:
+            resume_skipped('sem_codigo' if not code else 'sem_nome')
+            return 'Jogo sem código ou nome esperado; controle devolvido sem navegar.'
+        # Agentes/preparos antigos sem orçamento usam o menor prazo suportado.
+        try:
+            timeout = max(15, min(300, float(game.get('reconnect_timeout_seconds') or 15)))
+        except (TypeError, ValueError):
+            timeout = 15
+        now = time.monotonic()
+        down_since = self._down_since if self._down_since is not None else now
+        until = min(now + self.REOPEN_LIMIT, down_since + timeout - self.REOPEN_OBSERVATION_MARGIN)
+        if until - now < self.REOPEN_MIN_START:
+            resume_skipped('tempo_insuficiente')
+            return 'Tempo insuficiente para reabrir; controle devolvido sem navegar.'
+
+        class BudgetExpired(Exception):
+            pass
+
+        focus = ''
+
+        def check():
+            self._check_cancelled()
+            if time.monotonic() >= until:
+                raise BudgetExpired()
+
+        def sleep(seconds):
+            check()
+            self._sleep(min(seconds, max(0, until - time.monotonic())))
+            check()
+
+        def read(fn):
+            # OCR/presença podem bloquear por segundos. A thread só lê; jamais
+            # envia controles nem publica estado. O job pode desistir/revogar já.
+            done, result, errors = threading.Event(), [], []
+
+            def reading():
+                try:
+                    result.append(fn())
+                except Exception as error:
+                    errors.append(error)
+                finally:
+                    done.set()
+
+            check()
+            threading.Thread(target=reading, daemon=True, name='console-resume-read').start()
+            while not done.wait(.05):
+                check()
+            check()
+            if errors:
+                raise errors[0]
+            return result[0]
+
+        try:
+            check()
+            # Só anuncia a fase depois de reconhecer positivamente a tela inicial.
+            from .vision import ps4_home_screen
+            if t.platform != 'PS4':
+                resume_skipped('plataforma_nao_suportada')
+                return 'Tela incerta ou jogo na tela; controle devolvido sem navegar.'
+            focus = read(self._focused_name)
+            if not ps4_home_screen(focus, read(self._screen_text), anchor=True):
+                resume_skipped('tela_nao_reconhecida', focus=focus, expected=expected)
+                return 'Tela incerta ou jogo na tela; controle devolvido sem navegar.'
+            check()
+            j.reopening_game = True
+            j.step = 'reabrindo o jogo contratado'
+            state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None,
+                                System(t, self.d.discover) if (t.local_host or t.direct) else None)
+            reader = state.read
+            state.read = lambda: read(reader)
+            pad = CheckedPad(self.ensure_pad(), check, self._lock)
+            opened = resume_game(pad, state, lambda: read(lambda: self.link.frame().ok), code,
+                                 target=expected,
+                                 read_name=lambda: read(self._focused_name), read_screen=lambda: read(self._screen_text),
+                                 sleep=sleep, check=check, max_tiles=int(game.get('max_tiles') or 5),
+                                 navigation_budget=lambda minimum: until - time.monotonic() >= minimum)
+            self._check_cancelled()
+            return 'Jogo reaberto.' if opened else 'Abertura não confirmada; controle devolvido ao jogador.'
+        except Cancelled:
+            raise
+        except Exception as error:
+            self._check_cancelled()
+            resume_skipped('tempo_insuficiente' if isinstance(error, BudgetExpired) else 'leitura_indisponivel',
+                           focus=focus, expected=expected)
+            if not self.streaming:
+                raise Fail('Vídeo perdido durante a reabertura.')
+            return 'Reabertura interrompida; vídeo e controle devolvidos ao jogador.'
+
     def _standard_open(self, t: Target, j: Job, game: dict, title: str) -> str:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
@@ -743,7 +849,9 @@ class ConsoleRuntime:
         with self._lock:
             if not session_id or session_id != self.session_id:
                 raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
-            if not self.streaming or (self.job and self.job.reconnect_session and self.job.state == 'running'):
+            if self.job and self.job.reconnect_session and self.job.state == 'running':
+                return  # O pad pertence ao roteiro; input do jogador não o fecha.
+            if not self.streaming:
                 self._drop_pad()
                 return
             try:
@@ -761,6 +869,8 @@ class ConsoleRuntime:
         with self._lock:
             self._retired_sessions[session_id] = None
             if self.job and self.job.activation_session and self.job.activation_session == session_id and self.job.state == 'running':
+                self.job.cancelled.set()
+            if self.job and self.job.reconnect_session == session_id and self.job.state == 'running':
                 self.job.cancelled.set()
             if len(self._retired_sessions) > 2048:
                 self._retired_sessions.pop(next(iter(self._retired_sessions)))

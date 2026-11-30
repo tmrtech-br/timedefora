@@ -28,6 +28,26 @@ def normalize(text: str) -> str:
     return ' '.join(re.sub(r'[^0-9a-z]+', ' ', t).split())
 
 
+def ps4_home_screen(focus: str, lines: list[str], *, anchor=False) -> bool:
+    """Assinatura conservadora do menu PS4; ausência/ambiguidade nunca autoriza toque.
+
+    O nome vem do recorte do ícone em foco, e a ação do OCR da tela inteira.
+    Precisa ser validada no idioma/tema do console real. Não usa presença PSN
+    sozinha: ela também informa o jogo enquanto o jogador está no menu.
+    """
+    name = normalize(focus)
+    text = {normalize(line) for line in lines}
+    if not name or name not in text:
+        return False
+    if anchor and name not in {'novidades', 'what s new', 'playstation store'}:
+        return False
+    blocked = ('fechar', 'close', 'excluir', 'delete', 'sair', 'log out', 'selecionar usuario',
+               'switch user', 'seja bem vindo', 'welcome', 'sera fechado', 'will be closed')
+    if any(word in line for line in text for word in blocked):
+        return False
+    return bool(text & {'iniciar', 'start', 'visao geral', 'overview'})
+
+
 def contains_text(screen_text: str, wanted: str) -> bool:
     """O texto procurado aparece na tela? Tolera erros pequenos do OCR (letra trocada, espaço a mais)."""
     w, s = normalize(wanted), normalize(screen_text)

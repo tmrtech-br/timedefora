@@ -132,6 +132,8 @@ def test_pending_call_cannot_extend_failure_deadline_indefinitely(world, freeze,
             for meta in reconnect._probe_meta.values():
                 meta['expires_at'] = time.monotonic() - 1
         sessions.resolve_console_outages(freeze(deadline + timedelta(seconds=1)))
+        assert row(sid)['status'] == 'active'  # timeout local não é evidência persistida
+        sessions.resolve_console_outages(freeze(deadline + timedelta(seconds=7)))
         assert row(sid)['end_reason'] == 'failure'
     finally:
         release.set()

@@ -21,6 +21,8 @@ def test_join_bonus_cannot_erase_uncredited_time_on_later_failure(world, freeze)
     assert row(sid)['uncredited_seconds'] == 300
     observe(sid, freeze(at(2, 8, 35) - timedelta(seconds=1)), seconds=0)
     sessions.resolve_console_outages(freeze(at(2, 8, 35)))
+    assert row(sid)['status'] == 'active'
+    sessions.resolve_console_outages(freeze(at(2, 8, 35) + timedelta(seconds=7)))
     s = row(sid)
     assert s['end_reason'] == 'failure' and s['seconds_used'] == 1799
     assert s['uncredited_seconds'] == 301

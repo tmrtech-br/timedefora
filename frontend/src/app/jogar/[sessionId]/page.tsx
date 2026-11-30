@@ -17,6 +17,7 @@ import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
 import { csrfToken, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
+import { sessionSecondsLeft } from '@/lib/sessionClock';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
 import { toast } from '@/components/Toaster';
@@ -25,7 +26,7 @@ import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
-    uncredited_seconds: number; recovery_available: boolean };
+    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
@@ -301,7 +302,7 @@ function Player() {
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
   const timerAt = reconnecting && s.console_connection?.since ? Date.parse(s.console_connection.since) : now();
-  const left = Math.max(0, (new Date(s.contract_ends_at).getTime() - timerAt) / 1000);
+  const left = sessionSecondsLeft(s.status, s.contract_ends_at, timerAt);
   const ended = !['ready', 'active'].includes(s.status);
   const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
@@ -321,7 +322,7 @@ function Player() {
       <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
-      {reconnecting && <Alert kind="warn"><span role="status"><b>Reconectando ao console</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
+      {reconnecting && <Alert kind="warn"><span role="status"><b>{s.console_connection?.reopening_game ? 'Reabrindo o jogo contratado' : 'Reconectando ao console'}</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
         {' '}Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}

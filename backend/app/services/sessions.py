@@ -363,6 +363,9 @@ def session_state(user, session_id) -> dict:
                                       where session_id=%s and ended_at is not null order by started_at desc limit 1''',
                                    (session_id,)).fetchone()
         recovery_available = False
+        reopening = bool(s['console_down_since'] and conn.execute('''select 1 from session_events
+            where session_id=%s and event_type='console_game_reopening' and details->>'since'=%s''',
+            (session_id, s['console_down_since'].isoformat())).fetchone())
         if s['status'] not in ('ready', 'active') and (s['end_reason'] == 'failure' or s['uncredited_seconds'] > 0):
             from . import recovery
             reservation = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
@@ -378,6 +381,7 @@ def session_state(user, session_id) -> dict:
             'contract_ends_at': s['contract_ends_at'].isoformat(), 'server_time': n.isoformat(),
             'remaining_seconds': max(0, int((s['contract_ends_at'] - n).total_seconds())) if s['status'] in ('ready', 'active') else 0,
             'console_connection': {'state': 'reconnecting' if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
+                'reopening_game': reopening,
                 'since': s['console_down_since'].isoformat() if s['console_down_since'] else None,
                 'deadline': s['console_reconnect_deadline'].isoformat() if s['console_reconnect_deadline'] else None,
                 'video_generation': s['console_video_generation'], 'uncredited_seconds': s['uncredited_seconds'],
