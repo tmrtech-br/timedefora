@@ -328,13 +328,15 @@ class ChiakiDriver:
         return f'chiaki-ng: console da PSN escolhido na lista (teclas {", ".join(map(str, steps))}).'
 
     def stop(self) -> None:
-        p, self.proc = self.proc, None
+        p = self.proc
         if p and p.poll() is None:
             p.terminate()
             try:
                 p.wait(8)
             except subprocess.TimeoutExpired:
                 p.kill()
+                p.wait(5)  # confirmar o fim antes de abrir a próxima conexão
+        self.proc = None
         self.mode, self.session_log = None, None
 
 

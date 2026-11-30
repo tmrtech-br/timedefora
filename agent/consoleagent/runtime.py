@@ -18,6 +18,7 @@ from .chiaki import ChiakiError
 from .config import AgentConfig
 from .gamepad import GamepadUnavailable
 from .links import LinkError
+from .telemetry import event
 
 log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
@@ -91,6 +92,10 @@ class Deps:
     sleep: Callable = time.sleep
 
 
+class Cancelled(Exception):
+    pass
+
+
 class Fail(Exception):
     pass
 
@@ -105,6 +110,19 @@ class Job:
     started: float = field(default_factory=time.monotonic)
     data: dict = field(default_factory=dict)        # ex.: jogo reconhecido (title ID, nome)
     previous_error: str = ''
+    identity: tuple = field(default_factory=tuple, repr=False)
+    connection_identity: tuple = field(default_factory=tuple, repr=False)
+    cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
+    thread: threading.Thread | None = field(default=None, repr=False)
+    reservation_id: str = ''
+    panel_test: bool = False
+    console_id: str = ''
+    reuse_logged: bool = False
+    protected: bool = False      # preparo pago em curso ou pronto, aguardando a sessão dele
+
+    def is_protected(self) -> bool:
+        """Falhado, cancelado ou já usado por uma sessão não bloqueia painel nem reconexão."""
+        return self.protected and not self.cancelled.is_set() and self.state in ('running', 'ok')
 
 
 class ConsoleRuntime:
@@ -116,6 +134,9 @@ class ConsoleRuntime:
         self.ready_game: str | None = None       # jogo aberto pela última preparação bem-sucedida
         self.woke = False                        # esta preparação acordou o console (rede local)
         self._lock = threading.RLock()
+        self._operations = threading.RLock()
+        self._current = threading.local()
+        self.ready_identity: tuple | None = None
 
     @property
     def link(self):
@@ -127,6 +148,7 @@ class ConsoleRuntime:
         return self.link.running
 
     def ensure_pad(self):
+        self._check_cancelled()
         if self.pad is None:
             self.pad = self.link.new_pad()
         return self.pad
@@ -140,47 +162,173 @@ class ConsoleRuntime:
             self.pad = None
 
     # ------------------------------------------------------------ jobs
+    def _job_event(self, action, j=None, result=''):
+        j = j or getattr(self._current, 'job', None) or self.job
+        event(action, console_id=j.console_id if j else '', slug=j.game_slug if j else '',
+              reservation_id=j.reservation_id if j else '', session_id=self.session_id, result=result)
+
+    @staticmethod
+    def _connection_identity(t: Target) -> tuple:
+        return (t.console_id, t.route, t.host, t.platform, t.identifier,
+                t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
+                t.resolution, t.fps, t.codec, t.bitrate_kbps)
+
+    @classmethod
+    def _identity(cls, t: Target, kind: str, game: dict) -> tuple:
+        # Só memória: nunca registrar os campos de conexão/perfil.
+        import json
+        return (kind, game.get('slug'), *cls._connection_identity(t),
+                json.dumps({k: v for k, v in game.items() if k != 'reservation_id'}, sort_keys=True))
+
+    def _check_cancelled(self):
+        j = getattr(self._current, 'job', None)
+        if j is not None and j.cancelled.is_set():
+            raise Cancelled()
+
+    def _sleep(self, seconds):
+        self._check_cancelled()
+        j = getattr(self._current, 'job', None)
+        if j is not None and self.d.sleep is time.sleep:
+            if j.cancelled.wait(seconds):
+                raise Cancelled()
+        else:
+            self.d.sleep(seconds)
+        self._check_cancelled()
+
+    def _stop_link(self):
+        self._drop_pad()
+        self._job_event('connection.stop_requested')
+        try:
+            self.link.stop()
+        except Exception:
+            self._job_event('connection.stop_finished', result='failed')
+            raise
+        if self.link.running:
+            raise Fail('Encerramento da conexão anterior não confirmado.')
+        self.ready_game = self.ready_identity = None
+        self._job_event('connection.stop_finished', result='stopped')
+
     def start_job(self, t: Target, kind: str, game: dict | None = None, wait: float = 3.0) -> Job:
-        slug = (game or {}).get('slug')
+        import copy
+        game = copy.deepcopy(game or {})
+        t = copy.deepcopy(t)
+        slug, identity = game.get('slug'), self._identity(t, kind, game)
         with self._lock:
             j = self.job
-            reusable = j and j.kind in (kind, 'prepare') and j.game_slug == slug
-            if j and j.state == 'running':
-                return j                                           # já em andamento
-            force = bool((game or {}).get('force'))                # teste do roteiro: sempre roda de novo
-            if reusable and j.state == 'ok' and self.streaming and not force:
-                return j                                           # pronto (idempotente)
-            if (kind == 'prepare' and not force and self.streaming and self.ready_game is not None
-                    and slug == self.ready_game):
-                self.job = Job(kind, slug, 'ok', 'pronto', 'Console já conectado com este jogo aberto.')
-                return self.job
-            previous_error = j.message if reusable and j.state == 'failed' and not force else ''
-            self.job = j = Job(kind, slug, previous_error=previous_error)
-        th = threading.Thread(target=self._run, args=(t, j, game), daemon=True, name=f'job-{kind}-{t.console_id[:8]}')
-        th.start()
-        th.join(wait)                                              # resposta rápida quando já está tudo pronto
-        return j
+            connection_identity = self._connection_identity(t)
+            # Reconexão: pedido de conexão sem jogo, na mesma conexão e perfil do trabalho atual.
+            same_link = (kind == 'connect' and not game and j is not None and not j.cancelled.is_set()
+                         and j.connection_identity == connection_identity)
+            if self.session_id:
+                if same_link:
+                    if j.state == 'running' or (j.state == 'ok' and self.streaming):
+                        return j
+                    if self.streaming:
+                        return Job(kind, slug, 'ok', 'pronto', 'Console conectado.')
+                    new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j)
+                elif j and j.identity == identity and j.state == 'ok' and not j.cancelled.is_set() and not game.get('force'):
+                    return j
+                else:
+                    return Job(kind, slug, 'failed', 'ocupado', 'Há uma sessão de jogador ativa neste console.')
+            elif same_link and j.is_protected() and j.state == 'ok' and not self.streaming:
+                # Preparo pago pronto que perdeu a conexão: reconecta sem perder a proteção da reserva.
+                new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j)
+            else:
+                new = None
+            if new is None and j and (j.kind == 'prepare' or j.protected):
+                # Diagnóstico de conexão não substitui o trabalho que fornece essa conexão.
+                if (kind == 'connect' and (not game or j.reservation_id) and not j.cancelled.is_set()
+                        and j.connection_identity == connection_identity
+                        and (j.state == 'running' or (j.state == 'ok' and self.streaming))):
+                    if not j.reuse_logged:
+                        self._job_event('job.reused', j, j.state)
+                        j.reuse_logged = True
+                    return j
+                if j.is_protected() and (kind == 'connect' or game.get('force')):
+                    return Job(kind, slug, 'running', 'ocupado', 'Console ocupado pela preparação de uma reserva paga.')
+            if new is None:
+                reusable = j is not None and j.identity == identity and not j.cancelled.is_set()
+                if reusable and game.get('reservation_id'):
+                    j.reservation_id = str(game['reservation_id'])
+                    j.protected = kind == 'prepare'
+                if reusable and not j.reuse_logged:
+                    self._job_event('job.reused', j, j.state)
+                    j.reuse_logged = True
+                if reusable and j.state == 'running':
+                    return j
+                ready_valid = kind != 'prepare' or (self.ready_game == slug and self.ready_identity == identity)
+                if reusable and j.state == 'ok' and self.streaming and ready_valid and not game.get('force'):
+                    return j
+                reset_connection = bool(j and (
+                    j.connection_identity != connection_identity or j.game_slug != slug
+                    or j.cancelled.is_set() or j.state == 'running'))
+                previous_error = j.message if reusable and j.state == 'failed' else ''
+                new = self._launch(t, kind, game, identity, connection_identity, j, reset_connection,
+                                   previous_error=previous_error)
+        new.thread.join(wait)
+        return new
 
-    def _run(self, t: Target, j: Job, game: dict | None) -> None:
-        try:
-            j.message = self._bringup(t, j)
-            if j.kind == 'prepare':
-                j.message += ' ' + self._open_game(t, j, game or {})
-            if (game or {}).get('force'):
-                self._end_panel_test()
-            j.state, j.step = 'ok', 'pronto'
-        except (Fail, ChiakiError, LinkError, GamepadUnavailable, ValueError, OSError) as e:
-            j.message = f'{j.step}: {e}'
-            log.warning('preparação falhou (%s): %s', t.identifier or t.console_id, j.message)
-            self._release_after_failure()
-            if (game or {}).get('force'):
-                self._end_panel_test()
-            j.state = 'failed'
-        except Exception as e:  # nunca derrubar o agente
-            j.message = f'{j.step}: erro inesperado {e.__class__.__name__}: {e}'
-            log.exception('erro inesperado na preparação')
-            self._release_after_failure()
-            j.state = 'failed'
+    def _launch(self, t: Target, kind: str, game: dict, identity: tuple, connection_identity: tuple,
+                previous: Job | None, reset_connection: bool, *, previous_error: str = '',
+                inherit: Job | None = None) -> Job:
+        """Substitui o trabalho atual. Chamar com self._lock. `inherit`: reconexão mantém reserva e proteção."""
+        if previous is not None:
+            self._job_event('job.cancel_requested', previous)
+            previous.cancelled.set()
+        reservation_id = inherit.reservation_id if inherit else str(game.get('reservation_id') or '')
+        protected = inherit.protected if inherit else kind == 'prepare' and bool(game.get('reservation_id'))
+        self.job = new = Job(kind, game.get('slug'), previous_error=previous_error, identity=identity,
+                             connection_identity=connection_identity, reservation_id=reservation_id,
+                             panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected)
+        self._job_event(kind + '.requested', new)
+        # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
+        new.thread = threading.Thread(target=self._run, args=(t, new, game, previous, reset_connection), daemon=True,
+                                      name=f'job-{kind}-{t.console_id[:8]}')
+        new.thread.start()
+        return new
+
+    def _run(self, t: Target, j: Job, game: dict | None, previous: Job | None = None,
+             reset_connection: bool = True) -> None:
+        # Cada geração espera a anterior, inclusive quando três pedidos chegam quase juntos.
+        if previous is not None and previous.thread is not None:
+            previous.thread.join()
+        with self._operations:
+            self._current.job = j
+            try:
+                self._check_cancelled()
+                if previous is not None and reset_connection:
+                    j.step = 'encerrando a conexão anterior'
+                    self._stop_link()
+                self._check_cancelled()
+                j.message = self._bringup(t, j)
+                self._check_cancelled()
+                if j.kind == 'prepare':
+                    j.message += ' ' + self._open_game(t, j, game or {})
+                self._check_cancelled()
+                if (game or {}).get('force'):
+                    self._end_panel_test()
+                with self._lock:
+                    self._check_cancelled()
+                    if self.session_id:
+                        # Reconexão com jogador ativo: o controle antigo morreu com a conexão.
+                        self._drop_pad()
+                        self.ensure_pad().reset()
+                    self.ready_identity = j.identity if self.ready_game is not None else None
+                    j.state, j.step = 'ok', 'pronto'
+                    self._job_event('job.finished', j, 'ready')
+            except Cancelled:
+                self._job_event('job.finished', j, 'cancelled')
+                j.state, j.step, j.message = 'failed', 'cancelado', 'Preparação substituída ou descartada.'
+            except Exception as e:
+                j.message = f'{j.step}: {e}'
+                log.warning('preparação falhou console=%s erro=%s', t.console_id, type(e).__name__)
+                self._release_after_failure()
+                if (game or {}).get('force'):
+                    self._end_panel_test()
+                j.state = 'failed'
+                self._job_event('job.finished', j, 'failed')
+            finally:
+                self._current.job = None
 
     def _end_panel_test(self) -> None:
         """Teste pelo painel (Reconhecer/Testar): encerra o Uso remoto. O PS4 aceita uma sessão por vez; deixá-la aberta
@@ -252,8 +400,11 @@ class ConsoleRuntime:
         for attempt in range(1, attempts + 1):
             j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
             try:
-                started = link.start(t, self.d.sleep)
+                self._job_event('connection.requested', j)
+                started = link.start(t, self._sleep)
+                self._job_event('connection.finished', j, 'connected')
             except LinkError as e:
+                self._job_event('connection.finished', j, 'failed')
                 # Pela PSN o próprio link negocia até a 1ª imagem: a falha dele também precisa de nova tentativa
                 # (console em repouso acorda durante a 1ª e quase sempre a perde).
                 if not psn or attempt >= attempts or not getattr(e, 'retryable', True):
@@ -261,7 +412,7 @@ class ConsoleRuntime:
                 why = str(e)
                 log.info('rota PSN: tentativa %s falhou (%s); tentando de novo', attempt, why)
                 link.stop()
-                self.d.sleep(PSN_RETRY_GAP_SECONDS)
+                self._sleep(PSN_RETRY_GAP_SECONDS)
                 continue
             if started:
                 notes.append(started)
@@ -285,7 +436,7 @@ class ConsoleRuntime:
                     if attempt > 1:
                         notes.append(f'Conectou na tentativa {attempt}.')
                     return ' '.join(x for x in [*notes, f'Conectado. {last.message}'] if x)
-                self.d.sleep(2)
+                self._sleep(2)
             else:
                 why = 'Sem imagem do console dentro do prazo. ' + (last.message if last else '')
             if attempt < attempts:
@@ -293,7 +444,7 @@ class ConsoleRuntime:
                 link.stop()
                 # A PSN leva alguns segundos para apagar a sessão anterior; reabrir logo dá "Holepunch session was
                 # deleted on PSN server" / "Failed to create session".
-                self.d.sleep(PSN_RETRY_GAP_SECONDS)
+                self._sleep(PSN_RETRY_GAP_SECONDS)
         raise Fail(why)
 
     def _wake(self, t: Target, j: Job) -> str:
@@ -311,10 +462,10 @@ class ConsoleRuntime:
         self.d.wake(t.host, key, t.platform)
         deadline = time.monotonic() + float(self.cfg.wake_timeout_seconds)
         while time.monotonic() < deadline:
-            self.d.sleep(3)
+            self._sleep(3)
             found = self.d.discover(t.host, t.platform, self.cfg.discovery_timeout_seconds)
             if found and found[0].state == 'ligado':
-                self.d.sleep(5)                                  # o Remote Play sobe alguns segundos depois
+                self._sleep(5)                                  # o Remote Play sobe alguns segundos depois
                 self.woke = True
                 return 'Console acordado.'
         raise Fail('O console não ligou após o comando de acordar (confira "Ativar ligar o console pela rede" e a chave de registro).')
@@ -350,9 +501,9 @@ class ConsoleRuntime:
         def progress(i: int, raw: str) -> None:
             j.step = f'abrindo "{title}" — passo {i} de {len(steps)}: {raw}'
 
-        run_pad_steps(pad, steps, self.d.sleep, screen=screen, on_step=progress)
+        run_pad_steps(pad, steps, self._sleep, screen=screen, on_step=progress)
         j.step = f'conferindo "{title}"'
-        self.d.sleep(2)
+        self._sleep(2)
         f = self.link.frame()
         if not f.ok:
             raise Fail(f'Após o roteiro de "{title}" a imagem sumiu: {f.message}')
@@ -391,7 +542,7 @@ class ConsoleRuntime:
             settle = float(self.cfg.game_settle_seconds if configured_settle is None else configured_settle)
             by_name = bool(game.get('detect') or game.get('by_name'))
             r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
-                          woke=self.woke, detect=by_name, sleep=self.d.sleep, progress=progress,
+                          woke=self.woke, detect=by_name, sleep=self._sleep, progress=progress,
                           settle=0 if game.get('detect') else settle, trace=trace,
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
                           expected_name=str(game.get('title') or '') if by_name else '',
@@ -404,7 +555,7 @@ class ConsoleRuntime:
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
-            self.d.sleep(8)                      # o jogo sai da tela preta de carregamento
+            self._sleep(8)                      # o jogo sai da tela preta de carregamento
             j.data['screenshot'] = self._evidence()
         if not game.get('detect'):
             self.ready_game = game.get('slug')
@@ -446,6 +597,10 @@ class ConsoleRuntime:
     # ------------------------------------------------------------ sessão do jogador
     def start_session(self, session_id: str) -> tuple[bool, str]:
         with self._lock:
+            if self.job and (self.job.state == 'running' or self.job.cancelled.is_set()):
+                return False, 'Preparação ainda em andamento.'
+            if self.session_id and self.session_id != session_id:
+                return False, 'Há outra sessão de jogador ativa.'
             if not self.streaming:
                 return False, 'Console não está conectado (a preparação não terminou).'
             # A conexão com o console basta: tela preta/carregando/aviso aberto no momento não pode travar o jogador
@@ -454,6 +609,7 @@ class ConsoleRuntime:
             pad = self.ensure_pad()
             pad.reset()
             self.session_id = session_id
+            self._job_event('session.started', result='active')
             return True, f'Sessão liberada. {f.message}'
 
     def input(self, session_id: str, command: dict) -> None:
@@ -462,49 +618,76 @@ class ConsoleRuntime:
         self.ensure_pad().apply(command)
 
     def revoke(self, session_id: str | None = None) -> None:
-        if session_id and self.session_id and session_id != self.session_id:
-            return                                                   # pedido de outra sessão: não afeta a atual
-        if self.session_id:
-            # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
-            self.ready_game = None
-        self.session_id = None
-        if self.pad is not None:
-            try:
-                self.pad.reset()
-            except Exception as e:
-                log.warning('falha ao soltar os controles: %s', e)
+        with self._lock:
+            if session_id and self.session_id and session_id != self.session_id:
+                return                                                   # pedido de outra sessão: não afeta a atual
+            if self.session_id:
+                # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
+                self.ready_game = None
+                self.ready_identity = None
+                if self.job is not None:
+                    self.job.protected = False           # a sessão usou o preparo
+            self.session_id = None
+            if self.pad is not None:
+                try:
+                    self.pad.reset()
+                except Exception as e:
+                    log.warning('falha ao soltar os controles: %s', e)
 
-    def disconnect(self) -> None:
-        self.revoke()
-        self._drop_pad()
-        self.link.stop()
-        self.ready_game, self.job = None, None
-
-    def disconnect_if_idle(self) -> bool:
+    def _cancel_idle(self, reservation_id=None, preparation_only=False):
         with self._lock:
             if self.session_id:
+                return False, None
+            j = self.job
+            if preparation_only and j and ((j.kind != 'prepare' and not j.reservation_id) or j.panel_test or
+                                           (reservation_id and j.reservation_id != str(reservation_id))):
+                return False, None
+            if j and not j.cancelled.is_set():
+                self._job_event('job.cancel_requested', j)
+                j.cancelled.set()
+            return True, j
+
+    def disconnect(self) -> None:
+        self.disconnect_if_idle()
+
+    def disconnect_if_idle(self) -> bool:
+        allowed, j = self._cancel_idle()
+        if not allowed:
+            return False
+        if j and j.thread:
+            j.thread.join()
+        with self._operations, self._lock:
+            if self.session_id or self.job is not j:
                 return False
-            self.disconnect()
+            self._stop_link()
+            self.job = None
             return True
 
-    def standby(self) -> tuple[bool, str]:
-        """Fim de sessão com hibernação: solta os controles, pede repouso ao console e encerra a conexão."""
-        if self.job and self.job.state == 'running':
-            return False, 'Conexão/preparação em andamento: o console não foi colocado em repouso.'
-        self.revoke()
-        self._drop_pad()
-        fn = getattr(self.link, 'standby', None)
-        ok = False
-        if fn is not None and self.streaming:
-            try:
-                ok = bool(fn())
-            except Exception as e:  # repouso é melhor esforço: nunca impede o encerramento
-                log.warning('falha ao pedir repouso ao console: %s', e)
-        self.link.stop()
-        self.ready_game, self.job = None, None
-        if fn is None:
-            return False, 'Este método de conexão não coloca o console em repouso; conexão encerrada.'
-        return ok, 'Console colocado em repouso.' if ok else 'O console não confirmou o repouso; conexão encerrada.'
+    def standby(self, reservation_id=None, preparation_only=False) -> tuple[bool, str]:
+        """Cancela o preparo cooperativamente; nunca atinge uma geração ou sessão posterior."""
+        self._job_event('standby.requested')
+        allowed, j = self._cancel_idle(reservation_id, preparation_only)
+        if not allowed:
+            return False, 'Console ocupado por outra operação ou sessão de jogador.'
+        if j and j.thread:
+            j.thread.join()
+        with self._operations, self._lock:
+            if self.session_id or self.job is not j:
+                return False, 'Outro trabalho passou a usar o console.'
+            self._drop_pad()
+            fn = getattr(self.link, 'standby', None)
+            ok = False
+            if fn is not None and self.streaming:
+                try:
+                    ok = bool(fn())
+                except Exception as e:
+                    log.warning('falha ao pedir repouso erro=%s', type(e).__name__)
+            self._stop_link()
+            self._job_event('standby.finished', j, 'standby' if ok else 'disconnected')
+            self.job = None
+            if fn is None:
+                return False, 'Este método não coloca o console em repouso; conexão encerrada.'
+            return ok, 'Console colocado em repouso.' if ok else 'O console não confirmou o repouso; conexão encerrada.'
 
 
 class System:

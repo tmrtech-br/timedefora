@@ -13,7 +13,7 @@ from ..core import security, timeutil
 from ..core.db import audit_event, insert, tx
 from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
-from . import console_power, notifications, owner_settlements, preparation, scheduling
+from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 
@@ -291,6 +291,8 @@ def _cleanup_agent(session_id):
         if not s:
             return
         ref = console_ref(conn, s['console_id'])
+        agent_audit.record(conn, 'agent.stop.requested', 'game_sessions', session_id,
+                           console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
         successor = console_power._busy(conn, s['console_id'], session_id)
         standby = not successor and should_standby(conn, ref, s)
         keep_connected = not standby and (
@@ -302,9 +304,14 @@ def _cleanup_agent(session_id):
             adapter.revoke_input(ref, str(session_id))
             adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
         except AdapterError as error:
+            with tx() as conn:
+                agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
+                                   console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
             if error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
                 return
     with tx() as conn:
+        agent_audit.record(conn, 'agent.stop.finished', 'game_sessions', session_id,
+                           console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
         conn.execute("""update game_sessions set agent_cleanup_pending=false, agent_cleanup_attempt_until=null
                         where id=%s and agent_cleanup_attempt_until=%s""",
                      (session_id, s['agent_cleanup_attempt_until']))

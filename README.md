@@ -119,3 +119,7 @@ cd frontend && npx playwright install chromium && E2E_ADMIN_EMAIL=... E2E_ADMIN_
 4. Desenvolver o ConsoleAgent e validar um PS4/PS5 próprio em rede privada (Fase A do adendo GameBridge).
 5. WebRTC (STUN/TURN) entre navegador e agente; revisão jurídica e licenças antes de vender.
 6. Controle virtual na tela para jogar pelo celular sem controle Bluetooth (sem PS/Touchpad/Share).
+
+A preparação do console ocorre somente após a confirmação do pagamento (incluindo valor zero e remarcação), pelo fluxo oficial de preparação. `prewake_enabled` e `prep_lead_minutes` controlam a antecedência das reservas confirmadas. O parâmetro legado `wake_on_reservation_enabled` não tem efeito e não é exibido. O checkout não conecta nem abre jogos; o tempo do jogador aguarda o console pronto.
+
+O agente registra o ciclo de preparação/conexão/parada em `agent/logs/agent.log`, com data e hora completas, até 2 MiB por arquivo e três cópias rotativas (até 8 MiB). Esse arquivo recebe apenas eventos estruturados com console, jogo e identificadores curtos de reserva/sessão; mensagens livres e tracebacks de bibliotecas ficam fora dele para evitar dados de conta, tokens e endereços. A auditoria do backend registra início e resultado final por preparação/sessão, sem uma linha por consulta de andamento e sem contexto pessoal do solicitante.

@@ -29,8 +29,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
 const POWER: { key: string; title: string; desc: string }[] = [
   { key: 'console_standby_enabled', title: 'Hibernar o console quando ninguém for usar', desc: 'Ao fim da sessão (e quando uma reserva não paga expira), coloca o console em repouso. Respeita o "Hibernar ao fim da sessão" de cada console.' },
   { key: 'keep_awake_for_next_enabled', title: 'Manter ligado se houver próxima reserva', desc: 'Não hiberna se outra reserva começar dentro do "Manter acordado X minutos" do console: o próximo jogador não espera o console acordar.' },
-  { key: 'prewake_enabled', title: 'Preparar o console antes do início', desc: 'Acorda o console e abre o jogo alguns minutos antes da sessão (antecedência abaixo). Desligado: prepara só no intervalo entre jogadores.' },
-  { key: 'wake_on_reservation_enabled', title: 'Ligar o console ao reservar', desc: 'Assim que o cliente escolhe o jogo e cria a reserva (antes de pagar), acorda o console se a sessão for começar em breve. Se não pagar, ele volta a hibernar quando a reserva expira.' },
+  { key: 'prewake_enabled', title: 'Preparar o console antes do início', desc: 'Após a confirmação do pagamento, acorda o console e abre o jogo alguns minutos antes da sessão (antecedência abaixo). Desligado: usa o intervalo de preparação entre jogadores.' },
 ];
 
 /** Cadastro de jogos. */

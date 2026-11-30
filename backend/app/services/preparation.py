@@ -22,7 +22,7 @@ from psycopg.errors import LockNotAvailable
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..gamebridge import AdapterError, get_adapter
-from . import console_power, maintenance, notifications, scheduling
+from . import agent_audit, console_power, maintenance, notifications, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -138,12 +138,15 @@ def _claim(conn, reservation_id, n):
 
     ref = console_ref(conn, r['console_id'])
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
-    payload = launch_scripts.game_payload(conn, r['console_id'], game)
+    payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id'])}
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
             attempt_until=clock_timestamp() + interval '30 seconds'
         where id=%s returning attempts
     """, (p['id'],)).fetchone()['attempts']
+    if attempt == 1:
+        agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
+                           console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)
     return r, get_adapter(ref.method), ref, payload, (p['id'], attempt)
 
 
@@ -157,6 +160,8 @@ def _finish(conn, r, p, adapter, res, error, n):
             conn.execute("""update console_preparations set status='ready', attempt_until=null,
                             simulated=%s, last_message=%s, ready_at=%s
                             where id=%s""", (adapter.simulated or res.simulated, res.message[:500], n, p['id']))
+            agent_audit.record(conn, 'agent.prepare.ready', 'console_preparations', p['id'],
+                               console_id=r['console_id'], reservation_id=r['id'], once=True)
             _start_clock(conn, r, p, n)
             return 'ready'
         msg, permanent = (res.message or 'Console não ficou pronto.'), False
@@ -193,7 +198,7 @@ def ensure_now(reservation_id) -> str:
         try:
             result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error)
             if result == 'discarded':
-                console_power.standby_after_cancel(original['console_id'])
+                console_power.standby_after_cancel(original['console_id'], reservation_id)
                 return 'failed'
             if result is not None:
                 return result
@@ -223,11 +228,15 @@ def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error
                 or any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at'))
                 or console_ref(conn, r['console_id']) != ref):
             conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
+            agent_audit.record(conn, 'agent.prepare.discarded', 'console_preparations', p['id'],
+                               console_id=original['console_id'], reservation_id=reservation_id, once=True)
             return 'discarded'
         n = timeutil.now()
         if blocked_by_maintenance(conn, r):
             conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
             defer_for_maintenance(conn, r, n)
+            agent_audit.record(conn, 'agent.prepare.discarded', 'console_preparations', p['id'],
+                               console_id=original['console_id'], reservation_id=reservation_id, once=True)
             return 'discarded'
         return _finish(conn, r, p, adapter, res, error, n)
 
@@ -265,7 +274,7 @@ def refresh_due(reservation_id) -> None:
                         where ep.reservation_id=earlier.id and ep.status='pending'
                     ))
               )
-            """, (reservation_id, n, n, n - timedelta(seconds=3), n)).fetchone()
+            """, (reservation_id, n + lead(conn), n, n - timedelta(seconds=3), n)).fetchone()
         if r:
             ensure_now(r['id'])
     except Exception:
@@ -292,6 +301,8 @@ def defer_for_maintenance(conn, r: dict, n) -> None:
 
 def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> None:
     n = timeutil.now()
+    agent_audit.record(conn, 'agent.prepare.failed', 'console_preparations', p['id'],
+                       console_id=r['console_id'], reservation_id=r['id'], once=True)
     info = conn.execute("""select c.code, c.name console_name, g.title, u.username from consoles c, games g, users u
                            where c.id=%s and g.id=%s and u.id=%s""", (r['console_id'], r['game_id'], r['user_id'])).fetchone() or {}
     inc = insert(conn, 'service_incidents', {

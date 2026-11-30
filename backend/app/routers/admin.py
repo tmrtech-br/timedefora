@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
@@ -21,9 +21,9 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..services import agent_capacity, maintenance, session_feedback
+from ..services import agent_capacity, console_power, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import notifications, owner_settlements, payments, recovery, scheduling, sessions, support
+from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -1891,7 +1891,7 @@ class AdminCancelIn(BaseModel):
 
 
 @router.post('/reservations/{rid}/cancel')
-def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, p: Principal = Depends(ADMIN)):
+def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         hint = one(conn, 'select * from reservations where id=%s', (rid,))
         if hint:
@@ -1912,6 +1912,8 @@ def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, p: Principal = Depends(ADM
             payments.create_refund(conn, pay['id'], pay['amount_cents'], body.reason, p.user_id)
         notifications.notify(conn, str(r['user_id']), 'reservation_cancelled', {'codigo': r['code']}, dedupe=f'admin_cancel:{rid}', link='/sessoes')
         audit_event(conn, 'reservation.admin_cancel', 'reservations', rid, reason=body.reason, details={'refund': body.refund})
+    if not s:
+        background.add_task(console_power.standby_after_cancel, r['console_id'], rid)
     return {'ok': True}
 
 
@@ -1921,7 +1923,7 @@ class RescheduleIn(BaseModel):
 
 
 @router.post('/reservations/{rid}/reschedule')
-def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(ADMIN)):
+def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
     """Remarcação (ex.: pagamento tardio ou falha operacional). Valida a nova janela com o mesmo motor."""
     with tx() as conn:
         maintenance.lock(conn, shared=True)
@@ -1958,6 +1960,8 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(
         notifications.notify(conn, str(r['user_id']), 'schedule_changed', {'codigo': r['code'], 'motivo': f'Remarcada para {timeutil.fmt(sl.start)}. {body.reason}'},
                              dedupe=f'resched:{rid}:{int(sl.start.timestamp())}', link=f'/sessoes/{rid}')
         audit_event(conn, 'reservation.rescheduled', 'reservations', rid, reason=body.reason)
+    background.add_task(console_power.standby_after_cancel, r['console_id'], rid)
+    background.add_task(preparation.refresh_due, rid)
     return {'ok': True, 'starts_at': sl.start.isoformat()}
 
 
@@ -2167,7 +2171,7 @@ class DecideIn(BaseModel):
 
 
 @router.post('/cancellation-requests/{crid}/decide')
-def decide(crid: uuid.UUID, body: DecideIn, p: Principal = Depends(ADMIN)):
+def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         cr = one(conn, "select * from cancellation_requests where id=%s and status='requested' for update", (crid,))
         if not cr:
@@ -2184,6 +2188,8 @@ def decide(crid: uuid.UUID, body: DecideIn, p: Principal = Depends(ADMIN)):
         notifications.notify(conn, str(cr['user_id']), 'cancellation_decided',
                              {'codigo': r['code'], 'decisao': 'aprovada' if body.approve else 'negada', 'observacao': body.notes},
                              dedupe=f'cancel_decided:{crid}', link='/sessoes')
+    if body.approve:
+        background.add_task(console_power.standby_after_cancel, r['console_id'], r['id'])
     return {'ok': True}
 
 

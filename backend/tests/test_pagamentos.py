@@ -165,10 +165,13 @@ def test_webhook_assinatura_invalida_recusado(world, freeze, mp):
     assert Api().post('/webhooks/mercadopago?data.id=123&type=payment', json={'data': {'id': '123'}}, headers=old).status_code == 401
 
 
-def test_webhook_valido_duplicado_e_fora_de_ordem(world, freeze, mp):
+def test_webhook_valido_duplicado_e_fora_de_ordem(world, freeze, mp, monkeypatch):
+    from test_energia_console import _calls
+    calls = _calls(monkeypatch)
     freeze(at(2, 8))
     api = login(make_user())
     r, pid = _mp_payment(api, world)
+    assert calls['connect'] == 0
     mp['555'] = ProviderPayment('555', 'approved', 'accredited', pid, 5000, 'pix')
     body = {'type': 'payment', 'action': 'payment.updated', 'data': {'id': '555'}}
     res = Api().post('/webhooks/mercadopago?data.id=555&type=payment', json=body, headers=sign('555'))
@@ -179,6 +182,7 @@ def test_webhook_valido_duplicado_e_fora_de_ordem(world, freeze, mp):
     mp['555'] = ProviderPayment('555', 'pending', '', pid, 5000, 'pix')
     Api().post('/webhooks/mercadopago?data.id=555&type=payment', json={**body, 'action': 'old'}, headers=sign('555', 'req-2'))
     assert api.get(f"/reservations/{r['id']}").json()['status'] == 'confirmed'
+    assert calls['connect'] == 1
     with tx() as conn:
         assert one(conn, 'select status from payments where id=%s', (pid,))['status'] == 'approved'
 

@@ -405,18 +405,15 @@ class DirectLink:
         return True
 
     def stop(self) -> None:
-        d, self.device = self.device, None
+        d = self.device
         if d is not None:
             try:
                 # No laço da própria sessão (os sockets são dele) e com uma pausa curta para o aviso de
                 # desconexão chegar ao console antes de fechar: sem isso o PS4 mantém a sessão presa.
                 self._run(_shutdown_device(d), 5)
             except Exception as e:
-                log.warning('erro ao encerrar a sessão Remote Play: %s', e)
-                try:
-                    d.disconnect()
-                except Exception:
-                    pass
+                raise LinkError('Encerramento da conexão direta anterior não confirmado.') from e
+            self.device = None
         if self.receiver is not None:
             try:
                 self.receiver.close()
@@ -504,6 +501,8 @@ class PsnLink(DirectLink):
         self._connection = None
         self._session = None
         self._controller = None
+        self._opening = None
+        self._opening_future = None
 
     def start(self, t, sleep=time.sleep):
         self.stop()
@@ -513,13 +512,35 @@ class PsnLink(DirectLink):
         self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
         self.error = ''
         try:
-            self._run(self._connect_remote(t), 80)
+            from concurrent.futures import TimeoutError as FutureTimeout
+            future = self._opening_future = asyncio.run_coroutine_threadsafe(self._open_owned(t), self._ensure_loop())
+            deadline = time.monotonic() + 80
+            try:
+                while True:
+                    sleep(0)  # ponto cooperativo fornecido pelo runtime
+                    try:
+                        future.result(timeout=min(.2, max(.001, deadline - time.monotonic())))
+                        self._opening_future = None
+                        break
+                    except FutureTimeout:
+                        if future.done() or time.monotonic() >= deadline:
+                            raise LinkError('A conexão com o PS4 pela PSN expirou.')
+            except BaseException:
+                self.stop()  # só retorna após o contexto remoto terminar
+                raise
         except (OSError, ValueError, RuntimeError) as exc:
             self.stop()
             error = LinkError(str(exc) or 'A conexão com o PS4 pela PSN expirou.')
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
             error.retryable = not isinstance(exc, ValueError)
             raise error from exc
+
+    async def _open_owned(self, target):
+        self._opening = asyncio.current_task()
+        try:
+            await self._connect_remote(target)
+        finally:
+            self._opening = None
 
     async def _connect_remote(self, target):
         import httpx
@@ -573,10 +594,16 @@ class PsnLink(DirectLink):
             await asyncio.gather(waiting, return_exceptions=True)
 
     async def _stop_remote(self):
-        connection, self._connection = self._connection, None
+        opening = self._opening
+        if opening is not None and opening is not asyncio.current_task():
+            opening.cancel()
+            await asyncio.gather(opening, return_exceptions=True)
+        connection = self._connection
         if connection is not None:
             connection.cancel()
             await asyncio.gather(connection, return_exceptions=True)
+            if self._connection is connection:
+                self._connection = None
 
     @property
     def running(self):
@@ -584,12 +611,13 @@ class PsnLink(DirectLink):
                     and time.monotonic() - self.receiver.last_video_at <= self.STALE_SECONDS)
 
     def stop(self):
-        if self._connection is not None:
+        if self._connection is not None or self._opening_future is not None or self._opening is not None:
             try:
                 self._run(self._stop_remote(), 8)
-            except Exception as e:      # encerramento lento da Sony não pode travar quem desconecta
-                log.warning('Remote Play PSN: encerramento incompleto da sessão (%s)', e.__class__.__name__)
-                self._connection = None
+            except Exception as e:
+                # Conservar a referência: uma nova conexão só pode abrir após confirmar o fechamento.
+                raise LinkError('Encerramento da conexão PSN anterior não confirmado.') from e
+            self._opening_future = None
         if self.receiver is not None:
             self.receiver.close()
             self.receiver = None
