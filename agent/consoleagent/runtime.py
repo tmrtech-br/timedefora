@@ -118,6 +118,11 @@ class Job:
     panel_test: bool = False
     console_id: str = ''
     reuse_logged: bool = False
+    protected: bool = False      # preparo pago em curso ou pronto, aguardando a sessão dele
+
+    def is_protected(self) -> bool:
+        """Falhado, cancelado ou já usado por uma sessão não bloqueia painel nem reconexão."""
+        return self.protected and not self.cancelled.is_set() and self.state in ('running', 'ok')
 
 
 class ConsoleRuntime:
@@ -220,7 +225,7 @@ class ConsoleRuntime:
                         self._job_event('job.reused', j, j.state)
                         j.reuse_logged = True
                     return j
-                if j.reservation_id and (kind == 'connect' or game.get('force')):
+                if j.is_protected() and (kind == 'connect' or game.get('force')):
                     return Job(kind, slug, 'running', 'ocupado', 'Console ocupado pela preparação de uma reserva paga.')
             reusable = j is not None and j.identity == identity and not j.cancelled.is_set()
             if self.session_id:
@@ -229,6 +234,7 @@ class ConsoleRuntime:
                 return Job(kind, slug, 'failed', 'ocupado', 'Há uma sessão de jogador ativa neste console.')
             if reusable and game.get('reservation_id'):
                 j.reservation_id = str(game['reservation_id'])
+                j.protected = kind == 'prepare'
             if reusable and not j.reuse_logged:
                 self._job_event('job.reused', j, j.state)
                 j.reuse_logged = True
@@ -246,7 +252,8 @@ class ConsoleRuntime:
             previous_error = j.message if reusable and j.state == 'failed' else ''
             self.job = new = Job(kind, slug, previous_error=previous_error, identity=identity,
                                  connection_identity=connection_identity,
-                                 reservation_id=str(game.get('reservation_id') or ''), panel_test=bool(game.get('force')), console_id=t.console_id)
+                                 reservation_id=str(game.get('reservation_id') or ''), panel_test=bool(game.get('force')), console_id=t.console_id,
+                                 protected=kind == 'prepare' and bool(game.get('reservation_id')))
             self._job_event(kind + '.requested', new)
             # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
             new.thread = threading.Thread(target=self._run, args=(t, new, game, j, reset_connection), daemon=True,
@@ -589,6 +596,8 @@ class ConsoleRuntime:
                 # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
                 self.ready_game = None
                 self.ready_identity = None
+                if self.job is not None:
+                    self.job.protected = False           # a sessão usou o preparo
             self.session_id = None
             if self.pad is not None:
                 try:
