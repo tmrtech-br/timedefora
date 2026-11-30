@@ -19,9 +19,9 @@ def test_roteiro_do_console_do_proprietario(world):
     listed = api.get(base).json()
     assert [g['game_id'] for g in listed['games']] == [gid] and listed['games'][0]['steps'] == []
     bad = api.put(f'{base}/{gid}', json={'steps': ['pular'], 'images': {}})
-    assert bad.status_code == 422 and 'Passo 1' in bad.json()['message']
+    assert bad.status_code == 422 and 'Passo 1' in bad.json()['detail']
     missing = api.put(f'{base}/{gid}', json={'steps': ['wait_image:30:menu'], 'images': {}})
-    assert missing.status_code == 422 and 'menu' in missing.json()['message']
+    assert missing.status_code == 422 and 'menu' in missing.json()['detail']
     steps = ['PS', 'press_if_text:Cross:Seja bem-vindo', 'press_until_text:dpad_right:20:Far Cry 5', 'cross', 'wait_image:60:Menu']
     ok = api.put(f'{base}/{gid}', json={'steps': steps, 'images': {'menu': {'png': PNG, 'width': 1280}}})
     assert ok.status_code == 200, ok.text
