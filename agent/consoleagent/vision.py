@@ -31,8 +31,9 @@ def normalize(text: str) -> str:
 def ps4_home_screen(focus: str, lines: list[str], *, anchor=False) -> bool:
     """Assinatura conservadora do menu PS4; ausência/ambiguidade nunca autoriza toque.
 
-    O nome vem do recorte do ícone em foco, e a ação do OCR da tela inteira.
-    Precisa ser validada no idioma/tema do console real. Não usa presença PSN
+    O nome vem do recorte do ícone em foco. Novidades usa a assinatura do
+    feed (não tem texto de ação); ícones de jogo ainda exigem a ação visível.
+    Não usa presença PSN
     sozinha: ela também informa o jogo enquanto o jogador está no menu.
     """
     name = normalize(focus)
@@ -42,9 +43,17 @@ def ps4_home_screen(focus: str, lines: list[str], *, anchor=False) -> bool:
     if anchor and name not in {'novidades', 'what s new', 'playstation store'}:
         return False
     blocked = ('fechar', 'close', 'excluir', 'delete', 'sair', 'log out', 'selecionar usuario',
+               'selecao de usuario', 'selecione um usuario', 'quem esta usando este controle',
                'switch user', 'seja bem vindo', 'welcome', 'sera fechado', 'will be closed')
     if any(word in line for line in text for word in blocked):
         return False
+    if name == 'novidades':
+        # OCR real pt-BR: a âncora tem seta para baixo, sem "Iniciar". O feed
+        # pode estar parcialmente carregado: na captura real só o convite de
+        # postagem e Store (ícone vizinho) eram legíveis, além de Novidades.
+        feed = {'o que voce anda fazendo', 'tendencias', 'jogadores que voce talvez conheca'} & text
+        if len(feed) >= 2 or ('o que voce anda fazendo' in feed and text & {'store', 'playstation store'}):
+            return True
     return bool(text & {'iniciar', 'start', 'visao geral', 'overview'})
 
 
