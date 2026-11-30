@@ -119,6 +119,7 @@ class Job:
     console_id: str = ''
     reuse_logged: bool = False
     protected: bool = False      # preparo pago em curso ou pronto, aguardando a sessão dele
+    preparation_game: dict = field(default_factory=dict, repr=False)
 
     def is_protected(self) -> bool:
         """Falhado, cancelado ou já usado por uma sessão não bloqueia painel nem reconexão."""
@@ -251,6 +252,8 @@ class ConsoleRuntime:
                 if reusable and game.get('reservation_id'):
                     j.reservation_id = str(game['reservation_id'])
                     j.protected = kind == 'prepare'
+                    if j.preparation_game:
+                        j.preparation_game['reservation_id'] = j.reservation_id
                 if reusable and not j.reuse_logged:
                     self._job_event('job.reused', j, j.state)
                     j.reuse_logged = True
@@ -277,9 +280,20 @@ class ConsoleRuntime:
             previous.cancelled.set()
         reservation_id = inherit.reservation_id if inherit else str(game.get('reservation_id') or '')
         protected = inherit.protected if inherit else kind == 'prepare' and bool(game.get('reservation_id'))
+        import copy
+        preparation_game = copy.deepcopy(inherit.preparation_game if inherit else
+                                         game if kind == 'prepare' and reservation_id else {})
+        if preparation_game:
+            preparation_game['reservation_id'] = reservation_id
+        if inherit and protected and not self.session_id and preparation_game:
+            # Uma conexão nova pode voltar ao menu. Sem jogador, confirmar o jogo de novo
+            # antes de anunciar pronto; durante a sessão, preservar o que o jogador está fazendo.
+            kind, game = 'prepare', copy.deepcopy(preparation_game)
+            identity = self._identity(t, kind, game)
         self.job = new = Job(kind, game.get('slug'), previous_error=previous_error, identity=identity,
                              connection_identity=connection_identity, reservation_id=reservation_id,
-                             panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected)
+                             panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
+                             preparation_game=preparation_game)
         self._job_event(kind + '.requested', new)
         # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
         new.thread = threading.Thread(target=self._run, args=(t, new, game, previous, reset_connection), daemon=True,
@@ -650,10 +664,12 @@ class ConsoleRuntime:
     def disconnect(self) -> None:
         self.disconnect_if_idle()
 
-    def disconnect_if_idle(self) -> bool:
-        allowed, j = self._cancel_idle()
+    def disconnect_if_idle(self, reservation_id=None, preparation_only=False) -> bool:
+        allowed, j = self._cancel_idle(reservation_id, preparation_only)
         if not allowed:
             return False
+        if preparation_only and reservation_id and j is None:
+            return True  # preparo já descartado; não tocar numa conexão sem esse trabalho
         if j and j.thread:
             j.thread.join()
         with self._operations, self._lock:

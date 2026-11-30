@@ -65,7 +65,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn
 
-    def rt(console_id: str, body: dict) -> ConsoleRuntime:
+    def rt(console_id: str, body: dict, *, reuse_existing: bool = False) -> ConsoleRuntime:
         method = body.get('method')
         route = (body.get('target') or {}).get('route')
         if method == 'remote_play_native' and route == 'internet_psn':
@@ -74,7 +74,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             kind = 'direct' if method in DIRECT_METHODS else 'chiaki' if method else kinds.get(console_id, 'chiaki')
         with runtime_lock:
             r = runtimes.get(console_id)
-            if r is not None and (deps is not None or kinds.get(console_id) == kind or not method):
+            if r is not None and (reuse_existing or deps is not None or kinds.get(console_id) == kind or not method):
                 return r
             if r is not None:                                     # método do console mudou no painel: troca o link
                 game = body.get('game') or {}
@@ -187,7 +187,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 'devices': [{'address': item.address, 'name': item.host_name or ''} for item in found],
             })
         t = target_from(cfg, console_id, body)
-        r = rt(console_id, body)
+        r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
+               and body.get('preparation_only') and body.get('reservation_id')))
         sid = str(body.get('session_id') or '')
 
         if action == 'health':
@@ -248,6 +249,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             r.revoke(sid or None)
             return _result(True, 'Controle revogado.', 'streaming' if r.streaming else 'stopped')
         if action == 'stream/stop':
+            if body.get('preparation_only') and body.get('reservation_id') and not body.get('standby'):
+                # O repouso pode estar desabilitado ou haver outra reserva próxima.
+                # A limpeza continua obrigatória e nunca revoga a sessão de um jogador.
+                ok = r.disconnect_if_idle(body['reservation_id'], preparation_only=True)
+                return _result(ok, 'Preparo descartado.' if ok else 'Console ocupado por outro trabalho.',
+                               'streaming' if r.streaming else 'stopped', {'standby': False})
             if r.session_id and sid != r.session_id:
                 return _result(bool(sid), 'Há outra sessão ativa neste console.', 'streaming')
             # Sem sessão = limpeza de preparação. APIs antigas não enviam reservation_id.
