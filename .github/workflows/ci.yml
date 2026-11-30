@@ -28,14 +28,9 @@ env:
 jobs:
   unit:
     name: Testes unitários
-    # O agente roda em Windows; os testes dele usam o mesmo sistema.
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-latest
     env:
-      # Separador de caminhos do Windows.
-      PYTHONPATH: backend;agent
+      PYTHONPATH: backend:agent
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
