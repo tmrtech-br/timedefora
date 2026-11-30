@@ -61,6 +61,39 @@ def test_diagnostico_aguarda_capacidade_sem_bloquear_outro_agente(world, freeze)
         assert one(conn, 'select status from console_diagnostic_runs where id=%s', (waiting['id'],))['status'] == 'queued'
 
 
+def _occupy_agent(world):
+    from app.core.db import insert, tx
+    from conftest import login, make_user, pay, reserve
+
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        occupied = _console(conn, world, 'OCUPADO')
+        game = insert(conn, 'games', {'slug': 'outro-jogo', 'title': 'Outro jogo', 'status': 'published',
+                                      'is_demo': True, 'min_minutes': 10, 'max_minutes': 120})
+        insert(conn, 'console_game_assignments', {'console_id': occupied['id'], 'game_id': game['id'],
+                                                 'starts_at': at(2, 8), 'ends_at': at(2, 10)})
+    player = login(make_user('ocupante'))
+    booked = reserve(player, {'game': game}, 30, 'scheduled', at(2, 8))
+    assert booked.status_code == 201, booked.text
+    assert pay(player, booked.json()['id']).status_code == 200
+
+
+def test_remarcacao_admin_respeita_capacidade_do_agente(world):
+    from conftest import admin_api, login, make_user, pay, reserve
+
+    _occupy_agent(world)
+    admin, _ = admin_api()
+    player = login(make_user())
+    booked = reserve(player, world, 10, 'scheduled', at(2, 9))
+    assert booked.status_code == 201, booked.text
+    rid = booked.json()['id']
+    assert pay(player, rid).status_code == 200
+    response = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 8, 15).isoformat(), 'reason': 'Remarcação em teste',
+    })
+    assert response.status_code == 409, response.text
+
+
 def test_conta_consoles_distintos_e_respeita_fronteiras():
     spans = {
         'A': [(at(2, 8), at(2, 10)), (at(2, 9), at(2, 10))],
