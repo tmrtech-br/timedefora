@@ -111,6 +111,7 @@ class Job:
     data: dict = field(default_factory=dict)        # ex.: jogo reconhecido (title ID, nome)
     previous_error: str = ''
     identity: tuple = field(default_factory=tuple, repr=False)
+    connection_identity: tuple = field(default_factory=tuple, repr=False)
     cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
     thread: threading.Thread | None = field(default=None, repr=False)
     reservation_id: str = ''
@@ -162,12 +163,16 @@ class ConsoleRuntime:
               reservation_id=j.reservation_id if j else '', session_id=self.session_id, result=result)
 
     @staticmethod
-    def _identity(t: Target, kind: str, game: dict) -> tuple:
+    def _connection_identity(t: Target) -> tuple:
+        return (t.console_id, t.route, t.host, t.platform, t.identifier,
+                t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
+                t.resolution, t.fps, t.codec, t.bitrate_kbps)
+
+    @classmethod
+    def _identity(cls, t: Target, kind: str, game: dict) -> tuple:
         # Só memória: nunca registrar os campos de conexão/perfil.
         import json
-        return (kind, game.get('slug'), t.console_id, t.route, t.host, t.platform, t.identifier,
-                t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
-                t.resolution, t.fps, t.codec, t.bitrate_kbps,
+        return (kind, game.get('slug'), *cls._connection_identity(t),
                 json.dumps({k: v for k, v in game.items() if k != 'reservation_id'}, sort_keys=True))
 
     def _check_cancelled(self):
@@ -205,6 +210,18 @@ class ConsoleRuntime:
         slug, identity = game.get('slug'), self._identity(t, kind, game)
         with self._lock:
             j = self.job
+            connection_identity = self._connection_identity(t)
+            if j and j.kind == 'prepare':
+                # Diagnóstico de conexão não substitui o trabalho que fornece essa conexão.
+                if (kind == 'connect' and (not game or j.reservation_id) and not j.cancelled.is_set()
+                        and j.connection_identity == connection_identity
+                        and (j.state == 'running' or (j.state == 'ok' and self.streaming))):
+                    if not j.reuse_logged:
+                        self._job_event('job.reused', j, j.state)
+                        j.reuse_logged = True
+                    return j
+                if j.reservation_id and (kind == 'connect' or game.get('force')):
+                    return Job(kind, slug, 'running', 'ocupado', 'Console ocupado pela preparação de uma reserva paga.')
             reusable = j is not None and j.identity == identity and not j.cancelled.is_set()
             if self.session_id:
                 if reusable and j.state == 'ok' and not game.get('force'):
@@ -224,6 +241,7 @@ class ConsoleRuntime:
                 j.cancelled.set()
             previous_error = j.message if reusable and j.state == 'failed' else ''
             self.job = new = Job(kind, slug, previous_error=previous_error, identity=identity,
+                                 connection_identity=connection_identity,
                                  reservation_id=str(game.get('reservation_id') or ''), panel_test=bool(game.get('force')), console_id=t.console_id)
             self._job_event(kind + '.requested', new)
             # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
