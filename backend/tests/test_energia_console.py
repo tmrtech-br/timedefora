@@ -1,4 +1,4 @@
-"""Energia do console: ligar ao reservar, preparar antes, manter ligado para a próxima e hibernar ocioso."""
+"""Energia do console: preparar após pagamento, manter ligado para a próxima e hibernar ocioso."""
 from datetime import timedelta
 
 from app import worker
@@ -22,7 +22,7 @@ def _calls(monkeypatch):
     calls = {'connect': 0, 'standby': 0}
     orig_prepare, orig_stop = sim.prepare_console, sim.stop_stream
 
-    def prepare(ref, game):                         # checkout: prepara o console (acorda + abre o jogo)
+    def prepare(ref, game):                         # fluxo oficial: acorda + abre o jogo após confirmar
         calls['connect'] += 1
         return orig_prepare(ref, game)
 
@@ -35,7 +35,7 @@ def _calls(monkeypatch):
     return calls
 
 
-def test_liga_o_console_ao_reservar(world, freeze, monkeypatch):
+def test_so_prepara_depois_do_pagamento_uma_vez(world, freeze, monkeypatch):
     calls = _calls(monkeypatch)
     freeze(at(2, 8, 0))
     user = login(make_user('energia_a'))
@@ -122,3 +122,37 @@ def _standby_counting(calls):
         calls['idle_checked'] += 1
         return False
     return fn
+
+
+def test_hold_expirado_nao_prepara_nem_afeta_proxima(world, freeze, monkeypatch):
+    from app.services import scheduling
+    calls = _calls(monkeypatch)
+    freeze(at(2, 8))
+    first = login(make_user('hold_antigo'))
+    rid = reserve(first, world, 10).json()['id']
+    assert calls['connect'] == 0
+    freeze(at(2, 8, 6))
+    with tx() as conn:
+        scheduling.expire_stale_holds(conn)
+    console_power.wake_for_reservation(rid)
+    second = login(make_user('pago_seguinte'))
+    next_id = reserve(second, world, 10).json()['id']
+    assert pay(second, next_id).status_code == 200
+    preparation.refresh_due(next_id)
+    assert calls['connect'] == 1
+
+
+def test_valor_zero_prepara_uma_vez_apos_confirmacao(world, freeze, monkeypatch):
+    from app.core.db import insert
+    calls = _calls(monkeypatch)
+    freeze(at(2, 8))
+    with tx() as conn:
+        insert(conn, 'coupons', {'code': 'GRATIS', 'discount_type': 'percent', 'discount_value': 100})
+    user = login(make_user('zero_pago'))
+    rid = reserve(user, world, 10, coupon_code='GRATIS').json()['id']
+    assert calls['connect'] == 0
+    response = user.post(f'/reservations/{rid}/checkout', json={'method': 'pix'})
+    assert response.status_code == 200 and response.json()['free']
+    preparation.refresh_due(rid)
+    worker.tick()
+    assert calls['connect'] == 1

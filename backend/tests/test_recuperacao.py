@@ -203,14 +203,18 @@ def _falhou(world, freeze, user):
     return api, rid
 
 
-def test_remarcar_no_proximo_horario_sem_custo(world, freeze):
+def test_remarcar_no_proximo_horario_sem_custo(world, freeze, monkeypatch):
     api, rid = _falhou(world, freeze, 'rec_remarca')
+    from test_energia_console import _calls
+    calls = _calls(monkeypatch)
     room = api.get(f'/reservations/{rid}/waiting-room').json()
     assert room['recovery']['minutes'] == 10 and room['recovery']['refund_cents'] > 0
     opts = api.get(f'/reservations/{rid}/recovery').json()
     assert opts['same_game'] is not None
     new = api.post(f'/reservations/{rid}/reschedule', json={})
     assert new.status_code == 200, new.text
+    preparation.refresh_due(new.json()['reservation_id'])
+    assert calls['connect'] == 1
     with tx() as conn:
         n = one(conn, 'select * from reservations where id=%s', (new.json()['reservation_id'],))
         old = one(conn, 'select status, resolution_notes from reservations where id=%s', (rid,))

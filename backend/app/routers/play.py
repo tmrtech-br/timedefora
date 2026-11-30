@@ -62,8 +62,6 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
                                           body.accept_policy, body.console_id, client_ip(request), conn)
         out = _reservation_view(conn, r)
-    # Depois de gravar e responder: acorda o console se a sessão for em breve (parâmetro wake_on_reservation_enabled).
-    background.add_task(console_power.wake_for_reservation, r['id'])
     return out
 
 
@@ -283,10 +281,11 @@ def recovery_options(rid: uuid.UUID, p: Principal = Depends(verified_user)):
 
 
 @router.post('/reservations/{rid}/reschedule')
-def reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(verified_user)):
+def reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
     with tx() as conn:
         new = recovery.reschedule(conn, p, _own_reservation(conn, rid, p), body.game_id)
-        return {'reservation_id': str(new['id']), 'code': new['code'], 'starts_at': new['starts_at'].isoformat()}
+    background.add_task(preparation.refresh_due, new['id'])
+    return {'reservation_id': str(new['id']), 'code': new['code'], 'starts_at': new['starts_at'].isoformat()}
 
 
 @router.post('/reservations/{rid}/platform-refund')

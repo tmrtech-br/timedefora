@@ -265,7 +265,7 @@ def refresh_due(reservation_id) -> None:
                         where ep.reservation_id=earlier.id and ep.status='pending'
                     ))
               )
-            """, (reservation_id, n, n, n - timedelta(seconds=3), n)).fetchone()
+            """, (reservation_id, n + lead(conn), n, n - timedelta(seconds=3), n)).fetchone()
         if r:
             ensure_now(r['id'])
     except Exception:

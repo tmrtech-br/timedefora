@@ -41,7 +41,6 @@ DEFAULTS = {
     'prewake_enabled': True,                  # preparar (acordar + abrir o jogo) antes do início
     'prep_lead_minutes': 5,                   # quantos minutos antes do início a preparação começa
     'game_detect_max_tiles': 5,               # abrir o jogo pelo menu: quantos ícones (últimos jogos usados) percorrer no máximo
-    'wake_on_reservation_enabled': True,      # acordar o console já ao reservar (antes do pagamento), se a sessão for em breve
     # ---- Jogos: direitos de imagem e licença comercial. Desligado (padrão): campos ocultos e a venda não exige licença.
     'game_image_rights_enabled': False,
     # ---- Empresa e contato (usados nos termos, na política de privacidade e no rodapé).
@@ -76,5 +75,6 @@ def require_enabled(conn, key: str, message: str) -> None:
 def get_settings(conn) -> dict:
     out = dict(DEFAULTS)
     for r in conn.execute('select key, value from global_settings').fetchall():
-        out[r['key']] = r['value']
+        if r['key'] != 'wake_on_reservation_enabled':  # legado sem efeito e sem exposição
+            out[r['key']] = r['value']
     return out
