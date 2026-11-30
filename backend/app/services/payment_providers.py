@@ -107,6 +107,8 @@ class MercadoPagoProvider:
         except httpx.HTTPError:
             raise AppError(502, 'mp_unreachable', 'Não foi possível contatar o Mercado Pago.')
         if r.status_code >= 300:
+            if r.status_code >= 500 or r.status_code in (408, 409, 429):
+                raise AppError(502, 'mp_unreachable', 'O provedor ainda não confirmou o resultado do estorno.')
             raise AppError(502, 'mp_refund_error', f'Estorno recusado pelo Mercado Pago (HTTP {r.status_code}).')
         return str(r.json().get('id'))
 

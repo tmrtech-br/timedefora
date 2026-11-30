@@ -251,7 +251,8 @@ def tick() -> dict:
         with tx() as conn:
             _console_health(conn, n)
         out['emails'] = notifications.process_deliveries()
-        out['reconciled'] = payments.reconcile_pending()
+    out['refunds_dispatched'] = payments.dispatch_refunds()
+    out['reconciled'] = payments.reconcile_pending()
     return out
 
 

@@ -120,7 +120,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                 'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
                 dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
         else:
-            create_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
+            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None, queued=True)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
@@ -132,7 +132,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     return new_status
 
 
-def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> dict:
+def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, queued=False):
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
@@ -141,7 +141,12 @@ def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> 
     if amount_cents <= 0 or amount_cents + done > p['amount_cents']:
         raise bad_request('invalid_amount', 'Valor de reembolso inválido.')
     rf = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': p['reservation_id'], 'amount_cents': amount_cents,
-                                  'reason': reason, 'status': 'processing', 'requested_by': by_user})
+                                  'reason': reason, 'status': 'requested' if queued else 'processing', 'requested_by': by_user})
+    return p, rf
+
+
+def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> dict:
+    p, rf = _request_refund(conn, payment_id, amount_cents, reason, by_user)
     provider = get_provider(p['provider'])
     try:
         pid = provider.refund(p['provider_payment_id'] or str(p['id']), amount_cents, f"refund-{rf['id']}")
@@ -149,9 +154,18 @@ def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> 
         conn.execute("update refunds set status='failed', error=%s where id=%s", (e.message, rf['id']))
         audit_event(conn, 'refund.failed', 'refunds', rf['id'], details={'error': e.message})
         return {**rf, 'status': 'failed'}
-    conn.execute("update refunds set status='completed', provider_refund_id=%s, completed_at=%s where id=%s",
+    return _finish_refund(conn, p, rf, pid)
+
+
+def _finish_refund(conn, p, rf, pid):
+    amount_cents = rf['amount_cents']
+    by_user = rf['requested_by']
+    reason = rf['reason']
+    done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status='completed'",
+                        (p['id'],)).fetchone()['s']
+    conn.execute("update refunds set status='completed', provider_refund_id=%s, completed_at=%s, attempt_until=null, error=null where id=%s",
                  (pid, timeutil.now(), rf['id']))
-    if amount_cents + done == p['amount_cents']:
+    if amount_cents + done == p['amount_cents'] and p['status'] == 'approved':
         conn.execute("update payments set status='refunded' where id=%s", (p['id'],))
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'approved', 'to_status': 'refunded',
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
@@ -162,6 +176,44 @@ def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> 
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
     audit_event(conn, 'refund.completed', 'refunds', rf['id'], reason=reason)
     return {**rf, 'status': 'completed'}
+
+
+def dispatch_refunds(payment_id=None, *, limit=20):
+    with tx() as conn:
+        rows = conn.execute('''select id from refunds
+                               where (%s::uuid is null or payment_id=%s)
+                                 and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
+                               order by created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
+    return sum(_dispatch_refund(row['id']) for row in rows)
+
+
+def _dispatch_refund(refund_id):
+    with tx() as conn:
+        rf = conn.execute('''update refunds set status='processing', attempt_until=clock_timestamp() + interval '60 seconds'
+                             where id=%s and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
+                             returning *''', (refund_id,)).fetchone()
+        if not rf:
+            return False
+        p = conn.execute('select * from payments where id=%s', (rf['payment_id'],)).fetchone()
+
+    try:
+        provider = get_provider(p['provider'])
+        pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
+    except AppError as error:
+        with tx() as conn:
+            conn.execute('''update refunds set status=%s, error=%s where id=%s and attempt_until=%s''',
+                         ('failed' if error.code == 'mp_refund_error' else 'processing',
+                          error.message, rf['id'], rf['attempt_until']))
+        return False
+
+    with tx() as conn:
+        p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
+        current = conn.execute("select * from refunds where id=%s and status='processing' for update",
+                               (rf['id'],)).fetchone()
+        if not current or current['attempt_until'] != rf['attempt_until']:
+            return False
+        _finish_refund(conn, p, rf, pid)
+    return True
 
 
 def record_webhook(conn, provider: str, dedupe_key: str, payload: dict, signature_valid: bool, topic: str | None,
@@ -194,6 +246,7 @@ def process_mp_notification(data_id: str, webhook_id=None) -> str:
                          (timeutil.now(), webhook_id))
         if result == 'approved':
             reservation_id = conn.execute('select reservation_id from payments where id=%s', (info.external_reference,)).fetchone()['reservation_id']
+    dispatch_refunds(info.external_reference)
     if result == 'approved':
         preparation.refresh_due(reservation_id)
     return result
@@ -218,6 +271,7 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
         res = apply_status(conn, payment_id, outcome, 'webhook', {'simulated': True}, provider_payment_id,
                            p['amount_cents'], p['method'])
         conn.execute("update webhook_events set processing_status='processed', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
+    dispatch_refunds(payment_id)
     if res == 'approved':
         preparation.refresh_due(p['reservation_id'])
     return res

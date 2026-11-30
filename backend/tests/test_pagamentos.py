@@ -253,7 +253,7 @@ def test_webhook_processa_pagamento_durante_manutencao(world, freeze, mp):
         assert one(conn, 'select status from reservations where id=%s', (r['id'],))['status'] == 'confirmed'
 
 
-def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp):
+def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp, monkeypatch):
     from conftest import admin_api
 
     admin, _ = admin_api()
@@ -267,6 +267,15 @@ def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp):
     assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
 
     freeze(at(2, 8, 30))
+    original = payment_providers.SimulatedProvider.refund
+
+    def refund(provider, provider_id, amount, key):
+        with tx() as conn:
+            assert one(conn, 'select status from refunds where payment_id=%s', (pid,))['status'] == 'processing'
+            assert one(conn, 'select pg_try_advisory_xact_lock(50502026) as acquired')['acquired']
+        return original(provider, provider_id, amount, key)
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', refund)
     mp['229'] = ProviderPayment('229', 'approved', 'accredited', pid, 5000, 'pix', approved_at=at(2, 7, 1))
     response = Api().post('/webhooks/mercadopago?data.id=229&type=payment',
                           json={'type': 'payment', 'data': {'id': '229'}}, headers=sign('229'))
