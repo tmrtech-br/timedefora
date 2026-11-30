@@ -96,6 +96,41 @@ def test_erro_ao_iniciar_reserva_nao_interrompe_tick(world, freeze, monkeypatch,
     assert rid in caplog.text
 
 
+def test_resposta_da_preparacao_sobrevive_a_lock_temporario(world, freeze, monkeypatch):
+    import pytest
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    user = login(make_user())
+    rid = reserve(user, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(user, rid).status_code == 200
+    freeze(at(2, 8))
+    entered, respond = Event(), Event()
+    adapter = _ADAPTERS['simulated']
+    original = adapter.prepare_console
+
+    def prepare(*args):
+        entered.set()
+        assert respond.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(adapter, 'prepare_console', prepare)
+    with ThreadPoolExecutor(1) as pool:
+        attempt = pool.submit(preparation.ensure_now, rid)
+        with tx() as conn:
+            try:
+                assert entered.wait(5)
+                conn.execute('select id from reservations where id=%s for update', (rid,))
+            finally:
+                respond.set()
+            with pytest.raises(TimeoutError):
+                attempt.result(timeout=0.3)
+        assert attempt.result(timeout=5) == 'ready'
+    assert _row('select attempts, attempt_until from console_preparations where reservation_id=%s', rid) == {
+        'attempts': 1, 'attempt_until': None,
+    }
+
+
 def test_falha_na_preparacao_nao_consome_tempo_e_avisa_equipe(world, freeze):
     admin, adm_user = admin_api('equipe_prep')
     _ADAPTERS['simulated'].fail_prepare.add(str(world['console']['id']))

@@ -14,7 +14,10 @@ Regras:
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
+
+from psycopg.errors import LockNotAvailable
 
 from ..core import timeutil
 from ..core.db import insert, tx
@@ -180,12 +183,30 @@ def ensure_now(reservation_id) -> str:
     except AdapterError as exc:
         error = exc
 
+    retry_until = time.monotonic() + 5
+    while time.monotonic() < retry_until:
+        try:
+            result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error)
+            if result is not None:
+                return result
+        except LockNotAvailable:
+            pass
+        time.sleep(0.05)
     with tx() as conn:
+        conn.execute('''update console_preparations set attempt_until=null where id=(
+                        select id from console_preparations where id=%s and attempts=%s for update skip locked)''',
+                     attempt)
+    return 'pending'
+
+
+def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error):
+    with tx() as conn:
+        conn.execute("set local lock_timeout='500ms'")
         maintenance.lock(conn, shared=True)
         conn.execute('select id from consoles where id=%s for update', (original['console_id'],))
         r = conn.execute('select * from reservations where id=%s for update skip locked', (reservation_id,)).fetchone()
         if not r:
-            return 'pending'
+            return None
         p = conn.execute('select * from console_preparations where reservation_id=%s for update',
                          (reservation_id,)).fetchone()
         if not p or (p['id'], p['attempts']) != attempt:
