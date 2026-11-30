@@ -137,7 +137,7 @@ def _claim(conn, reservation_id, n):
             attempt_until=clock_timestamp() + interval '30 seconds'
         where id=%s returning attempts
     """, (p['id'],)).fetchone()['attempts']
-    return r, get_adapter(ref.method), ref, payload, attempt
+    return r, get_adapter(ref.method), ref, payload, (p['id'], attempt)
 
 
 def _finish(conn, r, p, adapter, res, error, n):
@@ -188,7 +188,7 @@ def ensure_now(reservation_id) -> str:
             return 'pending'
         p = conn.execute('select * from console_preparations where reservation_id=%s for update',
                          (reservation_id,)).fetchone()
-        if not p or p['attempts'] != attempt:
+        if not p or (p['id'], p['attempts']) != attempt:
             return 'pending'
         conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
         if r['status'] != 'confirmed' or p['status'] != 'pending':

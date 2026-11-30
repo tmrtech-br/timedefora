@@ -46,6 +46,31 @@ def test_atraso_na_preparacao_nao_espera_reserva_seguinte_travada(world, freeze)
         assert pool.submit(extend).result(timeout=5) == at(2, 8, 10)
 
 
+def test_remarcacao_descarta_preparacao_do_horario_anterior(world, freeze):
+    admin, _ = admin_api()
+    user = login(make_user())
+    reserved = reserve(user, world, 10, 'scheduled', at(2, 8))
+    assert reserved.status_code == 201, reserved.text
+    rid = reserved.json()['id']
+    assert pay(user, rid).status_code == 200
+    simulated = _ADAPTERS['simulated']
+    cid = str(world['console']['id'])
+    simulated.fail_prepare.add(cid)
+    freeze(at(2, 8))
+    worker.tick()
+    freeze(at(2, 8, 4))
+    worker.tick()
+    assert _row('select status from reservations where id=%s', rid)['status'] == 'needs_resolution'
+
+    rebooked = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Reserva em horário novo',
+    })
+    assert rebooked.status_code == 200, rebooked.text
+    simulated.fail_prepare.remove(cid)
+    freeze(at(2, 9))
+    assert worker.tick()['sessions_started'] == 1
+
+
 def test_worker_prepara_e_libera_sessao(world, freeze):
     user, rid = _paid(world, freeze, at(2, 8, 0))
     worker.tick()

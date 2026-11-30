@@ -1893,11 +1893,15 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(
             raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
         sl = slots[0]
         agent_capacity.require_runtime_slot(conn, sl.console_id, sl.start, sl.blocked_until, exclude=rid)
+        if one(conn, '''select 1 from console_preparations where reservation_id=%s
+                        and attempt_until > clock_timestamp()''', (rid,)):
+            raise conflict('console_preparing', 'Aguarde a tentativa de preparação em andamento para remarcar.')
         try:
             with conn.transaction():
                 conn.execute("""update reservations set console_id=%s, assignment_id=%s, starts_at=%s, ends_at=%s, blocked_until=%s,
                                 mode='scheduled', status='confirmed', confirmed_at=coalesce(confirmed_at,%s), resolution_notes=%s where id=%s""",
                              (sl.console_id, sl.assignment_id, sl.start, sl.end, sl.blocked_until, timeutil.now(), body.reason, rid))
+                conn.execute('delete from console_preparations where reservation_id=%s', (rid,))
         except psycopg.errors.ExclusionViolation:
             raise conflict('slot_taken', 'Horário acabou de ser ocupado.')
         scheduling.recompute_queue(conn, sl.console_id)
