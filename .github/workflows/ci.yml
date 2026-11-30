@@ -61,6 +61,8 @@ jobs:
       PYTHONPATH: backend:agent
       # Banco descartável do próprio job; não é credencial real.
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/locaplay_test
+      # Os testes comparam horários no fuso da operação; o PostgreSQL do serviço vem em UTC.
+      PGTZ: America/Fortaleza
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
