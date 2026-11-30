@@ -19,7 +19,6 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
           await route.fulfill({ json: [] });
         }
       });
-      await page.goto('/entrar');
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Sistema em manutenção' })).toBeVisible();
       await expect.poll(() => sessionReads).toBeGreaterThan(0);
@@ -28,6 +27,32 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       await expect(page.getByRole('heading', { name: 'Sistema em manutenção' })).toBeHidden({ timeout: 12_000 });
       await expect.poll(() => sessionReads).toBeGreaterThan(readsDuringMaintenance);
       await expect(page.getByRole('link', { name: 'Perfil de jogador_teste' })).toBeVisible();
+    } finally {
+      await page.close();
+    }
+  });
+
+  test(`permite concluir o MFA durante a manutenção em ${device}`, async ({ browser, baseURL }) => {
+    const page = await browser.newPage({ ...devices[device], baseURL });
+    let verified = false;
+    try {
+      await page.route('**/api/**', async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/auth/mfa/verify') verified = true;
+        const json = path === '/api/maintenance' ? { state: 'active' }
+          : path === '/api/me/session' ? { authenticated: true, user: {
+            roles: ['superadmin'], username: 'admin_teste', email_verified: true, mfa_enabled: true, mfa_verified: verified,
+          } } : [];
+        await route.fulfill({ json });
+      });
+
+      await page.goto('/mfa?proximo=/');
+      await expect(page.getByRole('heading', { name: 'Verificação em duas etapas' })).toBeVisible();
+      await page.getByLabel('Código', { exact: true }).fill('123456');
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByRole('link', { name: 'Perfil de admin_teste' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Sistema em manutenção' })).toBeHidden();
     } finally {
       await page.close();
     }
