@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..core import security, timeutil
-from ..core.db import audit_event, insert, tx
+from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
 from . import maintenance, notifications, preparation, scheduling
 from .payment_providers import get_provider
@@ -139,7 +139,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                 'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
                 dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
         else:
-            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None, queued=True)
+            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
@@ -151,7 +151,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     return new_status
 
 
-def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, queued=False):
+def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None):
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
@@ -160,20 +160,26 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, queued=F
     if amount_cents <= 0 or amount_cents + done > p['amount_cents']:
         raise bad_request('invalid_amount', 'Valor de reembolso inválido.')
     rf = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': p['reservation_id'], 'amount_cents': amount_cents,
-                                  'reason': reason, 'status': 'requested' if queued else 'processing', 'requested_by': by_user})
+                                  'reason': reason, 'status': 'requested', 'requested_by': by_user, 'incident_id': incident_id})
     return p, rf
 
 
-def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> dict:
-    p, rf = _request_refund(conn, payment_id, amount_cents, reason, by_user)
-    provider = get_provider(p['provider'])
-    try:
-        pid = provider.refund(p['provider_payment_id'] or str(p['id']), amount_cents, f"refund-{rf['id']}")
-    except AppError as e:
-        conn.execute("update refunds set status='failed', error=%s where id=%s", (e.message, rf['id']))
-        audit_event(conn, 'refund.failed', 'refunds', rf['id'], details={'error': e.message})
-        return {**rf, 'status': 'failed'}
-    return _finish_refund(conn, p, rf, pid)
+def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None) -> dict:
+    _, refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id)
+    return refund_after_commit(conn, refund)
+
+
+def refund_after_commit(conn, refund):
+    def dispatch():
+        _dispatch_refund(refund['id'])
+        with tx() as result_conn:
+            result = result_conn.execute('select status, error, provider_refund_id, completed_at from refunds where id=%s',
+                                         (refund['id'],)).fetchone()
+        if result:
+            refund.update(result)
+
+    after_commit(conn, dispatch)
+    return refund
 
 
 def _finish_refund(conn, p, rf, pid):

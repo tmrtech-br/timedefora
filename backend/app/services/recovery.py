@@ -125,8 +125,6 @@ def refund(conn, user, r: dict) -> dict:
         raise conflict('not_refundable', 'Não há valor a estornar para esta reserva.')
     rf = payments.create_refund(conn, el['payment_id'], el['refund_cents'],
                                 'Falha da plataforma: estorno escolhido pelo cliente.', user.user_id)
-    if r['status'] == 'needs_resolution':
-        conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
     conn.execute("update reservations set resolution_notes=%s where id=%s",
                  (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado.", r['id']))
     return rf

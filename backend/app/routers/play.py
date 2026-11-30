@@ -293,7 +293,7 @@ def reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(verifi
 def platform_refund(rid: uuid.UUID, p: Principal = Depends(verified_user)):
     with tx() as conn:
         rf = recovery.refund(conn, p, _own_reservation(conn, rid, p))
-        return {'status': rf['status'], 'amount_cents': rf['amount_cents']}
+    return {'status': rf['status'], 'amount_cents': rf['amount_cents']}
 
 
 @router.post('/reservations/{rid}/join')

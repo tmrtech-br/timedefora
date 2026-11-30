@@ -2012,7 +2012,10 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
             ceiling = (r['total_cents'] * r['owner_share_bps'] + 5000) // 10000
             if body.owner_fault != 'console' or body.owner_approved_cents > ceiling:
                 raise unprocessable('invalid_settlement_amount', 'O valor aprovado deve respeitar a parcela da reserva e a causa do incidente.')
-        if compensation == 'refund' and i['reservation_id']:
+        refund = one(conn, "select * from refunds where incident_id=%s and status <> 'failed'", (iid,))
+        if refund and refund['status'] != 'completed':
+            payments.refund_after_commit(conn, refund)
+        if refund is None and compensation == 'refund' and i['reservation_id']:
             pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (i['reservation_id'],))
             if pay:
                 amount = body.refund_cents or pay['amount_cents']
@@ -2023,19 +2026,32 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
                     ''', (pay['id'],))['amount']
                     amount = pay['amount_cents'] - refunded
                 if amount > 0:
-                    refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente', p.user_id)
-                    if refund['status'] == 'failed':
-                        return {'ok': False, 'message': 'O provedor recusou o estorno. O incidente permanece aberto.'}
-        conn.execute('''
-            update service_incidents set resolved_at=%s, compensation=%s, compensation_notes=%s,
-              owner_fault=%s, owner_approved_cents=%s where id=%s
-        ''', (timeutil.now(), compensation, body.compensation_notes, body.owner_fault if owned else None,
-              body.owner_approved_cents if owned else None, iid))
-        if owned:
-            owner_settlements.refresh(conn, i['reservation_id'])
-        audit_event(conn, 'incident.resolved', 'service_incidents', iid, reason=body.compensation_notes,
-                    details={'compensation': compensation, 'owner_fault': body.owner_fault})
+                    refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente',
+                                                    p.user_id, incident_id=iid)
+        if refund is None or refund['status'] == 'completed':
+            _record_incident_resolution(conn, iid, i, body, compensation, owned)
+            return {'ok': True}
+
+    if refund['status'] != 'completed':
+        return {'ok': False, 'message': 'O estorno ainda não foi confirmado. O incidente permanece aberto.'}
+    with tx() as conn:
+        current = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
+        if current and current['resolved_at'] is None:
+            _record_incident_resolution(conn, iid, current, body, compensation, owned)
     return {'ok': True}
+
+
+def _record_incident_resolution(conn, iid, i, body, compensation, owned):
+    conn.execute('''
+        update service_incidents set resolved_at=%s, compensation=%s, compensation_notes=%s,
+          owner_fault=%s, owner_approved_cents=%s where id=%s
+    ''', (timeutil.now(), compensation, body.compensation_notes, body.owner_fault if owned else None,
+          body.owner_approved_cents if owned else None, iid))
+    if owned:
+        owner_settlements.refresh(conn, i['reservation_id'])
+    audit_event(conn, 'incident.resolved', 'service_incidents', iid, reason=body.compensation_notes,
+                details={'compensation': compensation, 'owner_fault': body.owner_fault})
+
 
 
 # ================================================================== financeiro
@@ -2056,7 +2072,8 @@ class RefundIn(BaseModel):
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        return jsonable(payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id))
+        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id)
+    return jsonable(refund)
 
 
 @router.post('/payments/{pid}/reconcile')

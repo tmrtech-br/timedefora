@@ -307,3 +307,31 @@ def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp, 
     with tx() as conn:
         assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'refunded'
         assert one(conn, 'select id from game_sessions where reservation_id=%s', (rid,)) is None
+
+
+def test_estorno_com_resposta_perdida_reutiliza_a_mesma_chave(world, monkeypatch):
+    from app.core.errors import AppError
+    from app.services import payments
+
+    player = login(make_user())
+    rid = reserve(player, world, 30, 'scheduled', at(2, 9)).json()['id']
+    assert pay(player, rid).status_code == 200
+    keys = []
+
+    def refund(provider, provider_id, amount, key):
+        keys.append(key)
+        if len(keys) == 1:
+            raise AppError(502, 'mp_unreachable', 'Resposta de teste perdida')
+        return 'refund-test'
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', refund)
+    with tx() as conn:
+        p = one(conn, 'select id, amount_cents from payments where reservation_id=%s', (rid,))
+        result = payments.create_refund(conn, p['id'], p['amount_cents'], 'Estorno de teste', None)
+    assert result['status'] == 'processing'
+    assert payments.dispatch_refunds(p['id']) == 0
+    with tx() as conn:
+        conn.execute("update refunds set attempt_until=clock_timestamp() - interval '1 second' where id=%s", (result['id'],))
+    assert payments.dispatch_refunds(p['id']) == 1
+    assert payments.dispatch_refunds(p['id']) == 0
+    assert keys == [f"refund-{result['id']}"] * 2

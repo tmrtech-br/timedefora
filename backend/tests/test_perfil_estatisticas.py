@@ -17,10 +17,22 @@ def _refund(payment, amount_cents):
         payments.create_refund(conn, payment['id'], amount_cents, 'teste', None)
 
 
-def test_total_gasto_nao_fica_negativo_apos_reembolso_total(world):
+def test_total_gasto_nao_fica_negativo_apos_reembolso_total(world, monkeypatch):
+    from app.services.payment_providers import SimulatedProvider
+
     api = login(make_user('reembolsado'))
     payment = _paid(api, world)
     assert api.get('/me/stats').json()['total_spent_cents'] == payment['amount_cents']
+
+    original = SimulatedProvider.refund
+
+    def refund(provider, provider_id, amount, key):
+        with tx() as conn:
+            assert one(conn, 'select status from payments where id=%s for update nowait', (payment['id'],))
+            assert one(conn, 'select status from refunds where payment_id=%s', (payment['id'],)) == {'status': 'processing'}
+        return original(provider, provider_id, amount, key)
+
+    monkeypatch.setattr(SimulatedProvider, 'refund', refund)
 
     _refund(payment, payment['amount_cents'])
 
