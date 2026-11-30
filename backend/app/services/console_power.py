@@ -91,18 +91,21 @@ def standby_if_idle(console_id, reservation_id=None) -> bool:
     """Reserva expirou/cancelada (console pode ter sido acordado à toa): hiberna se ninguém for usar."""
     with tx() as conn:
         ref = console_ref(conn, console_id)
-        if ref.method in ('unconfigured', 'simulated') or not should_standby(conn, ref, console_id):
+        if ref.method in ('unconfigured', 'simulated'):
             return False
+        standby = should_standby(conn, ref, console_id)
+        if not standby and not reservation_id:
+            return False  # sem escopo, não encerrar o trabalho de outra operação
         table, record_id = ('reservations', reservation_id) if reservation_id else ('consoles', console_id)
         agent_audit.record(conn, 'agent.stop.requested', table, record_id,
                            console_id=console_id, reservation_id=reservation_id, once=bool(reservation_id))
     try:
-        res = get_adapter(ref.method).stop_preparation(ref, str(reservation_id or ''))
+        res = get_adapter(ref.method).stop_preparation(ref, str(reservation_id or ''), standby=standby)
         log.info('console %s ocioso: %s', console_id, res.message[:120])
         with tx() as conn:
             agent_audit.record(conn, 'agent.stop.finished' if res.ok else 'agent.stop.failed', table, record_id,
                                console_id=console_id, reservation_id=reservation_id, once=bool(reservation_id))
-        return bool(res.ok and (res.data is None or res.data.get('standby', True)))
+        return bool(standby and res.ok and (res.data is None or res.data.get('standby', True)))
     except AdapterError as e:
         with tx() as conn:
             agent_audit.record(conn, 'agent.stop.failed', table, record_id,

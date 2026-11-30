@@ -650,10 +650,12 @@ class ConsoleRuntime:
     def disconnect(self) -> None:
         self.disconnect_if_idle()
 
-    def disconnect_if_idle(self) -> bool:
-        allowed, j = self._cancel_idle()
+    def disconnect_if_idle(self, reservation_id=None, preparation_only=False) -> bool:
+        allowed, j = self._cancel_idle(reservation_id, preparation_only)
         if not allowed:
             return False
+        if preparation_only and reservation_id and j is None:
+            return True  # preparo já descartado; não tocar numa conexão sem esse trabalho
         if j and j.thread:
             j.thread.join()
         with self._operations, self._lock:

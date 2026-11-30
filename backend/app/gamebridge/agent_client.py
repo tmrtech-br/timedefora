@@ -82,8 +82,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         # standby=True: o agente pede repouso ao console (hoje só na rota PSN) e encerra a conexão.
         return self._res(self._call(ref, 'stream/stop', {'session_id': session_id, 'standby': bool(standby), 'keep_connected': keep_connected},
                                     timeout=15.0 if standby else None))
-    def stop_preparation(self, ref, reservation_id=''):
-        return self._res(self._call(ref, 'stream/stop', {'session_id': '', 'standby': True,
+    def stop_preparation(self, ref, reservation_id='', *, standby=True):
+        return self._res(self._call(ref, 'stream/stop', {'session_id': '', 'standby': bool(standby),
                               'preparation_only': True, 'reservation_id': str(reservation_id or '')}, timeout=15.0))
 
     def get_stream_status(self, ref, session_id): return self._res(self._call(ref, 'stream/status', {'session_id': session_id}))
