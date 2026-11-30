@@ -124,6 +124,16 @@ def test_native_internet_ps4_uses_linked_account_without_device_uid(monkeypatch)
     assert 'psn_account_id' in missing.json()['fields']
 
     config['psn_account_id'] = str(account['id'])
+    with tx() as conn:
+        conn.execute("update psn_accounts set agent_action='delete', agent_action_until=clock_timestamp() where id=%s",
+                     (account['id'],))
+    pending = admin.put(ps4_url, json=config)
+    assert pending.status_code == 409, pending.text
+    assert pending.json()['code'] == 'psn_operation_pending'
+    listed = admin.get('/admin/psn-accounts').json()[0]
+    assert listed['agent_action'] == 'delete'
+    with tx() as conn:
+        conn.execute('update psn_accounts set agent_action=null, agent_action_until=null where id=%s', (account['id'],))
     result = admin.put(ps4_url, json=config)
     assert result.status_code == 200, result.text
     assert result.json()['connection']['psn_device_uid'] is None

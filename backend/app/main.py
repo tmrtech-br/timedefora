@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg.errors import CheckViolation
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
@@ -140,8 +141,12 @@ async def validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse({'detail': 'Verifique os dados enviados.', 'code': 'validation_error', 'fields': fields}, status_code=422)
 
 
+@app.exception_handler(CheckViolation)
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
+    if isinstance(exc, CheckViolation) and exc.diag.message_primary == 'Existe uma operação pendente para a conta PSN.':
+        return JSONResponse({'detail': 'Retome a operação pendente em Contas PSN antes de vincular esta conta.',
+                             'code': 'psn_operation_pending'}, status_code=409)
     log.exception('Erro não tratado (request_id=%s)', request_id_var.get())
     return JSONResponse({'detail': 'Erro interno. Tente novamente.', 'code': 'internal_error', 'request_id': request_id_var.get()},
                         status_code=500)
