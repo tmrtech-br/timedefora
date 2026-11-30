@@ -55,7 +55,7 @@ class FlowResult:
 
 
 def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, read_screen,
-                sleep, check, max_tiles=5, settle=2) -> bool:
+                sleep, check, max_tiles=5, settle=2, navigation_budget=lambda minimum: True) -> bool:
     """Retomada durante sessão: somente menu reconhecido, sem PS/perfil/fechamento.
 
     Reutiliza nome/ID e reconhecimento do fluxo de preparo. Não executa scripts
@@ -86,6 +86,8 @@ def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, 
         if previous is not None and focus == previous:
             return False  # toque perdido/fim da fila: não insistir
         if names_match(focus, target):
+            if not navigation_budget(8):  # toque, confirmação por rede, estabilização e imagem
+                return False
             pad.press('cross', HOLD)
             sleep(2)
             # Nunca confirmar um diálogo de fechamento que possa ter surgido.
@@ -95,6 +97,8 @@ def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, 
                 return False
             sleep(settle)
             return bool(frame_ok())
+        if not navigation_budget(15):  # outro ícone ainda exige presença, OCR e confirmação
+            return False
         pad.press('dpad_right', HOLD)
         previous = focus
         sleep(1)

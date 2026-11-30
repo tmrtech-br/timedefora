@@ -82,7 +82,8 @@ def test_home_requires_positive_signature_without_destructive_dialog(focus, line
 def test_runtime_unknown_screen_never_uses_free_script(monkeypatch):
     rt, link = runtime(monkeypatch)
     monkeypatch.setattr(rt, 'MONITOR_INTERVAL', 100)
-    rt.start_job(target(), 'prepare', {'slug': 'a', 'launch': {'steps': ['ps', 'cross']}, 'reservation_id': 'paid'})
+    rt.start_job(target(), 'prepare', {'slug': 'a', 'launch': {'steps': ['ps', 'cross']}, 'reservation_id': 'paid',
+                                     'title_id': 'CUSA00001', 'title': 'Far Cry 5', 'reconnect_timeout_seconds': 120})
     assert rt.start_session('s1')[0]
     monkeypatch.setattr(rt, '_focused_name', lambda: 'Far Cry 5')
     monkeypatch.setattr(rt, '_screen_text', lambda: ['Far Cry 5'])
@@ -100,7 +101,8 @@ def test_runtime_opening_error_with_video_returns_control(monkeypatch):
     import consoleagent.standard_flow as flow
     rt, link = runtime(monkeypatch)
     monkeypatch.setattr(rt, 'MONITOR_INTERVAL', 100)
-    rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'paid'})
+    rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'paid', 'title_id': 'CUSA00001',
+                                     'title': 'Far Cry 5', 'reconnect_timeout_seconds': 120})
     assert rt.start_session('s1')[0]
     monkeypatch.setattr(rt, '_focused_name', lambda: 'Novidades')
     monkeypatch.setattr(rt, '_screen_text', lambda: ['Novidades', 'Iniciar'])
@@ -122,7 +124,8 @@ def test_slow_ocr_cannot_hold_player_or_prevent_revoke(monkeypatch, cancel):
     import time
     rt, link = runtime(monkeypatch)
     monkeypatch.setattr(rt, 'MONITOR_INTERVAL', 100)
-    rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'paid'})
+    rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'paid', 'title_id': 'CUSA00001',
+                                     'title': 'Far Cry 5', 'reconnect_timeout_seconds': 120})
     assert rt.start_session('s1')[0]
     entered, release = threading.Event(), threading.Event()
     def slow():
@@ -132,7 +135,10 @@ def test_slow_ocr_cannot_hold_player_or_prevent_revoke(monkeypatch, cancel):
     monkeypatch.setattr(rt, '_focused_name', slow)
     link.stop()
     rt.stream_status()
-    rt._down_since = time.monotonic() - 12.8  # prazo mínimo 15 s, reserva 2 s para liberar
+    # Escala o teto para testar expiração/cancelamento sem esperar 45 s reais.
+    monkeypatch.setattr(rt, 'REOPEN_LIMIT', .2)
+    monkeypatch.setattr(rt, 'REOPEN_MIN_START', .1)
+    rt._down_since = time.monotonic()
     job = rt.start_job(target(), 'connect', wait=0)
     try:
         assert entered.wait(1)

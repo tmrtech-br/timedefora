@@ -135,6 +135,9 @@ class ConsoleRuntime:
     MONITOR_INTERVAL = 1.0
     RECONNECT_INTERVAL = 5.0
     RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
+    REOPEN_LIMIT = 45.0
+    REOPEN_OBSERVATION_MARGIN = 8.0  # polling 2 s + consulta 5 s + aplicação 1 s
+    REOPEN_MIN_START = 15.0
 
     def __init__(self, cfg: AgentConfig, deps: Deps):
         self.cfg, self.d = cfg, deps
@@ -626,7 +629,11 @@ class ConsoleRuntime:
             timeout = max(15, min(300, float(game.get('reconnect_timeout_seconds') or 15)))
         except (TypeError, ValueError):
             timeout = 15
-        until = min(time.monotonic() + 12, (self._down_since or time.monotonic()) + timeout - 2)
+        now = time.monotonic()
+        down_since = self._down_since if self._down_since is not None else now
+        until = min(now + self.REOPEN_LIMIT, down_since + timeout - self.REOPEN_OBSERVATION_MARGIN)
+        if until - now < self.REOPEN_MIN_START:
+            return 'Tempo insuficiente para reabrir; controle devolvido sem navegar.'
 
         def check():
             self._check_cancelled()
@@ -677,7 +684,8 @@ class ConsoleRuntime:
             opened = resume_game(pad, state, lambda: read(lambda: self.link.frame().ok), str(game.get('title_id') or ''),
                                  target=str(game.get('title_name') or game.get('title') or ''),
                                  read_name=lambda: read(self._focused_name), read_screen=lambda: read(self._screen_text),
-                                 sleep=sleep, check=check, max_tiles=int(game.get('max_tiles') or 5))
+                                 sleep=sleep, check=check, max_tiles=int(game.get('max_tiles') or 5),
+                                 navigation_budget=lambda minimum: until - time.monotonic() >= minimum)
             self._check_cancelled()
             return 'Jogo reaberto.' if opened else 'Abertura não confirmada; controle devolvido ao jogador.'
         except Cancelled:
