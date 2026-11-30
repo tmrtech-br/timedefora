@@ -17,7 +17,7 @@ from ..core.errors import conflict, not_found
 from . import notifications, payments, scheduling
 from .settings_store import get_settings
 
-MAX_OTHER_GAMES = 6
+MAX_RECOVERY_OPTIONS = 12
 
 
 def _root(conn, r: dict) -> dict:
@@ -81,24 +81,18 @@ def options(conn, r: dict) -> dict:
     if not el:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação ou estorno disponível.')
     minutes = el['minutes']
-    same = scheduling.find_slots(conn, r['game_id'], minutes, 'queue') if minutes else []
-    other = []
-    if minutes and not same:
-        games = conn.execute('''select id, title, slug, cover_url from games where status='published' and deleted_at is null
-                                and id<>%s order by title''', (r['game_id'],)).fetchall()
-        for g in games:
-            if len(other) >= MAX_OTHER_GAMES:
-                break
-            slots = scheduling.find_slots(conn, g['id'], minutes, 'queue')
-            if slots:
-                other.append({'game_id': str(g['id']), 'title': g['title'], 'slug': g['slug'], 'cover_url': g['cover_url'],
-                              'starts_at': slots[0].start.isoformat(), 'console': slots[0].console_name})
+    slots = scheduling.recovery_queue_slots(conn, minutes) if minutes else []
+    slots.sort(key=lambda pair: (str(pair[0]['game_id']) != str(r['game_id']), pair[1].start, pair[1].console_code, pair[0]['title']))
+    suggestions = [{'game_id': str(g['game_id']), 'title': g['title'], 'slug': g['slug'], 'cover_url': g['cover_url'],
+                    'starts_at': slot.start.isoformat(), 'console': slot.console_name, 'console_id': slot.console_id}
+                   for g, slot in slots[:MAX_RECOVERY_OPTIONS]]
+    same = next((o for o in suggestions if o['game_id'] == str(r['game_id'])), None)
+    other = [o for o in suggestions if o['game_id'] != str(r['game_id'])]
     return {'minutes': minutes, 'refund_cents': el['refund_cents'],
-            'same_game': ({'starts_at': same[0].start.isoformat(), 'console': same[0].console_name} if same else None),
-            'other_games': other}
+            'same_game': same, 'other_games': other, 'suggestions': suggestions}
 
 
-def reschedule(conn, user, r: dict, game_id=None) -> dict:
+def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_starts_at=None) -> dict:
     from . import maintenance
 
     maintenance.require_booking_open(conn)
@@ -109,13 +103,19 @@ def reschedule(conn, user, r: dict, game_id=None) -> dict:
     game_id = game_id or r['game_id']
     game = conn.execute("select * from games where id=%s and status='published' and deleted_at is null", (game_id,)).fetchone()
     if not game:
+        if console_id is not None or expected_starts_at is not None:
+            raise conflict('recovery_slot_changed', 'Esta vaga mudou. Confira as sugestões atualizadas e escolha novamente.')
         raise not_found('Jogo indisponível.')
     st = get_settings(conn)
     scheduling.expire_stale_holds(conn)
-    slots = scheduling.find_slots(conn, game['id'], el['minutes'], 'queue', lock=True)
+    slots = scheduling.find_slots(conn, game['id'], el['minutes'], 'queue', console_id=console_id, lock=True)
+    if expected_starts_at is not None:
+        slots = [slot for slot in slots if slot.start <= expected_starts_at]
     s = next((slot for slot in slots if scheduling.runtime_slot_available(
         conn, slot.console_id, slot.start, slot.blocked_until)), None)
     if s is None:
+        if console_id is not None or expected_starts_at is not None:
+            raise conflict('recovery_slot_changed', 'Esta vaga mudou. Confira as sugestões atualizadas e escolha novamente.')
         raise conflict('no_availability', 'Não há horário livre agora para esta duração. Escolha outro jogo ou o estorno.')
     inventory = conn.execute('select owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
     n = timeutil.now()

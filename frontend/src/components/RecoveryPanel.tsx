@@ -6,10 +6,12 @@ import { Alert } from '@/components/ui';
 import { ApiError, get, post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 
+type Suggestion = { game_id: string; title: string; starts_at: string; console: string; console_id: string };
 type Options = {
   minutes: number; refund_cents: number;
-  same_game: { starts_at: string; console: string } | null;
-  other_games: { game_id: string; title: string; slug: string; cover_url: string | null; starts_at: string; console: string }[];
+  same_game: Suggestion | null;
+  other_games: Suggestion[];
+  suggestions: Suggestion[];
 };
 
 /** Falha da plataforma: o cliente escolhe remarcar (sem custo) ou receber o estorno. */
@@ -20,25 +22,37 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
   useEffect(() => {
-    get<Options>(`/reservations/${reservationId}/recovery`).then(setOpts)
-      .catch((e) => setErr(e instanceof ApiError ? e.message : 'Não foi possível carregar as opções.'));
+    let active = true;
+    get<Options>(`/reservations/${reservationId}/recovery`).then((value) => { if (active) setOpts(value); })
+      .catch((e) => { if (active) setErr(e instanceof ApiError ? e.message : 'Não foi possível carregar as opções.'); });
+    return () => { active = false; };
   }, [reservationId]);
 
-  async function reschedule(gameId?: string) {
+  async function reschedule(option: Suggestion) {
     setBusy(true); setErr('');
     try {
-      const r = await post<{ reservation_id: string; code: string }>(`/reservations/${reservationId}/reschedule`, gameId ? { game_id: gameId } : {});
+      const r = await post<{ reservation_id: string; code: string }>(`/reservations/${reservationId}/reschedule`, {
+        game_id: option.game_id, console_id: option.console_id, expected_starts_at: option.starts_at });
       router.push(`/sessoes/${r.reservation_id}`);
-    } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível remarcar.'); setBusy(false); }
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Não foi possível remarcar.');
+      if (e instanceof ApiError && e.code === 'recovery_slot_changed') {
+        setOpts(null);
+        try { setOpts(await get<Options>(`/reservations/${reservationId}/recovery`)); }
+        catch { setErr('Não foi possível atualizar as sugestões. Recarregue a página para escolher novamente.'); }
+      }
+      setBusy(false);
+    }
   }
   async function refund() {
     setBusy(true); setErr('');
     try {
       const r = await post<{ status: string; amount_cents: number }>(`/reservations/${reservationId}/platform-refund`);
+      if (r.status === 'failed') { setErr('O estorno foi recusado. Você pode tentar novamente ou escolher remarcar.'); return; }
       setDone(r.status === 'completed' ? `Estorno de ${money(r.amount_cents)} enviado para o seu Pix. Pode levar alguns minutos para aparecer.`
         : 'Estorno solicitado. Nossa equipe vai concluir e você será avisado.');
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível solicitar o estorno.'); }
-    setBusy(false);
+    finally { setBusy(false); }
   }
 
   if (done) return <Alert kind="ok">{done}</Alert>;
@@ -51,15 +65,12 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
       {err && <Alert kind="error">{err}</Alert>}
       {!opts && !err && <p className="small muted" role="status">Procurando o horário livre mais próximo…</p>}
       {opts && <>
-        {opts.same_game ? (
-          <button className="btn primary" disabled={busy} onClick={() => reschedule()}>
-            <CalendarClock size={16} aria-hidden />Remarcar {gameTitle}: {dateTime(opts.same_game.starts_at)} ({opts.minutes} min, {opts.same_game.console})
-          </button>
-        ) : opts.minutes > 0 && <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
+        {!opts.same_game && opts.minutes > 0 && <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
           {opts.other_games.length ? ' Você pode usar o crédito em outro jogo:' : ''}</Alert>}
-        {!opts.same_game && opts.other_games.map((g) => (
-          <button key={g.game_id} className="btn" disabled={busy} onClick={() => reschedule(g.game_id)}>
-            <Gamepad2 size={16} aria-hidden />{g.title}: {dateTime(g.starts_at)} ({opts.minutes} min)
+        {opts.suggestions.map((g, i) => (
+          <button key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} disabled={busy} onClick={() => reschedule(g)}>
+            {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
+            Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})
           </button>))}
         {opts.refund_cents > 0 && <button className="btn" disabled={busy} onClick={refund}>
           <Undo2 size={16} aria-hidden />Prefiro o estorno de {money(opts.refund_cents)} via Pix</button>}

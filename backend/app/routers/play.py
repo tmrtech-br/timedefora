@@ -264,6 +264,8 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
 
 class RescheduleIn(BaseModel):
     game_id: uuid.UUID | None = None
+    console_id: uuid.UUID | None = None
+    expected_starts_at: datetime | None = None
 
 
 def _own_reservation(conn, rid, p) -> dict:
@@ -283,7 +285,9 @@ def recovery_options(rid: uuid.UUID, p: Principal = Depends(verified_user)):
 @router.post('/reservations/{rid}/reschedule')
 def reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
     with tx() as conn:
-        new = recovery.reschedule(conn, p, _own_reservation(conn, rid, p), body.game_id)
+        if body.expected_starts_at is not None and body.expected_starts_at.tzinfo is None:
+            raise bad_request('invalid_start', 'O início esperado deve conter o fuso horário.')
+        new = recovery.reschedule(conn, p, _own_reservation(conn, rid, p), body.game_id, body.console_id, body.expected_starts_at)
     background.add_task(preparation.refresh_due, new['id'])
     return {'reservation_id': str(new['id']), 'code': new['code'], 'starts_at': new['starts_at'].isoformat()}
 
