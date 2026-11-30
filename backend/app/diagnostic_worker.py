@@ -28,11 +28,11 @@ def _claim():
         ''', (now, now - timedelta(minutes=20)))
         job = one(conn, '''
             select j.id, j.console_id from console_diagnostic_runs j
-            where j.status='queued' and not exists (
+            where j.status='queued' and (j.retry_after is null or j.retry_after <= %s) and not exists (
                 select 1 from game_sessions s where s.console_id=j.console_id and s.status in ('ready','active')
             )
             order by j.created_at limit 1 for update of j skip locked
-        ''')
+        ''', (now,))
         if not job:
             return None
         try:
@@ -41,12 +41,11 @@ def _claim():
             if exc.code not in ('agent_capacity', 'agent_runtime_capacity'):
                 raise
             conn.execute('''
-                update console_diagnostic_runs set status='failed', error=%s, finished_at=%s,
-                    pairing_code_enc=null where id=%s
-            ''', (exc.message, now, job['id']))
+                update console_diagnostic_runs set retry_after=%s, error=%s where id=%s
+            ''', (now + timedelta(seconds=15), exc.message, job['id']))
             return None
         return one(conn, '''
-            update console_diagnostic_runs set status='running', started_at=%s where id=%s
+            update console_diagnostic_runs set status='running', started_at=%s, retry_after=null, error=null where id=%s
             returning id, console_id, requested_by, pairing_code_enc, test_type
         ''', (now, job['id']))
 

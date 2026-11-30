@@ -1,6 +1,64 @@
-﻿"""Contagem de consoles distintos em intervalos sobrepostos."""
+"""Contagem de consoles distintos em intervalos sobrepostos."""
 from app.services.agent_capacity import occupancy
 from conftest import at
+
+
+def _console(conn, world, code, *, agent=True, status='online', starts=None, ends=None):
+    from app.core.db import insert
+
+    aid = world['agent']['id'] if agent else None
+    console = insert(conn, 'consoles', {'code': code, 'name': code, 'platform_id': world['platform']['id'],
+                                        'status': status, 'agent_id': aid})
+    insert(conn, 'console_connection_configs', {'console_id': console['id'], 'method': 'simulated',
+                                                'agent_id': aid, 'connection_status': 'online',
+                                                'validated_at': at(2, 7), 'video_validated_at': at(2, 7),
+                                                'audio_validated_at': at(2, 7), 'control_validated_at': at(2, 7),
+                                                'heartbeat_validated_at': at(2, 7)})
+    if status == 'online':
+        conn.execute('update consoles set is_published=true where id=%s', (console['id'],))
+    if starts:
+        insert(conn, 'console_game_assignments', {'console_id': console['id'], 'game_id': world['game']['id'],
+                                                 'starts_at': starts, 'ends_at': ends})
+    return console
+
+
+def test_diagnostico_e_reserva_contam_um_unico_console(world, freeze):
+    from app.core.db import insert, tx
+    from app.services.agent_capacity import require_diagnostic_slot, require_runtime_slot
+    from conftest import login, make_user, reserve
+
+    user = make_user()
+    reservation = reserve(login(user), world, 10, 'scheduled', at(2, 8, 15))
+    assert reservation.status_code == 201, reservation.text
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        cid = world['console']['id']
+        require_diagnostic_slot(conn, cid)
+        insert(conn, 'console_diagnostic_runs', {'console_id': cid, 'requested_by': user['id'],
+                                                 'status': 'running', 'started_at': at(2, 8)})
+        require_runtime_slot(conn, cid, at(2, 8, 15), at(2, 8, 30))
+
+
+def test_diagnostico_aguarda_capacidade_sem_bloquear_outro_agente(world, freeze):
+    from app.core.db import insert, one, tx
+    from app.diagnostic_worker import _claim
+    from conftest import make_user
+
+    user = make_user()
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        busy = _console(conn, world, 'ESPERA')
+        free = _console(conn, world, 'OUTRO', agent=False)
+        waiting = insert(conn, 'console_diagnostic_runs', {'console_id': busy['id'], 'requested_by': user['id'],
+                                                         'created_at': at(2, 7)})
+        available = insert(conn, 'console_diagnostic_runs', {'console_id': free['id'], 'requested_by': user['id'],
+                                                           'created_at': at(2, 7, 1)})
+    claimed = _claim() or _claim()
+    assert claimed and claimed['id'] == available['id']
+    with tx() as conn:
+        assert one(conn, 'select status from console_diagnostic_runs where id=%s', (waiting['id'],))['status'] == 'queued'
 
 
 def test_conta_consoles_distintos_e_respeita_fronteiras():

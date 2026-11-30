@@ -203,7 +203,7 @@ def require_runtime_slot(conn, console_id, starts, ends, *, exclude=None):
         and j.status in ('running','cancelling') and j.started_at + interval '20 minutes' > %s
     ''', (agent_id, start))
     for run in running:
-        spans['diagnostic:' + str(run['console_id'])].append((
+        spans[str(run['console_id'])].append((
             max(start, run['started_at']), min(ends, run['started_at'] + timedelta(minutes=20)),
         ))
     spans[str(console_id)].append((start, ends))
@@ -234,7 +234,8 @@ def require_diagnostic_slot(conn, console_id):
             spans[code].append((max(now, band['starts_at']), min(deadline, band['ends_at'])))
     for run in running:
         spans[run['code']].append((now, deadline))
-    spans['diagnostic:' + str(console_id)].append((now, deadline))
+    target = one(conn, 'select code from consoles where id=%s', (console_id,))
+    spans[target['code']].append((now, deadline))
     require_runtime_slot(conn, console_id, now, deadline)
     if any(len(band['consoles']) > capacity for band in occupancy(spans)):
         raise conflict('agent_capacity', 'Aguarde uma faixa com capacidade livre para iniciar o diagnóstico.',
