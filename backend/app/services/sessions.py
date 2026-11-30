@@ -4,6 +4,7 @@
 - Um único controlador por console (índice único parcial em game_sessions).
 - O fim do tempo é aplicado pelo SERVIDOR (worker) mesmo sem navegador aberto; comandos após o fim são recusados.
 """
+import logging
 from datetime import timedelta
 
 from psycopg.types.json import Jsonb
@@ -15,6 +16,8 @@ from ..gamebridge import AdapterError, get_adapter
 from . import console_power, notifications, owner_settlements, preparation, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
+
+log = logging.getLogger('locaplay.sessions')
 
 
 def _event(conn, session_id, kind: str, details: dict | None = None) -> None:
@@ -225,8 +228,11 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     used = 0
     if s['first_connected_at']:
         used = int((min(n, s['contract_ends_at']) - s['first_connected_at']).total_seconds())
-    conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s where id=%s""",
-                 (status, n, reason, max(0, used), s['id']))
+    changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
+                           agent_cleanup_pending=true where id=%s and status in ('ready','active')""",
+                           (status, n, reason, max(0, used), s['id'])).rowcount
+    if not changed:
+        return
     conn.execute("update session_input_tokens set revoked_at=%s, revoke_reason=%s where session_id=%s and revoked_at is null",
                  (n, reason, s['id']))
     conn.execute("update session_connections set disconnected_at=%s, disconnect_reason='session_end' where session_id=%s and disconnected_at is null",
@@ -235,32 +241,11 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     conn.execute('update reservations set status=%s where id=%s and status in (%s,%s)', (new_res_status, s['reservation_id'], 'active', 'confirmed'))
     _event(conn, s['id'], 'ended', {'reason': reason})
     owner_settlements.refresh(conn, s['reservation_id'])
-    ref = console_ref(conn, s['console_id'])
-    try:
-        a = get_adapter(ref.method)
-    except AdapterError:
-        a = None
-    if a is not None:
-        try:
-            a.revoke_input(ref, str(s['id']))
-        except AdapterError:
-            pass  # tokens já revogados no banco: autoridade final é o servidor
     # Reserva concluída deixa de ocupar a agenda (status fora de OCCUPYING): o restante do intervalo fica livre.
     scheduling.recompute_queue(conn, s['console_id'])
     if reason in ('user_ended', 'admin', 'failure', 'no_show'):
         scheduling.compact_queue(conn, s['console_id'])
     nxt = _continue_with_next(conn, s, n) if reason == 'time_up' else None
-    if a is not None:
-        try:
-            # Depois de reorganizar a fila: a próxima reserva pode ter sido antecipada.
-            # Continuação: o console segue ligado e com o jogo aberto (should_standby vê a nova sessão).
-            standby = should_standby(conn, ref, s)
-            if not standby and (nxt or console_power.keep_connected_for_next(conn, ref, s['console_id'], s['reservation_id'])):
-                a.stop_stream(ref, str(s['id']), keep_connected=True)
-            else:
-                a.stop_stream(ref, str(s['id']), standby=standby)
-        except AdapterError:
-            pass
     if nxt:
         _event(conn, s['id'], 'continued', {'reservation_id': str(nxt['reservation_id']), 'session_id': str(nxt['id'])})
     r = conn.execute('select r.code, g.title from reservations r join games g on g.id=r.game_id where r.id=%s', (s['reservation_id'],)).fetchone()
@@ -270,12 +255,68 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
         dedupe=f"session_ended:{s['id']}", link='/sessoes')
 
 
+def dispatch_agent_cleanup(session_id=None, *, limit=50):
+    with tx() as conn:
+        rows = conn.execute("""select id from game_sessions where agent_cleanup_pending
+                               and (%s::uuid is null or id=%s)
+                               and (agent_cleanup_attempt_until is null or agent_cleanup_attempt_until <= clock_timestamp())
+                               order by ended_at limit %s""", (session_id, session_id, limit)).fetchall()
+    for row in rows:
+        try:
+            _cleanup_agent(row['id'])
+        except Exception:
+            log.exception('Falha ao encerrar a conexão da sessão %s', row['id'])
+
+
+def _cleanup_agent(session_id):
+    with tx() as conn:
+        hint = conn.execute('select console_id from game_sessions where id=%s', (session_id,)).fetchone()
+        if not hint:
+            return
+        conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
+        busy = conn.execute("""select 1 from console_preparations where console_id=%s
+                               and attempt_until > clock_timestamp()
+                               union all select 1 from console_diagnostic_runs where console_id=%s
+                               and status in ('running','cancelling')
+                               union all select 1 from game_sessions where console_id=%s and id<>%s
+                               and agent_cleanup_attempt_until > clock_timestamp() limit 1""",
+                            (hint['console_id'], hint['console_id'], hint['console_id'], session_id)).fetchone()
+        if busy:
+            return
+        s = conn.execute("""update game_sessions
+                            set agent_cleanup_attempt_until=clock_timestamp() + interval '60 seconds'
+                            where id=%s and agent_cleanup_pending
+                              and (agent_cleanup_attempt_until is null or agent_cleanup_attempt_until <= clock_timestamp())
+                            returning *""", (session_id,)).fetchone()
+        if not s:
+            return
+        ref = console_ref(conn, s['console_id'])
+        successor = console_power._busy(conn, s['console_id'], session_id)
+        standby = not successor and should_standby(conn, ref, s)
+        keep_connected = not standby and (
+            successor or console_power.keep_connected_for_next(conn, ref, s['console_id'], s['reservation_id'])
+        )
+    if ref.method != 'unconfigured':
+        try:
+            adapter = get_adapter(ref.method)
+            adapter.revoke_input(ref, str(session_id))
+            adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
+        except AdapterError as error:
+            if error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
+                return
+    with tx() as conn:
+        conn.execute("""update game_sessions set agent_cleanup_pending=false, agent_cleanup_attempt_until=null
+                        where id=%s and agent_cleanup_attempt_until=%s""",
+                     (session_id, s['agent_cleanup_attempt_until']))
+
+
 def user_end(user, session_id) -> None:
     with tx() as conn:
         s = conn.execute('select * from game_sessions where id=%s for update', (session_id,)).fetchone()
         if not s or str(s['user_id']) != user.user_id:
             raise not_found('Sessão não encontrada.')
         end_session(conn, s, 'user_ended')
+    dispatch_agent_cleanup(session_id)
 
 
 def disconnect(user, session_id) -> None:

@@ -1020,7 +1020,9 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
                      (console_id,))
         if active:
             return jsonable(active)
-        run = insert(conn, 'console_diagnostic_runs', {'console_id': console_id, 'requested_by': p.user_id}, returning='id, status')
+        run = insert(conn, 'console_diagnostic_runs', {
+            'console_id': console_id, 'requested_by': p.user_id, 'created_at': timeutil.now(),
+        }, returning='id, status')
         audit_event(conn, 'owner.diagnostics_queued', 'console_diagnostic_runs', run['id'])
     return jsonable(run)
 
@@ -1050,23 +1052,7 @@ def owner_cancel_diagnostics(console_id: UUID, run_id: UUID, p: Principal = Depe
 # ------------------------------------------------------------------ exclusões do proprietário
 @router.delete('/psn-accounts/{account_id}')
 def delete_psn_account(account_id: UUID, body: DeleteIn, p: Principal = Depends(enrolled_owner)):
-    with tx(p.user_id) as conn:
-        row = psn_accounts._account(conn, account_id, lock=True, owner_user_id=p.user_id)
-        used = all_(conn, '''select c.name from console_connection_configs cfg join consoles c on c.id=cfg.console_id
-                             where cfg.psn_account_id=%s and c.deleted_at is null''', (account_id,))
-        if used:
-            raise conflict('account_in_use', 'Conta em uso pelo console ' + ', '.join(u['name'] for u in used)
-                           + '. Associe outra conta ao console (ou exclua o console) antes de excluir esta.')
-        conn.execute('update consoles set owner_requested_psn_account_id=null where owner_requested_psn_account_id=%s', (account_id,))
-        psn_accounts.clear_deleted_console_bindings(conn, account_id)
-        if row['agent_id'] is not None:
-            try:
-                psn_accounts._call_agent(conn, row, '', method='DELETE')   # apaga o login guardado no agente
-            except Exception:
-                pass                                                       # agente fora do ar: a conta some daqui mesmo assim
-        audit_event(conn, 'owner.psn_account_deleted', 'psn_accounts', account_id, reason=body.reason)
-        conn.execute('delete from psn_accounts where id=%s', (account_id,))
-    return {'ok': True}
+    return psn_accounts.remove_account_record(account_id, body.reason, owner_id=p.user_id)
 
 
 @router.delete('/consoles/{console_id}/games/{assignment_id}')

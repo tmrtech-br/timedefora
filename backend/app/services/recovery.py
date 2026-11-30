@@ -35,9 +35,19 @@ def _paid(conn, r: dict) -> dict | None:
                         (root['id'],)).fetchone()
 
 
+def lock_payment(conn, r: dict) -> None:
+    root = _root(conn, r)
+    conn.execute('select id from payments where reservation_id=%s order by id for update', (root['id'],)).fetchall()
+
+
+def lock_reservation(conn, r: dict) -> dict:
+    lock_payment(conn, r)
+    return conn.execute('select * from reservations where id=%s for update', (r['id'],)).fetchone()
+
+
 def eligibility(conn, r: dict) -> dict | None:
     """Minutos e valor a recuperar, ou None se a reserva não foi afetada por falha da plataforma."""
-    if (r.get('resolution_notes') or '').startswith(('Remarcada', 'Estorno')):
+    if (r.get('resolution_notes') or '').startswith('Remarcada'):
         return None                                      # recuperação já escolhida (uma vez por reserva)
     if r['status'] == 'needs_resolution':
         used = 0
@@ -54,7 +64,12 @@ def eligibility(conn, r: dict) -> dict | None:
     paid = pay['amount_cents'] if pay else 0
     refunded = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in "
                             "('requested','processing','completed')", (pay['id'],)).fetchone()['s'] if pay else 0
-    amount = min(paid - refunded, math.ceil(paid * minutes / r['minutes'])) if r['minutes'] else 0
+    amount = math.ceil(paid * minutes / r['minutes']) - refunded if r['minutes'] else 0
+    # Estornos comprometidos abatem o direito pelos minutos não usados, inclusive os administrativos.
+    if refunded:
+        minutes = 0
+        if amount <= 0:
+            return None
     return {'minutes': minutes, 'refund_cents': max(0, amount), 'payment_id': str(pay['id']) if pay else None}
 
 
@@ -63,9 +78,9 @@ def options(conn, r: dict) -> dict:
     if not el:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação ou estorno disponível.')
     minutes = el['minutes']
-    same = scheduling.find_slots(conn, r['game_id'], minutes, 'queue')
+    same = scheduling.find_slots(conn, r['game_id'], minutes, 'queue') if minutes else []
     other = []
-    if not same:
+    if minutes and not same:
         games = conn.execute('''select id, title, slug, cover_url from games where status='published' and deleted_at is null
                                 and id<>%s order by title''', (r['game_id'],)).fetchall()
         for g in games:
@@ -81,11 +96,12 @@ def options(conn, r: dict) -> dict:
 
 
 def reschedule(conn, user, r: dict, game_id=None) -> dict:
-    from . import agent_capacity, maintenance
+    from . import maintenance
 
     maintenance.require_booking_open(conn)
+    r = lock_reservation(conn, r)
     el = eligibility(conn, r)
-    if not el:
+    if not el or el['minutes'] <= 0:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação disponível.')
     game_id = game_id or r['game_id']
     game = conn.execute("select * from games where id=%s and status='published' and deleted_at is null", (game_id,)).fetchone()
@@ -94,10 +110,10 @@ def reschedule(conn, user, r: dict, game_id=None) -> dict:
     st = get_settings(conn)
     scheduling.expire_stale_holds(conn)
     slots = scheduling.find_slots(conn, game['id'], el['minutes'], 'queue', lock=True)
-    if not slots:
+    s = next((slot for slot in slots if scheduling.runtime_slot_available(
+        conn, slot.console_id, slot.start, slot.blocked_until)), None)
+    if s is None:
         raise conflict('no_availability', 'Não há horário livre agora para esta duração. Escolha outro jogo ou o estorno.')
-    s = slots[0]
-    agent_capacity.require_runtime_slot(conn, s.console_id, s.start, s.blocked_until)
     inventory = conn.execute('select owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
     n = timeutil.now()
     new = insert(conn, 'reservations', {
@@ -120,13 +136,12 @@ def reschedule(conn, user, r: dict, game_id=None) -> dict:
 
 
 def refund(conn, user, r: dict) -> dict:
+    r = lock_reservation(conn, r)
     el = eligibility(conn, r)
     if not el or not el['payment_id'] or el['refund_cents'] <= 0:
         raise conflict('not_refundable', 'Não há valor a estornar para esta reserva.')
     rf = payments.create_refund(conn, el['payment_id'], el['refund_cents'],
                                 'Falha da plataforma: estorno escolhido pelo cliente.', user.user_id)
-    if r['status'] == 'needs_resolution':
-        conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
     conn.execute("update reservations set resolution_notes=%s where id=%s",
                  (f"Estorno de {timeutil.money(el['refund_cents'])} solicitado.", r['id']))
     return rf

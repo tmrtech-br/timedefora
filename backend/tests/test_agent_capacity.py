@@ -1,6 +1,244 @@
-﻿"""Contagem de consoles distintos em intervalos sobrepostos."""
+"""Contagem de consoles distintos em intervalos sobrepostos."""
 from app.services.agent_capacity import occupancy
 from conftest import at
+
+
+def _console(conn, world, code, *, agent=True, status='online', starts=None, ends=None):
+    from app.core.db import insert
+
+    aid = world['agent']['id'] if agent else None
+    console = insert(conn, 'consoles', {'code': code, 'name': code, 'platform_id': world['platform']['id'],
+                                        'status': status, 'agent_id': aid})
+    insert(conn, 'console_connection_configs', {'console_id': console['id'], 'method': 'simulated',
+                                                'agent_id': aid, 'connection_status': 'online',
+                                                'validated_at': at(2, 7), 'video_validated_at': at(2, 7),
+                                                'audio_validated_at': at(2, 7), 'control_validated_at': at(2, 7),
+                                                'heartbeat_validated_at': at(2, 7)})
+    if status == 'online':
+        conn.execute('update consoles set is_published=true where id=%s', (console['id'],))
+    if starts:
+        insert(conn, 'console_game_assignments', {'console_id': console['id'], 'game_id': world['game']['id'],
+                                                 'starts_at': starts, 'ends_at': ends})
+    return console
+
+
+def test_diagnostico_e_reserva_contam_um_unico_console(world, freeze):
+    from app.core.db import insert, tx
+    from app.services.agent_capacity import require_diagnostic_slot, require_runtime_slot
+    from conftest import login, make_user, reserve
+
+    user = make_user()
+    reservation = reserve(login(user), world, 10, 'scheduled', at(2, 8, 15))
+    assert reservation.status_code == 201, reservation.text
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        cid = world['console']['id']
+        require_diagnostic_slot(conn, cid)
+        insert(conn, 'console_diagnostic_runs', {'console_id': cid, 'requested_by': user['id'],
+                                                 'status': 'running', 'started_at': at(2, 8)})
+        require_runtime_slot(conn, cid, at(2, 8, 15), at(2, 8, 30))
+
+
+def test_diagnostico_aguarda_capacidade_sem_bloquear_outro_agente(world, freeze):
+    from app.core.db import insert, one, tx
+    from app.diagnostic_worker import _claim
+    from conftest import make_user
+
+    user = make_user()
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        busy = _console(conn, world, 'ESPERA')
+        free = _console(conn, world, 'OUTRO', agent=False)
+        waiting = insert(conn, 'console_diagnostic_runs', {'console_id': busy['id'], 'requested_by': user['id'],
+                                                         'created_at': at(2, 7, 50)})
+        available = insert(conn, 'console_diagnostic_runs', {'console_id': free['id'], 'requested_by': user['id'],
+                                                           'created_at': at(2, 7, 51)})
+    claimed = _claim()
+    assert claimed and claimed['id'] == available['id']
+    with tx() as conn:
+        assert one(conn, 'select status from console_diagnostic_runs where id=%s', (waiting['id'],))['status'] == 'queued'
+
+
+def test_diagnostico_expirado_na_fila_apaga_codigo(world, freeze):
+    from app.core.db import insert, one, tx
+    from app.diagnostic_worker import _claim
+    from conftest import make_user
+
+    user = make_user()
+    freeze(at(2, 8))
+    with tx() as conn:
+        waiting = insert(conn, 'console_diagnostic_runs', {
+            'console_id': world['console']['id'], 'requested_by': user['id'],
+            'created_at': at(2, 7), 'pairing_code_enc': 'codigo-sintetico',
+        })
+    assert _claim() is None
+    with tx() as conn:
+        state = one(conn, 'select status, pairing_code_enc, error from console_diagnostic_runs where id=%s', (waiting['id'],))
+    assert state['status'] == 'failed' and state['pairing_code_enc'] is None
+    assert 'fila' in state['error']
+
+
+def _competing_game(world):
+    from app.core.db import insert, tx
+
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        occupied = _console(conn, world, 'OCUPADO')
+        game = insert(conn, 'games', {'slug': 'outro-jogo', 'title': 'Outro jogo', 'status': 'published',
+                                      'is_demo': True, 'min_minutes': 10, 'max_minutes': 120})
+        insert(conn, 'console_game_assignments', {'console_id': occupied['id'], 'game_id': game['id'],
+                                                 'starts_at': at(2, 8), 'ends_at': at(2, 10)})
+    return game
+
+
+def _occupy_agent(world):
+    from conftest import login, make_user, pay, reserve
+
+    game = _competing_game(world)
+    player = login(make_user('ocupante'))
+    booked = reserve(player, {'game': game}, 30, 'scheduled', at(2, 8))
+    assert booked.status_code == 201, booked.text
+    assert pay(player, booked.json()['id']).status_code == 200
+
+
+def test_duas_reservas_em_consoles_distintos_disputam_ultima_vaga(world):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from conftest import login, make_user, reserve
+
+    other_game = _competing_game(world)
+    player = login(make_user('jogador_a'))
+    other = login(make_user('jogador_b'))
+    barrier = Barrier(2)
+
+    def book(api, game):
+        barrier.wait(timeout=5)
+        return reserve(api, {'game': game}, 10, 'scheduled', at(2, 8)).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(book, player, world['game'])
+        second = pool.submit(book, other, other_game)
+        assert sorted((first.result(timeout=10), second.result(timeout=10))) == [201, 409]
+
+
+def test_substituir_reserva_trava_console_antes_do_agente(world, monkeypatch):
+    import pytest
+    from psycopg.errors import LockNotAvailable
+    from app.core.db import tx
+    from app.services import agent_capacity
+    from conftest import login, make_user, pay, reserve
+
+    first = login(make_user('primeiro'))
+    other = login(make_user('outro'))
+    assert reserve(first, world, 10, 'scheduled', at(2, 8)).status_code == 201
+    queued = reserve(other, world, 10)
+    assert queued.status_code == 201, queued.text
+    assert pay(other, queued.json()['id']).status_code == 200
+    original = agent_capacity.lock_agent
+    checks = []
+
+    def check(conn, agent_id):
+        with pytest.raises(LockNotAvailable), tx() as competitor:
+            competitor.execute('select id from consoles where id=%s for update nowait', (world['console']['id'],))
+        checks.append(agent_id)
+        return original(conn, agent_id)
+
+    monkeypatch.setattr(agent_capacity, 'lock_agent', check)
+    response = reserve(first, world, 10, 'scheduled', at(2, 9))
+    assert response.status_code == 201, response.text
+    assert checks
+
+
+def test_remarcacao_admin_respeita_capacidade_do_agente(world):
+    from conftest import admin_api, login, make_user, pay, reserve
+
+    _occupy_agent(world)
+    admin, _ = admin_api()
+    player = login(make_user())
+    booked = reserve(player, world, 10, 'scheduled', at(2, 9))
+    assert booked.status_code == 201, booked.text
+    rid = booked.json()['id']
+    assert pay(player, rid).status_code == 200
+    response = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 8, 15).isoformat(), 'reason': 'Remarcação em teste',
+    })
+    assert response.status_code == 409, response.text
+
+
+def test_reducao_mescla_faixas_sem_criar_conflito():
+    from app.services.agent_capacity import added_conflicts
+
+    spans = {code: [(at(2, 8), at(2, 10))] for code in 'ABCDE'}
+    previous = {'capacity': 4, 'intervals': occupancy({**spans, 'F': [(at(2, 9), at(2, 10))]})}
+    assert list(added_conflicts({'capacity': 4, 'intervals': occupancy(spans)}, previous)) == []
+
+
+def test_reativacao_nao_e_bloqueada_por_faixa_antiga(world):
+    from app.core.db import tx
+    from conftest import admin_api
+
+    admin, _ = admin_api()
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        _console(conn, world, 'SOBREPOSTO', starts=at(2, 8), ends=at(2, 9))
+        disabled = _console(conn, world, 'REATIVAR', status='disabled', starts=at(2, 11), ends=at(2, 12))
+    response = admin.post(f"/admin/consoles/{disabled['id']}/status", json={'status': 'online', 'reason': 'Teste de retorno'})
+    assert response.status_code == 200, response.text
+
+
+def test_agenda_e_reserva_usam_console_com_capacidade(world):
+    from app.core.db import tx
+    from app.services.scheduling import find_slots
+    from conftest import login, make_user, reserve
+
+    _occupy_agent(world)
+    with tx() as conn:
+        queued = find_slots(conn, world['game']['id'], 10, 'queue')
+        assert queued and queued[0].start > at(2, 8, 30)
+        assert not find_slots(conn, world['game']['id'], 10, 'scheduled', at(2, 8, 15))
+        alt = _console(conn, world, 'ZZ-ALTERNATIVO', agent=False, starts=at(2, 8), ends=at(2, 10))
+    response = reserve(login(make_user()), world, 10, 'scheduled', at(2, 8, 15))
+    assert response.status_code == 201, response.text
+    assert response.json()['console_name'] == alt['name']
+
+
+def test_lock_de_capacidade_nao_bloqueia_heartbeat(world):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.core.db import tx
+    from app.services.agent_capacity import lock_agent
+
+    aid = world['agent']['id']
+
+    def heartbeat():
+        with tx() as conn:
+            conn.execute("set local lock_timeout='1s'")
+            conn.execute('update console_agents set last_heartbeat_at=now() where id=%s', (aid,))
+
+    with ThreadPoolExecutor(1) as pool, tx() as conn:
+        lock_agent(conn, aid)
+        pool.submit(heartbeat).result(timeout=5)
+
+
+def test_uso_recente_exclui_sessao_sem_conexao(world, freeze):
+    from app.core.db import insert, tx
+    from app.services.agent_capacity import recent_usage
+    from conftest import login, make_user, pay, reserve
+
+    user = make_user()
+    player = login(user)
+    rid = reserve(player, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(player, rid).status_code == 200
+    freeze(at(2, 9))
+    cid = world['console']['id']
+    with tx() as conn:
+        insert(conn, 'game_sessions', {'reservation_id': rid, 'console_id': cid, 'user_id': user['id'],
+                                       'status': 'expired', 'adapter_method': 'simulated', 'end_reason': 'no_show',
+                                       'contract_starts_at': at(2, 8), 'contract_ends_at': at(2, 8, 10)})
+        bands = recent_usage(conn, world['agent']['id'], 4)
+        assert bands and all(not band['used_consoles'] for band in bands)
 
 
 def test_conta_consoles_distintos_e_respeita_fronteiras():

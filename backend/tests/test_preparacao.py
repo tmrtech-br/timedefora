@@ -22,6 +22,75 @@ def _row(sql, *args):
         return one(conn, sql, args)
 
 
+def test_atraso_na_preparacao_nao_espera_reserva_seguinte_travada(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.services import scheduling
+
+    freeze(at(2, 7))
+    first = login(make_user('primeiro'))
+    second = login(make_user('segundo'))
+    r1 = reserve(first, world, 10, 'scheduled', at(2, 8)).json()['id']
+    r2 = reserve(second, world, 10, 'scheduled', at(2, 8, 10)).json()['id']
+    assert pay(first, r1).status_code == 200
+    assert pay(second, r2).status_code == 200
+
+    def extend():
+        with tx() as conn:
+            conn.execute("set local lock_timeout='1s'")
+            r = one(conn, 'select * from reservations where id=%s', (r1,))
+            conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
+            return scheduling.push_queue_after(conn, r, r['blocked_until'] + timedelta(minutes=1))
+
+    with ThreadPoolExecutor(1) as pool, tx() as conn:
+        conn.execute('select id from reservations where id=%s for update', (r2,))
+        assert pool.submit(extend).result(timeout=5) == at(2, 8, 10)
+
+
+def test_reserva_distante_travada_nao_reduz_compensacao(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.services import scheduling
+
+    freeze(at(2, 7))
+    user = login(make_user())
+    rid = reserve(user, world, 10, 'scheduled', at(2, 8)).json()['id']
+    other = login(make_user('distante'))
+    distant = reserve(other, world, 10, 'scheduled', at(2, 9)).json()['id']
+
+    def extend():
+        with tx() as conn:
+            r = one(conn, 'select * from reservations where id=%s', (rid,))
+            return scheduling.push_queue_after(conn, r, r['blocked_until'] + timedelta(minutes=1))
+
+    with ThreadPoolExecutor(1) as pool, tx() as conn:
+        conn.execute('select id from reservations where id=%s for update', (distant,))
+        assert pool.submit(extend).result(timeout=5) is None
+
+
+def test_remarcacao_descarta_preparacao_do_horario_anterior(world, freeze):
+    admin, _ = admin_api()
+    user = login(make_user())
+    reserved = reserve(user, world, 10, 'scheduled', at(2, 8))
+    assert reserved.status_code == 201, reserved.text
+    rid = reserved.json()['id']
+    assert pay(user, rid).status_code == 200
+    simulated = _ADAPTERS['simulated']
+    cid = str(world['console']['id'])
+    simulated.fail_prepare.add(cid)
+    freeze(at(2, 8))
+    worker.tick()
+    freeze(at(2, 8, 4))
+    worker.tick()
+    assert _row('select status from reservations where id=%s', rid)['status'] == 'needs_resolution'
+
+    rebooked = admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Reserva em horário novo',
+    })
+    assert rebooked.status_code == 200, rebooked.text
+    simulated.fail_prepare.remove(cid)
+    freeze(at(2, 9))
+    assert worker.tick()['sessions_started'] == 1
+
+
 def test_worker_prepara_e_libera_sessao(world, freeze):
     user, rid = _paid(world, freeze, at(2, 8, 0))
     worker.tick()
@@ -31,6 +100,102 @@ def test_worker_prepara_e_libera_sessao(world, freeze):
     assert user.get('/me/queues').json()[0]['queue']['status'] == 'next'
     assert user.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).status_code == 200
     assert user.get('/me/queues').json()[0]['queue']['status'] == 'playing'
+
+
+def test_preparacao_grava_so_as_atualizacoes_de_tentativa_e_resultado(world, freeze):
+    _, rid = _paid(world, freeze, at(2, 8))
+    worker.tick()
+    p = _row('select id from console_preparations where reservation_id=%s', rid)
+    audit = _row("""select count(*) as updates from audit_logs
+                    where table_name='console_preparations' and record_id=%s and lower(action)='update'""", str(p['id']))
+    assert audit['updates'] == 2
+
+
+def test_erro_ao_iniciar_reserva_nao_interrompe_tick(world, freeze, monkeypatch, caplog):
+    from app.services import sessions
+    from test_agent_capacity import _console
+
+    _, rid = _paid(world, freeze, at(2, 8))
+    with tx() as conn:
+        _console(conn, world, 'OUTRO-CONSOLE', starts=at(2, 8, 1), ends=at(2, 10))
+    other = login(make_user('segundo_jogador'))
+    booked = reserve(other, world, 10)
+    assert booked.status_code == 201, booked.text
+    other_id = booked.json()['id']
+    assert pay(other, other_id).status_code == 200
+    prepare = sessions.prepare_session
+
+    def fail_first(conn, reservation):
+        if str(reservation['id']) == rid:
+            raise RuntimeError('falha injetada ao iniciar sessão')
+        return prepare(conn, reservation)
+
+    monkeypatch.setattr(sessions, 'prepare_session', fail_first)
+    freeze(at(2, 8, 1))
+    result = worker.tick()
+    assert result['sessions_started'] == 1 and 'reconciled' in result
+    assert _row('select status from game_sessions where reservation_id=%s', other_id)['status'] == 'ready'
+    assert rid in caplog.text
+
+
+def test_resposta_da_preparacao_sobrevive_a_lock_temporario(world, freeze, monkeypatch):
+    import pytest
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    user = login(make_user())
+    rid = reserve(user, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(user, rid).status_code == 200
+    freeze(at(2, 8))
+    entered, respond = Event(), Event()
+    adapter = _ADAPTERS['simulated']
+    original = adapter.prepare_console
+
+    def prepare(*args):
+        entered.set()
+        assert respond.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(adapter, 'prepare_console', prepare)
+    with ThreadPoolExecutor(1) as pool:
+        attempt = pool.submit(preparation.ensure_now, rid)
+        with tx() as conn:
+            try:
+                assert entered.wait(5)
+                conn.execute('select id from reservations where id=%s for update', (rid,))
+            finally:
+                respond.set()
+            with pytest.raises(TimeoutError):
+                attempt.result(timeout=0.3)
+        assert attempt.result(timeout=5) == 'ready'
+    assert _row('select attempts, attempt_until from console_preparations where reservation_id=%s', rid) == {
+        'attempts': 1, 'attempt_until': None,
+    }
+
+
+def test_cancelamento_aguarda_preparacao_antes_de_reavaliar_repouso(world, freeze, monkeypatch):
+    from app.services import console_power
+    from app.services.consoles import console_ref
+
+    player = login(make_user())
+    rid = reserve(player, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(player, rid).status_code == 200
+    freeze(at(2, 8))
+    cid = world['console']['id']
+    adapter = _ADAPTERS['simulated']
+    original = adapter.prepare_console
+    rechecked = []
+
+    def prepare(*args):
+        with tx() as conn:
+            conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
+            assert not console_power.should_standby(conn, console_ref(conn, cid), cid)
+        return original(*args)
+
+    monkeypatch.setattr(adapter, 'prepare_console', prepare)
+    monkeypatch.setattr(console_power, 'standby_after_cancel', rechecked.append)
+    assert preparation.ensure_now(rid) == 'failed'
+    assert rechecked == [cid]
 
 
 def test_falha_na_preparacao_nao_consome_tempo_e_avisa_equipe(world, freeze):

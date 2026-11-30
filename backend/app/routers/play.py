@@ -5,6 +5,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
 from ..core import security, timeutil
@@ -216,7 +217,7 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
             conn.execute("update webhook_events set processing_status='ignored', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
         return {'status': 'ignored'}
     try:
-        status = payments.process_mp_notification(data_id, ev['id'])
+        status = await run_in_threadpool(payments.process_mp_notification, data_id, ev['id'])
     except AppError as e:
         with tx() as conn:
             conn.execute("update webhook_events set processing_status='failed', error=%s where id=%s", (e.message, ev['id']))
@@ -268,10 +269,10 @@ class RescheduleIn(BaseModel):
 
 
 def _own_reservation(conn, rid, p) -> dict:
-    r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+    r = one(conn, 'select * from reservations where id=%s', (rid,))
     if not r or str(r['user_id']) != p.user_id:
         raise not_found('Reserva não encontrada.')
-    return r
+    return recovery.lock_reservation(conn, r)
 
 
 @router.get('/reservations/{rid}/recovery')
@@ -292,7 +293,7 @@ def reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(verifi
 def platform_refund(rid: uuid.UUID, p: Principal = Depends(verified_user)):
     with tx() as conn:
         rf = recovery.refund(conn, p, _own_reservation(conn, rid, p))
-        return {'status': rf['status'], 'amount_cents': rf['amount_cents']}
+    return {'status': rf['status'], 'amount_cents': rf['amount_cents']}
 
 
 @router.post('/reservations/{rid}/join')

@@ -26,29 +26,43 @@ def _claim():
               error='Execução interrompida. Inicie um novo diagnóstico.'
             where status in ('running','cancelling') and started_at<%s
         ''', (now, now - timedelta(minutes=20)))
-        job = one(conn, '''
-            select j.id, j.console_id from console_diagnostic_runs j
-            where j.status='queued' and not exists (
-                select 1 from game_sessions s where s.console_id=j.console_id and s.status in ('ready','active')
-            )
-            order by j.created_at limit 1 for update of j skip locked
-        ''')
-        if not job:
-            return None
-        try:
-            agent_capacity.require_diagnostic_slot(conn, job['console_id'])
-        except AppError as exc:
-            if exc.code not in ('agent_capacity', 'agent_runtime_capacity'):
-                raise
-            conn.execute('''
-                update console_diagnostic_runs set status='failed', error=%s, finished_at=%s,
-                    pairing_code_enc=null where id=%s
-            ''', (exc.message, now, job['id']))
-            return None
-        return one(conn, '''
-            update console_diagnostic_runs set status='running', started_at=%s where id=%s
-            returning id, console_id, requested_by, pairing_code_enc, test_type
-        ''', (now, job['id']))
+        conn.execute('''
+            update console_diagnostic_runs set status='failed', pairing_code_enc=null,
+              finished_at=%s, error='O prazo de espera na fila do diagnóstico venceu. Inicie um novo diagnóstico.'
+            where status='queued' and created_at <= %s
+        ''', (now, now - timedelta(minutes=20)))
+    while True:
+        with tx() as conn:
+            job = one(conn, '''
+                select j.id, j.console_id from console_diagnostic_runs j
+                where j.status='queued' and (j.retry_after is null or j.retry_after <= %s) and not exists (
+                    select 1 from game_sessions s where s.console_id=j.console_id and s.status in ('ready','active')
+                )
+                order by j.created_at limit 1 for update of j skip locked
+            ''', (now,))
+            if not job:
+                return None
+            conn.execute('select id from consoles where id=%s for update', (job['console_id'],))
+            busy = one(conn, """select 1 from game_sessions where console_id=%s and agent_cleanup_pending
+                                union all select 1 from console_preparations where console_id=%s
+                                and attempt_until > clock_timestamp() limit 1""", (job['console_id'], job['console_id']))
+            if busy:
+                conn.execute('update console_diagnostic_runs set retry_after=%s where id=%s',
+                             (now + timedelta(seconds=15), job['id']))
+                continue
+            try:
+                agent_capacity.require_diagnostic_slot(conn, job['console_id'])
+            except AppError as exc:
+                if exc.code not in ('agent_capacity', 'agent_runtime_capacity'):
+                    raise
+                conn.execute('''
+                    update console_diagnostic_runs set retry_after=%s, error=%s where id=%s
+                ''', (now + timedelta(seconds=15), exc.message, job['id']))
+                continue
+            return one(conn, '''
+                update console_diagnostic_runs set status='running', started_at=%s, retry_after=null, error=null where id=%s
+                returning id, console_id, requested_by, pairing_code_enc, test_type
+            ''', (now, job['id']))
 
 
 def _principal(conn, actor_id, console_id=None) -> Principal:

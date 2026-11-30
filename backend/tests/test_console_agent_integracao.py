@@ -47,7 +47,13 @@ def test_rotacao_aguarda_heartbeat_com_credencial_nova():
     assert agent()['status'] == 'online'
 
 
-def test_api_fala_com_agente_real_e_heartbeat_marca_online(freeze):
+def test_api_fala_com_agente_real_e_heartbeat_marca_online(freeze, tmp_path, monkeypatch):
+    from remoteplay.psn import accounts
+    from consoleagent import psn_routes
+
+    vault = tmp_path / 'psn_accounts.json.dpapi'
+    monkeypatch.setattr(accounts, 'DEFAULT_PATH', vault)
+    monkeypatch.setattr(psn_routes, 'DEFAULT_PATH', vault)
     freeze(at(1, 10))
     api, _ = admin_api()
     port = _free_port()

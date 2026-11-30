@@ -21,9 +21,9 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..services import agent_capacity, session_feedback
+from ..services import agent_capacity, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import notifications, owner_settlements, payments, scheduling, sessions, support
+from ..services import notifications, owner_settlements, payments, recovery, scheduling, sessions, support
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -780,9 +780,10 @@ def set_console_status(cid: uuid.UUID, body: StatusIn, p: Principal = Depends(OP
             conn.execute('update consoles set status=%s, is_published=false where id=%s', (body.status, cid))
         else:
             cfg = one(conn, 'select validated_at from console_connection_configs where console_id=%s', (cid,))
+            agent = agent_capacity.for_console(conn, cid) if c['status'] == 'disabled' else None
+            previous = agent_capacity.snapshot(conn, agent)
             conn.execute('update consoles set status=%s where id=%s', ('online' if cfg and cfg['validated_at'] else 'unconfigured', cid))
-            if c['status'] == 'disabled':
-                agent_capacity.validate(conn, agent_capacity.for_console(conn, cid))
+            agent_capacity.validate(conn, agent, previous=previous)
         audit_event(conn, 'console.status_changed', 'consoles', cid, reason=body.reason, details={'status': body.status})
         return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
@@ -988,8 +989,7 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
                      ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
         view = _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
-        # A abertura da sessão usa a mesma trava do console.
-        _release_agent_connection(previous)
+    _release_agent_connection(previous)
     return view
 
 
@@ -1014,6 +1014,38 @@ class PairIn(BaseModel):
     code: str | None = Field(default=None, max_length=12)
 
 
+def _manual_diagnostic(cid, principal, execute):
+    with tx() as conn:
+        if not one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,)):
+            raise not_found()
+        busy = one(conn, """select 1 from game_sessions where console_id=%s and agent_cleanup_pending
+                            union all select 1 from console_preparations where console_id=%s
+                            and attempt_until > clock_timestamp()
+                            union all select 1 from console_diagnostic_runs where console_id=%s
+                            and status in ('queued','running','cancelling') limit 1""", (cid, cid, cid))
+        if busy:
+            raise conflict('console_operation_pending', 'Aguarde o encerramento ou a preparação do console antes de testar.')
+        agent_capacity.require_diagnostic_slot(conn, cid)
+        try:
+            with conn.transaction():
+                run = insert(conn, 'console_diagnostic_runs', {
+                    'console_id': cid, 'requested_by': principal.user_id, 'status': 'running',
+                    'started_at': timeutil.now(), 'created_at': timeutil.now(),
+                })
+        except psycopg.errors.UniqueViolation:
+            raise conflict('diagnostic_in_progress', 'Já existe um diagnóstico para este console.')
+    status = 'failed'
+    try:
+        result = execute(run['id'])
+        status = 'completed'
+        return result
+    finally:
+        with tx() as conn:
+            conn.execute("""update console_diagnostic_runs set status=case when status='cancelling' then 'cancelled' else %s end,
+                            finished_at=%s, pairing_code_enc=null where id=%s and status in ('running','cancelling')""",
+                         (status, timeutil.now(), run['id']))
+
+
 @router.post('/consoles/{cid}/diagnostics/run-all')
 def run_all_tests(cid: uuid.UUID, body: PairIn | None = None, p: Principal = Depends(ADMIN)):
     return {'results': run_diagnostic_batch(cid, body, p)}
@@ -1023,6 +1055,9 @@ def run_diagnostic_batch(cid: uuid.UUID, body: PairIn | None, p: Principal, on_r
                          *, test_type: str | None = None, run_id: uuid.UUID | None = None):
     if not is_allowed(p.permissions, action_key('POST', '/admin/consoles/{cid}/tests/{test_type}')):
         raise forbidden()
+    if run_id is None:
+        return _manual_diagnostic(cid, p, lambda claimed: run_diagnostic_batch(
+            cid, body, p, on_result, test_type=test_type, run_id=claimed))
     with tx() as conn:
         config = one(conn, '''
             select cfg.method, cfg.network_route from consoles c
@@ -1090,6 +1125,7 @@ def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: 
             return jsonable(active)
         row = insert(conn, 'console_diagnostic_runs', {
             'console_id': cid, 'requested_by': p.user_id,
+            'created_at': timeutil.now(),
             'test_type': body.test_type if body else None,
             'pairing_code_enc': security.encrypt(body.code) if body and body.code else None,
         }, returning='id, status')
@@ -1171,6 +1207,8 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
     if test_type == 'psn_auth' and not is_allowed(p.permissions, 'menu:contas-psn',
                                                   action_key('POST', '/admin/psn-accounts/{account_id}/test')):
         raise forbidden()
+    if run_id is None:
+        return _manual_diagnostic(cid, p, lambda claimed: _run_test(cid, test_type, body, p, run_id=claimed))
     with tx() as conn:
         c = one(conn, 'select * from consoles where id=%s and deleted_at is null', (cid,))
         if not c:
@@ -1855,6 +1893,9 @@ class AdminCancelIn(BaseModel):
 @router.post('/reservations/{rid}/cancel')
 def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
+        hint = one(conn, 'select * from reservations where id=%s', (rid,))
+        if hint:
+            recovery.lock_payment(conn, hint)
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or r['status'] not in ('pending_payment', 'confirmed', 'active', 'needs_resolution'):
             raise conflict('not_cancellable', 'Reserva não pode ser cancelada neste estado.')
@@ -1883,18 +1924,32 @@ class RescheduleIn(BaseModel):
 def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(ADMIN)):
     """Remarcação (ex.: pagamento tardio ou falha operacional). Valida a nova janela com o mesmo motor."""
     with tx() as conn:
+        maintenance.lock(conn, shared=True)
+        hint = one(conn, 'select * from reservations where id=%s', (rid,))
+        if hint:
+            recovery.lock_payment(conn, hint)
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
+        payment = recovery._paid(conn, r)
+        if payment and one(conn, """select 1 from refunds where payment_id=%s
+                                   and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
+            raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
         slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid)
         if not slots:
             raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
         sl = slots[0]
+        agent_capacity.require_runtime_slot(conn, sl.console_id, sl.start, sl.blocked_until, exclude=rid)
+        if one(conn, '''select 1 from console_preparations where reservation_id=%s
+                        and attempt_until > clock_timestamp()''', (rid,)):
+            raise conflict('console_preparing', 'Aguarde a tentativa de preparação em andamento para remarcar.')
         try:
             with conn.transaction():
                 conn.execute("""update reservations set console_id=%s, assignment_id=%s, starts_at=%s, ends_at=%s, blocked_until=%s,
-                                mode='scheduled', status='confirmed', confirmed_at=coalesce(confirmed_at,%s), resolution_notes=%s where id=%s""",
+                                mode='scheduled', status='confirmed', confirmed_at=coalesce(confirmed_at,%s),
+                                resolution_notes=%s, resolution_maintenance_start=null where id=%s""",
                              (sl.console_id, sl.assignment_id, sl.start, sl.end, sl.blocked_until, timeutil.now(), body.reason, rid))
+                conn.execute('delete from console_preparations where reservation_id=%s', (rid,))
         except psycopg.errors.ExclusionViolation:
             raise conflict('slot_taken', 'Horário acabou de ser ocupado.')
         scheduling.recompute_queue(conn, sl.console_id)
@@ -1988,6 +2043,9 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
     if body.refund_cents is not None and body.refund_cents <= 0:
         raise unprocessable('validation_error', 'Valor de reembolso deve ser maior que zero.')
     with tx() as conn:
+        hint = one(conn, 'select r.* from reservations r join service_incidents i on i.reservation_id=r.id where i.id=%s', (iid,))
+        if hint:
+            recovery.lock_payment(conn, hint)
         i = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
         if not i:
             raise not_found()
@@ -2003,7 +2061,12 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
             ceiling = (r['total_cents'] * r['owner_share_bps'] + 5000) // 10000
             if body.owner_fault != 'console' or body.owner_approved_cents > ceiling:
                 raise unprocessable('invalid_settlement_amount', 'O valor aprovado deve respeitar a parcela da reserva e a causa do incidente.')
-        if compensation == 'refund' and i['reservation_id']:
+        refund = one(conn, "select * from refunds where incident_id=%s and status <> 'failed'", (iid,))
+        if refund and (compensation != 'refund' or (body.refund_cents and body.refund_cents != refund['amount_cents'])):
+            raise conflict('incident_refund_exists', 'Já existe um estorno para este incidente. Confira o valor antes de confirmar.')
+        if refund and refund['status'] != 'completed':
+            payments.refund_after_commit(conn, refund)
+        if refund is None and compensation == 'refund' and i['reservation_id']:
             pay = one(conn, "select * from payments where reservation_id=%s and status='approved'", (i['reservation_id'],))
             if pay:
                 amount = body.refund_cents or pay['amount_cents']
@@ -2014,19 +2077,32 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
                     ''', (pay['id'],))['amount']
                     amount = pay['amount_cents'] - refunded
                 if amount > 0:
-                    refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente', p.user_id)
-                    if refund['status'] == 'failed':
-                        return {'ok': False, 'message': 'O provedor recusou o estorno. O incidente permanece aberto.'}
-        conn.execute('''
-            update service_incidents set resolved_at=%s, compensation=%s, compensation_notes=%s,
-              owner_fault=%s, owner_approved_cents=%s where id=%s
-        ''', (timeutil.now(), compensation, body.compensation_notes, body.owner_fault if owned else None,
-              body.owner_approved_cents if owned else None, iid))
-        if owned:
-            owner_settlements.refresh(conn, i['reservation_id'])
-        audit_event(conn, 'incident.resolved', 'service_incidents', iid, reason=body.compensation_notes,
-                    details={'compensation': compensation, 'owner_fault': body.owner_fault})
+                    refund = payments.create_refund(conn, pay['id'], amount, 'Compensação de incidente',
+                                                    p.user_id, incident_id=iid)
+        if refund is None or refund['status'] == 'completed':
+            _record_incident_resolution(conn, iid, i, body, compensation, owned)
+            return {'ok': True}
+
+    if refund['status'] != 'completed':
+        return {'ok': False, 'message': 'O estorno ainda não foi confirmado. O incidente permanece aberto.'}
+    with tx() as conn:
+        current = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
+        if current and current['resolved_at'] is None:
+            _record_incident_resolution(conn, iid, current, body, compensation, owned)
     return {'ok': True}
+
+
+def _record_incident_resolution(conn, iid, i, body, compensation, owned):
+    conn.execute('''
+        update service_incidents set resolved_at=%s, compensation=%s, compensation_notes=%s,
+          owner_fault=%s, owner_approved_cents=%s where id=%s
+    ''', (timeutil.now(), compensation, body.compensation_notes, body.owner_fault if owned else None,
+          body.owner_approved_cents if owned else None, iid))
+    if owned:
+        owner_settlements.refresh(conn, i['reservation_id'])
+    audit_event(conn, 'incident.resolved', 'service_incidents', iid, reason=body.compensation_notes,
+                details={'compensation': compensation, 'owner_fault': body.owner_fault})
+
 
 
 # ================================================================== financeiro
@@ -2042,12 +2118,14 @@ def admin_payments(status: str | None = None, p: Principal = Depends(ADMIN)):
 class RefundIn(BaseModel):
     amount_cents: int = Field(gt=0)
     reason: str = Field(min_length=5, max_length=500)
+    intent_id: uuid.UUID | None = None
 
 
 @router.post('/payments/{pid}/refund')
 def admin_refund(pid: uuid.UUID, body: RefundIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
-        return jsonable(payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id))
+        refund = payments.create_refund(conn, pid, body.amount_cents, body.reason, p.user_id, intent_id=body.intent_id)
+    return jsonable(refund)
 
 
 @router.post('/payments/{pid}/reconcile')

@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg.errors import CheckViolation
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
@@ -81,11 +82,13 @@ async def security_middleware(request: Request, call_next):
         if p:
             actor_id_var.set(p.user_id)
     principal = request.state.principal
-    superadmin = principal and principal.has('superadmin') and (
-        not settings.require_admin_mfa or principal.mfa_verified
+    superadmin = principal and principal.maintenance_access
+    superadmin_mfa_session = principal and principal.has('superadmin') and (
+        (request.method, path) == ('GET', '/me/session') or
+        (not principal.mfa_enabled and request.method == 'POST' and path in ('/me/mfa/setup', '/me/mfa/confirm'))
     )
     current = None
-    if not superadmin and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
+    if not (superadmin or superadmin_mfa_session) and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
         current = await run_in_threadpool(_maintenance_status)
     if current and current['state'] == 'active':
         if request.method == 'GET' and path == '/me/session':
@@ -138,8 +141,12 @@ async def validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse({'detail': 'Verifique os dados enviados.', 'code': 'validation_error', 'fields': fields}, status_code=422)
 
 
+@app.exception_handler(CheckViolation)
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
+    if isinstance(exc, CheckViolation) and exc.diag.message_primary == 'Existe uma operação pendente para a conta PSN.':
+        return JSONResponse({'detail': 'Retome a operação pendente em Contas PSN antes de vincular esta conta.',
+                             'code': 'psn_operation_pending'}, status_code=409)
     log.exception('Erro não tratado (request_id=%s)', request_id_var.get())
     return JSONResponse({'detail': 'Erro interno. Tente novamente.', 'code': 'internal_error', 'request_id': request_id_var.get()},
                         status_code=500)

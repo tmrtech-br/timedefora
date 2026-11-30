@@ -24,18 +24,22 @@ export function maintenanceDate(value?: string) {
 export default function MaintenanceGate({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<MaintenanceState>();
   const [unavailable, setUnavailable] = useState(false);
-  const { me } = useAuth();
+  const { me, refresh: refreshAuth } = useAuth();
   const pathname = usePathname();
-  const superadmin = me?.roles.includes('superadmin');
+  const superadmin = me?.maintenance_access;
   const authPage = pathname === '/entrar' || pathname === '/mfa';
 
   useEffect(() => {
     let cancelled = false;
+    let wasActive = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
         const state = await get<MaintenanceState>('/maintenance');
+        if (cancelled) return;
+        if (wasActive && state.state !== 'active') await refreshAuth();
         if (!cancelled) {
+          wasActive = state.state === 'active';
           setStatus(state);
           setUnavailable(false);
         }
@@ -50,7 +54,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
       cancelled = true;
       clearTimeout(timer);
     };
-  }, []);
+  }, [refreshAuth]);
 
   const active = status?.state === 'active';
   if ((!authPage && active && !superadmin) || (!authPage && unavailable && !status)) {
@@ -61,7 +65,9 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
         <p>{status?.message ?? 'Estamos tentando restabelecer a conexão. Esta página se atualiza automaticamente.'}</p>
         {status?.ends_at && <p>{status.overdue ? 'A previsão de término passou. A manutenção continua em andamento.'
           : `Previsão de término: ${maintenanceDate(status.ends_at)} (Brasília).`}</p>}
-        {active && <Link href="/entrar">Entrar</Link>}
+        {active && (me?.roles.includes('superadmin')
+          ? <Link href="/mfa">{me.mfa_enabled ? 'Verificar código' : 'Ativar autenticação em dois fatores'}</Link>
+          : <Link href="/entrar">Entrar</Link>)}
       </section>
     </main>;
   }

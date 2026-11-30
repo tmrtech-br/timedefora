@@ -20,6 +20,7 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import tx
 from ..gamebridge import AdapterError, get_adapter
+from . import maintenance
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -74,8 +75,9 @@ def should_standby(conn, ref, console_id, exclude_session=None, exclude_reservat
     if _busy(conn, console_id, exclude_session):
         return False
     if conn.execute("""select 1 from console_preparations p join reservations r on r.id=p.reservation_id
-                       where p.console_id=%s and p.status='pending' and r.status='confirmed'
-                         and r.id is distinct from %s::uuid limit 1""", (console_id, exclude_reservation)).fetchone():
+                       where p.console_id=%s and (p.attempt_until > clock_timestamp() or
+                         (p.status='pending' and r.status='confirmed' and r.id is distinct from %s::uuid))
+                       limit 1""", (console_id, exclude_reservation)).fetchone():
         return False                                    # alguém está sendo preparado neste console
     return not keep_connected_for_next(conn, ref, console_id, exclude_reservation)
 
@@ -86,6 +88,8 @@ def wake_for_reservation(reservation_id) -> None:
         with tx() as conn:
             st = get_settings(conn)
             if not st.get('wake_on_reservation_enabled', True):
+                return
+            if maintenance.status(conn)['state'] == 'active':
                 return
             r = conn.execute('''select r.id, r.console_id, r.starts_at, r.status, g.id game_id, g.slug, g.title
                                 from reservations r join games g on g.id=r.game_id where r.id=%s''', (reservation_id,)).fetchone()
@@ -118,11 +122,12 @@ def wake_for_reservation(reservation_id) -> None:
         log.exception('reserva %s: erro ao acordar o console', reservation_id)
 
 
-def standby_if_idle(conn, console_id) -> bool:
+def standby_if_idle(console_id) -> bool:
     """Reserva expirou/cancelada (console pode ter sido acordado à toa): hiberna se ninguém for usar."""
-    ref = console_ref(conn, console_id)
-    if ref.method in ('unconfigured', 'simulated') or not should_standby(conn, ref, console_id):
-        return False
+    with tx() as conn:
+        ref = console_ref(conn, console_id)
+        if ref.method in ('unconfigured', 'simulated') or not should_standby(conn, ref, console_id):
+            return False
     try:
         res = get_adapter(ref.method).stop_stream(ref, '', standby=True)
         log.info('console %s ocioso: %s', console_id, res.message[:120])
@@ -134,7 +139,6 @@ def standby_if_idle(conn, console_id) -> bool:
 
 def standby_after_cancel(console_id) -> None:
     try:
-        with tx() as conn:
-            standby_if_idle(conn, console_id)
+        standby_if_idle(console_id)
     except Exception:
         log.exception('Falha ao verificar repouso após cancelamento no console %s', console_id)

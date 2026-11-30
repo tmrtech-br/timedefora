@@ -1,6 +1,7 @@
 """Acesso ao PostgreSQL/Supabase com pool e transações que registram o ator na auditoria."""
 from contextlib import contextmanager
-from typing import Any, Iterator
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator
 
 import psycopg
 from psycopg import sql
@@ -11,6 +12,9 @@ from ..config import settings
 from .context import actor_id_var, actor_ip_var, request_id_var
 
 _pool: ConnectionPool | None = None
+_commit_actions: ContextVar[tuple[psycopg.Connection, list[Callable[[], None]]] | None] = ContextVar(
+    'commit_actions', default=None,
+)
 
 
 def get_pool() -> ConnectionPool:
@@ -34,13 +38,27 @@ def close_pool() -> None:
 @contextmanager
 def tx(actor_id: str | None = None) -> Iterator[psycopg.Connection]:
     """Abre transação; define app.actor_id/app.actor_ip/app.request_id para os triggers de auditoria."""
+    actions: list[Callable[[], None]] = []
     with get_pool().connection() as conn:
         with conn.transaction():
             conn.execute(
                 "select set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
                 "set_config('app.request_id', %s, true)",
                 (actor_id or actor_id_var.get() or '', actor_ip_var.get() or '', request_id_var.get() or ''))
-            yield conn
+            token = _commit_actions.set((conn, actions))
+            try:
+                yield conn
+            finally:
+                _commit_actions.reset(token)
+    for action in actions:
+        action()
+
+
+def after_commit(conn: psycopg.Connection, action: Callable[[], None]) -> None:
+    scope = _commit_actions.get()
+    if scope is None or scope[0] is not conn:
+        raise RuntimeError('A ação após o commit exige uma transação gerenciada.')
+    scope[1].append(action)
 
 
 def one(conn, query: str, params: Any = None) -> dict | None:

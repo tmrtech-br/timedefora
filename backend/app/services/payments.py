@@ -1,10 +1,14 @@
 """Pagamentos: criação idempotente no backend, máquina de estados, webhooks, conciliação e reembolsos.
 A sessão NUNCA é liberada por callback do navegador; somente por status confirmado no servidor."""
+import time
+from functools import wraps
+
+from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..core import security, timeutil
-from ..core.db import audit_event, insert, tx
+from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
 from . import maintenance, notifications, preparation, scheduling
 from .payment_providers import get_provider
@@ -22,6 +26,21 @@ ALLOWED = {
 }
 
 
+def _retry_schedule_contention(fn):
+    @wraps(fn)
+    def retry(*args, **kwargs):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                return fn(*args, **kwargs)
+            except LockNotAvailable:
+                if time.monotonic() >= deadline:
+                    raise AppError(503, 'schedule_busy', 'A agenda está sendo atualizada. Tente novamente em instantes.')
+                time.sleep(0.05)
+    return retry
+
+
+@_retry_schedule_contention
 def start_checkout(user, reservation_id, method: str) -> dict:
     if method not in ('pix', 'card'):
         raise bad_request('invalid_method', 'Escolha Pix ou cartão.')
@@ -43,15 +62,36 @@ def start_checkout(user, reservation_id, method: str) -> dict:
         if existing and existing['checkout_url']:
             return {'payment_id': str(existing['id']), 'checkout_url': existing['checkout_url'],
                     'provider': existing['provider'], 'simulated': existing['provider'] == 'simulated'}
-        attempt = conn.execute('select count(*) n from payments where reservation_id=%s', (r['id'],)).fetchone()['n']
-        provider = get_provider()
-        p = insert(conn, 'payments', {
-            'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
-            'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
-            'expires_at': r['hold_expires_at']})
+        if existing:
+            p = existing
+            provider = get_provider(p['provider'])
+        else:
+            attempt = conn.execute('select count(*) n from payments where reservation_id=%s', (r['id'],)).fetchone()['n']
+            provider = get_provider()
+            p = insert(conn, 'payments', {
+                'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
+                'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
+                'expires_at': r['hold_expires_at']})
+        claim = conn.execute('''update payments set checkout_attempt_until=clock_timestamp() + interval '60 seconds'
+                                where id=%s and status='created'
+                                  and (checkout_attempt_until is null or checkout_attempt_until <= clock_timestamp())
+                                returning checkout_attempt_until''', (p['id'],)).fetchone()
+        if not claim:
+            raise conflict('checkout_in_progress', 'O checkout ainda está sendo preparado. Tente novamente em instantes.')
+    lease = claim['checkout_attempt_until']
+    try:
         res = provider.create_checkout(p, r, r['title'], method)
-        conn.execute("update payments set status='pending', provider_preference_id=%s, checkout_url=%s where id=%s",
-                     (res['preference_id'], res['checkout_url'], p['id']))
+    except Exception:
+        with tx() as conn:
+            conn.execute('update payments set checkout_attempt_until=null where id=%s and checkout_attempt_until=%s',
+                         (p['id'], lease))
+        raise
+    with tx() as conn:
+        completed = conn.execute("""update payments set status='pending', provider_preference_id=%s, checkout_url=%s,
+                                    checkout_attempt_until=null where id=%s and checkout_attempt_until=%s and status='created'""",
+                                 (res['preference_id'], res['checkout_url'], p['id'], lease)).rowcount
+        if not completed:
+            raise conflict('checkout_changed', 'O pagamento mudou durante a preparação do checkout.')
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'created', 'to_status': 'pending', 'source': 'api',
                                         'details': Jsonb({'method': method})})
     return {'payment_id': str(p['id']), 'checkout_url': res['checkout_url'], 'provider': provider.name,
@@ -99,7 +139,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                 'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
                 dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
         else:
-            create_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
+            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")
@@ -111,36 +151,125 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     return new_status
 
 
-def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user) -> dict:
+def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None):
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
+    if intent_id is not None:
+        intended = conn.execute('select * from refunds where payment_id=%s and intent_id=%s', (payment_id, intent_id)).fetchone()
+        if intended:
+            if (intended['amount_cents'] != amount_cents or intended['reason'] != reason
+                    or str(intended['requested_by']) != str(by_user)
+                    or str(intended['incident_id']) != str(incident_id)):
+                raise conflict('refund_intent_changed', 'A intenção de estorno já foi usada com outros dados.')
+            return intended
+    existing = conn.execute("""select * from refunds where payment_id=%s and amount_cents=%s and reason=%s
+                               and requested_by is not distinct from %s::uuid
+                               and incident_id is not distinct from %s::uuid
+                               and (status in ('requested','processing') or (incident_id is not null and status='completed'))
+                               order by created_at limit 1""", (payment_id, amount_cents, reason, by_user, incident_id)).fetchone()
+    if existing:
+        if intent_id is not None:
+            raise conflict('refund_in_progress', 'Já existe um estorno equivalente em processamento. Aguarde a confirmação.')
+        return existing
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
+    allocated = conn.execute("""with recursive replacements as (
+        select id, status, resolution_notes from reservations where rescheduled_from=%s
+        union all
+        select r.id, r.status, r.resolution_notes from reservations r
+        join replacements parent on r.rescheduled_from=parent.id
+    ) select 1 from replacements r where r.status in ('confirmed','active')
+        or (r.status='completed' and not exists (
+            select 1 from game_sessions s where s.reservation_id=r.id and s.end_reason='failure')) limit 1""",
+                             (p['reservation_id'],)).fetchone()
+    if allocated:
+        raise conflict('credit_rescheduled', 'O valor está comprometido com uma reserva remarcada.')
     done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in ('requested','processing','completed')",
                         (payment_id,)).fetchone()['s']
     if amount_cents <= 0 or amount_cents + done > p['amount_cents']:
         raise bad_request('invalid_amount', 'Valor de reembolso inválido.')
     rf = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': p['reservation_id'], 'amount_cents': amount_cents,
-                                  'reason': reason, 'status': 'processing', 'requested_by': by_user})
-    provider = get_provider(p['provider'])
-    try:
-        pid = provider.refund(p['provider_payment_id'] or str(p['id']), amount_cents, f"refund-{rf['id']}")
-    except AppError as e:
-        conn.execute("update refunds set status='failed', error=%s where id=%s", (e.message, rf['id']))
-        audit_event(conn, 'refund.failed', 'refunds', rf['id'], details={'error': e.message})
-        return {**rf, 'status': 'failed'}
-    conn.execute("update refunds set status='completed', provider_refund_id=%s, completed_at=%s where id=%s",
+                                  'reason': reason, 'status': 'requested', 'requested_by': by_user,
+                                  'incident_id': incident_id, 'intent_id': intent_id})
+    return rf
+
+
+def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None, intent_id=None) -> dict:
+    refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id, intent_id=intent_id)
+    if refund['status'] in ('completed', 'failed'):
+        return refund
+    return refund_after_commit(conn, refund)
+
+
+def refund_after_commit(conn, refund):
+    def dispatch():
+        _dispatch_refund(refund['id'])
+        with tx() as result_conn:
+            result = result_conn.execute('select status, error, provider_refund_id, completed_at from refunds where id=%s',
+                                         (refund['id'],)).fetchone()
+        if result:
+            refund.update(result)
+
+    after_commit(conn, dispatch)
+    return refund
+
+
+def _finish_refund(conn, p, rf, pid):
+    amount_cents = rf['amount_cents']
+    by_user = rf['requested_by']
+    reason = rf['reason']
+    done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status='completed'",
+                        (p['id'],)).fetchone()['s']
+    conn.execute("update refunds set status='completed', provider_refund_id=%s, completed_at=%s, attempt_until=null, error=null where id=%s",
                  (pid, timeutil.now(), rf['id']))
-    if amount_cents + done == p['amount_cents']:
+    if amount_cents + done == p['amount_cents'] and p['status'] == 'approved':
         conn.execute("update payments set status='refunded' where id=%s", (p['id'],))
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'approved', 'to_status': 'refunded',
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
     r = conn.execute('select * from reservations where id=%s', (p['reservation_id'],)).fetchone()
-    if r['status'] == 'needs_resolution':
+    if r['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
         conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': r['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
     audit_event(conn, 'refund.completed', 'refunds', rf['id'], reason=reason)
     return {**rf, 'status': 'completed'}
+
+
+def dispatch_refunds(payment_id=None, *, limit=20):
+    with tx() as conn:
+        rows = conn.execute('''select id from refunds
+                               where (%s::uuid is null or payment_id=%s)
+                                 and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
+                               order by created_at limit %s''', (payment_id, payment_id, limit)).fetchall()
+    return sum(_dispatch_refund(row['id']) for row in rows)
+
+
+def _dispatch_refund(refund_id):
+    with tx() as conn:
+        rf = conn.execute('''update refunds set status='processing', attempt_until=clock_timestamp() + interval '60 seconds'
+                             where id=%s and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
+                             returning *''', (refund_id,)).fetchone()
+        if not rf:
+            return False
+        p = conn.execute('select * from payments where id=%s', (rf['payment_id'],)).fetchone()
+
+    try:
+        provider = get_provider(p['provider'])
+        pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
+    except AppError as error:
+        with tx() as conn:
+            conn.execute('''update refunds set status=%s, error=%s where id=%s and attempt_until=%s''',
+                         ('failed' if error.code == 'mp_refund_error' else 'processing',
+                          error.message, rf['id'], rf['attempt_until']))
+        return False
+
+    with tx() as conn:
+        p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
+        current = conn.execute("select * from refunds where id=%s and status='processing' for update",
+                               (rf['id'],)).fetchone()
+        if not current or current['attempt_until'] != rf['attempt_until']:
+            return False
+        _finish_refund(conn, p, rf, pid)
+    return True
 
 
 def record_webhook(conn, provider: str, dedupe_key: str, payload: dict, signature_valid: bool, topic: str | None,
@@ -149,12 +278,15 @@ def record_webhook(conn, provider: str, dedupe_key: str, payload: dict, signatur
     row = conn.execute(
         """insert into webhook_events(provider, dedupe_key, topic, resource_id, signature_valid, request_ts, payload,
                                       processing_status)
-           values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict (provider, dedupe_key) do nothing returning *""",
+           values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict (provider, dedupe_key) do update
+           set processing_status='received', error=null
+           where webhook_events.processing_status='failed' and excluded.signature_valid returning *""",
         (provider, dedupe_key, topic, resource_id, signature_valid, ts, Jsonb(payload),
          'received' if signature_valid else 'rejected')).fetchone()
     return row
 
 
+@_retry_schedule_contention
 def process_mp_notification(data_id: str, webhook_id=None) -> str:
     """Consulta server-to-server o pagamento no Mercado Pago e aplica o status."""
     provider = get_provider('mercadopago')
@@ -173,11 +305,13 @@ def process_mp_notification(data_id: str, webhook_id=None) -> str:
                          (timeutil.now(), webhook_id))
         if result == 'approved':
             reservation_id = conn.execute('select reservation_id from payments where id=%s', (info.external_reference,)).fetchone()['reservation_id']
+    dispatch_refunds(info.external_reference)
     if result == 'approved':
         preparation.refresh_due(reservation_id)
     return result
 
 
+@_retry_schedule_contention
 def simulate_provider_notification(payment_id, outcome: str, user) -> str:
     """SOMENTE DESENVOLVIMENTO: simula o provedor notificando o backend. Passa pelo mesmo registro de
     webhook (idempotente) e pela mesma máquina de estados usada pelo Mercado Pago."""
@@ -197,6 +331,7 @@ def simulate_provider_notification(payment_id, outcome: str, user) -> str:
         res = apply_status(conn, payment_id, outcome, 'webhook', {'simulated': True}, provider_payment_id,
                            p['amount_cents'], p['method'])
         conn.execute("update webhook_events set processing_status='processed', processed_at=%s where id=%s", (timeutil.now(), ev['id']))
+    dispatch_refunds(payment_id)
     if res == 'approved':
         preparation.refresh_due(p['reservation_id'])
     return res

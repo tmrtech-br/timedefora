@@ -118,7 +118,7 @@ def test_preparacao_cancelada_nao_bloqueia_repouso(world, freeze):
 def _standby_counting(calls):
     calls['idle_checked'] = 0
 
-    def fn(conn, console_id):
+    def fn(console_id):
         calls['idle_checked'] += 1
         return False
     return fn

@@ -9,6 +9,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from ..config import settings
+
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, current_user, optional_user
@@ -47,6 +49,8 @@ def me(p: Principal = Depends(current_user)):
     with tx() as conn:
         out = _profile(conn, p.user_id)
     out['mfa_verified'] = p.mfa_verified
+    out['maintenance_access'] = p.maintenance_access
+    out['admin_mfa_required'] = settings.require_admin_mfa
     out['permission_overrides'] = p.permissions
     out['unread_notifications'] = 0
     with tx() as conn:

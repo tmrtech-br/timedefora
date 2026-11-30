@@ -58,8 +58,8 @@ function Guard({ children }: { children: React.ReactNode }) {
   }, [here]);
   const toggleGroup = (name: string) => setOpenGroup((current) => (current === name ? null : name));
   if (!isStaff(me)) return <Alert inline kind="error">Acesso restrito à equipe timedefora.</Alert>;
-  if (!me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
-  if (!me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
+  if (me!.admin_mfa_required !== false && !me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
+  if (me!.admin_mfa_required !== false && !me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
   const rank = Math.max(...me!.roles.map((r) => RANK[r] ?? 0));
   const overrides = me?.permission_overrides ?? {};
   const sections = SECTIONS.filter(([section, , minimum]) =>

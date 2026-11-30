@@ -1,7 +1,7 @@
 'use client';
 import SonyLoginForm from '@/components/SonyLoginForm';
 import { useState, type ReactNode } from 'react';
-import { Field, Modal, StatusPill } from '@/components/ui';
+import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -12,6 +12,7 @@ type Platform = 'PS4' | 'PS5';
 type Account = Record<string, unknown> & {
   id: string; agent_id: string | null; agent_name: string | null; label: string; status: string;
   online_id: string | null; last_check_at: string | null; last_error: string; platforms?: Platform[];
+  agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null;
 };
 type Agent = { id: string; name: string; is_simulated: boolean };
 type PsnDevice = { platform: string; duid: string; name: string; remoteplay_enabled: boolean };
@@ -182,15 +183,23 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
         <DataTable<Account> rows={rows} error={accounts.error?.message} cols={[
           ['Rótulo', (a) => <b>{a.label}</b>], ['Agente', (a) => a.agent_name ?? 'Aguardando agente'],
           ['PSN ID', (a) => a.online_id || '—'], ['Plataforma', (a) => a.platforms?.join(', ') || '—'],
-          ['Estado', (a) => <StatusPill status={a.status} map={STATUS} />],
+          ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} />
+            {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.
+              Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.
+              Confira a conexão do PC se o agente estiver indisponível.</Alert>}</div>],
           ['Última verificação', (a) => dateTime(a.last_check_at)],
           ['Ações', (a) => <div className="row">
-            <button className="btn sm" onClick={() => setActionAccountId(a.id)}>Ações</button>
-            <button className="btn sm danger" disabled={busy} onClick={() => deletion.remove(
+            {a.agent_action && a.agent_action !== 'delete' ? <button className="btn sm" disabled={busy}
+              onClick={() => run(async () => {
+                try { await patch(`/admin/psn-accounts/${a.id}`, { status: a.agent_action }); }
+                finally { refresh(); }
+              }, 'Operação confirmada pelo agente.')}>Retomar {a.agent_action === 'disabled' ? 'desvinculação' : 'reativação'}</button>
+              : !a.agent_action && <button className="btn sm" onClick={() => setActionAccountId(a.id)}>Ações</button>}
+            <button className="btn sm danger" disabled={busy || Boolean(a.agent_action && a.agent_action !== 'delete')} onClick={() => deletion.remove(
               `/admin/psn-accounts/${a.id}`, 'Excluir conta PSN?',
               (request) => run(async () => { await request(); refresh(); }, 'Conta excluída do agente e do banco.'),
               `Os tokens da conta ${a.label} serão eliminados do agente.`,
-            )}>Excluir</button>
+            )}>{a.agent_action === 'delete' ? 'Retomar exclusão' : 'Excluir'}</button>
           </div>],
         ]} />
         {rows?.filter((a) => a.last_error).map((a) => <div className="small muted" key={a.id}>{a.label}: {a.last_error}</div>)}

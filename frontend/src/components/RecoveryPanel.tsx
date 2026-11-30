@@ -46,7 +46,8 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
     <section className="card stack recovery-panel" aria-labelledby="t-recovery">
       <h2 id="t-recovery">Tivemos um problema técnico. Como prefere seguir?</h2>
       <p className="small muted" style={{ margin: 0 }}>A falha foi da plataforma: você não paga nada a mais.
-        {opts && ` Você tem ${opts.minutes} min de crédito em ${gameTitle}.`}</p>
+        {opts && (opts.minutes > 0 ? ` Você tem ${opts.minutes} min de crédito em ${gameTitle}.`
+          : ' Um estorno já comprometeu parte do crédito. Você pode solicitar o saldo restante em dinheiro.')}</p>
       {err && <Alert kind="error">{err}</Alert>}
       {!opts && !err && <p className="small muted" role="status">Procurando o horário livre mais próximo…</p>}
       {opts && <>
@@ -54,7 +55,7 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
           <button className="btn primary" disabled={busy} onClick={() => reschedule()}>
             <CalendarClock size={16} aria-hidden />Remarcar {gameTitle}: {dateTime(opts.same_game.starts_at)} ({opts.minutes} min, {opts.same_game.console})
           </button>
-        ) : <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
+        ) : opts.minutes > 0 && <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
           {opts.other_games.length ? ' Você pode usar o crédito em outro jogo:' : ''}</Alert>}
         {!opts.same_game && opts.other_games.map((g) => (
           <button key={g.game_id} className="btn" disabled={busy} onClick={() => reschedule(g.game_id)}>

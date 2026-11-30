@@ -1,5 +1,6 @@
 """Falha da plataforma: cliente escolhe remarcar (sem custo) ou estorno, uma única vez."""
 from datetime import timedelta
+import pytest
 
 from app import worker
 from app.core.db import one, tx
@@ -7,6 +8,183 @@ from app.gamebridge.registry import _ADAPTERS
 from app.services import preparation
 
 from conftest import at, login, make_user, pay, reserve
+
+
+def _falhou_durante_sessao(world, freeze):
+    from app.core.db import insert
+    from app.services import sessions
+
+    with tx() as conn:
+        insert(conn, 'price_packages', {'name': '60 min', 'minutes': 60, 'price_cents': 10000})
+    freeze(at(2, 8))
+    api = login(make_user('rec_parcial'))
+    response = reserve(api, world, 60)
+    assert response.status_code == 201, response.text
+    rid = response.json()['id']
+    assert pay(api, rid).status_code == 200
+    joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    freeze(at(2, 8, 30))
+    with tx() as conn:
+        session = one(conn, 'select * from game_sessions where reservation_id=%s', (rid,))
+        sessions.end_session(conn, session, 'failure')
+        assert one(conn, 'select seconds_used from game_sessions where id=%s', (session['id'],))['seconds_used'] == 1800
+        payment = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+    return api, rid, payment
+
+
+def _estado_estorno(monkeypatch, status):
+    from app.core.errors import AppError
+    from app.services import payments
+    from app.services.payment_providers import SimulatedProvider
+
+    if status == 'requested':
+        monkeypatch.setattr(payments, 'refund_after_commit', lambda conn, refund: refund)
+    elif status in ('processing', 'failed'):
+        def unavailable(*args):
+            code = 'mp_refund_error' if status == 'failed' else 'mp_unreachable'
+            raise AppError(502, code, 'Falha do provedor em teste')
+        monkeypatch.setattr(SimulatedProvider, 'refund', unavailable)
+
+
+@pytest.mark.parametrize('status', ['requested', 'processing', 'completed'])
+def test_estorno_proporcional_do_cliente_nao_pode_ser_repetido(world, freeze, monkeypatch, status):
+    api, rid, payment = _falhou_durante_sessao(world, freeze)
+    _estado_estorno(monkeypatch, status)
+    first = api.post(f'/reservations/{rid}/platform-refund')
+    assert first.status_code == 200, first.text
+    assert first.json()['status'] == status
+    with tx() as conn:
+        refund = one(conn, 'select * from refunds where payment_id=%s', (payment['id'],))
+        assert refund['amount_cents'] == 5000
+        assert one(conn, 'select status from payments where id=%s', (payment['id'],))['status'] == 'approved'
+        assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'completed'
+    assert api.post(f'/reservations/{rid}/platform-refund').status_code == 409
+    assert api.get(f'/reservations/{rid}/recovery').status_code == 409
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code == 409
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from refunds where payment_id=%s', (payment['id'],))['n'] == 1
+
+
+@pytest.mark.parametrize('status', ['requested', 'processing', 'completed'])
+@pytest.mark.parametrize('admin_amount', [2500, 5000, 7500])
+def test_estorno_admin_abate_direito_proporcional_do_cliente(world, freeze, monkeypatch, status, admin_amount):
+    from app.services import payments
+
+    api, rid, payment = _falhou_durante_sessao(world, freeze)
+    _estado_estorno(monkeypatch, status)
+    with tx() as conn:
+        admin_refund = payments.create_refund(conn, payment['id'], admin_amount, 'Estorno administrativo', None)
+    assert admin_refund['status'] == status
+    remaining = max(0, 5000 - admin_amount)
+    options = api.get(f'/reservations/{rid}/recovery')
+    if remaining:
+        assert options.status_code == 200, options.text
+        assert options.json()['refund_cents'] == remaining
+        assert options.json()['minutes'] == 0 and options.json()['same_game'] is None
+        client_refund = api.post(f'/reservations/{rid}/platform-refund')
+        assert client_refund.status_code == 200, client_refund.text
+        assert client_refund.json()['amount_cents'] == remaining
+    else:
+        assert options.status_code == 409
+    assert api.post(f'/reservations/{rid}/platform-refund').status_code == 409
+    with tx() as conn:
+        total = one(conn, 'select sum(amount_cents) amount, count(*) n from refunds where payment_id=%s', (payment['id'],))
+    assert total['amount'] == max(admin_amount, 5000)
+    assert total['n'] == (2 if remaining else 1)
+
+
+@pytest.mark.parametrize('choice', ['platform-refund', 'reschedule'])
+def test_estorno_proporcional_recusado_permite_nova_escolha(world, freeze, monkeypatch, choice):
+    api, rid, payment = _falhou_durante_sessao(world, freeze)
+    with monkeypatch.context() as patch:
+        _estado_estorno(patch, 'failed')
+        response = api.post(f'/reservations/{rid}/platform-refund')
+        assert response.status_code == 200 and response.json()['status'] == 'failed'
+    options = api.get(f'/reservations/{rid}/recovery')
+    assert options.status_code == 200, options.text
+    assert options.json()['minutes'] == 30 and options.json()['refund_cents'] == 5000
+    response = api.post(f'/reservations/{rid}/{choice}', json={})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize('partial', [False, True])
+@pytest.mark.parametrize('pending', [False, True])
+def test_estorno_admin_pendente_bloqueia_remarcacao(world, freeze, monkeypatch, partial, pending):
+    from app.core.errors import AppError
+    from app.services import payments
+    from app.services.payment_providers import SimulatedProvider
+
+    api, rid = _falhou(world, freeze, 'estorno_admin')
+    def offline(*args):
+        raise AppError(502, 'mp_unreachable', 'Provedor indisponível em teste')
+    if pending:
+        monkeypatch.setattr(SimulatedProvider, 'refund', offline)
+    with tx() as conn:
+        payment = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        amount = payment['amount_cents'] // 2 if partial else payment['amount_cents']
+        refund = payments.create_refund(conn, payment['id'], amount, 'Estorno administrativo', None)
+    assert refund['status'] == ('processing' if pending else 'completed')
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code == 409
+    from conftest import admin_api
+    admin, _ = admin_api()
+    assert admin.post(f'/admin/reservations/{rid}/reschedule', json={
+        'start_at': at(2, 9).isoformat(), 'reason': 'Remarcação administrativa em teste',
+    }).status_code == 409
+    opts = api.get(f'/reservations/{rid}/recovery')
+    if partial:
+        assert opts.status_code == 200 and opts.json()['same_game'] is None
+        assert opts.json()['refund_cents'] == payment['amount_cents'] - amount
+
+
+def test_estorno_definitivamente_recusado_permite_nova_escolha(world, freeze, monkeypatch):
+    from app.core.errors import AppError
+    from app.services.payment_providers import SimulatedProvider
+
+    api, rid = _falhou(world, freeze, 'estorno_recusado')
+    def rejected(*args):
+        raise AppError(502, 'mp_refund_error', 'Recusa definitiva em teste')
+    monkeypatch.setattr(SimulatedProvider, 'refund', rejected)
+    assert api.post(f'/reservations/{rid}/platform-refund').json()['status'] == 'failed'
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code == 200
+
+
+def test_estorno_nao_usa_credito_ja_remarcado(world, freeze):
+    from app.core.errors import AppError
+    from app.services import payments
+
+    api, rid = _falhou(world, freeze, 'credito_remarcado')
+    assert api.post(f'/reservations/{rid}/reschedule', json={}).status_code == 200
+    with tx() as conn:
+        payment = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+        with pytest.raises(AppError, match='remarcada'):
+            payments.create_refund(conn, payment['id'], payment['amount_cents'], 'Estorno administrativo', None)
+
+
+def test_remarcacao_e_estorno_concorrentes_usam_um_unico_credito(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.core.errors import AppError
+    from app.services import payments
+
+    api, rid = _falhou(world, freeze, 'credito_concorrente')
+    with tx() as conn:
+        payment = one(conn, 'select * from payments where reservation_id=%s', (rid,))
+    barrier = Barrier(2)
+    def refund():
+        barrier.wait(5)
+        try:
+            with tx() as conn:
+                payments.create_refund(conn, payment['id'], payment['amount_cents'], 'Estorno concorrente', None)
+            return 200
+        except AppError:
+            return 409
+    def reschedule():
+        barrier.wait(5)
+        return api.post(f'/reservations/{rid}/reschedule', json={}).status_code
+    with ThreadPoolExecutor(2) as pool:
+        a, b = pool.submit(refund), pool.submit(reschedule)
+        assert sorted([a.result(10), b.result(10)]) == [200, 409]
 
 
 def _falhou(world, freeze, user):
