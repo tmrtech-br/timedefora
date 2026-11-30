@@ -70,8 +70,16 @@ export function validationMessage(el: Control): string {
  */
 export function Field({ label, error, children, hint, help, required }: { label: string; error?: string; children: React.ReactNode; hint?: string; help?: string; required?: boolean }) {
   const id = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [touched, setTouched] = useState(false);
   const [nativeError, setNativeError] = useState('');
+  useEffect(() => {
+    const form = rootRef.current?.closest('form');
+    if (!form) return;
+    const onReset = () => { setTouched(false); setNativeError(''); };
+    form.addEventListener('reset', onReset);
+    return () => form.removeEventListener('reset', onReset);
+  }, []);
   const el = isValidElement<ControlProps>(children) ? children : null;
   const tag = el && typeof el.type === 'string' ? el.type : '';
   const props = (el?.props || {}) as ControlProps;
@@ -101,7 +109,7 @@ export function Field({ label, error, children, hint, help, required }: { label:
     : children;
   const near = max && value !== null && value.length >= max * 0.9;
   return (
-    <div className={`field ${shownError ? 'invalid' : ''}`}>
+    <div ref={rootRef} className={`field ${shownError ? 'invalid' : ''}`}>
       <div className="field-label">
         <label htmlFor={id}>{label}{mandatory && <span className="req" aria-hidden> *</span>}</label>
         {help && <FieldHelp text={help} />}
