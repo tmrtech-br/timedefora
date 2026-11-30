@@ -97,6 +97,13 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
     return conn.execute(q, params).fetchall()
 
 
+def lock_consoles_for_capacity(conn, console_ids) -> None:
+    conn.execute('select id from consoles where id=any(%s) order by id for update', (list(console_ids),)).fetchall()
+    agents = {agent_capacity.for_console(conn, cid) for cid in console_ids}
+    for agent_id in sorted(agents - {None}):
+        agent_capacity.lock_agent(conn, agent_id)
+
+
 def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) -> list[tuple[datetime, datetime]]:
     rows = conn.execute(
         """select starts_at s, blocked_until e from reservations where console_id=%s and status = any(%s)
@@ -456,10 +463,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
            for update""", (user.user_id, game_id, n)).fetchall()
     candidates = eligible_consoles(conn, game_id, console_id)
     console_ids = {row['id'] for row in candidates} | {old['console_id'] for old in abandoned}
-    conn.execute('select id from consoles where id=any(%s) order by id for update', (list(console_ids),)).fetchall()
-    agents = {agent_capacity.for_console(conn, cid) for cid in console_ids}
-    for agent_id in sorted(agents - {None}):
-        agent_capacity.lock_agent(conn, agent_id)
+    lock_consoles_for_capacity(conn, console_ids)
     candidates = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in console_ids]
     for old in abandoned:
         release_reservation(conn, old, 'cancelled', 'Substituída por uma nova reserva do mesmo jogo.', user.user_id)
@@ -674,6 +678,7 @@ def recompute_queue(conn, console_id) -> None:
 def compact_queue(conn, console_id) -> int:
     """Quando um intervalo é liberado (cancelamento, término antecipado, no-show), reservas em MODO FILA
     podem ser antecipadas (nunca atrasadas). Horários fixos não mudam. Usuário é avisado."""
+    conn.execute('select id from consoles where id=%s for update', (console_id,))
     st = get_settings(conn)
     n = timeutil.now()
     lead = n + timedelta(minutes=max(int(st['queue_lead_minutes']), 5))
