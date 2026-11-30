@@ -83,6 +83,29 @@ def test_nova_reserva_preserva_checkout_em_andamento(world, monkeypatch):
     assert api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).status_code == 200
 
 
+def test_checkout_reutiliza_a_intencao_apos_resposta_perdida(world, monkeypatch):
+    from app.core.errors import AppError
+
+    player = login(make_user())
+    rid = reserve(player, world, 30, 'scheduled', at(2, 9)).json()['id']
+    original = payment_providers.SimulatedProvider.create_checkout
+    attempts = []
+
+    def create(provider, payment, *args):
+        attempts.append((str(payment['id']), payment['idempotency_key']))
+        if len(attempts) == 1:
+            raise AppError(502, 'mp_unreachable', 'Resposta de teste perdida')
+        return original(provider, payment, *args)
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'create_checkout', create)
+    endpoint = f'/reservations/{rid}/checkout'
+    assert player.post(endpoint, json={'method': 'pix'}).status_code == 502
+    recovered = player.post(endpoint, json={'method': 'pix'})
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()['payment_id'] == attempts[0][0]
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+
 def test_pagamento_na_fila_espera_contencao_sem_perder_tempo(world, freeze):
     from concurrent.futures import ThreadPoolExecutor
 
