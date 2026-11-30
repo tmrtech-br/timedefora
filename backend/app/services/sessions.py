@@ -225,9 +225,11 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     used = 0
     if s['first_connected_at']:
         used = int((min(n, s['contract_ends_at']) - s['first_connected_at']).total_seconds())
-    conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
-                           agent_cleanup_pending=true where id=%s""",
-                 (status, n, reason, max(0, used), s['id']))
+    changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
+                           agent_cleanup_pending=true where id=%s and status in ('ready','active')""",
+                           (status, n, reason, max(0, used), s['id'])).rowcount
+    if not changed:
+        return
     conn.execute("update session_input_tokens set revoked_at=%s, revoke_reason=%s where session_id=%s and revoked_at is null",
                  (n, reason, s['id']))
     conn.execute("update session_connections set disconnected_at=%s, disconnect_reason='session_end' where session_id=%s and disconnected_at is null",

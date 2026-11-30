@@ -234,6 +234,8 @@ def test_worker_revoga_controle_apos_commit(world, freeze, monkeypatch):
     assert pay(player, rid).status_code == 200
     freeze(at(2, 8))
     worker.tick()
+    with tx() as conn:
+        stale = one(conn, 'select * from game_sessions where reservation_id=%s', (rid,))
     original = SimulatedAdapter.revoke_input
     called = []
 
@@ -247,4 +249,10 @@ def test_worker_revoga_controle_apos_commit(world, freeze, monkeypatch):
     monkeypatch.setattr(SimulatedAdapter, 'revoke_input', revoke)
     freeze(at(2, 8, 11))
     worker.tick()
+    assert len(called) == 1
+    from app.services import sessions
+
+    with tx() as conn:
+        sessions.end_session(conn, stale, 'no_show')
+    sessions.dispatch_agent_cleanup(stale['id'])
     assert len(called) == 1
