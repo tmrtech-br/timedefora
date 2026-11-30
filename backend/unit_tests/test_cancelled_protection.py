@@ -20,7 +20,7 @@ from consoleagent.server import create_app
 from test_psn_revisao import FlakyPsnLink, cfg
 
 
-def setup(monkeypatch, standby_allowed=False):
+def setup(monkeypatch, standby_allowed=False, physical_busy=False):
     config, link = cfg(), FlakyPsnLink(0)
     standbys, calls = [], []
     monkeypatch.setattr(link, 'standby', lambda: standbys.append(True) or True, raising=False)
@@ -44,13 +44,26 @@ def setup(monkeypatch, standby_allowed=False):
     monkeypatch.setattr(adapter, '_call', call)
     @contextmanager
     def tx():
-        yield object()
+        class Conn:
+            def execute(self, sql, args):
+                assert 'physical_console_ids' in sql
+                assert args == ('c1', 'c1', 'c1', 'c1')
+                return SimpleNamespace(fetchone=lambda: {'occupied': True} if physical_busy else None)
+        yield Conn()
     monkeypatch.setattr(console_power, 'tx', tx)
     monkeypatch.setattr(console_power, 'console_ref', lambda *a: SimpleNamespace(method='remote_play_native'))
     monkeypatch.setattr(console_power, 'should_standby', lambda *a: standby_allowed)
     monkeypatch.setattr(console_power, 'get_adapter', lambda *a: adapter)
     monkeypatch.setattr(console_power.agent_audit, 'record', lambda *a, **kw: None)
     return rt, link, target_from(config, 'c1', body), standbys, calls
+
+
+def test_physical_sibling_blocks_cleanup_before_contacting_agent(monkeypatch):
+    rt, link, t, standbys, calls = setup(monkeypatch, physical_busy=True)
+    paid = rt.start_job(t, 'prepare', {'slug': 'b', 'reservation_id': 'sibling'})
+    console_power.standby_after_cancel('c1', 'expired')
+    assert paid.is_protected() and rt.job is paid
+    assert calls == [] and standbys == []
 
 
 def test_cancelled_ready_preparation_releases_panel_when_standby_is_refused(monkeypatch):

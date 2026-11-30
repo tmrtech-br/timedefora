@@ -41,7 +41,7 @@ def lock_session(conn, session_id, *, skip_locked=False):
 
 def next_occupant(conn, s):
     r = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
-    nxt = conn.execute("""select min(starts_at) starts_at from reservations where console_id=%s and id<>%s
+    nxt = conn.execute("""select min(starts_at) starts_at from reservations where console_id in (select public.physical_console_ids(%s)) and id<>%s
         and status in ('pending_payment','confirmed','active') and starts_at >= %s
         and not (status='pending_payment' and hold_expires_at <= %s)""",
         (s['console_id'], r['id'], r['starts_at'], timeutil.now())).fetchone()['starts_at']

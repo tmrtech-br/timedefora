@@ -5,7 +5,7 @@ from ..gamebridge import ConsoleRef
 
 def console_ref(conn, console_id) -> ConsoleRef:
     row = conn.execute(
-        """select cfg.*, c.id console_pk, p.code platform_code, ag.endpoint_url, ag.outbound_token_enc,
+        """select cfg.*, c.id console_pk, c.physical_device_id, p.code platform_code, ag.endpoint_url, ag.outbound_token_enc,
                   cd.device_identifier capture_ident, ca.identifier control_ident
            from consoles c join platforms p on p.id=c.platform_id
            left join console_connection_configs cfg on cfg.console_id=c.id
@@ -22,7 +22,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
                       internal_host=row['internal_host'] if row else None,
                       capture_device_identifier=row['capture_ident'] if row else None,
                       control_adapter_identifier=row['control_ident'] if row else None,
-                      settings={k: row[k] for k in ('resolution', 'fps', 'codec', 'bitrate_kbps', 'low_latency', 'audio_enabled',
+                      settings={k: row[k] for k in ('physical_device_id', 'resolution', 'fps', 'codec', 'bitrate_kbps', 'low_latency', 'audio_enabled',
                                                        'network_route', 'public_host', 'public_port', 'console_identifier',
                                                         'psn_account_id', 'psn_device_uid', 'standby_after_session',
                                                         'keep_awake_minutes')} if row else {})
