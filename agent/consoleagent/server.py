@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import threading
+from .telemetry import event
 import importlib.util
 import logging
 import time
@@ -109,7 +110,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             body = {}
         if not isinstance(body, dict):
             body = {}
-        if action != 'input':                    # comandos do jogador são muitos: não poluir o log
+        if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
         if body.get('method') == 'remote_play_native' and (body.get('target') or {}).get('route') == 'internet_psn':
@@ -122,7 +123,17 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return await _webrtc(console_id, sid, body.get('offer') or {}, body)
         # As ações podem esperar (capturas de tela, preparação): fora do laço assíncrono do servidor.
         peer = hub.peers.get(console_id) if action == 'disconnect' else None
+        stop_context = None
+        if action in ('stream/stop', 'disconnect'):
+            current = runtimes.get(console_id)
+            job = current.job if current else None
+            stop_context = dict(console_id=console_id, slug=job.game_slug if job else '',
+                                reservation_id=body.get('reservation_id') or (job.reservation_id if job else ''),
+                                session_id=sid)
+            event('stop.requested', **stop_context)
         res = await run_in_threadpool(handle, console_id, action, body)
+        if stop_context is not None:
+            event('stop.finished', **stop_context, result='ok' if res['ok'] else 'refused')
         if action in ('input/revoke', 'stream/stop') and res['ok']:
             await hub.close(console_id, sid or None)          # vídeo acompanha o controle
         elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:

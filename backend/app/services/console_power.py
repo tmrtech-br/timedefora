@@ -17,6 +17,7 @@ from datetime import timedelta
 from ..core import timeutil
 from ..core.db import tx
 from ..gamebridge import AdapterError, get_adapter
+from . import agent_audit
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -92,11 +93,20 @@ def standby_if_idle(console_id, reservation_id=None) -> bool:
         ref = console_ref(conn, console_id)
         if ref.method in ('unconfigured', 'simulated') or not should_standby(conn, ref, console_id):
             return False
+        table, record_id = ('reservations', reservation_id) if reservation_id else ('consoles', console_id)
+        agent_audit.record(conn, 'agent.stop.requested', table, record_id,
+                           console_id=console_id, reservation_id=reservation_id, once=bool(reservation_id))
     try:
         res = get_adapter(ref.method).stop_preparation(ref, str(reservation_id or ''))
         log.info('console %s ocioso: %s', console_id, res.message[:120])
+        with tx() as conn:
+            agent_audit.record(conn, 'agent.stop.finished' if res.ok else 'agent.stop.failed', table, record_id,
+                               console_id=console_id, reservation_id=reservation_id, once=bool(reservation_id))
         return bool(res.ok and (res.data is None or res.data.get('standby', True)))
     except AdapterError as e:
+        with tx() as conn:
+            agent_audit.record(conn, 'agent.stop.failed', table, record_id,
+                               console_id=console_id, reservation_id=reservation_id, once=bool(reservation_id))
         log.warning('console %s: falha ao hibernar ocioso: %s', console_id, e.message)
         return False
 

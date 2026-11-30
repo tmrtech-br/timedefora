@@ -111,6 +111,20 @@ def test_preparacao_grava_so_as_atualizacoes_de_tentativa_e_resultado(world, fre
     assert audit['updates'] == 2
 
 
+def test_auditoria_operacional_nao_repete_polling_nem_guarda_contexto_pessoal(world, freeze):
+    _, rid = _paid(world, freeze, at(2, 8))
+    for _ in range(3):
+        preparation.ensure_now(rid)
+    with tx() as conn:
+        rows = conn.execute("""select action, details, actor_ip, actor_user_id from audit_logs
+                               where table_name='console_preparations' and action like 'agent.prepare.%%'
+                               order by action""").fetchall()
+    assert [r['action'] for r in rows] == ['agent.prepare.ready', 'agent.prepare.requested']
+    assert all(r['actor_ip'] is None and r['actor_user_id'] is None for r in rows)
+    assert all(set(r['details']) == {'console_id', 'slug', 'reservation', 'session'} for r in rows)
+    assert all(r['details']['slug'] and r['details']['reservation'] == rid[:8] for r in rows)
+
+
 def test_erro_ao_iniciar_reserva_nao_interrompe_tick(world, freeze, monkeypatch, caplog):
     from app.services import sessions
     from test_agent_capacity import _console
