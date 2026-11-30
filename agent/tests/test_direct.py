@@ -155,10 +155,10 @@ def test_video_do_modo_direto_chega_ao_cliente_webrtc():
     with TestClient(create_app(cfg, deps=Deps(link=link, sleep=lambda s: None))) as client:
         r = client.post('/v1/consoles/c1/stream/start', json={'session_id': 's1'}, headers=H).json()
         assert r['ok'], r
-        from aiortc import RTCPeerConnection, RTCSessionDescription
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 
         async def run():
-            pc = RTCPeerConnection()
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             pc.addTransceiver('video', direction='recvonly')
             pc.addTransceiver('audio', direction='recvonly')
             got = asyncio.get_running_loop().create_future()

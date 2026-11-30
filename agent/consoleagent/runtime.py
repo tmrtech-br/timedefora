@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -121,12 +122,19 @@ class Job:
     protected: bool = False      # preparo pago em curso ou pronto, aguardando a sessão dele
     preparation_game: dict = field(default_factory=dict, repr=False)
 
+    reconnect_session: str | None = None
+    activation_session: str | None = None
+
     def is_protected(self) -> bool:
         """Falhado, cancelado ou já usado por uma sessão não bloqueia painel nem reconexão."""
         return self.protected and not self.cancelled.is_set() and self.state in ('running', 'ok')
 
 
 class ConsoleRuntime:
+    MONITOR_INTERVAL = 1.0
+    RECONNECT_INTERVAL = 5.0
+    RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
+
     def __init__(self, cfg: AgentConfig, deps: Deps):
         self.cfg, self.d = cfg, deps
         self.pad = None
@@ -138,6 +146,18 @@ class ConsoleRuntime:
         self._operations = threading.RLock()
         self._current = threading.local()
         self.ready_identity: tuple | None = None
+        self._target: Target | None = None
+        self._monitor_stop = threading.Event()
+        self._monitor_thread = None
+        self._last_video_at = 0.0
+        self._down_since = None
+        self._retry_at = 0.0
+        self.video_generation = 0
+        self._retired_sessions: dict[str, None] = {}
+        self._outages: list[dict] = []
+        self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
+        self._outages_session = None
+        self._recovery_at = None
 
     @property
     def link(self):
@@ -157,10 +177,56 @@ class ConsoleRuntime:
     def _drop_pad(self):
         if self.pad is not None:
             try:
+                self.pad.reset()
+            except Exception:
+                pass
+            try:
                 self.pad.close()
             except Exception:
                 pass
             self.pad = None
+
+    def stream_status(self) -> dict:
+        with self._lock:
+            now = time.monotonic()
+            streaming = self.streaming and not (self.job and self.job.reconnect_session and self.job.state == 'running')
+            last = getattr(self.link, 'last_video_at', 0.0) or 0.0
+            if streaming:
+                self._last_video_at = last or now
+                if self._down_since is not None and self._outages and self._outages[-1]['end'] is None:
+                    self._outages[-1]['end'] = max(self._down_since, self._recovery_at or now)
+                self._down_since = None
+            elif self.session_id:
+                if self._down_since is None:
+                    self._down_since = last or self._last_video_at or now
+                    self._outage_sequence += 1
+                    self._recovery_at = None
+                    self._outages.append({'sequence': self._outage_sequence, 'start': self._down_since, 'end': None})
+                self._drop_pad()
+            return {'session_active': bool(self.session_id), 'session_id': self.session_id, 'streaming': streaming,
+                    'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
+                    'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
+                                 'ended_seconds_ago': max(0, now-o['end']) if o['end'] is not None else None} for o in self._outages],
+                    'video_generation': self.video_generation}
+
+    def _monitor_session(self, session_id, stop):
+        while not stop.wait(self.MONITOR_INTERVAL):
+            with self._lock:
+                if self.session_id != session_id or stop.is_set():
+                    return
+                state = self.stream_status()
+                if state['streaming']:
+                    continue
+                if state['seconds_without_video'] >= self.RECONNECT_LIMIT:
+                    if self.job and self.job.reconnect_session == session_id:
+                        self.job.cancelled.set()
+                    continue
+                if time.monotonic() < self._retry_at or self._target is None:
+                    continue
+                if self.job and self.job.state == 'running':
+                    continue
+                self._retry_at = time.monotonic() + self.RECONNECT_INTERVAL
+                self.start_job(self._target, 'connect', wait=0)
 
     # ------------------------------------------------------------ jobs
     def _job_event(self, action, j=None, result=''):
@@ -183,7 +249,9 @@ class ConsoleRuntime:
 
     def _check_cancelled(self):
         j = getattr(self._current, 'job', None)
-        if j is not None and j.cancelled.is_set():
+        if j is not None and (j.cancelled.is_set() or
+                              (j.reconnect_session and j.reconnect_session != self.session_id) or
+                              (j.activation_session and self.session_retired(j.activation_session))):
             raise Cancelled()
 
     def _sleep(self, seconds):
@@ -221,6 +289,8 @@ class ConsoleRuntime:
             same_link = (kind == 'connect' and not game and j is not None and not j.cancelled.is_set()
                          and j.connection_identity == connection_identity)
             if self.session_id:
+                if self._down_since is not None and time.monotonic() - self._down_since >= self.RECONNECT_LIMIT:
+                    return Job(kind, slug, 'failed', 'prazo', 'Prazo local de reconexão encerrado.')
                 if same_link:
                     if j.state == 'running' or (j.state == 'ok' and self.streaming):
                         return j
@@ -290,10 +360,12 @@ class ConsoleRuntime:
             # antes de anunciar pronto; durante a sessão, preservar o que o jogador está fazendo.
             kind, game = 'prepare', copy.deepcopy(preparation_game)
             identity = self._identity(t, kind, game)
+        self._target = copy.deepcopy(t)
         self.job = new = Job(kind, game.get('slug'), previous_error=previous_error, identity=identity,
                              connection_identity=connection_identity, reservation_id=reservation_id,
                              panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
-                             preparation_game=preparation_game)
+                             preparation_game=preparation_game,
+                             reconnect_session=self.session_id if kind == 'connect' else None)
         self._job_event(kind + '.requested', new)
         # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
         new.thread = threading.Thread(target=self._run, args=(t, new, game, previous, reset_connection), daemon=True,
@@ -328,9 +400,16 @@ class ConsoleRuntime:
                         self._drop_pad()
                         self.ensure_pad().reset()
                     self.ready_identity = j.identity if self.ready_game is not None else None
+                    self.video_generation += 1
+                    self._recovery_at = time.monotonic()
                     j.state, j.step = 'ok', 'pronto'
                     self._job_event('job.finished', j, 'ready')
             except Cancelled:
+                if j.reconnect_session or j.activation_session:
+                    try:
+                        self._stop_link()
+                    except Exception:
+                        log.warning('Falha ao encerrar conexão revogada.')
                 self._job_event('job.finished', j, 'cancelled')
                 j.state, j.step, j.message = 'failed', 'cancelado', 'Preparação substituída ou descartada.'
             except Exception as e:
@@ -343,6 +422,9 @@ class ConsoleRuntime:
                 self._job_event('job.finished', j, 'failed')
             finally:
                 self._current.job = None
+                if j.reconnect_session:
+                    with self._lock:
+                        self._retry_at = time.monotonic() + self.RECONNECT_INTERVAL
 
     def _end_panel_test(self) -> None:
         """Teste pelo painel (Reconhecer/Testar): encerra o Uso remoto. O PS4 aceita uma sessão por vez; deixá-la aberta
@@ -609,8 +691,20 @@ class ConsoleRuntime:
             return None
 
     # ------------------------------------------------------------ sessão do jogador
+    def start_stream(self, target: Target, session_id: str) -> tuple[bool, str]:
+        with self._lock:
+            if self.session_retired(session_id):
+                return False, 'Sessão encerrada neste console.'
+            ok, message = self.start_session(session_id)
+            if not ok and not (self.job and self.job.state == 'running'):
+                job = self.start_job(target, 'connect', wait=0)
+                job.activation_session = session_id
+            return ok, message
+
     def start_session(self, session_id: str) -> tuple[bool, str]:
         with self._lock:
+            if not session_id or session_id in self._retired_sessions:
+                return False, 'Sessão encerrada neste console.'
             if self.job and (self.job.state == 'running' or self.job.cancelled.is_set()):
                 return False, 'Preparação ainda em andamento.'
             if self.session_id and self.session_id != session_id:
@@ -622,14 +716,55 @@ class ConsoleRuntime:
             f = self.link.frame()
             pad = self.ensure_pad()
             pad.reset()
+            if self.session_id != session_id:
+                self._last_video_at = getattr(self.link, 'last_video_at', 0.0) or time.monotonic()
+                self._down_since = None
+                self._retry_at = 0.0
+                if self._outages_session != session_id:
+                    self._outages_session = session_id
+                    self._outages = []
+                    self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
+                elif self._outages and self._outages[-1]['end'] is None:
+                    self._down_since = self._outages[-1]['start']
+                    self._recovery_at = time.monotonic()
             self.session_id = session_id
+            if self._monitor_thread is None or not self._monitor_thread.is_alive() or self._monitor_stop.is_set():
+                self._monitor_stop = threading.Event()
+                self._monitor_thread = threading.Thread(target=self._monitor_session,
+                    args=(session_id, self._monitor_stop), daemon=True, name='console-reconnect')
+                self._monitor_thread.start()
             self._job_event('session.started', result='active')
             return True, f'Sessão liberada. {f.message}'
 
     def input(self, session_id: str, command: dict) -> None:
-        if not session_id or session_id != self.session_id:
-            raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
-        self.ensure_pad().apply(command)
+        with self._lock:
+            if not session_id or session_id != self.session_id:
+                raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
+            if not self.streaming or (self.job and self.job.reconnect_session and self.job.state == 'running'):
+                self._drop_pad()
+                return
+            try:
+                self.ensure_pad().apply(command)
+            except PermissionError:
+                raise
+            except (LinkError, GamepadUnavailable, OSError, RuntimeError):
+                # A conexão pode cair entre a checagem e a escrita no controle.
+                self._drop_pad()
+
+    def retire_session(self, session_id: str) -> None:
+        """Impede que um start atrasado ressuscite uma sessão já encerrada pela API."""
+        if not session_id:
+            return
+        with self._lock:
+            self._retired_sessions[session_id] = None
+            if self.job and self.job.activation_session and self.job.activation_session == session_id and self.job.state == 'running':
+                self.job.cancelled.set()
+            if len(self._retired_sessions) > 2048:
+                self._retired_sessions.pop(next(iter(self._retired_sessions)))
+
+    def session_retired(self, session_id: str) -> bool:
+        with self._lock:
+            return session_id in self._retired_sessions
 
     def revoke(self, session_id: str | None = None) -> None:
         with self._lock:
@@ -641,6 +776,11 @@ class ConsoleRuntime:
                 self.ready_identity = None
                 if self.job is not None:
                     self.job.protected = False           # a sessão usou o preparo
+            self._monitor_stop.set()
+            if self.job and self.job.reconnect_session and self.job.state == 'running':
+                self.job.cancelled.set()
+            if self.job and self.job.activation_session and (session_id is None or self.job.activation_session == session_id) and self.job.state == 'running':
+                self.job.cancelled.set()
             self.session_id = None
             if self.pad is not None:
                 try:
