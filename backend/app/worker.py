@@ -228,6 +228,7 @@ def tick() -> dict:
             _resolve_maintenance_reservations(conn, n)
         with tx() as conn:
             out['sessions_ended'] = _end_expired_sessions(conn, n)
+    sessions.dispatch_agent_cleanup()
     for console_id in freed:
         console_power.standby_after_cancel(console_id)
     out['consoles_prepared'] = _prepare_upcoming(n)

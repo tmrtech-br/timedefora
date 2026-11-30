@@ -222,3 +222,29 @@ def test_sem_continuacao_para_outro_jogador(world, freeze):
     freeze(at(2, 8, 10))
     worker.tick()
     assert a.get(f"/sessions/{j1['session_id']}").json()['continued_by'] is None
+
+def test_worker_revoga_controle_apos_commit(world, freeze, monkeypatch):
+    from app import worker
+    from app.core.db import one, tx
+    from app.gamebridge.simulated import SimulatedAdapter
+    from conftest import at, login, make_user, pay, reserve
+
+    player = login(make_user())
+    rid = reserve(player, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(player, rid).status_code == 200
+    freeze(at(2, 8))
+    worker.tick()
+    original = SimulatedAdapter.revoke_input
+    called = []
+
+    def revoke(adapter, ref, sid):
+        with tx() as conn:
+            row = one(conn, 'select status from game_sessions where id=%s for update nowait', (sid,))
+            assert row['status'] == 'ended'
+        called.append(sid)
+        return original(adapter, ref, sid)
+
+    monkeypatch.setattr(SimulatedAdapter, 'revoke_input', revoke)
+    freeze(at(2, 8, 11))
+    worker.tick()
+    assert len(called) == 1
