@@ -188,7 +188,7 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent():
                 audio = av.AudioFrame.from_ndarray(samples, format='s16', layout='stereo')
                 audio.sample_rate = 48_000
                 receiver.handle_audio(audio)
-            link = SimpleNamespace(video_frame=video_frame, receiver=receiver)
+            link = SimpleNamespace(running=True, video_frame=video_frame, receiver=receiver)
             link.audio_track = lambda: make_receiver_audio_track(link)
             answer, _ = await hub.answer(console_id, f'session-{index}', offer, link, applied[index].append)
             await pc.setRemoteDescription(RTCSessionDescription(**answer))

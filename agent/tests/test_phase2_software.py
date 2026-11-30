@@ -40,7 +40,7 @@ def test_configured_preset_is_reported_after_remb_and_reconnection(tmp_path, mon
                 await peer.setLocalDescription(await peer.createOffer())
                 summary_count = len(summaries)
                 reply, _ = await hub.answer('console', 'sessao', {'type': 'offer', 'sdp': peer.localDescription.sdp},
-                                            type('Link', (), {'video_frame': staticmethod(frame)})())
+                                            type('Link', (), {'running': True, 'video_frame': staticmethod(frame)})())
                 await peer.setRemoteDescription(RTCSessionDescription(**reply))
                 track = await asyncio.wait_for(received.get(), 3)
                 await asyncio.wait_for(track.recv(), 3)

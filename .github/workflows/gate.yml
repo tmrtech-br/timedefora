@@ -1,0 +1,42 @@
+name: Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  aprovacao:
+    name: Aprovação
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      ACTION: ${{ github.event.action }}
+      HAS_CLAUDE: ${{ contains(github.event.pull_request.labels.*.name, 'claude-aprovado') }}
+      HAS_THIAGO: ${{ contains(github.event.pull_request.labels.*.name, 'thiago-aprovado') }}
+      HAS_SENSIVEL: ${{ contains(github.event.pull_request.labels.*.name, 'sensivel') }}
+    steps:
+      - name: Código novo derruba as aprovações
+        if: github.event.action == 'synchronize'
+        run: |
+          if [ "$HAS_CLAUDE" = "true" ]; then gh pr edit "$PR_NUMBER" --remove-label claude-aprovado; fi
+          if [ "$HAS_THIAGO" = "true" ]; then gh pr edit "$PR_NUMBER" --remove-label thiago-aprovado; fi
+          echo "::error::Commits novos: é preciso aprovar de novo."
+          exit 1
+      - name: Conferir etiquetas de aprovação
+        if: github.event.action != 'synchronize'
+        run: |
+          if [ "$HAS_CLAUDE" != "true" ]; then
+            echo "::error::Falta a etiqueta claude-aprovado."
+            exit 1
+          fi
+          if [ "$HAS_SENSIVEL" = "true" ] && [ "$HAS_THIAGO" != "true" ]; then
+            echo "::error::PR sensível: falta a etiqueta thiago-aprovado."
+            exit 1
+          fi
+          echo "Aprovações conferidas."
