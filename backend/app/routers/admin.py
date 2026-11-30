@@ -780,9 +780,10 @@ def set_console_status(cid: uuid.UUID, body: StatusIn, p: Principal = Depends(OP
             conn.execute('update consoles set status=%s, is_published=false where id=%s', (body.status, cid))
         else:
             cfg = one(conn, 'select validated_at from console_connection_configs where console_id=%s', (cid,))
+            agent = agent_capacity.for_console(conn, cid) if c['status'] == 'disabled' else None
+            previous = agent_capacity.snapshot(conn, agent)
             conn.execute('update consoles set status=%s where id=%s', ('online' if cfg and cfg['validated_at'] else 'unconfigured', cid))
-            if c['status'] == 'disabled':
-                agent_capacity.validate(conn, agent_capacity.for_console(conn, cid))
+            agent_capacity.validate(conn, agent, previous=previous)
         audit_event(conn, 'console.status_changed', 'consoles', cid, reason=body.reason, details={'status': body.status})
         return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 

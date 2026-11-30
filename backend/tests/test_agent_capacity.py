@@ -102,6 +102,19 @@ def test_reducao_mescla_faixas_sem_criar_conflito():
     assert list(added_conflicts({'capacity': 4, 'intervals': occupancy(spans)}, previous)) == []
 
 
+def test_reativacao_nao_e_bloqueada_por_faixa_antiga(world):
+    from app.core.db import tx
+    from conftest import admin_api
+
+    admin, _ = admin_api()
+    with tx() as conn:
+        conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
+        _console(conn, world, 'SOBREPOSTO', starts=at(2, 8), ends=at(2, 9))
+        disabled = _console(conn, world, 'REATIVAR', status='disabled', starts=at(2, 11), ends=at(2, 12))
+    response = admin.post(f"/admin/consoles/{disabled['id']}/status", json={'status': 'online', 'reason': 'Teste de retorno'})
+    assert response.status_code == 200, response.text
+
+
 def test_conta_consoles_distintos_e_respeita_fronteiras():
     spans = {
         'A': [(at(2, 8), at(2, 10)), (at(2, 9), at(2, 10))],
