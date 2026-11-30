@@ -70,8 +70,6 @@
   --ticket-height: 4.1rem;
   max-height: calc(5 * var(--ticket-height));
   overflow-y: auto;
-  scrollbar-color: var(--purple) var(--bg2);
-  scrollbar-width: thin;
   border-radius: 10px;
 }
 .tickets { margin: 0; padding: 0; list-style: none; display: grid; grid-auto-rows: var(--ticket-height); }

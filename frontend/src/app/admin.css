@@ -113,7 +113,7 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .viz-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 
 /* ---------- Lista de alertas ---------- */
-.viz-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--purple) var(--bg2); }
+.viz-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
 .viz-alerts li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 10px 12px; border-radius: 11px;
   border: 1px solid rgba(255, 191, 60, .25); background: rgba(255, 191, 60, .05); animation: viz-rise .4s both; animation-delay: calc(var(--i, 0) * 50ms); }
 .viz-alerts svg { color: var(--amber); margin-top: 1px; }
@@ -214,7 +214,7 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 .perm-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, .02); font-size: 13px; }
 .perm-menu-item.off { opacity: .6; }
 .perm-menu-item small { display: block; color: var(--dim); font-size: 11px; }
-.perm-scroll { max-height: 52vh; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--purple) var(--bg2); display: flex; flex-direction: column; gap: 14px; }
+.perm-scroll { max-height: 52vh; overflow-y: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 14px; }
 .perm-scroll fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0; }
 .perm-scroll legend { padding: 0 6px; color: var(--muted); font-size: 12.5px; }
 
@@ -256,9 +256,9 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 
 /* ---------- Agenda: 5 consoles visíveis, demais com rolagem ---------- */
 .cal2-scroll { display: grid; gap: 6px; align-content: start; width: max-content; min-width: 100%; }
-.cal2-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; scrollbar-color: var(--purple) var(--bg2); scrollbar-width: thin; }
+.cal2-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; }
 
-.viz-bars-scroll { overflow-y: auto; padding-inline-end: 8px; scrollbar-color: var(--purple) var(--bg2); scrollbar-width: thin; }
+.viz-bars-scroll { overflow-y: auto; padding-inline-end: 8px; }
 .viz-bars-scroll li { flex: none; }
 /* campo com erro precisa aparecer mesmo nas barras de filtro, que escondem o rodapé dos campos */
 .viz-filterbar .field-foot:has(.err) { display: flex; }

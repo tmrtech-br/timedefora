@@ -3,8 +3,6 @@
   max-height: calc(5 * var(--reservation-height) + 4 * var(--reservation-gap));
   overflow-y: auto;
   padding-inline-end: 4px;
-  scrollbar-color: var(--purple) var(--bg2);
-  scrollbar-width: thin;
 }
 .list { display: grid; grid-auto-rows: var(--reservation-height); gap: var(--reservation-gap); list-style: none; margin: 0; padding: 0; }
 .reservation { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
