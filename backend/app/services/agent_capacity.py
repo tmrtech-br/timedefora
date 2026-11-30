@@ -188,9 +188,27 @@ def require_runtime_slot(conn, console_id, starts, ends, *, exclude=None):
     if agent_id is None:
         return
     capacity = lock_agent(conn, agent_id)
-    now = timeutil.now()
     prep = maintenance.preparation_margin(get_settings(conn))
     start = starts - prep
+    if _runtime_conflicts(conn, console_id, agent_id, capacity, start, ends, prep, exclude):
+        raise conflict('agent_runtime_capacity', 'A capacidade operacional do agente está indisponível neste horário.',
+                       agent_id=str(agent_id), console_id=str(console_id), starts_at=start.isoformat(), ends_at=ends.isoformat())
+
+
+def runtime_busy(conn, console_id, starts, ends, *, exclude=None):
+    agent_id = for_console(conn, console_id)
+    if agent_id is None:
+        return []
+    agent = one(conn, 'select max_simultaneous_consoles from console_agents where id=%s', (agent_id,))
+    prep = maintenance.preparation_margin(get_settings(conn))
+    conflicts = _runtime_conflicts(conn, console_id, agent_id, agent['max_simultaneous_consoles'],
+                                   starts - prep, ends, prep, exclude)
+    # O candidato só pode começar depois de liberar também a sua própria preparação.
+    return [(row['starts_at'], row['ends_at'] + prep) for row in conflicts]
+
+
+def _runtime_conflicts(conn, console_id, agent_id, capacity, start, ends, prep, exclude):
+    now = timeutil.now()
     rows = all_(conn, """
         select r.console_id, r.starts_at - %s as starts_at, r.blocked_until
         from reservations r
@@ -215,9 +233,7 @@ def require_runtime_slot(conn, console_id, starts, ends, *, exclude=None):
             max(start, run['started_at']), min(ends, run['started_at'] + timedelta(minutes=20)),
         ))
     spans[str(console_id)].append((start, ends))
-    if any(len(row['consoles']) > capacity for row in occupancy(spans)):
-        raise conflict('agent_runtime_capacity', 'A capacidade operacional do agente está indisponível neste horário.',
-                       agent_id=str(agent_id), console_id=str(console_id), starts_at=start.isoformat(), ends_at=ends.isoformat())
+    return [row for row in occupancy(spans) if len(row['consoles']) > capacity]
 
 
 

@@ -115,6 +115,22 @@ def test_reativacao_nao_e_bloqueada_por_faixa_antiga(world):
     assert response.status_code == 200, response.text
 
 
+def test_agenda_e_reserva_usam_console_com_capacidade(world):
+    from app.core.db import tx
+    from app.services.scheduling import find_slots
+    from conftest import login, make_user, reserve
+
+    _occupy_agent(world)
+    with tx() as conn:
+        queued = find_slots(conn, world['game']['id'], 10, 'queue')
+        assert queued and queued[0].start > at(2, 8, 30)
+        assert not find_slots(conn, world['game']['id'], 10, 'scheduled', at(2, 8, 15))
+        alt = _console(conn, world, 'ZZ-ALTERNATIVO', agent=False, starts=at(2, 8), ends=at(2, 10))
+    response = reserve(login(make_user()), world, 10, 'scheduled', at(2, 8, 15))
+    assert response.status_code == 201, response.text
+    assert response.json()['console_name'] == alt['name']
+
+
 def test_conta_consoles_distintos_e_respeita_fronteiras():
     spans = {
         'A': [(at(2, 8), at(2, 10)), (at(2, 9), at(2, 10))],

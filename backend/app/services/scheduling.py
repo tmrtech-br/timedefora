@@ -114,6 +114,7 @@ def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) 
     window = maintenance.booking_block(conn)
     if window:
         intervals.append((window[0], b if window[1] is None else window[1]))
+    intervals.extend(agent_capacity.runtime_busy(conn, console_id, a, b, exclude=exclude_reservation))
     return sorted(intervals)
 
 
@@ -206,6 +207,10 @@ def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None
     block = timedelta(minutes=minutes + setup) + bonus        # jogo + tempo extra + preparação do próximo
     horizon = n + timedelta(days=int(st['booking_horizon_days']))
     consoles = eligible_consoles(conn, game_id, console_id, lock=lock)
+    if lock:
+        agents = {agent_capacity.for_console(conn, row['id']) for row in consoles}
+        for agent_id in sorted(agents - {None}):
+            agent_capacity.lock_agent(conn, agent_id)
     out: list[Slot] = []
     for c in consoles:
         windows = conn.execute(
@@ -467,13 +472,12 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     for s in slots:
         inventory = conn.execute('select platform_id, owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
         pkg = resolve_package(conn, game, s.console_id, inventory['platform_id'], minutes, s.start)
-        if pkg:
+        if pkg and runtime_slot_available(conn, s.console_id, s.start, s.blocked_until):
             chosen = s
             break
     if not chosen:
         raise conflict('slot_unavailable' if mode == 'scheduled' else 'no_availability',
                        explain_unavailable(conn, game['id'], minutes, mode, start_at))
-    agent_capacity.require_runtime_slot(conn, chosen.console_id, chosen.start, chosen.blocked_until)
     coupon, discount = apply_coupon(conn, coupon_code, user.user_id, game['id'], minutes, pkg['price_cents'])
     try:
         with conn.transaction():
@@ -500,7 +504,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     return r
 
 
-def _runtime_slot_available(conn, console_id, starts, ends, *, exclude):
+def runtime_slot_available(conn, console_id, starts, ends, *, exclude=None):
     try:
         agent_capacity.require_runtime_slot(conn, console_id, starts, ends, exclude=exclude)
     except AppError as error:
@@ -539,10 +543,10 @@ def push_queue_after(conn, r: dict, needed_until):
             return x['starts_at'] if not moves else moves[0][0]['starts_at']
         moves.append((x, delta))
         cursor = x['blocked_until'] + delta
-    if not _runtime_slot_available(conn, r['console_id'], r['starts_at'], needed_until, exclude=r['id']):
+    if not runtime_slot_available(conn, r['console_id'], r['starts_at'], needed_until, exclude=r['id']):
         return r['blocked_until']
     for x, delta in moves:
-        if not _runtime_slot_available(conn, x['console_id'], x['starts_at'] + delta,
+        if not runtime_slot_available(conn, x['console_id'], x['starts_at'] + delta,
                                        x['blocked_until'] + delta, exclude=x['id']):
             return r['blocked_until']
     for x, delta in reversed(moves):                   # do último para o primeiro: nunca sobrepõe no meio
@@ -592,7 +596,7 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
             bs < r['blocked_until'] and be > r['starts_at'] for bs, be in _busy(conn, r['console_id'], r['starts_at'], r['blocked_until'], r['id']))
         a = conn.execute("select * from console_game_assignments where id=%s and status='active'", (r['assignment_id'],)).fetchone()
         if (still_ok and a and fits_window(r['starts_at'], r['minutes'], a['starts_at'], a['ends_at'])
-                and _runtime_slot_available(conn, r['console_id'], r['starts_at'], r['blocked_until'], exclude=r['id'])):
+                and runtime_slot_available(conn, r['console_id'], r['starts_at'], r['blocked_until'], exclude=r['id'])):
             try:
                 with conn.transaction():
                     conn.execute("update reservations set status='confirmed', confirmed_at=%s, hold_expires_at=null where id=%s", (n, r['id']))
@@ -666,7 +670,7 @@ def compact_queue(conn, console_id) -> int:
         s = earliest_in_window(conn, console_id, r['a_start'], r['a_end'], r['minutes'], r['setup_minutes'], lead, r['id'], extra)
         if s is None or s >= r['starts_at'] - timedelta(minutes=1):
             continue
-        if not _runtime_slot_available(conn, console_id, s, s + (r['blocked_until'] - r['starts_at']), exclude=r['id']):
+        if not runtime_slot_available(conn, console_id, s, s + (r['blocked_until'] - r['starts_at']), exclude=r['id']):
             continue
         conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
                      (s, s + (r['ends_at'] - r['starts_at']), s + (r['blocked_until'] - r['starts_at']), r['id']))

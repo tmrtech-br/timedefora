@@ -81,7 +81,7 @@ def options(conn, r: dict) -> dict:
 
 
 def reschedule(conn, user, r: dict, game_id=None) -> dict:
-    from . import agent_capacity, maintenance
+    from . import maintenance
 
     maintenance.require_booking_open(conn)
     el = eligibility(conn, r)
@@ -94,10 +94,10 @@ def reschedule(conn, user, r: dict, game_id=None) -> dict:
     st = get_settings(conn)
     scheduling.expire_stale_holds(conn)
     slots = scheduling.find_slots(conn, game['id'], el['minutes'], 'queue', lock=True)
-    if not slots:
+    s = next((slot for slot in slots if scheduling.runtime_slot_available(
+        conn, slot.console_id, slot.start, slot.blocked_until)), None)
+    if s is None:
         raise conflict('no_availability', 'Não há horário livre agora para esta duração. Escolha outro jogo ou o estorno.')
-    s = slots[0]
-    agent_capacity.require_runtime_slot(conn, s.console_id, s.start, s.blocked_until)
     inventory = conn.execute('select owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
     n = timeutil.now()
     new = insert(conn, 'reservations', {
