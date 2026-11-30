@@ -5,7 +5,6 @@ Cada etapa é idempotente (dedupe de notificações, estados verificados com FOR
 """
 import logging
 import threading
-import time
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -17,7 +16,7 @@ from .gamebridge import AdapterError, get_adapter
 from .services import console_power, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions
 from .services.consoles import console_ref
 from .services.settings_store import get_settings
-from .services.console_reconnect import poll_console_sessions, lock_session
+from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -128,6 +127,8 @@ def _end_expired_sessions(conn, n) -> int:
         s = lock_session(conn, s['id'], skip_locked=True)
         if not s or s['status'] not in ('ready', 'active') or s['contract_ends_at'] > n or s['console_down_since']:
             continue
+        if defer_time_up(s, n):
+            continue
         sessions.end_session(conn, s, 'time_up' if s['first_connected_at'] else 'no_show',
                              'expired' if s['first_connected_at'] else 'ended')
         ended += 1
@@ -224,7 +225,6 @@ def _tick_lock():
 def tick() -> dict:
     n = timeutil.now()
     out = {}
-    poll_console_sessions(n)
     with _tick_lock() as acquired:
         if not acquired:
             return {'skipped': 'outra instância executando'}
@@ -267,27 +267,41 @@ def tick() -> dict:
 class WorkerThread(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True, name='locaplay-worker')
-        self._stop = threading.Event()
+        self._stopping = threading.Event()
         self._diagnostics = DiagnosticWorker()
+        self._console_status = ConsoleStatusWorker()
 
     def run(self):
         self._diagnostics.start()
-        while not self._stop.is_set():
-            try:
-                tick()
-            except Exception:  # noqa: BLE001 — o worker não pode morrer; erro vai para o log
-                log.exception('Falha no ciclo do worker')
-            self._stop.wait(settings.worker_interval_seconds)
+        self._console_status.start()
+        try:
+            while not self._stopping.is_set():
+                try:
+                    tick()
+                except Exception:  # noqa: BLE001 — o worker não pode morrer; erro vai para o log
+                    log.exception('Falha no ciclo do worker')
+                self._stopping.wait(settings.worker_interval_seconds)
+        finally:
+            self._console_status.stop()
+            self._diagnostics.stop()
+
+    def request_stop(self):
+        self._stopping.set()
+        self._console_status.request_stop()
+        self._diagnostics.stop()
 
     def stop(self):
-        self._stop.set()
-        self._diagnostics.stop()
+        self.request_stop()
+        self._console_status.stop()
 
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
     settings.validate()
-    DiagnosticWorker().start()
-    while True:
-        log.info('tick %s', tick())
-        time.sleep(settings.worker_interval_seconds)
+    import signal
+    worker = WorkerThread()
+    signal.signal(signal.SIGTERM, lambda *_: worker.request_stop())
+    try:
+        worker.run()  # Mesmo ciclo e mesmos filhos do modo embutido na API.
+    except KeyboardInterrupt:
+        worker.stop()

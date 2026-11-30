@@ -205,6 +205,7 @@ class ConsoleRuntime:
                 self._drop_pad()
             return {'session_active': bool(self.session_id), 'session_id': self.session_id, 'streaming': streaming,
                     'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
+                    'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
                     'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
                                  'ended_seconds_ago': max(0, now-o['end']) if o['end'] is not None else None} for o in self._outages],
                     'video_generation': self.video_generation}

@@ -75,6 +75,8 @@ def test_partial_extension_respects_next_booking_and_setup(world, freeze, same_p
     assert s['uncredited_seconds'] == 30
     assert s['contract_ends_at'] == at(2, 8, 31)
     freeze(at(2, 8, 31))
+    # O término agora exige uma observação do agente no fim contratual.
+    observe(sid, timeutil.now(), streaming=True, seconds=0)
     with tx() as conn:
         worker._end_expired_sessions(conn, timeutil.now())
         r = one(conn, 'select * from reservations where id=%s', (rid,))

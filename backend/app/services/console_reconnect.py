@@ -5,6 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import timedelta
+from time import monotonic as _probe_clock
 
 from ..core import timeutil
 from ..core.db import insert, tx
@@ -17,7 +18,12 @@ log = logging.getLogger('locaplay.console_reconnect')
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='console-status')
 _pending = {}
 _pending_lock = threading.Lock()
-MAX_PENDING = 8
+_probe_meta = {}
+_processing = set()
+_wake = threading.Event()
+MAX_PENDING = 4
+POLL_INTERVAL = 2.0
+STATUS_QUERY_TIMEOUT = 5.0
 
 
 def lock_session(conn, session_id, *, skip_locked=False):
@@ -140,6 +146,12 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
         if get_adapter(s['adapter_method']).simulated:
             return True
         conn.execute('update game_sessions set console_observed_at=greatest(console_observed_at,%s) where id=%s', (observed_at, s['id']))
+        if data['streaming']:
+            age = data.get('last_video_age_seconds', 0)
+            if type(age) in (int, float) and math.isfinite(age) and 0 <= age <= 86400:
+                last_video = max(s['first_connected_at'], observed_at - timedelta(seconds=age))
+                conn.execute('update game_sessions set console_last_video_at=greatest(console_last_video_at,%s) where id=%s',
+                             (last_video, s['id']))
         if not data['streaming'] and not s['console_down_since']:
             start = max(s['first_connected_at'], s['contract_starts_at'], observed_at - timedelta(seconds=min(seconds, 86400)))
             # Um status atrasado não pode sobrepor uma queda já encerrada.
@@ -212,39 +224,135 @@ def resolve_console_outages(n):
             s = lock_session(conn, row['id'], skip_locked=True)
             if s and s['status'] == 'active' and s['console_down_since'] and (
                     n >= s['console_reconnect_deadline'] or must_release(conn, s, n)):
+                if not must_release(conn, s, n) and observation_in_flight(s['id'], s['console_reconnect_deadline'], n):
+                    continue
                 sessions.end_session(conn, s, 'failure')
+
+
+def observation_in_flight(session_id, deadline, now):
+    """Aguarda a resposta já pedida, incluindo a última consulta na borda do prazo, com teto real."""
+    with _pending_lock:
+        meta = _probe_meta.get(session_id)
+        future = _pending.get(session_id)
+        if future is None or not meta:
+            return False
+        expires_at = meta['expires_at']
+        if future.done():
+            try:
+                completed_at = future.result()[2]
+            except Exception:
+                return False
+            if completed_at <= expires_at:
+                expires_at += POLL_INTERVAL  # somente para aplicar uma resposta que já chegou a tempo
+        return (not (meta['stop_event'] and meta['stop_event'].is_set())
+                and _probe_clock() <= expires_at
+                and meta['requested_at'] <= deadline + timedelta(seconds=POLL_INTERVAL)
+                and now <= deadline + timedelta(seconds=STATUS_QUERY_TIMEOUT + POLL_INTERVAL))
+
+
+def defer_time_up(s, now):
+    """Exige uma observação no fim contratual; agente inacessível só ganha uma espera limitada."""
+    if not s['first_connected_at'] or get_adapter(s['adapter_method']).simulated:
+        return False
+    if s['console_last_video_at'] and s['console_last_video_at'] >= s['contract_ends_at']:
+        return False
+    return now < s['contract_ends_at'] + timedelta(seconds=STATUS_QUERY_TIMEOUT + POLL_INTERVAL)
 
 
 def _fetch(ref, session_id, method):
     try:
         res = get_adapter(method).get_stream_status(ref, str(session_id))
-        return (res.data if not res.simulated else None), timeutil.now()
+        return (res.data if not res.simulated else None), timeutil.now(), _probe_clock()
     except AdapterError:
-        return None, timeutil.now()
+        return None, timeutil.now(), _probe_clock()
 
 
-def poll_console_sessions(n):
-    # Não esperar futures aqui: um agente lento não atrasa o fim contratual de outro console.
+def _apply_completed():
+    # Mantém a observação publicada até concluir a transação de aplicação: outro
+    # worker não pode declarar a falha entre retirar o future e registrar a volta.
     with _pending_lock:
-        done = [(sid, future) for sid, future in _pending.items() if future.done()]
-        for sid, _ in done:
-            del _pending[sid]
+        done = [(sid, future) for sid, future in _pending.items() if future.done() and sid not in _processing]
+        _processing.update(sid for sid, _ in done)
     for sid, future in done:
         try:
-            data, observed_at = future.result()
+            meta = _probe_meta.get(sid)
+            if meta and meta['stop_event'] and meta['stop_event'].is_set():
+                continue
+            data, observed_at, completed_at = future.result()
+            if meta and completed_at > meta['expires_at']:
+                continue
             apply_console_status(sid, data, observed_at)
         except Exception:
             log.exception('Falha ao processar status do console')
-    resolve_console_outages(n)
+        finally:
+            with _pending_lock:
+                if _pending.get(sid) is future:
+                    del _pending[sid]
+                    _probe_meta.pop(sid, None)
+                _processing.discard(sid)
+
+
+def poll_console_sessions(n, stop_event=None):
+    """Sem espera de rede. Um pedido por agente; resultados prontos são aplicados no mesmo ciclo."""
+    _apply_completed()
+    if stop_event and stop_event.is_set():
+        return
     with tx() as conn:
-        rows = conn.execute("""select id, console_id, adapter_method from game_sessions where status='active'
-            and first_connected_at is not null order by console_status_checked_at nulls first, id""").fetchall()
+        rows = conn.execute("""select s.id, s.console_id, s.adapter_method, coalesce(cfg.agent_id,c.agent_id) agent_id
+            from game_sessions s join consoles c on c.id=s.console_id
+            left join console_connection_configs cfg on cfg.console_id=c.id
+            where s.status='active' and s.first_connected_at is not null
+            and (s.console_status_checked_at is null or s.console_status_checked_at <= %s)
+            order by s.console_status_checked_at nulls first, s.id""", (n - timedelta(seconds=POLL_INTERVAL),)).fetchall()
         candidates = [(s, console_ref(conn, s['console_id'])) for s in rows if not get_adapter(s['adapter_method']).simulated]
     with _pending_lock:
         for s, ref in candidates:
+            if stop_event and stop_event.is_set():
+                break
             if len(_pending) >= MAX_PENDING:
                 break
-            if s['id'] not in _pending:
-                _pending[s['id']] = _pool.submit(_fetch, ref, s['id'], s['adapter_method'])
-                with tx() as conn:
-                    conn.execute('update game_sessions set console_status_checked_at=%s where id=%s', (n, s['id']))
+            agent_key = str(s['agent_id'] or ref.agent_endpoint or s['console_id'])
+            busy = {m['agent_key'] for sid, m in _probe_meta.items() if sid in _pending}
+            if s['id'] in _pending or agent_key in busy:
+                continue
+            with tx() as conn:
+                claimed = conn.execute('''select id from game_sessions where id=%s and status='active'
+                    and (console_status_checked_at is null or console_status_checked_at <= %s)
+                    for update skip locked''', (s['id'], n - timedelta(seconds=POLL_INTERVAL))).fetchone()
+                if not claimed:
+                    continue
+                conn.execute('update game_sessions set console_status_checked_at=%s where id=%s', (n, s['id']))
+            # A rede só começa depois de soltar a transação que marcou a consulta.
+            timeout = min(STATUS_QUERY_TIMEOUT, max(.1, float(getattr(get_adapter(s['adapter_method']), 'timeout', STATUS_QUERY_TIMEOUT))))
+            _probe_meta[s['id']] = {'agent_key': agent_key, 'requested_at': n,
+                                    'expires_at': _probe_clock() + timeout, 'stop_event': stop_event}
+            future = _pool.submit(_fetch, ref, s['id'], s['adapter_method'])
+            _pending[s['id']] = future
+            future.add_done_callback(lambda _: _wake.set())
+    _apply_completed()
+    resolve_console_outages(n)
+
+
+class ConsoleStatusWorker(threading.Thread):
+    """Laço de mídia independente do trabalho comercial de 15 s; conclusões acordam o laço imediatamente."""
+    def __init__(self):
+        super().__init__(daemon=True, name='locaplay-console-status')
+        self._stopping = threading.Event()
+
+    def run(self):
+        while not self._stopping.is_set():
+            try:
+                poll_console_sessions(timeutil.now(), self._stopping)
+            except Exception:
+                log.exception('Falha no acompanhamento da conexão do console')
+            _wake.wait(POLL_INTERVAL)
+            _wake.clear()
+
+    def request_stop(self):
+        self._stopping.set()
+        _wake.set()
+
+    def stop(self):
+        self.request_stop()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join()
