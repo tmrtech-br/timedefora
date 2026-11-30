@@ -335,3 +335,25 @@ def test_estorno_com_resposta_perdida_reutiliza_a_mesma_chave(world, monkeypatch
     assert payments.dispatch_refunds(p['id']) == 1
     assert payments.dispatch_refunds(p['id']) == 0
     assert keys == [f"refund-{result['id']}"] * 2
+
+
+def test_repetir_estorno_parcial_nao_cria_segundo_estorno(world, monkeypatch):
+    from app.services import payments
+
+    player = login(make_user())
+    rid = reserve(player, world, 30, 'scheduled', at(2, 9)).json()['id']
+    assert pay(player, rid).status_code == 200
+    keys = []
+
+    def refund(provider, provider_id, amount, key):
+        keys.append(key)
+        return 'refund-test'
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'refund', refund)
+    with tx() as conn:
+        payment = one(conn, 'select id from payments where reservation_id=%s', (rid,))
+        first = payments.create_refund(conn, payment['id'], 100, 'Estorno de teste', None)
+    with tx() as conn:
+        repeated = payments.create_refund(conn, payment['id'], 100, 'Estorno de teste', None)
+    assert repeated['id'] == first['id']
+    assert keys == [f"refund-{first['id']}"]

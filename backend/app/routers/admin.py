@@ -2013,6 +2013,8 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
             if body.owner_fault != 'console' or body.owner_approved_cents > ceiling:
                 raise unprocessable('invalid_settlement_amount', 'O valor aprovado deve respeitar a parcela da reserva e a causa do incidente.')
         refund = one(conn, "select * from refunds where incident_id=%s and status <> 'failed'", (iid,))
+        if refund and (compensation != 'refund' or (body.refund_cents and body.refund_cents != refund['amount_cents'])):
+            raise conflict('incident_refund_exists', 'Já existe um estorno para este incidente. Confira o valor antes de confirmar.')
         if refund and refund['status'] != 'completed':
             payments.refund_after_commit(conn, refund)
         if refund is None and compensation == 'refund' and i['reservation_id']:

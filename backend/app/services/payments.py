@@ -153,6 +153,12 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
 
 def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None):
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
+    existing = conn.execute("""select * from refunds where payment_id=%s and amount_cents=%s and reason=%s
+                               and requested_by is not distinct from %s::uuid
+                               and incident_id is not distinct from %s::uuid and status <> 'failed'
+                               order by created_at limit 1""", (payment_id, amount_cents, reason, by_user, incident_id)).fetchone()
+    if existing:
+        return existing
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
     done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in ('requested','processing','completed')",
@@ -161,11 +167,13 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
         raise bad_request('invalid_amount', 'Valor de reembolso inválido.')
     rf = insert(conn, 'refunds', {'payment_id': p['id'], 'reservation_id': p['reservation_id'], 'amount_cents': amount_cents,
                                   'reason': reason, 'status': 'requested', 'requested_by': by_user, 'incident_id': incident_id})
-    return p, rf
+    return rf
 
 
 def create_refund(conn, payment_id, amount_cents: int, reason: str, by_user, *, incident_id=None) -> dict:
-    _, refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id)
+    refund = _request_refund(conn, payment_id, amount_cents, reason, by_user, incident_id=incident_id)
+    if refund['status'] == 'completed':
+        return refund
     return refund_after_commit(conn, refund)
 
 
