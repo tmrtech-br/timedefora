@@ -521,13 +521,18 @@ def push_queue_after(conn, r: dict, needed_until):
     Retorna None se conseguiu (ou nada atrapalhava) ou o limite possível: início da primeira reserva que não pode
     mudar (horário marcado ou já com sessão). Horários marcados nunca são movidos.
     """
-    rows = conn.execute('''select r.*, g.title, exists(select 1 from game_sessions s where s.reservation_id=r.id) has_session,
+    # O pagamento de outra reserva pode já estar esperando pelo lock do console.
+    try:
+        with conn.transaction():
+            rows = conn.execute('''select r.*, g.title, exists(select 1 from game_sessions s where s.reservation_id=r.id) has_session,
                                   a.ends_at window_end, c.operating_ends_at
                            from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
                            left join console_game_assignments a on a.id=r.assignment_id
                            where r.console_id=%s and r.id<>%s and r.status = any(%s) and r.starts_at >= %s
-                           order by r.starts_at for update of r''',
-                        (r['console_id'], r['id'], list(OCCUPYING), r['blocked_until'])).fetchall()
+                           order by r.starts_at for update of r nowait''',
+                                (r['console_id'], r['id'], list(OCCUPYING), r['blocked_until'])).fetchall()
+    except psycopg.errors.LockNotAvailable:
+        return r['blocked_until']
     window = maintenance.booking_block(conn)
     if maintenance.intersects(window, r['starts_at'], needed_until):
         return max(r['blocked_until'], window[0])

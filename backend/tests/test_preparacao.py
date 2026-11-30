@@ -22,6 +22,30 @@ def _row(sql, *args):
         return one(conn, sql, args)
 
 
+def test_atraso_na_preparacao_nao_espera_reserva_seguinte_travada(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.services import scheduling
+
+    freeze(at(2, 7))
+    first = login(make_user('primeiro'))
+    second = login(make_user('segundo'))
+    r1 = reserve(first, world, 10, 'scheduled', at(2, 8)).json()['id']
+    r2 = reserve(second, world, 10, 'scheduled', at(2, 8, 10)).json()['id']
+    assert pay(first, r1).status_code == 200
+    assert pay(second, r2).status_code == 200
+
+    def extend():
+        with tx() as conn:
+            conn.execute("set local lock_timeout='1s'")
+            r = one(conn, 'select * from reservations where id=%s', (r1,))
+            conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
+            return scheduling.push_queue_after(conn, r, r['blocked_until'] + timedelta(minutes=1))
+
+    with ThreadPoolExecutor(1) as pool, tx() as conn:
+        conn.execute('select id from reservations where id=%s for update', (r2,))
+        assert pool.submit(extend).result(timeout=5) == at(2, 8, 10)
+
+
 def test_worker_prepara_e_libera_sessao(world, freeze):
     user, rid = _paid(world, freeze, at(2, 8, 0))
     worker.tick()

@@ -142,16 +142,14 @@ def _claim(conn, reservation_id, n):
 
 def _finish(conn, r, p, adapter, res, error, n):
     limit = deadline(conn, r)
-    attempts = p['attempts']
     if error is None:
-        checked_at = max(n, timeutil.now())
         if res.ok and (adapter.simulated or not res.simulated):
-            if checked_at >= limit:
+            if n >= limit:
                 _fail(conn, r, p, _timeout_message(p))
                 return 'failed'
-            conn.execute("""update console_preparations set status='ready', attempts=%s, simulated=%s, last_message=%s, ready_at=%s
-                            where id=%s""", (attempts, adapter.simulated or res.simulated, res.message[:500], checked_at, p['id']))
-            _start_clock(conn, r, p, checked_at)
+            conn.execute("""update console_preparations set status='ready', simulated=%s, last_message=%s, ready_at=%s
+                            where id=%s""", (adapter.simulated or res.simulated, res.message[:500], n, p['id']))
+            _start_clock(conn, r, p, n)
             return 'ready'
         msg, permanent = (res.message or 'Console não ficou pronto.'), False
         previous_error = (res.data or {}).get('previous_error')
@@ -161,17 +159,16 @@ def _finish(conn, r, p, adapter, res, error, n):
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
     else:
         msg, permanent = error.message, error.code in PERMANENT
-    conn.execute('update console_preparations set attempts=%s, last_message=%s where id=%s', (attempts, msg[:500], p['id']))
-    timed_out = max(n, timeutil.now()) >= limit
+    conn.execute('update console_preparations set last_message=%s where id=%s', (msg[:500], p['id']))
+    timed_out = n >= limit
     if permanent or timed_out:
         _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}) if timed_out else msg)
         return 'failed'
     return 'pending'
 
 
-
 def ensure_now(reservation_id) -> str:
-    """Prepara o console sem manter uma transacao aberta durante a chamada ao agente."""
+    """Prepara o console sem manter uma transação aberta durante a chamada ao agente."""
     with tx() as conn:
         claim = _claim(conn, reservation_id, timeutil.now())
     if isinstance(claim, str):
