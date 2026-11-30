@@ -86,3 +86,32 @@ def test_r1_panel_api_preserves_pending_paid_job(monkeypatch, action):
     finally:
         release.set()
         paid.thread.join(3)
+
+
+def test_r2_identical_retry_keeps_healthy_connection_after_script_failure(monkeypatch):
+    from consoleagent.runtime import Fail
+    rt, link = runtime(monkeypatch)
+    opened = []
+    def opening(t, j, game):
+        opened.append(True)
+        if len(opened) == 1:
+            raise Fail('roteiro falhou com imagem disponível')
+        rt.ready_game = game['slug']
+        return 'aberto'
+    monkeypatch.setattr(rt, '_open_game', opening)
+    game = {'slug': 'a', 'reservation_id': 'paid'}
+    failed = rt.start_job(target(), 'prepare', game)
+    assert failed.state == 'failed' and rt.streaming
+    ready = rt.start_job(target(), 'prepare', game)
+    assert ready.state == 'ok' and len(opened) == 2
+    assert ready.previous_error == failed.message
+    assert link.starts == 1 and link.stops == 0
+
+
+def test_r2_dirty_cancelled_retry_confirms_stop_before_reconnect(monkeypatch):
+    rt, link = runtime(monkeypatch)
+    game = {'slug': 'a', 'reservation_id': 'paid'}
+    old = rt.start_job(target(), 'prepare', game)
+    old.cancelled.set()  # uma parada anterior foi solicitada, mas ainda não executada
+    ready = rt.start_job(target(), 'prepare', game)
+    assert ready.state == 'ok' and link.starts == 2 and link.stops == 1

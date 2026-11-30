@@ -236,6 +236,9 @@ class ConsoleRuntime:
                 return j
             if reusable and j.state == 'ok' and self.streaming and not game.get('force'):
                 return j
+            reset_connection = bool(j and (
+                j.connection_identity != connection_identity or j.game_slug != slug
+                or j.cancelled.is_set() or j.state == 'running'))
             if j is not None:
                 self._job_event('job.cancel_requested', j)
                 j.cancelled.set()
@@ -245,13 +248,14 @@ class ConsoleRuntime:
                                  reservation_id=str(game.get('reservation_id') or ''), panel_test=bool(game.get('force')), console_id=t.console_id)
             self._job_event(kind + '.requested', new)
             # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
-            new.thread = threading.Thread(target=self._run, args=(t, new, game, j), daemon=True,
+            new.thread = threading.Thread(target=self._run, args=(t, new, game, j, reset_connection), daemon=True,
                                           name=f'job-{kind}-{t.console_id[:8]}')
             new.thread.start()
         new.thread.join(wait)
         return new
 
-    def _run(self, t: Target, j: Job, game: dict | None, previous: Job | None = None) -> None:
+    def _run(self, t: Target, j: Job, game: dict | None, previous: Job | None = None,
+             reset_connection: bool = True) -> None:
         # Cada geração espera a anterior, inclusive quando três pedidos chegam quase juntos.
         if previous is not None and previous.thread is not None:
             previous.thread.join()
@@ -259,7 +263,7 @@ class ConsoleRuntime:
             self._current.job = j
             try:
                 self._check_cancelled()
-                if previous is not None:
+                if previous is not None and reset_connection:
                     j.step = 'encerrando a conexão anterior'
                     self._stop_link()
                 self._check_cancelled()
