@@ -64,7 +64,8 @@ def eligibility(conn, r: dict) -> dict | None:
     paid = pay['amount_cents'] if pay else 0
     refunded = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in "
                             "('requested','processing','completed')", (pay['id'],)).fetchone()['s'] if pay else 0
-    amount = math.ceil(paid * minutes / r['minutes']) - refunded if r['minutes'] else 0
+    root_minutes = _root(conn, r)['minutes']
+    amount = math.ceil(paid * minutes / root_minutes) - refunded if root_minutes else 0
     # Estornos comprometidos abatem o direito pelos minutos não usados, inclusive os administrativos.
     if refunded:
         minutes = 0
