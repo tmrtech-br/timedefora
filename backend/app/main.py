@@ -84,8 +84,11 @@ async def security_middleware(request: Request, call_next):
     superadmin = principal and principal.has('superadmin') and (
         not settings.require_admin_mfa or principal.mfa_verified
     )
+    superadmin_mfa_session = (request.method, path) == ('GET', '/me/session') and (
+        principal and principal.has('superadmin') and principal.mfa_enabled
+    )
     current = None
-    if not superadmin and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
+    if not (superadmin or superadmin_mfa_session) and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
         current = await run_in_threadpool(_maintenance_status)
     if current and current['state'] == 'active':
         if request.method == 'GET' and path == '/me/session':

@@ -36,6 +36,29 @@ def schedule(api, start=at(2, 8), end=at(2, 9)):
     })
 
 
+def test_superadmin_conclui_mfa_em_outra_sessao_durante_manutencao(world, freeze):
+    import pyotp
+    from app.core import timeutil
+
+    account = make_user(roles=('client', 'superadmin'))
+    admin = login(account)
+    secret = admin.post('/me/mfa/setup').json()['secret']
+    code = pyotp.TOTP(secret).at(timeutil.now())
+    assert admin.post('/me/mfa/confirm', json={'code': code}).status_code == 200
+    assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
+
+    freeze(at(2, 7, 1))
+    other_device = login(account)
+    profile = other_device.get('/me/session').json()['user']
+    assert 'superadmin' in profile['roles'] and not profile['mfa_verified']
+    assert other_device.get('/me').status_code == 503
+    assert other_device.delete('/admin/maintenance').status_code == 503
+    verified = other_device.post('/auth/mfa/verify', json={'code': pyotp.TOTP(secret).at(timeutil.now())})
+    assert verified.status_code == 200, verified.text
+    assert other_device.get('/me/session').json()['user']['mfa_verified']
+    assert other_device.delete('/admin/maintenance').status_code == 200
+
+
 def test_programacao_bloqueia_so_a_janela_e_encerra_sozinha(world, freeze):
     admin, _ = admin_api()
     player = login(make_user())

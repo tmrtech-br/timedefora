@@ -26,7 +26,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   const [unavailable, setUnavailable] = useState(false);
   const { me } = useAuth();
   const pathname = usePathname();
-  const superadmin = me?.roles.includes('superadmin');
+  const superadmin = me?.roles.includes('superadmin') && (!me.mfa_enabled || me.mfa_verified);
   const authPage = pathname === '/entrar' || pathname === '/mfa';
 
   useEffect(() => {
