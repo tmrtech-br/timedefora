@@ -50,7 +50,8 @@ def _weekly_intersections(start, end, hours):
 
 
 def lock_agent(conn, agent_id):
-    row = one(conn, 'select max_simultaneous_consoles from console_agents where id=%s for no key update', (agent_id,))
+    conn.execute('select pg_advisory_xact_lock(8152026, hashtext(%s::uuid::text))', (agent_id,))
+    row = one(conn, 'select max_simultaneous_consoles from console_agents where id=%s', (agent_id,))
     if not row:
         raise not_found('Agente não encontrado.')
     return row['max_simultaneous_consoles']

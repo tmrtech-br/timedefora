@@ -131,6 +131,23 @@ def test_agenda_e_reserva_usam_console_com_capacidade(world):
     assert response.json()['console_name'] == alt['name']
 
 
+def test_lock_de_capacidade_nao_bloqueia_heartbeat(world):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.core.db import tx
+    from app.services.agent_capacity import lock_agent
+
+    aid = world['agent']['id']
+
+    def heartbeat():
+        with tx() as conn:
+            conn.execute("set local lock_timeout='1s'")
+            conn.execute('update console_agents set last_heartbeat_at=now() where id=%s', (aid,))
+
+    with ThreadPoolExecutor(1) as pool, tx() as conn:
+        lock_agent(conn, aid)
+        pool.submit(heartbeat).result(timeout=5)
+
+
 def test_conta_consoles_distintos_e_respeita_fronteiras():
     spans = {
         'A': [(at(2, 8), at(2, 10)), (at(2, 9), at(2, 10))],

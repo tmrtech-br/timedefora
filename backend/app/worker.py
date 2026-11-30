@@ -229,6 +229,7 @@ def tick() -> dict:
                 log.exception('falha ao avaliar hibernação do console %s', console_id)
         with tx() as conn:
             _resolve_maintenance_reservations(conn, n)
+        with tx() as conn:
             out['sessions_ended'] = _end_expired_sessions(conn, n)
     out['consoles_prepared'] = _prepare_upcoming(n)
     out['sessions_started'] = _start_due_sessions(n)

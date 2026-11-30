@@ -198,6 +198,8 @@ def ensure_now(reservation_id) -> str:
             return 'failed'
         if any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at')):
             return 'pending'
+        if console_ref(conn, r['console_id']) != ref:
+            return 'pending'
         n = timeutil.now()
         if blocked_by_maintenance(conn, r):
             defer_for_maintenance(conn, r, n)
