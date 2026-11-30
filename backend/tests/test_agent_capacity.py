@@ -124,6 +124,34 @@ def test_duas_reservas_em_consoles_distintos_disputam_ultima_vaga(world):
         assert sorted((first.result(timeout=10), second.result(timeout=10))) == [201, 409]
 
 
+def test_substituir_reserva_trava_console_antes_do_agente(world, monkeypatch):
+    import pytest
+    from psycopg.errors import LockNotAvailable
+    from app.core.db import tx
+    from app.services import agent_capacity
+    from conftest import login, make_user, pay, reserve
+
+    first = login(make_user('primeiro'))
+    other = login(make_user('outro'))
+    assert reserve(first, world, 10, 'scheduled', at(2, 8)).status_code == 201
+    queued = reserve(other, world, 10)
+    assert queued.status_code == 201, queued.text
+    assert pay(other, queued.json()['id']).status_code == 200
+    original = agent_capacity.lock_agent
+    checks = []
+
+    def check(conn, agent_id):
+        with pytest.raises(LockNotAvailable), tx() as competitor:
+            competitor.execute('select id from consoles where id=%s for update nowait', (world['console']['id'],))
+        checks.append(agent_id)
+        return original(conn, agent_id)
+
+    monkeypatch.setattr(agent_capacity, 'lock_agent', check)
+    response = reserve(first, world, 10, 'scheduled', at(2, 9))
+    assert response.status_code == 201, response.text
+    assert checks
+
+
 def test_remarcacao_admin_respeita_capacidade_do_agente(world):
     from conftest import admin_api, login, make_user, pay, reserve
 

@@ -198,7 +198,7 @@ def _first_free_start(t, end, minutes, setup, extra, hours, busy):
 
 
 def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None = None, console_id=None,
-               lock: bool = False, exclude_reservation=None) -> list[Slot]:
+               lock: bool = False, exclude_reservation=None, consoles=None) -> list[Slot]:
     """Retorna opções viáveis ordenadas (menor início, depois código do console) — regra transparente."""
     st = get_settings(conn)
     n = timeutil.now()
@@ -206,7 +206,8 @@ def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None
     bonus = join_bonus(st)
     block = timedelta(minutes=minutes + setup) + bonus        # jogo + tempo extra + preparação do próximo
     horizon = n + timedelta(days=int(st['booking_horizon_days']))
-    consoles = eligible_consoles(conn, game_id, console_id, lock=lock)
+    if consoles is None:
+        consoles = eligible_consoles(conn, game_id, console_id, lock=lock)
     if lock:
         agents = {agent_capacity.for_console(conn, row['id']) for row in consoles}
         for agent_id in sorted(agents - {None}):
@@ -453,6 +454,13 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
         """select * from reservations r where r.user_id=%s and r.game_id=%s and r.status='pending_payment' and r.hold_expires_at > %s
              and not exists (select 1 from payments p where p.reservation_id=r.id and p.status in ('created','pending','approved'))
            for update""", (user.user_id, game_id, n)).fetchall()
+    candidates = eligible_consoles(conn, game_id, console_id)
+    console_ids = {row['id'] for row in candidates} | {old['console_id'] for old in abandoned}
+    conn.execute('select id from consoles where id=any(%s) order by id for update', (list(console_ids),)).fetchall()
+    agents = {agent_capacity.for_console(conn, cid) for cid in console_ids}
+    for agent_id in sorted(agents - {None}):
+        agent_capacity.lock_agent(conn, agent_id)
+    candidates = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in console_ids]
     for old in abandoned:
         release_reservation(conn, old, 'cancelled', 'Substituída por uma nova reserva do mesmo jogo.', user.user_id)
     pend = conn.execute("select count(*) n from reservations where user_id=%s and status='pending_payment' and hold_expires_at > %s",
@@ -467,7 +475,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
         raise unprocessable('invalid_package', 'Pacote de tempo indisponível para este jogo.')
     # Expira holds vencidos e trava os consoles candidatos (serializa reservas concorrentes por console).
     expire_stale_holds(conn)
-    slots = find_slots(conn, game['id'], minutes, mode, start_at, console_id, lock=True)
+    slots = find_slots(conn, game['id'], minutes, mode, start_at, console_id, consoles=candidates)
     chosen, pkg, inventory = None, None, None
     for s in slots:
         inventory = conn.execute('select platform_id, owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
