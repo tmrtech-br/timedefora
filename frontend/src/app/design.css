@@ -256,3 +256,13 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 
 /* acao secundaria com cara de link */
 .link-btn { align-self: center; min-height: 36px; padding: 4px 10px; border: 0; background: none; color: var(--purple); font: inherit; font-size: 13.5px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+
+
+@media (max-width: 360px) {
+  .topbar { gap: 4px; padding-inline: 8px; }
+  .topbar .logo { gap: 5px; }
+  .topbar .logo-text { font-size: 19px; }
+  .topbar .account { gap: 4px; }
+  .topbar .account .user-chip { flex-shrink: 0; }
+  .topbar .account .user-chip > span:not(.avatar) { display: none; }
+}

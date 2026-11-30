@@ -58,7 +58,7 @@ export function Header({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
             <Link href="/notificacoes" className="icon-btn" aria-label={`Notificações (${me.unread_notifications} não lidas)`}>
               <Bell size={18} />{me.unread_notifications > 0 && <span className="badge-dot">{me.unread_notifications}</span>}
             </Link>
-            <Link href="/perfil" className="user-chip" title={me.username}>
+            <Link href="/perfil" className="user-chip" title={me.username} aria-label={`Perfil de ${me.username}`}>
               {me.avatar_url ? <img className="avatar" src={me.avatar_url} alt="" /> : <span className="avatar" aria-hidden>{me.username[0]?.toUpperCase()}</span>}
               <span>{me.username}</span>
             </Link>
