@@ -94,14 +94,24 @@ def _console_busy(conn, r) -> bool:
                                 and reservation_id<>%s""", (r['console_id'], r['id'])).fetchone())
 
 
-def ensure(conn, r: dict, n=None) -> str:
-    """Executa/atualiza a preparação da reserva. Retorna 'ready', 'pending' ou 'failed'."""
-    n = max(n, timeutil.now()) if n is not None else timeutil.now()
+def _claim(conn, reservation_id, n):
+    maintenance.lock(conn, shared=True)
+    hint = conn.execute('select console_id from reservations where id=%s', (reservation_id,)).fetchone()
+    if not hint:
+        return 'failed'
+    conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
+    r = conn.execute('select * from reservations where id=%s for update skip locked', (reservation_id,)).fetchone()
+    if not r or r['console_id'] != hint['console_id']:
+        return 'pending'
+    if r['status'] == 'active':
+        return 'ready'
+    if r['status'] != 'confirmed':
+        return 'failed'
     if blocked_by_maintenance(conn, r):
         defer_for_maintenance(conn, r, n)
         return 'failed'
     p = _row(conn, r, n)
-    if p['status'] in ('ready', 'failed'):
+    if p['status'] != 'pending':
         return p['status']
     if n < r['starts_at'] - lead(conn):
         return 'pending'
@@ -111,13 +121,29 @@ def ensure(conn, r: dict, n=None) -> str:
         return 'failed'
     if _console_busy(conn, r):
         return 'pending'
+    in_flight = conn.execute("""
+        select 1 from console_preparations where console_id=%s
+        and attempt_until > clock_timestamp() limit 1
+    """, (r['console_id'],)).fetchone()
+    if in_flight:
+        return 'pending'
+    from . import launch_scripts
+
     ref = console_ref(conn, r['console_id'])
-    adapter = get_adapter(ref.method)
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
-    attempts = p['attempts'] + 1
-    try:
-        from . import launch_scripts
-        res = adapter.prepare_console(ref, launch_scripts.game_payload(conn, r['console_id'], game))
+    payload = launch_scripts.game_payload(conn, r['console_id'], game)
+    attempt = conn.execute("""
+        update console_preparations set attempts=attempts+1,
+            attempt_until=clock_timestamp() + interval '30 seconds'
+        where id=%s returning attempts
+    """, (p['id'],)).fetchone()['attempts']
+    return r, get_adapter(ref.method), ref, payload, attempt
+
+
+def _finish(conn, r, p, adapter, res, error, n):
+    limit = deadline(conn, r)
+    attempts = p['attempts']
+    if error is None:
         checked_at = max(n, timeutil.now())
         if res.ok and (adapter.simulated or not res.simulated):
             if checked_at >= limit:
@@ -133,8 +159,8 @@ def ensure(conn, r: dict, n=None) -> str:
             msg = f'{msg} Última falha: {previous_error}'
         if res.ok and res.simulated:
             msg, permanent = 'O agente respondeu de forma SIMULADA; um console real não pode ser liberado assim.', True
-    except AdapterError as e:
-        msg, permanent = e.message, e.code in PERMANENT
+    else:
+        msg, permanent = error.message, error.code in PERMANENT
     conn.execute('update console_preparations set attempts=%s, last_message=%s where id=%s', (attempts, msg[:500], p['id']))
     timed_out = max(n, timeutil.now()) >= limit
     if permanent or timed_out:
@@ -143,17 +169,40 @@ def ensure(conn, r: dict, n=None) -> str:
     return 'pending'
 
 
+
 def ensure_now(reservation_id) -> str:
-    """Versão em transação própria (usada no clique em "Começar a jogar"): a falha fica gravada mesmo que a requisição seja recusada."""
+    """Prepara o console sem manter uma transacao aberta durante a chamada ao agente."""
     with tx() as conn:
-        r = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
+        claim = _claim(conn, reservation_id, timeutil.now())
+    if isinstance(claim, str):
+        return claim
+    original, adapter, ref, payload, attempt = claim
+    res = error = None
+    try:
+        res = adapter.prepare_console(ref, payload)
+    except AdapterError as exc:
+        error = exc
+
+    with tx() as conn:
+        maintenance.lock(conn, shared=True)
+        conn.execute('select id from consoles where id=%s for update', (original['console_id'],))
+        r = conn.execute('select * from reservations where id=%s for update skip locked', (reservation_id,)).fetchone()
         if not r:
+            return 'pending'
+        p = conn.execute('select * from console_preparations where reservation_id=%s for update',
+                         (reservation_id,)).fetchone()
+        if not p or p['attempts'] != attempt:
+            return 'pending'
+        conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
+        if r['status'] != 'confirmed' or p['status'] != 'pending':
             return 'failed'
-        if r['status'] == 'active' or conn.execute('select 1 from game_sessions where reservation_id=%s', (r['id'],)).fetchone():
-            return 'ready'          # sessão já liberada antes (reconexão)
-        if r['status'] != 'confirmed':
+        if any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at')):
+            return 'pending'
+        n = timeutil.now()
+        if blocked_by_maintenance(conn, r):
+            defer_for_maintenance(conn, r, n)
             return 'failed'
-        return ensure(conn, r)
+        return _finish(conn, r, p, adapter, res, error, n)
 
 
 def expire_due(conn, reservation_id, n) -> bool:
@@ -189,10 +238,9 @@ def refresh_due(reservation_id) -> None:
                         where ep.reservation_id=earlier.id and ep.status='pending'
                     ))
               )
-            for update of r skip locked
             """, (reservation_id, n, n, n - timedelta(seconds=3), n)).fetchone()
-            if r:
-                ensure(conn, r, n)
+        if r:
+            ensure_now(r['id'])
     except Exception:
         log.exception('Falha ao adiantar a preparação da reserva %s', reservation_id)
 

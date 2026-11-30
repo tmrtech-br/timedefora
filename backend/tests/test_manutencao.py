@@ -1,7 +1,7 @@
 """Contratos HTTP do modo manutenção."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from threading import Barrier
+from threading import Barrier, Event
 
 from conftest import Api, admin_api, at, login, make_user, reserve
 
@@ -110,3 +110,36 @@ def test_programacao_e_reserva_concorrentes(world, freeze):
         program_result = pool.submit(program)
         book_result = pool.submit(book)
         assert (program_result.result(), book_result.result()) in {(200, 409), (409, 201)}
+
+
+def test_agente_lento_nao_bloqueia_programacao_de_manutencao(world, freeze, monkeypatch):
+    from app import worker
+    from app.gamebridge.registry import _ADAPTERS
+    from conftest import pay
+
+    admin, _ = admin_api()
+    player = login(make_user())
+    reserved = reserve(player, world, 10, 'scheduled', at(2, 8))
+    assert reserved.status_code == 201, reserved.text
+    assert pay(player, reserved.json()['id']).status_code == 200
+    adapter = _ADAPTERS['simulated']
+    prepare = adapter.prepare_console
+    entered = Event()
+    release = Event()
+
+    def slow_prepare(*args, **kwargs):
+        entered.set()
+        assert release.wait(timeout=15)
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(adapter, 'prepare_console', slow_prepare)
+    freeze(at(2, 8))
+    with ThreadPoolExecutor(2) as pool:
+        tick = pool.submit(worker.tick)
+        try:
+            assert entered.wait(timeout=5)
+            result = pool.submit(schedule, admin, at(2, 9), at(2, 10))
+            assert result.result(timeout=3).status_code == 200
+        finally:
+            release.set()
+        assert tick.result(timeout=10)['sessions_started'] == 1

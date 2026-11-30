@@ -6,6 +6,7 @@ Cada etapa é idempotente (dedupe de notificações, estados verificados com FOR
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from datetime import timedelta
 
 from .config import settings
@@ -46,42 +47,56 @@ def _remind_before_start(conn, n) -> int:
     return count
 
 
-def _prepare_upcoming(conn, n) -> int:
-    """Prepara (acorda o console e abre o jogo) as reservas que começam em breve, uma por vez por console."""
-    rows = conn.execute("""select r.* from reservations r
-                           left join console_preparations p on p.reservation_id=r.id
-                           where r.status='confirmed' and r.starts_at <= %s and (r.ends_at > %s or p.status='pending')
-                             and coalesce(p.status, 'pending')='pending'
-                           order by r.starts_at for update of r skip locked""", (n + preparation.lead(conn), n)).fetchall()
+def _prepare_upcoming(n) -> int:
+    with tx() as conn:
+        rows = conn.execute("""select r.id from reservations r
+                               left join console_preparations p on p.reservation_id=r.id
+                               where r.status='confirmed' and r.starts_at <= %s
+                                 and (r.ends_at > %s or p.status='pending')
+                                 and coalesce(p.status, 'pending')='pending'
+                               order by r.starts_at""", (n + preparation.lead(conn), n)).fetchall()
     done = 0
     for r in rows:
         try:
-            with conn.transaction():
-                preparation.ensure(conn, r, n)
+            preparation.ensure_now(r['id'])
             done += 1
-        except Exception:  # uma reserva com erro não pode travar as outras
-            log.exception('falha ao preparar reserva %s', r['id'])
+        except Exception:
+            log.exception('Falha ao preparar reserva %s', r['id'])
     return done
 
 
-def _start_due_sessions(conn, n) -> int:
+def _start_due_sessions(n) -> int:
+    with tx() as conn:
+        rows = conn.execute("""select r.id, r.console_id, g.title from reservations r join games g on g.id=r.game_id
+                               left join console_preparations p on p.reservation_id=r.id
+                               where r.status='confirmed' and r.starts_at <= %s and (r.ends_at > %s or p.status='pending')
+                               order by r.starts_at""", (n, n)).fetchall()
     count = 0
-    rows = conn.execute("""select r.*, g.title from reservations r join games g on g.id=r.game_id
-                           left join console_preparations p on p.reservation_id=r.id
-                           where r.status='confirmed' and r.starts_at <= %s and (r.ends_at > %s or p.status='pending')
-                           order by r.starts_at for update of r skip locked""", (n, n)).fetchall()
-    for r in rows:
-        busy = conn.execute("select 1 from game_sessions where console_id=%s and status in ('ready','active') and reservation_id<>%s",
-                            (r['console_id'], r['id'])).fetchone()
-        if busy:
+    for candidate in rows:
+        if preparation.ensure_now(candidate['id']) != 'ready':
             continue
-        if preparation.ensure(conn, r, n) != 'ready':
-            continue   # ainda preparando, ou falhou (reserva já foi para resolução e a equipe notificada)
-        s = sessions.prepare_session(conn, r)   # relê a reserva: o fim pode ter sido empurrado pelo atraso da preparação
-        notifications.notify(conn, str(r['user_id']), 'turn_ready', {'jogo': r['title'], 'duracao': f"{r['minutes']} minutos",
-                                                                     'fim_previsto': timeutil.fmt_time(s['contract_ends_at'])},
-                             dedupe=f"ready:{r['id']}", link=f"/sessoes/{r['id']}")
-        count += 1
+        with tx() as conn:
+            maintenance.lock(conn, shared=True)
+            conn.execute('select id from consoles where id=%s for update', (candidate['console_id'],))
+            r = conn.execute("""select r.* from reservations r join console_preparations p on p.reservation_id=r.id
+                                where r.id=%s and r.console_id=%s and r.status='confirmed'
+                                and r.starts_at <= %s and p.status='ready' for update of r skip locked""",
+                             (candidate['id'], candidate['console_id'], n)).fetchone()
+            if not r:
+                continue
+            if preparation.blocked_by_maintenance(conn, r):
+                preparation.defer_for_maintenance(conn, r, n)
+                continue
+            busy = conn.execute("select 1 from game_sessions where console_id=%s and status in ('ready','active')",
+                                (r['console_id'],)).fetchone()
+            if busy:
+                continue
+            session = sessions.prepare_session(conn, r)
+            notifications.notify(conn, str(r['user_id']), 'turn_ready', {
+                'jogo': candidate['title'], 'duracao': f"{r['minutes']} minutos",
+                'fim_previsto': timeutil.fmt_time(session['contract_ends_at']),
+            }, dedupe=f"ready:{r['id']}", link=f"/sessoes/{r['id']}")
+            count += 1
     return count
 
 
@@ -186,50 +201,57 @@ def _console_health(conn, n) -> None:
     conn.execute('delete from console_health_samples where checked_at < %s', (n - timedelta(days=7),))
 
 
+@contextmanager
+def _tick_lock():
+    with get_pool().connection() as conn:
+        acquired = conn.execute('select pg_try_advisory_lock(%s) ok', (LOCK_KEY,)).fetchone()['ok']
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                conn.execute('select pg_advisory_unlock(%s)', (LOCK_KEY,))
+
+
 def tick() -> dict:
     n = timeutil.now()
     out = {}
-    with get_pool().connection() as lock_conn:
-        got = lock_conn.execute('select pg_try_advisory_lock(%s) ok', (LOCK_KEY,)).fetchone()['ok']
-        if not got:
+    with _tick_lock() as acquired:
+        if not acquired:
             return {'skipped': 'outra instância executando'}
-        try:
-            freed: set = set()
-            with tx() as conn:
-                out['holds_expired'] = scheduling.expire_stale_holds(conn, expired_consoles=freed)
-            for console_id in freed:            # console pode ter sido acordado ao reservar e o pagamento não veio
-                try:
-                    with tx() as conn:
-                        console_power.standby_if_idle(conn, console_id)
-                except Exception:
-                    log.exception('falha ao avaliar hibernação do console %s', console_id)
-            with tx() as conn:
-                _resolve_maintenance_reservations(conn, n)
-                out['sessions_ended'] = _end_expired_sessions(conn, n)
-            with tx() as conn:
-                maintenance.lock(conn, shared=True)
-                out['consoles_prepared'] = _prepare_upcoming(conn, n)
-            with tx() as conn:
-                out['sessions_started'] = _start_due_sessions(conn, n)
-            with tx() as conn:
-                consoles = conn.execute("""select distinct console_id from reservations where status in ('confirmed','active')
-                                           or (status in ('completed','no_show','expired','cancelled') and updated_at > %s)
-                                           union select console_id from queue_entries where status in ('waiting','next','playing')""",
-                                        (n - timedelta(minutes=5),)).fetchall()
-                for c in consoles:
-                    scheduling.recompute_queue(conn, c['console_id'])
-            with tx() as conn:   # repasses: agenda 10 min após a sessão e envia pelo provedor (ou fila manual)
-                out['payouts_scheduled'] = owner_payouts.schedule_due(conn, n)
-                out['payouts_dispatched'] = owner_payouts.dispatch(conn, n)
-            with tx() as conn:
-                out['reminders'] = _remind_before_start(conn, n)
-                _session_warnings(conn, n)
-            with tx() as conn:
-                _console_health(conn, n)
-            out['emails'] = notifications.process_deliveries()
-            out['reconciled'] = payments.reconcile_pending()
-        finally:
-            lock_conn.execute('select pg_advisory_unlock(%s)', (LOCK_KEY,))
+        freed: set = set()
+        with tx() as conn:
+            out['holds_expired'] = scheduling.expire_stale_holds(conn, expired_consoles=freed)
+        for console_id in freed:            # console pode ter sido acordado ao reservar e o pagamento não veio
+            try:
+                with tx() as conn:
+                    console_power.standby_if_idle(conn, console_id)
+            except Exception:
+                log.exception('falha ao avaliar hibernação do console %s', console_id)
+        with tx() as conn:
+            _resolve_maintenance_reservations(conn, n)
+            out['sessions_ended'] = _end_expired_sessions(conn, n)
+    out['consoles_prepared'] = _prepare_upcoming(n)
+    out['sessions_started'] = _start_due_sessions(n)
+    with _tick_lock() as acquired:
+        if not acquired:
+            return out
+        with tx() as conn:
+            consoles = conn.execute("""select distinct console_id from reservations where status in ('confirmed','active')
+                                       or (status in ('completed','no_show','expired','cancelled') and updated_at > %s)
+                                       union select console_id from queue_entries where status in ('waiting','next','playing')""",
+                                    (n - timedelta(minutes=5),)).fetchall()
+            for c in consoles:
+                scheduling.recompute_queue(conn, c['console_id'])
+        with tx() as conn:   # repasses: agenda 10 min após a sessão e envia pelo provedor (ou fila manual)
+            out['payouts_scheduled'] = owner_payouts.schedule_due(conn, n)
+            out['payouts_dispatched'] = owner_payouts.dispatch(conn, n)
+        with tx() as conn:
+            out['reminders'] = _remind_before_start(conn, n)
+            _session_warnings(conn, n)
+        with tx() as conn:
+            _console_health(conn, n)
+        out['emails'] = notifications.process_deliveries()
+        out['reconciled'] = payments.reconcile_pending()
     return out
 
 
