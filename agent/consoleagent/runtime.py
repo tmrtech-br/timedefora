@@ -216,7 +216,26 @@ class ConsoleRuntime:
         with self._lock:
             j = self.job
             connection_identity = self._connection_identity(t)
-            if j and j.kind == 'prepare':
+            # Reconexão: pedido de conexão sem jogo, na mesma conexão e perfil do trabalho atual.
+            same_link = (kind == 'connect' and not game and j is not None and not j.cancelled.is_set()
+                         and j.connection_identity == connection_identity)
+            if self.session_id:
+                if same_link:
+                    if j.state == 'running' or (j.state == 'ok' and self.streaming):
+                        return j
+                    if self.streaming:
+                        return Job(kind, slug, 'ok', 'pronto', 'Console conectado.')
+                    new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j)
+                elif j and j.identity == identity and j.state == 'ok' and not j.cancelled.is_set() and not game.get('force'):
+                    return j
+                else:
+                    return Job(kind, slug, 'failed', 'ocupado', 'Há uma sessão de jogador ativa neste console.')
+            elif same_link and j.is_protected() and j.state == 'ok' and not self.streaming:
+                # Preparo pago pronto que perdeu a conexão: reconecta sem perder a proteção da reserva.
+                new = self._launch(t, kind, game, identity, connection_identity, j, True, inherit=j)
+            else:
+                new = None
+            if new is None and j and (j.kind == 'prepare' or j.protected):
                 # Diagnóstico de conexão não substitui o trabalho que fornece essa conexão.
                 if (kind == 'connect' and (not game or j.reservation_id) and not j.cancelled.is_set()
                         and j.connection_identity == connection_identity
@@ -227,39 +246,45 @@ class ConsoleRuntime:
                     return j
                 if j.is_protected() and (kind == 'connect' or game.get('force')):
                     return Job(kind, slug, 'running', 'ocupado', 'Console ocupado pela preparação de uma reserva paga.')
-            reusable = j is not None and j.identity == identity and not j.cancelled.is_set()
-            if self.session_id:
-                if reusable and j.state == 'ok' and not game.get('force'):
+            if new is None:
+                reusable = j is not None and j.identity == identity and not j.cancelled.is_set()
+                if reusable and game.get('reservation_id'):
+                    j.reservation_id = str(game['reservation_id'])
+                    j.protected = kind == 'prepare'
+                if reusable and not j.reuse_logged:
+                    self._job_event('job.reused', j, j.state)
+                    j.reuse_logged = True
+                if reusable and j.state == 'running':
                     return j
-                return Job(kind, slug, 'failed', 'ocupado', 'Há uma sessão de jogador ativa neste console.')
-            if reusable and game.get('reservation_id'):
-                j.reservation_id = str(game['reservation_id'])
-                j.protected = kind == 'prepare'
-            if reusable and not j.reuse_logged:
-                self._job_event('job.reused', j, j.state)
-                j.reuse_logged = True
-            if reusable and j.state == 'running':
-                return j
-            ready_valid = kind != 'prepare' or (self.ready_game == slug and self.ready_identity == identity)
-            if reusable and j.state == 'ok' and self.streaming and ready_valid and not game.get('force'):
-                return j
-            reset_connection = bool(j and (
-                j.connection_identity != connection_identity or j.game_slug != slug
-                or j.cancelled.is_set() or j.state == 'running'))
-            if j is not None:
-                self._job_event('job.cancel_requested', j)
-                j.cancelled.set()
-            previous_error = j.message if reusable and j.state == 'failed' else ''
-            self.job = new = Job(kind, slug, previous_error=previous_error, identity=identity,
-                                 connection_identity=connection_identity,
-                                 reservation_id=str(game.get('reservation_id') or ''), panel_test=bool(game.get('force')), console_id=t.console_id,
-                                 protected=kind == 'prepare' and bool(game.get('reservation_id')))
-            self._job_event(kind + '.requested', new)
-            # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
-            new.thread = threading.Thread(target=self._run, args=(t, new, game, j, reset_connection), daemon=True,
-                                          name=f'job-{kind}-{t.console_id[:8]}')
-            new.thread.start()
+                ready_valid = kind != 'prepare' or (self.ready_game == slug and self.ready_identity == identity)
+                if reusable and j.state == 'ok' and self.streaming and ready_valid and not game.get('force'):
+                    return j
+                reset_connection = bool(j and (
+                    j.connection_identity != connection_identity or j.game_slug != slug
+                    or j.cancelled.is_set() or j.state == 'running'))
+                previous_error = j.message if reusable and j.state == 'failed' else ''
+                new = self._launch(t, kind, game, identity, connection_identity, j, reset_connection,
+                                   previous_error=previous_error)
         new.thread.join(wait)
+        return new
+
+    def _launch(self, t: Target, kind: str, game: dict, identity: tuple, connection_identity: tuple,
+                previous: Job | None, reset_connection: bool, *, previous_error: str = '',
+                inherit: Job | None = None) -> Job:
+        """Substitui o trabalho atual. Chamar com self._lock. `inherit`: reconexão mantém reserva e proteção."""
+        if previous is not None:
+            self._job_event('job.cancel_requested', previous)
+            previous.cancelled.set()
+        reservation_id = inherit.reservation_id if inherit else str(game.get('reservation_id') or '')
+        protected = inherit.protected if inherit else kind == 'prepare' and bool(game.get('reservation_id'))
+        self.job = new = Job(kind, game.get('slug'), previous_error=previous_error, identity=identity,
+                             connection_identity=connection_identity, reservation_id=reservation_id,
+                             panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected)
+        self._job_event(kind + '.requested', new)
+        # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
+        new.thread = threading.Thread(target=self._run, args=(t, new, game, previous, reset_connection), daemon=True,
+                                      name=f'job-{kind}-{t.console_id[:8]}')
+        new.thread.start()
         return new
 
     def _run(self, t: Target, j: Job, game: dict | None, previous: Job | None = None,
@@ -284,6 +309,10 @@ class ConsoleRuntime:
                     self._end_panel_test()
                 with self._lock:
                     self._check_cancelled()
+                    if self.session_id:
+                        # Reconexão com jogador ativo: o controle antigo morreu com a conexão.
+                        self._drop_pad()
+                        self.ensure_pad().reset()
                     self.ready_identity = j.identity if self.ready_game is not None else None
                     j.state, j.step = 'ok', 'pronto'
                     self._job_event('job.finished', j, 'ready')
@@ -610,7 +639,7 @@ class ConsoleRuntime:
             if self.session_id:
                 return False, None
             j = self.job
-            if preparation_only and j and (j.kind != 'prepare' or j.panel_test or
+            if preparation_only and j and ((j.kind != 'prepare' and not j.reservation_id) or j.panel_test or
                                            (reservation_id and j.reservation_id != str(reservation_id))):
                 return False, None
             if j and not j.cancelled.is_set():

@@ -248,7 +248,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _result(bool(sid), 'Há outra sessão ativa neste console.', 'streaming')
             # Sem sessão = limpeza de preparação. APIs antigas não enviam reservation_id.
             preparation_only = not sid
-            if preparation_only and r.job and (r.job.kind != 'prepare' or r.job.panel_test or
+            if preparation_only and r.job and ((r.job.kind != 'prepare' and not r.job.reservation_id) or r.job.panel_test or
                     (body.get('reservation_id') and r.job.reservation_id != str(body['reservation_id']))):
                 return _result(False, 'Outro trabalho está usando o console.', 'connecting')
             r.revoke(sid or None)
