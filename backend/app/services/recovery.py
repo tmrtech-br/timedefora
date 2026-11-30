@@ -60,6 +60,10 @@ def eligibility(conn, r: dict) -> dict | None:
     minutes = (min(r['minutes'], math.ceil(s['uncredited_seconds'] / 60))
                if r['status'] != 'needs_resolution' and s['end_reason'] != 'failure'
                else max(0, r['minutes'] - math.floor(used / 60)))   # minuto começado e interrompido volta para o cliente
+    if r['status'] != 'needs_resolution':
+        # O bônus contratual pode fazer seconds_used alcançar os minutos pagos,
+        # mas não apaga o direito de quedas que já ficaram sem compensação.
+        minutes = min(r['minutes'], max(minutes, math.ceil(s['uncredited_seconds'] / 60)))
     if minutes < 1:
         return None
     pay = _paid(conn, r)
