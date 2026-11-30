@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import uvicorn
 
 from app.core.db import insert, tx
@@ -47,6 +48,7 @@ def test_rotacao_aguarda_heartbeat_com_credencial_nova():
     assert agent()['status'] == 'online'
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='proteção das contas PSN usa DPAPI, que só existe no Windows')
 def test_api_fala_com_agente_real_e_heartbeat_marca_online(freeze, tmp_path, monkeypatch):
     from remoteplay.psn import accounts
     from consoleagent import psn_routes
