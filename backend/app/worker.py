@@ -73,30 +73,33 @@ def _start_due_sessions(n) -> int:
                                order by r.starts_at""", (n, n)).fetchall()
     count = 0
     for candidate in rows:
-        if preparation.ensure_now(candidate['id']) != 'ready':
-            continue
-        with tx() as conn:
-            maintenance.lock(conn, shared=True)
-            conn.execute('select id from consoles where id=%s for update', (candidate['console_id'],))
-            r = conn.execute("""select r.* from reservations r join console_preparations p on p.reservation_id=r.id
-                                where r.id=%s and r.console_id=%s and r.status='confirmed'
-                                and r.starts_at <= %s and p.status='ready' for update of r skip locked""",
-                             (candidate['id'], candidate['console_id'], n)).fetchone()
-            if not r:
+        try:
+            if preparation.ensure_now(candidate['id']) != 'ready':
                 continue
-            if preparation.blocked_by_maintenance(conn, r):
-                preparation.defer_for_maintenance(conn, r, n)
-                continue
-            busy = conn.execute("select 1 from game_sessions where console_id=%s and status in ('ready','active')",
-                                (r['console_id'],)).fetchone()
-            if busy:
-                continue
-            session = sessions.prepare_session(conn, r)
-            notifications.notify(conn, str(r['user_id']), 'turn_ready', {
-                'jogo': candidate['title'], 'duracao': f"{r['minutes']} minutos",
-                'fim_previsto': timeutil.fmt_time(session['contract_ends_at']),
-            }, dedupe=f"ready:{r['id']}", link=f"/sessoes/{r['id']}")
+            with tx() as conn:
+                maintenance.lock(conn, shared=True)
+                conn.execute('select id from consoles where id=%s for update', (candidate['console_id'],))
+                r = conn.execute("""select r.* from reservations r join console_preparations p on p.reservation_id=r.id
+                                    where r.id=%s and r.console_id=%s and r.status='confirmed'
+                                    and r.starts_at <= %s and p.status='ready' for update of r skip locked""",
+                                 (candidate['id'], candidate['console_id'], n)).fetchone()
+                if not r:
+                    continue
+                if preparation.blocked_by_maintenance(conn, r):
+                    preparation.defer_for_maintenance(conn, r, n)
+                    continue
+                busy = conn.execute("select 1 from game_sessions where console_id=%s and status in ('ready','active')",
+                                    (r['console_id'],)).fetchone()
+                if busy:
+                    continue
+                session = sessions.prepare_session(conn, r)
+                notifications.notify(conn, str(r['user_id']), 'turn_ready', {
+                    'jogo': candidate['title'], 'duracao': f"{r['minutes']} minutos",
+                    'fim_previsto': timeutil.fmt_time(session['contract_ends_at']),
+                }, dedupe=f"ready:{r['id']}", link=f"/sessoes/{r['id']}")
             count += 1
+        except Exception:
+            log.exception('Falha ao iniciar reserva %s', candidate['id'])
     return count
 
 

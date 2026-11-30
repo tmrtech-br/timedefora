@@ -82,6 +82,20 @@ def test_worker_prepara_e_libera_sessao(world, freeze):
     assert user.get('/me/queues').json()[0]['queue']['status'] == 'playing'
 
 
+def test_erro_ao_iniciar_reserva_nao_interrompe_tick(world, freeze, monkeypatch, caplog):
+    from app.services import sessions
+
+    _, rid = _paid(world, freeze, at(2, 8))
+
+    def fail(*args):
+        raise RuntimeError('falha injetada ao iniciar sessão')
+
+    monkeypatch.setattr(sessions, 'prepare_session', fail)
+    result = worker.tick()
+    assert result['sessions_started'] == 0 and 'reconciled' in result
+    assert rid in caplog.text
+
+
 def test_falha_na_preparacao_nao_consome_tempo_e_avisa_equipe(world, freeze):
     admin, adm_user = admin_api('equipe_prep')
     _ADAPTERS['simulated'].fail_prepare.add(str(world['console']['id']))
