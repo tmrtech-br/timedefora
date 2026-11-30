@@ -13,8 +13,6 @@
   --payment-height: 50px;
   max-height: calc(var(--heading-height) + 10 * var(--payment-height) + 2px);
   padding-block-end: 0;
-  scrollbar-color: var(--purple) var(--bg2);
-  scrollbar-width: thin;
 }
 .scroll table { min-width: 740px; white-space: nowrap; }
 .scroll th, .scroll td { vertical-align: middle; }

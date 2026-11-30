@@ -297,7 +297,7 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .policy-read { height: 3px; background: var(--line); }
 .policy-read span { display: block; height: 100%; background: linear-gradient(90deg, #9b2ff0, #2fe07c); transition: width .2s; }
 .policy-dialog .policy-document { flex: 1; min-height: 0; max-height: min(56vh, 560px); overflow-y: auto; padding: 16px 20px; white-space: normal;
-  display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; scrollbar-color: var(--purple) var(--bg2); border: 0; margin: 0; }
+  display: flex; flex-direction: column; gap: 10px; border: 0; margin: 0; }
 .policy-intro { margin: 0; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(177, 60, 255, .35); background: rgba(120, 45, 205, .1);
   text-align: justify; hyphens: auto; line-height: 1.65; color: #e5e0f5; }
 .policy-item { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, .02); animation: pub-rise .35s both;

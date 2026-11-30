@@ -8,6 +8,7 @@
   --shadow-neon: 0 0 0 1px rgba(177, 60, 255, .35), 0 0 18px rgba(177, 60, 255, .35);
 }
 *, *::before, *::after { box-sizing: border-box; }
+:where(*) { scrollbar-width: thin; scrollbar-color: var(--purple) var(--bg2); }
 html, body { margin: 0; }
 body {
   background: radial-gradient(ellipse 30% 40% at 6% 72%, rgba(119, 33, 168, .28), transparent 70%),
@@ -185,7 +186,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
-.limited-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; scrollbar-color: var(--purple) var(--bg2); scrollbar-width: thin; }
+.limited-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; }
 .limited-scroll > div { flex: none; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spread { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -247,9 +248,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .queue-row.me .pill { background: rgba(255, 140, 40, .22); color: #ffb366; border-color: rgba(255, 152, 56, .6); }
 .waiting-queue { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; text-align: left; }
 /* lista com limite de linhas visíveis: 44px por linha + 6px de espaço; o resto rola */
-.queue-list.scroll { max-height: calc(var(--rows, 5) * 44px + (var(--rows, 5) - 1) * 6px); overflow-y: auto; padding-right: 4px !important;
-  scrollbar-width: thin; scrollbar-color: #5b3f9e transparent; }
-.queue-list.scroll::-webkit-scrollbar { width: 6px; } .queue-list.scroll::-webkit-scrollbar-thumb { background: #5b3f9e; border-radius: 3px; }
+.queue-list.scroll { max-height: calc(var(--rows, 5) * 44px + (var(--rows, 5) - 1) * 6px); overflow-y: auto; padding-right: 4px !important; }
 .queue-row .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #2a2148; font-weight: 700; font-size: 12px; }
 .countdown { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 1px; color: var(--cyan); text-shadow: 0 0 14px rgba(41, 214, 240, .45); }
 .pkg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
