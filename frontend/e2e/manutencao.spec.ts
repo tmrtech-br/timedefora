@@ -58,4 +58,33 @@ for (const device of ['Desktop Chrome', 'Pixel 7'] as const) {
       await page.close();
     }
   });
+
+  test(`permite cadastrar MFA durante a manutenção em ${device}`, async ({ browser, baseURL }) => {
+    const page = await browser.newPage({ ...devices[device], baseURL });
+    let enrolled = false;
+    try {
+      await page.route('**/api/**', async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/me/mfa/confirm') enrolled = true;
+        const json = path === '/api/maintenance' ? { state: 'active' }
+          : path === '/api/me/session' ? { authenticated: true, user: {
+            roles: ['superadmin'], username: 'admin_teste', email_verified: true,
+            mfa_enabled: enrolled, mfa_verified: enrolled, maintenance_access: enrolled,
+          } } : path === '/api/me/mfa/setup' ? {
+            secret: 'TESTE', otpauth_uri: 'otpauth://totp/teste?secret=TESTE',
+          } : path === '/api/me/mfa/confirm' ? { recovery_codes: ['RECUPERACAO-TESTE'] } : [];
+        await route.fulfill({ json });
+      });
+      await page.goto('/');
+      await page.getByRole('link', { name: 'Ativar autenticação em dois fatores' }).click();
+      await page.getByRole('button', { name: 'Ativar autenticação em dois fatores' }).click();
+      await page.getByLabel('Código', { exact: true }).fill('123456');
+      await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+      await expect(page.getByText('RECUPERACAO-TESTE')).toBeVisible();
+      await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+      await expect(page).toHaveURL(/\/admin$/, { timeout: 30_000 });
+    } finally {
+      await page.close();
+    }
+  });
 }
