@@ -1,4 +1,76 @@
-const TZ = 'America/Fortaleza';
+export const TZ = 'America/Fortaleza';
+
+const shortPartsFormatter = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function dateParts(value: string | number | Date) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = Object.fromEntries(shortPartsFormatter.formatToParts(date).map((part) => [part.type, part.value]));
+  return {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    weekday: (parts.weekday ?? '').replace(/\.$/, ''),
+    hour: parts.hour,
+    minute: parts.minute,
+  };
+}
+
+export function dateKey(value?: string | number | Date | null) {
+  if (value == null || value === '') return '';
+  const parts = dateParts(value);
+  return parts ? `${parts.year}-${parts.month}-${parts.day}` : '';
+}
+
+export function shortDay(value?: string | number | Date | null, includeYear = false) {
+  if (value == null || value === '') return '—';
+  const parts = dateParts(value);
+  if (!parts) return '—';
+  const currentYear = dateParts(Date.now())?.year;
+  const showYear = includeYear || (currentYear !== undefined && parts.year !== currentYear);
+  return `${parts.weekday}, ${parts.day}/${parts.month}${showYear ? `/${parts.year}` : ''}`;
+}
+
+export function shortTime(value?: string | number | Date | null) {
+  if (value == null || value === '') return '—';
+  const parts = dateParts(value);
+  if (!parts) return '—';
+  return `${parts.hour}h${parts.minute === '00' ? '' : parts.minute}`;
+}
+
+export function shortDateTime(value?: string | number | Date | null) {
+  if (value == null || value === '') return '—';
+  const parts = dateParts(value);
+  if (!parts) return '—';
+  return `${shortDay(value)} · ${shortTime(value)}`;
+}
+
+export function shortRange(
+  start?: string | number | Date | null,
+  end?: string | number | Date | null,
+  { omitSameDayDate = false } = {},
+) {
+  if (start == null || start === '' || end == null || end === '') return '—';
+  const s = dateParts(start);
+  const e = dateParts(end);
+  if (!s || !e) return '—';
+  const sameDay = s.year === e.year && s.month === e.month && s.day === e.day;
+  if (sameDay) {
+    const times = `${shortTime(start)}–${shortTime(end)}`;
+    return omitSameDayDate ? times : `${shortDay(start)} · ${times}`;
+  }
+  const sameYear = s.year === e.year;
+  return `${shortDay(start, !sameYear)} · ${shortTime(start)} – ${shortDay(end, !sameYear)} · ${shortTime(end)}`;
+}
 
 export const money = (cents?: number | null) =>
   cents == null ? '—' : (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: cents % 100 ? 2 : 0 });
