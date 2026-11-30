@@ -42,8 +42,8 @@ def test_missing_metadata_skips_before_ocr_and_releases_player(monkeypatch, capl
 ])
 def test_runtime_skip_logs_budget_or_public_focus(monkeypatch, caplog, elapsed, focus, reason):
     rt, job, _, _ = setup_resume(monkeypatch, elapsed=elapsed)
-    monkeypatch.setattr(rt, '_focused_name', lambda: focus)
-    monkeypatch.setattr(rt, '_screen_text', lambda: [focus])
+    monkeypatch.setattr(rt, '_focused_name', lambda image=None: focus)
+    monkeypatch.setattr(rt, '_screen_text', lambda image=None: [focus])
     caplog.set_level(logging.INFO, logger='consoleagent.lifecycle')
     rt._resume_game(target(), job)
     assert f'reason={reason}' in caplog.text

@@ -55,7 +55,8 @@ class FlowResult:
 
 
 def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, read_screen,
-                sleep, check, max_tiles=5, settle=2, navigation_budget=lambda minimum: True) -> bool:
+                sleep, check, max_tiles=5, settle=2, navigation_budget=lambda minimum: True,
+                anchor_snapshot=None) -> bool:
     """Retomada durante sessão: somente menu reconhecido, sem PS/perfil/fechamento.
 
     Reutiliza nome/ID e reconhecimento do fluxo de preparo. Não executa scripts
@@ -77,7 +78,7 @@ def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, 
         return skip('sem_nome')
     if not state.available:
         return skip('presenca_desconhecida')
-    focus, lines = read_name(), read_screen()
+    focus, lines = anchor_snapshot if anchor_snapshot is not None else (read_name(), read_screen())
     check()
     if not ps4_home_screen(focus, lines, anchor=True):
         return skip('tela_nao_reconhecida', focus)

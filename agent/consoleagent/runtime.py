@@ -138,6 +138,8 @@ class ConsoleRuntime:
     REOPEN_LIMIT = 45.0
     REOPEN_OBSERVATION_MARGIN = 8.0  # polling 2 s + consulta 5 s + aplicação 1 s
     REOPEN_MIN_START = 15.0
+    REOPEN_ANCHOR_WAIT = 15.0
+    REOPEN_ANCHOR_INTERVAL = 2.0
 
     def __init__(self, cfg: AgentConfig, deps: Deps):
         self.cfg, self.d = cfg, deps
@@ -624,6 +626,7 @@ class ConsoleRuntime:
         from .standard_flow import resume_game
         from .links import CheckedPad
         from .telemetry import resume_skipped
+        from .resume_diagnostics import ResumeScreen, log_anchor_failure, enqueue_failure, observation
         game = j.preparation_game
         code = normalize_title(str(game.get('title_id') or ''))
         expected = str(game.get('title_name') or game.get('title') or '').strip()
@@ -646,6 +649,16 @@ class ConsoleRuntime:
             pass
 
         focus = ''
+        screen = ResumeScreen()
+        attempts = 0
+        seen_markers = {}
+        seen_blockers = set()
+
+        def failed_anchor(reason):
+            resume_skipped(reason, focus=screen.focus, expected=expected)
+            log_anchor_failure(screen, attempts, reason, seen_markers, seen_blockers)
+            enqueue_failure(screen, attempts, reason)
+            return 'Tela incerta ou tempo insuficiente; controle devolvido sem navegar.'
 
         def check():
             self._check_cancelled()
@@ -657,7 +670,7 @@ class ConsoleRuntime:
             self._sleep(min(seconds, max(0, until - time.monotonic())))
             check()
 
-        def read(fn):
+        def read(fn, deadline=until):
             # OCR/presença podem bloquear por segundos. A thread só lê; jamais
             # envia controles nem publica estado. O job pode desistir/revogar já.
             done, result, errors = threading.Event(), [], []
@@ -671,10 +684,16 @@ class ConsoleRuntime:
                     done.set()
 
             check()
+            if time.monotonic() >= deadline:
+                raise BudgetExpired()
             threading.Thread(target=reading, daemon=True, name='console-resume-read').start()
             while not done.wait(.05):
                 check()
+                if time.monotonic() >= deadline:
+                    raise BudgetExpired()
             check()
+            if time.monotonic() >= deadline:
+                raise BudgetExpired()
             if errors:
                 raise errors[0]
             return result[0]
@@ -682,14 +701,53 @@ class ConsoleRuntime:
         try:
             check()
             # Só anuncia a fase depois de reconhecer positivamente a tela inicial.
-            from .vision import ps4_home_screen
+            from .vision import ps4_home_screen, normalize
             if t.platform != 'PS4':
                 resume_skipped('plataforma_nao_suportada')
                 return 'Tela incerta ou jogo na tela; controle devolvido sem navegar.'
-            focus = read(self._focused_name)
-            if not ps4_home_screen(focus, read(self._screen_text), anchor=True):
-                resume_skipped('tela_nao_reconhecida', focus=focus, expected=expected)
-                return 'Tela incerta ou jogo na tela; controle devolvido sem navegar.'
+            anchor_until = min(until, time.monotonic() + self.REOPEN_ANCHOR_WAIT)
+            previous_token = None
+            anchor_name = None
+            recognized = False
+            reason = 'tela_nao_reconhecida'
+            while time.monotonic() < anchor_until and attempts < 8:
+                started = time.monotonic()
+                attempts += 1
+                try:
+                    candidate = read(self._resume_frame, anchor_until)
+                    # DirectLink: não repetir OCR nem reconhecer um receiver/quadro antigo.
+                    fresh = candidate.token is None or candidate.token != previous_token
+                    previous_token = candidate.token
+                    if fresh:
+                        screen = candidate
+                        if screen.image is not None and screen.valid:
+                            screen.focus = read(lambda: self._focused_name(screen.image), anchor_until)
+                            screen.lines = read(lambda: self._screen_text(screen.image), anchor_until)
+                            focus = screen.focus
+                            markers, blocker = observation(screen)
+                            for key, value in markers.items():
+                                seen_markers[key] = seen_markers.get(key, False) or value
+                            if blocker:
+                                seen_blockers.add(blocker)
+                            name = normalize(focus)
+                            if name:
+                                if name not in {'novidades', 'what s new', 'playstation store'}:
+                                    return failed_anchor('foco_fora_da_ancora' if anchor_name else 'tela_nao_reconhecida')
+                                if anchor_name is not None and name != anchor_name:
+                                    return failed_anchor('foco_fora_da_ancora')
+                                anchor_name = name
+                            if ps4_home_screen(focus, screen.lines, anchor=True):
+                                recognized = True
+                                break
+                except BudgetExpired:
+                    break
+                remaining = anchor_until - time.monotonic()
+                if remaining > 0:
+                    sleep(min(remaining, max(0, started + self.REOPEN_ANCHOR_INTERVAL - time.monotonic())))
+            if not recognized:
+                return failed_anchor(reason)
+            if until - time.monotonic() < self.REOPEN_MIN_START:
+                return failed_anchor('tempo_insuficiente')
             check()
             j.reopening_game = True
             j.step = 'reabrindo o jogo contratado'
@@ -702,13 +760,16 @@ class ConsoleRuntime:
                                  target=expected,
                                  read_name=lambda: read(self._focused_name), read_screen=lambda: read(self._screen_text),
                                  sleep=sleep, check=check, max_tiles=int(game.get('max_tiles') or 5),
-                                 navigation_budget=lambda minimum: until - time.monotonic() >= minimum)
+                                 navigation_budget=lambda minimum: until - time.monotonic() >= minimum,
+                                 anchor_snapshot=(screen.focus, screen.lines))
             self._check_cancelled()
             return 'Jogo reaberto.' if opened else 'Abertura não confirmada; controle devolvido ao jogador.'
         except Cancelled:
             raise
         except Exception as error:
             self._check_cancelled()
+            if not j.reopening_game and attempts:
+                return failed_anchor('tempo_insuficiente' if isinstance(error, BudgetExpired) else 'leitura_indisponivel')
             resume_skipped('tempo_insuficiente' if isinstance(error, BudgetExpired) else 'leitura_indisponivel',
                            focus=focus, expected=expected)
             if not self.streaming:
@@ -765,19 +826,29 @@ class ConsoleRuntime:
             self.ready_game = game.get('slug')
         return f'{r.message} Caminho: {r.path}. Jogo confirmado pelo console.'
 
-    def _screen_text(self) -> list[str]:
+    def _resume_frame(self):
+        """Um quadro imutável para os dois OCRs; sem gravar ou emitir imagem."""
+        from .resume_diagnostics import ResumeScreen
+        stamp = getattr(self.link, 'last_video_at', None)
+        token = (id(getattr(self.link, 'receiver', self.link)), stamp) if stamp is not None else None
+        frame = self.link.frame()
+        image = getattr(frame, 'image', None)
+        return ResumeScreen(image=image.copy() if image is not None else None, token=token,
+                            valid=bool(frame.ok and self.streaming))
+
+    def _screen_text(self, image=None) -> list[str]:
         try:
             from .vision import read_text
-            img = self.link.frame().image
+            img = image if image is not None else self.link.frame().image
             return read_text(img) if img is not None else []
         except Exception:
             return []
 
-    def _focused_name(self) -> str:
+    def _focused_name(self, image=None) -> str:
         """Nome do ícone em foco no menu do PS4 (texto grande à direita do ícone), lido por OCR."""
         try:
             from .vision import read_text
-            img = self.link.frame().image
+            img = image if image is not None else self.link.frame().image
             if img is None:
                 return ''
             w, h = img.size

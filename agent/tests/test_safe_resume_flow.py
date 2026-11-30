@@ -1,5 +1,7 @@
 """OCR/presença sintéticos; nenhum roteiro livre ou console físico é acionado."""
 import pytest
+from PIL import Image
+from types import SimpleNamespace
 
 from consoleagent.presence import Presence
 from consoleagent.standard_flow import resume_game
@@ -85,8 +87,9 @@ def test_runtime_unknown_screen_never_uses_free_script(monkeypatch):
     rt.start_job(target(), 'prepare', {'slug': 'a', 'launch': {'steps': ['ps', 'cross']}, 'reservation_id': 'paid',
                                      'title_id': 'CUSA00001', 'title': 'Far Cry 5', 'reconnect_timeout_seconds': 120})
     assert rt.start_session('s1')[0]
-    monkeypatch.setattr(rt, '_focused_name', lambda: 'Far Cry 5')
-    monkeypatch.setattr(rt, '_screen_text', lambda: ['Far Cry 5'])
+    monkeypatch.setattr(rt, '_focused_name', lambda image=None: 'Far Cry 5')
+    monkeypatch.setattr(rt, '_screen_text', lambda image=None: ['Far Cry 5'])
+    monkeypatch.setattr(link, 'frame', lambda: SimpleNamespace(ok=True, message='imagem', image=Image.new('RGB', (1280, 720))))
     monkeypatch.setattr(rt, '_open_game', lambda *args: pytest.fail('Roteiro livre durante a partida'))
     link.stop()
     try:
@@ -104,8 +107,9 @@ def test_runtime_opening_error_with_video_returns_control(monkeypatch):
     rt.start_job(target(), 'prepare', {'slug': 'a', 'reservation_id': 'paid', 'title_id': 'CUSA00001',
                                      'title': 'Far Cry 5', 'reconnect_timeout_seconds': 120})
     assert rt.start_session('s1')[0]
-    monkeypatch.setattr(rt, '_focused_name', lambda: 'Novidades')
-    monkeypatch.setattr(rt, '_screen_text', lambda: ['Novidades', 'Iniciar'])
+    monkeypatch.setattr(rt, '_focused_name', lambda image=None: 'Novidades')
+    monkeypatch.setattr(rt, '_screen_text', lambda image=None: ['Novidades', 'Iniciar'])
+    monkeypatch.setattr(link, 'frame', lambda: SimpleNamespace(ok=True, message='imagem', image=Image.new('RGB', (1280, 720))))
     def fail(*args, **kwargs):
         raise RuntimeError('Falha simulada')
     monkeypatch.setattr(flow, 'resume_game', fail)
@@ -128,11 +132,12 @@ def test_slow_ocr_cannot_hold_player_or_prevent_revoke(monkeypatch, cancel):
                                      'title': 'Far Cry 5', 'reconnect_timeout_seconds': 120})
     assert rt.start_session('s1')[0]
     entered, release = threading.Event(), threading.Event()
-    def slow():
+    def slow(image=None):
         entered.set()
         assert release.wait(3)
         return 'Novidades'
     monkeypatch.setattr(rt, '_focused_name', slow)
+    monkeypatch.setattr(link, 'frame', lambda: SimpleNamespace(ok=True, message='imagem', image=Image.new('RGB', (1280, 720))))
     link.stop()
     rt.stream_status()
     # Escala o teto para testar expiração/cancelamento sem esperar 45 s reais.
