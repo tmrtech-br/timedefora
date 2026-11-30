@@ -77,6 +77,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if r is not None and (deps is not None or kinds.get(console_id) == kind or not method):
                 return r
             if r is not None:                                     # método do console mudou no painel: troca o link
+                game = body.get('game') or {}
+                paid_prepare = bool(game.get('reservation_id') and not game.get('force'))
+                if r.job is not None and r.job.is_protected() and not paid_prepare:
+                    return r  # preserva o preparo pago; start_job responde ocupado
                 if not r.disconnect_if_idle():
                     return r  # preserva a sessao ativa; start_job recusa a troca
             if kind == 'psn':
