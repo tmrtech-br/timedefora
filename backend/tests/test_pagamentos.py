@@ -380,3 +380,72 @@ def test_repetir_estorno_parcial_nao_cria_segundo_estorno(world, monkeypatch):
         repeated = payments.create_refund(conn, payment['id'], 100, 'Estorno de teste', None)
     assert repeated['id'] == first['id']
     assert keys == [f"refund-{first['id']}"]
+
+
+@pytest.mark.parametrize('operation', ['checkout', 'refund', 'end'])
+def test_chamada_lenta_nao_bloqueia_manutencao_reserva_ou_webhook(world, freeze, monkeypatch, mp, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from conftest import admin_api
+    from app.gamebridge.simulated import SimulatedAdapter
+
+    admin, _ = admin_api()
+    first = login(make_user('primeiro'))
+    second = login(make_user('segundo'))
+    third = login(make_user('terceiro'))
+    rid = reserve(first, world, 10, 'scheduled', at(2, 8, 30)).json()['id']
+    if operation != 'checkout':
+        assert pay(first, rid).status_code == 200
+    if operation == 'end':
+        freeze(at(2, 8, 30))
+        joined = first.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+        assert joined.status_code == 200, joined.text
+        session_id = joined.json()['session_id']
+    pending = reserve(second, world, 10, 'scheduled', at(2, 9)).json()['id']
+    checkout = second.post(f'/reservations/{pending}/checkout', json={'method': 'pix'}).json()
+    with tx() as conn:
+        payment = one(conn, 'select id, amount_cents from payments where reservation_id=%s', (rid,))
+        pending_amount = one(conn, 'select amount_cents from payments where id=%s', (checkout['payment_id'],))['amount_cents']
+    mp['230'] = ProviderPayment('230', 'approved', 'accredited', checkout['payment_id'], pending_amount, 'pix')
+    started, release = Event(), Event()
+
+    def delayed(original):
+        def call(*args, **kwargs):
+            started.set()
+            assert release.wait(20)
+            return original(*args, **kwargs)
+        return call
+
+    if operation == 'checkout':
+        provider = payment_providers.SimulatedProvider
+        monkeypatch.setattr(provider, 'create_checkout', delayed(provider.create_checkout))
+        client, path, payload = first, f'/reservations/{rid}/checkout', {'method': 'pix'}
+    elif operation == 'refund':
+        provider = payment_providers.SimulatedProvider
+        monkeypatch.setattr(provider, 'refund', delayed(provider.refund))
+        client, path = admin, f"/admin/payments/{payment['id']}/refund"
+        payload = {'amount_cents': payment['amount_cents'], 'reason': 'Estorno de teste'}
+    else:
+        monkeypatch.setattr(SimulatedAdapter, 'revoke_input', delayed(SimulatedAdapter.revoke_input))
+        client, path, payload = first, f'/sessions/{session_id}/end', {}
+
+    with ThreadPoolExecutor(2) as pool:
+        in_flight = pool.submit(client.post, path, json=payload)
+        try:
+            assert started.wait(8)
+            saved = pool.submit(admin.put, '/admin/maintenance', json={
+                'starts_at': at(2, 10).isoformat(), 'ends_at': at(2, 11).isoformat(),
+            }).result(timeout=5)
+            assert saved.status_code == 200, saved.text
+            booked = pool.submit(reserve, third, world, 10, 'scheduled', at(2, 9, 30)).result(timeout=5)
+            assert booked.status_code == 201, booked.text
+            webhook = pool.submit(Api().post, '/webhooks/mercadopago?data.id=230&type=payment',
+                                  json={'type': 'payment', 'data': {'id': '230'}}, headers=sign('230')).result(timeout=5)
+            assert webhook.status_code == 200 and webhook.json()['status'] == 'approved'
+        finally:
+            release.set()
+        response = in_flight.result(timeout=8)
+        assert response.status_code == 200, response.text
+        if operation == 'refund':
+            assert response.json()['status'] == 'completed'
