@@ -1,4 +1,5 @@
 'use client';
+import { useState } from 'react';
 import { CalendarRange, Clock3, Library, Pause, Pencil, Tag, Timer } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, StatusPill } from '@/components/ui';
 import { patch, post, put } from '@/lib/api';
@@ -91,6 +92,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   const games = useApi<Games>(current ? `/owner/consoles/${current.id}/games` : null);
   const [gameDraft, setGameDraft] = useDraftValue<Record<string, unknown>>('game', EMPTY_GAME);
   const [win, setWin] = useDraftValue('gameWindow', { game_id: '', starts_at: '', ends_at: '' });
+  const [winKey, setWinKey] = useState(0);
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
   const locked = current?.review_status === 'submitted';
@@ -113,11 +115,11 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           <div className="row"><button className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</button>
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord>}</div>
-      {!locked && <form className="stack" onSubmit={(e) => {
+      {!locked && <form key={winKey} className="stack" onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
           await post(`/owner/consoles/${current.id}/games`, { game_id: win.game_id, starts_at: fromLocalInput(win.starts_at), ends_at: fromLocalInput(win.ends_at) });
-          setWin({ game_id: '', starts_at: '', ends_at: '' }); await games.reload(); onReviewChange();
+          setWin({ game_id: '', starts_at: '', ends_at: '' }); setWinKey((k) => k + 1); await games.reload(); onReviewChange();
         }, 'Período adicionado.');
       }}>
         <div className="grid3 owner-game-window">
