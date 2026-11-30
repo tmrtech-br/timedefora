@@ -88,14 +88,12 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
         touch.current = null;
         if (many && Math.abs(moved) > SWIPE_PX) go(moved < 0 ? 1 : -1);
       }}>
-      <div className="hero-media" aria-hidden="true">
-        {slides.length === 0 && <div className="hero-art" />}
-        {slides.map((s, i) => (
-          <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}`}
-            style={s.banner_url && (i === index || seen.includes(s.slug))
-              ? { backgroundImage: `url(${JSON.stringify(s.banner_url)}), url("/assets/locaplay-studio.webp")` } : undefined} />
-        ))}
-      </div>
+      {slides.length === 0 && <div className="hero-art" aria-hidden="true" />}
+      {slides.map((s, i) => (
+        <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}`} aria-hidden="true"
+          style={s.banner_url && (i === index || seen.includes(s.slug))
+            ? { backgroundImage: `url(${JSON.stringify(s.banner_url)})` } : undefined} />
+      ))}
       <div className="hero-copy">
         <h1 id="hero-title">timede<span className="hero-title-accent">fora</span></h1>
         <p className="hero-lead">Sua locadora de games na nuvem.</p>
