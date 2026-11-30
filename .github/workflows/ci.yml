@@ -1,32 +1,131 @@
 name: CI
-on: [push, pull_request]
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  PYTHON_VERSION: '3.12'
+  NODE_VERSION: '20'
+  # vgamepad e pycaw são só do Windows (controle virtual e áudio do processo).
+  INSTALL_CMD: >-
+    grep -vE '^(vgamepad|pycaw)' agent/requirements.txt > "$RUNNER_TEMP/agent-requirements.txt" &&
+    pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/agent-requirements.txt"
+  UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests --junitxml=test-results/unit.xml
+  INTEGRATION_CMD: pytest -q --tb=short backend/tests --junitxml=test-results/integration.xml
+  LINT_CMD: npm run lint
+  BUILD_CMD: npm run build
+
 jobs:
-  backend:
+  unit:
+    name: Testes unitários
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: backend:agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: eval "$INSTALL_CMD"
+      - run: eval "$UNIT_CMD"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-unit
+          path: test-results/unit.xml
+          if-no-files-found: warn
+
+  integration:
+    name: Testes de integração
     runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16
-        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: locaplay_test }
-        ports: ["5432:5432"]
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: locaplay_test
+        ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
-    defaults: { run: { working-directory: backend } }
+    env:
+      PYTHONPATH: backend:agent
+      # Banco descartável do próprio job; não é credencial real.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/locaplay_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: pip install -r requirements-dev.txt
-      - run: pytest -q
-        env:
-          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/locaplay_test
-      - run: python -m pytest -q ../agent/tests
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: eval "$INSTALL_CMD"
+      - run: eval "$INTEGRATION_CMD"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-integration
+          path: test-results/integration.xml
+          if-no-files-found: warn
+
   frontend:
+    name: Lint e build da tela
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: frontend } }
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20' }
+        with:
+          node-version: ${{ env.NODE_VERSION }}
       - run: npm ci
-      - run: npm run lint
-      - run: npm run build
+      - run: eval "$LINT_CMD"
+      - run: eval "$BUILD_CMD"
+
+  resumo:
+    name: Resumo no PR
+    needs: [unit, integration, frontend]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: junit-*
+          path: test-results
+          merge-multiple: true
+      - name: Montar resumo
+        env:
+          JOBS: unit=${{ needs.unit.result }},integration=${{ needs.integration.result }},frontend=${{ needs.frontend.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .github/scripts/junit_resumo.py --jobs "$JOBS" --run-url "$RUN_URL" > ci-resumo.md
+          cat ci-resumo.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: ci-resumo
+          path: ci-resumo.md
+
+  ci:
+    name: CI
+    needs: [unit, integration, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir resultado dos jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Resultados: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = "success" ] || exit 1
+          done
