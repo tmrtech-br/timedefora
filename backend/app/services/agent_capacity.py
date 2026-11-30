@@ -135,15 +135,23 @@ def report(conn, agent_id, capacity, *, candidate=None, candidate_hours=None, fr
 
 def added_conflicts(result, previous=None):
     for row in result['intervals']:
-        if len(row['consoles']) <= result['capacity']:
+        count = len(row['consoles'])
+        if count <= result['capacity']:
             continue
-        if previous and any(
-            old['starts_at'] <= row['starts_at'] and old['ends_at'] >= row['ends_at']
-            and set(old['consoles']).issuperset(row['consoles'])
-            for old in previous['intervals']
-        ):
-            continue
-        yield row
+        start, end = row['starts_at'], row['ends_at']
+        cursor = start
+        for old in previous['intervals'] if previous else ():
+            if old['starts_at'] >= end:
+                break
+            if old['ends_at'] <= cursor or len(old['consoles']) < count:
+                continue
+            if cursor < old['starts_at']:
+                yield {**row, 'starts_at': cursor, 'ends_at': old['starts_at']}
+            cursor = max(cursor, old['ends_at'])
+            if cursor >= end:
+                break
+        if cursor < end:
+            yield {**row, 'starts_at': cursor}
 
 
 def validate(conn, agent_id, *, candidate=None, capacity=None, previous=None, candidate_hours=None):

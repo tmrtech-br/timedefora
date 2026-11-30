@@ -94,6 +94,14 @@ def test_remarcacao_admin_respeita_capacidade_do_agente(world):
     assert response.status_code == 409, response.text
 
 
+def test_reducao_mescla_faixas_sem_criar_conflito():
+    from app.services.agent_capacity import added_conflicts
+
+    spans = {code: [(at(2, 8), at(2, 10))] for code in 'ABCDE'}
+    previous = {'capacity': 4, 'intervals': occupancy({**spans, 'F': [(at(2, 9), at(2, 10))]})}
+    assert list(added_conflicts({'capacity': 4, 'intervals': occupancy(spans)}, previous)) == []
+
+
 def test_conta_consoles_distintos_e_respeita_fronteiras():
     spans = {
         'A': [(at(2, 8), at(2, 10)), (at(2, 9), at(2, 10))],
