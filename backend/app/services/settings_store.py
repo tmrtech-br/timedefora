@@ -18,6 +18,7 @@ DEFAULTS = {
     'sales_paused_reason': '',
     'featured_window_days': 7,
     'featured_metric': 'minutes_played',      # minutes_played | sessions_sold | revenue
+    'console_reconnect_timeout_seconds': 120,  # prazo da queda console-agente; 15 a 300 segundos
     'agent_heartbeat_timeout_seconds': 90,
     'player_video_max_kbps': 4000,            # teto da taxa do vídeo console→navegador por jogador (o navegador regula abaixo)
     'support_hours_text': 'Atendimento por chamado no site. Horário de resposta: 9h às 21h (horário de Brasília).',

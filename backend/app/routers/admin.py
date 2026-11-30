@@ -2703,6 +2703,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         from ..services.owner_payouts import PROVIDERS
         if body.value not in PROVIDERS:
             raise unprocessable('validation_error', 'Provedor de repasse desconhecido: ' + ', '.join(PROVIDERS))
+    if key == 'console_reconnect_timeout_seconds' and (type(body.value) is not int or not 15 <= body.value <= 300):
+        raise unprocessable('validation_error', 'Prazo de reconexão: use de 15 a 300 segundos.')
     if key == 'join_bonus_seconds' and not 0 <= body.value <= 300:
         raise unprocessable('validation_error', 'Tempo extra do jogador: use de 0 a 300 segundos.')
     if key == 'game_detect_max_tiles' and not 1 <= body.value <= 15:

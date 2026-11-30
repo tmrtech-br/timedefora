@@ -17,6 +17,7 @@ from .gamebridge import AdapterError, get_adapter
 from .services import console_power, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions
 from .services.consoles import console_ref
 from .services.settings_store import get_settings
+from .services.console_reconnect import poll_console_sessions, lock_session
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -121,10 +122,15 @@ def _resolve_maintenance_reservations(conn, n) -> None:
 
 def _end_expired_sessions(conn, n) -> int:
     rows = conn.execute("""select * from game_sessions where status in ('ready','active') and contract_ends_at <= %s
-                           for update skip locked""", (n,)).fetchall()
+                           and console_down_since is null""", (n,)).fetchall()
+    ended = 0
     for s in rows:
+        s = lock_session(conn, s['id'], skip_locked=True)
+        if not s or s['status'] not in ('ready', 'active') or s['contract_ends_at'] > n or s['console_down_since']:
+            continue
         sessions.end_session(conn, s, 'time_up' if s['first_connected_at'] else 'no_show',
                              'expired' if s['first_connected_at'] else 'ended')
+        ended += 1
     # Reserva confirmada cujo intervalo passou SEM sessão: com o console pronto, a sessão teria sido liberada (e a
     # ausência é tratada acima). Sem sessão = o console nunca ficou pronto → falha do sistema, não ausência do jogador.
     # (preparação ainda em andamento fica de fora: o tempo do cliente nem começou)
@@ -142,7 +148,7 @@ def _end_expired_sessions(conn, n) -> int:
         preparation.notify_staff(conn, 'staff_incident', {'incidente': 'Reserva sem console preparado',
                                                           'detalhe': f"Reserva {r['code']}: o intervalo terminou sem o console ficar pronto."},
                                  dedupe=f"staff_unserved:{r['id']}", link='/admin/reservas')
-    return len(rows) + len(unserved)
+    return ended + len(unserved)
 
 
 def _session_warnings(conn, n) -> None:
@@ -218,6 +224,7 @@ def _tick_lock():
 def tick() -> dict:
     n = timeutil.now()
     out = {}
+    poll_console_sessions(n)
     with _tick_lock() as acquired:
         if not acquired:
             return {'skipped': 'outra instância executando'}

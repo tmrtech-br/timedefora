@@ -16,6 +16,8 @@ from ..gamebridge import AdapterError, get_adapter
 from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
+from .console_reconnect import (apply_console_status, resolve_console_outages, lock_session,
+                                close_on_end, used_seconds, incident)
 
 log = logging.getLogger('locaplay.sessions')
 
@@ -223,11 +225,11 @@ def _continue_with_next(conn, s: dict, n):
 
 def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     n = timeutil.now()
-    if s['status'] not in ('ready', 'active'):
+    s = lock_session(conn, s['id'])
+    if not s or s['status'] not in ('ready', 'active'):
         return
-    used = 0
-    if s['first_connected_at']:
-        used = int((min(n, s['contract_ends_at']) - s['first_connected_at']).total_seconds())
+    s = close_on_end(conn, s, n)
+    used = used_seconds(conn, s, n)
     changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
                            agent_cleanup_pending=true where id=%s and status in ('ready','active')""",
                            (status, n, reason, max(0, used), s['id'])).rowcount
@@ -240,6 +242,8 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     new_res_status = 'no_show' if reason == 'no_show' else 'completed'
     conn.execute('update reservations set status=%s where id=%s and status in (%s,%s)', (new_res_status, s['reservation_id'], 'active', 'confirmed'))
     _event(conn, s['id'], 'ended', {'reason': reason})
+    if reason == 'failure' or s['uncredited_seconds'] > 0:
+        incident(conn, s)
     owner_settlements.refresh(conn, s['reservation_id'])
     # Reserva concluída deixa de ocupar a agenda (status fora de OCCUPYING): o restante do intervalo fica livre.
     scheduling.recompute_queue(conn, s['console_id'])
@@ -319,7 +323,7 @@ def _cleanup_agent(session_id):
 
 def user_end(user, session_id) -> None:
     with tx() as conn:
-        s = conn.execute('select * from game_sessions where id=%s for update', (session_id,)).fetchone()
+        s = lock_session(conn, session_id)
         if not s or str(s['user_id']) != user.user_id:
             raise not_found('Sessão não encontrada.')
         end_session(conn, s, 'user_ended')
@@ -355,6 +359,14 @@ def session_state(user, session_id) -> dict:
                                order by connected_at desc limit 1""", (session_id,)).fetchone()
         cont = conn.execute("""select details from session_events where session_id=%s and event_type='continued'
                                order by created_at desc limit 1""", (session_id,)).fetchone()
+        last_outage = conn.execute('''select started_at, ended_at, credited_seconds from session_console_outages
+                                      where session_id=%s and ended_at is not null order by started_at desc limit 1''',
+                                   (session_id,)).fetchone()
+        recovery_available = False
+        if s['status'] not in ('ready', 'active') and (s['end_reason'] == 'failure' or s['uncredited_seconds'] > 0):
+            from . import recovery
+            reservation = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
+            recovery_available = bool(recovery.eligibility(conn, reservation))
     n = timeutil.now()
     adapter = get_adapter(ref.method)
     try:
@@ -365,6 +377,13 @@ def session_state(user, session_id) -> dict:
             'reservation_code': s['code'], 'reservation_id': str(s['reservation_id']), 'contract_starts_at': s['contract_starts_at'].isoformat(),
             'contract_ends_at': s['contract_ends_at'].isoformat(), 'server_time': n.isoformat(),
             'remaining_seconds': max(0, int((s['contract_ends_at'] - n).total_seconds())) if s['status'] in ('ready', 'active') else 0,
+            'console_connection': {'state': 'reconnecting' if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
+                'since': s['console_down_since'].isoformat() if s['console_down_since'] else None,
+                'deadline': s['console_reconnect_deadline'].isoformat() if s['console_reconnect_deadline'] else None,
+                'video_generation': s['console_video_generation'], 'uncredited_seconds': s['uncredited_seconds'],
+                'last_reconnect': ({'since': last_outage['started_at'].isoformat(), 'until': last_outage['ended_at'].isoformat(),
+                                    'credited_seconds': last_outage['credited_seconds']} if last_outage else None),
+                'recovery_available': recovery_available},
             'input_device': s['input_device'], 'simulated': adapter.simulated, 'metrics': metrics, 'end_reason': s['end_reason'],
             # Sessão contínua: a próxima reserva do jogador já foi liberada; a tela entra nela sozinha.
             'continued_by': cont['details'] if cont else None,
@@ -373,7 +392,7 @@ def session_state(user, session_id) -> dict:
 
 
 def admin_terminate(conn, session_id, reason: str, compensation: str | None) -> None:
-    s = conn.execute('select * from game_sessions where id=%s for update', (session_id,)).fetchone()
+    s = lock_session(conn, session_id)
     if not s:
         raise not_found()
     end_session(conn, s, 'admin' if compensation in (None, 'none') else 'failure')

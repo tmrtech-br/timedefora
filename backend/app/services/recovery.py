@@ -52,12 +52,14 @@ def eligibility(conn, r: dict) -> dict | None:
     if r['status'] == 'needs_resolution':
         used = 0
     else:
-        s = conn.execute("select * from game_sessions where reservation_id=%s and status='ended' and end_reason='failure'",
+        s = conn.execute("select * from game_sessions where reservation_id=%s and status in ('ended','expired') and (end_reason='failure' or uncredited_seconds>0)",
                          (r['id'],)).fetchone()
         if not s or r['status'] not in ('completed',):
             return None
         used = int(s['seconds_used'] or 0)
-    minutes = max(0, r['minutes'] - math.floor(used / 60))   # minuto começado e interrompido volta para o cliente
+    minutes = (min(r['minutes'], math.ceil(s['uncredited_seconds'] / 60))
+               if r['status'] != 'needs_resolution' and s['end_reason'] != 'failure'
+               else max(0, r['minutes'] - math.floor(used / 60)))   # minuto começado e interrompido volta para o cliente
     if minutes < 1:
         return None
     pay = _paid(conn, r)
