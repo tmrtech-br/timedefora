@@ -400,7 +400,8 @@ class ConsoleRuntime:
                         self._drop_pad()
                         self.ensure_pad().reset()
                     self.ready_identity = j.identity if self.ready_game is not None else None
-                    self.video_generation += 1
+                    if j.reconnect_session and j.reconnect_session == self.session_id:
+                        self.video_generation += 1
                     self._recovery_at = time.monotonic()
                     j.state, j.step = 'ok', 'pronto'
                     self._job_event('job.finished', j, 'ready')
@@ -721,6 +722,7 @@ class ConsoleRuntime:
                 self._down_since = None
                 self._retry_at = 0.0
                 if self._outages_session != session_id:
+                    self.video_generation = 0
                     self._outages_session = session_id
                     self._outages = []
                     self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)

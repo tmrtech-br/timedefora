@@ -191,7 +191,8 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                 conn.execute('update session_console_outages set ended_at=%s, credited_seconds=%s where session_id=%s and ended_at is null',
                              (observed_at, credit, s['id']))
                 s = conn.execute("""update game_sessions set contract_ends_at=contract_ends_at+%s,
-                    console_down_since=null, console_reconnect_deadline=null, uncredited_seconds=uncredited_seconds+%s
+                    console_down_since=null, console_reconnect_deadline=null, uncredited_seconds=uncredited_seconds+%s,
+                    console_video_generation=console_video_generation+1
                     where id=%s returning *""", (delta, uncredited, s['id'])).fetchone()
                 sessions._event(conn, s['id'], 'console_reconnected', {'lost_seconds': duration, 'credited_seconds': credit,
                     'uncredited_seconds': uncredited})
@@ -199,9 +200,6 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                     incident(conn, s)
                 notifications.notify(conn, str(s['user_id']), 'console_reconnected', {'segundos': credit, 'perdidos': uncredited},
                     dedupe=f"console_back:{s['id']}:{observed_at.isoformat()}", link=f"/jogar/{s['id']}")
-        generation = data.get('video_generation')
-        if type(generation) is int and 0 <= generation <= 2147483647:
-            conn.execute('update game_sessions set console_video_generation=%s where id=%s', (generation, s['id']))
         return True
 
 

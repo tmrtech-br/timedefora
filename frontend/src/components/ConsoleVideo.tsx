@@ -50,6 +50,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  // Contador de reconexões confirmado pela API nesta sessão; preparo e reinício
+  // do agente não alteram este valor e não derrubam uma oferta que já funciona.
   useEffect(() => { auto.current = 0; }, [paused, videoGeneration]);
   const retryLater = useCallback((reason: string) => {
     if (pausedRef.current || retryTimer.current) return;
