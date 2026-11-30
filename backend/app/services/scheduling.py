@@ -583,7 +583,7 @@ def _start_at_payment(conn, r: dict, n) -> None:
     if r['mode'] != 'queue' or r['starts_at'] >= n:
         return
     delta = n - r['starts_at']
-    cap = push_queue_after(conn, r, r['blocked_until'] + delta)
+    cap = push_queue_after(conn, r, r['blocked_until'] + delta, retry_on_contention=True)
     if cap is not None:
         delta = max(timedelta(0), min(delta, cap - r['blocked_until']))
     if delta > timedelta(0):

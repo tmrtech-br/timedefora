@@ -83,6 +83,30 @@ def test_nova_reserva_preserva_checkout_em_andamento(world, monkeypatch):
     assert api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).status_code == 200
 
 
+def test_pagamento_na_fila_espera_contencao_sem_perder_tempo(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+
+    freeze(at(2, 8))
+    player, other = login(make_user('primeiro')), login(make_user('segundo'))
+    before = reserve(player, world, 10)
+    after = reserve(other, world, 10)
+    assert before.status_code == after.status_code == 201
+    rid, successor = before.json()['id'], after.json()['id']
+    assert pay(other, successor).status_code == 200
+    checkout = player.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).json()
+    freeze(at(2, 8, 1))
+    with ThreadPoolExecutor(1) as pool:
+        with tx() as conn:
+            conn.execute('select id from reservations where id=%s for update', (successor,))
+            notification = pool.submit(player.post, f"/payments/simulated/{checkout['payment_id']}/notify",
+                                       json={'outcome': 'approved'})
+            with pytest.raises(TimeoutError):
+                notification.result(timeout=0.6)
+        assert notification.result(timeout=10).status_code == 200
+    with tx() as conn:
+        assert one(conn, 'select starts_at from reservations where id=%s', (rid,))['starts_at'] == at(2, 8, 1)
+
+
 def test_historico_filtra_por_reserva_jogo_meio_status_e_data_local(world, freeze):
     freeze(at(2, 8))
     api = login(make_user())

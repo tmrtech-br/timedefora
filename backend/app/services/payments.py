@@ -1,5 +1,9 @@
 """Pagamentos: criação idempotente no backend, máquina de estados, webhooks, conciliação e reembolsos.
 A sessão NUNCA é liberada por callback do navegador; somente por status confirmado no servidor."""
+import time
+from functools import wraps
+
+from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from ..config import settings
@@ -22,6 +26,21 @@ ALLOWED = {
 }
 
 
+def _retry_schedule_contention(fn):
+    @wraps(fn)
+    def retry(*args, **kwargs):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                return fn(*args, **kwargs)
+            except LockNotAvailable:
+                if time.monotonic() >= deadline:
+                    raise AppError(503, 'schedule_busy', 'A agenda está sendo atualizada. Tente novamente em instantes.')
+                time.sleep(0.05)
+    return retry
+
+
+@_retry_schedule_contention
 def start_checkout(user, reservation_id, method: str) -> dict:
     if method not in ('pix', 'card'):
         raise bad_request('invalid_method', 'Escolha Pix ou cartão.')
@@ -222,12 +241,15 @@ def record_webhook(conn, provider: str, dedupe_key: str, payload: dict, signatur
     row = conn.execute(
         """insert into webhook_events(provider, dedupe_key, topic, resource_id, signature_valid, request_ts, payload,
                                       processing_status)
-           values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict (provider, dedupe_key) do nothing returning *""",
+           values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict (provider, dedupe_key) do update
+           set processing_status='received', error=null
+           where webhook_events.processing_status='failed' and excluded.signature_valid returning *""",
         (provider, dedupe_key, topic, resource_id, signature_valid, ts, Jsonb(payload),
          'received' if signature_valid else 'rejected')).fetchone()
     return row
 
 
+@_retry_schedule_contention
 def process_mp_notification(data_id: str, webhook_id=None) -> str:
     """Consulta server-to-server o pagamento no Mercado Pago e aplica o status."""
     provider = get_provider('mercadopago')
@@ -252,6 +274,7 @@ def process_mp_notification(data_id: str, webhook_id=None) -> str:
     return result
 
 
+@_retry_schedule_contention
 def simulate_provider_notification(payment_id, outcome: str, user) -> str:
     """SOMENTE DESENVOLVIMENTO: simula o provedor notificando o backend. Passa pelo mesmo registro de
     webhook (idempotente) e pela mesma máquina de estados usada pelo Mercado Pago."""
