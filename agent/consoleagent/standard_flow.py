@@ -63,46 +63,64 @@ def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, 
     desconhecida ou diálogo interrompe a navegação, sem tentativas adicionais.
     """
     from .vision import ps4_home_screen
+    from .telemetry import resume_skipped
+
+    def skip(reason, focus=''):
+        resume_skipped(reason, focus=focus, expected=target)
+        return False
+
     expected = normalize_title(expected)
     check()
-    if not expected or not target or not state.available:
-        return False
+    if not expected:
+        return skip('sem_codigo')
+    if not target or not target.strip():
+        return skip('sem_nome')
+    if not state.available:
+        return skip('presenca_desconhecida')
     focus, lines = read_name(), read_screen()
     check()
     if not ps4_home_screen(focus, lines, anchor=True):
-        return False
+        return skip('tela_nao_reconhecida', focus)
     previous = None
     for _ in range(max(1, min(15, max_tiles)) + MAX_APPS):
         check()
         p = state.read()
         check()
         # Outra aplicação/perfil ou presença desconhecida: jamais abrir outra.
-        if p is None or p.online is not True or (p.title_id and p.title_id != expected):
-            return False
+        if p is None or p.online is None:
+            return skip('presenca_desconhecida', focus)
+        if p.online is not True:
+            return skip('perfil_nao_confirmado', focus)
+        if p.title_id and p.title_id != expected:
+            return skip('outro_aplicativo', focus)
         focus, lines = read_name(), read_screen()
         check()
         if not ps4_home_screen(focus, lines):
-            return False
+            return skip('tela_nao_reconhecida', focus)
         if previous is not None and focus == previous:
-            return False  # toque perdido/fim da fila: não insistir
+            return skip('foco_parado', focus)  # toque perdido/fim da fila: não insistir
         if names_match(focus, target):
             if not navigation_budget(8):  # toque, confirmação por rede, estabilização e imagem
-                return False
+                return skip('tempo_insuficiente', focus)
             pad.press('cross', HOLD)
             sleep(2)
             # Nunca confirmar um diálogo de fechamento que possa ter surgido.
             p = state.read()
             check()
-            if p is None or p.title_id != expected:
-                return False
+            if p is None or p.online is None:
+                return skip('presenca_desconhecida', focus)
+            if p.title_id != expected:
+                return skip('abertura_nao_confirmada', focus)
             sleep(settle)
-            return bool(frame_ok())
+            if not frame_ok():
+                return skip('sem_video', focus)
+            return True
         if not navigation_budget(15):  # outro ícone ainda exige presença, OCR e confirmação
-            return False
+            return skip('tempo_insuficiente', focus)
         pad.press('dpad_right', HOLD)
         previous = focus
         sleep(1)
-    return False
+    return skip('jogo_nao_encontrado', focus)
 
 
 def _read(state: StateReader, sleep: Callable, tries: int = 3) -> Presence | None:

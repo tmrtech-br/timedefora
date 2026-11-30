@@ -620,10 +620,16 @@ class ConsoleRuntime:
 
     def _resume_game(self, t: Target, j: Job) -> str:
         """Falha de abertura é não fatal com vídeo: devolve o controle, sem insistir."""
-        from .presence import PsnPresence, StateReader
+        from .presence import PsnPresence, StateReader, normalize_title
         from .standard_flow import resume_game
         from .links import CheckedPad
+        from .telemetry import resume_skipped
         game = j.preparation_game
+        code = normalize_title(str(game.get('title_id') or ''))
+        expected = str(game.get('title_name') or game.get('title') or '').strip()
+        if not code or not expected:
+            resume_skipped('sem_codigo' if not code else 'sem_nome')
+            return 'Jogo sem código ou nome esperado; controle devolvido sem navegar.'
         # Agentes/preparos antigos sem orçamento usam o menor prazo suportado.
         try:
             timeout = max(15, min(300, float(game.get('reconnect_timeout_seconds') or 15)))
@@ -633,12 +639,18 @@ class ConsoleRuntime:
         down_since = self._down_since if self._down_since is not None else now
         until = min(now + self.REOPEN_LIMIT, down_since + timeout - self.REOPEN_OBSERVATION_MARGIN)
         if until - now < self.REOPEN_MIN_START:
+            resume_skipped('tempo_insuficiente')
             return 'Tempo insuficiente para reabrir; controle devolvido sem navegar.'
+
+        class BudgetExpired(Exception):
+            pass
+
+        focus = ''
 
         def check():
             self._check_cancelled()
             if time.monotonic() >= until:
-                raise Fail('Tempo de reabertura esgotado.')
+                raise BudgetExpired()
 
         def sleep(seconds):
             check()
@@ -671,7 +683,12 @@ class ConsoleRuntime:
             check()
             # Só anuncia a fase depois de reconhecer positivamente a tela inicial.
             from .vision import ps4_home_screen
-            if t.platform != 'PS4' or not ps4_home_screen(read(self._focused_name), read(self._screen_text), anchor=True):
+            if t.platform != 'PS4':
+                resume_skipped('plataforma_nao_suportada')
+                return 'Tela incerta ou jogo na tela; controle devolvido sem navegar.'
+            focus = read(self._focused_name)
+            if not ps4_home_screen(focus, read(self._screen_text), anchor=True):
+                resume_skipped('tela_nao_reconhecida', focus=focus, expected=expected)
                 return 'Tela incerta ou jogo na tela; controle devolvido sem navegar.'
             check()
             j.reopening_game = True
@@ -681,8 +698,8 @@ class ConsoleRuntime:
             reader = state.read
             state.read = lambda: read(reader)
             pad = CheckedPad(self.ensure_pad(), check, self._lock)
-            opened = resume_game(pad, state, lambda: read(lambda: self.link.frame().ok), str(game.get('title_id') or ''),
-                                 target=str(game.get('title_name') or game.get('title') or ''),
+            opened = resume_game(pad, state, lambda: read(lambda: self.link.frame().ok), code,
+                                 target=expected,
                                  read_name=lambda: read(self._focused_name), read_screen=lambda: read(self._screen_text),
                                  sleep=sleep, check=check, max_tiles=int(game.get('max_tiles') or 5),
                                  navigation_budget=lambda minimum: until - time.monotonic() >= minimum)
@@ -690,8 +707,10 @@ class ConsoleRuntime:
             return 'Jogo reaberto.' if opened else 'Abertura não confirmada; controle devolvido ao jogador.'
         except Cancelled:
             raise
-        except Exception:
+        except Exception as error:
             self._check_cancelled()
+            resume_skipped('tempo_insuficiente' if isinstance(error, BudgetExpired) else 'leitura_indisponivel',
+                           focus=focus, expected=expected)
             if not self.streaming:
                 raise Fail('Vídeo perdido durante a reabertura.')
             return 'Reabertura interrompida; vídeo e controle devolvidos ao jogador.'
