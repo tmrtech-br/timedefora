@@ -278,7 +278,7 @@ def recent_usage(conn, agent_id, capacity):
         left join console_connection_configs cfg on cfg.console_id=c.id
         where coalesce(cfg.agent_id,c.owner_onboarding_agent_id,c.agent_id)=%s
         and s.contract_starts_at < %s and s.contract_ends_at > %s
-        and s.status not in ('ready','no_show')
+        and s.first_connected_at is not null
     ''', (agent_id, end, start))
     for band in bands:
         used = {item['code'] for item in sessions if item['contract_starts_at'] < band['ends_at']

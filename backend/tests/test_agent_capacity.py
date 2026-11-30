@@ -148,6 +148,25 @@ def test_lock_de_capacidade_nao_bloqueia_heartbeat(world):
         pool.submit(heartbeat).result(timeout=5)
 
 
+def test_uso_recente_exclui_sessao_sem_conexao(world, freeze):
+    from app.core.db import insert, tx
+    from app.services.agent_capacity import recent_usage
+    from conftest import login, make_user, pay, reserve
+
+    user = make_user()
+    player = login(user)
+    rid = reserve(player, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(player, rid).status_code == 200
+    freeze(at(2, 9))
+    cid = world['console']['id']
+    with tx() as conn:
+        insert(conn, 'game_sessions', {'reservation_id': rid, 'console_id': cid, 'user_id': user['id'],
+                                       'status': 'expired', 'adapter_method': 'simulated', 'end_reason': 'no_show',
+                                       'contract_starts_at': at(2, 8), 'contract_ends_at': at(2, 8, 10)})
+        bands = recent_usage(conn, world['agent']['id'], 4)
+        assert bands and all(not band['used_consoles'] for band in bands)
+
+
 def test_conta_consoles_distintos_e_respeita_fronteiras():
     spans = {
         'A': [(at(2, 8), at(2, 10)), (at(2, 9), at(2, 10))],
