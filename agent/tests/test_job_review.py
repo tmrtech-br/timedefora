@@ -138,3 +138,45 @@ def test_r3_new_reservation_reopens_game_when_ready_identity_is_invalid(monkeypa
     assert opened == ['first', 'second']
     assert rt.ready_game == 'a' and rt.ready_identity == ready.identity
     assert link.starts == 1 and link.stops == 0
+
+
+@pytest.mark.parametrize('stop_after_session', [False, True])
+@pytest.mark.parametrize('keep_connected', [False, True])
+def test_r4_no_standby_method_respects_session_disconnect_settings(stop_after_session, keep_connected):
+    from fastapi.testclient import TestClient
+    from consoleagent.server import create_app
+    from consoleagent.runtime import Deps
+    from test_psn_revisao import FlakyPsnLink, cfg
+    link = FlakyPsnLink(0)
+    link.kind, link._on = 'chiaki', True
+    config = cfg(stop_chiaki_after_session=stop_after_session)
+    app = create_app(config, deps=Deps(link=link))
+    client, headers = TestClient(app), {'Authorization': 'Bearer t'}
+    assert client.post('/v1/consoles/c1/stream/start', json={'session_id': 's1'}, headers=headers).json()['ok']
+    response = client.post('/v1/consoles/c1/stream/stop', headers=headers,
+                           json={'session_id': 's1', 'standby': True, 'keep_connected': keep_connected}).json()
+    should_disconnect = stop_after_session and not keep_connected
+    assert response['ok'] and app.state.runtimes['c1'].session_id is None
+    assert link.running is not should_disconnect
+    assert link.stops == int(should_disconnect)
+
+
+def test_r4_preparation_cleanup_still_disconnects_without_standby_method(monkeypatch):
+    from fastapi.testclient import TestClient
+    from consoleagent.server import create_app
+    from consoleagent.runtime import Deps, target_from
+    from test_psn_revisao import FlakyPsnLink, cfg
+    config, link = cfg(stop_chiaki_after_session=False), FlakyPsnLink(0)
+    app = create_app(config, deps=Deps(link=link))
+    client, headers = TestClient(app), {'Authorization': 'Bearer t'}
+    body = {'target': {'route': 'internet_psn', 'psn_account_id': 'profile-a'}}
+    client.post('/v1/consoles/c1/health', json=body, headers=headers)
+    rt = app.state.runtimes['c1']
+    def opening(t, j, game):
+        rt.ready_game = game['slug']
+        return 'aberto'
+    monkeypatch.setattr(rt, '_open_game', opening)
+    assert rt.start_job(target_from(config, 'c1', body), 'prepare', {'slug': 'a', 'reservation_id': 'paid'}).state == 'ok'
+    response = client.post('/v1/consoles/c1/stream/stop', headers=headers,
+                           json={'standby': True, 'keep_connected': True, 'reservation_id': 'paid'}).json()
+    assert response['ok'] and not link.running and rt.job is None and link.stops == 1

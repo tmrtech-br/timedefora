@@ -252,7 +252,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     (body.get('reservation_id') and r.job.reservation_id != str(body['reservation_id']))):
                 return _result(False, 'Outro trabalho está usando o console.', 'connecting')
             r.revoke(sid or None)
-            if body.get('standby'):
+            if body.get('standby') and (preparation_only or callable(getattr(r.link, 'standby', None))):
                 ok, msg = r.standby(body.get('reservation_id'), preparation_only=preparation_only)
                 return _result(not r.streaming, msg, 'stopped' if not r.streaming else 'streaming', {'standby': ok})
             if cfg.stop_chiaki_after_session and not body.get('keep_connected'):
