@@ -51,7 +51,8 @@ def test_r1_paid_prepare_can_replace_panel_work(monkeypatch):
     assert panel.cancelled.is_set() and link.stops == 1 and link.starts == 2
 
 
-@pytest.mark.parametrize('action', ['connect', 'discover', 'pair', 'screen/snapshot', 'script/test', 'stream/start'])
+@pytest.mark.parametrize('action', ['connect', 'discover', 'pair', 'screen/snapshot', 'script/test', 'stream/start',
+                                  'connect-other-transport', 'script/test-other-transport'])
 def test_r1_panel_api_preserves_pending_paid_job(monkeypatch, action):
     from fastapi.testclient import TestClient
     from consoleagent import server
@@ -79,6 +80,9 @@ def test_r1_panel_api_preserves_pending_paid_job(monkeypatch, action):
     paid = rt.start_job(target_from(config, 'c1', body), 'prepare', {'slug': 'a', 'reservation_id': 'paid'}, wait=0)
     try:
         assert entered.wait(1)
+        if action.endswith('-other-transport'):
+            action = action.removesuffix('-other-transport')
+            body = {**body, 'target': {**body['target'], 'route': 'lan', 'host': '127.0.0.1'}}
         response = client.post('/v1/consoles/c1/' + action, json=body, headers=headers)
         assert response.status_code == 200
         assert rt.job is paid and not paid.cancelled.is_set() and link.stops == 0

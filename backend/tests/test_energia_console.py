@@ -1,5 +1,6 @@
 """Energia do console: preparar após pagamento, manter ligado para a próxima e hibernar ocioso."""
 from datetime import timedelta
+import pytest
 
 from app import worker
 from app.core.db import one, tx
@@ -39,17 +40,40 @@ def test_so_prepara_depois_do_pagamento_uma_vez(world, freeze, monkeypatch):
     calls = _calls(monkeypatch)
     freeze(at(2, 8, 0))
     user = login(make_user('energia_a'))
-    assert reserve(user, world, 10).status_code == 201          # modo fila: começa já
+    reservation = reserve(user, world, 10)
+    assert reservation.status_code == 201
+    rid = reservation.json()['id']
+    assert calls['connect'] == 0
+    console_power.wake_for_reservation(rid)
+    assert calls['connect'] == 0
+    checkout = user.post(f'/reservations/{rid}/checkout', json={'method': 'pix'})
+    assert checkout.status_code == 200
+    assert calls['connect'] == 0
+    pid = checkout.json()['payment_id']
+    assert user.post(f'/payments/simulated/{pid}/notify', json={'outcome': 'approved'}).status_code == 200
+    assert calls['connect'] == 1
+    assert user.post(f'/payments/simulated/{pid}/notify', json={'outcome': 'approved'}).status_code == 200
+    preparation.refresh_due(rid)
+    worker.tick()
     assert calls['connect'] == 1
 
 
-def test_nao_liga_ao_reservar_quando_desligado(world, freeze, monkeypatch):
+@pytest.mark.parametrize('legacy_value', [False, True])
+def test_parametro_obsoleto_nao_altera_preparacao_apos_pagamento(world, freeze, monkeypatch, legacy_value):
+    from app.services.settings_store import get_settings
     calls = _calls(monkeypatch)
-    _set('wake_on_reservation_enabled', False)
+    _set('wake_on_reservation_enabled', legacy_value)
+    with tx() as conn:
+        assert 'wake_on_reservation_enabled' not in get_settings(conn)
     freeze(at(2, 8, 0))
     user = login(make_user('energia_b'))
-    assert reserve(user, world, 10).status_code == 201
+    reservation = reserve(user, world, 10)
+    assert reservation.status_code == 201
     assert calls['connect'] == 0
+    rid = reservation.json()['id']
+    assert pay(user, rid).status_code == 200
+    preparation.refresh_due(rid)
+    assert calls['connect'] == 1
 
 
 def test_nao_liga_ao_reservar_horario_distante(world, freeze, monkeypatch):
