@@ -26,7 +26,7 @@ import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
-    uncredited_seconds: number; recovery_available: boolean };
+    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
@@ -322,7 +322,7 @@ function Player() {
       <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
-      {reconnecting && <Alert kind="warn"><span role="status"><b>Reconectando ao console</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
+      {reconnecting && <Alert kind="warn"><span role="status"><b>{s.console_connection?.reopening_game ? 'Reabrindo o jogo contratado' : 'Reconectando ao console'}</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
         {' '}Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}

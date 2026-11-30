@@ -233,7 +233,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
             state = r.stream_status()
-            return _result(state['streaming'], 'Transmitindo.' if state['streaming'] else 'Console desconectado.',
+            message = 'Reabrindo o jogo contratado.' if state['reopening_game'] else (
+                'Transmitindo.' if state['streaming'] else 'Console desconectado.')
+            return _result(state['streaming'], message,
                            'streaming' if state['streaming'] else 'stopped', state)
         if action == 'input':
             try:

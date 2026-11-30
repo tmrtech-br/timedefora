@@ -172,6 +172,11 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
         if s['console_down_since'] and sequence is not None:
             conn.execute('''update session_console_outages set agent_sequence=%s where session_id=%s
                             and ended_at is null and agent_sequence is null''', (sequence, session_id))
+        if s['console_down_since'] and data.get('reopening_game') is True:
+            since = s['console_down_since'].isoformat()
+            if not conn.execute('''select 1 from session_events where session_id=%s
+                    and event_type='console_game_reopening' and details->>'since'=%s''', (session_id, since)).fetchone():
+                sessions._event(conn, session_id, 'console_game_reopening', {'since': since})
         if s['console_down_since']:
             if (observed_at > s['console_reconnect_deadline'] or
                     (not data['streaming'] and observed_at == s['console_reconnect_deadline']) or
