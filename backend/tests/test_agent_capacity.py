@@ -52,13 +52,32 @@ def test_diagnostico_aguarda_capacidade_sem_bloquear_outro_agente(world, freeze)
         busy = _console(conn, world, 'ESPERA')
         free = _console(conn, world, 'OUTRO', agent=False)
         waiting = insert(conn, 'console_diagnostic_runs', {'console_id': busy['id'], 'requested_by': user['id'],
-                                                         'created_at': at(2, 7)})
+                                                         'created_at': at(2, 7, 50)})
         available = insert(conn, 'console_diagnostic_runs', {'console_id': free['id'], 'requested_by': user['id'],
-                                                           'created_at': at(2, 7, 1)})
-    claimed = _claim() or _claim()
+                                                           'created_at': at(2, 7, 51)})
+    claimed = _claim()
     assert claimed and claimed['id'] == available['id']
     with tx() as conn:
         assert one(conn, 'select status from console_diagnostic_runs where id=%s', (waiting['id'],))['status'] == 'queued'
+
+
+def test_diagnostico_expirado_na_fila_apaga_codigo(world, freeze):
+    from app.core.db import insert, one, tx
+    from app.diagnostic_worker import _claim
+    from conftest import make_user
+
+    user = make_user()
+    freeze(at(2, 8))
+    with tx() as conn:
+        waiting = insert(conn, 'console_diagnostic_runs', {
+            'console_id': world['console']['id'], 'requested_by': user['id'],
+            'created_at': at(2, 7), 'pairing_code_enc': 'codigo-sintetico',
+        })
+    assert _claim() is None
+    with tx() as conn:
+        state = one(conn, 'select status, pairing_code_enc, error from console_diagnostic_runs where id=%s', (waiting['id'],))
+    assert state['status'] == 'failed' and state['pairing_code_enc'] is None
+    assert 'fila' in state['error']
 
 
 def _competing_game(world):
