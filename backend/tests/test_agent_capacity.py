@@ -61,9 +61,8 @@ def test_diagnostico_aguarda_capacidade_sem_bloquear_outro_agente(world, freeze)
         assert one(conn, 'select status from console_diagnostic_runs where id=%s', (waiting['id'],))['status'] == 'queued'
 
 
-def _occupy_agent(world):
+def _competing_game(world):
     from app.core.db import insert, tx
-    from conftest import login, make_user, pay, reserve
 
     with tx() as conn:
         conn.execute('update console_agents set max_simultaneous_consoles=1 where id=%s', (world['agent']['id'],))
@@ -72,10 +71,38 @@ def _occupy_agent(world):
                                       'is_demo': True, 'min_minutes': 10, 'max_minutes': 120})
         insert(conn, 'console_game_assignments', {'console_id': occupied['id'], 'game_id': game['id'],
                                                  'starts_at': at(2, 8), 'ends_at': at(2, 10)})
+    return game
+
+
+def _occupy_agent(world):
+    from conftest import login, make_user, pay, reserve
+
+    game = _competing_game(world)
     player = login(make_user('ocupante'))
     booked = reserve(player, {'game': game}, 30, 'scheduled', at(2, 8))
     assert booked.status_code == 201, booked.text
     assert pay(player, booked.json()['id']).status_code == 200
+
+
+def test_duas_reservas_em_consoles_distintos_disputam_ultima_vaga(world):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from conftest import login, make_user, reserve
+
+    other_game = _competing_game(world)
+    player = login(make_user('jogador_a'))
+    other = login(make_user('jogador_b'))
+    barrier = Barrier(2)
+
+    def book(api, game):
+        barrier.wait(timeout=5)
+        return reserve(api, {'game': game}, 10, 'scheduled', at(2, 8)).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(book, player, world['game'])
+        second = pool.submit(book, other, other_game)
+        assert sorted((first.result(timeout=10), second.result(timeout=10))) == [201, 409]
 
 
 def test_remarcacao_admin_respeita_capacidade_do_agente(world):

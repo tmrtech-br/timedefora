@@ -122,6 +122,13 @@ def test_agente_lento_nao_bloqueia_programacao_de_manutencao(world, freeze, monk
     reserved = reserve(player, world, 10, 'scheduled', at(2, 8))
     assert reserved.status_code == 201, reserved.text
     assert pay(player, reserved.json()['id']).status_code == 200
+    other = login(make_user('outro_jogador'))
+    pending = reserve(other, world, 10, 'scheduled', at(2, 9))
+    assert pending.status_code == 201, pending.text
+    checkout = other.post(f"/reservations/{pending.json()['id']}/checkout", json={'method': 'pix'})
+    assert checkout.status_code == 200, checkout.text
+    pid = checkout.json()['payment_id']
+    third = login(make_user('terceiro_jogador'))
     adapter = _ADAPTERS['simulated']
     prepare = adapter.prepare_console
     entered = Event()
@@ -138,8 +145,13 @@ def test_agente_lento_nao_bloqueia_programacao_de_manutencao(world, freeze, monk
         tick = pool.submit(worker.tick)
         try:
             assert entered.wait(timeout=5)
-            result = pool.submit(schedule, admin, at(2, 9), at(2, 10))
+            result = pool.submit(schedule, admin, at(2, 10), at(2, 11))
             assert result.result(timeout=3).status_code == 200
+            booked = pool.submit(reserve, third, world, 10, 'scheduled', at(2, 9, 30)).result(timeout=3)
+            assert booked.status_code == 201, booked.text
+            webhook = pool.submit(other.post, f'/payments/simulated/{pid}/notify',
+                                  json={'outcome': 'approved'}).result(timeout=3)
+            assert webhook.status_code == 200, webhook.text
         finally:
             release.set()
         assert tick.result(timeout=10)['sessions_started'] == 1

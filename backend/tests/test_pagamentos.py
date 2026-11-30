@@ -220,3 +220,26 @@ def test_webhook_processa_pagamento_durante_manutencao(world, freeze, mp):
     assert response.json()['status'] == 'approved'
     with tx() as conn:
         assert one(conn, 'select status from reservations where id=%s', (r['id'],))['status'] == 'confirmed'
+
+
+def test_webhook_em_manutencao_atrasada_nao_confirma_reserva(world, freeze, mp):
+    from conftest import admin_api
+
+    admin, _ = admin_api()
+    api = login(make_user())
+    reservation = reserve(api, world, 30, 'scheduled', at(2, 9))
+    assert reservation.status_code == 201, reservation.text
+    rid = reservation.json()['id']
+    checkout = api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'})
+    assert checkout.status_code == 200, checkout.text
+    pid = checkout.json()['payment_id']
+    assert admin.put('/admin/maintenance', json={'ends_at': at(2, 8).isoformat()}).status_code == 200
+
+    freeze(at(2, 8, 30))
+    mp['229'] = ProviderPayment('229', 'approved', 'accredited', pid, 5000, 'pix', approved_at=at(2, 7, 1))
+    response = Api().post('/webhooks/mercadopago?data.id=229&type=payment',
+                          json={'type': 'payment', 'data': {'id': '229'}}, headers=sign('229'))
+    assert response.status_code == 200, response.text
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'refunded'
+        assert one(conn, 'select id from game_sessions where reservation_id=%s', (rid,)) is None
