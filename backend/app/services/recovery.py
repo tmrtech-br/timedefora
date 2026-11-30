@@ -35,9 +35,19 @@ def _paid(conn, r: dict) -> dict | None:
                         (root['id'],)).fetchone()
 
 
+def lock_payment(conn, r: dict) -> None:
+    root = _root(conn, r)
+    conn.execute('select id from payments where reservation_id=%s order by id for update', (root['id'],)).fetchall()
+
+
+def lock_reservation(conn, r: dict) -> dict:
+    lock_payment(conn, r)
+    return conn.execute('select * from reservations where id=%s for update', (r['id'],)).fetchone()
+
+
 def eligibility(conn, r: dict) -> dict | None:
     """Minutos e valor a recuperar, ou None se a reserva não foi afetada por falha da plataforma."""
-    if (r.get('resolution_notes') or '').startswith(('Remarcada', 'Estorno')):
+    if (r.get('resolution_notes') or '').startswith('Remarcada'):
         return None                                      # recuperação já escolhida (uma vez por reserva)
     if r['status'] == 'needs_resolution':
         used = 0
@@ -55,6 +65,11 @@ def eligibility(conn, r: dict) -> dict | None:
     refunded = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in "
                             "('requested','processing','completed')", (pay['id'],)).fetchone()['s'] if pay else 0
     amount = min(paid - refunded, math.ceil(paid * minutes / r['minutes'])) if r['minutes'] else 0
+    # Um estorno parcial mantém apenas o saldo financeiro disponível para recuperação.
+    if refunded:
+        minutes = 0
+        if amount <= 0:
+            return None
     return {'minutes': minutes, 'refund_cents': max(0, amount), 'payment_id': str(pay['id']) if pay else None}
 
 
@@ -63,9 +78,9 @@ def options(conn, r: dict) -> dict:
     if not el:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação ou estorno disponível.')
     minutes = el['minutes']
-    same = scheduling.find_slots(conn, r['game_id'], minutes, 'queue')
+    same = scheduling.find_slots(conn, r['game_id'], minutes, 'queue') if minutes else []
     other = []
-    if not same:
+    if minutes and not same:
         games = conn.execute('''select id, title, slug, cover_url from games where status='published' and deleted_at is null
                                 and id<>%s order by title''', (r['game_id'],)).fetchall()
         for g in games:
@@ -84,8 +99,9 @@ def reschedule(conn, user, r: dict, game_id=None) -> dict:
     from . import maintenance
 
     maintenance.require_booking_open(conn)
+    r = lock_reservation(conn, r)
     el = eligibility(conn, r)
-    if not el:
+    if not el or el['minutes'] <= 0:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação disponível.')
     game_id = game_id or r['game_id']
     game = conn.execute("select * from games where id=%s and status='published' and deleted_at is null", (game_id,)).fetchone()
@@ -120,6 +136,7 @@ def reschedule(conn, user, r: dict, game_id=None) -> dict:
 
 
 def refund(conn, user, r: dict) -> dict:
+    r = lock_reservation(conn, r)
     el = eligibility(conn, r)
     if not el or not el['payment_id'] or el['refund_cents'] <= 0:
         raise conflict('not_refundable', 'Não há valor a estornar para esta reserva.')

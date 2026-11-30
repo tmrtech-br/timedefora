@@ -269,10 +269,10 @@ class RescheduleIn(BaseModel):
 
 
 def _own_reservation(conn, rid, p) -> dict:
-    r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+    r = one(conn, 'select * from reservations where id=%s', (rid,))
     if not r or str(r['user_id']) != p.user_id:
         raise not_found('Reserva não encontrada.')
-    return r
+    return recovery.lock_reservation(conn, r)
 
 
 @router.get('/reservations/{rid}/recovery')

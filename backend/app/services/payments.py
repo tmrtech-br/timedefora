@@ -161,6 +161,17 @@ def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident
         return existing
     if not p or p['status'] != 'approved':
         raise conflict('not_refundable', 'Somente pagamentos aprovados podem ser reembolsados.')
+    allocated = conn.execute("""with recursive replacements as (
+        select id, status, resolution_notes from reservations where rescheduled_from=%s
+        union all
+        select r.id, r.status, r.resolution_notes from reservations r
+        join replacements parent on r.rescheduled_from=parent.id
+    ) select 1 from replacements r where r.status in ('confirmed','active')
+        or (r.status='completed' and not exists (
+            select 1 from game_sessions s where s.reservation_id=r.id and s.end_reason='failure')) limit 1""",
+                             (p['reservation_id'],)).fetchone()
+    if allocated:
+        raise conflict('credit_rescheduled', 'O valor está comprometido com uma reserva remarcada.')
     done = conn.execute("select coalesce(sum(amount_cents),0) s from refunds where payment_id=%s and status in ('requested','processing','completed')",
                         (payment_id,)).fetchone()['s']
     if amount_cents <= 0 or amount_cents + done > p['amount_cents']:
@@ -203,7 +214,7 @@ def _finish_refund(conn, p, rf, pid):
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'approved', 'to_status': 'refunded',
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
     r = conn.execute('select * from reservations where id=%s', (p['reservation_id'],)).fetchone()
-    if r['status'] == 'needs_resolution':
+    if r['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
         conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': r['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')

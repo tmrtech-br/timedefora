@@ -23,7 +23,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import agent_capacity, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import notifications, owner_settlements, payments, scheduling, sessions, support
+from ..services import notifications, owner_settlements, payments, recovery, scheduling, sessions, support
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -1856,6 +1856,9 @@ class AdminCancelIn(BaseModel):
 @router.post('/reservations/{rid}/cancel')
 def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
+        hint = one(conn, 'select * from reservations where id=%s', (rid,))
+        if hint:
+            recovery.lock_payment(conn, hint)
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or r['status'] not in ('pending_payment', 'confirmed', 'active', 'needs_resolution'):
             raise conflict('not_cancellable', 'Reserva não pode ser cancelada neste estado.')
@@ -1885,9 +1888,16 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, p: Principal = Depends(
     """Remarcação (ex.: pagamento tardio ou falha operacional). Valida a nova janela com o mesmo motor."""
     with tx() as conn:
         maintenance.lock(conn, shared=True)
+        hint = one(conn, 'select * from reservations where id=%s', (rid,))
+        if hint:
+            recovery.lock_payment(conn, hint)
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
+        payment = recovery._paid(conn, r)
+        if payment and one(conn, """select 1 from refunds where payment_id=%s
+                                   and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
+            raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
         slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid)
         if not slots:
             raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
@@ -1996,6 +2006,9 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
     if body.refund_cents is not None and body.refund_cents <= 0:
         raise unprocessable('validation_error', 'Valor de reembolso deve ser maior que zero.')
     with tx() as conn:
+        hint = one(conn, 'select r.* from reservations r join service_incidents i on i.reservation_id=r.id where i.id=%s', (iid,))
+        if hint:
+            recovery.lock_payment(conn, hint)
         i = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
         if not i:
             raise not_found()
