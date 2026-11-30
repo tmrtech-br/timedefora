@@ -151,6 +151,31 @@ def test_resposta_da_preparacao_sobrevive_a_lock_temporario(world, freeze, monke
     }
 
 
+def test_cancelamento_aguarda_preparacao_antes_de_reavaliar_repouso(world, freeze, monkeypatch):
+    from app.services import console_power
+    from app.services.consoles import console_ref
+
+    player = login(make_user())
+    rid = reserve(player, world, 10, 'scheduled', at(2, 8)).json()['id']
+    assert pay(player, rid).status_code == 200
+    freeze(at(2, 8))
+    cid = world['console']['id']
+    adapter = _ADAPTERS['simulated']
+    original = adapter.prepare_console
+    rechecked = []
+
+    def prepare(*args):
+        with tx() as conn:
+            conn.execute("update reservations set status='cancelled' where id=%s", (rid,))
+            assert not console_power.should_standby(conn, console_ref(conn, cid), cid)
+        return original(*args)
+
+    monkeypatch.setattr(adapter, 'prepare_console', prepare)
+    monkeypatch.setattr(console_power, 'standby_after_cancel', rechecked.append)
+    assert preparation.ensure_now(rid) == 'failed'
+    assert rechecked == [cid]
+
+
 def test_falha_na_preparacao_nao_consome_tempo_e_avisa_equipe(world, freeze):
     admin, adm_user = admin_api('equipe_prep')
     _ADAPTERS['simulated'].fail_prepare.add(str(world['console']['id']))

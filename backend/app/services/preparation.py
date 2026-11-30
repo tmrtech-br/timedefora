@@ -22,7 +22,7 @@ from psycopg.errors import LockNotAvailable
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..gamebridge import AdapterError, get_adapter
-from . import maintenance, notifications, scheduling
+from . import console_power, maintenance, notifications, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -187,6 +187,9 @@ def ensure_now(reservation_id) -> str:
     while time.monotonic() < retry_until:
         try:
             result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error)
+            if result == 'discarded':
+                console_power.standby_after_cancel(original['console_id'])
+                return 'failed'
             if result is not None:
                 return result
         except LockNotAvailable:
@@ -213,7 +216,7 @@ def _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error
             return 'pending'
         conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
         if r['status'] != 'confirmed' or p['status'] != 'pending':
-            return 'failed'
+            return 'discarded'
         if any(r[key] != original[key] for key in ('console_id', 'game_id', 'starts_at')):
             return 'pending'
         if console_ref(conn, r['console_id']) != ref:

@@ -224,16 +224,12 @@ def tick() -> dict:
         freed: set = set()
         with tx() as conn:
             out['holds_expired'] = scheduling.expire_stale_holds(conn, expired_consoles=freed)
-        for console_id in freed:            # console pode ter sido acordado ao reservar e o pagamento não veio
-            try:
-                with tx() as conn:
-                    console_power.standby_if_idle(conn, console_id)
-            except Exception:
-                log.exception('falha ao avaliar hibernação do console %s', console_id)
         with tx() as conn:
             _resolve_maintenance_reservations(conn, n)
         with tx() as conn:
             out['sessions_ended'] = _end_expired_sessions(conn, n)
+    for console_id in freed:
+        console_power.standby_after_cancel(console_id)
     out['consoles_prepared'] = _prepare_upcoming(n)
     out['sessions_started'] = _start_due_sessions(n)
     with _tick_lock() as acquired:
