@@ -193,9 +193,9 @@ def test_cancelamento_aguarda_preparacao_antes_de_reavaliar_repouso(world, freez
         return original(*args)
 
     monkeypatch.setattr(adapter, 'prepare_console', prepare)
-    monkeypatch.setattr(console_power, 'standby_after_cancel', rechecked.append)
+    monkeypatch.setattr(console_power, 'standby_after_cancel', lambda cid, rid: rechecked.append((cid, rid)))
     assert preparation.ensure_now(rid) == 'failed'
-    assert rechecked == [cid]
+    assert rechecked == [(cid, rid)]
 
 
 def test_falha_na_preparacao_nao_consome_tempo_e_avisa_equipe(world, freeze):

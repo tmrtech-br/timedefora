@@ -138,7 +138,7 @@ def _claim(conn, reservation_id, n):
 
     ref = console_ref(conn, r['console_id'])
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
-    payload = launch_scripts.game_payload(conn, r['console_id'], game)
+    payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id'])}
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
             attempt_until=clock_timestamp() + interval '30 seconds'
@@ -193,7 +193,7 @@ def ensure_now(reservation_id) -> str:
         try:
             result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error)
             if result == 'discarded':
-                console_power.standby_after_cancel(original['console_id'])
+                console_power.standby_after_cancel(original['console_id'], reservation_id)
                 return 'failed'
             if result is not None:
                 return result

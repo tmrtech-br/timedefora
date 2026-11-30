@@ -7,6 +7,7 @@ O corpo traz "target": {route, host, platform_code, console_identifier} enviado 
 from __future__ import annotations
 
 import hmac
+import threading
 import importlib.util
 import logging
 import time
@@ -52,6 +53,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     expected = f'Bearer {cfg.api_to_agent_token}'.encode()
     runtimes: dict[str, ConsoleRuntime] = {}
     kinds: dict[str, str] = {}
+    runtime_lock = threading.RLock()
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
@@ -69,22 +71,24 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             kind = 'psn'
         else:
             kind = 'direct' if method in DIRECT_METHODS else 'chiaki' if method else kinds.get(console_id, 'chiaki')
-        r = runtimes.get(console_id)
-        if r is not None and (deps is not None or kinds.get(console_id) == kind or not method):
-            return r
-        if r is not None:                                     # método do console mudou no painel: troca o link
-            r.disconnect()
-        if kind == 'psn':
-            link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
-                           native_ctr=cfg.remoteplay_native_ctr)
-        elif kind == 'direct':
-            link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
-                              native_ctr=cfg.remoteplay_native_ctr)
-        else:
-            link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
-        runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
-        kinds[console_id] = kind
-        return runtimes[console_id]
+        with runtime_lock:
+            r = runtimes.get(console_id)
+            if r is not None and (deps is not None or kinds.get(console_id) == kind or not method):
+                return r
+            if r is not None:                                     # método do console mudou no painel: troca o link
+                if not r.disconnect_if_idle():
+                    return r  # preserva a sessao ativa; start_job recusa a troca
+            if kind == 'psn':
+                link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                               native_ctr=cfg.remoteplay_native_ctr)
+            elif kind == 'direct':
+                link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                                  native_ctr=cfg.remoteplay_native_ctr)
+            else:
+                link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
+            runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
+            kinds[console_id] = kind
+            return runtimes[console_id]
 
     app.state.runtimes = runtimes
 
@@ -119,7 +123,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         # As ações podem esperar (capturas de tela, preparação): fora do laço assíncrono do servidor.
         peer = hub.peers.get(console_id) if action == 'disconnect' else None
         res = await run_in_threadpool(handle, console_id, action, body)
-        if action in ('input/revoke', 'stream/stop'):
+        if action in ('input/revoke', 'stream/stop') and res['ok']:
             await hub.close(console_id, sid or None)          # vídeo acompanha o controle
         elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
             await hub.close(console_id)
@@ -208,7 +212,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _result(False, str(e), 'error')
         if action == 'stream/start':
             ok, msg = r.start_session(sid)
-            if not ok:
+            if not ok and not (r.job and r.job.state == 'running'):
                 r.start_job(t, 'connect', wait=0)            # tenta reconectar em segundo plano
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
@@ -229,14 +233,19 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             r.revoke(sid or None)
             return _result(True, 'Controle revogado.', 'streaming' if r.streaming else 'stopped')
         if action == 'stream/stop':
-            if sid and r.session_id and sid != r.session_id:
-                return _result(True, 'Sessão já encerrada neste console.', 'streaming' if r.streaming else 'stopped')
-            if body.get('standby') and hasattr(r.link, 'standby'):
-                ok, msg = r.standby()       # a API decide: hibernar ao fim e sem reserva próxima
-                return _result(True, f'Sessão encerrada no console. {msg}', 'stopped', {'standby': ok})
+            if r.session_id and sid != r.session_id:
+                return _result(bool(sid), 'Há outra sessão ativa neste console.', 'streaming')
+            # Sem sessão = limpeza de preparação. APIs antigas não enviam reservation_id.
+            preparation_only = not sid
+            if preparation_only and r.job and (r.job.kind != 'prepare' or r.job.panel_test or
+                    (body.get('reservation_id') and r.job.reservation_id != str(body['reservation_id']))):
+                return _result(False, 'Outro trabalho está usando o console.', 'connecting')
             r.revoke(sid or None)
+            if body.get('standby'):
+                ok, msg = r.standby(body.get('reservation_id'), preparation_only=preparation_only)
+                return _result(not r.streaming, msg, 'stopped' if not r.streaming else 'streaming', {'standby': ok})
             if cfg.stop_chiaki_after_session and not body.get('keep_connected'):
-                r.disconnect()
+                r.disconnect_if_idle()
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
         if action == 'test/video-audio':
             return _test_video_audio(r)

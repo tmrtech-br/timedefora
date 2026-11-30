@@ -68,6 +68,8 @@ def should_standby(conn, ref, console_id, exclude_session=None, exclude_reservat
     st = get_settings(conn)
     if not st.get('console_standby_enabled', True) or not (ref.settings or {}).get('standby_after_session', True):
         return False
+    if conn.execute("select 1 from console_diagnostic_runs where console_id=%s and status in ('running','cancelling') limit 1", (console_id,)).fetchone():
+        return False
     if _busy(conn, console_id, exclude_session):
         return False
     if conn.execute("""select 1 from console_preparations p join reservations r on r.id=p.reservation_id
@@ -84,14 +86,14 @@ def wake_for_reservation(reservation_id) -> None:
     preparation.refresh_due(reservation_id)
 
 
-def standby_if_idle(console_id) -> bool:
+def standby_if_idle(console_id, reservation_id=None) -> bool:
     """Reserva expirou/cancelada (console pode ter sido acordado à toa): hiberna se ninguém for usar."""
     with tx() as conn:
         ref = console_ref(conn, console_id)
         if ref.method in ('unconfigured', 'simulated') or not should_standby(conn, ref, console_id):
             return False
     try:
-        res = get_adapter(ref.method).stop_stream(ref, '', standby=True)
+        res = get_adapter(ref.method).stop_preparation(ref, str(reservation_id or ''))
         log.info('console %s ocioso: %s', console_id, res.message[:120])
         return bool(res.ok and (res.data is None or res.data.get('standby', True)))
     except AdapterError as e:
@@ -99,8 +101,11 @@ def standby_if_idle(console_id) -> bool:
         return False
 
 
-def standby_after_cancel(console_id) -> None:
+def standby_after_cancel(console_id, reservation_id=None) -> None:
     try:
-        standby_if_idle(console_id)
+        if reservation_id is None:
+            standby_if_idle(console_id)
+        else:
+            standby_if_idle(console_id, reservation_id)
     except Exception:
         log.exception('Falha ao verificar repouso após cancelamento no console %s', console_id)

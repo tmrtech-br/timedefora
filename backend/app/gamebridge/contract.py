@@ -122,6 +122,9 @@ class ConsoleStreamingAdapter(ABC):
         """Vídeo/áudio do console para o navegador: recebe a oferta SDP e devolve a resposta em data {'sdp','type'}."""
         raise AdapterError('not_implemented', 'Vídeo no navegador não disponível para este método de conexão.')
 
+    def stop_preparation(self, ref: ConsoleRef, reservation_id: str = '') -> AdapterResult:
+        return self.stop_stream(ref, '', standby=True)
+
     def prepare_console(self, ref: ConsoleRef, game: dict) -> AdapterResult:
         """Antes da sessão: acordar o console e garantir o jogo da reserva aberto (game: id, slug, title)."""
         raise AdapterError('not_implemented', 'Preparação automática do console não implementada para este método.')
