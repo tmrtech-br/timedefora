@@ -71,7 +71,7 @@ def _start_clock(conn, r: dict, p: dict, ready_at) -> None:
     if p['created_at'] > due:
         return
     blocked = r['blocked_until'] + late
-    cap = scheduling.push_queue_after(conn, r, blocked)
+    cap = scheduling.push_queue_after(conn, r, blocked, retry_on_contention=True)
     if cap is not None:
         blocked = min(blocked, cap)
     ends = min(r['ends_at'] + late, blocked)

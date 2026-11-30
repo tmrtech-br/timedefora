@@ -46,6 +46,26 @@ def test_atraso_na_preparacao_nao_espera_reserva_seguinte_travada(world, freeze)
         assert pool.submit(extend).result(timeout=5) == at(2, 8, 10)
 
 
+def test_reserva_distante_travada_nao_reduz_compensacao(world, freeze):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.services import scheduling
+
+    freeze(at(2, 7))
+    user = login(make_user())
+    rid = reserve(user, world, 10, 'scheduled', at(2, 8)).json()['id']
+    other = login(make_user('distante'))
+    distant = reserve(other, world, 10, 'scheduled', at(2, 9)).json()['id']
+
+    def extend():
+        with tx() as conn:
+            r = one(conn, 'select * from reservations where id=%s', (rid,))
+            return scheduling.push_queue_after(conn, r, r['blocked_until'] + timedelta(minutes=1))
+
+    with ThreadPoolExecutor(1) as pool, tx() as conn:
+        conn.execute('select id from reservations where id=%s for update', (distant,))
+        assert pool.submit(extend).result(timeout=5) is None
+
+
 def test_remarcacao_descarta_preparacao_do_horario_anterior(world, freeze):
     admin, _ = admin_api()
     user = login(make_user())

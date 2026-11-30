@@ -515,24 +515,19 @@ def runtime_slot_available(conn, console_id, starts, ends, *, exclude=None):
     return True
 
 
-def push_queue_after(conn, r: dict, needed_until):
+def push_queue_after(conn, r: dict, needed_until, *, retry_on_contention=False):
     """Abre espaço até `needed_until` empurrando as próximas reservas EM FILA do console (em cadeia).
 
     Retorna None se conseguiu (ou nada atrapalhava) ou o limite possível: início da primeira reserva que não pode
     mudar (horário marcado ou já com sessão). Horários marcados nunca são movidos.
     """
-    # O pagamento de outra reserva pode já estar esperando pelo lock do console.
-    try:
-        with conn.transaction():
-            rows = conn.execute('''select r.*, g.title, exists(select 1 from game_sessions s where s.reservation_id=r.id) has_session,
-                                  a.ends_at window_end, c.operating_ends_at
-                           from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
-                           left join console_game_assignments a on a.id=r.assignment_id
-                           where r.console_id=%s and r.id<>%s and r.status = any(%s) and r.starts_at >= %s
-                           order by r.starts_at for update of r nowait''',
-                                (r['console_id'], r['id'], list(OCCUPYING), r['blocked_until'])).fetchall()
-    except psycopg.errors.LockNotAvailable:
-        return r['blocked_until']
+    rows = conn.execute('''select r.*, g.title, exists(select 1 from game_sessions s where s.reservation_id=r.id) has_session,
+                          a.ends_at window_end, c.operating_ends_at
+                   from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
+                   left join console_game_assignments a on a.id=r.assignment_id
+                   where r.console_id=%s and r.id<>%s and r.status = any(%s) and r.starts_at >= %s
+                   order by r.starts_at''',
+                        (r['console_id'], r['id'], list(OCCUPYING), r['blocked_until'])).fetchall()
     window = maintenance.booking_block(conn)
     if maintenance.intersects(window, r['starts_at'], needed_until):
         return max(r['blocked_until'], window[0])
@@ -554,6 +549,17 @@ def push_queue_after(conn, r: dict, needed_until):
         if not runtime_slot_available(conn, x['console_id'], x['starts_at'] + delta,
                                        x['blocked_until'] + delta, exclude=x['id']):
             return r['blocked_until']
+    try:
+        with conn.transaction():
+            for x, _ in moves:
+                current = conn.execute('''select starts_at, ends_at, blocked_until, status from reservations
+                                          where id=%s for update nowait''', (x['id'],)).fetchone()
+                if not current or any(current[key] != x[key] for key in current):
+                    raise psycopg.errors.LockNotAvailable('A fila mudou durante o ajuste.')
+    except psycopg.errors.LockNotAvailable:
+        if retry_on_contention:
+            raise
+        return r['blocked_until']
     for x, delta in reversed(moves):                   # do último para o primeiro: nunca sobrepõe no meio
         conn.execute('update reservations set starts_at=%s, ends_at=%s, blocked_until=%s where id=%s',
                      (x['starts_at'] + delta, x['ends_at'] + delta, x['blocked_until'] + delta, x['id']))
