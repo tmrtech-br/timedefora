@@ -1091,6 +1091,7 @@ def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: 
             return jsonable(active)
         row = insert(conn, 'console_diagnostic_runs', {
             'console_id': cid, 'requested_by': p.user_id,
+            'created_at': timeutil.now(),
             'test_type': body.test_type if body else None,
             'pairing_code_enc': security.encrypt(body.code) if body and body.code else None,
         }, returning='id, status')

@@ -1020,7 +1020,9 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
                      (console_id,))
         if active:
             return jsonable(active)
-        run = insert(conn, 'console_diagnostic_runs', {'console_id': console_id, 'requested_by': p.user_id}, returning='id, status')
+        run = insert(conn, 'console_diagnostic_runs', {
+            'console_id': console_id, 'requested_by': p.user_id, 'created_at': timeutil.now(),
+        }, returning='id, status')
         audit_event(conn, 'owner.diagnostics_queued', 'console_diagnostic_runs', run['id'])
     return jsonable(run)
 
