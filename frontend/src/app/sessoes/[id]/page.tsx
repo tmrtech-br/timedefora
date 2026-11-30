@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Gamepad2, Keyboard, Volume2 } from 'lucide-react';
+import PreparationLoading from '@/components/PreparationLoading';
+import { useConfirm } from '@/components/admin/common';
 import InputTester from '@/components/InputTester';
 import RecoveryPanel from '@/components/RecoveryPanel';
 import NetworkTest from '@/components/NetworkTest';
@@ -33,6 +35,9 @@ function Room() {
   const [reason, setReason] = useState('');
   const [msg, setMsg] = useState('');
   const [joining, setJoining] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [confirm, confirmation] = useConfirm();
   useEffect(() => { if (!kbAllowed && device === 'keyboard_mouse') setDevice('gamepad'); }, [kbAllowed, device]);
   const ended = r && !r.recovery && ['completed', 'no_show', 'cancelled', 'expired', 'needs_resolution', 'refunded'].includes(r.status);
   const [liveReservationId, setLiveReservationId] = useState<string | null>(null);
@@ -87,8 +92,25 @@ function Room() {
     finally { setJoining(false); }
   }
   async function cancel() {
-    try { const res = await post<{ message: string }>(`/reservations/${id}/cancel`, { reason }); setMsg(res.message); reload(); }
-    catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro.'); }
+    if (cancelling) return;
+    const accepted = await confirm({
+      title: 'Solicitar cancelamento?',
+      message: <>A equipe receberá seu pedido referente à reserva <b>{r?.code}</b>.</>,
+      confirm: 'Solicitar cancelamento',
+      danger: true,
+    });
+    if (!accepted) return;
+    setCancelling(true);
+    setCancelError('');
+    try {
+      const res = await post<{ message: string }>(`/reservations/${id}/cancel`, { reason: reason.trim() });
+      setMsg(res.message);
+      reload();
+    } catch (e) {
+      setCancelError(e instanceof ApiError ? e.message : 'Não foi possível solicitar o cancelamento.');
+    } finally {
+      setCancelling(false);
+    }
   }
   async function testAudio() {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -97,7 +119,7 @@ function Room() {
   return (
     <div className="stack">
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
-      {r.resolution_notes && <Alert kind="warn">{r.resolution_notes}</Alert>}
+      {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="grid2">
         <section className="card" style={{ textAlign: 'center' }}>
@@ -105,19 +127,16 @@ function Room() {
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
             <p>{dateTime(r.starts_at)} – {time(r.ends_at)} · {r.minutes} min</p>
-            {startIn <= 300 && <Alert kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
+            {startIn <= 300 && <Alert inline kind="info">Sua vez está chegando! Prepare controle ou teclado/mouse e verifique sua conexão.</Alert>}
           </> : prepExpired ? <>
-            <Alert kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>
+            <Alert inline kind="warn">O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.</Alert>
             <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
               <Link className="btn" href="/sessoes">Voltar para sessões</Link>
               <Link className="btn" href="/suporte">Abrir suporte</Link>
             </div>
           </> : preparingConsole ? <>
             <p className="muted" role="status">{prepLabel}</p>
-            {prepRemaining !== null && <>
-              <div className="small muted">Tempo máximo restante</div>
-              <div className="countdown" aria-live="off">{duration(Math.ceil(prepRemaining))}</div>
-            </>}
+            <PreparationLoading />
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
@@ -127,7 +146,7 @@ function Room() {
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
             <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
               {preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
-          {err && <div style={{ marginTop: 10 }}><Alert kind="error">{err}</Alert></div>}
+          {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
             <div className="waiting-queue">
               <div className="spread"><h2 style={{ margin: 0, fontSize: 18 }}>Fila do console</h2>
@@ -152,11 +171,15 @@ function Room() {
       <section className="card small"><h3>Política de alocação</h3><p className="muted">{r.allocation_policy}</p>
         {r.status === 'confirmed' && !prepExpired && !r.cancellation_request && (
           <div className="stack" style={{ maxWidth: 520 }}>
-            <Field label="Solicitar cancelamento (motivo)"><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-            <button className="btn danger" disabled={reason.length < 3} onClick={cancel}>Solicitar cancelamento</button>
+            <Field label="Solicitar cancelamento (motivo)" hint="Informe pelo menos três caracteres."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+            {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
+            <button className="btn danger" disabled={cancelling || reason.trim().length < 3} onClick={cancel}>
+              {cancelling ? 'Enviando…' : 'Solicitar cancelamento'}
+            </button>
           </div>)}
         {r.cancellation_request && <p>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</p>}
-        {msg && <Alert kind="ok">{msg}</Alert>}
+        {msg && <Alert inline kind="ok">{msg}</Alert>}
+        {confirmation}
       </section>
     </div>
   );

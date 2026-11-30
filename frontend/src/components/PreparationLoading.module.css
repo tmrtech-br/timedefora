@@ -1,0 +1,47 @@
+﻿.loader {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.loader span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent, #a981ff);
+  animation: pulse .95s ease-in-out infinite alternate;
+}
+
+.loader span:nth-child(2) { animation-delay: .16s; }
+.loader span:nth-child(3) { animation-delay: .32s; }
+
+.phrase {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  height: 4rem;
+  margin-block: .6rem;
+  overflow: hidden;
+}
+
+.phrase span {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  animation: slide 3.4s both;
+}
+
+@keyframes slide {
+  0% { transform: translateX(-100%); opacity: 0; animation-timing-function: cubic-bezier(.15, .72, .3, 1); }
+  43% { opacity: 1; }
+  88.235% { transform: translateX(0); opacity: 1; animation-timing-function: cubic-bezier(.35, .05, .8, .45); }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+
+@keyframes pulse {
+  from { transform: scale(.72); opacity: .45; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phrase span, .loader span { animation: none; }
+}
