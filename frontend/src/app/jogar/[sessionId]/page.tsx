@@ -17,6 +17,7 @@ import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
 import { csrfToken, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
+import { sessionSecondsLeft } from '@/lib/sessionClock';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
 import { toast } from '@/components/Toaster';
@@ -301,7 +302,7 @@ function Player() {
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
   const timerAt = reconnecting && s.console_connection?.since ? Date.parse(s.console_connection.since) : now();
-  const left = Math.max(0, (new Date(s.contract_ends_at).getTime() - timerAt) / 1000);
+  const left = sessionSecondsLeft(s.status, s.contract_ends_at, timerAt);
   const ended = !['ready', 'active'].includes(s.status);
   const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
