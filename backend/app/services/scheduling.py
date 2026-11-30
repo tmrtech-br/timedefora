@@ -451,7 +451,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     # não empilhar holds na fila. Não toca em reservas com pagamento em andamento (Pix gerado, cartão em análise).
     abandoned = conn.execute(
         """select * from reservations r where r.user_id=%s and r.game_id=%s and r.status='pending_payment' and r.hold_expires_at > %s
-             and not exists (select 1 from payments p where p.reservation_id=r.id and p.status in ('pending','approved'))
+             and not exists (select 1 from payments p where p.reservation_id=r.id and p.status in ('created','pending','approved'))
            for update""", (user.user_id, game_id, n)).fetchall()
     for old in abandoned:
         release_reservation(conn, old, 'cancelled', 'Substituída por uma nova reserva do mesmo jogo.', user.user_id)

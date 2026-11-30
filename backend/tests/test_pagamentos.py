@@ -67,6 +67,22 @@ def test_checkout_chama_provedor_depois_de_commit(world, monkeypatch):
     assert api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).status_code == 200
 
 
+def test_nova_reserva_preserva_checkout_em_andamento(world, monkeypatch):
+    user = make_user()
+    api, other = login(user), login(user)
+    rid = reserve(api, world, 30, 'scheduled', at(2, 8)).json()['id']
+    original = payment_providers.SimulatedProvider.create_checkout
+
+    def create(provider, payment, *args):
+        duplicate = other.post(f'/reservations/{rid}/checkout', json={'method': 'pix'})
+        assert duplicate.status_code == 409 and duplicate.json()['code'] == 'checkout_in_progress'
+        reserve(other, world, 30, 'scheduled', at(2, 9))
+        return original(provider, payment, *args)
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'create_checkout', create)
+    assert api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).status_code == 200
+
+
 def test_historico_filtra_por_reserva_jogo_meio_status_e_data_local(world, freeze):
     freeze(at(2, 8))
     api = login(make_user())
