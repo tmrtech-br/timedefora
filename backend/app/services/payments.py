@@ -43,15 +43,36 @@ def start_checkout(user, reservation_id, method: str) -> dict:
         if existing and existing['checkout_url']:
             return {'payment_id': str(existing['id']), 'checkout_url': existing['checkout_url'],
                     'provider': existing['provider'], 'simulated': existing['provider'] == 'simulated'}
-        attempt = conn.execute('select count(*) n from payments where reservation_id=%s', (r['id'],)).fetchone()['n']
-        provider = get_provider()
-        p = insert(conn, 'payments', {
-            'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
-            'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
-            'expires_at': r['hold_expires_at']})
+        if existing:
+            p = existing
+            provider = get_provider(p['provider'])
+        else:
+            attempt = conn.execute('select count(*) n from payments where reservation_id=%s', (r['id'],)).fetchone()['n']
+            provider = get_provider()
+            p = insert(conn, 'payments', {
+                'reservation_id': r['id'], 'user_id': user.user_id, 'provider': provider.name, 'method': method,
+                'amount_cents': r['total_cents'], 'idempotency_key': f"res-{r['id']}-{method}-{attempt + 1}",
+                'expires_at': r['hold_expires_at']})
+        claim = conn.execute('''update payments set checkout_attempt_until=clock_timestamp() + interval '60 seconds'
+                                where id=%s and status='created'
+                                  and (checkout_attempt_until is null or checkout_attempt_until <= clock_timestamp())
+                                returning checkout_attempt_until''', (p['id'],)).fetchone()
+        if not claim:
+            raise conflict('checkout_in_progress', 'O checkout ainda está sendo preparado. Tente novamente em instantes.')
+    lease = claim['checkout_attempt_until']
+    try:
         res = provider.create_checkout(p, r, r['title'], method)
-        conn.execute("update payments set status='pending', provider_preference_id=%s, checkout_url=%s where id=%s",
-                     (res['preference_id'], res['checkout_url'], p['id']))
+    except Exception:
+        with tx() as conn:
+            conn.execute('update payments set checkout_attempt_until=null where id=%s and checkout_attempt_until=%s',
+                         (p['id'], lease))
+        raise
+    with tx() as conn:
+        completed = conn.execute("""update payments set status='pending', provider_preference_id=%s, checkout_url=%s,
+                                    checkout_attempt_until=null where id=%s and checkout_attempt_until=%s and status='created'""",
+                                 (res['preference_id'], res['checkout_url'], p['id'], lease)).rowcount
+        if not completed:
+            raise conflict('checkout_changed', 'O pagamento mudou durante a preparação do checkout.')
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'created', 'to_status': 'pending', 'source': 'api',
                                         'details': Jsonb({'method': method})})
     return {'payment_id': str(p['id']), 'checkout_url': res['checkout_url'], 'provider': provider.name,

@@ -52,6 +52,21 @@ def test_checkout_simulado_confirma_e_notifica(world, freeze):
     assert any('Pagamento aprovado' in t for t in titles)
 
 
+def test_checkout_chama_provedor_depois_de_commit(world, monkeypatch):
+    api = login(make_user())
+    rid = reserve(api, world, 30, 'scheduled', at(2, 9)).json()['id']
+    original = payment_providers.SimulatedProvider.create_checkout
+
+    def create(provider, payment, *args):
+        with tx() as conn:
+            assert one(conn, 'select status from payments where id=%s', (payment['id'],)) == {'status': 'created'}
+            assert one(conn, 'select pg_try_advisory_xact_lock(50502026) as acquired')['acquired']
+        return original(provider, payment, *args)
+
+    monkeypatch.setattr(payment_providers.SimulatedProvider, 'create_checkout', create)
+    assert api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).status_code == 200
+
+
 def test_historico_filtra_por_reserva_jogo_meio_status_e_data_local(world, freeze):
     freeze(at(2, 8))
     api = login(make_user())
