@@ -136,7 +136,7 @@ function Room() {
             </div>
           </> : preparingConsole ? <>
             <p className="muted" role="status">{prepLabel}</p>
-            <PreparationLoading />
+            {!err && !['error', 'failed'].includes(r.preparation?.status ?? '') && <PreparationLoading />}
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
