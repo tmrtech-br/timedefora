@@ -1,3 +1,26 @@
+.actionsBody {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* Limita somente o modal de ações; o cabeçalho fica fora da rolagem. */
+:global(dialog[open]):has(> .actionsBody) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100dvh - 32px);
+}
+
+:global(dialog[open]):has(> .actionsBody) > :global(.spread) {
+  flex-shrink: 0;
+}
+
+.actionsBody > * { flex-shrink: 0; }
+.actionsBody select { min-width: 0; width: 100%; }
+
 .overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
@@ -60,7 +83,11 @@
 
 .capacitySection {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
+
+.capacityTabs { margin-block: 12px 8px; }
+.capacityTabs button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .capacityHeader {
   display: flex;
@@ -186,7 +213,32 @@
   font-variant-numeric: tabular-nums;
 }
 
+.usageGroups { gap: 4px; }
+.usageGroups .dayGroup { padding: 6px 10px; }
+.usageGroups .dayGroup > strong { margin-bottom: 4px; }
+.usageGroups ul { gap: 0; }
+.usageGroups li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  padding-block: 4px;
+}
+.usageGroups li + li { border-top: 1px solid var(--line); }
+.usageGroups li > span { min-width: 0; }
+.usageConsoleDetails { display: none; }
+
 @media (max-width: 640px) {
+  .usageGroups li {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    gap: 4px 6px;
+    font-size: .72rem;
+  }
+
+  .usageConsoleNames { display: none; }
+  .usageConsoleDetails { display: block; }
+  .usageConsoleDetails summary { cursor: pointer; }
+  .usageConsoleDetails > span { display: block; max-width: 9ch; }
+
   .capacityDay {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
