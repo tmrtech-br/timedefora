@@ -1,6 +1,6 @@
 """Vídeo e áudio do console para o navegador do jogador (WebRTC, biblioteca aiortc).
 
-- Vídeo: captura da janela do chiaki-ng (a mesma usada nos testes), até 30 quadros/s, largura máx. configurável.
+- Vídeo: Remote Play direto até 60 quadros/s; captura do chiaki-ng até 30, largura máx. configurável.
   A janela precisa ficar visível (não minimizada nem coberta por outra janela).
 - Áudio: gravação "loopback" da saída de som padrão do PC (biblioteca soundcard). Captura TODO o som do PC:
   deixe só o chiaki-ng tocando som. Sem a biblioteca, a transmissão segue só com vídeo (e o agente avisa).
@@ -39,18 +39,33 @@ def _require():
                                 f'(pip install -r requirements.txt). Detalhe: {e}') from e
 
 
-def make_video_track(get_frame: Callable[[], object], max_width: int = 1280):
+def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
     import av
     import numpy as np
     from aiortc import VideoStreamTrack
+    from aiortc.mediastreams import MediaStreamError
 
     class ConsoleVideoTrack(VideoStreamTrack):
         def __init__(self):
             super().__init__()
             self._black = None
-            self.sent = deque(maxlen=90)            # instantes dos últimos quadros com imagem real (fps medido)
+            self.frame_rate = fps if fps in (30, 60) else 30
+            self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
+
+        async def next_timestamp(self):
+            if self.readyState != 'live':
+                raise MediaStreamError
+            now = time.monotonic()
+            if not hasattr(self, '_timestamp'):
+                self._timestamp, self._start = 0, now
+            else:
+                step = 90000 // self.frame_rate
+                # Depois de uma captura lenta, não produzir uma rajada para recuperar o atraso.
+                self._timestamp = max(self._timestamp + step, int((now - self._start) * self.frame_rate) * step)
+                await asyncio.sleep(max(0, self._start + self._timestamp / 90000 - now))
+            return self._timestamp, fractions.Fraction(1, 90000)
 
         def _grab(self):
             src = get_frame()
@@ -80,14 +95,20 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280):
         def fps(self) -> float | None:
             now = time.monotonic()
             recent = [t for t in self.sent if now - t <= 3]
-            return round(len(recent) / 3, 1) if len(recent) > 1 else None
+            if not recent:
+                return 0.0 if self.sent else None
+            # Inclui a espera sem quadros na janela: uma imagem congelada reduz a taxa.
+            # O relógio do Windows pode repetir timestamps; sem intervalo não há medição.
+            elapsed = now - recent[0]
+            return round((len(recent) - 1) / elapsed, 1) if elapsed > 0 else None
 
     return ConsoleVideoTrack()
 
 
 def make_link_video_track(link, max_width: int = 1280):
     """A trilha decodificada acompanha a troca de receiver na mesma conexão do navegador."""
-    return make_video_track(lambda: link.video_frame() if link.running else None, max_width)
+    return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
+                            fps=getattr(link, 'video_fps', 30))
 
 
 def make_audio_track():
@@ -292,14 +313,20 @@ class WebRtcHub:
                 connect_passthrough_feedback(video_sender, encoded)
             else:
                 encoded.use_fallback()
-        if encoded is not None or self.prefer_h264:
+        if encoded is not None or self.prefer_h264 or decoded.frame_rate == 60:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
             capabilities = RTCRtpSender.getCapabilities('video').codecs
             h264 = [c for c in capabilities if c.mimeType.lower() == 'video/h264']
             if not h264 and encoded is not None:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
-            transceiver.setCodecPreferences(h264 + [c for c in capabilities if c not in h264])
+            # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 720p60 sem
+            # prometer um nível H.264 que o navegador não negociou.
+            if decoded.frame_rate == 60 and encoded is None:
+                vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
+                transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
+            else:
+                transceiver.setCodecPreferences(h264 + [c for c in capabilities if c not in h264])
         await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         note = 'vídeo'
         if self.audio:
@@ -311,13 +338,24 @@ class WebRtcHub:
             else:
                 note += ' (áudio indisponível: instale soundcard no agente)'
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
+        from aiortc.sdp import SessionDescription
+        video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
+        warning = ''
+        if decoded.frame_rate == 60 and video.rtp.codecs[0].mimeType.lower() == 'video/h264' and encoded is None:
+            decoded.frame_rate = 30
+            warning = 'Limitado a 30 FPS: o codec H.264 negociado suporta até 720p30 neste agente.'
+        elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':
+            warning = 'Limitado a 30 FPS: a captura do chiaki-ng não aplica a configuração de 60 FPS.'
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
         if observed:
             family = offer.get('device_family')
             if family not in ('ios', 'android', 'desktop'):
                 family = None
             entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family))
-        return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}, f'Transmissão de {note} iniciada.'
+        message = f'Transmissão de {note} iniciada.'
+        if warning:
+            message = f'{warning} {message}'
+        return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}, message
 
     async def close(self, console_id: str, session_id: str | None = None) -> None:
         """Retira a conexão e a fecha em SEGUNDO PLANO (com limite): fechar uma conexão presa não pode travar o agente."""

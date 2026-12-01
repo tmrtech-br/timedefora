@@ -2,6 +2,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
@@ -143,7 +145,8 @@ def test_pli_fir_and_remb_are_forwarded_to_the_passthrough_track():
     asyncio.run(run())
 
 
-def test_two_loopback_offers_keep_video_control_and_feedback_independent():
+@pytest.mark.parametrize('fps', [30, 60])
+def test_two_loopback_offers_keep_video_control_and_feedback_independent(fps):
     import asyncio
     import json
 
@@ -188,7 +191,7 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent():
                 audio = av.AudioFrame.from_ndarray(samples, format='s16', layout='stereo')
                 audio.sample_rate = 48_000
                 receiver.handle_audio(audio)
-            link = SimpleNamespace(running=True, video_frame=video_frame, receiver=receiver)
+            link = SimpleNamespace(running=True, video_frame=video_frame, receiver=receiver, video_fps=fps)
             link.audio_track = lambda: make_receiver_audio_track(link)
             answer, _ = await hub.answer(console_id, f'session-{index}', offer, link, applied[index].append)
             await pc.setRemoteDescription(RTCSessionDescription(**answer))
@@ -206,7 +209,7 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent():
             entry = hub.peers[console_id]
             sender = next(s for s in entry['pc'].getSenders() if s.track and s.track.kind == 'video')
             encoder = sender._RTCRtpSender__encoder
-            assert encoder.codec.name == 'libx264'
+            assert encoder.codec.name == ('libx264' if fps == 30 else 'libvpx')
             await sender._handle_rtcp_packet(RtcpPsfbPacket(
                 fmt=RTCP_PSFB_APP, ssrc=1, media_ssrc=0, fci=pack_remb_fci(4_000_000, [sender._ssrc])))
             assert encoder.target_bitrate == (1_200_000, 4_000_000)[index]

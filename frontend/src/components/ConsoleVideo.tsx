@@ -36,6 +36,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
+  const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
 
@@ -68,7 +69,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     if (paused) { setPhase('retrying'); return; }
     const abort = new AbortController();
     (async () => {
-      setPhase('connecting'); setError('');
+      setPhase('connecting'); setError(''); setFpsWarning('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
         if (closed) return;
@@ -120,6 +121,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (closed) return;
         const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
         if (closed) return;
+        setFpsWarning(typeof res.message === 'string' && res.message.startsWith('Limitado a 30 FPS:') ? res.message : '');
         await conn.setRemoteDescription(res.answer);
       } catch (e) {
         if (closed) return;
@@ -184,6 +186,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     <div className="console-video">
       <video ref={video} autoPlay playsInline muted={muted} aria-label="Imagem do console"
         onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }} />
+      {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
       {(paused || phase !== 'live') && (
         <div className="cv-overlay" role="status">
           {paused ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{reconnectSeconds === undefined ? 'Vídeo e controles pausados' : 'Reconectando ao console'}</p>
