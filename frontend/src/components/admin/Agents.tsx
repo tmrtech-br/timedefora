@@ -389,15 +389,15 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
 
   return <Modal title="Ações do agente" onClose={() => { if (!busy) onClose(); }}>
     <div className={`stack ${styles.actionsBody}`}>
-      <div className={styles.overview}>
-        <dl className={`kv ${styles.agentDetails}`}>
+      <div className={`${styles.overview} ${action === 'edit' ? styles.overviewEdit : ''}`}>
+        {action !== 'edit' && <dl className={`kv ${styles.agentDetails}`}>
           <dt>Nome</dt><dd>{String(record.name)}</dd>
           <dt>Host</dt><dd>{String(record.host_name)}</dd>
           <dt>Endpoint</dt><dd>{endpoint || '—'}</dd>
           <dt>Localização</dt><dd>{String(record.location || '—')}</dd>
           <dt>Status</dt><dd><StatusPill status={String(agent.status)} map={AGENT_STATUS} /></dd>
           <dt>Último heartbeat</dt><dd>{shortDateTime(agent.last_heartbeat_at as string)}</dd>
-        </dl>
+        </dl>}
         {!deleted && <form className="stack" onSubmit={(event) => { event.preventDefault(); void execute(); }}>
         <Field label="Ação"><select value={action} disabled={busy} onChange={(event) => {
           setAction(event.target.value);
@@ -408,14 +408,14 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           <option value="">Selecione uma ação</option>
           {ACTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        {action === 'edit' && <AgentFields value={draft} onChange={setDraft} />}
+        {action === 'edit' && <div className={styles.editFields}><AgentFields value={draft} onChange={setDraft} /></div>}
         {action === 'rotate' && <p className="small muted">Ao executar, os tokens atuais serão invalidados. Copie os novos valores para o config.json e reinicie o ConsoleAgent.</p>}
         {action === 'delete' && <><Field label="Motivo da exclusão" required>
           <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={3} />
         </Field><Field label="Senha da sua conta" required>
           <input type="password" autoComplete="current-password" maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} />
         </Field></>}
-        <button className={`btn ${action === 'delete' ? 'danger' : 'primary'}`} type="submit"
+        <button className={`btn ${action === 'delete' ? 'danger' : 'primary'} ${styles.actionSubmit}`} type="submit"
           disabled={!action || busy || (action === 'delete' && (!reason.trim() || !password))}>{busy ? 'Executando…' : 'Executar'}</button>
         </form>}
       </div>
