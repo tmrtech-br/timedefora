@@ -16,6 +16,14 @@ const phrases = [
   'Confira a bateria do controle.',
   'Tudo pronto do seu lado?',
   'Seu tempo de jogo ainda não começou.',
+  'Dica: use uma conexão estável para evitar travamentos.',
+  'Dica: se puder, prefira cabo de rede em vez de Wi-Fi.',
+  'Dica: no Wi-Fi, fique perto do roteador.',
+  'Dica: use Wi-Fi 5 GHz ou 6 GHz com bom sinal.',
+  'Dica: evite downloads e transmissões simultâneas na rede.',
+  'Dica: feche apps em segundo plano que consomem banda.',
+  'Dica: conecte e teste o controle antes de entrar.',
+  'Dica: mantenha o navegador sempre atualizado.',
 ];
 
 function shuffled(previous?: string) {
