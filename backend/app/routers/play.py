@@ -3,16 +3,17 @@ import json
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
-from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, support
+from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
+from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, support, support_attachments
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -395,6 +396,7 @@ class TicketIn(BaseModel):
     message: str = Field(min_length=3, max_length=5000)
     reservation_id: uuid.UUID | None = None
     read_owner_terms: bool = False
+    technical_context: dict | None = None
 
 
 @router.get('/support/tickets')
@@ -426,10 +428,21 @@ def open_ticket(body: TicketIn, p: Principal = Depends(current_user)):
         require_enabled(conn, 'support_tickets_enabled', 'A abertura de novos chamados está desativada no momento.')
     security.rate_limit(f'ticket:{p.user_id}', 5, 3600)
     with tx() as conn:
-        if body.reservation_id and not one(conn, 'select 1 from reservations where id=%s and user_id=%s', (body.reservation_id, p.user_id)):
-            raise not_found('Reserva não encontrada.')
+        res_row = None
+        if body.reservation_id:
+            res_row = one(conn, 'select id, console_id from reservations where id=%s and user_id=%s', (body.reservation_id, p.user_id))
+            if not res_row:
+                raise not_found('Reserva não encontrada.')
+            if not body.technical_context:
+                raise unprocessable('technical_context_required', 'Dados técnicos da sessão são obrigatórios para chamados durante a partida.')
+        health = None
+        if res_row:
+            health = one(conn, '''select status, fps, rtt_ms, checked_at from console_health_samples
+                                  where console_id=%s order by checked_at desc limit 1''', (res_row['console_id'],))
+        tech_ctx = support_attachments.sanitize_technical_context(body.technical_context, console_health=health) if (body.technical_context or health) else None
         t = insert(conn, 'support_tickets', {'user_id': p.user_id, 'subject': body.subject, 'category': body.category,
                                              'reservation_id': body.reservation_id,
+                                             'technical_context': Jsonb(tech_ctx) if tech_ctx else None,
                                              'priority': 'high' if body.category in ('sessao', 'pagamento') else 'normal'})
         insert(conn, 'support_messages', {'ticket_id': t['id'], 'author_user_id': p.user_id, 'body': body.message})
         if body.category == 'aluguel':
@@ -450,7 +463,80 @@ def ticket(tid: uuid.UUID, p: Principal = Depends(current_user)):
         if str(t['user_id']) != p.user_id:
             authorize_staff(p, 'operator', 'GET', '/admin/support/tickets/{tid}', require_mfa=True)
         msgs = support.ticket_messages(conn, tid)
-    return {**jsonable(t), 'messages': jsonable(msgs)}
+        atts = support.ticket_attachments(conn, tid)
+    return {**jsonable(t), 'messages': jsonable(msgs), 'attachments': jsonable(atts)}
+
+
+@router.post('/support/tickets/{tid}/attachments', status_code=201)
+async def upload_ticket_attachment(
+    tid: uuid.UUID,
+    file: UploadFile = File(...),
+    message_id: uuid.UUID | None = Form(default=None),
+    p: Principal = Depends(current_user),
+):
+    support_attachments.require_attachments_enabled()
+    raw = await file.read(support_attachments.MAX_ATTACHMENT_BYTES + 1)
+    sanitized, mime_type, ext, sha256 = support_attachments.validate_and_sanitize_image(raw)
+    storage_key = f'{tid}/{uuid.uuid4()}.{ext}'
+    with tx() as conn:
+        t = one(conn, 'select * from support_tickets where id=%s for update', (tid,))
+        if not t or t['hidden_by_user_at'] is not None or (str(t['user_id']) != p.user_id and not p.is_staff):
+            raise not_found('Chamado não encontrado.')
+        if str(t['user_id']) != p.user_id:
+            authorize_staff(p, 'operator', 'POST', '/admin/support/tickets/{tid}/messages', require_mfa=True)
+        if t['status'] == 'closed':
+            raise conflict('ticket_closed', 'Chamado encerrado. Abra um novo chamado.')
+        count = one(conn, 'select count(*) n from support_attachments where ticket_id=%s and purged_at is null', (tid,))['n']
+        if count >= support_attachments.MAX_ATTACHMENTS_PER_TICKET:
+            raise bad_request('attachment_limit', f'Cada chamado aceita no máximo {support_attachments.MAX_ATTACHMENTS_PER_TICKET} imagens.')
+        if message_id and not one(conn, 'select 1 from support_messages where id=%s and ticket_id=%s', (message_id, tid)):
+            raise bad_request('invalid_message', 'Mensagem não encontrada neste chamado.')
+        support_attachments.save_object(storage_key, sanitized, mime_type)
+        try:
+            row = insert(conn, 'support_attachments', {
+                'ticket_id': tid,
+                'message_id': message_id,
+                'user_id': p.user_id,
+                'storage_key': storage_key,
+                'mime_type': mime_type,
+                'size_bytes': len(sanitized),
+                'sha256': sha256,
+            })
+        except Exception:
+            try:
+                support_attachments.delete_object(storage_key)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+    return jsonable({k: row[k] for k in ('id', 'ticket_id', 'message_id', 'mime_type', 'size_bytes', 'created_at')})
+
+
+@router.get('/support/attachments/{aid}')
+def download_ticket_attachment(aid: uuid.UUID, p: Principal = Depends(current_user)):
+    with tx() as conn:
+        row = one(conn, '''select a.*, t.user_id ticket_user_id, t.hidden_by_user_at
+                             from support_attachments a
+                             join support_tickets t on t.id = a.ticket_id
+                            where a.id=%s''', (aid,))
+        if not row or row['purged_at'] is not None:
+            raise not_found('Anexo não encontrado.')
+        if str(row['ticket_user_id']) != p.user_id:
+            if not p.is_staff:
+                raise not_found('Anexo não encontrado.')
+            authorize_staff(p, 'operator', 'GET', '/admin/support/tickets/{tid}', require_mfa=True)
+        elif row['hidden_by_user_at'] is not None:
+            raise not_found('Anexo não encontrado.')
+    data = support_attachments.read_object(row['storage_key'])
+    ext = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}.get(row['mime_type'], 'bin')
+    return Response(
+        content=data,
+        media_type=row['mime_type'],
+        headers={
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Disposition': f'inline; filename="anexo-{aid}.{ext}"',
+        },
+    )
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)

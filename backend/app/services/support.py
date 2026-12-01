@@ -9,6 +9,13 @@ def ticket_messages(conn, ticket_id):
                         order by m.created_at, m.id''', (ticket_id,))
 
 
+def ticket_attachments(conn, ticket_id):
+    return all_(conn, '''select id, ticket_id, message_id, mime_type, size_bytes, created_at
+                         from support_attachments
+                         where ticket_id=%s and purged_at is null
+                         order by created_at, id''', (ticket_id,))
+
+
 def reply(conn, ticket, author_id, body, *, is_staff):
     if ticket['status'] == 'closed':
         raise conflict('ticket_closed', 'Chamado encerrado. Abra um novo chamado.')

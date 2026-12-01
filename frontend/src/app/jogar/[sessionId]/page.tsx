@@ -373,8 +373,36 @@ function Player() {
                 ? <span className="mouse-hint locked" role="status">Mouse {bindings.mouse_sensitivity.toFixed(1)}× · <kbd>Esc</kbd> libera</span>
                 : <span className="mouse-hint">Clique na imagem para usar o mouse como câmera · <kbd>Esc</kbd> libera</span>)}
             </div>
-            {s.reservation_id && <SupportPanel open={side === 'support'} onClose={() => { setSide(null); screen.current?.focus(); }} reservationId={s.reservation_id}
-              game={s.game} consoleName={s.console} onStaffReply={setUnread} />}
+            {s.reservation_id && (() => {
+              const videoEl = screen.current?.querySelector('video');
+              const stream = videoEl?.srcObject instanceof MediaStream ? videoEl.srcObject : null;
+              const audioTracks = stream ? stream.getAudioTracks() : null;
+              return (
+                <SupportPanel
+                  open={side === 'support'}
+                  onClose={() => { setSide(null); screen.current?.focus(); }}
+                  reservationId={s.reservation_id}
+                  game={s.game}
+                  consoleName={s.console}
+                  onStaffReply={setUnread}
+                  sessionDiagnostic={{
+                    sessionId,
+                    reservationId: s.reservation_id,
+                    game: s.game,
+                    consoleName: s.console,
+                    inputDevice: s.input_device,
+                    simulated: s.simulated,
+                    consoleConnectionState: s.console_connection?.state,
+                    vstats,
+                    muted,
+                    hasToken: Boolean(token),
+                    inputStatus,
+                    hasAudioTrack: audioTracks ? audioTracks.length > 0 : null,
+                    audioTrackEnabled: audioTracks && audioTracks.length > 0 ? audioTracks.some((t) => t.enabled && t.readyState === 'live') : null,
+                  }}
+                />
+              );
+            })()}
             {side === 'controls' && (
               <aside className="support-panel controls-panel" role="dialog" aria-label="Comandos do jogo">
                 <header><div><b><Keyboard size={16} aria-hidden /> Comandos</b><small>{bindings.custom ? 'Seus controles personalizados' : 'Controles padrão do site'}</small></div>

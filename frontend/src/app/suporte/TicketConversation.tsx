@@ -1,39 +1,82 @@
 ﻿'use client';
 
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
-import { ArrowLeft, Trash2 } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { ArrowLeft, Paperclip, Trash2, X } from 'lucide-react';
 import StatusPanel from '@/components/StatusPanel';
 import { Field, PageHeader, Skeleton } from '@/components/ui';
-import { ApiError, post } from '@/lib/api';
+import { ApiError, api, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { TICKET_CATEGORY, TICKET_STATUS, dateTime } from '@/lib/format';
 import styles from './support.module.css';
 
+type Attachment = { id: string; mime_type: string; size_bytes: number; created_at: string };
 type Ticket = {
   subject: string;
   status: string;
   category: string;
+  technical_context?: Record<string, unknown> | null;
   messages: { id: string; body: string; is_staff: boolean; author: string; created_at: string }[];
+  attachments?: Attachment[];
 };
 
 export default function TicketConversation({ id, audit = false, inDialog = false, onDelete }: { id: string; audit?: boolean; inDialog?: boolean; onDelete?: () => void }) {
   const ticketPath = `${audit ? '/admin' : ''}/support/tickets/${id}`;
   const { data, error, reload } = useApi<Ticket>(ticketPath, 15000);
   const { me } = useAuth();
+  const features = useFeatures();
+  const attachmentsEnabled = features?.support_attachments_enabled !== false;
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const [sending, setSending] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const existingCount = data?.attachments?.length ?? 0;
+  const remainingSlots = Math.max(0, 3 - existingCount);
+
+  function onPickFiles(e: ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) return;
+    setErr('');
+    const next = [...files];
+    for (const f of picked) {
+      if (next.length >= remainingSlots) {
+        setErr('Cada chamado aceita no máximo 3 imagens.');
+        break;
+      }
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type)) {
+        setErr('Envie apenas imagens PNG, JPEG ou WebP.');
+        continue;
+      }
+      if (f.size > 1024 * 1024) {
+        setErr(`A imagem "${f.name}" passa de 1 MB.`);
+        continue;
+      }
+      next.push(f);
+    }
+    setFiles(next);
+  }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending || !body.trim()) return;
+    if (sending || (!body.trim() && files.length === 0)) return;
     setSending(true);
     setErr('');
     try {
-      await post(`${ticketPath}/messages`, { body });
+      if (body.trim()) {
+        await post(`${ticketPath}/messages`, { body });
+      }
+      for (const f of files) {
+        const fd = new FormData();
+        fd.append('file', f);
+        await api(`/support/tickets/${id}/attachments`, { method: 'POST', body: fd });
+      }
       setBody('');
+      setFiles([]);
       void reload();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Não foi possível enviar a resposta.');
@@ -66,12 +109,32 @@ export default function TicketConversation({ id, audit = false, inDialog = false
         <PageHeader title={data.subject} subtitle={audit ? `Histórico para auditoria · ${subtitle}` : subtitle} />
       )}
       <div className={inDialog ? styles.conversationScroll : 'stack'} role="region" aria-label="Mensagens do chamado" tabIndex={inDialog ? 0 : undefined}>
+        {data.technical_context && (
+          <details className="card small">
+            <summary><b>Dados técnicos da sessão</b></summary>
+            <pre style={{ margin: '8px 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '.78rem' }}>
+              {JSON.stringify(data.technical_context, null, 2)}
+            </pre>
+          </details>
+        )}
         {data.messages.map((message) => (
           <article key={message.id} className={`card ${styles.message}`} data-staff={message.is_staff}>
             <div className="spread small"><b>{message.is_staff ? 'Equipe timedefora' : message.author === me?.username ? 'Você' : message.author}</b><time className="dim" dateTime={message.created_at}>{dateTime(message.created_at)}</time></div>
             <p>{message.body}</p>
           </article>
         ))}
+        {data.attachments && data.attachments.length > 0 && (
+          <div className="card small stack" aria-label="Anexos do chamado">
+            <b>Anexos ({data.attachments.length}/3)</b>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+              {data.attachments.map((att, idx) => (
+                <a key={att.id} href={`/api/support/attachments/${att.id}`} target="_blank" rel="noopener noreferrer" className="btn sm">
+                  Imagem {idx + 1} ({Math.max(1, Math.round(att.size_bytes / 1024))} KB)
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       {data.status === 'closed' ? <>
         <StatusPanel kind="info" title="Este chamado está fechado"
@@ -82,9 +145,22 @@ export default function TicketConversation({ id, audit = false, inDialog = false
       </> : (
         <form className="stack" onSubmit={send}>
           <Field label={audit ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
+          {attachmentsEnabled && remainingSlots > 0 && (
+            <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={onPickFiles} aria-label="Anexar imagens" />
+              <button type="button" className="btn sm" disabled={sending || files.length >= remainingSlots} onClick={() => fileInput.current?.click()}>
+                <Paperclip size={14} aria-hidden /> Anexar imagem ({existingCount + files.length}/3, até 1 MB)
+              </button>
+              {files.map((f, idx) => (
+                <span key={`${f.name}-${idx}`} className="pill">
+                  {f.name} <button type="button" aria-label={`Remover ${f.name}`} onClick={() => setFiles(files.filter((_, i) => i !== idx))} style={{ border: 0, background: 'none', cursor: 'pointer' }}><X size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
           <div className={inDialog ? styles.conversationActions : undefined}>
             {deleteButton}
-            <button type="submit" className={`btn primary ${inDialog ? styles.dialogButton : ''}`} disabled={sending || !body.trim()}>{sending ? 'Enviando…' : 'Enviar'}</button>
+            <button type="submit" className={`btn primary ${inDialog ? styles.dialogButton : ''}`} disabled={sending || (!body.trim() && files.length === 0)}>{sending ? 'Enviando…' : 'Enviar'}</button>
           </div>
         </form>
       )}

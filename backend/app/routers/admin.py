@@ -23,7 +23,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import agent_capacity, console_power, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support
+from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -2726,7 +2726,7 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         t = one(conn, 'select * from support_tickets where id=%s', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid))}
+        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid))}
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)
@@ -2742,7 +2742,11 @@ def reply_to_support_ticket(tid: uuid.UUID, body: SupportMessageIn, p: Principal
 def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         try:
-            return jsonable(_patch(conn, 'support_tickets', tid, body, {'status', 'priority', 'assigned_to'}))
+            row = _patch(conn, 'support_tickets', tid, body, {'status', 'priority', 'assigned_to'})
+            if 'status' in body:
+                closed_at = timeutil.now() if body['status'] == 'closed' else None
+                row = update(conn, 'support_tickets', tid, {'closed_at': closed_at})
+            return jsonable(row)
         except psycopg.errors.CheckViolation:
             raise unprocessable('validation_error', 'Status ou prioridade inválidos.')
 
@@ -2783,6 +2787,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
             conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='account_deleted' where user_id=%s and revoked_at is null", (timeutil.now(), d['user_id']))
             conn.execute('update linked_accounts set unlinked_at=%s where user_id=%s and unlinked_at is null', (timeutil.now(), d['user_id']))
             conn.execute("update session_feedback set comment='' where user_id=%s", (d['user_id'],))   # texto livre pode identificar
+            support_attachments.purge_user_attachments(conn, str(d['user_id']), timeutil.now())
         conn.execute('update data_subject_requests set status=%s, resolution=%s, resolved_by=%s, resolved_at=%s where id=%s',
                      (body.status, body.resolution, p.user_id, timeutil.now() if body.status != 'in_progress' else None, did))
     return {'ok': True}
@@ -2830,6 +2835,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise unprocessable('validation_error', 'Antecedência da preparação: use de 1 a 60 minutos.')
     if key == 'player_video_max_kbps' and not 1000 <= body.value <= 15000:
         raise unprocessable('validation_error', 'Qualidade do vídeo: use de 1000 a 15000 kbps.')
+    if key == 'support_attachment_retention_days' and (type(body.value) is not int or not 1 <= body.value <= 365):
+        raise unprocessable('validation_error', 'Prazo para apagar anexos: use de 1 a 365 dias.')
     if key == 'instagram_handle':
         body.value = str(body.value).strip().lstrip('@')
         if body.value and not re.match(r'^[A-Za-z0-9._]{1,30}$', body.value):

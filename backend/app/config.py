@@ -59,6 +59,11 @@ class Settings:
     # Vídeo do console no navegador (WebRTC): servidores STUN/TURN entregues ao navegador do jogador (JSON no formato
     # RTCIceServer[]). Em produção, inclua um TURN (ex.: coturn) para jogadores/agentes atrás de NAT restritivo.
     webrtc_ice_servers: list = field(default_factory=lambda: _json_list('WEBRTC_ICE_SERVERS', [{'urls': 'stun:stun.l.google.com:19302'}]))
+    # Armazenamento privado de anexos do suporte (Supabase Storage, bucket privado; nunca expor no frontend/logs)
+    supabase_url: str = field(default_factory=lambda: os.getenv('SUPABASE_URL', '').rstrip('/'))
+    supabase_service_role_key: str = field(default_factory=lambda: os.getenv('SUPABASE_SERVICE_ROLE_KEY', ''))
+    supabase_support_bucket: str = field(default_factory=lambda: os.getenv('SUPABASE_SUPPORT_BUCKET', 'support-attachments').strip() or 'support-attachments')
+    support_attachments_dir: str = field(default_factory=lambda: os.getenv('SUPPORT_ATTACHMENTS_DIR', ''))
 
     @property
     def is_production(self) -> bool:

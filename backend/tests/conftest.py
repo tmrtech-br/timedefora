@@ -49,7 +49,7 @@ BUSINESS_TABLES = ['session_events', 'session_input_tokens', 'session_connection
                    'streaming_channels', 'console_operating_hours', 'console_connection_tests', 'console_health_samples',
                    'remote_play_pairings', 'console_method_changes', 'console_connection_configs', 'consoles', 'control_adapters',
                    'capture_devices', 'console_agents', 'game_genres', 'game_platforms', 'favorites', 'games', 'notifications',
-                   'notification_deliveries', 'dev_mailbox', 'support_messages', 'support_tickets', 'data_subject_requests',
+                   'notification_deliveries', 'dev_mailbox', 'support_attachments', 'support_messages', 'support_tickets', 'data_subject_requests',
                    'policy_acceptances', 'linked_accounts', 'oauth_states', 'mfa_recovery_codes', 'mfa_factors',
                    'password_reset_tokens', 'email_verification_codes', 'auth_sessions', 'role_assignments',
                    'notification_preferences', 'users', 'rate_limit_buckets', 'global_settings', 'physical_console_devices']

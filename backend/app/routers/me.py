@@ -441,6 +441,7 @@ def export(p: Principal = Depends(current_user)):
             'aceites': all_(conn, '''select d.kind, d.version, a.accepted_at, a.context from policy_acceptances a
                                      join policy_documents d on d.id=a.policy_id where a.user_id=%s''', (p.user_id,)),
             'chamados': all_(conn, 'select subject, status, created_at from support_tickets where user_id=%s', (p.user_id,)),
+            'anexos_suporte': all_(conn, 'select id, ticket_id, mime_type, size_bytes, sha256, created_at, purged_at from support_attachments where user_id=%s order by created_at', (p.user_id,)),
         }
         audit_event(conn, 'lgpd.export', 'users', p.user_id)
     return jsonable(data)
