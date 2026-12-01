@@ -180,27 +180,28 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
         try:
             s = datetime.fromisoformat(start_at) if start_at else None
         except ValueError:
-            return {'available': False, 'message': 'Informe data e hora válidas.'}
+            return {'available': False, 'message': 'Informe data e hora válidas.', 'timezone': str(timeutil.TZ)}
         if mode not in ('queue', 'scheduled') or (mode == 'scheduled' and (not s or not s.tzinfo or s.second or s.microsecond)):
-            return {'available': False, 'message': 'Selecione um modo e um horário de início válidos.'}
+            return {'available': False, 'message': 'Selecione um modo e um horário de início válidos.', 'timezone': str(timeutil.TZ)}
         flags = get_settings(conn)
         if flags['sales_paused'] or not flags[f'{mode}_mode_enabled']:
-            return {'available': False, 'message': 'Reservas neste modo estão temporariamente indisponíveis.'}
+            return {'available': False, 'message': 'Reservas neste modo estão temporariamente indisponíveis.', 'timezone': str(timeutil.TZ)}
         if duration_limit and mode == 'scheduled':
             # A duração é contínua até a primeira reserva, bloqueio ou fechamento (cálculo direto: era lento).
-            return {'start_at': start_at, 'max_minutes': scheduling.max_scheduled_minutes(conn, g['id'], s)}
+            return {'start_at': start_at, 'max_minutes': scheduling.max_scheduled_minutes(conn, g['id'], s), 'timezone': str(timeutil.TZ)}
         slots = scheduling.find_slots(conn, g['id'], minutes, mode, s)
         if not slots:
-            return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s)}
+            return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s), 'timezone': str(timeutil.TZ)}
         for sl in slots:
             plat = one(conn, 'select platform_id from consoles where id=%s', (sl.console_id,))['platform_id']
             pkg = scheduling.resolve_package(conn, g, sl.console_id, plat, minutes, sl.start)
             if pkg:
                 break
         else:
-            return {'available': False, 'message': 'Duração indisponível para este horário.'}
+            return {'available': False, 'message': 'Duração indisponível para este horário.', 'timezone': str(timeutil.TZ)}
         return {'available': True, 'console_name': sl.console_name, 'starts_at': sl.start.isoformat(), 'ends_at': sl.end.isoformat(),
                 'window_ends_at': sl.window_end.isoformat(), 'price_cents': pkg['price_cents'], 'mode': mode,
+                'timezone': str(timeutil.TZ),
                 'estimate_notice': 'Início estimado: pode ser antecipado se a fila andar; nunca é atrasado após a confirmação.'
                 if mode == 'queue' else 'Horário fixo reservado após a confirmação do pagamento.'}
 

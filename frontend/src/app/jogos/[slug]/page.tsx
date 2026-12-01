@@ -26,7 +26,7 @@ type Detail = G & { rate_cents_per_minute: number; description: string; age_rati
   packages: { minutes: number; price_cents: number; promotion: boolean }[]; availability: { server_time: string; notice: string; consoles: ConsoleAvail[] };
   public_stream: { provider: 'twitch' | 'kick' | 'external'; channel_name: string | null; external_url: string | null; status: string } | null;
   is_favorite: boolean; commercially_licensed: boolean; cancellation_policy: { title: string; body: string; version: string } | null };
-type Quote = { available: boolean; message?: string; console_name?: string; starts_at?: string; ends_at?: string; price_cents?: number; estimate_notice?: string };
+type Quote = { available: boolean; error?: boolean; message?: string; console_name?: string; starts_at?: string; ends_at?: string; price_cents?: number; estimate_notice?: string; timezone?: string };
 
 export default function GamePage() {
   const { slug } = useParams<{ slug: string }>();
@@ -92,17 +92,19 @@ export default function GamePage() {
     ? new URLSearchParams({ minutes: String(selectedMinutes), mode, ...(mode === 'scheduled' ? { start_at: startLocal + ':00-03:00' } : {}) }).toString() : '';
   useEffect(() => {
     if (!quoteKey) return;
-    let active = true;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      get<Quote>(`/catalog/games/${slug}/quote?${quoteKey}`).then((value) => {
-        if (active) setQuote({ key: quoteKey, value });
-      }).catch(() => {
-        if (active) setQuote({ key: quoteKey, value: { available: false, message: 'Não foi possível calcular a cotação.' } });
+      get<Quote>(`/catalog/games/${slug}/quote?${quoteKey}`, { signal: controller.signal }).then((value) => {
+        if (!controller.signal.aborted) setQuote({ key: quoteKey, value });
+      }).catch((e) => {
+        if (controller.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return;
+        setQuote({ key: quoteKey, value: { available: false, error: true, message: 'Não foi possível consultar o próximo horário disponível. Tente novamente.' } });
       });
     }, 180);
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { controller.abort(); window.clearTimeout(timer); };
   }, [quoteKey, slug]);
   const quote = quoteResult?.key === quoteKey ? quoteResult?.value : undefined;
+  const quoteLoading = Boolean(quoteKey) && !quote;
 
 
   async function reserve() {
@@ -133,9 +135,6 @@ export default function GamePage() {
   </div>;
   const total = quote?.available ? quote.price_cents : byMinute && selectedMinutes > 0
     ? g.rate_cents_per_minute * selectedMinutes : undefined;
-  const previousStart = quote?.starts_at ?? (mode === 'queue' && quoteResult?.key.includes('mode=queue') ? quoteResult.value.starts_at : undefined);
-  const previewEnd = previousStart && selectedMinutes > 0
-    ? new Date(Date.parse(previousStart) + selectedMinutes * 60000).toISOString() : undefined;
   const rate = total !== undefined && selectedMinutes > 0 ? total / selectedMinutes : undefined;
   const artwork = [g.cover_url, g.banner_url].find((url) => url && !failedArt.includes(url));
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
@@ -191,7 +190,7 @@ export default function GamePage() {
           {!queueEnabled && !scheduledEnabled && <Alert kind="warn">Compras temporariamente indisponíveis.</Alert>}
           <div className="booking-options" role="radiogroup" aria-label="Tipo de reserva">
             {queueEnabled && <div className="booking-option">
-              <label className="check"><input type="radio" name="booking-mode" checked={mode === 'queue'} onChange={() => setMode('queue')} /><span><b>Informar minutos</b><small>Início estimado pela fila</small></span></label>
+              <label className="check"><input type="radio" name="booking-mode" checked={mode === 'queue'} onChange={() => setMode('queue')} /><span><b>Informar minutos</b><small>Próximo horário disponível (Horário de Brasília)</small></span></label>
               <fieldset className="stack booking-fields" disabled={mode !== 'queue'} aria-label="Informar minutos">
                 <Field label="Quantidade de minutos"
                   hint={byMinute ? `De 1 a ${maximum.toLocaleString('pt-BR')} minutos.` : undefined}
@@ -238,15 +237,19 @@ export default function GamePage() {
           {selectedMinutes > 0 && <div className="card checkout-total" aria-live="polite">
             <div className="spread"><b>{selectedMinutes.toLocaleString('pt-BR')} {selectedMinutes === 1 ? 'minuto' : 'minutos'}</b><strong>{total !== undefined ? moneyWithCents(total) : '—'}</strong></div>
             {rate !== undefined && <span className="small muted">{moneyWithCents(rate)} por minuto</span>}
-            {previousStart && previewEnd && (quote?.available || !quote) && <dl className="kv small">
-              <dt>{!quote ? 'Início previsto na prévia' : mode === 'queue' ? 'Início estimado' : 'Início'}</dt>
-              <dd>{dateTime(previousStart)}</dd>
-              <dt>Término</dt><dd>{dateTime(quote?.ends_at ?? previewEnd)}</dd>
-              {quote?.console_name && <><dt>Console</dt><dd>{quote.console_name}</dd></>}
+            {quoteLoading && <p className="small muted" role="status">Consultando próximo horário disponível…</p>}
+            {quote?.available && quote.starts_at && quote.ends_at && <dl className="kv small">
+              <dt>{mode === 'queue' ? 'Próximo horário disponível' : 'Início'}</dt>
+              <dd>{dateTime(quote.starts_at)}</dd>
+              <dt>Término</dt><dd>{dateTime(quote.ends_at)}</dd>
+              {quote.console_name && <><dt>Console</dt><dd>{quote.console_name}</dd></>}
+              <dt>Fuso da agenda</dt><dd>Horário de Brasília ({quote.timezone || 'America/Fortaleza'})</dd>
             </dl>}
-            {quote?.available && <p className="small muted">{quote.estimate_notice}</p>}
+            {quote?.available && quote.estimate_notice && <p className="small muted">{quote.estimate_notice}</p>}
           </div>}
-          {quote && !quote.available && <p role="status" className="small muted">{quote.message}</p>}
+          {quote && !quote.available && (quote.error
+            ? <Alert kind="error">{quote.message || 'Não foi possível consultar o próximo horário disponível.'}</Alert>
+            : <p role="status" className="small muted">{quote.message}</p>)}
           <div className="stack" style={{ marginTop: 12 }}>
             {features?.coupons_enabled !== false && <Field label="Cupom (opcional)"><input value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} maxLength={30} /></Field>}
             {err && <Alert kind="error">{err}</Alert>}

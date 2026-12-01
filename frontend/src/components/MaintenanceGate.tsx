@@ -2,12 +2,19 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { get } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import LogoIcon from './LogoIcon';
 import { Alert } from './ui';
 import styles from './MaintenanceGate.module.css';
+
+// O jogo só é baixado quando a pessoa pede para jogar.
+const MaintenanceGame = dynamic(() => import('./MaintenanceGame'), {
+  ssr: false,
+  loading: () => <p role="status">Carregando o jogo…</p>,
+});
 
 export type MaintenanceState = {
   state: 'off' | 'scheduled' | 'active';
@@ -27,6 +34,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   const [status, setStatus] = useState<MaintenanceState>();
   const [unavailable, setUnavailable] = useState(false);
   const { me, refresh: refreshAuth } = useAuth();
+  const [playing, setPlaying] = useState(false);
   const pathname = usePathname();
   const superadmin = me?.maintenance_access;
   const authPage = pathname === '/entrar' || pathname === '/mfa';
@@ -59,7 +67,12 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   }, [refreshAuth]);
 
   const active = status?.state === 'active';
-  if ((!authPage && active && !superadmin) || (!authPage && unavailable && !status)) {
+  // Não monte o AppShell nem as páginas antes da primeira resposta: isso expunha
+  // navegação e disparava os efeitos das telas durante a manutenção.
+  if (!authPage && !superadmin && !status && !unavailable) {
+    return <main className={styles.viewport}><p role="status">Verificando disponibilidade…</p></main>;
+  }
+  if (!authPage && !superadmin && (active || (unavailable && !status))) {
     const title = active ? 'Sistema em manutenção' : 'Serviço temporariamente indisponível';
     const message = status?.message
       ?? (active
@@ -69,7 +82,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
 
     return (
       <main className={styles.viewport}>
-        <section className={styles.card} aria-live="polite" aria-labelledby="maintenance-title">
+        <section className={styles.card} aria-labelledby="maintenance-title">
           <header className={styles.header}>
             <div className={styles.brand}>
               <LogoIcon className={styles.brandIcon} />
@@ -81,7 +94,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
             </span>
           </header>
 
-          <div className={styles.body}>
+          <div className={styles.body} aria-live="polite">
             <h1 id="maintenance-title" className={styles.title}>{title}</h1>
             <p className={styles.message}>{message}</p>
           </div>
@@ -111,11 +124,17 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
             </div>
           )}
 
+          {playing ? <MaintenanceGame /> : (
+            <button type="button" className={styles.playButton} onClick={() => setPlaying(true)}>▶ Jogar enquanto espera</button>
+          )}
+
           <div className={styles.footer}>
-            <p className={styles.hint}>Agradecemos pela paciência. Tente novamente em alguns instantes.</p>
-            {active && (me?.roles.includes('superadmin')
-              ? <Link className={styles.authLink} href="/mfa">{me.mfa_enabled ? 'Verificar código' : 'Ativar autenticação em dois fatores'}</Link>
-              : <Link className={styles.authLink} href="/entrar">Entrar</Link>)}
+            <p className={styles.hint}>Agradecemos pela paciência. Volte em alguns instantes.</p>
+            {/* O público não recebe link para nenhuma tela. A equipe entra pelo endereço /entrar;
+                quem já está logado como superadmin ainda precisa concluir o MFA. */}
+            {active && me?.roles.includes('superadmin') && (
+              <Link className={styles.authLink} href="/mfa">{me.mfa_enabled ? 'Verificar código' : 'Ativar autenticação em dois fatores'}</Link>
+            )}
           </div>
         </section>
       </main>
