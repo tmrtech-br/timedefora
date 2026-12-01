@@ -105,6 +105,7 @@ def base(conn) -> None:
     # Em instalações novas, o seed insere os modelos depois da execução das migrations.
     conn.execute((MIGRATIONS_DIR / '030_visual_emails_transacionais.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '049_emails_tema_claro.sql').read_text(encoding='utf-8'))
+    conn.execute((MIGRATIONS_DIR / '066_email_incidente.sql').read_text(encoding='utf-8'))
 
 
 def admin(conn) -> None:
