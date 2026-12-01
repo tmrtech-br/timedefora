@@ -37,7 +37,7 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
   return <dialog className="card policy-dialog" ref={dialog} aria-labelledby={title} onCancel={(e) => { e.preventDefault(); onClose(); }}>
     <header className="policy-dialog-head">
       <span className="policy-dialog-icon"><ShieldCheck size={24} aria-hidden /></span>
-      <div><span className="legal-eyebrow">Antes de reservar</span><h2 id={title}>{policy.title}</h2></div>
+      <div className="policy-dialog-title"><span className="legal-eyebrow">Antes de reservar</span><h2 id={title}>{policy.title}</h2></div>
       <button className="btn sm" type="button" onClick={onClose}>Fechar</button>
     </header>
     <div className="policy-read" aria-hidden><span style={{ width: `${progress}%` }} /></div>
