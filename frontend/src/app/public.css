@@ -289,12 +289,13 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 /* ---------- Aceite da política ao reservar ---------- */
 .policy-dialog { width: min(820px, calc(100% - 28px)); padding: 0; overflow: hidden; flex-direction: column; }
 .policy-dialog[open] { display: flex; }
-.policy-dialog-head { display: flex; align-items: center; gap: 12px; padding: 18px 20px 12px;
+.policy-dialog-head { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 18px 20px 12px;
   background: radial-gradient(120% 160% at 0% 0%, rgba(155, 47, 240, .28), transparent 60%); }
-.policy-dialog-head h2 { margin: 2px 0 0; font-size: 19px; }
-.policy-dialog-head .btn { margin-left: auto; }
+.policy-dialog-title { min-width: 0; flex: 1; }
+.policy-dialog-head h2 { margin: 2px 0 0; font-size: 19px; line-height: 1.3; color: var(--text); overflow-wrap: break-word; }
+.policy-dialog-head .btn { margin-left: auto; flex-shrink: 0; }
 .policy-dialog-icon { display: grid; place-items: center; width: 46px; height: 46px; flex: none; border-radius: 14px; background: #2c1c47; border: 1px solid #673ba0; color: #c790fc; }
-.policy-read { height: 3px; background: var(--line); }
+.policy-read { height: 3px; flex-shrink: 0; background: var(--line); }
 .policy-read span { display: block; height: 100%; background: linear-gradient(90deg, #9b2ff0, #2fe07c); transition: width .2s; }
 .policy-dialog .policy-document { flex: 1; min-height: 0; max-height: min(56vh, 560px); overflow-y: auto; padding: 16px 20px; white-space: normal;
   display: flex; flex-direction: column; gap: 10px; border: 0; margin: 0; }
@@ -307,10 +308,33 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .policy-item p { margin: 0 0 6px; text-align: justify; hyphens: auto; line-height: 1.65; color: #ddd6ef; font-size: 14px; }
 .policy-item p:last-child { margin-bottom: 0; }
 .policy-link { margin: 4px 0 0; }
-.policy-dialog-foot { display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--line); background: var(--bg2); }
+.policy-dialog-foot { display: flex; flex-direction: column; flex-shrink: 0; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--line); background: var(--bg2); }
 .policy-dialog-foot .policy-hint { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .policy-dialog-foot .switch-field > label { align-items: center; }
 .policy-dialog-foot .btn.primary { align-self: flex-start; }
+@media (max-width: 520px) {
+  .policy-dialog .legal-eyebrow { font-size: 12.5px; font-weight: 700; letter-spacing: .08em; line-height: 1.3; color: #e2ccff; max-width: 100%; overflow-wrap: break-word; }
+  .policy-dialog { width: min(820px, calc(100% - 16px)); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .policy-dialog-head { flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 16px 12px; }
+  .policy-dialog-icon { width: 36px; height: 36px; border-radius: 10px; }
+  .policy-dialog-icon svg { width: 19px; height: 19px; }
+  .policy-dialog-head .btn { min-height: 34px; }
+  .policy-dialog-title { order: 3; flex: 1 0 100%; }
+  .policy-dialog-head .legal-eyebrow { display: block; }
+  .policy-dialog-head h2 { margin-top: 4px; font-size: 17px; line-height: 1.3; }
+  .policy-dialog .policy-document { max-height: none; min-height: 120px; padding: 12px 14px; overflow-x: hidden; }
+  .policy-intro, .policy-item p { text-align: start; overflow-wrap: break-word; }
+  .policy-item { padding: 12px; }
+  .policy-item h3 { font-size: 14.5px; line-height: 1.35; overflow-wrap: break-word; }
+  .policy-link { overflow-wrap: break-word; }
+  .policy-dialog-foot { padding: 12px 14px 14px; }
+  .policy-dialog-foot .policy-hint { align-items: flex-start; font-size: 12.5px; line-height: 1.4; }
+  .policy-dialog-foot .policy-hint svg { flex-shrink: 0; margin-top: 2px; }
+  .policy-dialog-foot .switch-field { width: 100%; }
+  .policy-dialog-foot .switch-field > label { align-items: flex-start; gap: 10px; line-height: 1.4; font-size: 13px; }
+  .policy-dialog-foot .switch-field > label > span { min-width: 0; overflow-wrap: break-word; }
+  .policy-dialog-foot .btn.primary { width: 100%; justify-content: center; }
+}
 @media (prefers-reduced-motion: reduce) { .policy-item { animation: none !important; } }
 
 /* ---------- Alugue seu console: acabamento ----------
