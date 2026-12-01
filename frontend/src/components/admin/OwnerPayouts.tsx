@@ -7,7 +7,7 @@ import { post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, useAction } from './common';
-import styles from '../../app/pagamentos/payments.module.css';
+import styles from './OwnerPayouts.module.css';
 
 type Payout = {
   id: string; amount_cents: number; status: string; destination_kind: string | null; destination_masked: string | null;
@@ -38,7 +38,7 @@ export default function OwnerPayouts() {
   const [notes, setNotes] = useState('');
   const { run, msg, busy } = useAction();
   const total = (list.data ?? []).filter((p) => p.status === 'awaiting_manual').reduce((s, p) => s + p.amount_cents, 0);
-  return (<div className="stack">
+  return (<div className={`stack ${styles.root}`}>
     <AdminHeader eyebrow="Financeiro" title="Repasses a proprietários" subtitle="Parte do proprietário de cada sessão concluída sem problemas." />
     <section className="card stack">
       {total > 0 && <div><span className="pill amber">A pagar neste filtro: {money(total)}</span></div>}
