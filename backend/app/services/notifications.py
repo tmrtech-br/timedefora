@@ -61,9 +61,9 @@ def notify(conn, user_id: str, event: str, variables: dict, dedupe: str, link: s
     if _template(conn, template, 'email') is None:
         return
     conn.execute(
-        'insert into notification_deliveries(user_id, channel, event_code, template_code, dedupe_key, to_address, payload) '
-        "values (%s,'email',%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing",
-        (user_id, event, template, f'{dedupe}:email', email_to or user['email'], Jsonb(base)))
+        'insert into notification_deliveries(user_id, channel, event_code, template_code, dedupe_key, to_address, payload, next_attempt_at) '
+        "values (%s,'email',%s,%s,%s,%s,%s,%s) on conflict (dedupe_key) do nothing",
+        (user_id, event, template, f'{dedupe}:email', email_to or user['email'], Jsonb(base), timeutil.now()))
 
 
 def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
