@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import Link from 'next/link';
 import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
@@ -48,12 +49,15 @@ function Config() {
   const [mfa, setMfa] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState('');
   const [recovery, setRecovery] = useState<string[]>([]);
+  const [mfaError, setMfaError] = useState<ApiError | null>(null);
   const [dr, setDr] = useState({ request_type: 'access', details: '' });
   const run = async (fn: () => Promise<unknown>, message: string, kind: 'ok' | 'info' = 'ok') => {
+    setMfaError(null);
     try {
       await fn();
       toast(kind, message);
     } catch (error) {
+      if (error instanceof ApiError && ['mfa_locked', 'recent_login_required', 'mfa_required'].includes(error.code)) setMfaError(error);
       toast('error', error instanceof ApiError ? error.message : 'Não foi possível concluir a ação.');
     }
   };
@@ -119,6 +123,10 @@ function Config() {
             <Field label="Código de 6 dígitos"><input maxLength={6} inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
             <button className="btn primary" onClick={() => run(async () => { const r = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code }); setRecovery(r.recovery_codes); setMfa(null); setCode(''); await refresh(); }, 'Autenticação em dois fatores ativada.')}>Confirmar</button>
           </>}
+          {mfaError && <Alert kind="warn" dismissible={false}><span>{mfaError.message}{' '}
+            {mfaError.code === 'recent_login_required' && <Link href="/entrar?proximo=/configuracoes">Entrar novamente</Link>}
+            {mfaError.code === 'mfa_required' && <Link href="/mfa?proximo=/configuracoes">Confirmar segundo fator</Link>}
+          </span></Alert>}
           {recovery.length > 0 && <Alert kind="warn" dismissible={false}><span>Códigos de recuperação (guarde agora, não serão exibidos de novo): <code>{recovery.join('  ')}</code></span></Alert>}
         </section>}
         <section className="card stack">
