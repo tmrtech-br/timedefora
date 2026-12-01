@@ -615,8 +615,12 @@ class PsnLink(DirectLink):
             except BaseException:
                 self.stop()  # só retorna após o contexto remoto terminar
                 raise
+        except identity.IdentityError:
+            raise
         except (OSError, ValueError, RuntimeError) as exc:
             self.stop()
+            if identity.enabled(t):
+                identity.transport_failure(exc)
             error = LinkError(str(exc) or 'A conexão com o PS4 pela PSN expirou.')
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
             error.retryable = not isinstance(exc, ValueError)
@@ -643,7 +647,7 @@ class PsnLink(DirectLink):
             identity.expected(target)
             store = shared_store(DEFAULT_PATH)
             record = store.get(target.psn_account_id)
-            if record is None or identity.account_id(record.get('account_id')) != identity.expected(target):
+            if record is None or identity.account_id(record.get('account_id'), encoded=True) != identity.expected(target):
                 identity.reject('conta do registro PSN ausente ou divergente')
             options['identity_target'] = target
         ready = asyncio.Event()
@@ -667,9 +671,11 @@ class PsnLink(DirectLink):
                             self.error = ''
                             ready.set()
                             await session.stop_event.wait()
-            except Exception:
+            except identity.IdentityError:
+                raise
+            except Exception as exc:
                 if identity.enabled(target):
-                    identity.reject('conexão PSN recusada; confira a associação de QA')
+                    identity.transport_failure(exc)
                 raise
             finally:
                 if self._controller is not None:

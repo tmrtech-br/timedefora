@@ -45,8 +45,8 @@ def guarded(fn):
                 return await fn(self, target, *args, **kwargs)
             except IdentityError:
                 raise
-            except Exception:
-                reject('operação protegida recusada')
+            except Exception as exc:
+                transport_failure(exc)
             finally:
                 _protected_logs.reset(token)
     else:
@@ -60,8 +60,8 @@ def guarded(fn):
                 return fn(self, target, *args, **kwargs)
             except IdentityError:
                 raise
-            except Exception:
-                reject('operação protegida recusada')
+            except Exception as exc:
+                transport_failure(exc)
             finally:
                 _protected_logs.reset(token)
     return wrapped
@@ -69,6 +69,15 @@ def guarded(fn):
 
 class IdentityError(ValueError):
     retryable = False
+
+
+def transport_failure(exc):
+    """Sanitize transport failures without turning them into identity refusals."""
+    # Import at call time: links itself imports this module.
+    from .links import LinkError
+    error = LinkError('Falha de transporte na conexão protegida de QA.')
+    error.retryable = getattr(exc, 'retryable', not isinstance(exc, ValueError))
+    raise error from None
 
 
 def reject(reason):
