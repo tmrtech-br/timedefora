@@ -37,19 +37,31 @@ async function fits(dialog: Locator) {
     const rect = el.getBoundingClientRect();
     const close = el.querySelector('button')!.getBoundingClientRect();
     const title = el.querySelector('h2')!.getBoundingClientRect();
-    const body = el.lastElementChild!;
+    const body = el.querySelector('[class*="actionsBody"]')!;
+    const bodyRect = body.getBoundingClientRect();
     return { top: rect.top, bottom: rect.bottom, height: innerHeight, closeTop: close.top, closeBottom: close.bottom,
-      titleTop: title.top, titleBottom: title.bottom, width: el.clientWidth, scrollWidth: el.scrollWidth,
+      titleTop: title.top, titleBottom: title.bottom, bodyTop: bodyRect.top, width: el.clientWidth, scrollWidth: el.scrollWidth,
       bodyWidth: body.clientWidth, bodyScrollWidth: body.scrollWidth };
   });
   expect(dimensions.top).toBeGreaterThanOrEqual(0);
   expect(dimensions.bottom).toBeLessThanOrEqual(dimensions.height);
   expect(dimensions.closeTop).toBeGreaterThanOrEqual(dimensions.top);
-  expect(dimensions.closeBottom).toBeLessThanOrEqual(dimensions.bottom);
+  expect(dimensions.closeBottom).toBeLessThanOrEqual(dimensions.bodyTop);
   expect(dimensions.titleTop).toBeGreaterThanOrEqual(dimensions.top);
-  expect(dimensions.titleBottom).toBeLessThanOrEqual(dimensions.bottom);
+  expect(dimensions.titleBottom).toBeLessThanOrEqual(dimensions.bodyTop);
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
   expect(dimensions.bodyScrollWidth).toBeLessThanOrEqual(dimensions.bodyWidth);
+  return dimensions.width;
+}
+
+async function rightGap(row: Locator) {
+  return row.evaluate(el => {
+    const rowRight = el.getBoundingClientRect().right;
+    const maxChildRight = Math.max(...Array.from(el.children)
+      .filter(child => getComputedStyle(child).display !== 'none')
+      .map(child => child.getBoundingClientRect().right));
+    return rowRight - maxChildRight;
+  });
 }
 
 for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 }]) {
@@ -62,23 +74,28 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
       const recent = dialog.getByRole('tab', { name: 'Uso recente', exact: true });
       await expect(weekly).toHaveAttribute('aria-selected', 'true');
       const weekPanel = dialog.getByRole('tabpanel', { name: 'Ocupação semanal', exact: true });
+      await expect(weekPanel.getByText(/fuso de Fortaleza/)).toHaveCount(1);
       await expect(weekPanel.getByText('Cheia', { exact: true })).toHaveCount(42);
+      expect(await rightGap(weekPanel.getByRole('listitem').first())).toBeLessThanOrEqual(2);
       await weekPanel.getByRole('button', { name: 'Próxima semana' }).click();
       await expect(weekPanel.getByText('Sem ocupação', { exact: true })).toHaveCount(7);
       await weekPanel.getByRole('button', { name: 'Semana anterior' }).click();
       await weekPanel.getByText('Cheia', { exact: true }).last().scrollIntoViewIfNeeded();
-      await fits(dialog);
+      const dialogWidth = await fits(dialog);
+      if (viewport.width === 1400) expect(dialogWidth).toBeLessThanOrEqual(760);
       await weekly.focus();
       await page.keyboard.press('ArrowRight');
       await expect(recent).toBeFocused();
       await expect(recent).toHaveAttribute('aria-selected', 'true');
       const report = dialog.getByRole('tabpanel', { name: 'Uso recente', exact: true });
       await expect(weekPanel).toBeHidden();
+      await expect(report.getByText(/fuso de Fortaleza/)).toHaveCount(1);
       await expect(report.getByRole('listitem')).toHaveCount(43);
       expect(requests()).toBe(1);
       await expect(report.getByText('29/11 10:00–02/12 00:00', { exact: true })).toBeVisible();
       // Cada registro ocupa uma única linha, também no celular; os nomes podem ser expandidos.
       const row = report.getByRole('listitem').first();
+      expect(await rightGap(row)).toBeLessThanOrEqual(2);
       const lines = await report.getByRole('listitem').evaluateAll(items => items.map(el => ({
         height: el.getBoundingClientRect().height, lineHeight: parseFloat(getComputedStyle(el).lineHeight),
       })));
