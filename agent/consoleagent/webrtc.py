@@ -229,6 +229,10 @@ class WebRtcHub:
                     return
                 last_probe = 0.0
 
+                @channel.on('close')
+                def _control_closed():
+                    asyncio.create_task(entry['control'].stop())
+
                 @channel.on('message')
                 def _message(payload):
                     nonlocal last_probe
@@ -242,6 +246,8 @@ class WebRtcHub:
                             channel.send(json.dumps({'pong': int(stamp)}))
                         return
                     entry['control'].submit(payload)
+                    if entry['control'].closed:
+                        channel.close()
 
         @pc.on('connectionstatechange')
         async def _state():
@@ -318,11 +324,12 @@ class WebRtcHub:
         e = self.peers.get(console_id)
         if not e or (session_id and e['session_id'] != session_id):
             return
-        self.peers.pop(console_id, None)
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
         if e.get('control') is not None:
-            asyncio.create_task(e['control'].stop())
+            await e['control'].stop()
+        if self.peers.get(console_id) is e:
+            self.peers.pop(console_id, None)
         for t in (e['video'], e['audio']):
             if t is not None:
                 try:
