@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Wifi } from 'lucide-react';
 import { post } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
+import { classifyDownload, type DownloadChunk, windowedMbps, type WindowedMbpsResult } from '@/lib/networkMeasure';
 import { Alert } from './ui';
 
 export type NetworkTestStatus = 'idle' | 'running' | 'good' | 'poor' | 'inconclusive';
@@ -16,13 +17,11 @@ export type NetworkTestResult = {
 };
 
 const SPEED_CDN = 'https://speed.cloudflare.com';
-const MAX_TOTAL_BYTES = 20_000_000;
-const MIN_SAMPLE_BYTES = 1024;
-const MIN_SAMPLE_MS = 100;
+const MAX_TOTAL_BYTES = 40_000_000;
 const WARMUP_MS = 500;
-const SUFFICIENT_POST_WARMUP_MS = 1000;
-const SUFFICIENT_POST_WARMUP_BYTES = 500_000;
-const MAX_DURATION_MS = 3500;
+const BUCKET_MS = 250;
+const USEFUL_WINDOW_MS = 3000;
+const MAX_DURATION_MS = 8000;
 const CACHE_KEY = 'locaplay_network_test_v1';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -44,7 +43,7 @@ function getDownloadProfile(): { streams: number; streamBytes: number; maxTotalB
   if (effectiveType === '3g') {
     return { streams: 2, streamBytes: 3_000_000, maxTotalBytes: 6_000_000 };
   }
-  return { streams: 4, streamBytes: 5_000_000, maxTotalBytes: MAX_TOTAL_BYTES };
+  return { streams: 4, streamBytes: 10_000_000, maxTotalBytes: MAX_TOTAL_BYTES };
 }
 
 function readCachedResult(): NetworkTestResult | null {
@@ -68,8 +67,6 @@ function writeCachedResult(result: NetworkTestResult): void {
   }
 }
 
-const toMbps = (bytes: number, ms: number) => (bytes * 8) / (Math.max(ms, 1) / 1000) / 1e6;
-
 async function measureLatency(): Promise<{ rttMs: number; jitterMs: number }> {
   const rtts: number[] = [];
   for (let i = 0; i < 6; i++) {
@@ -84,27 +81,28 @@ async function measureLatency(): Promise<{ rttMs: number; jitterMs: number }> {
   return { rttMs: Math.round(avg), jitterMs: Math.round(jitter) };
 }
 
-async function measureDownload(): Promise<number> {
+async function measureDownload(): Promise<WindowedMbpsResult> {
   const { streams, streamBytes, maxTotalBytes } = getDownloadProfile();
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), MAX_DURATION_MS);
-  const startedAt = performance.now();
+  const chunks: DownloadChunk[] = [];
+  let firstByteAt: number | null = null;
   let totalBytes = 0;
-  let postWarmupBytes = 0;
-  let warmupEndAt: number | null = null;
+  let capReached = false;
 
   const recordChunk = (len: number): boolean => {
-    totalBytes += len;
+    if (len <= 0) return false;
     const now = performance.now();
-    if (now - startedAt >= WARMUP_MS) {
-      if (warmupEndAt === null) warmupEndAt = now;
-      postWarmupBytes += len;
+    if (firstByteAt === null) firstByteAt = now;
+    totalBytes += len;
+    chunks.push({ t: now, bytes: len });
+    const usefulElapsed = now - (firstByteAt + WARMUP_MS);
+    if (totalBytes >= maxTotalBytes) {
+      capReached = usefulElapsed < USEFUL_WINDOW_MS;
+      controller.abort();
+      return true;
     }
-    const sufficientSample =
-      warmupEndAt !== null &&
-      now - warmupEndAt >= SUFFICIENT_POST_WARMUP_MS &&
-      postWarmupBytes >= SUFFICIENT_POST_WARMUP_BYTES;
-    if (totalBytes >= maxTotalBytes || sufficientSample) {
+    if (usefulElapsed >= USEFUL_WINDOW_MS) {
       controller.abort();
       return true;
     }
@@ -142,15 +140,7 @@ async function measureDownload(): Promise<number> {
     window.clearTimeout(timer);
   }
 
-  const finishedAt = performance.now();
-  const totalElapsed = finishedAt - startedAt;
-  if (totalBytes < MIN_SAMPLE_BYTES || totalElapsed < MIN_SAMPLE_MS) {
-    throw new Error('sample_too_short');
-  }
-  if (postWarmupBytes >= MIN_SAMPLE_BYTES && warmupEndAt !== null && finishedAt - warmupEndAt >= MIN_SAMPLE_MS) {
-    return Math.round(toMbps(postWarmupBytes, finishedAt - warmupEndAt) * 10) / 10;
-  }
-  return Math.round(toMbps(totalBytes, totalElapsed) * 10) / 10;
+  return windowedMbps(chunks, firstByteAt, WARMUP_MS, BUCKET_MS, capReached);
 }
 
 export default function NetworkTest({
@@ -200,18 +190,29 @@ export default function NetworkTest({
     let next: NetworkTestResult;
     try {
       const { rttMs, jitterMs } = await measureLatency();
-      const mbps = await measureDownload();
-      const downloadOk = mbps >= minDownload;
-      const latencyHigh = rttMs > maxRtt || jitterMs > maxJitter;
-      next = {
-        status: downloadOk ? 'good' : 'poor',
-        mbps,
-        rttMs,
-        jitterMs,
-        ...(downloadOk && latencyHigh
-          ? { reason: 'Latência ou variação acima do recomendado (medida inclui o servidor).' }
-          : {}),
-      };
+      const dl = await measureDownload();
+      const classification = classifyDownload(dl, minDownload);
+      if (classification === 'inconclusive' || dl.mbps === null) {
+        next = {
+          status: 'inconclusive',
+          mbps: null,
+          rttMs: null,
+          jitterMs: null,
+          reason: 'Não foi possível concluir a medição com segurança.',
+        };
+      } else {
+        const downloadOk = classification === 'good';
+        const latencyHigh = rttMs > maxRtt || jitterMs > maxJitter;
+        next = {
+          status: classification,
+          mbps: dl.mbps,
+          rttMs,
+          jitterMs,
+          ...(downloadOk && latencyHigh
+            ? { reason: 'Tempo de resposta do servidor ou variação acima do recomendado.' }
+            : {}),
+        };
+      }
     } catch {
       next = {
         status: 'inconclusive',
@@ -251,7 +252,7 @@ export default function NetworkTest({
   const pill =
     result?.status === 'good'
       ? highLatency
-        ? { tone: 'amber', text: 'Download ok · latência alta' }
+        ? { tone: 'amber', text: 'Download ok · tempo de resposta alto' }
         : { tone: 'green', text: 'Ótima para jogar' }
       : result?.status === 'poor'
         ? { tone: 'amber', text: 'Abaixo do recomendado' }
@@ -272,13 +273,15 @@ export default function NetworkTest({
       <div className="small" aria-live="polite">
         {result && !busy && result.status !== 'inconclusive' && (
           <div>
-            Download <b>{result.mbps} Mbps</b> · Latência <b>{result.rttMs} ms</b> · Variação <b>{result.jitterMs} ms</b>
+            Download <b>{result.mbps} Mbps</b> · Tempo de resposta do servidor <b>{result.rttMs} ms</b>{' '}
+            <span className="dim">(mede um pedido HTTPS até a plataforma, não é o ping do medidor de velocidade)</span> · Variação{' '}
+            <b>{result.jitterMs} ms</b>
           </div>
         )}
         {highLatency && !busy && (
           <div style={{ marginTop: 6 }}>
             <Alert inline kind="warn">
-              Você pode jogar mesmo assim, mas a latência ou variação ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms) — a qualidade pode ser afetada, com travamentos ou atraso nos comandos (essa medida inclui o servidor e a rota até ele). Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
+              Você pode jogar mesmo assim, mas o tempo de resposta do servidor ou a variação ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms) — a qualidade pode ser afetada, com travamentos ou atraso nos comandos (essa medida inclui o servidor e a rota até ele). Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
@@ -297,7 +300,7 @@ export default function NetworkTest({
           </div>
         )}
         <div className="dim" style={{ marginTop: 4 }}>
-          Valores recomendados (não impedem de jogar): {minDownload} Mbps de download · até {maxRtt} ms de latência · até {maxJitter} ms de variação. Perda de pacotes: não medida pelo navegador nesta etapa.
+          Valores recomendados (não impedem de jogar): {minDownload} Mbps de download · até {maxRtt} ms de tempo de resposta · até {maxJitter} ms de variação. Perda de pacotes: não medida pelo navegador nesta etapa.
         </div>
       </div>
     </div>
