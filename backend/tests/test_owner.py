@@ -360,7 +360,10 @@ def _approved_owner_console(world, freeze, username='dono_teste'):
             'agent_id': None, 'label': f'conta-{username}', 'status': 'linked',
             'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}'),
         })
-    cid = api.post('/owner/consoles', json={'code': f'TST-{username[:6].upper()}', 'name': 'PS4 teste', 'platform_code': 'PS4'}).json()['id']
+    code = f"TST-{username.upper().replace('_', '-')[:6]}"
+    created = api.post('/owner/consoles', json={'code': code, 'name': 'PS4 teste', 'platform_code': 'PS4'})
+    assert created.status_code == 201, created.text
+    cid = created.json()['id']
     assert api.put(f'/owner/consoles/{cid}/availability', json={'min_minutes': 10, 'max_minutes': 60, 'rate_unit': 'minute', 'rate_cents': 100}).status_code == 200
     assert api.post(f'/owner/consoles/{cid}/games', json={'game_id': str(world['game']['id']), 'starts_at': at(3, 8).isoformat(), 'ends_at': at(3, 12).isoformat()}).status_code == 201
     assert api.put(f'/owner/consoles/{cid}/connection-settings', json={'console_identifier': 'PS4-TESTE', 'resolution': '720p', 'fps': 30}).status_code == 200
@@ -406,7 +409,7 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
                         where console_id=%s''', (agent, now, now, now, now, now, cid))
         acc2 = insert(conn, 'psn_accounts', {
             'agent_id': agent, 'label': 'conta-2', 'status': 'linked',
-            'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}'),
+            'owner_user_id': user['id'],
         })
 
     assert api.get(f'/owner/consoles/{cid}/review').json()['tests_validated'] is True
@@ -440,15 +443,17 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
 
 def test_proposta_em_console_nunca_aprovado_invalida_apenas_quando_muda(world):
     from app.core.db import insert
-    from app.core import timeutil
+    from app.core import security, timeutil
 
     api, user = _owner('nunca_aprovado')
-    cid = api.post('/owner/consoles', json={'code': 'NUNCA-01', 'name': 'PS4 novo', 'platform_code': 'PS4'}).json()['id']
+    created = api.post('/owner/consoles', json={'code': 'NUNCA-01', 'name': 'PS4 novo', 'platform_code': 'PS4'})
+    assert created.status_code == 201, created.text
+    cid = created.json()['id']
     assert api.put(f'/owner/consoles/{cid}/connection-settings', json={'console_identifier': 'PS4-1', 'resolution': '720p', 'fps': 30}).status_code == 200
     now = timeutil.now()
     with tx() as conn:
-        acc1 = insert(conn, 'psn_accounts', {'agent_id': None, 'label': 'psn-1', 'status': 'linked', 'owner_user_id': user['id']})
-        acc2 = insert(conn, 'psn_accounts', {'agent_id': None, 'label': 'psn-2', 'status': 'linked', 'owner_user_id': user['id']})
+        acc1 = insert(conn, 'psn_accounts', {'agent_id': None, 'label': 'psn-1', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
+        acc2 = insert(conn, 'psn_accounts', {'agent_id': None, 'label': 'psn-2', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
         conn.execute('''update console_connection_configs
                         set method='remote_play_native', network_route='internet_psn', console_identifier='PS4-1',
                             resolution='720p', fps=30, bitrate_kbps=6000, standby_after_session=true, keep_awake_minutes=15,
