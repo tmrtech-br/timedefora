@@ -1,6 +1,6 @@
 """Testes M-004: diagnóstico em sessão, contexto técnico, anexos privados, retenção e LGPD."""
 import io
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from PIL import Image
@@ -62,6 +62,16 @@ def test_session_ticket_keeps_session_active_and_discards_forbidden_data(world, 
     api = login(u)
     rid, sid = _start_active_session(api, world)
 
+    # Prepara amostra conhecida do servidor em console_health_samples para o console da reserva
+    srv_checked_at = at(2, 8, 5)
+    with tx() as conn:
+        conn.execute('delete from console_health_samples where console_id=%s', (world['console']['id'],))
+        conn.execute(
+            '''insert into console_health_samples(console_id, agent_id, status, fps, rtt_ms, checked_at)
+               values (%s, %s, %s, %s, %s, %s)''',
+            (world['console']['id'], world['agent']['id'], 'degraded', 45, 32, srv_checked_at),
+        )
+
     # Sem technical_context durante sessão -> 422
     bad = api.post('/support/tickets', json={
         'subject': 'Sessão travando',
@@ -108,7 +118,12 @@ def test_session_ticket_keeps_session_active_and_discards_forbidden_data(world, 
     ctx = detail['technical_context']
     assert ctx['game'] == 'GTA VI'
     assert ctx['webrtc'] == {'fps': 60, 'rtt_ms': 18}
-    assert 'console_health' not in ctx
+    assert 'console_health' in ctx
+    assert ctx['console_health']['status'] == 'degraded'
+    assert ctx['console_health']['fps'] == 45
+    assert ctx['console_health']['rtt_ms'] == 32
+    assert datetime.fromisoformat(ctx['console_health']['checked_at']) == srv_checked_at
+    assert ctx['console_health'] != {'status': 'offline', 'fps': 1, 'rtt_ms': 999}
     for forbidden_key in ('input_token', 'cookie', 'psn_id', 'ip', 'sdp'):
         assert forbidden_key not in ctx
     assert 'ip' not in ctx['webrtc']
