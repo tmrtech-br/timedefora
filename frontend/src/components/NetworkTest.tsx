@@ -236,11 +236,12 @@ export default function NetworkTest({
       setResult(cached);
       setStatus(cached.status);
       onStatusRef.current?.(cached.status, cached);
+      void persist(cached);
       return;
     }
     if (getConnection()?.saveData) return;
     void run();
-  }, [autoRun, run]);
+  }, [autoRun, persist, run]);
 
   const busy = status === 'running';
   const highLatency =

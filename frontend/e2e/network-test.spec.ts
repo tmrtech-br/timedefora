@@ -78,6 +78,7 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
 
 async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | 'high_latency') {
   let savedTests = 0;
+  const postedPayloads: Array<Record<string, unknown>> = [];
   let checkoutCalls = 0;
   let pingCount = 0;
   let downloadCount = 0;
@@ -117,6 +118,7 @@ async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | '
     if (path === `/api/reservations/${RES_ID}/waiting-room`) return route.fulfill({ json: makeReservation('confirmed') });
     if (path === `/api/reservations/${RES_ID}/network-test`) {
       savedTests++;
+      postedPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
       return route.fulfill({ json: { ok: true } });
     }
     if (path === `/api/reservations/${RES_ID}/checkout`) {
@@ -128,6 +130,7 @@ async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | '
 
   return {
     savedTests: () => savedTests,
+    postedPayloads: () => postedPayloads,
     checkoutCalls: () => checkoutCalls,
     pingCount: () => pingCount,
     downloadCount: () => downloadCount,
@@ -163,6 +166,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       expect(m.downloadCount()).toBeGreaterThan(downloadsAfterFirst);
       expect(m.parallelMeasurement()).toBe(false);
 
+      const savedBeforeWaitingRoom = m.savedTests();
+      const lastCheckoutPayload = m.postedPayloads().at(-1);
       const pingsBeforeWaitingRoom = m.pingCount();
       const downloadsBeforeWaitingRoom = m.downloadCount();
 
@@ -170,6 +175,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
       expect(m.checkoutCalls()).toBe(1);
       await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      await expect.poll(() => m.savedTests()).toBe(savedBeforeWaitingRoom + 1);
+      expect(m.postedPayloads().at(-1)).toEqual({
+        ...lastCheckoutPayload,
+        source: 'waiting_room',
+      });
       expect(m.pingCount()).toBe(pingsBeforeWaitingRoom);
       expect(m.downloadCount()).toBe(downloadsBeforeWaitingRoom);
     });
