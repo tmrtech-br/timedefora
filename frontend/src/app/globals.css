@@ -197,7 +197,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .waiting-card-countdown { grid-area: countdown; }
 .waiting-card-prep { grid-area: prep; }
 .waiting-card-live { grid-area: live; }
-.waiting-card-policy { grid-area: policy; }
+.waiting-card-policy { grid-area: policy; display: flex; flex-direction: column; gap: 14px; }
+.waiting-section { display: flex; flex-direction: column; gap: 8px; }
+.waiting-section + .waiting-section { padding-top: 12px; border-top: 1px solid var(--line); }
+.waiting-section h3 { margin: 0; font-size: 15px; }
+.waiting-summary { margin: 0; }
+.waiting-policy-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--muted); line-height: 1.45; }
+.waiting-help-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.waiting-cancel-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.waiting-cancel-footer p { margin: 0; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .limited-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; }

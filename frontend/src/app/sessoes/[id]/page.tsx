@@ -17,7 +17,7 @@ import RequireAuth from '@/components/RequireAuth';
 import { Alert, ErrorBox, Field, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
-import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, money, moneyWithCents, time } from '@/lib/format';
+import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesLabel, money, moneyWithCents, shortRange, time } from '@/lib/format';
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
@@ -124,6 +124,11 @@ function Room() {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx(); const o = ctx.createOscillator(); o.frequency.value = 440; o.connect(ctx.destination); o.start(); setTimeout(() => { o.stop(); ctx.close(); setAudioOk(true); }, 400);
   }
+  const policyLines = r.allocation_policy
+    ? r.allocation_policy.replace(/([.!?])\s+/g, '$1\n').split(/\n+/).map((s) => s.trim()).filter(Boolean)
+    : [];
+  const canCancelForm = r.status === 'confirmed' && !prepExpired && !r.cancellation_request;
+  const showCancelFooter = canCancelForm || !!r.cancellation_request || !!msg;
   return (
     <div className="stack">
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
@@ -176,18 +181,50 @@ function Room() {
           </div>
         </section>
         <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
-        <section className="card small waiting-card-policy"><h3>Política de alocação</h3><p className="muted">{r.allocation_policy}</p>
-        {r.status === 'confirmed' && !prepExpired && !r.cancellation_request && (
-          <div className="stack" style={{ maxWidth: 520 }}>
-            <Field label="Solicitar cancelamento (motivo)" hint="Informe pelo menos três caracteres."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-            {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
-            <button className="btn danger" disabled={cancelling || reason.trim().length < 3} onClick={cancel}>
-              {cancelling ? 'Enviando…' : 'Solicitar cancelamento'}
-            </button>
-          </div>)}
-        {r.cancellation_request && <p>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</p>}
-        {msg && <Alert inline kind="ok">{msg}</Alert>}
-        {confirmation}
+        <section className="card small waiting-card-policy">
+          <div className="waiting-section">
+            <h3>Sua reserva</h3>
+            <dl className="kv waiting-summary">
+              <dt>Código</dt><dd>{r.code}</dd>
+              <dt>Jogo</dt><dd>{r.game.title}</dd>
+              <dt>Console</dt><dd>{r.console_name}</dd>
+              <dt>Data e horário</dt><dd>{shortRange(r.starts_at, r.ends_at)}</dd>
+              <dt>Duração</dt><dd>{minutesLabel(r.minutes)}</dd>
+              <dt>Valor total</dt><dd>{moneyWithCents(r.total_cents)}</dd>
+              {r.discount_cents > 0 && <><dt>Desconto</dt><dd>-{moneyWithCents(r.discount_cents)}</dd></>}
+            </dl>
+          </div>
+          <div className="waiting-section">
+            <h3>Política de alocação</h3>
+            {policyLines.length > 0 && (
+              <ul className="waiting-policy-list">
+                {policyLines.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            )}
+          </div>
+          <div className="waiting-section">
+            <h3>Precisa de ajuda?</h3>
+            <div className="waiting-help-links">
+              <Link className="btn sm" href="/suporte">Suporte</Link>
+              <Link className="btn sm" href="/politica-cancelamento">Cancelamento e reembolso</Link>
+            </div>
+          </div>
+          {showCancelFooter && (
+            <div className="waiting-cancel-footer">
+              {canCancelForm && (
+                <div className="stack">
+                  <Field label="Solicitar cancelamento (motivo)" hint="Informe pelo menos três caracteres."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+                  {cancelError && <Alert inline kind="error">{cancelError}</Alert>}
+                  <button className="btn danger" disabled={cancelling || reason.trim().length < 3} onClick={cancel}>
+                    {cancelling ? 'Enviando…' : 'Solicitar cancelamento'}
+                  </button>
+                </div>
+              )}
+              {r.cancellation_request && <p>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</p>}
+              {msg && <Alert inline kind="ok">{msg}</Alert>}
+            </div>
+          )}
+          {confirmation}
         </section>
       </div>
     </div>
