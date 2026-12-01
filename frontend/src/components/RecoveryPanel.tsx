@@ -70,10 +70,10 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
         {opts.suggestions.map((g, i) => (
           <button key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} disabled={busy} onClick={() => reschedule(g)}>
             {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
-            Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})
+            <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
           </button>))}
         {opts.refund_cents > 0 && <button className="btn" disabled={busy} onClick={refund}>
-          <Undo2 size={16} aria-hidden />Prefiro o estorno de {money(opts.refund_cents)} via Pix</button>}
+          <Undo2 size={16} aria-hidden /><span>Prefiro o estorno de {money(opts.refund_cents)} via Pix</span></button>}
       </>}
     </section>
   );

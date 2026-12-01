@@ -179,8 +179,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 
 /* ---------------------------------------------------------------- componentes comuns */
 .page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
+.page-header > div { min-width: 0; max-width: 100%; }
 .page-header h1 { margin: 0; font-size: 26px; font-weight: 700; }
-.page-header p { margin: 4px 0 0; color: var(--muted); }
+.page-header p { margin: 4px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 .card { background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 .card h2 { margin: 0 0 12px; font-size: 18px; } .card h3 { margin: 0 0 10px; font-size: 16px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -220,6 +221,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .btn.cyan { border-color: rgba(41, 214, 240, .6); color: #8ff0ff; }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
 .btn.block { width: 100%; }
+.recovery-panel { min-width: 0; overflow-wrap: anywhere; }
+.recovery-panel .btn { width: 100%; min-width: 0; height: auto; min-height: 44px; padding: 10px 16px; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.recovery-panel .btn svg { flex-shrink: 0; }
+.recovery-panel .btn > span { min-width: 0; overflow-wrap: anywhere; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #d9d3ec; }
 .field input, .field select, .field textarea { height: 42px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: #0f0c20; color: var(--text); font-size: 14px; }
 .field textarea { height: auto; min-height: 90px; padding: 10px 12px; resize: vertical; }
