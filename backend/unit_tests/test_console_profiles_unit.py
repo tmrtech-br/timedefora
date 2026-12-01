@@ -1,0 +1,65 @@
+"""Decisões de identidade sem banco, rede ou serviços."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.core.errors import AppError
+from app.services.profile_policy import normalize_account, deadline, require_testable, public_profile, require_current_material
+
+
+@pytest.mark.parametrize('raw', ['0', '-1', 'abc', str(2**64), '', None])
+def test_reject_invalid_identity_without_echo(raw):
+    with pytest.raises(AppError) as error:
+        normalize_account(raw)
+    assert error.value.code == 'invalid_profile_account'
+    assert error.value.message == 'Conta Sony inválida. Refaça o vínculo PSN.'
+
+
+def test_account_normalization_and_seven_days():
+    assert normalize_account('00042') == '42'
+    assert normalize_account('KgAAAAAAAAA=') == '42'
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert deadline(start) == start + timedelta(days=7)
+
+
+@pytest.mark.parametrize('state', ['proposto', 'suspenso', 'retirado', None])
+def test_stale_or_unapproved_profile_cannot_consume_local_script(state):
+    with pytest.raises(AppError):
+        require_testable({'profile_version': 2, 'version': 1, 'state': state, 'is_current': True})
+
+
+def test_approved_current_profile_can_test_but_legacy_is_unchanged():
+    require_testable({'profile_version': 0})
+    require_testable({'profile_version': 2, 'version': 2, 'state': 'aprovado_para_teste', 'is_current': True})
+
+
+def test_public_projection_never_exposes_account_secret():
+    data = public_profile({'id': 'synthetic', 'version': 2, 'expected_account_enc': 'secret',
+                           'expected_account_hash': 'digest', 'display_name': 'QA', 'state': 'proposto'})
+    assert data['display_name'] == 'QA'
+    assert not any('account' in key for key in data)
+
+
+@pytest.mark.parametrize('material', [None, {}, {'profile_version': 2},
+    {'profile_version': 2, 'steps': []}, {'profile_version': 1, 'steps': ['cross']},
+    {'profile_version': 1, 'title_id': 'CUSA00001'}])
+def test_a16_no_missing_stale_or_empty_material_can_fall_back_to_local_config(material):
+    with pytest.raises(AppError) as error:
+        require_current_material(2, material)
+    assert error.value.code == 'stale_profile_material'
+
+
+@pytest.mark.parametrize('material', [{'profile_version': 2, 'steps': ['cross']},
+                                     {'profile_version': 2, 'title_id': 'CUSA00001'}])
+def test_current_explicit_material_is_usable(material):
+    require_current_material(2, material)
+
+
+def test_off_still_allows_missing_material():
+    require_current_material(0, None)
+
+
+@pytest.mark.parametrize('value', ['AAAAAAAAAAA=', 'KgAAAAAAAAA', 'KgAAAAAAAAA=\n', 'YWJj', '18446744073709551616'])
+def test_malformed_or_zero_encoded_identity_is_refused(value):
+    with pytest.raises(AppError):
+        normalize_account(value)

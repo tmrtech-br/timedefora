@@ -1,0 +1,61 @@
+"""F2A: proposta do titular e revisão da equipe; sem API de atestado físico."""
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..core.db import tx
+from ..core.deps import Principal, require_role
+from ..services import console_profiles as profiles
+from .common import jsonable
+from .owner import enrolled_owner
+
+owner_router = APIRouter(prefix='/owner/consoles/{console_id}/profile', tags=['owner'])
+admin_router = APIRouter(prefix='/admin/consoles/{console_id}/profile', tags=['admin'])
+ADMIN = require_role('admin')
+
+
+class ProposalIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    display_name: str = Field(min_length=1, max_length=80)
+    psn_account_id: UUID
+    expected_version: int = Field(ge=0)
+
+
+class ReviewIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    profile_id: UUID
+    version: int = Field(ge=1)
+    action: Literal['aprovar', 'suspender', 'retirar']
+
+
+@owner_router.get('')
+def owner_get(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    with tx() as conn:
+        return jsonable(profiles.current(conn, console_id, p.user_id))
+
+
+@owner_router.post('', status_code=201)
+def owner_propose(console_id: UUID, body: ProposalIn, p: Principal = Depends(enrolled_owner)):
+    with tx(p.user_id) as conn:
+        return jsonable(profiles.propose(conn, console_id, p.user_id, body.display_name,
+                                        body.psn_account_id, body.expected_version))
+
+
+@admin_router.get('')
+def admin_get(console_id: UUID, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(profiles.current(conn, console_id))
+
+
+@admin_router.post('/review')
+def admin_review(console_id: UUID, body: ReviewIn, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return jsonable(profiles.review(conn, console_id, body.profile_id, body.version, p.user_id, body.action))
+
+
+@admin_router.post('/adequacy')
+def admin_activate(console_id: UUID, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return jsonable(profiles.activate_deadline(conn, console_id))
