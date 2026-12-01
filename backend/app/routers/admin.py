@@ -265,14 +265,30 @@ def decide_owner_game_change(gid: uuid.UUID, body: OwnerGameDecisionIn, p: Princ
             update(conn, 'games', gid, {**data, 'updated_by': p.user_id})
             _set_game_relations(conn, gid, None, r['after_data']['genres'])
         status = 'approved' if body.approve else 'rejected'
-        update(conn, 'owner_game_revisions', r['id'], {'status': status, 'notes': body.notes.strip(),
-               'reviewed_at': timeutil.now(), 'reviewed_by': p.user_id})
-        audit_event(conn, 'owner.game_edit_' + status, 'games', gid, reason=body.notes.strip(),
+        reviewed_at = timeutil.now()
+        notes = body.notes.strip()
+        update(conn, 'owner_game_revisions', r['id'], {'status': status, 'notes': notes,
+               'reviewed_at': reviewed_at, 'reviewed_by': p.user_id})
+        audit_event(conn, 'owner.game_edit_' + status, 'games', gid, reason=notes,
                     details={'revision_id': str(r['revision_id']), 'before': r['before_data'], 'after': r['after_data']})
-        notifications.notify(conn, str(r['owner_user_id']), 'owner_game_review',
-                             {'jogo': g['title'], 'resultado': 'aprovada' if body.approve else 'recusada',
-                              'mensagem': 'A alteração foi aprovada.' if body.approve else body.notes.strip()},
-                             dedupe=f'owner_game_review:{r["revision_id"]}:{status}', link='/proprietario')
+        notifications.notify(
+            conn, str(r['owner_user_id']), 'owner_game_review',
+            {
+                'jogo': g['title'],
+                'console': c['name'],
+                'resultado': 'aprovada' if body.approve else 'recusada',
+                'quando': timeutil.fmt(reviewed_at),
+                'mensagem': 'A alteração foi aprovada.' if body.approve else notes,
+                'rotulo_motivo': 'Situação' if body.approve else 'Motivo da recusa',
+                'motivo': 'Alteração aplicada ao cadastro do jogo.' if body.approve else notes,
+                'proximos_passos': (
+                    'A alteração foi aplicada e já está valendo no catálogo. Acompanhe seus jogos no portal do proprietário.'
+                    if body.approve else
+                    'O cadastro aprovado continua valendo. Você pode ajustar a proposta e reenviar para análise no portal do proprietário.'
+                ),
+            },
+            dedupe=f'owner_game_review:{r["revision_id"]}:{status}', link='/proprietario',
+        )
         return {'status': status}
 
 
