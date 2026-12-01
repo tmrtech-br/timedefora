@@ -1,10 +1,13 @@
 """Cadastro versionado do perfil do aparelho. Prova física pertence às próximas fases."""
+import logging
 from psycopg.errors import ExclusionViolation
 
 from ..core import security, timeutil
 from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found, unprocessable
 from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material
+
+log = logging.getLogger('locaplay.profiles')
 
 
 def device_for_console(conn, console_id, owner_id=None):
@@ -35,6 +38,7 @@ def current(conn, console_id, owner_id=None):
     row = one(conn, "select * from console_profiles where physical_device_id=%s and profile_kind='padrao' and is_current",
               (device['id'],))
     return {'profile': public_profile(row) if row else None, 'version': device['profile_version'],
+            'requirement_enabled': device['profile_requirement_enabled'],
             'required_since': device['profile_required_since'], 'deadline': device['profile_deadline'],
             'expired_at': device['profile_expired_at']}
 
@@ -99,61 +103,106 @@ def review(conn, console_id, profile_id, version, actor_id, action):
 def activate_deadline(conn, console_id):
     device = device_for_console(conn, console_id)
     start = timeutil.now()
-    changed = conn.execute('''update physical_console_devices set profile_required_since=%s,profile_deadline=%s
-                    where id=%s and profile_required_since is null returning id''', (start, deadline(start), device['id'])).fetchone()
+    changed = conn.execute('''update physical_console_devices set profile_requirement_enabled=true,
+                    profile_required_since=%s,profile_deadline=%s,profile_expired_at=null,revision=revision+1
+                    where id=%s and not profile_requirement_enabled returning id''', (start, deadline(start), device['id'])).fetchone()
     if changed:
+        conn.execute('update consoles set profile_was_published=is_published where physical_device_id=%s', (device['id'],))
         owners = conn.execute('''select distinct owner_user_id from consoles
                                 where physical_device_id=%s and deleted_at is null and owner_user_id is not null''', (device['id'],)).fetchall()
         for owner in owners:
             conn.execute('''insert into notifications(user_id,event_code,title,body,link,dedupe_key)
-                            values(%s,'profile_adequacy','Adequação do perfil PlayStation',%s,'/owner',%s)
+                            values(%s,'profile_adequacy','Adequação do perfil PlayStation',%s,'/proprietario',%s)
                             on conflict(dedupe_key) do nothing''',
                          (owner['owner_user_id'], 'A equipe ativou o prazo de sete dias para cadastrar e validar o perfil. '
-                          + 'Prazo: ' + deadline(start).isoformat(), f"profile-adequacy:{device['id']}:{owner['owner_user_id']}"))
+                          + 'Prazo: ' + deadline(start).isoformat(), f"profile-adequacy:{device['id']}:{owner['owner_user_id']}:{start.isoformat()}"))
         audit_event(conn, 'profile.deadline_activated', 'physical_console_devices', device['id'])
     return current(conn, console_id)
 
 
+def deactivate_requirement(conn, console_id):
+    device = device_for_console(conn, console_id)
+    conn.execute('update physical_console_devices set revision=revision+1 where id=%s', (device['id'],))
+    if one(conn, 'select 1 from console_profiles where physical_device_id=%s and verified_at is not null', (device['id'],)):
+        raise conflict('profile_already_verified', 'A exigência com prova física precisa de um procedimento de reversão próprio.')
+    changed = conn.execute('''update physical_console_devices set profile_requirement_enabled=false,
+                             profile_required_since=null,profile_deadline=null,profile_expired_at=null
+                             where id=%s and profile_requirement_enabled returning id''', (device['id'],)).fetchone()
+    if changed:
+        conn.execute('''update consoles c set is_published=true from console_connection_configs cfg
+                        where c.physical_device_id=%s and c.profile_was_published and c.deleted_at is null
+                        and c.status<>'disabled' and cfg.console_id=c.id and cfg.method<>'unconfigured'
+                        and cfg.validated_at is not null and cfg.video_validated_at is not null
+                        and cfg.audio_validated_at is not null and cfg.control_validated_at is not null
+                        and cfg.heartbeat_validated_at is not null''', (device['id'],))
+        audit_event(conn, 'profile.requirement_disabled', 'physical_console_devices', device['id'])
+    return current(conn, console_id)
+
+
+def _expire_device(conn, device_id, moment):
+    device = one(conn, """select id from physical_console_devices where id=%s and profile_requirement_enabled
+                         and profile_deadline<=%s and profile_expired_at is null for update skip locked""", (device_id, moment))
+    if not device:
+        return False
+    if one(conn, '''select 1 from console_profiles p join physical_console_devices d on d.id=p.physical_device_id
+                   where d.id=%s and p.version=d.profile_version and p.is_current and p.state='habilitado' ''', (device['id'],)):
+        return False
+    conn.execute('update consoles set is_published=false where physical_device_id=%s', (device['id'],))
+    # Reserva comprometida segue para resolução explícita, sem estorno/cancelamento automático.
+    affected = conn.execute('''update reservations r set
+                    status=case when r.status='pending_payment' then 'expired' else 'needs_resolution' end,
+                    profile_resolution_required=true,
+                    resolution_notes='Prazo de adequação do perfil encerrado. A equipe deve resolver a reserva.'
+                    where r.console_id in(select id from consoles where physical_device_id=%s)
+                    and r.status in ('confirmed','pending_payment') and r.blocked_until>%s
+                    and not exists(select 1 from game_sessions s where s.reservation_id=r.id and s.status in ('ready','active'))
+                    and not exists(select 1 from console_preparations p where p.reservation_id=r.id
+                                   and (p.attempt_until>%s or p.status='ready'))
+                    returning r.id,r.user_id,r.code,r.console_id,r.status''', (device['id'], moment, moment)).fetchall()
+    from . import notifications
+    from .preparation import notify_staff
+    for reservation in affected:
+        if reservation['status'] == 'expired':
+            conn.execute("update reservation_holds set released_at=%s,release_reason='profile_adequacy' where reservation_id=%s and released_at is null",
+                         (moment, reservation['id']))
+            conn.execute("update coupon_redemptions set status='released' where reservation_id=%s and status='reserved'", (reservation['id'],))
+        notifications.notify(conn, str(reservation['user_id']), 'profile_adequacy_expired', {'codigo': reservation['code']},
+                             dedupe=f"profile-resolution:{reservation['id']}", link='/sessoes')
+    from . import scheduling
+    for console_id in {r['console_id'] for r in affected}:
+        scheduling.recompute_queue(conn, console_id)
+    notify_staff(conn, 'staff_incident', {'incidente': 'Adequação do perfil vencida',
+                 'detalhe': 'Aparelho retirado da oferta. Confira as reservas que exigem resolução.'},
+                 dedupe=f"profile-expired:{device['id']}", link='/admin/aprovacoes')
+    conn.execute('update physical_console_devices set profile_expired_at=%s where id=%s', (moment, device['id']))
+    audit_event(conn, 'profile.deadline_expired', 'physical_console_devices', device['id'],
+                details={'reason_code': 'profile_not_enabled'})
+    return True
+
+
 def expire_deadlines(conn, moment):
-    rows = conn.execute('''select id from physical_console_devices where profile_deadline<=%s
-                           and profile_expired_at is null order by id for update skip locked''', (moment,)).fetchall()
+    rows = conn.execute("""select id from physical_console_devices where profile_requirement_enabled and profile_deadline<=%s
+                           and profile_expired_at is null order by id""", (moment,)).fetchall()
+    expired = 0
     for device in rows:
-        if one(conn, '''select 1 from console_profiles p join physical_console_devices d on d.id=p.physical_device_id
-                       where d.id=%s and p.version=d.profile_version and p.is_current and p.state='habilitado' ''', (device['id'],)):
-            continue
-        conn.execute('update consoles set is_published=false where physical_device_id=%s', (device['id'],))
-        # Reserva comprometida segue para resolução explícita, sem estorno/cancelamento automático.
-        affected = conn.execute('''update reservations r set status='needs_resolution',
-                        resolution_notes='Prazo de adequação do perfil encerrado. A equipe deve resolver a reserva.'
-                        where r.console_id in(select id from consoles where physical_device_id=%s)
-                        and r.status in ('confirmed','pending_payment') and r.blocked_until>%s
-                        and not exists(select 1 from game_sessions s where s.reservation_id=r.id and s.status in ('ready','active'))
-                        and not exists(select 1 from console_preparations p where p.reservation_id=r.id
-                                       and (p.attempt_until>%s or p.status='ready'))
-                        returning r.id,r.user_id,r.code''', (device['id'], moment, moment)).fetchall()
-        from . import notifications
-        from .preparation import notify_staff
-        for reservation in affected:
-            notifications.notify(conn, str(reservation['user_id']), 'needs_resolution', {'codigo': reservation['code']},
-                                 dedupe=f"profile-resolution:{reservation['id']}", link='/sessoes')
-        notify_staff(conn, 'staff_incident', {'incidente': 'Adequação do perfil vencida',
-                     'detalhe': 'Aparelho retirado da oferta. Confira as reservas que exigem resolução.'},
-                     dedupe=f"profile-expired:{device['id']}", link='/admin/aprovacoes')
-        conn.execute('update physical_console_devices set profile_expired_at=%s where id=%s', (moment, device['id']))
-        audit_event(conn, 'profile.deadline_expired', 'physical_console_devices', device['id'],
-                    details={'reason_code': 'profile_not_enabled'})
-    return len(rows)
+        try:
+            with conn.transaction():
+                completed = _expire_device(conn, device['id'], moment)
+            expired += bool(completed)
+        except Exception:
+            log.exception('Falha ao processar prazo de adequação de um aparelho')
+    return expired
 
 
 def guard_profile(conn, console_id):
-    row = one(conn, '''select d.profile_version,p.version,p.state,p.is_current from consoles c
+    row = one(conn, '''select d.profile_version,d.profile_requirement_enabled,p.version,p.state,p.is_current from consoles c
                       join physical_console_devices d on d.id=c.physical_device_id
                       left join console_profiles p on p.physical_device_id=d.id and p.is_current and p.profile_kind='padrao'
                       where c.id=%s''', (console_id,))
     if not row:
         raise not_found()
     require_testable(row)
-    return row['profile_version']
+    return row['profile_version'] if row['profile_requirement_enabled'] else 0
 
 
 def guard_material(conn, console_id, material=None):
@@ -165,18 +214,8 @@ def lock_material_version(conn, console_id, expected_version):
     device = device_for_console(conn, console_id)
     # Mesma trava de escrita da troca; mantém a versão estável até COMMIT.
     conn.execute('update physical_console_devices set revision=revision+1 where id=%s', (device['id'],))
-    version = one(conn, 'select profile_version from physical_console_devices where id=%s', (device['id'],))['profile_version']
-    if version and version != expected_version:
+    locked = one(conn, 'select profile_version,profile_requirement_enabled from physical_console_devices where id=%s', (device['id'],))
+    version = locked['profile_version']
+    if locked['profile_requirement_enabled'] and version and version != expected_version:
         raise conflict('stale_profile_material', 'Recarregue o perfil antes de salvar ou aprovar material.')
-    return version
-
-
-def revoke_account_profiles(conn, account_id):
-    """Antes de alterar o cofre externo, retira a oferta na mesma ordem conta -> aparelho."""
-    devices = conn.execute('''select distinct physical_device_id from console_profiles
-                              where psn_account_id=%s and is_current order by physical_device_id''', (account_id,)).fetchall()
-    for device in devices:
-        lock_idle(conn, device['physical_device_id'])
-        conn.execute('select public.invalidate_profile_device(%s)', (device['physical_device_id'],))
-        audit_event(conn, 'profile.account_operation', 'physical_console_devices', device['physical_device_id'],
-                    details={'reason_code': 'psn_credentials_change'})
+    return version if locked['profile_requirement_enabled'] else 0

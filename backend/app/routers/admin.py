@@ -710,7 +710,11 @@ def _console_view(conn, c: dict) -> dict:
     out['current_assignment'] = jsonable(one(conn, '''select a.id, g.title, a.starts_at, a.ends_at from console_game_assignments a join games g on g.id=a.game_id
                                                       where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s''',
                                              (c['id'], timeutil.now(), timeutil.now())))
-    out['pairing'] = jsonable(one(conn, "select id, status, paired_at, pairing_code_expires_at from remote_play_pairings where console_id=%s order by created_at desc limit 1", (c['id'],)))
+    out['pairing'] = jsonable(one(conn, '''select p.id,
+        case when d.profile_requirement_enabled and p.profile_version<>d.profile_version then 'revoked' else p.status end status,
+        p.paired_at,p.pairing_code_expires_at from remote_play_pairings p
+        join consoles c on c.id=p.console_id join physical_console_devices d on d.id=c.physical_device_id
+        where p.console_id=%s order by p.created_at desc limit 1''', (c['id'],)))
     out['active_session'] = jsonable(one(conn, "select id, status, contract_ends_at from game_sessions where console_id=%s and status in ('ready','active')", (c['id'],)))
     return out
 

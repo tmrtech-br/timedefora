@@ -68,9 +68,6 @@ def _agent_target(conn, row) -> tuple[str, str]:
 
 
 def _claim_agent_action(conn, row, action):
-    if action in ('delete', 'disabled'):
-        from ..services.console_profiles import revoke_account_profiles
-        revoke_account_profiles(conn, row['id'])
     lease = one(conn, '''
         update psn_accounts set agent_action=%s, agent_action_until=clock_timestamp() + interval '90 seconds'
         where id=%s and (agent_action is null or
@@ -323,10 +320,6 @@ def finish_login(account_id: uuid.UUID, body: FinishLogin, p: Principal = Depend
 
 def finish_account_login(account_id: uuid.UUID, body: FinishLogin, owner_user_id: str | None = None):
     message = 'Ative a conta antes de concluir o login.'
-    with tx() as conn:
-        _locked_account(conn, account_id, owner_user_id, message)
-        from ..services.console_profiles import revoke_account_profiles
-        revoke_account_profiles(conn, account_id)
     if (server := _server_login_account(account_id, owner_user_id, message)):
         started = server['login_started_at']
         if started is None or (datetime.now(timezone.utc) - started).total_seconds() > 600:
@@ -410,11 +403,14 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
         raise forbidden('A importação do Chiaki está desabilitada.', code='chiaki_import_disabled')
     with tx() as conn:
         row = _account(conn, account_id, lock=True)
-        from ..services.console_profiles import revoke_account_profiles
-        revoke_account_profiles(conn, account_id)
         target = _agent_target(conn, row)
     response = _send_agent(target, '/import/chiaki', {'label': row['label']})
     with tx() as conn:
+        if response.get('ok') and isinstance(response.get('account'), dict):
+            account = response['account']
+            _locked_account(conn, account_id, None, 'Esta conta está desativada.')
+            if account.get('account_id'):
+                update(conn, 'psn_accounts', account_id, {'account_id': account['account_id']})
         audit_event(conn, 'psn.chiaki_credentials_imported', 'psn_accounts', account_id)
     return {'ok': response.get('ok', False), 'message': response.get('message', '')}
 

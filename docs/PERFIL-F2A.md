@@ -1,73 +1,73 @@
-# PERFIL-F2A — cadastro administrativo do perfil PlayStation
+# PERFIL-F2A — contrato corrigido em C1
 
-Base: `4339f1b`; migração aditiva `070_console_profiles.sql`. Não depende da 063.
-Nenhuma migração foi aplicada pelo executor. Não há alteração de frontend, mídia,
-comandos, tempo, cobrança, saves ou vínculo de cliente.
+Correção sobre e9c2ad1. A 070 continua uma migração aditiva ainda não publicada;
+nunca editar esse arquivo depois de aplicado em ambiente persistente.
+Não houve execução de migração, banco, serviço, commit, push ou PR pelo executor.
 
-## Contrato
+## Cadastro e exigência são independentes
 
-- `GET /owner/consoles/{console_id}/profile`: titular, termos vigentes e autenticação
-  existentes. Retorna versão, perfil atual e prazo. Nunca retorna a identidade Sony,
-  ciphertext ou HMAC.
-- `POST` no mesmo endereço: `display_name`, `psn_account_id`, `expected_version`.
-  O servidor copia e normaliza o Account ID de 64 bits (decimal ou base64 little-endian do OAuth existente) do registro PSN do
-  titular. Não recebe Account ID arbitrário do navegador. Usa AES-GCM existente.
-- `GET /admin/consoles/{console_id}/profile`: equipe com função mínima admin,
-  permissões existentes de consoles e MFA conforme a política atual.
-- `POST .../profile/review`: `profile_id`, `version`, `action` (`aprovar`,
-  `suspender`, `retirar`). Aprovação só produz `aprovado_para_teste`.
-- `POST .../profile/adequacy`: registra uma única ativação com sete dias completos;
-  repetições não prorrogam. Notifica titulares pelo sino. Leitura informa o prazo
-  para futura interface.
+physical_console_devices.profile_requirement_enabled começa false.
+Proposta, aprovação para teste, suspensão, retirada, exclusão e mudança de conta
+registram a identidade e sua versão. Desligada a exigência, nenhuma dessas ações
+despublica, invalida testes, revoga pareamento, apaga evidências ou restringe roteiro,
+reserva, preparo ou sessão. Renovação da mesma conta não muda sequer a versão.
 
-Não existe endpoint que produza `verificado` ou `habilitado`. As colunas de prova
-reservam o contrato futuro; referência textual de prova não é uma certificação.
-F3/F4 e bancada continuam necessários para disponibilizar a oferta protegida.
+O titular usa GET/POST /owner/consoles/{console_id}/profile. A proposta recebe
+display_name, psn_account_id e expected_version; a conta é copiada do registro
+PSN autorizado, normalizada de decimal/base64 little-endian e protegida por AES-GCM.
+Nunca se devolve identidade, ciphertext ou HMAC na resposta pública.
 
-## Troca e compatibilidade
+Equipe com função admin, permissões de consoles e MFA conforme a política existente:
 
-Um padrão vigente por aparelho físico; versões anteriores permanecem históricas.
-Proposta/substituição, retirada, suspensão, alteração do Account ID no mesmo UUID,
-exclusão da conta e troca de conta no transporte revogam material do aparelho inteiro.
-Relogin/importação/desativação/exclusão pelo agente retiram o perfil antes da mutação
-externa. Falha externa exige nova proposta; não restaura aprovação anterior.
+- GET /admin/consoles/{console_id}/profile: cadastro, versão e exigência.
+- POST .../profile/review: profile_id, version e ação aprovar, suspender ou retirar.
+- POST .../profile/adequacy: liga explicitamente a exigência e inicia sete dias.
+  Repetir enquanto ligada não prorroga o prazo. Aviso aponta a /proprietario.
+- DELETE .../profile/adequacy: desliga antes de existir qualquer prova física
+  histórica e restaura a oferta anterior que ainda satisfaz as validações legadas.
+  Preserva estados/versionamento administrativos; não ressuscita aprovação antiga.
 
-A aplicação e os triggers usam a linha de hardware da 062. Sessão, limpeza pendente,
-preparo, diagnóstico em andamento ou reserva comprometida recusam a troca; o operador
-deve resolver o compromisso antes de tentar novamente. Não há cancelamento silencioso.
-Cadastros do mesmo hardware com titulares divergentes exigem reconciliação da equipe.
-Reassociação de hardware com histórico de perfil é recusada nesta fase.
+Não existe API que produza verificado ou habilitado. A oferta protegida continua
+dependente de bancada/F3/F4. A ativação administrativa não certifica mídia ou controle.
 
-Na revogação: despublica todos os cadastros, limpa aprovação do console e validações de
-conexão, marca testes históricos como invalidados, revoga pareamento e remove título,
-imagem e aprovação de reconhecimento. Os passos permanecem como rascunho sem versão
-válida. Salvar/aprovar/testar material passa a exigir `expected_profile_version` nos
-aparelhos com histórico de perfil. Material vazio/antigo não pode gerar payload que
-recorra ao `config.json` local (A16). Uma nova gravação explícita permite reteste;
-reconhecimento de jogo não certifica identidade de perfil.
+## Exigência ligada
 
-A migração não cria perfis, não inicia prazo nem toca publicação/validações existentes.
-Com versão zero e sem ativação, os payloads e as regras existentes permanecem iguais.
-Depois de qualquer troca, publicação e novas reservas exigem um padrão habilitado da
-versão atual; a parte A não consegue habilitá-lo. Isso impede reativação por API antiga.
+Mudança administrativa de perfil respeita ocupações e reservas dos cadastros irmãos.
+Incrementa a geração de diagnóstico e retira a oferta. Evidências, títulos, roteiros,
+validações e pareamentos permanecem com sua versão de origem; material antigo é
+recusado pelos consumidores, sem apagar o histórico. Roteiro exige
+expected_profile_version apenas enquanto ligada. Conexão exige reteste de cada canal.
 
-O worker existente retira oferta no vencimento e encaminha reservas sem sessão/preparo
-ativo para `needs_resolution`, com avisos ao cliente e à equipe. Sessão/preparo já ativo
-permanece sob o ciclo existente e é sinalizado à equipe; F2 não encerra mídia nem altera
-contabilidade. Não há estorno automático. O guard de reserva também recusa novas
-contratações vencidas mesmo antes do próximo ciclo do worker.
+Login falho/expirado e importação falha não revogam o perfil. Somente identidade
+realmente alterada, ou exclusão/desativação da conta, o revoga. Triggers registram
+a troca real inclusive com reserva existente: não recusam renovação da mesma conta
+por ocupação nem deixam metadados antigos após o agente já ter mudado a identidade.
+Com exigência ligada a troca real retira a oferta; autorização de mídia é escopo F3.
 
-## Validação
+No vencimento, reserva não paga expira e libera hold/cupom. Reserva confirmada sem
+sessão/preparo ativo vai para resolução explícita. O aviso profile_adequacy_expired
+não afirma recebimento de pagamento nem início de estorno. A marca
+profile_resolution_required também impede que callback de pagamento tardio
+caia no reembolso automático por expiração comum. Não há concessão de crédito sem
+pagamento nem estorno disparado pela adequação; a equipe decide a resolução.
 
-Local: 32 testes puros e de contrato passaram; compilação dos Python alterados e
-`git diff --check`. O ambiente não possui psycopg/psycopg-pool/pyotp nem acesso de
-rede para instalá-los. Nenhum serviço foi iniciado.
+Cada aparelho é processado em SAVEPOINT. Falha de um deixa seu prazo pendente para
+nova tentativa, sem reverter os demais. Falha no levantamento não interrompe o tick.
+Preparo bloqueado por perfil fica pendente com mensagem, sem comando ao agente e
+sem impedir o preparo dos outros consoles.
 
-CI PostgreSQL: executar `pytest -q backend/tests/test_console_profiles.py
-backend/tests/test_physical_console.py backend/tests/test_psn_accounts.py` e os testes
-de roteiros/conexão existentes, além da suíte normal. Os testes novos cobrem acesso,
-unicidade, corrida de revisão/substituição, troca/exclusão, cadastros irmãos, runtime,
-prazo, grants/RLS e instalação/atualização em schema descartável com rollback.
+## Evidências e validação
 
-Decisão pendente do dono: permitir ou não sessão sem perfil próprio do cliente.
-M-005 B segue sem implementação; `cliente_exclusivo` é somente capacidade estrutural.
+Log completo da CI 46719036631, integração 142899049175: as 20 falhas eram
+15 UUIDs passados a set_config, três fixtures de console do titular sem tarifa
+(a reserva não existia, gerando KeyError) e duas fixtures de migração: substituição
+indevida da role PUBLIC e plataforma sem fabricante/família. Corrigidos os quatro
+problemas sem remover ou afrouxar testes.
+
+Local: 37 testes de política/contrato passaram; compilação Python e conferência do
+patch. PostgreSQL e dependências de integração não estão disponíveis no sandbox.
+CI: executar a suíte normal, incluindo test_console_profiles.py,
+test_console_profiles_c1.py, test_physical_console.py, test_psn_accounts.py e
+unit_tests/test_profile_worker_c1.py. Não se afirma aprovação deles localmente.
+
+Decisão pendente do dono: sessão sem perfil próprio do cliente. M-005 B não foi construído.

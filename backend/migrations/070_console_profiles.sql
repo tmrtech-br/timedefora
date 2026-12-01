@@ -1,6 +1,7 @@
 -- PERFIL-F2A: aditiva, sem ativação, backfill de aprovações ou alteração de oferta.
 alter table public.physical_console_devices
     add column profile_version bigint not null default 0,
+    add column profile_requirement_enabled boolean not null default false,
     add column profile_required_since timestamptz,
     add column profile_deadline timestamptz,
     add column profile_expired_at timestamptz,
@@ -56,12 +57,24 @@ end $$;
 
 alter table public.game_launch_scripts add column profile_version bigint;
 alter table public.console_connection_tests add column profile_invalidated_at timestamptz;
+alter table public.consoles add column profile_was_published boolean not null default false;
+alter table public.console_connection_configs add column profile_version bigint not null default 0;
+alter table public.console_connection_configs add column profile_validation_versions jsonb not null default '{}';
+alter table public.remote_play_pairings add column profile_version bigint not null default 0;
+alter table public.reservations add column profile_resolution_required boolean not null default false;
+insert into public.notification_templates(code,channel,subject,body_text) values
+('profile_adequacy_expired','in_app','Reserva aguardando análise da equipe',
+ 'O prazo de adequação do aparelho da reserva {codigo} encerrou. A equipe analisará a disponibilidade e os próximos passos. Nenhum reembolso foi iniciado automaticamente.'),
+('profile_adequacy_expired','email','Reserva aguardando análise da equipe',
+ 'O prazo de adequação do aparelho da reserva {codigo} encerrou. A equipe analisará a disponibilidade e os próximos passos. Nenhum reembolso foi iniciado automaticamente.');
 
 -- Escrita real na linha usada também pelos guards de reserva/preparo/sessão da 062.
 create function public.lock_profile_device(device uuid, moment timestamptz) returns void
 language plpgsql set search_path=public as $$
 begin
     update public.physical_console_devices set revision=revision+1 where id=device;
+    if not exists(select 1 from public.physical_console_devices
+                  where id=device and profile_requirement_enabled) then return; end if;
     if exists(select 1 from public.reservations r join public.consoles c on c.id=r.console_id
               where c.physical_device_id=device and r.status in ('pending_payment','confirmed','active')
               and r.blocked_until>moment)
@@ -84,23 +97,18 @@ begin
         where id=device returning profile_version into next_version;
     update public.console_profiles set is_current=false,state='retirado'
         where physical_device_id=device and is_current;
-    update public.consoles set is_published=false, owner_approved_at=null,
-        owner_reviewed_at=null, owner_review_status='draft'
-        where physical_device_id=device;
-    update public.console_connection_configs set video_validated_at=null,audio_validated_at=null,
-        control_validated_at=null,heartbeat_validated_at=null,validated_at=null,validated_by=null,version=version+1
+    -- O cadastro é independente da exigência. Desligada, nada operacional muda.
+    if not exists(select 1 from public.physical_console_devices
+                  where id=device and profile_requirement_enabled) then return next_version; end if;
+    update public.consoles set is_published=false where physical_device_id=device;
+    -- Incrementa a geração para descartar diagnósticos atrasados, sem apagar seus dados.
+    update public.console_connection_configs set version=version+1
         where console_id in(select id from public.consoles where physical_device_id=device);
     update public.console_connection_tests set profile_invalidated_at=clock_timestamp()
         where profile_invalidated_at is null and console_id in
         (select id from public.consoles where physical_device_id=device);
-    update public.remote_play_pairings set status='revoked',revoked_at=clock_timestamp()
-        where status in ('pending','paired') and console_id in
-        (select id from public.consoles where physical_device_id=device);
-    -- Apaga evidências e reconhecimento; passos permanecem SOMENTE como rascunho.
-    update public.game_launch_scripts set title_id=null,title_name=null,evidence_png=null,
-        detected_at=null,detected_by=null,detection_submitted_at=null,detection_approved_at=null,
-        detection_approved_by=null,detection_notes=null,profile_version=null
-        where console_id in(select id from public.consoles where physical_device_id=device);
+    -- Reconhecimento, imagens, roteiros e pareamento ficam preservados na versão de origem.
+    -- Os consumidores exigem a versão atual somente enquanto a exigência estiver ligada.
     return next_version;
 end $$;
 
@@ -128,13 +136,16 @@ language plpgsql set search_path=public as $$
 declare device uuid;
 begin
     if TG_OP='UPDATE' then
-        if NEW.account_id is not distinct from OLD.account_id then return NEW; end if;
+        if NEW.account_id is not distinct from OLD.account_id and
+           not (NEW.status='disabled' and OLD.status<>'disabled') then return NEW; end if;
         if public.profile_sony_account(NEW.account_id) is not null and
-           public.profile_sony_account(NEW.account_id)=public.profile_sony_account(OLD.account_id) then return NEW; end if;
+           public.profile_sony_account(NEW.account_id)=public.profile_sony_account(OLD.account_id) and
+           not (NEW.status='disabled' and OLD.status<>'disabled') then return NEW; end if;
     end if;
     for device in select distinct physical_device_id from public.console_profiles
                   where psn_account_id=OLD.id and is_current order by physical_device_id loop
-        perform public.lock_profile_device(device,clock_timestamp());
+        -- A identidade real já mudou: registrar e retirar da oferta mesmo havendo ocupação.
+        -- Renovação da mesma conta retorna acima, antes de qualquer trava/invalidação.
         perform public.invalidate_profile_device(device);
         insert into public.audit_logs(source,action,table_name,record_id,details)
             values('app','profile.account_revoked','physical_console_devices',device::text,
@@ -143,7 +154,7 @@ begin
     if TG_OP='DELETE' then return OLD; end if;
     return NEW;
 end $$;
-create trigger psn_profile_identity before update of account_id or delete on public.psn_accounts
+create trigger psn_profile_identity before update of account_id,status or delete on public.psn_accounts
     for each row execute function public.profile_psn_identity_changed();
 
 -- Trocar o transporte para outra conta também revoga o perfil aprovado.
@@ -168,7 +179,7 @@ language plpgsql set search_path=public as $$
 begin
     if NEW.physical_device_id is distinct from OLD.physical_device_id and exists(
         select 1 from public.physical_console_devices where id in(OLD.physical_device_id,NEW.physical_device_id)
-        and profile_version>0) then
+        and profile_requirement_enabled) then
         raise exception 'profile_reassociation_requires_review' using errcode='23514';
     end if;
     return NEW;
@@ -182,18 +193,46 @@ language plpgsql set search_path=public as $$
 declare current_version bigint;
 begin
     select d.profile_version into current_version from public.consoles c
-        join public.physical_console_devices d on d.id=c.physical_device_id where c.id=NEW.console_id;
-    if current_version=0 then return NEW; end if;
+        join public.physical_console_devices d on d.id=c.physical_device_id
+        where c.id=NEW.console_id and d.profile_requirement_enabled;
+    if current_version is null or current_version=0 then return NEW; end if;
     if TG_OP='UPDATE' and NEW.title_id is not null and
        (NEW.detection_approved_at is distinct from OLD.detection_approved_at) and
        OLD.profile_version is distinct from current_version and NEW.profile_version is distinct from current_version then
         raise exception 'stale_profile_material' using errcode='23514';
     end if;
-    if NEW.title_id is not null then NEW.profile_version:=current_version; end if;
+    if TG_OP='INSERT' then NEW.profile_version:=current_version; end if;
     return NEW;
 end $$;
 create trigger script_profile_version before insert or update on public.game_launch_scripts
     for each row execute function public.stamp_script_profile();
+
+-- Validações ficam preservadas, mas cada canal exige reteste da versão vigente.
+create function public.stamp_connection_profile() returns trigger
+language plpgsql set search_path=public as $$
+declare version bigint; field text; all_current boolean:=true;
+begin
+    select d.profile_version into version from public.consoles c join public.physical_console_devices d
+        on d.id=c.physical_device_id where c.id=NEW.console_id and d.profile_requirement_enabled;
+    if version is null then return NEW; end if;
+    if TG_TABLE_NAME='remote_play_pairings' then NEW.profile_version:=version; return NEW; end if;
+    foreach field in array array['video_validated_at','audio_validated_at','control_validated_at','heartbeat_validated_at'] loop
+        if TG_OP='INSERT' or (to_jsonb(NEW)->field is distinct from to_jsonb(OLD)->field) then
+            if to_jsonb(NEW)->>field is not null then
+                NEW.profile_validation_versions:=jsonb_set(NEW.profile_validation_versions,array[field],to_jsonb(version));
+            else
+                NEW.profile_validation_versions:=NEW.profile_validation_versions-field;
+            end if;
+        end if;
+        if (NEW.profile_validation_versions->>field)::bigint is distinct from version then all_current:=false; end if;
+    end loop;
+    if all_current then NEW.profile_version:=version; end if;
+    return NEW;
+end $$;
+create trigger config_profile_validation before insert or update on public.console_connection_configs
+    for each row execute function public.stamp_connection_profile();
+create trigger pairing_profile_version before insert or update of paired_at on public.remote_play_pairings
+    for each row execute function public.stamp_connection_profile();
 
 -- F2 não oferece API de prova física. Não há promoção administrativa para habilitado.
 create function public.guard_profile_publication() returns trigger
@@ -202,9 +241,11 @@ declare device public.physical_console_devices;
 begin
     if not NEW.is_published then return NEW; end if;
     select * into device from public.physical_console_devices where id=NEW.physical_device_id;
-    if (device.profile_version>0 or device.profile_deadline<=clock_timestamp()) and
-       not exists(select 1 from public.console_profiles p where p.physical_device_id=device.id
-                  and p.version=device.profile_version and p.is_current and p.state='habilitado') then
+    if device.profile_requirement_enabled and (device.profile_version>0 or device.profile_deadline<=clock_timestamp()) and
+       (not exists(select 1 from public.console_profiles p where p.physical_device_id=device.id
+                  and p.version=device.profile_version and p.is_current and p.state='habilitado') or
+        not exists(select 1 from public.console_connection_configs cfg where cfg.console_id=NEW.id
+                   and cfg.profile_version=device.profile_version)) then
         raise exception 'profile_not_enabled' using errcode='23514';
     end if;
     return NEW;
@@ -225,9 +266,11 @@ begin
     end if;
     select d.* into device from public.physical_console_devices d join public.consoles c
         on c.physical_device_id=d.id where c.id=NEW.console_id;
-    if (device.profile_version>0 or device.profile_deadline<=clock_timestamp()) and
-       not exists(select 1 from public.console_profiles p where p.physical_device_id=device.id
-                  and p.version=device.profile_version and p.is_current and p.state='habilitado') then
+    if device.profile_requirement_enabled and (device.profile_version>0 or device.profile_deadline<=clock_timestamp()) and
+       (not exists(select 1 from public.console_profiles p where p.physical_device_id=device.id
+                  and p.version=device.profile_version and p.is_current and p.state='habilitado') or
+        not exists(select 1 from public.console_connection_configs cfg where cfg.console_id=NEW.console_id
+                   and cfg.profile_version=device.profile_version)) then
         raise exception 'profile_not_enabled' using errcode='23514';
     end if;
     return NEW;
@@ -239,4 +282,4 @@ revoke all on function public.lock_profile_device(uuid,timestamptz),
     public.invalidate_profile_device(uuid), public.profile_psn_identity_changed(),
     public.stamp_script_profile(), public.guard_profile_publication(),
     public.profile_transport_account_changed(), public.guard_profile_reassociation(),public.guard_profile_booking(),
-    public.profile_sony_account(text) from public;
+    public.profile_sony_account(text), public.stamp_connection_profile() from public;

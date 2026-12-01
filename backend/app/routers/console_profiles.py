@@ -59,3 +59,9 @@ def admin_review(console_id: UUID, body: ReviewIn, p: Principal = Depends(ADMIN)
 def admin_activate(console_id: UUID, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
         return jsonable(profiles.activate_deadline(conn, console_id))
+
+
+@admin_router.delete('/adequacy')
+def admin_deactivate(console_id: UUID, p: Principal = Depends(ADMIN)):
+    with tx(p.user_id) as conn:
+        return jsonable(profiles.deactivate_requirement(conn, console_id))

@@ -128,7 +128,13 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
     r = conn.execute('select r.*, g.title, c.name console_name from reservations r join games g on g.id=r.game_id '
                      'join consoles c on c.id=r.console_id where r.id=%s', (p['reservation_id'],)).fetchone()
     uid = str(p['user_id'])
-    if new_status == 'approved':
+    if new_status == 'approved' and r.get('profile_resolution_required'):
+        # Adequação exige decisão explícita. Não entra no estorno de pagamento tardio.
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+        notifications.notify(conn, uid, 'profile_adequacy_expired', {'codigo': r['code']},
+                             dedupe=f"profile-payment-resolution:{p['id']}", link='/sessoes')
+        audit_event(conn, 'payment.profile_resolution_required', 'payments', p['id'])
+    elif new_status == 'approved':
         outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
         if outcome == 'confirmed':
             r2 = conn.execute('select starts_at, ends_at from reservations where id=%s', (r['id'],)).fetchone()

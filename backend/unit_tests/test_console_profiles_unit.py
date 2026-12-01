@@ -25,12 +25,18 @@ def test_account_normalization_and_seven_days():
 @pytest.mark.parametrize('state', ['proposto', 'suspenso', 'retirado', None])
 def test_stale_or_unapproved_profile_cannot_consume_local_script(state):
     with pytest.raises(AppError):
-        require_testable({'profile_version': 2, 'version': 1, 'state': state, 'is_current': True})
+        require_testable({'profile_requirement_enabled': True, 'profile_version': 2, 'version': 1, 'state': state, 'is_current': True})
 
 
 def test_approved_current_profile_can_test_but_legacy_is_unchanged():
     require_testable({'profile_version': 0})
-    require_testable({'profile_version': 2, 'version': 2, 'state': 'aprovado_para_teste', 'is_current': True})
+    require_testable({'profile_requirement_enabled': True, 'profile_version': 2, 'version': 2, 'state': 'aprovado_para_teste', 'is_current': True})
+
+
+@pytest.mark.parametrize('state', ['proposto', 'aprovado_para_teste', 'suspenso', 'retirado', None])
+def test_disabled_requirement_never_restricts_profile_history(state):
+    require_testable({'profile_requirement_enabled': False, 'profile_version': 9,
+                      'version': 1, 'state': state, 'is_current': False})
 
 
 def test_public_projection_never_exposes_account_secret():

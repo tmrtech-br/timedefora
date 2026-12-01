@@ -36,7 +36,7 @@ def public_profile(row):
 
 
 def require_testable(row):
-    if row['profile_version'] == 0:
+    if not row.get('profile_requirement_enabled') or row['profile_version'] == 0:
         return
     if not row.get('is_current') or row.get('version') != row['profile_version'] or row.get('state') not in (
             'aprovado_para_teste', 'verificado', 'habilitado'):

@@ -229,8 +229,12 @@ def tick() -> dict:
         if not acquired:
             return {'skipped': 'outra instância executando'}
         freed: set = set()
-        with tx() as conn:
-            out['profile_deadlines_expired'] = console_profiles.expire_deadlines(conn, n)
+        try:
+            with tx() as conn:
+                out['profile_deadlines_expired'] = console_profiles.expire_deadlines(conn, n)
+        except Exception:
+            log.exception('Falha no levantamento dos prazos de adequação')
+            out['profile_deadlines_error'] = True
         with tx() as conn:
             out['holds_expired'] = scheduling.expire_stale_holds(conn, expired_consoles=freed)
         with tx() as conn:

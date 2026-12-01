@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
+import re
 
 import psycopg
 import pytest
@@ -21,6 +22,8 @@ def owned(world):
     owner = make_user('profile_owner', roles=('owner',))
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where id=%s', (owner['id'], world['console']['id']))
+        insert(conn, 'owner_console_rates', {'console_id': world['console']['id'], 'min_minutes': 10,
+                         'max_minutes': 120, 'rate_unit': 'minute', 'rate_cents': 100})
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'owner_user_id': owner['id'],
                          'label': 'QA', 'account_id': 'KgAAAAAAAAA=', 'status': 'linked'})
     return {**world, 'owner': owner, 'account': account}
@@ -34,6 +37,11 @@ def propose(w, version=0, name='Perfil QA'):
 def review(w, profile, action='aprovar'):
     with tx(w['owner']['id']) as conn:
         return profiles.review(conn, w['console']['id'], profile['id'], profile['version'], w['owner']['id'], action)
+
+
+def activate(w):
+    with tx() as conn:
+        profiles.activate_deadline(conn, w['console']['id'])
 
 
 def owner_api(w):
@@ -62,6 +70,8 @@ def test_ownership_and_roles(owned):
     assert operator.post(admin_path + '/review', json=payload).status_code == 403
     admin, _ = admin_api('profile_admin', role='admin')
     assert admin.post(admin_path + '/review', json=payload).status_code == 200
+    assert api.delete(admin_path + '/adequacy').status_code == 403
+    assert admin.delete(admin_path + '/adequacy').status_code == 200
     for action in ('verificado', 'habilitado'):
         assert admin.post(admin_path + '/review', json={**payload, 'action': action}).status_code == 422
 
@@ -128,6 +138,7 @@ def test_change_invalidates_every_sibling_and_all_material(owned, change):
     other = sibling(owned)
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where id=%s', (owned['owner']['id'], other['console']['id']))
+    activate(owned)
     profile = propose(owned)
     review(owned, profile)
     with tx() as conn:
@@ -149,9 +160,10 @@ def test_change_invalidates_every_sibling_and_all_material(owned, change):
     with tx() as conn:
         assert one(conn, 'select profile_version from physical_console_devices where id=%s',
                    (profile['physical_device_id'],))['profile_version'] == 2
-        assert not one(conn, 'select 1 from console_connection_configs where validated_at is not null')
+        # Preserva os dados; sua versão antiga não é válida sob a exigência.
+        assert one(conn, 'select 1 from console_connection_configs where validated_at is not null')
         assert not one(conn, 'select 1 from console_connection_tests where profile_invalidated_at is null')
-        assert not one(conn, 'select 1 from game_launch_scripts where title_id is not null or evidence_png is not null or detection_approved_at is not null')
+        assert one(conn, "select count(*) n from game_launch_scripts where title_id='CUSA00001' and evidence_png='synthetic' and profile_version=1")['n'] == 2
         for cid in (owned['console']['id'], other['console']['id']):
             with pytest.raises(AppError):
                 launch_scripts.game_payload(conn, cid, owned['game'])
@@ -181,6 +193,7 @@ def test_enabled_requires_physical_proof_even_in_database(owned):
 
 def test_future_reservation_blocks_change_on_sibling(owned):
     other = sibling(owned)
+    activate(owned)
     api = login(make_user('future_player'))
     assert book(api, other).status_code == 201
     # Titularidade homogênea antes de testar A14.
@@ -194,6 +207,7 @@ def test_future_reservation_blocks_change_on_sibling(owned):
 
 @pytest.mark.parametrize('action', ['suspender', 'retirar'])
 def test_retire_or_suspend_never_resurrects(owned, action):
+    activate(owned)
     profile = propose(owned)
     review(owned, profile)
     review(owned, profile, action)
@@ -226,7 +240,7 @@ def test_seven_days_only_after_explicit_activation(world, freeze):
         assert profiles.expire_deadlines(conn, timeutil.now()) == 1
         assert profiles.expire_deadlines(conn, timeutil.now()) == 0
         assert not one(conn, 'select is_published from consoles')['is_published']
-        assert one(conn, 'select status from reservations')['status'] == 'needs_resolution'
+        assert one(conn, 'select status from reservations')['status'] == 'expired'
 
 
 def test_off_keeps_publication_and_local_fallback_payload(world):
@@ -239,6 +253,7 @@ def test_off_keeps_publication_and_local_fallback_payload(world):
 
 
 def test_stale_material_request_rejected(owned):
+    activate(owned)
     profile = propose(owned)
     review(owned, profile)
     propose(owned, 1)
@@ -249,6 +264,7 @@ def test_stale_material_request_rejected(owned):
 @pytest.mark.parametrize('busy', ['session', 'cleanup', 'preparation'])
 def test_runtime_and_cleanup_block_profile_changes(owned, freeze, busy):
     from test_console_reconnect import active
+    activate(owned)
     _, rid, sid = active(owned, freeze)
     with tx() as conn:
         # Isola a trava de runtime da trava de reserva, ambas necessárias.
@@ -310,20 +326,27 @@ def test_install_and_upgrade_070_are_additive(world, upgrade):
             for path in sorted(migrations.glob('[0-9][0-9][0-9]_*.sql')):
                 if path.name.startswith('070'):
                     if upgrade:
-                        conn.execute(f'''insert into {schema}.platforms(code,name) values('PS4','QA');
+                        conn.execute(f'''insert into {schema}.platforms(code,name,manufacturer,family) values('PS4','QA','Sony','playstation');
                             insert into {schema}.consoles(code,name,platform_id)
                             select 'LEGACY','QA',id from {schema}.platforms where code='PS4';
                             insert into {schema}.console_connection_configs(console_id,method,validated_at,
                                 video_validated_at,audio_validated_at,control_validated_at,heartbeat_validated_at)
                             select id,'simulated',now(),now(),now(),now(),now() from {schema}.consoles;
                             update {schema}.consoles set is_published=true''')
-                    conn.execute(path.read_text(encoding='utf-8').replace('public', schema))
+                    conn.execute(migration_in_schema(path.read_text(encoding='utf-8'), schema))
                     break
                 # 007 altera grants globais; executá-la em schema temporário sem efeitos fora dele.
-                conn.execute(path.read_text(encoding='utf-8').replace('public', schema))
+                conn.execute(migration_in_schema(path.read_text(encoding='utf-8'), schema))
             assert conn.execute(f'select count(*) from {schema}.console_profiles').fetchone()[0] == 0
             if upgrade:
                 assert conn.execute(f'select is_published from {schema}.consoles').fetchone()[0]
                 assert conn.execute(f'select profile_version from {schema}.physical_console_devices').fetchone()[0] == 0
         finally:
             conn.rollback()
+
+
+def migration_in_schema(sql, schema):
+    # Não substituir a role PUBLIC nem substrings como 'publication'.
+    sql = re.sub(r'\bpublic\.', schema + '.', sql)
+    sql = sql.replace("'public'", "'" + schema + "'")
+    return re.sub(r'(?i)(\b(?:schema|search_path\s*=)\s*)public\b', lambda m: m[1] + schema, sql)
