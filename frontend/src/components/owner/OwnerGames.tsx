@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { CalendarRange, Clock3, Library, Pause, Pencil, Tag, Timer } from 'lucide-react';
-import { Alert, ErrorBox, Field, Loading, StatusPill } from '@/components/ui';
+import { Alert, ErrorBox, Field, Loading, Modal, StatusPill } from '@/components/ui';
 import { patch, post, put } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -12,8 +12,36 @@ import { ConsolePicker, type OwnerConsole } from './shared';
 import { useDraftValue } from './registrationDraft';
 
 export type GameWindow = { id: string; title: string; starts_at: string; ends_at: string; status: string; game_status?: string };
-type Games = { games: { id: string; title: string }[]; assignments: GameWindow[]; drafts: { id: string; title: string; status?: string }[];
-  owned_games?: { id: string; title: string; status?: string }[] };
+type OwnedGame = { id: string; title: string; status?: string; revision_status?: string; revision_notes?: string };
+type Games = { games: { id: string; title: string }[]; assignments: GameWindow[]; drafts: OwnedGame[]; owned_games?: OwnedGame[] };
+
+type GameDetail = { current: Record<string, unknown>; editable: Record<string, unknown>;
+  revision: { status: string; notes: string; revision_id: string } | null };
+
+function EditGameForm({ detail, path, onSaved }: { detail: GameDetail; path: string; onSaved: () => Promise<void> }) {
+  const [form, setForm] = useState<Record<string, unknown>>(() => {
+    const values = { ...EMPTY_GAME, ...detail.editable, genres: (detail.editable.genres as string[]).join(', ') };
+    return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v ?? '']));
+  });
+  const { busy, msg, run } = useAction();
+  return <form className="stack" onSubmit={(e) => {
+    e.preventDefault();
+    void run(async () => { await patch(path, gameRegistrationBody(form)); await onSaved(); });
+  }}>
+    {msg}
+    {detail.revision?.status === 'rejected' && <Alert inline kind="info">Alteração recusada: {detail.revision.notes}</Alert>}
+    <p className="small muted">Plataforma: {(detail.current.platform_codes as string[]).join(', ')}. Título, slug e plataforma identificam o jogo e permanecem bloqueados.</p>
+    {detail.current.status === 'published' && <p className="small muted">A versão aprovada continua disponível para aluguel. A equipe confere as alterações antes de publicá-las. Um novo envio substitui a proposta pendente.</p>}
+    <GameRegistrationFields f={form} set={(key, value) => setForm((f) => ({ ...f, [key]: value }))} owner identityLocked />
+    <button className="btn primary" disabled={busy}>{detail.current.status === 'published' ? 'Enviar alteração para análise' : 'Salvar jogo para revisão'}</button>
+  </form>;
+}
+
+function EditGame({ path, onSaved }: { path: string; onSaved: () => Promise<void> }) {
+  const detail = useApi<GameDetail>(path);
+  return detail.loading ? <Loading /> : detail.error ? <ErrorBox error={detail.error} onRetry={detail.reload} /> :
+    detail.data && <EditGameForm key={detail.data.revision?.revision_id ?? 'draft'} detail={detail.data} path={path} onSaved={onSaved} />;
+}
 type Rate = { min_minutes: number; max_minutes: number; rate_unit: 'minute' | 'hour'; rate_cents: number; paused?: boolean };
 const DEFAULT_RATE: Rate = { min_minutes: 10, max_minutes: 120, rate_unit: 'minute', rate_cents: 100 };
 const sessionCost = (rate: Rate, minutes: number) => Math.round(rate.rate_unit === 'hour' ? rate.rate_cents * minutes / 60 : rate.rate_cents * minutes);
@@ -93,6 +121,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   const [gameDraft, setGameDraft] = useDraftValue<Record<string, unknown>>('game', EMPTY_GAME);
   const [win, setWin] = useDraftValue('gameWindow', { game_id: '', starts_at: '', ends_at: '' });
   const [winKey, setWinKey] = useState(0);
+  const [editingGame, setEditingGame] = useState<string>();
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
   const locked = current?.review_status === 'submitted';
@@ -101,6 +130,11 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   return <section className="stack" id="jogos">
     {!wizard && <div className="card"><ConsolePicker consoles={consoles} value={selected} onChange={setSelected} /></div>}
     {msg}{deletion.dialog}{locked && <Alert inline kind="info">Console em análise: para editar, cancele o envio em Cadastro de console.</Alert>}
+    {current && editingGame && !locked && <Modal title="Editar jogo" onClose={() => setEditingGame(undefined)} allowEscape>
+      <EditGame key={`${current.id}:${editingGame}`} path={`/owner/consoles/${current.id}/game-drafts/${editingGame}`} onSaved={async () => {
+        await games.reload(); onReviewChange(); setEditingGame(undefined);
+      }} />
+    </Modal>}
     {current && games.data && <div className="card stack">
       <div className="spread"><h2 style={{ margin: 0 }}>Jogos</h2>
         {!locked && <NewRecord title="Cadastrar jogo" wide>{(close) => <form className="stack" onSubmit={(e) => {
@@ -148,9 +182,12 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
       {owned.length > 0 && <div className="owner-games-owned">
         <div className="owner-section-divider" role="separator"><span><Library size={15} aria-hidden /> Meus jogos</span></div>
         <p className="small muted" style={{ margin: 0 }}>Jogos que você cadastrou. Vincule cada um a um período acima para ele entrar no aluguel.</p>
-        <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <StatusPill status={g.status ?? 'draft'} />],
-          ['', (g) => !locked && <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
-            (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.')}>Excluir jogo</button>]]} /></div>}
+        <DataTable limit={3} rows={owned} cols={[['Jogo', (g) => g.title], ['Status', (g) => <><StatusPill status={g.status ?? 'draft'} />
+          {g.revision_status === 'pending' && <p className="small">Alteração aguardando análise</p>}
+          {g.revision_status === 'rejected' && <p className="small">Alteração recusada: {g.revision_notes}</p>}</>],
+          ['', (g) => !locked && <div className="row"><button className="btn sm" onClick={() => setEditingGame(g.id)}><Pencil size={14} aria-hidden /> Editar jogo</button>
+            <button className="btn sm danger" onClick={() => deletion.remove(`/owner/consoles/${current.id}/game-drafts/${g.id}`, `Excluir o jogo ${g.title}?`,
+            (request) => run(async () => { await request(); await games.reload(); }, 'Jogo excluído.'), 'Os períodos deste jogo também são removidos.')}>Excluir jogo</button></div>]]} /></div>}
       {actions && <div className="owner-step-actions">{actions}</div>}
     </div>}
   </section>;

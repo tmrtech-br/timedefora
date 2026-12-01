@@ -25,12 +25,12 @@ export function useImageRights() {
   return Boolean(useFeatures()?.game_image_rights_enabled);
 }
 
-export function GameRegistrationFields({ f, set, owner = false }: { f: Record<string, unknown>; set: (key: string, value: unknown) => void; owner?: boolean }) {
+export function GameRegistrationFields({ f, set, owner = false, identityLocked = false }: { f: Record<string, unknown>; set: (key: string, value: unknown) => void; owner?: boolean; identityLocked?: boolean }) {
   const imageRights = useImageRights();
   return <>
         <div className="grid3">
-          <Field label="Título"><input maxLength={100} value={String(f.title)} onChange={(e) => set('title', e.target.value)} /></Field>
-          <Field label="Slug (URL)"><input maxLength={100} value={String(f.slug)} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} /></Field>
+          <Field label="Título"><input disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(e) => set('title', e.target.value)} /></Field>
+          <Field label="Slug (URL)"><input disabled={identityLocked} maxLength={100} value={String(f.slug)} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} /></Field>
           <Field label="Frase de destaque"><input maxLength={140} value={String(f.short_description)} onChange={(e) => set('short_description', e.target.value)} /></Field>
           <Field label="Capa (URL)"><input maxLength={500} value={String(f.cover_url)} onChange={(e) => set('cover_url', e.target.value)} /></Field>
           <Field label="Banner (URL)"><input maxLength={500} value={String(f.banner_url)} onChange={(e) => set('banner_url', e.target.value)} /></Field>

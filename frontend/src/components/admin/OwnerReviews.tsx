@@ -233,6 +233,62 @@ type DetectionReview = {
   games: { game_id: string; title: string; submitted_at: string }[];
 };
 
+type GameChange = { game_id: string; revision_id: string; title: string; console_name: string; submitted_at: string;
+  before: Record<string, unknown>; after: Record<string, unknown> };
+const CHANGE_FIELDS: Record<string, string> = { short_description: 'Frase de destaque', description: 'Descrição',
+  cover_url: 'Capa', banner_url: 'Banner', trailer_url: 'Trailer', age_rating: 'Classificação etária', release_date: 'Lançamento',
+  requirements: 'Requisitos', min_minutes: 'Duração mínima (min)', max_minutes: 'Duração máxima (min)',
+  image_rights_notes: 'Direitos de imagem / observações', genres: 'Gêneros' };
+
+function ChangeValue({ field, value, version }: { field: string; value: unknown; version: string }) {
+  const shown = Array.isArray(value) ? value.join(', ') : String(value ?? '');
+  return <div className="stack">
+    {shown && ['cover_url', 'banner_url'].includes(field) && <img src={shown} alt={`${CHANGE_FIELDS[field]} — ${version}`}
+      referrerPolicy="no-referrer" style={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain' }} />}
+    <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown || '—'}</span>
+  </div>;
+}
+
+function GameChangeDecision({ change, onDone }: { change: GameChange; onDone: () => void }) {
+  const [notes, setNotes] = useState('');
+  const { run, msg, busy } = useAction();
+  const changed = Object.keys(CHANGE_FIELDS).filter((key) => JSON.stringify(change.before[key]) !== JSON.stringify(change.after[key]));
+  const decide = (approve: boolean) => run(async () => {
+    await post(`/admin/owner-reviews/game-changes/${change.game_id}/decision`, { revision_id: change.revision_id, approve, notes });
+    onDone();
+  }, approve ? 'Alteração aprovada.' : 'Alteração recusada.');
+  return <div className="stack">
+    {msg}
+    <p>O jogo continua no catálogo com a versão aprovada. Esta decisão altera somente o jogo.</p>
+    {changed.length === 0 && <p>Nenhum campo foi alterado.</p>}
+    {changed.map((field) => <section className="card stack" key={field}>
+      <h3>{CHANGE_FIELDS[field]}</h3>
+      <div className="grid2"><div><h4>Antes</h4><ChangeValue field={field} value={change.before[field]} version="antes" /></div>
+        <div><h4>Depois</h4><ChangeValue field={field} value={change.after[field]} version="depois" /></div></div>
+    </section>)}
+    <Field label="Motivo da decisão (obrigatório para recusar)"><textarea maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+    <div className="row"><button className="btn primary" disabled={busy} onClick={() => void decide(true)}>Aprovar alteração</button>
+      <button className="btn danger" disabled={busy || notes.trim().length < 5} onClick={() => void decide(false)}>Recusar com motivo</button></div>
+  </div>;
+}
+
+function GameChanges() {
+  const changes = useApi<GameChange[]>('/admin/owner-reviews/game-changes', 20000);
+  // Conserva o snapshot aberto: polling nunca troca a versão que está sendo conferida.
+  const [inspecting, setInspecting] = useState<GameChange>();
+  return <section className="card stack"><h2>Alterações de jogos para conferir</h2>
+    {changes.error && <Alert inline kind="error">{changes.error.message}</Alert>}
+    <button className="btn" onClick={() => void changes.reload()}>Atualizar alterações</button>
+    <DataTable limit={8} rows={changes.data ?? (changes.error ? [] : null)} empty="Nenhuma alteração de jogo aguardando conferência." cols={[
+      ['Jogo', (r) => r.title], ['Console', (r) => r.console_name], ['Enviado em', (r) => dateTime(r.submitted_at)],
+      ['Ações', (r) => <button className="btn sm primary" onClick={() => setInspecting(r)}>Conferir alteração</button>],
+    ]} />
+    {inspecting && <Modal title={`Alteração de ${inspecting.title}`} onClose={() => setInspecting(undefined)} allowEscape>
+      <GameChangeDecision key={inspecting.revision_id} change={inspecting} onDone={() => { setInspecting(undefined); void changes.reload(); }} />
+    </Modal>}
+  </section>;
+}
+
 export default function OwnerReviews() {
   const list = useApi<Review[]>('/admin/owner-reviews', 20000);
   const detections = useApi<DetectionReview[]>('/admin/owner-reviews/detections', 20000);
@@ -250,6 +306,7 @@ export default function OwnerReviews() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
+      <GameChanges />
       <section className="card stack">
         <div className="grid2">
           <Field label="Buscar cadastro"><input type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>

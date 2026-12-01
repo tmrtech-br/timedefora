@@ -3,13 +3,14 @@ import json
 import re
 from datetime import datetime
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
+from psycopg.types.json import Jsonb
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, ValidationError
 
 from ..core.context import actor_ip_var
 from ..core import security, timeutil
@@ -308,7 +309,9 @@ def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
             where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s order by a.starts_at
         ''', (console_id, timeutil.now()))
         drafts = all_(conn, '''
-            select g.id, g.title, g.status from games g join game_platforms gp on gp.game_id=g.id
+            select g.id, g.title, g.status, r.status revision_status, r.notes revision_notes
+            from games g join game_platforms gp on gp.game_id=g.id
+            left join owner_game_revisions r on r.game_id=g.id
             where gp.platform_id=%s and g.created_by=%s and g.deleted_at is null
             order by g.title
         ''', (console['platform_id'], p.user_id))
@@ -333,11 +336,93 @@ class GameDraftIn(admin.GameIn):
     slug: str = ''
 
 
+def _game_metadata(body: GameDraftIn) -> dict:
+    if len(body.title.strip()) < 2:
+        raise unprocessable('invalid_title', 'Informe o título do jogo.')
+    if (body.slug and not admin.SLUG_RE.fullmatch(body.slug)) or not 1 <= body.min_minutes <= body.max_minutes <= 480:
+        raise unprocessable('invalid_game', 'Verifique o slug e o intervalo de duração do jogo.')
+    metadata = body.model_dump(include=admin.OWNER_GAME_METADATA)
+    if metadata['age_rating'] not in (None, 'L', '10', '12', '14', '16', '18'):
+        raise unprocessable('invalid_age_rating', 'Classificação etária inválida.')
+    for field in ('cover_url', 'banner_url', 'trailer_url'):
+        value = metadata[field]
+        if value and (len(value) > 500 or not value.lower().startswith(('https://', 'http://'))):
+            raise unprocessable('invalid_media_url', 'Informe URLs de mídia HTTP ou HTTPS.')
+    return metadata
+
+
+def _owned_game(conn, console, game_id, owner_id):
+    game = one(conn, '''select g.* from games g where g.id=%s and g.created_by=%s and g.deleted_at is null
+                       and exists (select 1 from game_platforms gp where gp.game_id=g.id and gp.platform_id=%s)
+                       for update''', (game_id, owner_id, console['platform_id']))
+    if not game:
+        raise not_found('Só é possível editar jogos cadastrados por você nesta plataforma.')
+    return game
+
+
+@router.get('/consoles/{console_id}/game-drafts/{game_id}')
+def owner_game_detail(console_id: UUID, game_id: UUID, p: Principal = Depends(enrolled_owner)):
+    with tx() as conn:
+        console = owned_console(conn, console_id, p.user_id)
+        game = _owned_game(conn, console, game_id, p.user_id)
+        r = one(conn, 'select * from owner_game_revisions where game_id=%s and owner_user_id=%s', (game_id, p.user_id))
+        current = admin._owner_game_snapshot(conn, game)
+        editable = r['after_data'] if r and r['status'] in ('pending', 'rejected') else current
+        return jsonable({'current': current, 'editable': editable, 'revision': r})
+
+
+@router.patch('/consoles/{console_id}/game-drafts/{game_id}')
+def edit_owner_game(console_id: UUID, game_id: UUID, body: GameDraftIn, p: Principal = Depends(enrolled_owner)):
+    with tx(p.user_id) as conn:
+        console = owned_console(conn, console_id, p.user_id, edit=True)
+        game = _owned_game(conn, console, game_id, p.user_id)
+        admin._check_owner_game_exclusive(conn, game_id, console_id)
+        before = admin._owner_game_snapshot(conn, game)
+        previous = one(conn, 'select * from owner_game_revisions where game_id=%s for update', (game_id,))
+        base = previous['after_data'] if previous and previous['status'] in ('pending', 'rejected') else before
+        merged = {**base, **body.model_dump(exclude_unset=True)}
+        try:
+            validated = GameDraftIn(**merged)
+        except ValidationError:
+            raise unprocessable('invalid_game', 'Verifique os dados do formulário do jogo.')
+        metadata = _game_metadata(validated)
+        if (body.title.strip() != game['title'] or ('slug' in body.model_fields_set and body.slug != game['slug'])
+                or ('platform_codes' in body.model_fields_set and sorted(body.platform_codes) != before['platform_codes'])
+                or before['platform_codes'] != [console['platform_code']]):
+            raise conflict('game_identity_locked', 'Título, slug e plataforma não podem mudar. Cadastre outro jogo para outra identidade.')
+        if game['status'] not in ('draft', 'published', 'unpublished'):
+            raise conflict('game_unavailable', 'Este jogo não pode ser editado.')
+        after = {**before, **jsonable(metadata), 'genres': sorted({g.strip() for g in body.genres[:30] if g.strip()})
+                 if 'genres' in body.model_fields_set else base['genres']}
+        if game['status'] == 'published':
+            revision = uuid4()
+            conn.execute('''insert into owner_game_revisions(game_id, console_id, owner_user_id, revision_id, status, before_data, after_data)
+                            values (%s,%s,%s,%s,'pending',%s,%s) on conflict (game_id) do update set
+                            console_id=excluded.console_id, owner_user_id=excluded.owner_user_id, revision_id=excluded.revision_id,
+                            status='pending', before_data=excluded.before_data, after_data=excluded.after_data,
+                            notes='', submitted_at=%s, reviewed_at=null, reviewed_by=null''',
+                         (game_id, console_id, p.user_id, revision, Jsonb(before), Jsonb(after), timeutil.now()))
+            from ..services.preparation import notify_staff
+            notify_staff(conn, 'staff_incident', {'incidente': 'Alteração de jogo para conferir', 'detalhe': game['title']},
+                         dedupe=f'owner_game_edit:{revision}', link='/admin/aprovacoes')
+            result = {'status': 'pending', 'revision_id': str(revision)}
+        else:
+            if previous:
+                conn.execute('delete from owner_game_revisions where game_id=%s', (game_id,))
+            admin._patch(conn, 'games', game_id, {**metadata, 'status': 'draft', 'updated_by': p.user_id},
+                         admin.OWNER_GAME_METADATA | {'status', 'updated_by'})
+            admin._set_game_relations(conn, game_id, None, after['genres'])
+            _changed(conn, console)
+            result = {'status': 'draft'}
+        audit_event(conn, 'owner.game_edited', 'games', game_id,
+                    details={'before': before, 'after': after, **result})
+        return result
+
+
 @router.post('/consoles/{console_id}/game-drafts', status_code=201)
 def create_game_draft(console_id: UUID, body: GameDraftIn, p: Principal = Depends(enrolled_owner)):
     title = body.title.strip()
-    if len(title) < 2:
-        raise unprocessable('invalid_title', 'Informe o título do jogo.')
+    metadata = _game_metadata(body)
     with tx(p.user_id) as conn:
         console = owned_console(conn, console_id, p.user_id, edit=True)
         platform = one(conn, 'select code from platforms where id=%s', (console['platform_id'],))
@@ -348,18 +433,6 @@ def create_game_draft(console_id: UUID, body: GameDraftIn, p: Principal = Depend
         ''', (console['platform_id'], title, p.user_id)):
             raise conflict('game_exists', 'Você já cadastrou um jogo com esse título para a plataforma.')
         slug = body.slug or 'proprietario-' + security.new_token(12).lower().replace('_', '-')
-        if not admin.SLUG_RE.fullmatch(slug) or not 1 <= body.min_minutes <= body.max_minutes <= 480:
-            raise unprocessable('invalid_game', 'Verifique o slug e o intervalo de duração do jogo.')
-        metadata = body.model_dump(include={
-            'short_description', 'description', 'cover_url', 'banner_url', 'trailer_url',
-            'age_rating', 'release_date', 'requirements', 'min_minutes', 'max_minutes', 'image_rights_notes',
-        })
-        if metadata['age_rating'] not in (None, 'L', '10', '12', '14', '16', '18'):
-            raise unprocessable('invalid_age_rating', 'Classificação etária inválida.')
-        for field in ('cover_url', 'banner_url', 'trailer_url'):
-            value = metadata[field]
-            if value and (len(value) > 500 or not value.lower().startswith(('https://', 'http://'))):
-                raise unprocessable('invalid_media_url', 'Informe URLs de mídia HTTP ou HTTPS.')
         try:
             row = insert(conn, 'games', {**metadata, 'title': title, 'slug': slug, 'status': 'draft',
                                          'created_by': p.user_id, 'updated_by': p.user_id},
