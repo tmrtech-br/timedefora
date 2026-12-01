@@ -1,0 +1,102 @@
+.card {
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.title {
+  margin: 0 !important;
+  font-size: 16px !important;
+}
+
+.statusRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.periodGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.periodNote {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.textarea {
+  min-height: 76px !important;
+}
+
+.conflicts {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.modalActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+@media (max-width: 480px) {
+  .actions,
+  .modalActions {
+    width: 100%;
+  }
+
+  .actions > .btn,
+  .modalActions > .btn {
+    flex: 1 1 auto;
+  }
+
+  .form :global(.admin-datetime-controls) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
