@@ -58,32 +58,92 @@
   .overview { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 
-.capacityWeek {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
-  gap: 8px;
-  margin-block: 12px;
+.capacitySection {
+  min-width: 0;
 }
 
-.capacityWeek section {
-  min-width: 0;
-  padding: 8px;
+.capacityHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.capacityHeader h4 {
+  margin: 0;
+}
+
+.tzNote {
+  margin: 2px 0 0;
+}
+
+.capacityWeek {
+  display: grid;
+  margin-block: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
+  overflow: hidden;
+}
+
+.capacityDay {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.capacityWeek ul {
-  margin: 6px 0 0;
+.capacityDay + .capacityDay {
+  border-top: 1px solid var(--line);
+}
+
+.capacityDayLabel {
+  font-size: .85rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.capacityBands {
+  display: grid;
+  gap: 4px;
+  margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
 }
-.capacityWeek li { padding-block: 3px; font-size: .8rem; }
-.capacityFull { font-weight: 700; color: var(--warn, #eab65a); }
 
-.tzNote {
-  margin: 0;
+.capacityBand {
+  display: grid;
+  grid-template-columns: 13ch minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 12px;
+  font-size: .84rem;
+  min-width: 0;
 }
+
+.capacityTime {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.capacityMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.capacityEmpty {
+  font-size: .84rem;
+}
+
+.capacityFull { font-weight: 700; color: var(--warn, #eab65a); }
 
 .dayGroups {
   display: grid;
@@ -122,8 +182,20 @@
   font-size: .84rem;
 }
 
-@media (max-width: 480px) {
-  .capacityWeek {
+.dayGroup li > span:first-child {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .capacityDay {
     grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 8px 10px;
+  }
+
+  .capacityBand {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
   }
 }

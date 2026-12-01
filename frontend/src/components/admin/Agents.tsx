@@ -107,33 +107,43 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
   );
   if (!value) return null;
   const start = weekStart(week);
-  return <details>
+  return <details className={styles.capacitySection}>
     <summary>Pico de uso: {value.peak}/{value.capacity} · Consoles vinculados: {value.consoles.length}</summary>
     {value.peak > value.capacity && <p role="status">Agente acima da capacidade cadastrada.</p>}
     <ul>{value.consoles.map(console => <li key={console.id}>
       {console.code} · {console.name}{console.unrestricted_hours && ' · sem restrição semanal'}
     </li>)}</ul>
-    <h4>Ocupação semanal</h4>
-    <div className="row">
-      <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
-      <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+    <div className={styles.capacityHeader}>
+      <div>
+        <h4>Ocupação semanal</h4>
+        <p className={`small muted ${styles.tzNote}`}>Horários no fuso de Fortaleza (UTC-3).</p>
+      </div>
+      <div className="row">
+        <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
+        <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+      </div>
     </div>
     <div className={styles.capacityWeek} aria-label="Ocupação semanal">
       {Array.from({ length: 7 }, (_, day) => {
         const startDay = start + day * dayMs;
         const endDay = startDay + dayMs;
         const bands = value.intervals.filter(span => Date.parse(span.starts_at) < endDay && Date.parse(span.ends_at) > startDay);
-        return <section key={startDay}>
-          <strong>{shortDay(startDay)}</strong>
-          {bands.length ? <ul>{bands.map(span => {
+        return <section key={startDay} className={styles.capacityDay}>
+          <strong className={styles.capacityDayLabel}>{shortDay(startDay)}</strong>
+          {bands.length ? <ul className={styles.capacityBands}>{bands.map(span => {
             const full = span.consoles.length >= value.capacity;
             const starts = Math.max(Date.parse(span.starts_at), startDay);
             const ends = Math.min(Date.parse(span.ends_at), endDay);
-            return <li key={span.starts_at} className={full ? styles.capacityFull : undefined}>
-              {shortTime(starts)}–{ends === endDay ? '24h' : shortTime(ends)} · {span.consoles.length}/{value.capacity}
-              {full && ' · Cheia'}<br />{span.consoles.join(', ')}
+            const fullDay = starts === startDay && ends === endDay;
+            const timeLabel = fullDay ? 'Dia inteiro' : `${shortTime(starts)} – ${ends === endDay ? '24:00' : shortTime(ends)}`;
+            return <li key={span.starts_at} className={styles.capacityBand}>
+              <span className={styles.capacityTime}>{timeLabel}</span>
+              <span className={styles.capacityMeta}>
+                <span className="muted">{span.consoles.join(', ')} · {span.consoles.length}/{value.capacity}</span>
+                {full && <span className={styles.capacityFull}>Cheia</span>}
+              </span>
             </li>;
-          })}</ul> : <p className="small muted">Sem ocupação</p>}
+          })}</ul> : <span className={`small muted ${styles.capacityEmpty}`}>Sem ocupação</span>}
         </section>;
       })}
     </div>
@@ -348,8 +358,6 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           <dt>Status</dt><dd><StatusPill status={String(agent.status)} map={AGENT_STATUS} /></dd>
           <dt>Último heartbeat</dt><dd>{shortDateTime(agent.last_heartbeat_at as string)}</dd>
         </dl>
-        <p className={`small muted ${styles.tzNote}`}>Horários no fuso de Fortaleza (UTC-3).</p>
-        <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
         {!deleted && <form className="stack" onSubmit={(event) => { event.preventDefault(); void execute(); }}>
         <Field label="Ação"><select value={action} disabled={busy} onChange={(event) => {
           setAction(event.target.value);
@@ -371,6 +379,7 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           disabled={!action || busy || (action === 'delete' && (!reason.trim() || !password))}>{busy ? 'Executando…' : 'Executar'}</button>
         </form>}
       </div>
+      <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
       {summary && <p role="status">{summary}</p>}
       {error && <p role="alert" className="field invalid"><span className="err">{error}</span></p>}
       {!!conflicts.length && <div className={styles.dayGroups} aria-label="Conflitos de horário">

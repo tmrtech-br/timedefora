@@ -44,7 +44,7 @@ export function shortTime(value?: string | number | Date | null) {
   if (value == null || value === '') return '—';
   const parts = dateParts(value);
   if (!parts) return '—';
-  return `${parts.hour}h${parts.minute === '00' ? '' : parts.minute}`;
+  return `${parts.hour}:${parts.minute}`;
 }
 
 export function shortDateTime(value?: string | number | Date | null) {
@@ -63,9 +63,16 @@ export function shortRange(
   const s = dateParts(start);
   const e = dateParts(end);
   if (!s || !e) return '—';
+  const startMs = new Date(start).getTime();
+  const endMs = new Date(end).getTime();
   const sameDay = s.year === e.year && s.month === e.month && s.day === e.day;
   if (sameDay) {
-    const times = `${shortTime(start)}–${shortTime(end)}`;
+    const times = `${shortTime(start)} – ${shortTime(end)}`;
+    return omitSameDayDate ? times : `${shortDay(start)} · ${times}`;
+  }
+  const endsAtMidnight = e.hour === '00' && e.minute === '00' && endMs > startMs;
+  if (endsAtMidnight && dateKey(endMs - 1) === `${s.year}-${s.month}-${s.day}`) {
+    const times = s.hour === '00' && s.minute === '00' ? 'Dia inteiro' : `${shortTime(start)} – 24:00`;
     return omitSameDayDate ? times : `${shortDay(start)} · ${times}`;
   }
   const sameYear = s.year === e.year;
