@@ -1,0 +1,175 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const longGameTitle = "Tom Clancy's Ghost Recon Wildlands Edição Especial";
+const longAltGameTitle = 'Horizon Forbidden West Complete Edition';
+const longConsole = 'TESTEPROPRIETARIO_CONSOLE_SEM_ESPACO_MUITO_LONGO_01';
+const longAltConsole = 'CONSOLE_SECUNDARIO_SEM_ESPACO_MUITO_LONGO_02';
+
+async function openRecoveryRoom(page: Page) {
+  await page.clock.install({ time: new Date('2026-12-01T17:15:00Z') });
+  await page.route('https://speed.cloudflare.com/**', route => route.abort());
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    let json: unknown = [];
+    if (path.endsWith('/me/session')) {
+      json = {
+        authenticated: true,
+        user: {
+          id: 'user-1',
+          full_name: 'Jogador Teste',
+          username: 'jogador',
+          email: 'jogador@example.com',
+          status: 'active',
+          avatar_url: null,
+          email_verified: true,
+          roles: ['customer'],
+          mfa_enabled: false,
+          mfa_verified: false,
+          has_password: true,
+          unread_notifications: 0,
+          marketing_opt_in: false,
+          created_at: '2026-12-01T12:00:00Z',
+        },
+      };
+    } else if (path === '/api/features') {
+      json = {
+        sales_paused: false,
+        sales_paused_reason: '',
+        signup_enabled: true,
+        google_login_enabled: true,
+        queue_mode_enabled: true,
+        scheduled_mode_enabled: true,
+        coupons_enabled: true,
+        keyboard_mouse_enabled: true,
+        controls_menu_enabled: true,
+        public_streams_enabled: false,
+        support_tickets_enabled: true,
+        share_button_enabled: true,
+        disabled_platforms: [],
+      };
+    } else if (path === '/api/reservations/res-1/waiting-room') {
+      json = {
+        id: 'res-1',
+        code: 'RES-9999',
+        status: 'needs_resolution',
+        mode: 'scheduled',
+        minutes: 60,
+        starts_at: '2026-12-01T17:17:00Z',
+        ends_at: '2026-12-01T18:17:00Z',
+        price_cents: 1500,
+        discount_cents: 0,
+        total_cents: 1500,
+        hold_expires_at: null,
+        created_at: '2026-12-01T17:00:00Z',
+        cancel_reason: null,
+        resolution_notes: null,
+        server_time: '2026-12-01T17:15:00Z',
+        game: { title: longGameTitle, slug: 'ghost-recon-wildlands', cover_url: null },
+        console_name: longConsole,
+        queue: null,
+        session: null,
+        payment: null,
+        cancellation_request: null,
+        seconds_to_start: 120,
+        can_join: false,
+        allocation_policy: 'Se houver falha técnica da plataforma, você pode remarcar ou pedir estorno.',
+        recovery: { minutes: 60, refund_cents: 1500 },
+      };
+    } else if (path === '/api/reservations/res-1/recovery') {
+      json = {
+        minutes: 60,
+        refund_cents: 1500,
+        same_game: {
+          game_id: 'game-1',
+          title: longGameTitle,
+          starts_at: '2026-12-01T17:17:00Z',
+          console: longConsole,
+          console_id: 'console-1',
+        },
+        other_games: [],
+        suggestions: [
+          {
+            game_id: 'game-1',
+            title: longGameTitle,
+            starts_at: '2026-12-01T17:17:00Z',
+            console: longConsole,
+            console_id: 'console-1',
+          },
+          {
+            game_id: 'game-2',
+            title: longAltGameTitle,
+            starts_at: '2026-12-01T18:00:00Z',
+            console: longAltConsole,
+            console_id: 'console-2',
+          },
+        ],
+      };
+    } else if (path.startsWith('/api/net/ping')) {
+      json = { ok: true };
+    }
+    await route.fulfill({ json });
+  });
+
+  await page.goto('/sessoes/res-1');
+}
+
+for (const viewport of [
+  { width: 320, height: 720 },
+  { width: 390, height: 844 },
+  { width: 1280, height: 800 },
+]) {
+  test.describe(`${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test('botões de recuperação quebram o texto sem vazar, sem sobrepor e sem rolagem horizontal', async ({ page }) => {
+      await openRecoveryRoom(page);
+
+      const panel = page.getByRole('region', { name: 'Tivemos um problema técnico. Como prefere seguir?' });
+      const firstReschedule = panel.getByRole('button', { name: new RegExp(`Remarcar ${longGameTitle}`) });
+      const secondReschedule = panel.getByRole('button', { name: new RegExp(`Remarcar ${longAltGameTitle}`) });
+      const refundButton = panel.getByRole('button', { name: /Prefiro o estorno de R\$\s*15 via Pix/ });
+
+      await expect(firstReschedule).toBeVisible();
+      await expect(secondReschedule).toBeVisible();
+      await expect(refundButton).toBeVisible();
+
+      const metrics = await panel.evaluate(el => {
+        const intro = el.querySelector('p')!.getBoundingClientRect();
+        const buttons = Array.from(el.querySelectorAll('button')).map(btn => {
+          const rect = btn.getBoundingClientRect();
+          return {
+            clientHeight: btn.clientHeight,
+            scrollHeight: btn.scrollHeight,
+            clientWidth: btn.clientWidth,
+            scrollWidth: btn.scrollWidth,
+            top: rect.top,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height,
+          };
+        });
+        return {
+          introBottom: intro.bottom,
+          docClientWidth: document.documentElement.clientWidth,
+          docScrollWidth: document.documentElement.scrollWidth,
+          buttons,
+        };
+      });
+
+      expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.docClientWidth);
+      expect(metrics.buttons).toHaveLength(3);
+      expect(metrics.introBottom).toBeLessThanOrEqual(metrics.buttons[0].top);
+
+      for (const btn of metrics.buttons) {
+        expect(btn.height).toBeGreaterThanOrEqual(44);
+        expect(btn.scrollHeight).toBeLessThanOrEqual(btn.clientHeight);
+        expect(btn.scrollWidth).toBeLessThanOrEqual(btn.clientWidth);
+        expect(Math.abs(btn.width - metrics.buttons[0].width)).toBeLessThanOrEqual(1);
+      }
+
+      for (let i = 0; i < metrics.buttons.length - 1; i++) {
+        expect(metrics.buttons[i].bottom).toBeLessThanOrEqual(metrics.buttons[i + 1].top);
+      }
+    });
+  });
+}
