@@ -4,6 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { CreditCard, QrCode } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
+import NetworkTest, { type NetworkTestStatus } from '@/components/NetworkTest';
 import StatusPanel from '@/components/StatusPanel';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
@@ -21,6 +22,7 @@ function Checkout() {
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const cardEnabled = useFeatures()?.card_payments_enabled === true;
@@ -31,6 +33,15 @@ function Checkout() {
   const expired = r.status === 'expired' || (r.status === 'pending_payment' && left <= 0);
   const refused = waiting && r.payment?.status === 'rejected';
   async function pay(method: 'pix' | 'card') {
+    if (netStatus === 'poor') {
+      const proceed = await sure({
+        title: 'Conexão abaixo do recomendado',
+        confirm: 'Continuar mesmo assim',
+        compact: true,
+        message: 'O teste de conexão ficou abaixo do mínimo recomendado para jogar sem travamentos. Deseja continuar com o pagamento mesmo assim?',
+      });
+      if (!proceed) return;
+    }
     setBusy(true); setErr('');
     try {
       const res = await post<{ checkout_url?: string; free?: boolean; simulated?: boolean }>(`/reservations/${id}/checkout`, { method });
@@ -82,6 +93,10 @@ function Checkout() {
         </dl>
         {r.mode === 'queue' && <p className="small muted">O início é estimado: pode ser antecipado se a fila andar, nunca atrasado após a confirmação. O tempo conta a partir do início reservado.</p>}
         <div className="spread checkout-total"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong style={{ fontSize: 24 }}>{moneyWithCents(r.total_cents)}</strong></div>
+      </section>
+      <section className="card stack">
+        <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
+        <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={setNetStatus} />
       </section>
       {err && <Alert kind="error">{err}</Alert>}
       {waiting && (

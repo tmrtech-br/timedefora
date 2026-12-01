@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pytest
 from PIL import Image
+from PIL.TiffImagePlugin import IFDRational
 
 from app.core import timeutil
 from app.core.db import one, tx
@@ -15,7 +16,10 @@ def _make_jpeg_with_exif(width: int = 64, height: int = 48) -> bytes:
     img = Image.new('RGB', (width, height), color=(120, 40, 200))
     exif = Image.Exif()
     exif[0x010F] = 'CameraSecreta'  # Make
-    exif[0x8825] = {2: ((23, 1), (32, 1), (0, 1))}  # GPSInfo
+    exif[0x8825] = {
+        1: 'S',  # GPSLatitudeRef
+        2: (IFDRational(23, 1), IFDRational(32, 1), IFDRational(0, 1)),  # GPSLatitude
+    }  # GPSInfo
     buf = io.BytesIO()
     img.save(buf, format='JPEG', exif=exif.tobytes())
     return buf.getvalue()
@@ -30,7 +34,7 @@ def _make_png(width: int = 32, height: int = 32) -> bytes:
 
 def _start_active_session(api, world) -> tuple[str, str]:
     r = api.post('/reservations', json={
-        'game_id': world['game']['id'],
+        'game_id': str(world['game']['id']),
         'minutes': 30,
         'mode': 'scheduled',
         'start_at': at(2, 8, 0).isoformat(),
@@ -111,8 +115,8 @@ def test_session_ticket_keeps_session_active_and_discards_forbidden_data(world, 
     # IPv4 e IPv6 dentro de string são descartados, mas horários legítimos (10:30:45) são preservados
     assert ctx['diagnostic']['summary'] == 'Latência normal em 18 ms às 10:30:45'
     axes = ctx.get('diagnostic', {}).get('axes') or {}
-    assert 'rede' not in axes
-    assert 'video' not in axes
+    assert axes['rede'] == {'status': 'ok'}
+    assert axes['video'] == {'status': 'ok'}
     assert axes['audio']['detail'] == 'Sem falhas às 10:30:45'
 
     # console_health do servidor sempre prevalece sobre a enviada pelo cliente

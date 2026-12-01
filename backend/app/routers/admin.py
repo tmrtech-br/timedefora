@@ -1991,7 +1991,7 @@ def queues(p: Principal = Depends(OPERATOR)):
 @router.get('/reservations')
 def reservations(status: str | None = None, q: str = '', limit: int = Query(100, le=500), p: Principal = Depends(OPERATOR)):
     sql = '''select r.id, r.code, r.status, r.mode, r.minutes, r.starts_at, r.ends_at, r.total_cents, r.created_at, r.resolution_notes,
-                    u.username, g.title game_title, c.name console_name
+                    r.client_network_test, u.username, g.title game_title, c.name console_name
              from reservations r join users u on u.id=r.user_id join games g on g.id=r.game_id join consoles c on c.id=r.console_id where true'''
     params: list = []
     if status:
@@ -2837,6 +2837,14 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise unprocessable('validation_error', 'Qualidade do vídeo: use de 1000 a 15000 kbps.')
     if key == 'support_attachment_retention_days' and (type(body.value) is not int or not 1 <= body.value <= 365):
         raise unprocessable('validation_error', 'Prazo para apagar anexos: use de 1 a 365 dias.')
+    if key == 'min_download_mbps' and (type(body.value) is not int or not 1 <= body.value <= 1000):
+        raise unprocessable('validation_error', 'Download mínimo: use de 1 a 1000 Mbps.')
+    if key == 'max_rtt_ms' and (type(body.value) is not int or not 20 <= body.value <= 500):
+        raise unprocessable('validation_error', 'Latência máxima: use de 20 a 500 ms.')
+    if key == 'max_jitter_ms' and (type(body.value) is not int or not 5 <= body.value <= 200):
+        raise unprocessable('validation_error', 'Variação (jitter) máxima: use de 5 a 200 ms.')
+    if key == 'max_packet_loss_pct' and (type(body.value) is not int or not 1 <= body.value <= 20):
+        raise unprocessable('validation_error', 'Perda máxima de pacotes: use de 1 a 20%.')
     if key == 'instagram_handle':
         body.value = str(body.value).strip().lstrip('@')
         if body.value and not re.match(r'^[A-Za-z0-9._]{1,30}$', body.value):
