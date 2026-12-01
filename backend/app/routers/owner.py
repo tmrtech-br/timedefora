@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, StrictBool
 from ..core.context import actor_ip_var
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
-from ..core.deps import Principal, verified_user
+from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
 from ..services import agent_capacity, owners as owner_program
 from ..services.consoles import console_ref
@@ -32,6 +32,7 @@ def invited_owner(request: Request, p: Principal = Depends(verified_user)) -> Pr
         # Superadministrador visualiza o portal de um proprietário escolhido, somente leitura.
         if request.method != 'GET':
             raise forbidden('Visualização do portal do proprietário é somente leitura para a equipe.')
+        authorize_staff(p, 'superadmin', request.method, request.scope['route'].path, require_mfa=True)
         try:
             owner_id = UUID(request.headers.get(VIEW_OWNER_HEADER, ''))
         except ValueError:

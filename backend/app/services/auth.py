@@ -1,5 +1,7 @@
 """Regras de conta: cadastro, verificação de e-mail, login, recuperação, troca de e-mail, MFA, sessões."""
 import re
+import math
+from contextlib import contextmanager
 from datetime import timedelta
 
 import pyotp
@@ -263,6 +265,48 @@ def change_password(user_id: str, session_id: str, current: str, new: str, confi
 
 
 # ---------------------------------------------------------------- MFA (TOTP)
+def _mfa_locked(until, now) -> AppError:
+    retry = max(1, math.ceil((until - now).total_seconds()))
+    return AppError(429, 'mfa_locked',
+                    f'Muitas tentativas de autenticação. Tente novamente em {retry} segundos.',
+                    {'retry_after': retry})
+
+
+@contextmanager
+def _mfa_attempt(user_id: str, operation: str):
+    """Serializa por usuário; falhas/auditoria são confirmadas antes do erro HTTP.
+
+    Usa buckets existentes, compartilhados entre instâncias e todas as rotas MFA.
+    O IP é de um proxy compartilhado e não identifica o usuário autenticado.
+    O quinto erro inicia quinze minutos de bloqueio; pedidos bloqueados não o prolongam.
+    """
+    error = None
+    key = f'mfa-fail:user:{user_id}'
+    with tx(actor_id=user_id) as conn:
+        conn.execute('''insert into rate_limit_buckets(bucket_key, window_started_at, hits)
+                        values (%s,%s,0) on conflict (bucket_key) do nothing''', (key, timeutil.now()))
+        row = conn.execute('select * from rate_limit_buckets where bucket_key=%s for update', (key,)).fetchone()
+        n = timeutil.now()  # Depois do lock: uma requisição pode ter aguardado outra.
+        try:
+            if row['hits'] >= 5 and row['window_started_at'] + LOCK_TIME > n:
+                raise _mfa_locked(row['window_started_at'] + LOCK_TIME, n)
+            yield conn
+        except AppError as exc:
+            error = exc
+            if exc.code == 'invalid_code':
+                expired = row['window_started_at'] + LOCK_TIME <= n
+                hits = 1 if expired else row['hits'] + 1
+                started = n if expired or hits == 5 else row['window_started_at']
+                conn.execute('update rate_limit_buckets set hits=%s, window_started_at=%s where bucket_key=%s',
+                             (hits, started, key))
+                if hits >= 5:
+                    error = _mfa_locked(n + LOCK_TIME, n)
+            audit_event(conn, 'mfa.verification_failed', 'users', user_id,
+                        details={'operation': operation, 'code': error.code})
+    if error:
+        raise error
+
+
 def mfa_setup(user_id: str, username: str) -> dict:
     secret = pyotp.random_base32()
     with tx(actor_id=user_id) as conn:
@@ -288,8 +332,7 @@ def _check_totp(conn, factor: dict, code: str) -> bool:
 
 
 def mfa_confirm(user_id: str, session_id: str, code: str) -> list[str]:
-    security.rate_limit(f'mfa:{user_id}', 10, 300)
-    with tx(actor_id=user_id) as conn:
+    with _mfa_attempt(user_id, 'confirm') as conn:
         f = conn.execute('select * from mfa_factors where user_id=%s and confirmed_at is null and disabled_at is null for update',
                          (user_id,)).fetchone()
         if not f:
@@ -307,8 +350,7 @@ def mfa_confirm(user_id: str, session_id: str, code: str) -> list[str]:
 
 
 def mfa_verify_session(user_id: str, session_id: str, code: str) -> None:
-    security.rate_limit(f'mfa:{user_id}', 10, 300)
-    with tx(actor_id=user_id) as conn:
+    with _mfa_attempt(user_id, 'verify') as conn:
         f = conn.execute('select * from mfa_factors where user_id=%s and confirmed_at is not null and disabled_at is null for update',
                          (user_id,)).fetchone()
         if not f:
@@ -325,8 +367,17 @@ def mfa_verify_session(user_id: str, session_id: str, code: str) -> None:
         conn.execute('update auth_sessions set mfa_verified_at=%s where id=%s', (timeutil.now(), session_id))
 
 
-def mfa_disable(user_id: str, code: str) -> None:
-    with tx(actor_id=user_id) as conn:
+def mfa_disable(user_id: str, session_id: str, code: str) -> None:
+    with _mfa_attempt(user_id, 'disable') as conn:
+        session = conn.execute('''select created_at, mfa_verified_at from auth_sessions
+                                  where id=%s and user_id=%s and revoked_at is null and expires_at > %s
+                                  for update''', (session_id, user_id, timeutil.now())).fetchone()
+        if not session or not session['mfa_verified_at']:
+            raise AppError(403, 'mfa_required', 'Confirme a autenticação em dois fatores antes de desativá-la.')
+        if timeutil.now() - session['created_at'] > timedelta(minutes=10):
+            raise AppError(403, 'recent_login_required',
+                           'Para desativar a autenticação em dois fatores, entre novamente (login nos últimos 10 minutos).',
+                           {'login_url': '/entrar?proximo=/configuracoes'})
         f = conn.execute('select * from mfa_factors where user_id=%s and confirmed_at is not null and disabled_at is null for update',
                          (user_id,)).fetchone()
         if not f or not _check_totp(conn, f, code):

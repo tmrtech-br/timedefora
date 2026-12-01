@@ -174,7 +174,7 @@ def mfa_confirm(body: CodeIn, p: Principal = Depends(current_user)):
 def mfa_disable(body: CodeIn, p: Principal = Depends(current_user)):
     if not p.is_staff:
         raise forbidden('Autenticação em duas etapas reservada à equipe administrativa.')
-    auth.mfa_disable(p.user_id, body.code)
+    auth.mfa_disable(p.user_id, p.session_id, body.code)
     return {'ok': True}
 
 

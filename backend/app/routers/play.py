@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
-from ..core.deps import Principal, client_ip, current_user as authenticated_user, verified_user as verified_account
+from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
 from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, support
 from ..services.payment_providers import verify_mp_signature
@@ -104,8 +104,10 @@ def my_queues(p: Principal = Depends(current_user)):
 def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
     with tx() as conn:
         r = one(conn, 'select * from reservations where id=%s', (rid,))
-        if not r or (str(r['user_id']) != p.user_id and not p.is_staff):   # BOLA/IDOR
+        if not r or (str(r['user_id']) != p.user_id and not p.is_staff):
             raise not_found('Reserva não encontrada.')
+        if str(r['user_id']) != p.user_id:
+            authorize_staff(p, 'operator', 'GET', '/admin/reservations', require_mfa=True)
         v = _reservation_view(conn, r)
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         cp = one(conn, '''
@@ -184,6 +186,8 @@ def payment_status(pid: uuid.UUID, p: Principal = Depends(current_user)):
                            join games g on g.id=r.game_id where pm.id=%s''', (pid,))
     if not pay or (str(pay['user_id']) != p.user_id and not p.is_staff):
         raise not_found('Pagamento não encontrado.')
+    if str(pay['user_id']) != p.user_id:
+        authorize_staff(p, 'admin', 'GET', '/admin/payments', require_mfa=True)
     pay.pop('user_id')
     return {**jsonable(pay), 'simulated': pay['provider'] == 'simulated'}
 
@@ -443,6 +447,8 @@ def ticket(tid: uuid.UUID, p: Principal = Depends(current_user)):
         t = one(conn, 'select * from support_tickets where id=%s', (tid,))
         if not t or t['hidden_by_user_at'] is not None or (str(t['user_id']) != p.user_id and not p.is_staff):
             raise not_found('Chamado não encontrado.')
+        if str(t['user_id']) != p.user_id:
+            authorize_staff(p, 'operator', 'GET', '/admin/support/tickets/{tid}', require_mfa=True)
         msgs = support.ticket_messages(conn, tid)
     return {**jsonable(t), 'messages': jsonable(msgs)}
 
@@ -453,6 +459,8 @@ def reply(tid: uuid.UUID, body: SupportMessageIn, p: Principal = Depends(current
         t = one(conn, 'select * from support_tickets where id=%s for update', (tid,))
         if not t or t['hidden_by_user_at'] is not None or (str(t['user_id']) != p.user_id and not p.is_staff):
             raise not_found('Chamado não encontrado.')
+        if str(t['user_id']) != p.user_id:
+            authorize_staff(p, 'operator', 'POST', '/admin/support/tickets/{tid}/messages', require_mfa=True)
         return jsonable(support.reply(conn, t, p.user_id, body.body, is_staff=p.is_staff and str(t['user_id']) != p.user_id))
 
 
