@@ -204,6 +204,84 @@ def _game_view(conn, g: dict) -> dict:
     return out
 
 
+def _owner_game_snapshot(conn, game: dict) -> dict:
+    snapshot = _game_view(conn, game)
+    snapshot['genres'].sort()
+    snapshot['platform_codes'].sort()
+    return snapshot
+
+
+def _check_owner_game_exclusive(conn, game_id, console_id) -> None:
+    # O lock FOR UPDATE no jogo serializa edição/decisão/exclusão com novos vínculos (FK).
+    if one(conn, '''select 1 from consoles c where c.id<>%s and c.deleted_at is null and (
+                     exists (select 1 from console_game_assignments a where a.console_id=c.id
+                             and a.game_id=%s and a.status in ('active','pending_review'))
+                     or exists (select 1 from game_launch_scripts s where s.console_id=c.id and s.game_id=%s))''',
+           (console_id, game_id, game_id)):
+        raise conflict('game_in_use', 'Este jogo é usado em outro console. Peça à equipe para revisar o cadastro.')
+
+
+@router.get('/owner-reviews/game-changes')
+def owner_game_changes(p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        return jsonable(all_(conn, '''select r.game_id, r.revision_id, r.submitted_at, r.before_data as before,
+                                      r.after_data as after, g.title, c.name console_name
+                                      from owner_game_revisions r join games g on g.id=r.game_id
+                                      join consoles c on c.id=r.console_id
+                                      where r.status='pending' and g.deleted_at is null and c.deleted_at is null
+                                      order by r.submitted_at'''))
+
+
+class OwnerGameDecisionIn(BaseModel):
+    revision_id: uuid.UUID
+    approve: StrictBool
+    notes: str = Field(default='', max_length=2000)
+
+
+@router.post('/owner-reviews/game-changes/{gid}/decision')
+def decide_owner_game_change(gid: uuid.UUID, body: OwnerGameDecisionIn, p: Principal = Depends(ADMIN)):
+    if not body.approve and len(body.notes.strip()) < 5:
+        raise unprocessable('notes_required', 'Explique ao proprietário o que precisa ser ajustado.')
+    with tx(p.user_id) as conn:
+        proposed = one(conn, 'select console_id from owner_game_revisions where game_id=%s', (gid,))
+        if not proposed:
+            raise not_found()
+        # Mesma ordem de locks da edição/exclusão: console, jogo, proposta.
+        c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (proposed['console_id'],))
+        g = one(conn, 'select * from games where id=%s and deleted_at is null for update', (gid,))
+        if not g:
+            raise not_found()
+        r = one(conn, 'select * from owner_game_revisions where game_id=%s for update', (gid,))
+        if (not r or r['status'] != 'pending' or r['revision_id'] != body.revision_id
+                or r['console_id'] != proposed['console_id']):
+            raise conflict('revision_changed', 'A proposta mudou ou já foi decidida. Atualize a conferência.')
+        if not c or c['owner_user_id'] != r['owner_user_id'] or g['created_by'] != r['owner_user_id']:
+            raise conflict('game_owner_changed', 'O vínculo do proprietário mudou. Atualize a conferência.')
+        if body.approve:
+            _check_owner_game_exclusive(conn, gid, r['console_id'])
+            if g['status'] != 'published' or _owner_game_snapshot(conn, g) != r['before_data']:
+                raise conflict('game_changed', 'O cadastro aprovado mudou. O proprietário precisa reenviar a edição.')
+            data = {k: v for k, v in r['after_data'].items() if k in OWNER_GAME_METADATA}
+            update(conn, 'games', gid, {**data, 'updated_by': p.user_id})
+            _set_game_relations(conn, gid, None, r['after_data']['genres'])
+        status = 'approved' if body.approve else 'rejected'
+        update(conn, 'owner_game_revisions', r['id'], {'status': status, 'notes': body.notes.strip(),
+               'reviewed_at': timeutil.now(), 'reviewed_by': p.user_id})
+        audit_event(conn, 'owner.game_edit_' + status, 'games', gid, reason=body.notes.strip(),
+                    details={'revision_id': str(r['revision_id']), 'before': r['before_data'], 'after': r['after_data']})
+        notifications.notify(conn, str(r['owner_user_id']), 'owner_game_review',
+                             {'jogo': g['title'], 'resultado': 'aprovada' if body.approve else 'recusada',
+                              'mensagem': 'A alteração foi aprovada.' if body.approve else body.notes.strip()},
+                             dedupe=f'owner_game_review:{r["revision_id"]}:{status}', link='/proprietario')
+        return {'status': status}
+
+
+OWNER_GAME_METADATA = {
+    'short_description', 'description', 'cover_url', 'banner_url', 'trailer_url',
+    'age_rating', 'release_date', 'requirements', 'min_minutes', 'max_minutes', 'image_rights_notes',
+}
+
+
 @router.get('/games')
 def list_games(p: Principal = Depends(OPERATOR), include_deleted: bool = False):
     with tx() as conn:
