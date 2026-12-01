@@ -11,6 +11,7 @@ import json
 import math
 import time
 from collections.abc import Callable
+from consoleagent.input_timing import InputTiming
 
 BUTTONS = frozenset(('cross', 'circle', 'square', 'triangle', 'l1', 'r1', 'l2', 'r2',
                      'l3', 'r3', 'options', 'share', 'dpad_up', 'dpad_down',
@@ -76,6 +77,7 @@ class ControlChannel:
         self.last_received = time.monotonic()
         self.window = self.last_received
         self.ingress = 0
+        self.receive_timing = InputTiming('receive_interval')
 
     def start(self):
         if not self.worker:
@@ -107,6 +109,8 @@ class ControlChannel:
                 return False
             self.last_seq[key] = seq
         self.last_received = now
+        if command['type'] == 'state':
+            self.receive_timing.interval(now)
         # Um marcador por eixo/estado: atualizações substituem o conteúdo que
         # ainda não foi consumido. Botões legados preservam as bordas até 64.
         if key in self.pending:

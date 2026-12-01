@@ -18,6 +18,18 @@ function load(file, globals = {}, imports = {}) {
 }
 const stateModule = load('lib/input-state.ts');
 
+test('BUG-003b: stick direito mantido repete o mesmo valor sem rampa', () => {
+  const { api, channel, tick, dispose } = transport();
+  api.sendWebRtcControl('s', { type: 'axis', name: 'right_x', value: .75 });
+  api.sendWebRtcControl('s', { type: 'axis', name: 'right_y', value: -.5 });
+  for (let i = 0; i < 100; i++) {
+    tick();
+    assert.equal(channel.packets.at(-1).axes.right_x, .75);
+    assert.equal(channel.packets.at(-1).axes.right_y, -.5);
+  }
+  dispose();
+});
+
 test('mouse respeita cada sensibilidade, velocidades baixas/altas e amostragem', () => {
   const { mouseAxis } = stateModule;
   for (const pixels of [1, 10, 100, 10000]) {
@@ -188,7 +200,12 @@ test('fechar somente o DataChannel agenda a reconexão do ConsoleVideo', async (
   let channel;
   class Connection {
     constructor() { this.iceGatheringState = 'complete'; this.localDescription = { sdp: 'test' }; }
-    createDataChannel() { channel = new EventTarget(); return channel; }
+    createDataChannel(name, options) {
+      assert.equal(name, 'locaplay-controls');
+      assert.equal(options.ordered, false);
+      assert.equal(options.maxRetransmits, 0);
+      channel = new EventTarget(); return channel;
+    }
     addTransceiver() {}
     async createOffer() { return {}; }
     async setLocalDescription() {}

@@ -44,6 +44,12 @@ class Controller:
         self._last_state = ControllerState()
         self._stick_state = ControllerState()
 
+        # LocaPlay BUG-003b: snapshot and serialize state sends across threads.
+        self._state_lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._last_state_at = None
+        self.on_state_sent = None  # optional monotonic timestamp observer
+
         self._should_send = threading.Semaphore()
         self._stop_event = threading.Event()
         self._thread: threading.Thread = None
@@ -57,6 +63,7 @@ class Controller:
         self._event_buf = deque([], Controller.MAX_EVENTS)
         self._last_state = ControllerState()
         self._stick_state = ControllerState()
+        self._last_state_at = None
 
     def __reset_worker(self):
         self._should_send = threading.Semaphore()
@@ -134,14 +141,25 @@ class Controller:
         """
         if not self._check_session():
             return
-        if self.stick_state == self._last_state:
-            return
-        self._last_state.left = self.stick_state.left
-        self._last_state.right = self.stick_state.right
-        self._session.stream.send_feedback(
-            FeedbackHeader.Type.STATE, self._sequence_state, state=self.stick_state
-        )
-        self._sequence_state += 1
+        with self._send_lock:
+            with self._state_lock:
+                state = ControllerState(
+                    left=(self._stick_state.left.x, self._stick_state.left.y),
+                    right=(self._stick_state.right.x, self._stick_state.right.y),
+                )
+            now = time.monotonic()
+            if (state == self._last_state and self._last_state_at is not None
+                    and now - self._last_state_at < self.STATE_INTERVAL_MAX_MS):
+                return
+            self._session.stream.send_feedback(
+                FeedbackHeader.Type.STATE, self._sequence_state, state=state
+            )
+            # Commit only a successful send; a failed write must remain retryable.
+            self._last_state = state
+            self._last_state_at = now
+            self._sequence_state += 1
+            if self.on_state_sent is not None:
+                self.on_state_sent(time.monotonic())
 
     def _send_event(self):
         """Send controller button event."""
@@ -270,6 +288,11 @@ class Controller:
             Point takes precedence over axis and value.
             The first value represents the x axis and the second represents the y axis
         """
+        with self._state_lock:
+            self._set_stick(stick_name, axis, value, point)
+
+    def _set_stick(self, stick_name, axis, value, point):
+        """Update under the state lock; network serialization uses a snapshot."""
         stick_name = stick_name.lower()
         if stick_name == "left":
             stick = self._stick_state.left
