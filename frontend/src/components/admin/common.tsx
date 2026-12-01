@@ -14,6 +14,11 @@ export const FIELD_LABELS: Record<string, string> = {
   agent_id: 'Agente', manufacturer: 'Fabricante', device_identifier: 'Device ID', input_port: 'Entrada', identifier: 'Identificador', adapter_type: 'Tipo',
   max_redemptions: 'Limite total', per_user_limit: 'Limite por usuário', compensation: 'Compensação', compensation_notes: 'Observações',
   platform_codes: 'Plataformas', min_minutes: 'Duração mínima', max_minutes: 'Duração máxima', description: 'Descrição', kind: 'Tipo',
+  short_description: 'Frase de destaque', cover_url: 'Capa (URL)', banner_url: 'Banner (URL)', trailer_url: 'Trailer (URL)',
+  trailer_licensed: 'Trailer licenciado', age_rating: 'Classificação etária', release_date: 'Lançamento', requirements: 'Requisitos',
+  status: 'Status', featured_manual: 'Destaque manual na home', featured_rank: 'Ordem de destaque',
+  image_rights_notes: 'Direitos de imagem / observações', stream_rights_allowed: 'Transmissão pública autorizada',
+  is_coming_soon: 'Em breve (vitrine)', genres: 'Gêneros',
   internal_host: 'IP ou nome de rede do console', console_identifier: 'Identificação do console',
   date_from: 'Data inicial', date_to: 'Data final', amount_cents: 'Valor',
 };

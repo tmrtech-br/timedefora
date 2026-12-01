@@ -20,8 +20,11 @@ type GameDetail = { current: Record<string, unknown>; editable: Record<string, u
 
 function EditGameForm({ detail, path, onSaved }: { detail: GameDetail; path: string; onSaved: () => Promise<void> }) {
   const [form, setForm] = useState<Record<string, unknown>>(() => {
-    const values = { ...EMPTY_GAME, ...detail.editable, genres: (detail.editable.genres as string[]).join(', ') };
-    return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v ?? '']));
+    const values = { ...EMPTY_GAME, ...detail.editable, genres: ((detail.editable.genres as string[]) ?? []).join(', ') };
+    return Object.fromEntries(Object.entries(values).map(([k, v]) => [
+      k,
+      typeof EMPTY_GAME[k as keyof typeof EMPTY_GAME] === 'string' ? (v ?? '') : v,
+    ]));
   });
   const { busy, msg, run } = useAction();
   return <form className="stack" onSubmit={(e) => {
