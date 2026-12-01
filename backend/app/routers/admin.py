@@ -2752,6 +2752,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise unprocessable('validation_error', 'Antecedência da preparação: use de 1 a 60 minutos.')
     if key == 'player_video_max_kbps' and not 1000 <= body.value <= 15000:
         raise unprocessable('validation_error', 'Qualidade do vídeo: use de 1000 a 15000 kbps.')
+    if key == 'min_download_mbps' and (type(body.value) is not int or not 1 <= body.value <= 1000):
+        raise unprocessable('validation_error', 'Velocidade mínima de download: use de 1 a 1000 Mbps.')
     if key == 'instagram_handle':
         body.value = str(body.value).strip().lstrip('@')
         if body.value and not re.match(r'^[A-Za-z0-9._]{1,30}$', body.value):

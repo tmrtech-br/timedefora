@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowDown, CalendarClock, Clock3, Coins, Gavel, Hourglass, ShieldCheck, Ticket, Undo2, Wrench } from 'lucide-react';
+import { ArrowDown, CalendarClock, Clock3, Coins, Gavel, Hourglass, ShieldCheck, Ticket, Undo2, Wifi, Wrench } from 'lucide-react';
+import { useFeatures } from '@/lib/features';
 import { policySections } from './PolicyPage';
 import { Switch } from './ui';
 
@@ -18,6 +19,7 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
   const [read, setRead] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [progress, setProgress] = useState(0);
+  const minMbps = useFeatures()?.min_download_mbps ?? 50;
   const { intro, sections } = policySections(policy.body);
   function checkEnd() {
     const area = document.current;
@@ -41,6 +43,10 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
       <button className="btn sm" type="button" onClick={onClose}>Fechar</button>
     </header>
     <div className="policy-read" aria-hidden><span style={{ width: `${progress}%` }} /></div>
+    <p className="small muted" style={{ margin: '8px 0 0', display: 'flex', alignItems: 'center', gap: 6 }}>
+      <Wifi size={15} aria-hidden style={{ flexShrink: 0 }} />
+      <span>Requisito mínimo de conexão: <strong>{minMbps} Mbps</strong> de download.</span>
+    </p>
     <div className="policy-document" ref={document} onScroll={checkEnd} tabIndex={0} role="region" aria-labelledby={title}>
       {intro.map((p, i) => <p key={i} className="policy-intro">{p}</p>)}
       {sections.map((s, i) => {

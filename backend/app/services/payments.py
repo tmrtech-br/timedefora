@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from ..config import settings
 from ..core import security, timeutil
 from ..core.db import after_commit, audit_event, insert, tx
-from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
+from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from . import maintenance, notifications, preparation, scheduling
 from .payment_providers import get_provider
 from .settings_store import get_settings
@@ -41,12 +41,15 @@ def _retry_schedule_contention(fn):
 
 
 @_retry_schedule_contention
-def start_checkout(user, reservation_id, method: str) -> dict:
+def start_checkout(user, reservation_id, method: str, *, accept_policy: bool = False, ip: str | None = None) -> dict:
     if method not in ('pix', 'card'):
         raise bad_request('invalid_method', 'Escolha Pix ou cartão.')
+    if not accept_policy:
+        raise unprocessable('policy_required', 'É necessário confirmar ciência dos requisitos mínimos de conexão para prosseguir com o pagamento.')
     with tx() as conn:
         maintenance.lock(conn, shared=True)
-        if method == 'card' and not get_settings(conn).get('card_payments_enabled', False):
+        st = get_settings(conn)
+        if method == 'card' and not st.get('card_payments_enabled', False):
             raise bad_request('card_disabled', 'No momento aceitamos apenas Pix.')
         r = conn.execute('select r.*, g.title from reservations r join games g on g.id=r.game_id where r.id=%s for update',
                          (reservation_id,)).fetchone()
@@ -54,6 +57,31 @@ def start_checkout(user, reservation_id, method: str) -> dict:
             raise not_found('Reserva não encontrada.')
         if r['status'] != 'pending_payment' or r['hold_expires_at'] <= timeutil.now():
             raise conflict('hold_expired', 'Esta reserva provisória expirou. Faça uma nova reserva.')
+        payment_details = Jsonb({
+            'stage': 'payment',
+            'min_download_mbps': int(st.get('min_download_mbps') or 50),
+            'payment_accepted_at': timeutil.now().isoformat(),
+        })
+        conn.execute("""update policy_acceptances pa
+                        set details = coalesce(pa.details, '{}'::jsonb) || %s::jsonb,
+                            ip = coalesce(pa.ip, %s)
+                        from policy_documents pd
+                        where pd.kind='cancellation' and pd.is_current
+                          and pa.policy_id = pd.id
+                          and pa.reservation_id = %s
+                          and pa.user_id = %s
+                          and pa.context = 'checkout'
+                          and coalesce(pa.details->>'stage', '') <> 'payment'""",
+                     (payment_details, ip, r['id'], user.user_id))
+        conn.execute("""insert into policy_acceptances(user_id, policy_id, context, reservation_id, ip, connection_test_result, details)
+                        select %s, id, 'checkout', %s, %s, null, %s
+                        from policy_documents
+                        where kind='cancellation' and is_current
+                          and not exists (
+                              select 1 from policy_acceptances pa
+                              where pa.reservation_id=%s and pa.user_id=%s and pa.policy_id=policy_documents.id and pa.context='checkout'
+                          )""",
+                     (user.user_id, r['id'], ip, payment_details, r['id'], user.user_id))
         if r['total_cents'] == 0:
             scheduling.confirm_reservation(conn, r['id'], 'free')
             return {'free': True, 'status': 'confirmed'}

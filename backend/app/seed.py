@@ -105,6 +105,7 @@ def base(conn) -> None:
     # Em instalações novas, o seed insere os modelos depois da execução das migrations.
     conn.execute((MIGRATIONS_DIR / '030_visual_emails_transacionais.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '049_emails_tema_claro.sql').read_text(encoding='utf-8'))
+    conn.execute((MIGRATIONS_DIR / '065_consentimento_conexao.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '066_email_incidente.sql').read_text(encoding='utf-8'))
 
 
@@ -221,7 +222,7 @@ def demo_queue() -> None:
             if one(conn, "select 1 from reservations where user_id=%s and status in ('confirmed','active')", (u['id'],)):
                 continue
             r = scheduling.create_reservation(p, g['id'], 30 if i % 2 == 0 else 10, 'queue', None, None, True, conn=conn)
-        pay = payments.start_checkout(p, r['id'], 'pix')
+        pay = payments.start_checkout(p, r['id'], 'pix', accept_policy=True)
         payments.simulate_provider_notification(pay['payment_id'], 'approved', p)
     print('fila demonstrativa criada (pagamentos SIMULADOS)')
 

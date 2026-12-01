@@ -21,6 +21,7 @@ DEFAULTS = {
     'console_reconnect_timeout_seconds': 120,  # prazo da queda console-agente; 15 a 300 segundos
     'agent_heartbeat_timeout_seconds': 90,
     'player_video_max_kbps': 4000,            # teto da taxa do vídeo console→navegador por jogador (o navegador regula abaixo)
+    'min_download_mbps': 50,                  # velocidade mínima de download recomendada para jogar (Mbps)
     'support_hours_text': 'Atendimento por chamado no site. Horário de resposta: 9h às 21h (horário de Brasília).',
     # ---- Parâmetros liga/desliga (menu "Parâmetros" do painel). Aplicados no servidor, não só na interface.
     'disabled_platforms': [],                 # códigos de plataforma desligados (ex.: ["XBOX_SERIES"]): consoles e jogos somem da venda
@@ -58,7 +59,8 @@ DEFAULTS = {
 PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
                 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
-                'game_image_rights_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text')
+                'game_image_rights_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
+                'min_download_mbps')
 
 
 def disabled_platforms(conn) -> list[str]:

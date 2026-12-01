@@ -15,3 +15,28 @@
 }
 .cancel:hover:not(:disabled) { color: var(--red); }
 .cancel:disabled { opacity: .5; cursor: default; }
+.connectionCard { display: grid; gap: 10px; border-color: rgba(41, 214, 240, .35); }
+.connectionHead { display: flex; align-items: center; gap: 8px; }
+.connectionHead h2 { margin: 0; font-size: 16px; }
+.connectionHead svg { color: var(--cyan); flex-shrink: 0; }
+.connectionCard p { margin: 0; line-height: 1.5; }
+.consentCheck {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  background: rgba(255, 255, 255, .03);
+  cursor: pointer;
+  line-height: 1.45;
+}
+.consentCheck input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--purple);
+  cursor: pointer;
+}

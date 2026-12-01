@@ -549,8 +549,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     if coupon:
         insert(conn, 'coupon_redemptions', {'coupon_id': coupon['id'], 'user_id': user.user_id, 'reservation_id': r['id'],
                                             'discount_cents': discount})
-    conn.execute("""insert into policy_acceptances(user_id, policy_id, context, reservation_id, ip)
-                    select %s, id, 'checkout', %s, %s from policy_documents where kind='cancellation' and is_current""",
+    conn.execute("""insert into policy_acceptances(user_id, policy_id, context, reservation_id, ip, connection_test_result)
+                    select %s, id, 'checkout', %s, %s, null from policy_documents where kind='cancellation' and is_current""",
                  (user.user_id, r['id'], ip))
     audit_event(conn, 'reservation.hold_created', 'reservations', r['id'],
                 details={'mode': mode, 'minutes': minutes, 'console': chosen.console_code})
