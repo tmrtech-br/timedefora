@@ -1,0 +1,223 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const NOW = '2026-12-01T15:00:00Z';
+const RES_ID = '11111111-1111-1111-1111-111111111111';
+
+const SESSION = {
+  authenticated: true,
+  user: {
+    id: 'u-1',
+    full_name: 'Jogador Teste',
+    username: 'jogador',
+    email: 'jogador@teste.com',
+    status: 'active',
+    avatar_url: null,
+    email_verified: true,
+    roles: ['client'],
+    mfa_enabled: false,
+    mfa_verified: false,
+    has_password: true,
+    unread_notifications: 0,
+    marketing_opt_in: false,
+    created_at: '2026-11-01T00:00:00Z',
+  },
+};
+
+const FEATURES = {
+  sales_paused: false,
+  sales_paused_reason: '',
+  signup_enabled: true,
+  google_login_enabled: true,
+  queue_mode_enabled: true,
+  scheduled_mode_enabled: true,
+  coupons_enabled: true,
+  keyboard_mouse_enabled: true,
+  controls_menu_enabled: true,
+  public_streams_enabled: false,
+  support_tickets_enabled: true,
+  share_button_enabled: false,
+  card_payments_enabled: false,
+  disabled_platforms: [],
+  min_download_mbps: 50,
+  max_rtt_ms: 100,
+  max_jitter_ms: 30,
+  max_packet_loss_pct: 2,
+};
+
+function makeReservation(status: 'pending_payment' | 'confirmed') {
+  return {
+    id: RES_ID,
+    code: 'RES-M002',
+    status,
+    mode: 'scheduled',
+    minutes: 30,
+    starts_at: '2026-12-01T15:10:00Z',
+    ends_at: '2026-12-01T15:40:00Z',
+    price_cents: 1500,
+    discount_cents: 0,
+    total_cents: 1500,
+    hold_expires_at: '2026-12-01T15:05:00Z',
+    created_at: '2026-12-01T14:59:00Z',
+    cancel_reason: null,
+    resolution_notes: null,
+    server_time: NOW,
+    game: { title: 'GTA VI', slug: 'gta-vi', cover_url: null },
+    console_name: 'PS5-01',
+    queue: null,
+    session: null,
+    payment: null,
+    cancellation_request: null,
+    seconds_to_start: 600,
+    can_join: false,
+    allocation_policy: 'Intervalo exclusivo.',
+    console_ready: false,
+    preparation: { status: 'waiting', message: '' },
+    recovery: null,
+  };
+}
+
+async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | 'high_latency') {
+  let savedTests = 0;
+  let checkoutCalls = 0;
+  let pingCount = 0;
+  let downloadCount = 0;
+  let pingsInFlight = 0;
+  let parallelMeasurement = false;
+
+  await page.route('https://speed.cloudflare.com/**', async (route) => {
+    downloadCount++;
+    if (pingsInFlight > 0) parallelMeasurement = true;
+    if (mode === 'inconclusive') return route.abort('failed');
+    if (mode === 'poor') {
+      await new Promise((r) => setTimeout(r, 120));
+      return route.fulfill({ status: 200, body: 'x'.repeat(1000) });
+    }
+    await new Promise((r) => setTimeout(r, 120));
+    return route.fulfill({ status: 200, body: 'x'.repeat(1_500_000) });
+  });
+
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path.endsWith('/me/session')) return route.fulfill({ json: SESSION });
+    if (path.endsWith('/features')) return route.fulfill({ json: FEATURES });
+    if (path.endsWith('/net/ping')) {
+      pingCount++;
+      pingsInFlight++;
+      try {
+        if (mode === 'inconclusive') return await route.abort('failed');
+        if (mode === 'poor') await new Promise((r) => setTimeout(r, 120));
+        if (mode === 'high_latency') await new Promise((r) => setTimeout(r, 130));
+        return await route.fulfill({ status: 204 });
+      } finally {
+        pingsInFlight--;
+      }
+    }
+    if (path === `/api/reservations/${RES_ID}`) return route.fulfill({ json: makeReservation('pending_payment') });
+    if (path === `/api/reservations/${RES_ID}/waiting-room`) return route.fulfill({ json: makeReservation('confirmed') });
+    if (path === `/api/reservations/${RES_ID}/network-test`) {
+      savedTests++;
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (path === `/api/reservations/${RES_ID}/checkout`) {
+      checkoutCalls++;
+      return route.fulfill({ json: { checkout_url: `/sessoes/${RES_ID}` } });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  return {
+    savedTests: () => savedTests,
+    checkoutCalls: () => checkoutCalls,
+    pingCount: () => pingCount,
+    downloadCount: () => downloadCount,
+    parallelMeasurement: () => parallelMeasurement,
+  };
+}
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test.describe(`${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test('resultado ótimo no checkout e sala de espera, com reteste manual', async ({ page }) => {
+      const m = await setupMocks(page, 'good');
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      await expect(page.getByText(/Perda de pacotes: não medida/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
+      expect(m.savedTests()).toBeGreaterThanOrEqual(1);
+      expect(m.parallelMeasurement()).toBe(false);
+
+      const pingsAfterFirst = m.pingCount();
+      const downloadsAfterFirst = m.downloadCount();
+      expect(pingsAfterFirst).toBeGreaterThan(0);
+      expect(downloadsAfterFirst).toBeGreaterThan(0);
+
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+      expect(overflow).toBe(true);
+
+      await page.getByRole('button', { name: 'Testar de novo' }).click();
+      await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      expect(m.savedTests()).toBeGreaterThanOrEqual(2);
+      expect(m.pingCount()).toBeGreaterThan(pingsAfterFirst);
+      expect(m.downloadCount()).toBeGreaterThan(downloadsAfterFirst);
+      expect(m.parallelMeasurement()).toBe(false);
+
+      const pingsBeforeWaitingRoom = m.pingCount();
+      const downloadsBeforeWaitingRoom = m.downloadCount();
+
+      await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      expect(m.checkoutCalls()).toBe(1);
+      await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      expect(m.pingCount()).toBe(pingsBeforeWaitingRoom);
+      expect(m.downloadCount()).toBe(downloadsBeforeWaitingRoom);
+    });
+
+    test('ótimo com latência alta simulada não vira "poor"', async ({ page }) => {
+      const m = await setupMocks(page, 'high_latency');
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.getByText('Download ok · latência alta')).toBeVisible();
+      await expect(page.getByText(/inclui o servidor/i)).toBeVisible();
+      await expect(page.getByText('Internet abaixo do mínimo')).toHaveCount(0);
+
+      const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+      await expect(payBtn).toBeEnabled();
+      await payBtn.click();
+      await expect(page.getByRole('dialog', { name: 'Conexão abaixo do recomendado' })).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      expect(m.checkoutCalls()).toBe(1);
+    });
+
+    test('resultado ruim pede confirmação e nunca bloqueia o pagamento', async ({ page }) => {
+      const m = await setupMocks(page, 'poor');
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.getByText('Internet abaixo do mínimo')).toBeVisible();
+
+      const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+      await expect(payBtn).toBeEnabled();
+      await payBtn.click();
+
+      const dialog = page.getByRole('dialog', { name: 'Conexão abaixo do recomendado' });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Voltar' }).click();
+      expect(m.checkoutCalls()).toBe(0);
+
+      await payBtn.click();
+      await page.getByRole('button', { name: 'Continuar mesmo assim' }).click();
+      expect(m.checkoutCalls()).toBe(1);
+    });
+
+    test('teste inconclusivo avisa impacto e permite compra direta', async ({ page }) => {
+      const m = await setupMocks(page, 'inconclusive');
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.getByText('Teste inconclusivo')).toBeVisible();
+      await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
+
+      const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+      await expect(payBtn).toBeEnabled();
+      await payBtn.click();
+      expect(m.checkoutCalls()).toBe(1);
+    });
+  });
+}

@@ -177,7 +177,7 @@ function Room() {
           <div className="prep-tests">
             <div><button className="btn sm" onClick={testAudio}><Volume2 size={15} aria-hidden />Testar áudio</button>
               <span className="small dim">{audioOk ? 'Ouviu um bipe? Então o áudio está funcionando.' : 'Toca um bipe curto nos seus fones/alto-falantes.'}</span></div>
-            <NetworkTest />
+            <NetworkTest autoRun reservationId={r.id} source="waiting_room" />
           </div>
         </section>
         <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
