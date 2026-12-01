@@ -5,7 +5,9 @@ import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { get } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import LogoIcon from './LogoIcon';
 import { Alert } from './ui';
+import styles from './MaintenanceGate.module.css';
 
 export type MaintenanceState = {
   state: 'off' | 'scheduled' | 'active';
@@ -58,18 +60,66 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
 
   const active = status?.state === 'active';
   if ((!authPage && active && !superadmin) || (!authPage && unavailable && !status)) {
-    return <main className="container" style={{ paddingBlock: 'clamp(2rem, 12vh, 8rem)' }}>
-      <section className="card stack" style={{ maxWidth: 560, marginInline: 'auto' }} aria-live="polite">
-        <strong>timedefora</strong>
-        <h1>{active ? 'Sistema em manutenção' : 'Serviço temporariamente indisponível'}</h1>
-        <p>{status?.message ?? 'Estamos tentando restabelecer a conexão. Esta página se atualiza automaticamente.'}</p>
-        {status?.ends_at && <p>{status.overdue ? 'A previsão de término passou. A manutenção continua em andamento.'
-          : `Previsão de término: ${maintenanceDate(status.ends_at)} (Brasília).`}</p>}
-        {active && (me?.roles.includes('superadmin')
-          ? <Link href="/mfa">{me.mfa_enabled ? 'Verificar código' : 'Ativar autenticação em dois fatores'}</Link>
-          : <Link href="/entrar">Entrar</Link>)}
-      </section>
-    </main>;
+    const title = active ? 'Sistema em manutenção' : 'Serviço temporariamente indisponível';
+    const message = status?.message
+      ?? (active
+        ? 'Estamos realizando melhorias no sistema para oferecer uma experiência ainda melhor.'
+        : 'Não foi possível conectar aos nossos servidores no momento. Nossa equipe já está atuando para restabelecer o acesso.');
+    const formattedEnd = status?.ends_at ? maintenanceDate(status.ends_at) : '';
+
+    return (
+      <main className={styles.viewport}>
+        <section className={styles.card} aria-live="polite" aria-labelledby="maintenance-title">
+          <header className={styles.header}>
+            <div className={styles.brand}>
+              <LogoIcon className={styles.brandIcon} />
+              <span className={styles.brandName}>timedefora</span>
+            </div>
+            <span className={styles.statusBadge} data-kind={active ? 'maintenance' : 'unavailable'}>
+              <span className={styles.statusDot} aria-hidden="true" />
+              {active ? 'Manutenção em andamento' : 'Indisponível no momento'}
+            </span>
+          </header>
+
+          <div className={styles.body}>
+            <h1 id="maintenance-title" className={styles.title}>{title}</h1>
+            <p className={styles.message}>{message}</p>
+          </div>
+
+          {status?.ends_at && (
+            <div className={styles.etaCard} data-overdue={status.overdue ? 'true' : 'false'}>
+              <span className={styles.etaLabel}>
+                {status.overdue ? 'Manutenção em andamento' : 'Previsão de retorno'}
+              </span>
+              {status.overdue ? (
+                <>
+                  <p className={styles.etaValue}>Previsão de retorno em atualização</p>
+                  <p className={styles.etaNote}>
+                    O horário previsto anterior ({formattedEnd}, horário de Brasília) já passou. Seguimos trabalhando na conclusão.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className={styles.etaValue}>
+                    <time dateTime={status.ends_at}>{formattedEnd}</time> (horário de Brasília)
+                  </p>
+                  <p className={styles.etaNote}>
+                    O horário é uma estimativa e pode variar conforme a conclusão dos ajustes.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className={styles.footer}>
+            <p className={styles.hint}>Agradecemos pela paciência. Tente novamente em alguns instantes.</p>
+            {active && (me?.roles.includes('superadmin')
+              ? <Link className={styles.authLink} href="/mfa">{me.mfa_enabled ? 'Verificar código' : 'Ativar autenticação em dois fatores'}</Link>
+              : <Link className={styles.authLink} href="/entrar">Entrar</Link>)}
+          </div>
+        </section>
+      </main>
+    );
   }
 
   return <>
