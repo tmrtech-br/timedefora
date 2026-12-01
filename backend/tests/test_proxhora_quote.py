@@ -23,7 +23,7 @@ def test_quote_existing_reservation_pushes_next_slot(world):
     u1 = make_user('jogador1')
     api1 = login(u1)
     r1 = reserve(api1, world, 30, mode='scheduled', start_at=at(2, 8, 0))
-    assert r1.status_code == 200, r1.text
+    assert r1.status_code == 201, r1.text
 
     r = Api().get('/catalog/games/gta-vi/quote', params={'minutes': 30, 'mode': 'queue'})
     assert r.status_code == 200, r.text
@@ -50,7 +50,7 @@ def test_quote_different_duration_changes_next_slot(world):
     u1 = make_user('jogador1')
     api1 = login(u1)
     r1 = reserve(api1, world, 10, mode='scheduled', start_at=at(2, 8, 15))
-    assert r1.status_code == 200, r1.text
+    assert r1.status_code == 201, r1.text
 
     q10 = Api().get('/catalog/games/gta-vi/quote', params={'minutes': 10, 'mode': 'queue'})
     q30 = Api().get('/catalog/games/gta-vi/quote', params={'minutes': 30, 'mode': 'queue'})
