@@ -10,7 +10,10 @@ import { usePathname } from 'next/navigation';
 import RequireAuth from '@/components/RequireAuth';
 import { Alert } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
+import { useApi } from '@/lib/hooks';
 import styles from './menu.module.css';
+
+type OwnerReviewSummary = { status: string };
 
 const SECTIONS: [string, string, string][] = [
   ['', 'Visão geral', 'operator'], ['consoles', 'Consoles e conexão', 'operator'],
@@ -50,29 +53,75 @@ function Guard({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [syncError, setSyncError] = useState(false);
   const here = path.split('/')[2] ?? '';
+  const isApprovalsPage = here === 'aprovacoes';
+  const staffOk = isStaff(me)
+    && (me!.admin_mfa_required === false || (me!.mfa_enabled && me!.mfa_verified));
+  const rank = me ? Math.max(0, ...me.roles.map((r) => RANK[r] ?? 0)) : 0;
+  const overrides = me?.permission_overrides ?? {};
+  const canSeeApprovals = staffOk
+    && rank >= RANK.admin
+    && overrides['level:admin'] !== false
+    && overrides['menu:aprovacoes'] !== false;
+  const {
+    data: reviewData,
+    error: reviewError,
+    setData: setReviewData,
+  } = useApi<OwnerReviewSummary[]>(
+    canSeeApprovals && !isApprovalsPage ? '/admin/owner-reviews' : null,
+    30000,
+  );
+
   // só um grupo fica aberto: o da tela atual ao entrar, ou o que a pessoa abrir; no celular o menu fecha ao trocar de tela
   useEffect(() => {
     setMobileOpen(false);
     setOpenGroup(groupOf(here) ?? null);
   }, [here]);
+  useEffect(() => {
+    const onSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ data: OwnerReviewSummary[] | null; error: boolean }>).detail;
+      if (!detail) return;
+      if (detail.error) {
+        setSyncError(true);
+        return;
+      }
+      setSyncError(false);
+      setReviewData(detail.data);
+    };
+    window.addEventListener('lp:owner-reviews-sync', onSync);
+    return () => window.removeEventListener('lp:owner-reviews-sync', onSync);
+  }, [setReviewData]);
+  useEffect(() => {
+    if (!isApprovalsPage) setSyncError(false);
+  }, [isApprovalsPage, reviewData, reviewError]);
+
   const toggleGroup = (name: string) => setOpenGroup((current) => (current === name ? null : name));
   if (!isStaff(me)) return <Alert inline kind="error">Acesso restrito à equipe timedefora.</Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_enabled) return <Alert inline kind="warn"><span>Ative a autenticação em dois fatores em <Link className="link-purple" href="/configuracoes">Configurações</Link> para acessar o painel.</span></Alert>;
   if (me!.admin_mfa_required !== false && !me!.mfa_verified) return <Alert inline kind="warn"><span>Confirme o segundo fator: <Link className="link-purple" href={`/mfa?proximo=${path}`}>verificar código</Link>.</span></Alert>;
-  const rank = Math.max(...me!.roles.map((r) => RANK[r] ?? 0));
-  const overrides = me?.permission_overrides ?? {};
   const sections = SECTIONS.filter(([section, , minimum]) =>
     rank >= RANK[minimum] && overrides[`level:${minimum}`] !== false && overrides[`menu:${section || 'overview'}`] !== false);
   const current = path.split('/')[2] ?? '';
   const denied = SECTIONS.some(([section]) => section === current) && !sections.some(([section]) => section === current);
+  const hasReviewError = isApprovalsPage ? syncError : !!reviewError;
+  const pendingApprovals = !hasReviewError && Array.isArray(reviewData)
+    ? reviewData.filter((item) => item.status === 'submitted').length
+    : 0;
+  const approvalBadge = pendingApprovals > 99 ? '99+' : String(pendingApprovals);
+  const approvalCountLabel = pendingApprovals === 1
+    ? '1 console aguardando aprovação'
+    : `${pendingApprovals} consoles aguardando aprovação`;
   const link = ([k, label]: [string, string, string]) => {
     const href = `/admin${k ? '/' + k : ''}`;
     const Icon = NAV_ICONS[k];
+    const showBadge = k === 'aprovacoes' && pendingApprovals > 0;
+    const accessibleLabel = showBadge ? `${label} (${approvalCountLabel})` : label;
     return <Link key={k} href={href} aria-current={path === href ? 'page' : undefined} onClick={() => setMobileOpen(false)}
-      aria-label={label} title={collapsed ? label : undefined}
-      className={`${path === href ? 'on' : ''} ${PINNED.includes(k) ? 'menu-highlight' : ''}`}>
+      aria-label={accessibleLabel} title={collapsed ? accessibleLabel : undefined}
+      className={`${styles.navLink} ${path === href ? 'on' : ''} ${PINNED.includes(k) ? 'menu-highlight' : ''}`}>
       <Icon size={17} aria-hidden /><span className="admin-nav-label">{label}</span>
+      {showBadge && <span className={styles.badge} aria-hidden="true">{approvalBadge}</span>}
     </Link>;
   };
   return (
@@ -93,10 +142,14 @@ function Guard({ children }: { children: React.ReactNode }) {
             // no modo só com ícones todos ficam visíveis, separados por uma linha
             const open = collapsed || openGroup === name;
             const holdsCurrent = keys.includes(current);
+            const showGroupBadge = name === 'Consoles' && !open && pendingApprovals > 0;
             return (
               <div key={name} className={styles.group} data-icons={collapsed}>
-                {!collapsed && <button type="button" className={styles.groupToggle} aria-expanded={open} data-current={holdsCurrent} onClick={() => toggleGroup(name)}>
+                {!collapsed && <button type="button" className={styles.groupToggle} aria-expanded={open} data-current={holdsCurrent}
+                  aria-label={showGroupBadge ? `${name} (${approvalCountLabel})` : undefined}
+                  onClick={() => toggleGroup(name)}>
                   <span>{name}</span><ChevronDown size={16} aria-hidden />
+                  {showGroupBadge && <span className={styles.badge} aria-hidden="true">{approvalBadge}</span>}
                 </button>}
                 {open && <div className={styles.items} data-icons={collapsed}>{items.map(link)}</div>}
               </div>

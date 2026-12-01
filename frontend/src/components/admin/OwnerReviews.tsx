@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
@@ -236,6 +236,12 @@ type DetectionReview = {
 export default function OwnerReviews() {
   const list = useApi<Review[]>('/admin/owner-reviews', 20000);
   const detections = useApi<DetectionReview[]>('/admin/owner-reviews/detections', 20000);
+  useEffect(() => {
+    if (list.data === null && !list.error) return;
+    window.dispatchEvent(new CustomEvent('lp:owner-reviews-sync', {
+      detail: { data: list.data, error: !!list.error },
+    }));
+  }, [list.data, list.error]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [opened, setOpened] = useState<string>();
