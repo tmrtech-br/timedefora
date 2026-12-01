@@ -73,7 +73,11 @@ def save(conn, starts, ends, message, *, extend=False):
         raise conflict('maintenance_exists', 'Já existe uma manutenção programada ou ativa.')
     immediate = current['immediate'] if extend else starts is None
     start = datetime.fromisoformat(current['starts_at']) if extend else starts or now
-    if start.utcoffset() is None or ends.utcoffset() is None or ends <= max(now, start) or (not extend and start < now):
+    if start.utcoffset() is None or ends.utcoffset() is None:
+        raise unprocessable('maintenance_period', 'Informe datas com fuso e um período válido.')
+    if ends.astimezone(timeutil.TZ) < start.astimezone(timeutil.TZ):
+        raise unprocessable('maintenance_period', 'A data e hora final não podem ser anteriores à data e hora inicial.')
+    if ends <= max(now, start) or (not extend and start < now):
         raise unprocessable('maintenance_period', 'Informe datas com fuso e um período válido.')
     conflicts = conn.execute("""
         select r.code, u.username as player, c.code as console, r.starts_at, r.blocked_until
