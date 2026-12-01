@@ -19,13 +19,15 @@
   display: grid;
   align-items: center;
   min-width: 0;
-  height: 4rem;
+  min-height: 4rem;
   margin-block: .6rem;
-  overflow: hidden;
+  overflow-x: clip;
 }
 
 .phrase span {
+  max-width: 100%;
   overflow-wrap: anywhere;
+  line-height: 1.35;
   font-weight: 600;
   animation: slide 3.4s both;
 }
