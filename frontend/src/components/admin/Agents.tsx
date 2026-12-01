@@ -165,8 +165,9 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
               const timeLabel = fullDay ? 'Dia inteiro' : `${shortTime(starts)} – ${ends === endDay ? '24:00' : shortTime(ends)}`;
               return <li key={span.starts_at} className={styles.capacityBand}>
                 <span className={styles.capacityTime}>{timeLabel}</span>
-                <span className={styles.capacityMeta}>
-                  <span className="muted">{span.consoles.join(', ')} · {span.consoles.length}/{value.capacity}</span>
+                <span className={`muted ${styles.capacityConsoles}`}>{span.consoles.join(', ')}</span>
+                <span className={styles.capacityStatus}>
+                  <span className="muted">{span.consoles.length}/{value.capacity}</span>
                   {full && <span className={styles.capacityFull}>Cheia</span>}
                 </span>
               </li>;
@@ -177,7 +178,12 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
     </div>
     {canReport && <div role="tabpanel" id={`${tabsId}-recent-panel`} aria-labelledby={`${tabsId}-recent-tab`} hidden={tab !== 'recent'} tabIndex={0}>
       {tab === 'recent' && <>
-      <p className={`small muted ${styles.tzNote}`}>Últimos sete dias · Horários no fuso de Fortaleza (UTC-3).</p>
+      <div className={styles.capacityHeader}>
+        <div>
+          <h4>Uso recente</h4>
+          <p className={`small muted ${styles.tzNote}`}>Últimos sete dias · Horários no fuso de Fortaleza (UTC-3).</p>
+        </div>
+      </div>
       {usage.error?.message ? <Alert inline kind="error">{usage.error.message}</Alert>
         : !usage.data ? <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />
           : !usage.data.length ? <div className="empty">Nenhum registro encontrado.</div>
@@ -185,8 +191,8 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
               {groupByDay(usage.data).map((group) => <section key={group.key} className={styles.dayGroup}>
                 <strong>{group.label}</strong>
                 <ul>{group.items.map((span) => <li key={`${span.starts_at}-${span.ends_at}`}>
-                  <span>{usageRange(span.starts_at, span.ends_at)}</span>
-                  <span aria-label={`${span.guaranteed} ${span.guaranteed === 1 ? 'vaga garantida' : 'vagas garantidas'}`}>{span.guaranteed} {span.guaranteed === 1 ? 'vaga' : 'vagas'}</span>
+                  <span className={styles.usageTime}>{usageRange(span.starts_at, span.ends_at)}</span>
+                  <span className={styles.usageGuaranteed} aria-label={`${span.guaranteed} ${span.guaranteed === 1 ? 'vaga garantida' : 'vagas garantidas'}`}>{span.guaranteed} {span.guaranteed === 1 ? 'vaga' : 'vagas'}</span>
                   <span className={`muted ${styles.usageConsoleNames}`}>{span.used_consoles.join(', ') || 'Nenhum'}</span>
                   <details className={styles.usageConsoleDetails}>
                     <summary>{span.used_consoles.length} {span.used_consoles.length === 1 ? 'console' : 'consoles'}</summary>
