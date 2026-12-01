@@ -76,6 +76,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         pc.current = conn; pcRef.current = conn;
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
+        const controlLost = () => {
+          if (!closed && conn === pcRef.current) retryLater('A conexão dos controles caiu. Reconectando.');
+        };
+        control.addEventListener('close', controlLost);
+        control.addEventListener('error', controlLost);
         control.onmessage = (event) => {
           if (closed || conn !== pcRef.current) return;
           try {

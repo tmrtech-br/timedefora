@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Power, Unplug, X } from 'lucide-react';
 import ConsoleVideo, { type VideoStats } from '@/components/ConsoleVideo';
 import TouchGamepad from '@/components/TouchGamepad';
-import { hasWebRtcControl, sendWebRtcControl } from '@/lib/webrtc-controls';
+import { addWebRtcMouse, resetWebRtcControls, sendWebRtcControl } from '@/lib/webrtc-controls';
 import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import SupportPanel from '@/components/SupportPanel';
@@ -14,10 +14,11 @@ import RecoveryPanel from '@/components/RecoveryPanel';
 import RotateHint from '@/components/RotateHint';
 import { GAMEPAD_BUTTONS } from '@/components/InputTester';
 import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
-import { csrfToken, post } from '@/lib/api';
+import { api, ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft } from '@/lib/sessionClock';
+import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
 import { toast } from '@/components/Toaster';
@@ -34,7 +35,6 @@ const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
 const AXES = ['left_x', 'left_y', 'right_x', 'right_y'] as const;
 type AxisName = typeof AXES[number];
 const DEADZONE = 0.12;
-const MOUSE_HOLD_MS = 64;
 const STICK_KEYS: Partial<Record<Action, [AxisName, number]>> = {
   ls_left: ['left_x', -1], ls_right: ['left_x', 1], ls_up: ['left_y', -1], ls_down: ['left_y', 1],
   rs_left: ['right_x', -1], rs_right: ['right_x', 1], rs_up: ['right_y', -1], rs_down: ['right_y', 1],
@@ -62,7 +62,6 @@ function Player() {
   const area = useRef<HTMLDivElement>(null);       // vídeo + painel lateral (tela cheia leva os dois)
   const prev = useRef<boolean[]>([]);
   const axes = useRef<Record<string, number>>({});
-  const axesAt = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
   const [side, setSide] = useState<'support' | 'controls' | null>(null);
   const [unread, setUnread] = useState(0);
@@ -108,7 +107,7 @@ function Player() {
   const wasReconnecting = useRef(false);
   useEffect(() => {
     if (reconnecting) {
-      prev.current = []; axes.current = {}; axesAt.current = {};
+      prev.current = []; axes.current = {};
       if (document.pointerLockElement) document.exitPointerLock();
       setLocked(false);
     } else if (wasReconnecting.current && s?.status === 'active') {
@@ -137,6 +136,8 @@ function Player() {
     try { const coarse = window.matchMedia('(pointer: coarse)').matches; setTouchMode(coarse); setIsMobile(coarse); } catch { /* sem matchMedia */ }
   }, []);
   const fullScreen = useCallback(() => {
+    resetWebRtcControls(sessionId);
+    window.dispatchEvent(new Event('locaplay-input-reset'));
     if (isMobile) {
       const next = !mobileFull;
       setMobileFull(next);
@@ -148,7 +149,7 @@ function Player() {
     }
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else void area.current?.requestFullscreen?.().catch(() => {});
-  }, [isMobile, mobileFull]);
+  }, [isMobile, mobileFull, sessionId]);
   const toggleSound = useCallback(() => {
     const video = screen.current?.querySelector('video');
     if (!video) return;
@@ -156,26 +157,29 @@ function Player() {
     setMuted(video.muted);
     if (!video.muted) void video.play().catch(() => {});
   }, []);
-  const send = useCallback(async (command: InputCommand) => {
+  const send = useCallback((command: InputCommand) => {
     if (!token || !inputAllowedRef.current) return;
-    if (sendWebRtcControl(sessionId, command)) { setInputStatus('ativo'); return; }
-    const res = await fetch(`/api/sessions/${sessionId}/input`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Input-Token': token, 'X-CSRF-Token': csrfToken() }, body: JSON.stringify({ command }) });
-    if (res.status === 400) {
-      const body = await res.json().catch(() => ({}));
-      if (body.code === 'blocked_command' && command.type === 'button') warnBlocked(command.name === 'share' ? 'Share' : command.name.toUpperCase());
+    if (command.type === 'button' && isPlayerButtonBlocked(command.name, shareOn)) {
+      if (command.pressed) warnBlocked(command.name === 'share' ? 'Share' : command.name.toUpperCase());
+      return;
     }
-    else if (res.status === 403) {
-      const body = await res.json().catch(() => ({}));
-      if (['input_revoked', 'invalid_input_token'].includes(body.code)) { setInputStatus('revogado'); setToken(null); reload(); }
-      else setInputStatus(`recusado: ${body.detail || res.status}`);
+    if (s?.simulated) {
+      void api(`/sessions/${sessionId}/input`, { method: 'POST', headers: { 'X-Input-Token': token }, json: { command } })
+        .then(() => setInputStatus('ativo'))
+        .catch((error: unknown) => {
+          if (error instanceof ApiError && ['input_revoked', 'invalid_input_token'].includes(error.code)) {
+            setInputStatus('revogado'); setToken(null); reload();
+          } else setInputStatus('falha no simulador');
+        });
+      return;
     }
-    else if (res.ok) setInputStatus('ativo');
-  }, [token, sessionId, reload, warnBlocked]);
-  /** Envia o eixo só quando muda (e no máximo ~15×/s, exceto a volta ao centro). */
+    // Input contínuo usa só o canal da sessão. HTTP concorrente podia chegar
+    // depois da soltura/reconexão e reaplicar um valor antigo.
+    setInputStatus(sendWebRtcControl(sessionId, command) ? 'ativo' : 'aguardando canal');
+  }, [token, sessionId, shareOn, warnBlocked, s?.simulated, reload]);
   const sendAxis = useCallback((name: AxisName, v: number, force = false) => {
-    const t = performance.now();
-    if (axes.current[name] === v || (!force && v !== 0 && t - (axesAt.current[name] || 0) < 66)) return;
-    axes.current[name] = v; axesAt.current[name] = t;
+    if (!force && axes.current[name] === v) return;
+    axes.current[name] = v;
     send({ type: 'axis', name, value: v });
   }, [send]);
 
@@ -183,7 +187,6 @@ function Player() {
   useEffect(() => {
     if (!inputAllowed) return;
     const held = new Set<Action>();
-    const mouse = { dx: 0, dy: 0, sampledAt: performance.now(), lastMovement: 0 };
     const padAxes: Record<string, number> = { left_x: 0, left_y: 0, right_x: 0, right_y: 0 };
     // Digitando num campo (ex.: suporte): as teclas são do texto, não do console.
     const typing = (e: Event) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)); };
@@ -193,7 +196,7 @@ function Player() {
       return v;
     };
     const applyKeySticks = () => { const v = stickFromKeys(); sendAxis('left_x', v.left_x, true); sendAxis('left_y', v.left_y, true);
-      if (!document.pointerLockElement) { sendAxis('right_x', v.right_x, true); sendAxis('right_y', v.right_y, true); } };
+      sendAxis('right_x', v.right_x, true); sendAxis('right_y', v.right_y, true); };
     const press = (a: Action, down: boolean) => {
       if (STICK_KEYS[a]) { if (down) held.add(a); else held.delete(a); applyKeySticks(); return; }
       if (a === 'share' && !shareOn) { if (down) warnBlocked('Share'); return; }
@@ -202,7 +205,7 @@ function Player() {
     const isShortcut = (e: KeyboardEvent) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
       && (e.code === SESSION_SHORTCUTS.audio || e.code === SESSION_SHORTCUTS.fullscreen);
     const keyDown = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || e.repeat || typing(e) || isShortcut(e)) return; e.preventDefault(); press(a, true); };
-    const keyUp = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || typing(e) || isShortcut(e)) return; press(a, false); };
+    const keyUp = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (a) press(a, false); };
     const onScreen = (e: Event) => !!screen.current && screen.current.contains(e.target as Node);
     const mouseDown = (e: MouseEvent) => {
       if (!onScreen(e)) return;
@@ -215,49 +218,40 @@ function Player() {
       }
       const a = codeToAction[`Mouse${e.button}`]; if (a) { e.preventDefault(); press(a, true); }
     };
-    const mouseUp = (e: MouseEvent) => { const a = codeToAction[`Mouse${e.button}`]; if (a && (document.pointerLockElement || onScreen(e))) press(a, false); };
+    const mouseUp = (e: MouseEvent) => { const a = codeToAction[`Mouse${e.button}`]; if (a) press(a, false); };
     const mouseMove = (e: MouseEvent) => {
-      if (!screen.current || document.pointerLockElement !== screen.current || (!e.movementX && !e.movementY)) return;
-      mouse.dx += e.movementX; mouse.dy += e.movementY; mouse.lastMovement = performance.now();
+      if (!bindings.mouse_look || document.hidden || !document.hasFocus() || !screen.current
+        || document.pointerLockElement !== screen.current || (!e.movementX && !e.movementY)) return;
+      addWebRtcMouse(sessionId, e.movementX, e.movementY, bindings.mouse_sensitivity);
     };
     const noMenu = (e: MouseEvent) => { if (onScreen(e)) e.preventDefault(); };
     const lockChange = () => {
       const on = document.pointerLockElement === screen.current;
       setLocked(on);
-      mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = performance.now(); mouse.lastMovement = 0;
-      if (!on) applyKeySticks();
+      if (!on) blur();
       if (on) toast('ok', 'Mouse preso no jogo. Aperte Esc para liberar o cursor.');
     };
-    // Perder o foco da aba solta tudo (senão o personagem continuaria andando sozinho).
-    const blur = () => {
-      held.clear();
-      mouse.dx = 0; mouse.dy = 0; mouse.lastMovement = 0;
-      applyKeySticks();
-      sendAxis('right_x', 0, true); sendAxis('right_y', 0, true);
+    const clearLocal = () => {
+      held.clear(); prev.current = []; axes.current = {};
+      AXES.forEach(name => { padAxes[name] = 0; });
     };
+    const blur = () => {
+      clearLocal();
+      resetWebRtcControls(sessionId);
+      window.dispatchEvent(new Event('locaplay-input-reset'));
+    };
+    const removeSafety = installInputSafety(window, document, blur);
+    window.addEventListener('locaplay-input-reset', clearLocal);
     window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp);
     window.addEventListener('mousedown', mouseDown); window.addEventListener('mouseup', mouseUp);
-    window.addEventListener('mousemove', mouseMove); window.addEventListener('contextmenu', noMenu); window.addEventListener('blur', blur);
+    window.addEventListener('mousemove', mouseMove); window.addEventListener('contextmenu', noMenu);
     document.addEventListener('pointerlockchange', lockChange);
     let raf = 0;
-    const loop = (elapsed: number) => {
-      // Acumula todos os eventos até a próxima atualização do analógico.
-      const sampleInterval = hasWebRtcControl(sessionId) ? 32 : 64;
-      const sampleDuration = elapsed - mouse.sampledAt;
-      if (screen.current && document.pointerLockElement === screen.current && bindings.mouse_look && sampleDuration >= sampleInterval) {
-        const gain = 0.012 * bindings.mouse_sensitivity * 64 / sampleDuration;
-        const stick = (pixels: number) => {
-          const movement = Math.abs(pixels) * gain;
-          return Math.round(Math.sign(pixels) * (DEADZONE + (1 - DEADZONE) * movement / (1 + movement)) * 100) / 100;
-        };
-        const keys = stickFromKeys();
-        if (mouse.dx || mouse.dy || elapsed - mouse.lastMovement >= MOUSE_HOLD_MS) {
-          sendAxis('right_x', mouse.dx ? stick(mouse.dx) : keys.right_x, true);
-          sendAxis('right_y', mouse.dy ? stick(mouse.dy) : keys.right_y, true);
-        }
-        mouse.dx = 0; mouse.dy = 0; mouse.sampledAt = elapsed;
-      }
+    let padIndex: number | null = null;
+    const loop = () => {
+      if (document.hidden || !document.hasFocus()) { raf = requestAnimationFrame(loop); return; }
       const pad = (navigator.getGamepads?.() || []).find(Boolean);
+      if ((pad?.index ?? null) !== padIndex) { blur(); padIndex = pad?.index ?? null; }
       if (pad) {
         AXES.forEach((name, i) => {
           const raw = pad.axes[i] ?? 0;
@@ -278,10 +272,11 @@ function Player() {
     return () => {
       window.removeEventListener('keydown', keyDown); window.removeEventListener('keyup', keyUp);
       window.removeEventListener('mousedown', mouseDown); window.removeEventListener('mouseup', mouseUp);
-      window.removeEventListener('mousemove', mouseMove); window.removeEventListener('contextmenu', noMenu); window.removeEventListener('blur', blur);
+      window.removeEventListener('mousemove', mouseMove); window.removeEventListener('contextmenu', noMenu);
       document.removeEventListener('pointerlockchange', lockChange);
       cancelAnimationFrame(raf);
-      held.clear(); prev.current = []; axes.current = {}; axesAt.current = {};
+      window.removeEventListener('locaplay-input-reset', clearLocal);
+      removeSafety();
     };
   }, [inputAllowed, sessionId, send, sendAxis, shareOn, warnBlocked, codeToAction, bindings.mouse_look, bindings.mouse_sensitivity]);
 
@@ -394,7 +389,7 @@ function Player() {
           </div>
           <div className="row">
             <button className="btn" onClick={fullScreen} aria-keyshortcuts="Alt+F9"><Maximize size={16} />Tela cheia</button>
-            <button className={`btn${touchMode ? ' primary' : ''}`} onClick={() => setTouchMode(!touchMode)} aria-pressed={touchMode}>
+            <button className={`btn${touchMode ? ' primary' : ''}`} onClick={() => { resetWebRtcControls(sessionId); window.dispatchEvent(new Event('locaplay-input-reset')); setTouchMode(!touchMode); }} aria-pressed={touchMode}>
               <Gamepad2 size={16} />{touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}</button>
             <button className={`btn${side === 'controls' ? ' primary' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'}>
               <Keyboard size={16} />{side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}</button>

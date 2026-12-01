@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 BUTTONS = frozenset(('cross', 'circle', 'square', 'triangle', 'l1', 'r1', 'l2', 'r2',
                      'l3', 'r3', 'options', 'share', 'dpad_up', 'dpad_down',
-                     'dpad_left', 'dpad_right', 'touchpad'))
+                     'dpad_left', 'dpad_right'))
 AXES = frozenset(('left_x', 'left_y', 'right_x', 'right_y'))
 
 
@@ -29,15 +29,25 @@ def parse_command(data: str | bytes) -> dict:
         obj = json.loads(data)
     except (ValueError, UnicodeError) as exc:
         raise ControlProtocolError('Comando WebRTC não é JSON válido.') from exc
+    if isinstance(obj, dict) and obj.get('type') == 'state':
+        seq, axes, buttons = obj.get('seq'), obj.get('axes'), obj.get('buttons')
+        if (set(obj) != {'type', 'seq', 'axes', 'buttons'}
+                or type(seq) is not int or not 0 < seq <= 2**53
+                or not isinstance(axes, dict) or set(axes) != AXES
+                or any(type(v) not in (int, float) or not math.isfinite(v) or not -1 <= v <= 1 for v in axes.values())
+                or not isinstance(buttons, list) or len(buttons) > len(BUTTONS)
+                or any(not isinstance(b, str) or b not in BUTTONS or b == 'touchpad' for b in buttons)):
+            raise ControlProtocolError('Estado de controle inválido.')
+        return obj
     if not isinstance(obj, dict) or set(obj) - {'type', 'name', 'value', 'pressed', 'seq'}:
         raise ControlProtocolError('Comando WebRTC contém campos não permitidos.')
     kind, name = obj.get('type'), obj.get('name')
     seq = obj.get('seq')
     if seq is not None and (type(seq) is not int or not 0 < seq <= 2**53):
         raise ControlProtocolError('Sequência de controle inválida.')
-    if kind == 'button' and name in BUTTONS and type(obj.get('pressed', True)) is bool:
+    if kind == 'button' and isinstance(name, str) and name in BUTTONS and type(obj.get('pressed', True)) is bool:
         return {'type': kind, 'name': name, 'pressed': obj.get('pressed', True), **({'seq': seq} if seq is not None else {})}
-    if kind == 'axis' and name in AXES and type(obj.get('value')) in (int, float):
+    if kind == 'axis' and isinstance(name, str) and name in AXES and type(obj.get('value')) in (int, float):
         value = float(obj['value'])
         if math.isfinite(value) and -1 <= value <= 1:
             return {'type': kind, 'name': name, 'value': value, **({'seq': seq} if seq is not None else {})}
@@ -45,23 +55,27 @@ def parse_command(data: str | bytes) -> dict:
 
 
 class ControlChannel:
-    """Fila pequena e um consumidor para preservar a ordem por sessão.
+    """Estado mais recente, memória limitada e um único escritor no pad.
 
-    Rejeita rajadas grandes ao invés de acumular latência. callback acessa
-    SOMENTE o runtime do console associado àquela oferta WebRTC.
+    max_rate limita lotes aplicados/s, sem descartar o último valor. Estados
+    completos renovam o lease de 350 ms e reparam perda/reordenação UDP.
+    Clientes legados mantêm transições de botão na fila limitada.
     """
     def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64):
         self.callback = callback
-        self.queue = asyncio.Queue(maxsize=max_queue)
-        self.max_rate = max_rate
-        self.tokens = float(max_rate)
-        self.last = time.monotonic()
+        self.queue = asyncio.Queue(maxsize=max(1, min(max_queue, 64)))
+        self.max_rate = max(1, min(max_rate, 120))
         self.closed = False
-        self.accepted = 0
-        self.rejected = 0
+        self.accepted = self.rejected = 0
         self.worker: asyncio.Task | None = None
         self.last_error = ''
-        self.last_seq: dict[tuple[str, str], int] = {}
+        self.last_seq = {}
+        self.pending = {}
+        self.applied = {}
+        self.dirty = set()
+        self.last_received = time.monotonic()
+        self.window = self.last_received
+        self.ingress = 0
 
     def start(self):
         if not self.worker:
@@ -72,51 +86,108 @@ class ControlChannel:
         if self.closed:
             return False
         now = time.monotonic()
-        self.tokens = min(float(self.max_rate), self.tokens + (now - self.last) * self.max_rate)
-        self.last = now
-        if self.tokens < 1:
+        if now - self.window >= 1:
+            self.window, self.ingress = now, 0
+        self.ingress += 1
+        # Limite de CPU independente do limite de escrita. Abuso encerra o
+        # controle e neutraliza em vez de descartar uma soltura silenciosamente.
+        if self.ingress > 2000:
+            self.closed = True
             self.rejected += 1
             return False
         try:
             command = parse_command(raw)
-            seq = command.pop('seq', None)
-            if seq is not None:
-                key = (command['type'], command['name'])
-                if seq <= self.last_seq.get(key, 0):
-                    # Duplicata ou pacote atrasado no canal unordered.
-                    return False
-            self.queue.put_nowait(command)
-            if seq is not None:
-                self.last_seq[key] = seq
-        except (ControlProtocolError, asyncio.QueueFull):
+        except ControlProtocolError:
             self.rejected += 1
             return False
-        self.tokens -= 1
+        seq = command.pop('seq', None)
+        key = (command['type'], command.get('name', ''))
+        if seq is not None:
+            if seq <= self.last_seq.get(key, 0):
+                return False
+            self.last_seq[key] = seq
+        self.last_received = now
+        # Um marcador por eixo/estado: atualizações substituem o conteúdo que
+        # ainda não foi consumido. Botões legados preservam as bordas até 64.
+        if key in self.pending:
+            self.pending[key].clear()
+            self.pending[key].update(command)
+        else:
+            try:
+                self.queue.put_nowait(command)
+                if command['type'] in ('axis', 'state'):
+                    self.pending[key] = command
+            except asyncio.QueueFull:
+                # Overflow tem no máximo um último valor por controle válido.
+                self.pending[key] = command
         self.accepted += 1
         return True
 
+    def _write(self, command):
+        key = (command['type'], command['name'])
+        value = command.get('value', command.get('pressed'))
+        if self.applied.get(key) == value and key not in self.dirty:
+            return
+        # Guardar também a tentativa: um driver pode falhar após escrever.
+        self.applied[key] = value
+        try:
+            self.callback(command)
+            self.dirty.discard(key)
+        except Exception as exc:
+            self.dirty.add(key)
+            self.last_error = exc.__class__.__name__
+
+    def _apply_batch(self, commands):
+        for command in commands:
+            if command['type'] == 'state':
+                buttons = set(command['buttons'])
+                known = buttons | {name for kind, name in self.applied if kind == 'button'}
+                for name in sorted(known):
+                    self._write({'type': 'button', 'name': name, 'pressed': name in buttons})
+                for name, value in command['axes'].items():
+                    self._write({'type': 'axis', 'name': name, 'value': value})
+            else:
+                self._write(command)
+
+    def _neutral(self):
+        for kind, name in list(self.applied):
+            self._write({'type': kind, 'name': name, **({'value': 0} if kind == 'axis' else {'pressed': False})})
+
     async def _consume(self):
-        while not self.closed:
-            command = await self.queue.get()
-            try:
-                # Mesmo callback thread-safe de input HTTP; nunca bloquear o loop WebRTC.
-                await asyncio.to_thread(self.callback, command)
-            except (PermissionError, ValueError, RuntimeError) as exc:
-                self.last_error = exc.__class__.__name__
-            except Exception as exc:  # erro isolado na sessão
-                self.last_error = exc.__class__.__name__
-            finally:
+        try:
+            while not self.closed:
+                try:
+                    first = await asyncio.wait_for(self.queue.get(), .05)
+                except asyncio.TimeoutError:
+                    if time.monotonic() - self.last_received >= .35:
+                        await asyncio.to_thread(self._neutral)
+                    continue
+                commands = [first]
+                count = 1
+                while not self.queue.empty():
+                    commands.append(self.queue.get_nowait())
+                    count += 1
+                seen = {id(c) for c in commands}
+                commands.extend(c for c in self.pending.values() if id(c) not in seen)
+                self.pending.clear()
+                try:
+                    # Um salto para thread por lote, nunca um por eixo.
+                    await asyncio.to_thread(self._apply_batch, commands)
+                finally:
+                    for _ in range(count):
+                        self.queue.task_done()
+                await asyncio.sleep(1 / self.max_rate)
+        finally:
+            # Não cancelar to_thread: a escrita anterior deve terminar ANTES
+            # da neutralização e da instalação da próxima conexão.
+            await asyncio.to_thread(self._neutral)
+            while not self.queue.empty():
+                self.queue.get_nowait()
                 self.queue.task_done()
+            self.pending.clear()
 
     async def stop(self):
         self.closed = True
         if self.worker:
-            self.worker.cancel()
-            try:
-                await self.worker
-            except asyncio.CancelledError:
-                pass
+            await asyncio.shield(self.worker)
             self.worker = None
-        while not self.queue.empty():
-            self.queue.get_nowait()
-            self.queue.task_done()

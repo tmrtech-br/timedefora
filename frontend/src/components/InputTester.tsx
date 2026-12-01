@@ -50,6 +50,7 @@ export default function InputTester({ mode }: { mode: 'keyboard_mouse' | 'gamepa
       const list = (navigator.getGamepads?.() || []).filter(Boolean) as Gamepad[];
       setPads(list.map((g) => g.id));
       if (list[0]) { setPressed(list[0].buttons.map((b) => b.pressed)); setAxes(list[0].axes.map((a) => Math.round(a * 100) / 100)); }
+      else { setPressed([]); setAxes([]); }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
