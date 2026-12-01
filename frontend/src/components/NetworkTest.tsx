@@ -254,7 +254,7 @@ export default function NetworkTest({
         ? { tone: 'amber', text: 'Download ok · latência alta' }
         : { tone: 'green', text: 'Ótima para jogar' }
       : result?.status === 'poor'
-        ? { tone: 'red', text: 'Internet abaixo do mínimo' }
+        ? { tone: 'amber', text: 'Abaixo do recomendado' }
         : result?.status === 'inconclusive'
           ? { tone: 'amber', text: 'Teste inconclusivo' }
           : null;
@@ -278,26 +278,26 @@ export default function NetworkTest({
         {highLatency && !busy && (
           <div style={{ marginTop: 6 }}>
             <Alert inline kind="warn">
-              Seu download atingiu o mínimo ({minDownload} Mbps), mas a latência ou variação ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms). Pode haver atraso nos comandos. Essa medida inclui o servidor e a rota até ele.
+              Você pode jogar mesmo assim, mas a latência ou variação ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms) — a qualidade pode ser afetada, com travamentos ou atraso nos comandos (essa medida inclui o servidor e a rota até ele). Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
         {result?.status === 'poor' && !busy && (
           <div style={{ marginTop: 6 }}>
             <Alert inline kind="warn">
-              O download ficou abaixo do mínimo recomendado ({minDownload} Mbps). O jogo pode travar ou ter atraso nos comandos. Use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
+              Você pode jogar mesmo assim: a velocidade de download ficou abaixo do recomendado ({minDownload} Mbps), então a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
         {result?.status === 'inconclusive' && !busy && (
           <div style={{ marginTop: 6 }}>
             <Alert inline kind="warn">
-              Não foi possível concluir o teste de conexão (isso não significa que sua internet esteja ruim). Você pode continuar normalmente, mas se a conexão estiver abaixo de {minDownload} Mbps ou instável, o jogo pode travar ou ter atraso nos comandos.
+              Não foi possível concluir o teste de conexão (isso não significa que sua internet esteja ruim). Você pode jogar mesmo assim, mas se a conexão estiver abaixo de {minDownload} Mbps ou instável, a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, prefira cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
         <div className="dim" style={{ marginTop: 4 }}>
-          Mínimo recomendado: {minDownload} Mbps de download · até {maxRtt} ms de latência · até {maxJitter} ms de variação. Perda de pacotes: não medida pelo navegador nesta etapa.
+          Valores recomendados (não impedem de jogar): {minDownload} Mbps de download · até {maxRtt} ms de latência · até {maxJitter} ms de variação. Perda de pacotes: não medida pelo navegador nesta etapa.
         </div>
       </div>
     </div>

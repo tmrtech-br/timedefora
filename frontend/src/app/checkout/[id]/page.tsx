@@ -38,7 +38,7 @@ function Checkout() {
         title: 'Conexão abaixo do recomendado',
         confirm: 'Continuar mesmo assim',
         compact: true,
-        message: 'O teste de conexão ficou abaixo do mínimo recomendado para jogar sem travamentos. Deseja continuar com o pagamento mesmo assim?',
+        message: 'Você pode jogar mesmo assim, mas a velocidade de download ficou abaixo do recomendado — a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads. Deseja continuar com o pagamento mesmo assim?',
       });
       if (!proceed) return;
     }
