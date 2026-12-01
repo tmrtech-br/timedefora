@@ -2,29 +2,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 
+export type ReloadResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
+
 /** Busca dados da API com estados de carregamento/erro e atualização periódica opcional (tempo real por polling). */
 export function useApi<T>(path: string | null, intervalMs = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(!!path);
   const request = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
-    if (!path) return;
+  const load = useCallback(async (): Promise<ReloadResult<T> | undefined> => {
+    if (!path) return undefined;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     try {
       const d = await api<T>(path, { signal: controller.signal });
-      if (!controller.signal.aborted) { setData(d); setError(null); }
+      if (!controller.signal.aborted) {
+        setData(d);
+        setError(null);
+        return { ok: true, data: d };
+      }
     } catch (e) {
-      if (!controller.signal.aborted) setError(e instanceof ApiError ? e : new ApiError(0, { detail: String(e) }));
+      if (!controller.signal.aborted) {
+        const err = e instanceof ApiError ? e : new ApiError(0, { detail: String(e) });
+        setError(err);
+        return { ok: false, error: err };
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
         setLoading(false);
       }
     }
+    return undefined;
   }, [path]);
+  const reload = useCallback(async (): Promise<void> => {
+    await load();
+  }, [load]);
   useEffect(() => {
     setLoading(!!path);
     setError(null);
@@ -38,7 +52,7 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
       clearInterval(timer);
     };
   }, [load, intervalMs, path]);
-  return { data, error, loading, reload: load, setData };
+  return { data, error, loading, reload, refresh: load, setData };
 }
 
 /** Relógio sincronizado ao servidor: usa o server_time recebido e o desvio local. */
