@@ -554,3 +554,53 @@ def test_diagnostics_preserva_configuracao_ao_aplicar_conta_psn(world, freeze, m
     if proposal != 'identical':
         assert len(disconnected) == 1
     assert api.get(f'/owner/consoles/{cid}/connection-settings').json()['pending'] is None
+
+
+def test_lista_reconhecimentos_pendentes_para_aprovacao(world, freeze):
+    from app.core import timeutil
+
+    api, admin, _, cid, agent, acc1 = _approved_owner_console(world, freeze, 'lista_det')
+    gid = str(world['game']['id'])
+    now = timeutil.now()
+    assert admin.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': agent, 'psn_account_id': acc1, 'console_identifier': 'PS4-TESTE',
+        'resolution': '720p', 'fps': 30,
+    }).status_code == 200
+    with tx() as conn:
+        conn.execute('''update console_connection_configs
+                        set connection_status='online', video_validated_at=%s, audio_validated_at=%s,
+                            control_validated_at=%s, heartbeat_validated_at=%s, validated_at=%s
+                        where console_id=%s''', (now, now, now, now, now, cid))
+
+    # Usuário comum e proprietário recebem negativa
+    player = login(make_user('comum_det'))
+    assert player.get('/admin/owner-reviews/detections').status_code == 403
+    assert api.get('/admin/owner-reviews/detections').status_code == 403
+
+    # Reconhecido mas ainda não enviado: não aparece
+    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+    assert admin.get('/admin/owner-reviews/detections').json() == []
+
+    # Enviado e pendente: aparece sem a imagem do print
+    assert api.post(f'/owner/consoles/{cid}/launch-scripts/submit').status_code == 200
+    rows = admin.get('/admin/owner-reviews/detections').json()
+    assert len(rows) == 1
+    item = rows[0]
+    assert item['id'] == cid
+    assert 'evidence_png' not in item
+    assert len(item['games']) == 1
+    assert item['games'][0]['game_id'] == gid
+    assert item['games'][0]['submitted_at'] is not None
+    assert 'evidence_png' not in item['games'][0]
+
+    # Aprovado: não aparece mais
+    assert admin.post(f'/admin/consoles/{cid}/launch-scripts/{gid}/review', json={'approve': True}).status_code == 200
+    assert admin.get('/admin/owner-reviews/detections').json() == []
+
+    # Reenviado em console excluído: não aparece
+    assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
+    assert api.post(f'/owner/consoles/{cid}/launch-scripts/submit').status_code == 200
+    with tx() as conn:
+        conn.execute('update consoles set deleted_at=%s where id=%s', (timeutil.now(), cid))
+    assert admin.get('/admin/owner-reviews/detections').json() == []
