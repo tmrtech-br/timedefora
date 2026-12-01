@@ -13,7 +13,7 @@ from ..gamebridge import AdapterError, get_adapter
 from ..services import launch_scripts as ls
 from ..services.consoles import console_ref
 from .common import jsonable
-from .owner import enrolled_owner
+from .owner import enrolled_owner, require_connection_tested
 
 owner_router = APIRouter(prefix='/owner/consoles/{console_id}', tags=['owner'])
 admin_router = APIRouter(prefix='/admin/consoles/{console_id}', tags=['admin'])
@@ -90,6 +90,8 @@ def _save(console_id: UUID, game_id: UUID, body: ScriptIn, p: Principal, owner_i
     steps, images = ls.validate(body.steps, body.images)
     with tx(p.user_id) as conn:
         _console(conn, console_id, owner_id)
+        if owner_id is not None:
+            require_connection_tested(conn, console_id)
         _linked_game(conn, console_id, game_id)
         from psycopg.types.json import Jsonb
         conn.execute('''insert into game_launch_scripts(console_id, game_id, steps, images, updated_by, updated_at)
@@ -120,6 +122,8 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
     shot = _evidence(console_id, code) if body.from_detection else None
     with tx(p.user_id) as conn:
         _console(conn, console_id, owner_id)
+        if owner_id is not None:
+            require_connection_tested(conn, console_id)
         _linked_game(conn, console_id, game_id)
         n = timeutil.now()
         # Código salvo pela equipe já vale como aprovado; pelo proprietário, volta para a conferência da equipe.
@@ -153,6 +157,7 @@ def _submit_detections(console_id: UUID, p: Principal):
     """Proprietário envia os jogos reconhecidos (código + print) para a equipe conferir antes de publicar."""
     with tx(p.user_id) as conn:
         console = _console(conn, console_id, p.user_id)
+        require_connection_tested(conn, console_id)
         missing = _pending_detection(conn, console_id)
         if missing:
             raise conflict('game_not_detected', 'Reconheça todos os jogos antes de enviar: ' + ', '.join(missing) + '.')
@@ -198,6 +203,8 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
     """Reconhecer: o agente abre o último jogo usado no console e informa o código e o nome (o usuário confirma)."""
     with tx() as conn:
         _console(conn, console_id, owner_id)
+        if owner_id is not None:
+            require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
         adapter, ref = _agent(conn, console_id, 'script_test')
         payload = ls.game_payload(conn, console_id, game)
@@ -243,6 +250,8 @@ def _call(fn, *args):
 def _test(console_id: UUID, game_id: UUID, body: TestIn, owner_id: str | None):
     with tx() as conn:
         _console(conn, console_id, owner_id)
+        if owner_id is not None:
+            require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
         if body.steps is not None:
             steps, images = ls.validate(body.steps, body.images or {})
