@@ -151,10 +151,11 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const tabsRef = useRef<HTMLElement>(null);
   const allowedFromServer = availableStep(review.data);
   const canTest = review.data?.status === 'approved';
+  const canDetect = canTest && !!review.data?.tests_validated;
   const max = Math.min(REVIEW, Math.max(visited, allowedFromServer));
   const defaultStep = review.data?.status === 'submitted' || review.data?.status === 'rejected' ? REVIEW
-    : canTest && (draft?.step ?? REVIEW) >= REVIEW ? TEST : draft?.step ?? allowedFromServer;
-  const index = Math.min(step ?? startAt ?? defaultStep, canTest ? DETECT : max);
+    : canTest && (draft?.step ?? REVIEW) >= REVIEW ? (canDetect && draft?.step === DETECT ? DETECT : TEST) : draft?.step ?? allowedFromServer;
+  const index = Math.min(step ?? startAt ?? defaultStep, canDetect ? DETECT : canTest ? TEST : max);
   const config = STEPS[index];
   const EditorIcon = config.icon;
   const pending = current?.review_status === 'submitted';
@@ -175,6 +176,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     return onSave(consoleId, { version: 2, step: next, furthest, fields: { ...fields } }, migrateFrom);
   }
   function move(next: number, furthest = max) {
+    if (next >= DETECT && !canDetect) return;
     setStep(next);
     setVisited(furthest);
     persist(next, furthest);
@@ -221,7 +223,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   function navigation(vertical: boolean) {
     return <nav ref={vertical ? undefined : tabsRef} className={vertical ? 'owner-wizard-rail' : 'owner-wizard-tabs'} aria-label={vertical ? 'Etapas do cadastro' : 'Progresso do cadastro'}>
       {shownSteps.map(({ title }, position) => {
-        const allowed = position <= max || (position >= TEST && canTest);
+        const allowed = position <= max || (position === TEST && canTest) || (position === DETECT && canDetect);
         const done = (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.tests_validated)
           && position !== index;
         return <button key={title} type="button" disabled={!allowed} aria-current={position === index ? 'step' : undefined}
@@ -269,8 +271,14 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
             {current && index === TEST && canTest && <>
               <OwnerReviewPanel consoleId={current.id} phase="test" onChange={refresh} />
-              <div className="owner-step-actions">{nextButton}</div></>}
-            {current && index === DETECT && canTest && <>
+              {!canDetect && <p className="small muted" role="status" style={{ margin: 0 }}>
+                Conclua e aprove o teste de conexão do console acima para liberar a etapa Detectar jogo.</p>}
+              <div className="owner-step-actions">
+                <button type="button" className="btn primary" disabled={!canDetect}
+                  title={canDetect ? undefined : 'Conclua e aprove o teste de conexão do console para avançar.'}
+                  onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>
+              </div></>}
+            {current && index === DETECT && canDetect && <>
               <p className="small muted" style={{ margin: 0 }}>Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código pelo próprio
                 console e tira um print. Depois envie o reconhecimento para a equipe conferir: a publicação só é liberada com todos os jogos aprovados.</p>
               <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
