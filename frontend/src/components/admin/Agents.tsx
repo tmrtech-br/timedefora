@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Clipboard } from 'lucide-react';
 import { Alert, Field, FieldHelp, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
@@ -97,13 +97,21 @@ function weekStart(week: number) {
   return day + (week * 7 - local.getUTCDay()) * dayMs;
 }
 
+function usageRange(start: string, end: string) {
+  if (dateKey(start) === dateKey(end)) return shortRange(start, end, { omitSameDayDate: true });
+  // A data final permanece explícita, inclusive quando o período termina à meia-noite.
+  const compactDate = (value: string) => shortDay(value).replace(/^[^,]+, /, '');
+  return `${compactDate(start)} ${shortTime(start)}–${compactDate(end)} ${shortTime(end)}`;
+}
+
 function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
   const { me } = useAuth();
-  const [showReport, setShowReport] = useState(false);
+  const [tab, setTab] = useState<'week' | 'recent'>('week');
+  const tabsId = useId();
   const [week, setWeek] = useState(0);
   const canReport = me?.roles.some(role => role === 'admin' || role === 'superadmin');
   const usage = useApi<{ starts_at: string; ends_at: string; guaranteed: number; used_consoles: string[] }[]>(
-    canReport && showReport ? `/admin/agents/${id}/capacity-report` : null,
+    canReport && tab === 'recent' ? `/admin/agents/${id}/capacity-report` : null,
   );
   if (!value) return null;
   const start = weekStart(week);
@@ -113,56 +121,82 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
     <ul>{value.consoles.map(console => <li key={console.id}>
       {console.code} · {console.name}{console.unrestricted_hours && ' · sem restrição semanal'}
     </li>)}</ul>
-    <div className={styles.capacityHeader}>
-      <div>
-        <h4>Ocupação semanal</h4>
-        <p className={`small muted ${styles.tzNote}`}>Horários no fuso de Fortaleza (UTC-3).</p>
+    <div role="tablist" aria-label="Capacidade do agente" className={`tabs ${styles.capacityTabs}`}>
+      {(['week', ...(canReport ? ['recent'] as const : [])] as const).map(key => <button
+        key={key} type="button" role="tab" id={`${tabsId}-${key}-tab`} aria-controls={`${tabsId}-${key}-panel`}
+        aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} className={tab === key ? 'on' : ''}
+        onClick={() => setTab(key)} onKeyDown={event => {
+          const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+          const index = tabs.indexOf(event.currentTarget);
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+            : event.key === 'ArrowRight' ? (index + 1) % tabs.length
+              : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          tabs[next].click();
+          tabs[next].focus();
+        }}>
+        {key === 'week' ? 'Ocupação semanal' : 'Uso recente'}
+      </button>)}
+    </div>
+    <div role="tabpanel" id={`${tabsId}-week-panel`} aria-labelledby={`${tabsId}-week-tab`} hidden={tab !== 'week'} tabIndex={0}>
+      <div className={styles.capacityHeader}>
+        <div>
+          <h4>Ocupação semanal</h4>
+          <p className={`small muted ${styles.tzNote}`}>Horários no fuso de Fortaleza (UTC-3).</p>
+        </div>
+        <div className="row">
+          <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
+          <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+        </div>
       </div>
-      <div className="row">
-        <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
-        <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+      <div className={styles.capacityWeek} aria-label="Ocupação semanal">
+        {Array.from({ length: 7 }, (_, day) => {
+          const startDay = start + day * dayMs;
+          const endDay = startDay + dayMs;
+          const bands = value.intervals.filter(span => Date.parse(span.starts_at) < endDay && Date.parse(span.ends_at) > startDay);
+          return <section key={startDay} className={styles.capacityDay}>
+            <strong className={styles.capacityDayLabel}>{shortDay(startDay)}</strong>
+            {bands.length ? <ul className={styles.capacityBands}>{bands.map(span => {
+              const full = span.consoles.length >= value.capacity;
+              const starts = Math.max(Date.parse(span.starts_at), startDay);
+              const ends = Math.min(Date.parse(span.ends_at), endDay);
+              const fullDay = starts === startDay && ends === endDay;
+              const timeLabel = fullDay ? 'Dia inteiro' : `${shortTime(starts)} – ${ends === endDay ? '24:00' : shortTime(ends)}`;
+              return <li key={span.starts_at} className={styles.capacityBand}>
+                <span className={styles.capacityTime}>{timeLabel}</span>
+                <span className={styles.capacityMeta}>
+                  <span className="muted">{span.consoles.join(', ')} · {span.consoles.length}/{value.capacity}</span>
+                  {full && <span className={styles.capacityFull}>Cheia</span>}
+                </span>
+              </li>;
+            })}</ul> : <span className={`small muted ${styles.capacityEmpty}`}>Sem ocupação</span>}
+          </section>;
+        })}
       </div>
     </div>
-    <div className={styles.capacityWeek} aria-label="Ocupação semanal">
-      {Array.from({ length: 7 }, (_, day) => {
-        const startDay = start + day * dayMs;
-        const endDay = startDay + dayMs;
-        const bands = value.intervals.filter(span => Date.parse(span.starts_at) < endDay && Date.parse(span.ends_at) > startDay);
-        return <section key={startDay} className={styles.capacityDay}>
-          <strong className={styles.capacityDayLabel}>{shortDay(startDay)}</strong>
-          {bands.length ? <ul className={styles.capacityBands}>{bands.map(span => {
-            const full = span.consoles.length >= value.capacity;
-            const starts = Math.max(Date.parse(span.starts_at), startDay);
-            const ends = Math.min(Date.parse(span.ends_at), endDay);
-            const fullDay = starts === startDay && ends === endDay;
-            const timeLabel = fullDay ? 'Dia inteiro' : `${shortTime(starts)} – ${ends === endDay ? '24:00' : shortTime(ends)}`;
-            return <li key={span.starts_at} className={styles.capacityBand}>
-              <span className={styles.capacityTime}>{timeLabel}</span>
-              <span className={styles.capacityMeta}>
-                <span className="muted">{span.consoles.join(', ')} · {span.consoles.length}/{value.capacity}</span>
-                {full && <span className={styles.capacityFull}>Cheia</span>}
-              </span>
-            </li>;
-          })}</ul> : <span className={`small muted ${styles.capacityEmpty}`}>Sem ocupação</span>}
-        </section>;
-      })}
-    </div>
-    {canReport && <button type="button" className="btn sm" onClick={() => setShowReport(!showReport)}>
-      {showReport ? 'Ocultar uso recente' : 'Ver uso dos últimos sete dias'}
-    </button>}
-    {showReport && (usage.error?.message ? <Alert inline kind="error">{usage.error.message}</Alert>
-      : !usage.data ? <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />
-        : !usage.data.length ? <div className="empty">Nenhum registro encontrado.</div>
-          : <div className={styles.dayGroups} aria-label="Uso dos últimos sete dias">
-            {groupByDay(usage.data).map((group) => <section key={group.key} className={styles.dayGroup}>
-              <strong>{group.label}</strong>
-              <ul>{group.items.map((span) => <li key={`${span.starts_at}-${span.ends_at}`}>
-                <span>{shortRange(span.starts_at, span.ends_at, { omitSameDayDate: true })}</span>
-                <span>{span.guaranteed} {span.guaranteed === 1 ? 'vaga garantida' : 'vagas garantidas'}</span>
-                <span className="muted">{span.used_consoles.join(', ') || 'Nenhum'}</span>
-              </li>)}</ul>
-            </section>)}
-          </div>)}
+    {canReport && <div role="tabpanel" id={`${tabsId}-recent-panel`} aria-labelledby={`${tabsId}-recent-tab`} hidden={tab !== 'recent'} tabIndex={0}>
+      {tab === 'recent' && <>
+      <p className={`small muted ${styles.tzNote}`}>Últimos sete dias · Horários no fuso de Fortaleza (UTC-3).</p>
+      {usage.error?.message ? <Alert inline kind="error">{usage.error.message}</Alert>
+        : !usage.data ? <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />
+          : !usage.data.length ? <div className="empty">Nenhum registro encontrado.</div>
+            : <div className={`${styles.dayGroups} ${styles.usageGroups}`} aria-label="Uso dos últimos sete dias">
+              {groupByDay(usage.data).map((group) => <section key={group.key} className={styles.dayGroup}>
+                <strong>{group.label}</strong>
+                <ul>{group.items.map((span) => <li key={`${span.starts_at}-${span.ends_at}`}>
+                  <span>{usageRange(span.starts_at, span.ends_at)}</span>
+                  <span aria-label={`${span.guaranteed} ${span.guaranteed === 1 ? 'vaga garantida' : 'vagas garantidas'}`}>{span.guaranteed} {span.guaranteed === 1 ? 'vaga' : 'vagas'}</span>
+                  <span className={`muted ${styles.usageConsoleNames}`}>{span.used_consoles.join(', ') || 'Nenhum'}</span>
+                  <details className={styles.usageConsoleDetails}>
+                    <summary>{span.used_consoles.length} {span.used_consoles.length === 1 ? 'console' : 'consoles'}</summary>
+                    <span>{span.used_consoles.join(', ') || 'Nenhum'}</span>
+                  </details>
+                </li>)}</ul>
+              </section>)}
+            </div>}
+      </>}
+    </div>}
   </details>;
 }
 
@@ -348,7 +382,7 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
   }
 
   return <Modal title="Ações do agente" onClose={() => { if (!busy) onClose(); }}>
-    <div className="stack">
+    <div className={`stack ${styles.actionsBody}`}>
       <div className={styles.overview}>
         <dl className={`kv ${styles.agentDetails}`}>
           <dt>Nome</dt><dd>{String(record.name)}</dd>
