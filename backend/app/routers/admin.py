@@ -2843,6 +2843,54 @@ def owner_reviews(p: Principal = Depends(ADMIN)):
         return jsonable(rows)
 
 
+@router.get('/owner-reviews/detections')
+def owner_review_detections(p: Principal = Depends(ADMIN)):
+    """Consoles de proprietários com reconhecimentos de jogos enviados e aguardando conferência."""
+    with tx() as conn:
+        rows = all_(conn, '''
+            select c.id, c.code, c.name,
+                   u.username owner_username, u.email owner_email, u.full_name owner_name,
+                   g.id game_id, g.title, s.detection_submitted_at submitted_at
+            from consoles c
+            join users u on u.id = c.owner_user_id
+            join game_launch_scripts s on s.console_id = c.id
+            join games g on g.id = s.game_id
+            where c.owner_user_id is not null
+              and c.deleted_at is null
+              and g.deleted_at is null
+              and s.title_id is not null
+              and s.detection_submitted_at is not null
+              and s.detection_approved_at is null
+              and exists (
+                  select 1 from console_game_assignments a
+                  where a.console_id = c.id
+                    and a.game_id = g.id
+                    and a.status in ('active', 'pending_review')
+                    and a.ends_at > %s
+              )
+            order by s.detection_submitted_at, c.name, g.title
+        ''', (timeutil.now(),))
+        grouped: dict = {}
+        for r in rows:
+            cid = r['id']
+            if cid not in grouped:
+                grouped[cid] = {
+                    'id': cid,
+                    'code': r['code'],
+                    'name': r['name'],
+                    'owner_username': r['owner_username'],
+                    'owner_email': r['owner_email'],
+                    'owner_name': r['owner_name'],
+                    'games': [],
+                }
+            grouped[cid]['games'].append({
+                'game_id': r['game_id'],
+                'title': r['title'],
+                'submitted_at': r['submitted_at'],
+            })
+        return jsonable(list(grouped.values()))
+
+
 class OwnerReviewIn(BaseModel):
     agent_id: uuid.UUID | None = None
     notes: str = Field(default='', max_length=1000)

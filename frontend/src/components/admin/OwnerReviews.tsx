@@ -9,6 +9,7 @@ import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { DataTable, useAction } from './common';
 import { GameSummary, type Game } from './Games';
+import LaunchScripts from '@/components/LaunchScripts';
 import { CalendarClock, Check, CircleDashed, Eye, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
@@ -222,11 +223,23 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
   );
 }
 
+type DetectionReview = {
+  id: string;
+  code: string;
+  name: string;
+  owner_name: string | null;
+  owner_username: string;
+  owner_email: string;
+  games: { game_id: string; title: string; submitted_at: string }[];
+};
+
 export default function OwnerReviews() {
   const list = useApi<Review[]>('/admin/owner-reviews', 20000);
+  const detections = useApi<DetectionReview[]>('/admin/owner-reviews/detections', 20000);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [opened, setOpened] = useState<string>();
+  const [inspecting, setInspecting] = useState<DetectionReview>();
   const agents = useApi<{ id: string; name: string }[]>('/admin/agents').data || [];
   const { me } = useAuth();
   const superadmin = !!me?.roles.includes('superadmin');
@@ -245,7 +258,7 @@ export default function OwnerReviews() {
             {Object.entries(REVIEW_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></Field>
         </div>
-        <div className="row"><button className="btn" onClick={() => void list.reload()}>Atualizar status</button>
+        <div className="row"><button className="btn" onClick={() => { void list.reload(); void detections.reload(); }}>Atualizar status</button>
           {(status || query) && <button className="btn" onClick={() => { setQuery(''); setStatus(''); }}>Limpar filtros</button>}</div>
       </section>
       {list.error && <Alert inline kind="error">{list.error.message}</Alert>}
@@ -264,8 +277,22 @@ export default function OwnerReviews() {
           ['Ações', (r) => <button className="btn sm primary" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}><Eye size={14} aria-hidden />Ver</button>],
         ]} />
       </section>
+      {detections.error && <Alert inline kind="error">{detections.error.message}</Alert>}
+      <section className="card"><h2>Reconhecimentos de jogos para conferir</h2>
+        <DataTable limit={8} rows={detections.data ?? (detections.error ? [] : null)} empty="Nenhum reconhecimento aguardando conferência." cols={[
+          ['Console', (r) => <div className="review-grid-name"><span><Gamepad2 size={17} aria-hidden /></span>
+            <div><b>{r.name}</b><small>{r.code}</small></div></div>],
+          ['Proprietário', (r) => <div><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
+          ['Jogos pendentes', (r) => <div className="review-missing">{r.games.map((g) => <span key={g.game_id} className="pill amber">{g.title}</span>)}</div>],
+          ['Enviado em', (r) => r.games[0]?.submitted_at ? dateTime(r.games[0].submitted_at) : '—'],
+          ['Ações', (r) => <button className="btn sm primary" aria-label={`Conferir reconhecimentos de ${r.name}`} onClick={() => setInspecting(r)}><Eye size={14} aria-hidden />Conferir</button>],
+        ]} />
+      </section>
       {selected && <Modal title="Análise do cadastro" onClose={() => setOpened(undefined)} allowEscape>
         <ReviewCard key={selected.id} r={selected} agents={agents} superadmin={superadmin} onDone={list.reload} />
+      </Modal>}
+      {inspecting && <Modal title={`Reconhecimentos · ${inspecting.name}`} onClose={() => { setInspecting(undefined); void detections.reload(); }} allowEscape>
+        <LaunchScripts base={`/admin/consoles/${inspecting.id}`} />
       </Modal>}
     </div>
   );
