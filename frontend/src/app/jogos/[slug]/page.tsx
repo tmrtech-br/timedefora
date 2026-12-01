@@ -3,11 +3,11 @@ import Link from 'next/link';
 import DateFilter from '@/components/DateFilter';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, Gamepad2, Heart, ListOrdered, Radio } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Gamepad2, Heart, ListOrdered } from 'lucide-react';
 import PolicyConsent from '@/components/PolicyConsent';
-import PublicStream from '@/components/PublicStream';
+import type { PublicStreamChannel } from '@/components/PublicStream';
+import PublicStreamCard from '@/components/PublicStreamCard';
 import QueueList from '@/components/QueueList';
-import ShareStream from '@/components/ShareStream';
 import { Alert, ErrorBox, Field, Skeleton } from '@/components/ui';
 import { ApiError, del, get, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -24,7 +24,7 @@ type ConsoleAvail = { console_id: string; console_name: string; messages: string
   queue: QueueItem[] };
 type Detail = G & { rate_cents_per_minute: number; description: string; age_rating: string | null; requirements: string; min_minutes: number; max_minutes: number;
   packages: { minutes: number; price_cents: number; promotion: boolean }[]; availability: { server_time: string; notice: string; consoles: ConsoleAvail[] };
-  public_stream: { provider: 'twitch' | 'kick' | 'external'; channel_name: string | null; external_url: string | null; status: string } | null;
+  public_stream: PublicStreamChannel;
   is_favorite: boolean; commercially_licensed: boolean; cancellation_policy: { title: string; body: string; version: string } | null };
 type Quote = { available: boolean; error?: boolean; message?: string; console_name?: string; starts_at?: string; ends_at?: string; price_cents?: number; estimate_notice?: string; timezone?: string };
 
@@ -268,12 +268,7 @@ export default function GamePage() {
           </div>
         </section>
 
-        <section className="card" id="ao-vivo" aria-labelledby="t-live">
-          <h2 id="t-live"><Radio size={18} aria-hidden /> Assistir ao vivo</h2>
-          <PublicStream channel={g.public_stream} />
-          {g.public_stream && <ShareStream title={g.title} live={g.public_stream.status === 'live'} />}
-          <p className="small dim">Somente espectadores — este player não envia comandos ao console.</p>
-        </section>
+        <PublicStreamCard title={g.title} channel={g.public_stream} />
       </div>}
 
     </div>

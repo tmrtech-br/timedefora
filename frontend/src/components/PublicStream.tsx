@@ -1,10 +1,15 @@
 'use client';
 import { Radio } from 'lucide-react';
 
-type Ch = { provider: 'twitch' | 'kick' | 'external'; channel_name: string | null; external_url: string | null; status: string } | null;
+export type PublicStreamChannel = {
+  provider: 'twitch' | 'kick' | 'external';
+  channel_name: string | null;
+  external_url: string | null;
+  status: string;
+} | null;
 
 /** Player de ESPECTADOR (sem controles). Separado do stream privado interativo. */
-export default function PublicStream({ channel }: { channel: Ch }) {
+export default function PublicStream({ channel }: { channel: PublicStreamChannel }) {
   if (!channel) {
     return <div className="player"><div className="sim-screen"><Radio size={40} aria-hidden /><p>Transmissão pública não configurada para este jogo.</p></div></div>;
   }

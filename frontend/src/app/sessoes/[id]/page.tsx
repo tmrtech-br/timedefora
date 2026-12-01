@@ -8,6 +8,8 @@ import { useConfirm } from '@/components/admin/common';
 import InputTester from '@/components/InputTester';
 import RecoveryPanel from '@/components/RecoveryPanel';
 import NetworkTest from '@/components/NetworkTest';
+import type { PublicStreamChannel } from '@/components/PublicStream';
+import PublicStreamCard from '@/components/PublicStreamCard';
 import { useFeatures } from '@/lib/features';
 import QueueList from '@/components/QueueList';
 import StatusPanel from '@/components/StatusPanel';
@@ -40,6 +42,12 @@ function Room() {
   const [confirm, confirmation] = useConfirm();
   useEffect(() => { if (!kbAllowed && device === 'keyboard_mouse') setDevice('gamepad'); }, [kbAllowed, device]);
   const ended = r && !r.recovery && ['completed', 'no_show', 'cancelled', 'expired', 'needs_resolution', 'refunded'].includes(r.status);
+  const publicStreamsEnabled = features?.public_streams_enabled !== false;
+  const { data: game } = useApi<{ public_stream: PublicStreamChannel }>(
+    r?.game.slug && !ended && publicStreamsEnabled ? `/catalog/games/${r.game.slug}` : null,
+    10000,
+  );
+  const publicStream = publicStreamsEnabled ? (game?.public_stream ?? null) : null;
   const [liveReservationId, setLiveReservationId] = useState<string | null>(null);
   const endedWhileOpen = ended && r.id === liveReservationId;
   useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
@@ -168,6 +176,7 @@ function Room() {
           </div>
         </section>
       </div>
+      <PublicStreamCard title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
       <section className="card small"><h3>Política de alocação</h3><p className="muted">{r.allocation_policy}</p>
         {r.status === 'confirmed' && !prepExpired && !r.cancellation_request && (
           <div className="stack" style={{ maxWidth: 520 }}>
