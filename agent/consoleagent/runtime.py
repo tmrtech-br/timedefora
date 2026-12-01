@@ -68,6 +68,8 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
         fps = int(t.get('fps') or settings.get('fps') or 30)
     except (TypeError, ValueError):
         fps = 30
+    if fps not in (30, 60):
+        fps = 30
     try:
         bitrate = int(t.get('bitrate_kbps') or settings.get('bitrate_kbps') or 0)
     except (TypeError, ValueError):
@@ -511,6 +513,9 @@ class ConsoleRuntime:
             try:
                 self._job_event('connection.requested', j)
                 started = link.start(t, self._sleep)
+                # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
+                link.video_fps = t.fps if link.kind != 'chiaki' else 30
+                link.requested_fps = t.fps
                 self._job_event('connection.finished', j, 'connected')
             except LinkError as e:
                 self._job_event('connection.finished', j, 'failed')

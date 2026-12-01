@@ -338,7 +338,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             <Field label="Encoder de vídeo" help="Codificador de vídeo a ser usado no agente."><input value={String(cfg.video_encoder)} onChange={(e) => set('video_encoder', e.target.value)} placeholder="ex.: NVENC / x264" /></Field>
           </>}
           <Field label="Resolução" help="Dimensões da imagem transmitida."><select value={String(cfg.resolution)} onChange={(e) => set('resolution', e.target.value)}><option>720p</option><option>1080p</option></select></Field>
-          <Field label="FPS" help="Quantidade de quadros por segundo."><select value={String(cfg.fps)} onChange={(e) => set('fps', e.target.value)}><option>30</option><option>60</option></select></Field>
+          <Field label="FPS" help="Aplicado na próxima conexão. Até 60 FPS quando console e codec suportarem; captura via chiaki-ng limitada a 30 FPS."><select value={String(cfg.fps)} onChange={(e) => set('fps', e.target.value)}><option>30</option><option value="60">Até 60</option></select></Field>
           <Field label="Codec" help="Formato de compressão do vídeo."><select value={String(cfg.codec)} onChange={(e) => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>
           <Field label="Bitrate (kbps)" help="Taxa alvo de transmissão. Em novos consoles o padrão é 6000 kbps."><input type="number" value={String(cfg.bitrate_kbps)} onChange={(e) => set('bitrate_kbps', e.target.value)} /></Field>
           <ConnectionSwitch label="Perfil de baixa latência" help="Prioriza resposta rápida aos comandos durante o jogo."

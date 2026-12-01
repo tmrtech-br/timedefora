@@ -365,7 +365,7 @@ function Player() {
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
               {touchMode && inputAllowed && !s.simulated && <TouchGamepad send={send} shareOn={shareOn} />}
               {bindings.show_stream_stats && token && !s.simulated && <div className="play-stream-stats">
-                <span>FPS {vstats?.fps ?? '—'}</span>
+                <span>FPS medido {vstats?.fps ?? '—'}</span>
                 <span>RTT {vstats?.rtt_ms == null ? '—' : `${vstats.rtt_ms} ms`}</span>
               </div>}
               {mobileFull && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}

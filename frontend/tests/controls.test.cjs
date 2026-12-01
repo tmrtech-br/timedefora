@@ -257,6 +257,53 @@ function oldMouseAxis(pixels, sensitivity, duration) {
   return Math.round(Math.sign(pixels) * (.12 + .88 * movement / (1 + movement)) * 100) / 100;
 }
 
+test('FPS60: indicador usa getStats e quadros decodificados; limite recebido do agente é preservado', async () => {
+  const effects = [], stats = [], states = [];
+  let tick, now = 2000;
+  let inbound = { type: 'inbound-rtp', kind: 'video', framesPerSecond: 23, framesDecoded: 60 };
+  const warning = 'Limitado a 30 FPS: o codec H.264 negociado suporta até 720p30 neste agente.';
+  class Connection {
+    constructor() { this.iceGatheringState = 'complete'; this.localDescription = { sdp: 'test' }; }
+    createDataChannel() { return new EventTarget(); }
+    addTransceiver() {}
+    async createOffer() { return {}; }
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+    async getStats() { return new Map(inbound ? [['video', inbound]] : []); }
+    close() {}
+  }
+  const jsx = (type, props) => ({ type, props });
+  const module = load('components/ConsoleVideo.tsx', {
+    RTCPeerConnection: Connection, AbortController,
+    performance: { now: () => now },
+    fetch: async () => ({ ok: true, json: async () => ({ ice_servers: [], answer: {}, message: warning }) }),
+    setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, clearTimeout() {},
+  }, {
+    react: {
+      useRef: current => ({ current }), useCallback: fn => fn,
+      useState: initial => [initial === 'connecting' ? 'live' : initial, value => states.push(value)],
+      useEffect: fn => effects.push(fn),
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'lucide-react': { Loader2: 'i', RefreshCw: 'i', Volume2: 'i', VolumeX: 'i' },
+    '@/lib/api': { csrfToken: () => '' }, '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
+  });
+  module.default({ sessionId: 's', token: 't', muted: true, onToggleSound() {}, onStats: s => stats.push(s) });
+  const cleanups = effects.map(effect => effect());
+  await new Promise(resolve => setImmediate(resolve));
+  assert(states.includes(warning));
+  await tick();
+  assert.equal(stats.at(-1).fps, 23);
+  inbound = { type: 'inbound-rtp', kind: 'video', framesDecoded: 90 };
+  now = 4000;
+  await tick();
+  assert.equal(stats.at(-1).fps, 15);
+  inbound = null;
+  await tick();
+  assert.equal(stats.at(-1).fps, null);
+  cleanups.forEach(fn => fn?.());
+});
+
 test('R1: padrão não fica mais lento que a curva antiga nas velocidades comuns', () => {
   for (const speed of [.03125, .125, .5, 1, 2, 4, 8, 32]) {
     const previous = oldMouseAxis(speed * 32, 1, 32);

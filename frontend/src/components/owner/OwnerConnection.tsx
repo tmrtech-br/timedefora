@@ -42,8 +42,8 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false }:
         <input maxLength={80} disabled={locked} value={s.console_identifier} onChange={(e) => set('console_identifier', e.target.value)} /></Field>
       <Field label="Resolução"><select value={s.resolution} disabled={locked} onChange={(e) => set('resolution', e.target.value as Settings['resolution'])}>
         <option value="720p">720p (recomendado)</option><option value="1080p">1080p (PS4 Pro/PS5)</option></select></Field>
-      <Field label="Quadros por segundo"><select value={s.fps} disabled={locked} onChange={(e) => set('fps', Number(e.target.value) as Settings['fps'])}>
-        <option value={30}>30 fps</option><option value={60}>60 fps</option></select></Field>
+      <Field label="Quadros por segundo" hint="Aplicado na próxima conexão. Até 60 FPS quando console e codec suportarem; captura via chiaki-ng limitada a 30 FPS."><select value={s.fps} disabled={locked} onChange={(e) => set('fps', Number(e.target.value) as Settings['fps'])}>
+        <option value={30}>30 fps</option><option value={60}>Até 60 fps</option></select></Field>
       <Field label="Taxa de vídeo (kbps)" hint="6000 é o padrão; internet do local mais fraca: 3000"><input type="number" min={1500} max={15000} disabled={locked}
         value={s.bitrate_kbps} onChange={(e) => set('bitrate_kbps', Number(e.target.value))} /></Field>
       <Field label="Manter ligado se houver reserva em (min)"><input type="number" min={0} max={240} disabled={locked}
