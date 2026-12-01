@@ -198,8 +198,11 @@ class DirectPad:
     """Controle do jogador enviado direto na sessão Remote Play deste console (não existe controle virtual no Windows)."""
 
     def __init__(self, controller):
+        from .input_timing import InputTiming
         self._c = controller
         self._pressed: set[str] = set()
+        self.send_timing = InputTiming('console_send_interval')
+        self._c.on_state_sent = self.send_timing.interval
 
     def apply(self, command: dict) -> None:
         kind, name = command.get('type'), str(command.get('name', '')).lower()

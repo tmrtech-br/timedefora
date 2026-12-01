@@ -20,6 +20,7 @@ from .config import AgentConfig
 from .gamepad import GamepadUnavailable
 from .links import LinkError
 from .telemetry import event
+from .input_timing import InputTiming
 
 log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
@@ -151,6 +152,7 @@ class ConsoleRuntime:
         self.ready_game: str | None = None       # jogo aberto pela última preparação bem-sucedida
         self.woke = False                        # esta preparação acordou o console (rede local)
         self._lock = threading.RLock()
+        self.input_lock_timing = InputTiming('input_lock_wait')
         self._operations = threading.RLock()
         self._current = threading.local()
         self.ready_identity: tuple | None = None
@@ -922,21 +924,27 @@ class ConsoleRuntime:
             return True, f'Sessão liberada. {f.message}'
 
     def input(self, session_id: str, command: dict) -> None:
-        with self._lock:
-            if not session_id or session_id != self.session_id:
-                raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
-            if self.job and self.job.reconnect_session and self.job.state == 'running':
-                return  # O pad pertence ao roteiro; input do jogador não o fecha.
-            if not self.streaming:
-                self._drop_pad()
-                return
-            try:
-                self.ensure_pad().apply(command)
-            except PermissionError:
-                raise
-            except (LinkError, GamepadUnavailable, OSError, RuntimeError):
-                # A conexão pode cair entre a checagem e a escrita no controle.
-                self._drop_pad()
+        waiting_at = time.monotonic()
+        try:
+            with self._lock:
+                waited_ms = (time.monotonic() - waiting_at) * 1000
+                if not session_id or session_id != self.session_id:
+                    raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
+                if self.job and self.job.reconnect_session and self.job.state == 'running':
+                    return  # O pad pertence ao roteiro; input do jogador não o fecha.
+                if not self.streaming:
+                    self._drop_pad()
+                    return
+                try:
+                    self.ensure_pad().apply(command)
+                except PermissionError:
+                    raise
+                except (LinkError, GamepadUnavailable, OSError, RuntimeError):
+                    # A conexão pode cair entre a checagem e a escrita no controle.
+                    self._drop_pad()
+        finally:
+            # Resumo periódico fora do lock que protege a sessão e o pad.
+            self.input_lock_timing.observe(waited_ms)
 
     def retire_session(self, session_id: str) -> None:
         """Impede que um start atrasado ressuscite uma sessão já encerrada pela API."""

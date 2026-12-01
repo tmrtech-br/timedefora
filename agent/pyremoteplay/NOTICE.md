@@ -17,3 +17,10 @@ Esta cópia continua sob a GPL-3.0; o histórico completo das alterações está
 
 Validado sem console (testes em `agent/tests/test_direct.py` e verificações de protocolo/criptografia).
 A validação com PS4/PS5 reais está pendente.
+
+## Alterações (01/12/2026, BUG-003b)
+- `controller.py`: cópia dos eixos sob lock antes da serialização; serialização de envios de estado;
+  estado/horário confirmados somente após envio bem-sucedido; reenvio do mesmo estado após 200 ms
+  (intervalo máximo já existente). Hook opcional recebe apenas o instante monotônico de envio para métricas locais.
+- Não altera eventos de botão, licença GPL-3.0, protocolo ou limites dos analógicos. O semáforo e o intervalo
+  mínimo anterior permanecem sem alteração; a investigação e os testes estão em `docs/BUG-003b.md`.
