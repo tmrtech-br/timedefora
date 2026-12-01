@@ -2,7 +2,7 @@
 import re
 import base64
 import binascii
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from ..core.errors import conflict, unprocessable
 
@@ -35,8 +35,15 @@ def public_profile(row):
     return {key: row.get(key) for key in keys}
 
 
-def require_testable(row):
-    if not row.get('profile_requirement_enabled') or row['profile_version'] == 0:
+def requirement_enforced(row, moment):
+    if not row.get('profile_requirement_enabled'):
+        return False
+    return bool(row.get('profile_first_enabled_at') or row.get('profile_deadline') is None
+                or moment >= row['profile_deadline'])
+
+
+def require_testable(row, moment=None):
+    if not requirement_enforced(row, moment or datetime.now(timezone.utc)):
         return
     if not row.get('is_current') or row.get('version') != row['profile_version'] or row.get('state') not in (
             'aprovado_para_teste', 'verificado', 'habilitado'):

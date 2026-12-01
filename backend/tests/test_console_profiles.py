@@ -39,9 +39,15 @@ def review(w, profile, action='aprovar'):
         return profiles.review(conn, w['console']['id'], profile['id'], profile['version'], w['owner']['id'], action)
 
 
-def activate(w):
+def activate(w, *, expired=False):
     with tx() as conn:
         profiles.activate_deadline(conn, w['console']['id'])
+        if expired:
+            # Cenário de exigência já vencida, distinto da adequação inicial aberta.
+            conn.execute("""update physical_console_devices
+                            set profile_required_since='2000-01-01 00:00:00+00',
+                                profile_deadline='2000-01-08 00:00:00+00'
+                            where id=%s""", (w['console']['physical_device_id'],))
 
 
 def owner_api(w):
@@ -138,7 +144,7 @@ def test_change_invalidates_every_sibling_and_all_material(owned, change):
     other = sibling(owned)
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where id=%s', (owned['owner']['id'], other['console']['id']))
-    activate(owned)
+    activate(owned, expired=True)
     profile = propose(owned)
     review(owned, profile)
     with tx() as conn:
@@ -193,9 +199,9 @@ def test_enabled_requires_physical_proof_even_in_database(owned):
 
 def test_future_reservation_blocks_change_on_sibling(owned):
     other = sibling(owned)
-    activate(owned)
     api = login(make_user('future_player'))
     assert book(api, other).status_code == 201
+    activate(owned, expired=True)
     # Titularidade homogênea antes de testar A14.
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where physical_device_id=%s',
@@ -207,7 +213,7 @@ def test_future_reservation_blocks_change_on_sibling(owned):
 
 @pytest.mark.parametrize('action', ['suspender', 'retirar'])
 def test_retire_or_suspend_never_resurrects(owned, action):
-    activate(owned)
+    activate(owned, expired=True)
     profile = propose(owned)
     review(owned, profile)
     review(owned, profile, action)
@@ -226,19 +232,19 @@ def test_seven_days_only_after_explicit_activation(world, freeze):
     with tx() as conn:
         assert profiles.current(conn, world['console']['id'])['deadline'] is None
         start = timeutil.now()
-        state = profiles.activate_deadline(conn, world['console']['id'])
-        assert state['deadline'] == start + timedelta(days=7)
-        assert profiles.expire_deadlines(conn, start + timedelta(days=7, microseconds=-1)) == 0
-        assert one(conn, 'select is_published from consoles')['is_published']
-    # Reserva futura no momento do vencimento (o prazo não remarca a reserva sozinho).
-    with tx() as conn:
+        # Compromisso já existente ANTES da ativação; novas reservas não podem atravessar o prazo.
+        conn.execute("update console_game_assignments set ends_at=ends_at+interval '8 days'")
         conn.execute("""update reservations set starts_at=starts_at+interval '8 days',ends_at=ends_at+interval '8 days',
                       blocked_until=blocked_until+interval '8 days' where id=%s""", (reservation.json()['id'],))
+        state = profiles.activate_deadline(conn, world['console']['id'])
+        assert state['deadline'] == start + timedelta(days=7)
+        assert profiles.expire_deadlines(conn, start + timedelta(days=7, microseconds=-1), strict=True) == {'expired': 0, 'failed': 0}
+        assert one(conn, 'select is_published from consoles')['is_published']
     freeze(start + timedelta(days=7))
     with tx() as conn:
         assert profiles.activate_deadline(conn, world['console']['id'])['deadline'] == state['deadline']
-        assert profiles.expire_deadlines(conn, timeutil.now()) == 1
-        assert profiles.expire_deadlines(conn, timeutil.now()) == 0
+        assert profiles.expire_deadlines(conn, timeutil.now(), strict=True) == {'expired': 1, 'failed': 0}
+        assert profiles.expire_deadlines(conn, timeutil.now(), strict=True) == {'expired': 0, 'failed': 0}
         assert not one(conn, 'select is_published from consoles')['is_published']
         assert one(conn, 'select status from reservations')['status'] == 'expired'
 
@@ -247,13 +253,13 @@ def test_off_keeps_publication_and_local_fallback_payload(world):
     with tx() as conn:
         before = launch_scripts.game_payload(conn, world['console']['id'], world['game'])
         assert 'launch' not in before and 'title_id' not in before
-        assert profiles.expire_deadlines(conn, timeutil.now() + timedelta(days=365)) == 0
+        assert profiles.expire_deadlines(conn, timeutil.now() + timedelta(days=365), strict=True) == {'expired': 0, 'failed': 0}
         assert one(conn, 'select is_published from consoles')['is_published']
         assert launch_scripts.game_payload(conn, world['console']['id'], world['game']) == before
 
 
 def test_stale_material_request_rejected(owned):
-    activate(owned)
+    activate(owned, expired=True)
     profile = propose(owned)
     review(owned, profile)
     propose(owned, 1)
@@ -264,8 +270,8 @@ def test_stale_material_request_rejected(owned):
 @pytest.mark.parametrize('busy', ['session', 'cleanup', 'preparation'])
 def test_runtime_and_cleanup_block_profile_changes(owned, freeze, busy):
     from test_console_reconnect import active
-    activate(owned)
     _, rid, sid = active(owned, freeze)
+    activate(owned, expired=True)
     with tx() as conn:
         # Isola a trava de runtime da trava de reserva, ambas necessárias.
         conn.execute("update reservations set status='needs_resolution' where id=%s", (rid,))

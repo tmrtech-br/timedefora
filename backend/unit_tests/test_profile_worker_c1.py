@@ -1,11 +1,13 @@
 """O estágio administrativo de perfil não pode interromper o worker."""
 from contextlib import contextmanager
 from unittest.mock import Mock
+import pytest
 
 from app import worker
 
 
-def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypatch):
+@pytest.mark.parametrize('raise_error', [True, False])
+def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypatch, raise_error):
     connection = Mock()
     connection.execute.return_value.fetchall.return_value = []
     @contextmanager
@@ -17,7 +19,9 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
     monkeypatch.setattr(worker, 'tx', transaction)
     monkeypatch.setattr(worker, '_tick_lock', tick_lock)
     def failed(*args):
-        raise RuntimeError('Falha sintética no levantamento dos prazos')
+        if raise_error:
+            raise RuntimeError('Falha sintética no levantamento dos prazos')
+        return {'expired': 1, 'failed': 2}
     monkeypatch.setattr(worker.console_profiles, 'expire_deadlines', failed)
     for name in ('_resolve_maintenance_reservations', '_end_expired_sessions', '_remind_before_start',
                  '_session_warnings', '_console_health'):
@@ -35,7 +39,11 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
         for name in names:
             monkeypatch.setattr(target, name, lambda *a, **kw: 0)
     out = worker.tick()
-    assert out['profile_deadlines_error'] is True
+    if raise_error:
+        assert out['profile_deadlines_error'] is True
+    else:
+        assert out['profile_deadlines_expired'] == 1
+        assert out['profile_deadlines_failed'] == 2
     assert out['consoles_prepared'] == out['sessions_started'] == 1
     assert out['refunds_dispatched'] == out['reconciled'] == 0
     prepare.assert_called_once()

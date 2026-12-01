@@ -2,6 +2,7 @@
 alter table public.physical_console_devices
     add column profile_version bigint not null default 0,
     add column profile_requirement_enabled boolean not null default false,
+    add column profile_first_enabled_at timestamptz,
     add column profile_required_since timestamptz,
     add column profile_deadline timestamptz,
     add column profile_expired_at timestamptz,
@@ -57,7 +58,8 @@ end $$;
 
 alter table public.game_launch_scripts add column profile_version bigint;
 alter table public.console_connection_tests add column profile_invalidated_at timestamptz;
-alter table public.consoles add column profile_was_published boolean not null default false;
+alter table public.consoles add column publication_revision bigint not null default 0;
+alter table public.consoles add column profile_unpublished_revision bigint;
 alter table public.console_connection_configs add column profile_version bigint not null default 0;
 alter table public.console_connection_configs add column profile_validation_versions jsonb not null default '{}';
 alter table public.remote_play_pairings add column profile_version bigint not null default 0;
@@ -69,12 +71,48 @@ insert into public.notification_templates(code,channel,subject,body_text) values
  'O prazo de adequação do aparelho da reserva {codigo} encerrou. A equipe analisará a disponibilidade e os próximos passos. Nenhum reembolso foi iniciado automaticamente.');
 
 -- Escrita real na linha usada também pelos guards de reserva/preparo/sessão da 062.
+-- A adequação inicial não depende da existência/versão de propostas. Seu prazo é único.
+create function public.profile_requirement_enforced(device uuid, moment timestamptz) returns boolean
+language sql stable set search_path=public as $$
+    select coalesce((select profile_requirement_enabled and
+        (profile_first_enabled_at is not null or profile_deadline is null or moment>=profile_deadline)
+        from public.physical_console_devices where id=device),false)
+$$;
+
+-- Evidência histórica permanente: retirar um perfil habilitado não cria sete dias novos.
+create function public.record_profile_first_enabled() returns trigger
+language plpgsql set search_path=public as $$
+begin
+    if NEW.state='habilitado' then
+        update public.physical_console_devices set profile_first_enabled_at=clock_timestamp()
+            where id=NEW.physical_device_id and profile_first_enabled_at is null;
+    end if;
+    return NEW;
+end $$;
+create trigger profile_first_enabled before insert or update of state on public.console_profiles
+    for each row execute function public.record_profile_first_enabled();
+
+-- Toda intenção de publicação, inclusive false -> false, consome a revisão anterior.
+create function public.record_console_publication_revision() returns trigger
+language plpgsql as $$
+begin
+    NEW.publication_revision:=OLD.publication_revision+1;
+    return NEW;
+end $$;
+create trigger profile_publication_revision before update of is_published on public.consoles
+    for each row execute function public.record_console_publication_revision();
+
+create function public.unpublish_profile_device(device uuid) returns void
+language sql set search_path=public as $$
+    update public.consoles set is_published=false,profile_unpublished_revision=publication_revision+1
+        where physical_device_id=device and is_published
+$$;
+
 create function public.lock_profile_device(device uuid, moment timestamptz) returns void
 language plpgsql set search_path=public as $$
 begin
     update public.physical_console_devices set revision=revision+1 where id=device;
-    if not exists(select 1 from public.physical_console_devices
-                  where id=device and profile_requirement_enabled) then return; end if;
+    if not public.profile_requirement_enforced(device,moment) then return; end if;
     if exists(select 1 from public.reservations r join public.consoles c on c.id=r.console_id
               where c.physical_device_id=device and r.status in ('pending_payment','confirmed','active')
               and r.blocked_until>moment)
@@ -97,10 +135,9 @@ begin
         where id=device returning profile_version into next_version;
     update public.console_profiles set is_current=false,state='retirado'
         where physical_device_id=device and is_current;
-    -- O cadastro é independente da exigência. Desligada, nada operacional muda.
-    if not exists(select 1 from public.physical_console_devices
-                  where id=device and profile_requirement_enabled) then return next_version; end if;
-    update public.consoles set is_published=false where physical_device_id=device;
+    -- Desligada ou em adequação inicial, o cadastro não altera a oferta legada.
+    if not public.profile_requirement_enforced(device,clock_timestamp()) then return next_version; end if;
+    perform public.unpublish_profile_device(device);
     -- Incrementa a geração para descartar diagnósticos atrasados, sem apagar seus dados.
     update public.console_connection_configs set version=version+1
         where console_id in(select id from public.consoles where physical_device_id=device);
@@ -194,7 +231,7 @@ declare current_version bigint;
 begin
     select d.profile_version into current_version from public.consoles c
         join public.physical_console_devices d on d.id=c.physical_device_id
-        where c.id=NEW.console_id and d.profile_requirement_enabled;
+        where c.id=NEW.console_id and public.profile_requirement_enforced(d.id,clock_timestamp());
     if current_version is null or current_version=0 then return NEW; end if;
     if TG_OP='UPDATE' and NEW.title_id is not null and
        (NEW.detection_approved_at is distinct from OLD.detection_approved_at) and
@@ -213,7 +250,7 @@ language plpgsql set search_path=public as $$
 declare version bigint; field text; all_current boolean:=true;
 begin
     select d.profile_version into version from public.consoles c join public.physical_console_devices d
-        on d.id=c.physical_device_id where c.id=NEW.console_id and d.profile_requirement_enabled;
+        on d.id=c.physical_device_id where c.id=NEW.console_id and public.profile_requirement_enforced(d.id,clock_timestamp());
     if version is null then return NEW; end if;
     if TG_TABLE_NAME='remote_play_pairings' then NEW.profile_version:=version; return NEW; end if;
     foreach field in array array['video_validated_at','audio_validated_at','control_validated_at','heartbeat_validated_at'] loop
@@ -241,7 +278,7 @@ declare device public.physical_console_devices;
 begin
     if not NEW.is_published then return NEW; end if;
     select * into device from public.physical_console_devices where id=NEW.physical_device_id;
-    if device.profile_requirement_enabled and (device.profile_version>0 or device.profile_deadline<=clock_timestamp()) and
+    if public.profile_requirement_enforced(device.id,clock_timestamp()) and
        (not exists(select 1 from public.console_profiles p where p.physical_device_id=device.id
                   and p.version=device.profile_version and p.is_current and p.state='habilitado') or
         not exists(select 1 from public.console_connection_configs cfg where cfg.console_id=NEW.id
@@ -266,7 +303,10 @@ begin
     end if;
     select d.* into device from public.physical_console_devices d join public.consoles c
         on c.physical_device_id=d.id where c.id=NEW.console_id;
-    if device.profile_requirement_enabled and (device.profile_version>0 or device.profile_deadline<=clock_timestamp()) and
+    -- Nova obrigação deve caber inteira (incluindo margem) antes do prazo inicial.
+    -- Compromissos anteriores à ativação seguem a resolução explícita no vencimento.
+    if device.profile_requirement_enabled and
+       (public.profile_requirement_enforced(device.id,clock_timestamp()) or NEW.blocked_until>device.profile_deadline) and
        (not exists(select 1 from public.console_profiles p where p.physical_device_id=device.id
                   and p.version=device.profile_version and p.is_current and p.state='habilitado') or
         not exists(select 1 from public.console_connection_configs cfg where cfg.console_id=NEW.console_id
@@ -282,4 +322,6 @@ revoke all on function public.lock_profile_device(uuid,timestamptz),
     public.invalidate_profile_device(uuid), public.profile_psn_identity_changed(),
     public.stamp_script_profile(), public.guard_profile_publication(),
     public.profile_transport_account_changed(), public.guard_profile_reassociation(),public.guard_profile_booking(),
-    public.profile_sony_account(text), public.stamp_connection_profile() from public;
+    public.profile_sony_account(text), public.stamp_connection_profile(),
+    public.profile_requirement_enforced(uuid,timestamptz), public.record_profile_first_enabled(),
+    public.record_console_publication_revision(),public.unpublish_profile_device(uuid) from public;

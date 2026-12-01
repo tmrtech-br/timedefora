@@ -646,7 +646,7 @@ def _is_connection_validated(conn, console_id) -> bool:
     validated = one(conn, '''select cfg.validated_at from console_connection_configs cfg
                             join consoles c on c.id=cfg.console_id
                             join physical_console_devices d on d.id=c.physical_device_id
-                            where cfg.console_id=%s and (not d.profile_requirement_enabled or cfg.profile_version=d.profile_version)''', (console_id,))
+                            where cfg.console_id=%s and (not public.profile_requirement_enforced(d.id,clock_timestamp()) or cfg.profile_version=d.profile_version)''', (console_id,))
     return bool(validated and validated['validated_at'])
 
 

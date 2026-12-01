@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.errors import AppError
-from app.services.profile_policy import normalize_account, deadline, require_testable, public_profile, require_current_material
+from app.services.profile_policy import normalize_account, deadline, require_testable, public_profile, require_current_material, requirement_enforced
 
 
 @pytest.mark.parametrize('raw', ['0', '-1', 'abc', str(2**64), '', None])
@@ -69,3 +69,25 @@ def test_off_still_allows_missing_material():
 def test_malformed_or_zero_encoded_identity_is_refused(value):
     with pytest.raises(AppError):
         normalize_account(value)
+
+
+@pytest.mark.parametrize('version', [0, 1, 7])
+def test_initial_grace_is_independent_of_proposals(version):
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    row = {'profile_requirement_enabled': True, 'profile_first_enabled_at': None,
+           'profile_deadline': deadline(start), 'profile_version': version, 'state': 'proposto'}
+    assert not requirement_enforced(row, start)
+    assert not requirement_enforced(row, deadline(start) - timedelta(microseconds=1))
+    require_testable(row, start)
+    assert requirement_enforced(row, deadline(start))
+    with pytest.raises(AppError):
+        require_testable(row, deadline(start))
+
+
+def test_once_enabled_a_profile_never_gets_initial_grace_again():
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    row = {'profile_requirement_enabled': True, 'profile_first_enabled_at': start,
+           'profile_deadline': deadline(start)}
+    assert requirement_enforced(row, start)
+    row['profile_requirement_enabled'] = False
+    assert not requirement_enforced(row, start)

@@ -69,13 +69,16 @@ def test_disabled_after_every_action_keeps_offer_validation_evidence_and_play(ow
     assert joined.status_code == 200, joined.text
 
 
-def test_disable_requirement_before_proof_restores_legacy_offer(owned):
+def test_disable_requirement_before_proof_restores_legacy_offer(owned, freeze):
     material(owned)
     activate(owned)
     with tx() as conn:
         assert one(conn, "select link from notifications where event_code='profile_adequacy'")['link'] == '/proprietario'
     profile = propose(owned)
+    freeze(timeutil.now() + timedelta(days=7))
     with tx() as conn:
+        conn.execute("update console_game_assignments set ends_at=ends_at+interval '8 days'")
+        assert profiles.expire_deadlines(conn, timeutil.now(), strict=True) == {'expired': 1, 'failed': 0}
         assert not one(conn, 'select is_published from consoles')['is_published']
         assert one(conn, 'select title_id,evidence_png from game_launch_scripts')['evidence_png'] == 'synthetic'
         result = profiles.deactivate_requirement(conn, owned['console']['id'])
@@ -95,7 +98,7 @@ def test_relogin_only_changes_profile_when_identity_really_changes(owned, monkey
     reservation = book(login(make_user('renew_player')), owned)
     assert reservation.status_code == 201, reservation.text
     if enabled:
-        activate(owned)
+        activate(owned, expired=True)
     with tx() as conn:
         started = datetime.now(timezone.utc) - timedelta(minutes=20 if outcome == 'expired' else 0)
         conn.execute("update psn_accounts set status='expired',login_started_at=%s where id=%s", (started, owned['account']['id']))
@@ -134,7 +137,7 @@ def test_import_only_revokes_after_successful_identity_change(owned, monkeypatch
     response = book(login(make_user('import_player')), owned)
     assert response.status_code == 201, response.text
     if enabled:
-        activate(owned)
+        activate(owned, expired=True)
     with tx() as conn:
         before_operational = operational(conn)
     monkeypatch.setattr(psn_accounts.settings, 'psn_chiaki_import_enabled', True)
@@ -169,15 +172,19 @@ def test_deadline_has_own_truthful_notice_and_never_requests_refund(world, freez
     else:
         assert api.post(f'/reservations/{rid}/checkout', json={'method': 'pix'}).status_code == 200
     with tx() as conn:
-        profiles.activate_deadline(conn, world['console']['id'])
+        # A reserva além do futuro prazo existe antes da adequação, não é contratada durante ela.
+        conn.execute("update console_game_assignments set ends_at=ends_at+interval '8 days'")
         conn.execute("update reservations set starts_at=starts_at+interval '8 days',ends_at=ends_at+interval '8 days',blocked_until=blocked_until+interval '8 days' where id=%s", (rid,))
+        profiles.activate_deadline(conn, world['console']['id'])
     freeze(timeutil.now() + timedelta(days=7))
     with tx() as conn:
-        assert profiles.expire_deadlines(conn, timeutil.now()) == 1
+        assert profiles.expire_deadlines(conn, timeutil.now(), strict=True) == {'expired': 1, 'failed': 0}
         row = one(conn, 'select * from reservations where id=%s', (rid,))
         assert row['status'] == ('needs_resolution' if paid else 'expired')
         if not paid:
             assert recovery.eligibility(conn, row) is None  # não concede crédito sem pagamento
+            hold = one(conn, 'select released_at,release_reason from reservation_holds where reservation_id=%s', (rid,))
+            assert hold['released_at'] and hold['release_reason'] == 'expired'
         notice = one(conn, "select title,body from notifications where event_code='profile_adequacy_expired'")
         assert notice and 'analisará' in notice['body']
         assert 'Pagamento recebido' not in notice['title'] and 'Recebemos o pagamento' not in notice['body']
@@ -185,7 +192,7 @@ def test_deadline_has_own_truthful_notice_and_never_requests_refund(world, freez
         assert not one(conn, 'select 1 from refunds')
         if not paid:
             payment = one(conn, 'select id from payments where reservation_id=%s', (rid,))
-            payments.apply_status(conn, payment['id'], 'approved', 'simulated')
+            payments.apply_status(conn, payment['id'], 'approved', 'webhook')  # origem válida; provedor segue simulado
             assert not one(conn, 'select 1 from refunds')  # nem o callback tardio cria estorno
             assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'needs_resolution'
     payments.dispatch_refunds()
@@ -206,7 +213,10 @@ def test_one_bad_deadline_rolls_back_only_its_device(world, monkeypatch):
         return real_expire(conn, device_id, moment)
     monkeypatch.setattr(profiles, '_expire_device', expire)
     with tx() as conn:
-        assert profiles.expire_deadlines(conn, timeutil.now() + timedelta(days=7)) == 1
+        assert profiles.expire_deadlines(conn, timeutil.now() + timedelta(days=7)) == {'expired': 1, 'failed': 1}
+        error = one(conn, "select details from audit_logs where action='profile.deadline_failed'")
+        assert error['details']['sqlstate'] == '22012'
+        assert error['details']['error_type'] == 'DivisionByZero'
         assert len(calls) == 2
         assert one(conn, 'select is_published from consoles where id=%s', (world['console']['id'],))['is_published']
         assert not one(conn, 'select is_published from consoles where id=%s', (other['console']['id'],))['is_published']
@@ -221,7 +231,7 @@ def test_bad_profile_preparation_does_not_prevent_other_console(owned, freeze, m
     assert pay(bad_api, bad.json()['id']).status_code == 200
     assert pay(good_api, good.json()['id']).status_code == 200
     propose(owned)  # cadastro desligado não interfere com a reserva já feita
-    activate(owned)
+    activate(owned, expired=True)
     adapter = preparation.get_adapter('simulated')
     original_prepare = adapter.prepare_console
     sent = []

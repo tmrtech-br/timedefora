@@ -231,7 +231,9 @@ def tick() -> dict:
         freed: set = set()
         try:
             with tx() as conn:
-                out['profile_deadlines_expired'] = console_profiles.expire_deadlines(conn, n)
+                deadlines = console_profiles.expire_deadlines(conn, n)
+                out['profile_deadlines_expired'] = deadlines['expired']
+                out['profile_deadlines_failed'] = deadlines['failed']
         except Exception:
             log.exception('Falha no levantamento dos prazos de adequação')
             out['profile_deadlines_error'] = True

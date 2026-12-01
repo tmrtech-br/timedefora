@@ -711,7 +711,7 @@ def _console_view(conn, c: dict) -> dict:
                                                       where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s''',
                                              (c['id'], timeutil.now(), timeutil.now())))
     out['pairing'] = jsonable(one(conn, '''select p.id,
-        case when d.profile_requirement_enabled and p.profile_version<>d.profile_version then 'revoked' else p.status end status,
+        case when public.profile_requirement_enforced(d.id,clock_timestamp()) and p.profile_version<>d.profile_version then 'revoked' else p.status end status,
         p.paired_at,p.pairing_code_expires_at from remote_play_pairings p
         join consoles c on c.id=p.console_id join physical_console_devices d on d.id=c.physical_device_id
         where p.console_id=%s order by p.created_at desc limit 1''', (c['id'],)))
