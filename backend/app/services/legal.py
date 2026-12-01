@@ -24,6 +24,7 @@ def variables(conn) -> dict[str, str]:
         '{prazo_repasse}': f'{minutes} minutos',
         '{antecedencia_reembolso}': str(st.get('cancel_full_refund_min_minutes_before')),
         '{tempo_pagamento}': str(st.get('hold_minutes')),
+        '{min_download_mbps}': f"{int(st.get('min_download_mbps') or 50)} Mbps",
     }
 
 

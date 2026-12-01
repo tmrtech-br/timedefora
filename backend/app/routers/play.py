@@ -163,12 +163,13 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
 
 class CheckoutIn(BaseModel):
     method: str
+    accept_policy: bool = False
 
 
 @router.post('/reservations/{rid}/checkout')
-def checkout(rid: uuid.UUID, body: CheckoutIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
+def checkout(rid: uuid.UUID, body: CheckoutIn, request: Request, background: BackgroundTasks, p: Principal = Depends(verified_user)):
     security.rate_limit(f'checkout:{p.user_id}', 20, 600)
-    result = payments.start_checkout(p, rid, body.method)
+    result = payments.start_checkout(p, rid, body.method, accept_policy=body.accept_policy, ip=client_ip(request))
     if result.get('free'):
         background.add_task(preparation.refresh_due, rid)
     return result

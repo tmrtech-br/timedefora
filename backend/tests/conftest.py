@@ -165,7 +165,7 @@ def reserve(api: Api, world, minutes, mode='queue', start_at=None, **extra):
 
 
 def pay(api: Api, reservation_id, outcome='approved'):
-    r = api.post(f'/reservations/{reservation_id}/checkout', json={'method': 'pix'})
+    r = api.post(f'/reservations/{reservation_id}/checkout', json={'method': 'pix', 'accept_policy': True})
     assert r.status_code == 200, r.text
     return api.post(f"/payments/simulated/{r.json()['payment_id']}/notify", json={'outcome': outcome})
 
