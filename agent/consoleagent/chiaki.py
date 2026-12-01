@@ -197,12 +197,13 @@ class ChiakiDriver:
     def available(self) -> bool:
         return bool(self.path) and Path(self.path).is_file()
 
-    def list_hosts(self) -> list[str] | None:
+    def list_hosts(self, profile: str = '') -> list[str] | None:
         """Apelidos registrados no chiaki-ng (`chiaki list`). None = não foi possível consultar."""
         if not self.available:
             return None
         try:
-            r = subprocess.run([self.path, 'list'], capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+            args = [self.path, '--profile', profile, 'list'] if profile else [self.path, 'list']
+            r = subprocess.run(args, capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
         except (OSError, subprocess.TimeoutExpired) as e:
             log.warning('chiaki list falhou: %s', e)
             return None
@@ -210,8 +211,8 @@ class ChiakiDriver:
             return None
         return [m.group(1) for ln in (r.stdout or '').splitlines() if (m := HOST_LINE.match(ln))]
 
-    def registered(self, nickname: str) -> bool | None:
-        hosts = self.list_hosts()
+    def registered(self, nickname: str, profile: str = '') -> bool | None:
+        hosts = self.list_hosts(profile) if profile else self.list_hosts()
         if hosts is None:
             return None
         return nickname.strip().lower() in {h.lower() for h in hosts}

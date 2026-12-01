@@ -21,6 +21,7 @@ from .gamepad import GamepadUnavailable
 from .links import LinkError
 from .telemetry import event
 from .input_timing import InputTiming
+from . import identity
 
 log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
@@ -49,6 +50,10 @@ class Target:
     bitrate_kbps: int = 0           # 0 = padrão do método (Remote Play pela PSN usa 6 Mbps)
     codec: str = 'h264'
     local_host: str = ''            # IP do console na rede local (abrir/confirmar o jogo pelo sistema, mesmo na rota PSN)
+    protected_identity: bool = False
+    expected_account_id: str = field(default='', repr=False)
+    approved_mac: str = field(default='', repr=False)
+    approved_duid: str = field(default='', repr=False)
 
     @property
     def direct(self) -> bool:
@@ -62,6 +67,21 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     route = t.get('route') or settings.get('network_route') or body.get('route') or 'lan'
     ident = (t.get('console_identifier') or settings.get('console_identifier') or body.get('console_identifier') or '').strip()
     entry = cfg.consoles.get(ident) or cfg.consoles.get(console_id) or {}
+    for source in (entry, t, settings):
+        if 'protected_identity' in source and type(source['protected_identity']) is not bool:
+            identity.reject('modo protegido deve ser booleano explícito')
+    protected = entry.get('protected_identity') is True or t.get('protected_identity') is True or settings.get('protected_identity') is True
+    expected_account = ''
+    if protected:
+        if entry.get('protected_identity') is not True or entry.get('qa_console_id') != console_id:
+            identity.reject('console não autorizado para QA local')
+        expected_account = identity.account_id(t.get('expected_account_id') or settings.get('expected_account_id') or '')
+        for source in (t, settings):
+            if source.get('expected_account_id') is not None and identity.account_id(source['expected_account_id']) != expected_account:
+                identity.reject('contas esperadas divergentes no contrato')
+        identity.device_id(entry.get('mac'))
+        if route == 'internet_psn':
+            identity.device_id(entry.get('approved_duid'), 'duid')
     host = entry.get('host') or t.get('host') or body.get('host')
     if not host and route == 'internet_port_forward':
         host = settings.get('public_host')
@@ -76,6 +96,9 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  protected_identity=protected, expected_account_id=expected_account,
+                  approved_mac=str(entry.get('mac') or '') if protected else '',
+                  approved_duid=str(entry.get('approved_duid') or '') if protected else '',
                   platform=(t.get('platform_code') or body.get('platform_code') or entry.get('platform') or 'PS4'),
                   identifier=ident, nickname=(entry.get('nickname') or ident).strip(),
                   regist_key=str(entry.get('regist_key') or ''), passcode=str(entry.get('passcode') or ''),
@@ -251,7 +274,8 @@ class ConsoleRuntime:
     def _connection_identity(t: Target) -> tuple:
         return (t.console_id, t.route, t.host, t.platform, t.identifier,
                 t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
-                t.resolution, t.fps, t.codec, t.bitrate_kbps)
+                t.resolution, t.fps, t.codec, t.bitrate_kbps,
+                t.protected_identity, t.expected_account_id, t.approved_mac, t.approved_duid)
 
     @classmethod
     def _identity(cls, t: Target, kind: str, game: dict) -> tuple:
@@ -279,6 +303,7 @@ class ConsoleRuntime:
         self._check_cancelled()
 
     def _stop_link(self):
+        self._paired_identity = None
         self._drop_pad()
         self._job_event('connection.stop_requested')
         try:
@@ -467,6 +492,8 @@ class ConsoleRuntime:
 
     def _bringup(self, t: Target, j: Job) -> str:
         link, cfg = self.link, self.cfg
+        if identity.enabled(t) and self.streaming and getattr(self, '_paired_identity', None) != self._connection_identity(t):
+            self._stop_link()
         j.step = 'verificando a conexão do agente'
         if not link.available:
             raise Fail(link.unavailable_reason or 'Forma de conexão indisponível neste agente.')
@@ -514,6 +541,8 @@ class ConsoleRuntime:
             j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
             try:
                 self._job_event('connection.requested', j)
+                if identity.enabled(t):
+                    self._paired_identity = None
                 started = link.start(t, self._sleep)
                 # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
                 link.video_fps = t.fps if link.kind != 'chiaki' else 30
@@ -549,6 +578,8 @@ class ConsoleRuntime:
                     break
                 last = link.frame()
                 if last.ok:
+                    if identity.enabled(t):
+                        self._paired_identity = self._connection_identity(t)
                     if attempt > 1:
                         notes.append(f'Conectou na tentativa {attempt}.')
                     return ' '.join(x for x in [*notes, f'Conectado. {last.message}'] if x)
@@ -566,6 +597,11 @@ class ConsoleRuntime:
     def _wake(self, t: Target, j: Job) -> str:
         j.step = 'procurando o console'
         found = self.d.discover(t.host, t.platform, self.cfg.discovery_timeout_seconds)
+        if identity.enabled(t):
+            identity.expected(t)
+            if len(found) != 1:
+                identity.reject('descoberta ausente ou ambígua')
+            identity.check_mac(t, found[0].host_id)
         state = found[0].state if found else None
         if state == 'ligado':
             return 'Console ligado.'
@@ -879,6 +915,8 @@ class ConsoleRuntime:
     # ------------------------------------------------------------ sessão do jogador
     def start_stream(self, target: Target, session_id: str) -> tuple[bool, str]:
         with self._lock:
+            if identity.enabled(target) and getattr(self, '_paired_identity', None) != self._connection_identity(target):
+                return False, 'Conclua o pareamento protegido para esta conta e aparelho de QA.'
             if self.session_retired(session_id):
                 return False, 'Sessão encerrada neste console.'
             ok, message = self.start_session(session_id)

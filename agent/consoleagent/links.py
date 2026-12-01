@@ -29,6 +29,7 @@ from pathlib import Path
 from . import media, winutil
 from .chiaki import ChiakiDriver, ChiakiError
 from .gamepad import PLAYER_BLOCKED, GamepadUnavailable, VirtualPad
+from . import identity
 
 log = logging.getLogger('consoleagent.links')
 DATA_DIR = Path(__file__).resolve().parent.parent / 'data'
@@ -79,13 +80,26 @@ class ChiakiLink:
     def unavailable_reason(self) -> str:
         return '' if self.available else f'chiaki-ng não encontrado em {self.driver.path}.'
 
+    @identity.guarded
     def registered(self, t) -> bool | None:
+        if identity.enabled(t):
+            identity.expected(t)
+            if self.driver.registered(t.nickname, t.profile) is not True:
+                identity.reject('registro Chiaki ausente no perfil solicitado')
+            # `list` informa apelidos, sem prova do Account ID. Não autoriza abertura.
+            identity.reject('Chiaki não comprova conta e aparelho nesta versão')
         return self.driver.registered(t.nickname) if t.nickname else None
 
+    @identity.guarded
     def regist_key(self, t) -> str:
+        if identity.enabled(t):
+            self.registered(t)
         return t.regist_key
 
+    @identity.guarded
     def start(self, t, sleep=time.sleep) -> str:
+        if identity.enabled(t):
+            self.registered(t)
         if t.direct:
             self.driver.start_direct(t.nickname, t.host, t.passcode, t.profile)
             return ''
@@ -306,12 +320,16 @@ class DirectLink:
         return dev
 
     def _user_for(self, dev, t, profiles) -> str | None:
+        if identity.enabled(t):
+            identity.check_mac(t, dev.mac_address)
+            return identity.select_user(t, profiles).name
         users = profiles.get_users(dev.mac_address)
         if t.psn_user and t.psn_user in users:
             return t.psn_user
         return users[0] if users else None
 
     # ------------------------------------------------------------ registro
+    @identity.guarded
     def registered(self, t) -> bool | None:
         try:
             dev = self._device(t.host)
@@ -319,8 +337,23 @@ class DirectLink:
         except LinkError:
             return None
 
+    @identity.guarded
     def regist_key(self, t) -> str:
         """Chave de registro salva no pareamento (texto hex), para acordar o console pelo agente."""
+        if identity.enabled(t):
+            try:
+                user = identity.select_user(t, load_profiles())
+                mac = identity.device_id(t.approved_mac)
+                host = next(host for host in user.hosts if identity.device_id(host.name) == mac)
+                raw = bytes.fromhex(host.data['RegistKey']).rstrip(b'\0')
+                key = raw.decode('ascii')
+                if not key or len(key) > 16 or any(ch not in '0123456789abcdefABCDEF' for ch in key):
+                    identity.reject('chave da conta esperada inválida')
+                return key
+            except identity.IdentityError:
+                raise
+            except Exception:
+                identity.reject('registro ou chave da conta esperada indisponível')
         try:
             profiles = load_profiles()
             for user in profiles.users:
@@ -336,6 +369,8 @@ class DirectLink:
         return t.regist_key
 
     def pair(self, t, pin: str):
+        if identity.enabled(t):
+            return self._pair_protected(t, pin)
         pin = (pin or '').strip()
         if not pin:                                   # sem PIN: só confere se o console já está registrado
             try:
@@ -369,8 +404,34 @@ class DirectLink:
             return False, 'O console recusou o registro (PIN errado/expirado ou a conta PSN não é a mesma logada no console).'
         return True, f'Console {dev.host_name or t.host} registrado para a conta PSN "{user}".'
 
+    @identity.guarded
+    def _pair_protected(self, t, pin):
+        try:
+            identity.expected(t)
+            profiles = load_profiles()
+            user = identity.select_user(t, profiles, registered=False)
+            dev = self._device(t.host)
+            identity.check_mac(t, dev.mac_address)
+            pin = (pin or '').strip()
+            if not pin:
+                self._user_for(dev, t, profiles)
+                return True, 'Registro da conta e aparelho esperados conferido.'
+            if not (pin.isascii() and pin.isdigit() and len(pin) == 8):
+                return False, 'Informe o PIN de 8 dígitos do console de QA.'
+            if not dev.is_on:
+                return False, 'O console de QA precisa estar ligado para o registro.'
+            if not dev.register(user.name, pin, timeout=5.0, profiles=profiles, save=True):
+                return False, 'O console de QA recusou o registro.'
+            self._user_for(dev, t, profiles)
+            return True, 'Registro da conta e aparelho esperados conferido.'
+        except Exception:
+            return False, 'Verificação de identidade: pareamento recusado; confira a associação de QA.'
+
     # ------------------------------------------------------------ sessão
+    @identity.guarded
     def start(self, t, sleep=time.sleep) -> None:
+        if identity.enabled(t):
+            identity.expected(t)
         _, _, AVReceiver = _rp()
         self.stop()
         profiles = load_profiles()
@@ -525,8 +586,13 @@ class PsnLink(DirectLink):
         self._opening = None
         self._opening_future = None
 
+    @identity.guarded
     def start(self, t, sleep=time.sleep):
         self.stop()
+        if identity.enabled(t):
+            identity.expected(t)
+            identity.device_id(t.approved_mac)
+            identity.device_id(t.approved_duid, 'duid')
         if t.platform != 'PS4' or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
@@ -563,6 +629,7 @@ class PsnLink(DirectLink):
         finally:
             self._opening = None
 
+    @identity.guarded
     async def _connect_remote(self, target):
         import httpx
         from pyremoteplay.controller import Controller
@@ -572,6 +639,13 @@ class PsnLink(DirectLink):
         from remoteplay.psn.oauth import request_token
 
         options = stream_options(target.resolution, target.fps, getattr(target, 'bitrate_kbps', 0))
+        if identity.enabled(target):
+            identity.expected(target)
+            store = shared_store(DEFAULT_PATH)
+            record = store.get(target.psn_account_id)
+            if record is None or identity.account_id(record.get('account_id')) != identity.expected(target):
+                identity.reject('conta do registro PSN ausente ou divergente')
+            options['identity_target'] = target
         ready = asyncio.Event()
 
         def progress(stage, message, identifier=None):
@@ -593,6 +667,10 @@ class PsnLink(DirectLink):
                             self.error = ''
                             ready.set()
                             await session.stop_event.wait()
+            except Exception:
+                if identity.enabled(target):
+                    identity.reject('conexão PSN recusada; confira a associação de QA')
+                raise
             finally:
                 if self._controller is not None:
                     self._controller.stop()

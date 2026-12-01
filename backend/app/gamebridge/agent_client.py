@@ -17,6 +17,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     timeout = 5.0
 
     def _check(self, ref: ConsoleRef) -> None:
+        s = ref.settings or {}
+        if 'protected_identity' in s and type(s['protected_identity']) is not bool:
+            raise AdapterError('not_configured', 'Modo protegido deve ser booleano explícito.')
         if not ref.agent_endpoint or not ref.agent_token:
             raise AdapterError('not_configured', 'ConsoleAgent não configurado (endpoint/credencial ausentes).')
         if not ref.agent_endpoint.startswith('https://') and not ref.agent_endpoint.startswith('http://127.0.0.1'):
@@ -27,7 +30,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         """Onde está o console. Segredos do console (chave de registro, senha) ficam só no agente."""
         s = ref.settings or {}
         route = s.get('network_route') or 'lan'
-        return {'physical_device_id': str(s.get('physical_device_id') or ''), 'route': route, 'host': ref.internal_host if route == 'lan' else s.get('public_host'),
+        target = {'physical_device_id': str(s.get('physical_device_id') or ''), 'route': route, 'host': ref.internal_host if route == 'lan' else s.get('public_host'),
                 'port': s.get('public_port'), 'platform_code': ref.platform_code,
                 'console_identifier': s.get('console_identifier'),
                 # qualidade pedida ao console (usada pelo Remote Play direto)
@@ -35,11 +38,25 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 'bitrate_kbps': s.get('bitrate_kbps'), 'psn_account_id': str(s.get('psn_account_id') or ''),
                 'psn_device_uid': s.get('psn_device_uid'), 'local_host': ref.internal_host, 'standby_after_session': s.get('standby_after_session', True),
                 'keep_awake_minutes': s.get('keep_awake_minutes', 15)}
+        if s.get('protected_identity') is True:
+            target.update(protected_identity=True, expected_account_id=s.get('expected_account_id') or '')
+        return target
 
     def _call(self, ref: ConsoleRef, action: str, payload: dict | None = None, timeout: float | None = None) -> dict:
         self._check(ref)
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
+            if (ref.settings or {}).get('protected_identity') is True:
+                # Não enviar comandos a uma versão que ignore o campo novo.
+                probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
+                                 headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
+                try:
+                    capabilities = probe.json().get('capabilities', [])
+                    supported = probe.status_code == 200 and isinstance(capabilities, list) and 'strict_pairing_v1' in capabilities
+                except (ValueError, TypeError, AttributeError):
+                    supported = False
+                if not supported:
+                    raise AdapterError('not_implemented', 'ConsoleAgent sem suporte ao pareamento protegido de QA.')
             body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **(payload or {})})
             r = httpx.post(url, json=body,
                            headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=timeout or self.timeout)
