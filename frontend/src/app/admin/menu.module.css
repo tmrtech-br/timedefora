@@ -1,6 +1,7 @@
 .mobileToggle { display: none; }
 .group { display: flex; flex-direction: column; gap: 2px; }
 .groupToggle {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -25,6 +26,27 @@
 .items { display: flex; flex-direction: column; gap: 2px; padding-inline-start: 10px; }
 .items[data-icons='true'] { padding-inline-start: 0; }
 .group[data-icons='true'] { padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--line); }
+.navLink { position: relative; }
+.badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--purple);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--bg);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  z-index: 1;
+}
 
 @media (max-width: 1024px) {
   .mobileToggle { display: flex; width: 100%; height: auto; min-height: 44px; justify-content: flex-start; gap: 10px; }
