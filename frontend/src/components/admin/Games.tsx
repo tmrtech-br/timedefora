@@ -11,13 +11,37 @@ import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
 
 export type Game = Record<string, unknown> & { id: string; slug: string; title: string; status: string; commercial_license_status: string; platform_codes: string[]; genres: string[] };
 export const EMPTY_GAME = { slug: '', title: '', short_description: '', description: '', cover_url: '', banner_url: '', trailer_url: '', trailer_licensed: false, age_rating: '',
-  release_date: '', requirements: '', min_minutes: 10, max_minutes: 120, featured_manual: false, image_rights_notes: '', stream_rights_allowed: false, is_coming_soon: false, platform_codes: ['PS5'], genres: '' };
+  release_date: '', requirements: '', min_minutes: 10, max_minutes: 120, featured_manual: false, featured_rank: null as number | null, image_rights_notes: '', stream_rights_allowed: false, is_coming_soon: false, platform_codes: ['PS5'], genres: '' };
 const LIC: Record<string, string> = { not_verified: 'Não verificada', pending: 'Pendente', authorized: 'Autorizada', denied: 'Negada' };
 
+function optionalInt(value: unknown) {
+  if (value === '' || value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  return Number(value);
+}
+
 export function gameRegistrationBody(f: Record<string, unknown>) {
-  return { ...f, age_rating: f.age_rating || null, release_date: f.release_date || null, cover_url: f.cover_url || null,
-    banner_url: f.banner_url || null, trailer_url: f.trailer_url || null, min_minutes: Number(f.min_minutes),
-    max_minutes: Number(f.max_minutes), genres: String(f.genres).split(',').map((value) => value.trim()).filter(Boolean) };
+  return {
+    ...f,
+    short_description: String(f.short_description ?? ''),
+    description: String(f.description ?? ''),
+    requirements: String(f.requirements ?? ''),
+    image_rights_notes: String(f.image_rights_notes ?? ''),
+    age_rating: f.age_rating || null,
+    release_date: f.release_date || null,
+    cover_url: f.cover_url || null,
+    banner_url: f.banner_url || null,
+    trailer_url: f.trailer_url || null,
+    trailer_licensed: Boolean(f.trailer_licensed),
+    featured_manual: Boolean(f.featured_manual),
+    featured_rank: optionalInt(f.featured_rank),
+    stream_rights_allowed: Boolean(f.stream_rights_allowed),
+    is_coming_soon: Boolean(f.is_coming_soon),
+    min_minutes: Number(f.min_minutes),
+    max_minutes: Number(f.max_minutes),
+    platform_codes: Array.isArray(f.platform_codes) ? f.platform_codes : [],
+    genres: String(f.genres ?? '').split(',').map((value) => value.trim()).filter(Boolean),
+  };
 }
 
 /** Parâmetro "Direitos de imagem e licença" (padrão desligado): oculta os campos e a venda não exige licença. */
@@ -100,7 +124,15 @@ export default function Games() {
     setEditing(g.id);
     setFormOpen(true);
     setLic({ status: g.commercial_license_status, doc_url: String(g.commercial_license_doc_url ?? ''), notes: String(g.commercial_license_notes ?? '') });
-    setF({ ...EMPTY_GAME, ...Object.fromEntries(Object.entries(g).filter(([k]) => k in EMPTY_GAME).map(([k, v]) => [k, v ?? ''])), genres: g.genres.join(', '), platform_codes: g.platform_codes });
+    setF({
+      ...EMPTY_GAME,
+      ...Object.fromEntries(Object.entries(g).filter(([k]) => k in EMPTY_GAME).map(([k, v]) => [
+        k,
+        typeof EMPTY_GAME[k as keyof typeof EMPTY_GAME] === 'string' ? (v ?? '') : v,
+      ])),
+      genres: g.genres.join(', '),
+      platform_codes: g.platform_codes,
+    });
   }
   useEffect(() => { setRequestedGame(new URLSearchParams(window.location.search).get('jogo')); }, []);
   useEffect(() => {
