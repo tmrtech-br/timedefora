@@ -1,6 +1,7 @@
 """Anexos privados e contexto técnico sanitizado para chamados de suporte (M-004)."""
 import hashlib
 import io
+import ipaddress
 import logging
 import re
 from datetime import datetime, timedelta
@@ -35,7 +36,9 @@ _FORBIDDEN_KEY_PARTS = (
     'psn', 'ip', 'sdp', 'offer', 'answer', 'authorization',
 )
 _IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
-_IPV6_RE = re.compile(r'\b(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\b')
+_IPV6_CANDIDATE_RE = re.compile(
+    r'(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?:%[0-9A-Za-z._-]+)?(?![0-9a-fA-F:])'
+)
 _SDP_RE = re.compile(r'(?:^|\n)\s*(?:v=0|o=-|a=ice-|m=(?:video|audio)\b)', re.IGNORECASE)
 
 _ALLOWED_TOP = {
@@ -56,13 +59,23 @@ def _is_forbidden_key(key: str) -> bool:
     return any(part in low for part in _FORBIDDEN_KEY_PARTS)
 
 
+def _contains_ipv6(val: str) -> bool:
+    for match in _IPV6_CANDIDATE_RE.finditer(val):
+        try:
+            ipaddress.IPv6Address(match.group(0))
+            return True
+        except ValueError:
+            continue
+    return False
+
+
 def _safe_str(val: Any, max_len: int = 160) -> str | None:
     if not isinstance(val, str):
         return None
     s = val.strip()[:max_len]
     if not s:
         return None
-    if _IPV4_RE.search(s) or _IPV6_RE.search(s) or _SDP_RE.search(s):
+    if _IPV4_RE.search(s) or _contains_ipv6(s) or _SDP_RE.search(s):
         return None
     return s
 
@@ -142,20 +155,6 @@ def sanitize_technical_context(raw: Any, *, console_health: dict | None = None) 
             d = _pick_dict(v, _ALLOWED_CLIENT, 'str')
             if d:
                 out[k] = d
-        elif k == 'console_health':
-            if isinstance(v, dict):
-                ch: dict[str, Any] = {}
-                if v.get('status') in ('online', 'degraded', 'offline', 'error'):
-                    ch['status'] = v['status']
-                for nf in ('fps', 'rtt_ms'):
-                    n = _safe_num(v.get(nf))
-                    if n is not None:
-                        ch[nf] = n
-                ca = _safe_str(v.get('checked_at'), 40)
-                if ca:
-                    ch['checked_at'] = ca
-                if ch:
-                    out[k] = ch
         elif k == 'diagnostic' and isinstance(v, dict):
             diag: dict[str, Any] = {}
             if summary := _safe_str(v.get('summary'), 300):
@@ -176,7 +175,7 @@ def sanitize_technical_context(raw: Any, *, console_health: dict | None = None) 
             if diag:
                 out[k] = diag
 
-    if console_health and 'console_health' not in out:
+    if console_health:
         ch_db: dict[str, Any] = {}
         if console_health.get('status') in ('online', 'degraded', 'offline', 'error'):
             ch_db['status'] = console_health['status']
@@ -260,7 +259,7 @@ def is_supabase_configured() -> bool:
 
 
 def attachments_enabled() -> bool:
-    return is_supabase_configured() or not settings.is_production
+    return is_supabase_configured() or settings.env in ('development', 'test')
 
 
 def require_attachments_enabled() -> None:
@@ -387,11 +386,16 @@ def purge_expired(now: datetime | None = None) -> int:
 
 
 def purge_user_attachments(conn, user_id: str, now: datetime) -> int:
-    """Remove todos os anexos de um usuário (exclusão LGPD)."""
+    """Remove todos os anexos de um usuário ou de chamados abertos por ele (exclusão LGPD)."""
     rows = all_(
         conn,
-        'select id, storage_key from support_attachments where user_id=%s and purged_at is null for update',
-        (user_id,),
+        """select a.id, a.storage_key
+             from support_attachments a
+             join support_tickets t on t.id = a.ticket_id
+            where (a.user_id = %s or t.user_id = %s)
+              and a.purged_at is null
+            for update of a""",
+        (user_id, user_id),
     )
     purged = 0
     for row in rows:

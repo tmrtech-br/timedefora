@@ -2,12 +2,13 @@
 import io
 from datetime import timedelta
 
+import pytest
 from PIL import Image
 
 from app.core import timeutil
 from app.core.db import one, tx
 from app.services import support_attachments
-from tests.conftest import admin_api, at, login, make_user
+from conftest import admin_api, at, login, make_user
 
 
 def _make_jpeg_with_exif(width: int = 64, height: int = 48) -> bytes:
@@ -85,9 +86,14 @@ def test_session_ticket_keeps_session_active_and_discards_forbidden_data(world, 
             'ip': '192.168.1.50',
             'sdp': 'v=0\no=- 123 2 IN IP4 127.0.0.1\nm=video 9 UDP/TLS/RTP/SAVPF 96',
             'webrtc': {'fps': 60, 'rtt_ms': 18, 'ip': '10.0.0.1'},
+            'console_health': {'status': 'offline', 'fps': 1, 'rtt_ms': 999},
             'diagnostic': {
-                'summary': 'Latência normal em 18 ms',
-                'axes': {'rede': {'status': 'ok', 'detail': '192.168.0.10'}},
+                'summary': 'Latência normal em 18 ms às 10:30:45',
+                'axes': {
+                    'rede': {'status': 'ok', 'detail': '192.168.0.10'},
+                    'video': {'status': 'ok', 'detail': '2001:db8::1'},
+                    'audio': {'status': 'ok', 'detail': 'Sem falhas às 10:30:45'},
+                },
             },
         },
     })
@@ -98,11 +104,26 @@ def test_session_ticket_keeps_session_active_and_discards_forbidden_data(world, 
     ctx = detail['technical_context']
     assert ctx['game'] == 'GTA VI'
     assert ctx['webrtc'] == {'fps': 60, 'rtt_ms': 18}
+    assert 'console_health' not in ctx
     for forbidden_key in ('input_token', 'cookie', 'psn_id', 'ip', 'sdp'):
         assert forbidden_key not in ctx
     assert 'ip' not in ctx['webrtc']
-    # IPv4 dentro de string também é descartado
-    assert 'rede' not in (ctx.get('diagnostic', {}).get('axes') or {})
+    # IPv4 e IPv6 dentro de string são descartados, mas horários legítimos (10:30:45) são preservados
+    assert ctx['diagnostic']['summary'] == 'Latência normal em 18 ms às 10:30:45'
+    axes = ctx.get('diagnostic', {}).get('axes') or {}
+    assert 'rede' not in axes
+    assert 'video' not in axes
+    assert axes['audio']['detail'] == 'Sem falhas às 10:30:45'
+
+    # console_health do servidor sempre prevalece sobre a enviada pelo cliente
+    sanitized_srv = support_attachments.sanitize_technical_context(
+        {'console_health': {'status': 'offline', 'fps': 0, 'rtt_ms': 999}},
+        console_health={'status': 'online', 'fps': 60, 'rtt_ms': 12, 'checked_at': at(2, 8, 5)},
+    )
+    assert sanitized_srv['console_health']['status'] == 'online'
+    assert sanitized_srv['console_health']['fps'] == 60
+    assert sanitized_srv['console_health']['rtt_ms'] == 12
+    assert sanitized_srv['console_health']['checked_at'] == at(2, 8, 5).isoformat()
 
     # Sessão continua ativa
     with tx() as conn:
@@ -235,24 +256,31 @@ def test_retention_purge_retry_and_lgpd_export_deletion(freeze, tmp_path, monkey
     assert support_attachments.purge_expired() == 0
     assert api.get(f'/support/attachments/{a1}').status_code == 404
 
-    # Novo chamado + anexo -> exclusão LGPD apaga arquivo e marca purged_at
+    # Novo chamado + anexo do usuário + anexo da equipe -> exclusão LGPD apaga ambos e marca purged_at
     t2 = api.post('/support/tickets', json={'subject': 'Chamado 2', 'category': 'geral', 'message': 'Outro anexo'}).json()['id']
     a2 = api.c.post(f'/support/tickets/{t2}/attachments', files={'file': ('b.png', _make_png(), 'image/png')}, headers=api._h()).json()['id']
+    a2_staff = adm.c.post(f'/support/tickets/{t2}/attachments', files={'file': ('staff.png', _make_png(), 'image/png')}, headers=adm._h()).json()['id']
     with tx() as conn:
         row2 = one(conn, 'select storage_key from support_attachments where id=%s', (a2,))
+        row2_staff = one(conn, 'select storage_key from support_attachments where id=%s', (a2_staff,))
     assert (tmp_path / row2['storage_key']).is_file()
+    assert (tmp_path / row2_staff['storage_key']).is_file()
 
     dr = api.post('/me/data-requests', json={'request_type': 'deletion', 'details': 'Excluir minha conta'}).json()['id']
     res = adm.post(f'/admin/data-requests/{dr}/resolve', json={'status': 'completed', 'resolution': 'Conta excluída.'})
     assert res.status_code == 200
     assert not (tmp_path / row2['storage_key']).exists()
+    assert not (tmp_path / row2_staff['storage_key']).exists()
     with tx() as conn:
         after = one(conn, 'select purged_at from support_attachments where id=%s', (a2,))
+        after_staff = one(conn, 'select purged_at from support_attachments where id=%s', (a2_staff,))
     assert after['purged_at'] is not None
+    assert after_staff['purged_at'] is not None
 
 
-def test_production_without_supabase_disables_attachments_gracefully(monkeypatch):
-    monkeypatch.setattr(support_attachments.settings, 'env', 'production')
+@pytest.mark.parametrize('env_name', ['staging', 'production'])
+def test_production_without_supabase_disables_attachments_gracefully(monkeypatch, env_name):
+    monkeypatch.setattr(support_attachments.settings, 'env', env_name)
     monkeypatch.setattr(support_attachments.settings, 'supabase_url', '')
     monkeypatch.setattr(support_attachments.settings, 'supabase_service_role_key', '')
 

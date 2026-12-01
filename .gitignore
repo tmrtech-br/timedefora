@@ -9,6 +9,7 @@ node_modules/
 .next/
 .DS_Store
 backend/media/
+backend/private_storage/
 frontend/test-results/
 frontend/playwright-report/
 *.tsbuildinfo

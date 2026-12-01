@@ -467,32 +467,40 @@ def ticket(tid: uuid.UUID, p: Principal = Depends(current_user)):
     return {**jsonable(t), 'messages': jsonable(msgs), 'attachments': jsonable(atts)}
 
 
+def _validate_ticket_for_attachment(conn, tid: uuid.UUID, message_id: uuid.UUID | None, p: Principal, *, lock: bool = False) -> None:
+    sql = 'select id, user_id, hidden_by_user_at, status from support_tickets where id=%s' + (' for update' if lock else '')
+    t = one(conn, sql, (tid,))
+    if not t or t['hidden_by_user_at'] is not None or (str(t['user_id']) != p.user_id and not p.is_staff):
+        raise not_found('Chamado não encontrado.')
+    if str(t['user_id']) != p.user_id:
+        authorize_staff(p, 'operator', 'POST', '/admin/support/tickets/{tid}/messages', require_mfa=True)
+    if t['status'] == 'closed':
+        raise conflict('ticket_closed', 'Chamado encerrado. Abra um novo chamado.')
+    count = one(conn, 'select count(*) n from support_attachments where ticket_id=%s and purged_at is null', (tid,))['n']
+    if count >= support_attachments.MAX_ATTACHMENTS_PER_TICKET:
+        raise bad_request('attachment_limit', f'Cada chamado aceita no máximo {support_attachments.MAX_ATTACHMENTS_PER_TICKET} imagens.')
+    if message_id and not one(conn, 'select 1 from support_messages where id=%s and ticket_id=%s', (message_id, tid)):
+        raise bad_request('invalid_message', 'Mensagem não encontrada neste chamado.')
+
+
 @router.post('/support/tickets/{tid}/attachments', status_code=201)
-async def upload_ticket_attachment(
+def upload_ticket_attachment(
     tid: uuid.UUID,
     file: UploadFile = File(...),
     message_id: uuid.UUID | None = Form(default=None),
     p: Principal = Depends(current_user),
 ):
     support_attachments.require_attachments_enabled()
-    raw = await file.read(support_attachments.MAX_ATTACHMENT_BYTES + 1)
+    security.rate_limit(f'support_attachment:{p.user_id}', 15, 600)
+    raw = file.file.read(support_attachments.MAX_ATTACHMENT_BYTES + 1)
     sanitized, mime_type, ext, sha256 = support_attachments.validate_and_sanitize_image(raw)
     storage_key = f'{tid}/{uuid.uuid4()}.{ext}'
     with tx() as conn:
-        t = one(conn, 'select * from support_tickets where id=%s for update', (tid,))
-        if not t or t['hidden_by_user_at'] is not None or (str(t['user_id']) != p.user_id and not p.is_staff):
-            raise not_found('Chamado não encontrado.')
-        if str(t['user_id']) != p.user_id:
-            authorize_staff(p, 'operator', 'POST', '/admin/support/tickets/{tid}/messages', require_mfa=True)
-        if t['status'] == 'closed':
-            raise conflict('ticket_closed', 'Chamado encerrado. Abra um novo chamado.')
-        count = one(conn, 'select count(*) n from support_attachments where ticket_id=%s and purged_at is null', (tid,))['n']
-        if count >= support_attachments.MAX_ATTACHMENTS_PER_TICKET:
-            raise bad_request('attachment_limit', f'Cada chamado aceita no máximo {support_attachments.MAX_ATTACHMENTS_PER_TICKET} imagens.')
-        if message_id and not one(conn, 'select 1 from support_messages where id=%s and ticket_id=%s', (message_id, tid)):
-            raise bad_request('invalid_message', 'Mensagem não encontrada neste chamado.')
-        support_attachments.save_object(storage_key, sanitized, mime_type)
-        try:
+        _validate_ticket_for_attachment(conn, tid, message_id, p, lock=False)
+    support_attachments.save_object(storage_key, sanitized, mime_type)
+    try:
+        with tx() as conn:
+            _validate_ticket_for_attachment(conn, tid, message_id, p, lock=True)
             row = insert(conn, 'support_attachments', {
                 'ticket_id': tid,
                 'message_id': message_id,
@@ -502,12 +510,12 @@ async def upload_ticket_attachment(
                 'size_bytes': len(sanitized),
                 'sha256': sha256,
             })
-        except Exception:
-            try:
-                support_attachments.delete_object(storage_key)
-            except Exception:  # noqa: BLE001
-                pass
-            raise
+    except Exception:
+        try:
+            support_attachments.delete_object(storage_key)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     return jsonable({k: row[k] for k in ('id', 'ticket_id', 'message_id', 'mime_type', 'size_bytes', 'created_at')})
 
 
