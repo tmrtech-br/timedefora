@@ -6,7 +6,7 @@ import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
 import { ApiError, del, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
-import { dateTime } from '@/lib/format';
+import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import { DataTable, need, NewRecord, useAction, useDelete } from './common';
 import styles from './agents.module.css';
@@ -78,13 +78,18 @@ type AgentOccupancy = {
   intervals: { starts_at: string; ends_at: string; consoles: string[] }[];
 };
 
-const weekDay = new Intl.DateTimeFormat('pt-BR', {
-  weekday: 'short', day: 'numeric', month: 'numeric', timeZone: 'America/Sao_Paulo',
-});
-const clock = new Intl.DateTimeFormat('pt-BR', {
-  hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo',
-});
 const dayMs = 24 * 60 * 60 * 1000;
+
+function groupByDay<T extends { starts_at: string }>(items: T[]) {
+  const groups = new Map<string, { key: string; label: string; items: T[] }>();
+  for (const item of items) {
+    const key = dateKey(item.starts_at) || item.starts_at;
+    const group = groups.get(key);
+    if (group) group.items.push(item);
+    else groups.set(key, { key, label: shortDay(item.starts_at), items: [item] });
+  }
+  return Array.from(groups.values());
+}
 
 function weekStart(week: number) {
   const local = new Date(Date.now() - 3 * 60 * 60 * 1000);
@@ -102,45 +107,62 @@ function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
   );
   if (!value) return null;
   const start = weekStart(week);
-  return <details>
+  return <details className={styles.capacitySection}>
     <summary>Pico de uso: {value.peak}/{value.capacity} · Consoles vinculados: {value.consoles.length}</summary>
     {value.peak > value.capacity && <p role="status">Agente acima da capacidade cadastrada.</p>}
     <ul>{value.consoles.map(console => <li key={console.id}>
       {console.code} · {console.name}{console.unrestricted_hours && ' · sem restrição semanal'}
     </li>)}</ul>
-    <h4>Ocupação semanal</h4>
-    <div className="row">
-      <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
-      <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+    <div className={styles.capacityHeader}>
+      <div>
+        <h4>Ocupação semanal</h4>
+        <p className={`small muted ${styles.tzNote}`}>Horários no fuso de Fortaleza (UTC-3).</p>
+      </div>
+      <div className="row">
+        <button type="button" className="btn sm" disabled={week === 0} onClick={() => setWeek(week - 1)}>Semana anterior</button>
+        <button type="button" className="btn sm" onClick={() => setWeek(week + 1)}>Próxima semana</button>
+      </div>
     </div>
     <div className={styles.capacityWeek} aria-label="Ocupação semanal">
       {Array.from({ length: 7 }, (_, day) => {
         const startDay = start + day * dayMs;
         const endDay = startDay + dayMs;
         const bands = value.intervals.filter(span => Date.parse(span.starts_at) < endDay && Date.parse(span.ends_at) > startDay);
-        return <section key={startDay}>
-          <strong>{weekDay.format(startDay)}</strong>
-          {bands.length ? <ul>{bands.map(span => {
+        return <section key={startDay} className={styles.capacityDay}>
+          <strong className={styles.capacityDayLabel}>{shortDay(startDay)}</strong>
+          {bands.length ? <ul className={styles.capacityBands}>{bands.map(span => {
             const full = span.consoles.length >= value.capacity;
             const starts = Math.max(Date.parse(span.starts_at), startDay);
             const ends = Math.min(Date.parse(span.ends_at), endDay);
-            return <li key={span.starts_at} className={full ? styles.capacityFull : undefined}>
-              {clock.format(starts)}–{ends === endDay ? '24:00' : clock.format(ends)} · {span.consoles.length}/{value.capacity}
-              {full && ' · Cheia'}<br />{span.consoles.join(', ')}
+            const fullDay = starts === startDay && ends === endDay;
+            const timeLabel = fullDay ? 'Dia inteiro' : `${shortTime(starts)} – ${ends === endDay ? '24:00' : shortTime(ends)}`;
+            return <li key={span.starts_at} className={styles.capacityBand}>
+              <span className={styles.capacityTime}>{timeLabel}</span>
+              <span className={styles.capacityMeta}>
+                <span className="muted">{span.consoles.join(', ')} · {span.consoles.length}/{value.capacity}</span>
+                {full && <span className={styles.capacityFull}>Cheia</span>}
+              </span>
             </li>;
-          })}</ul> : <p className="small muted">Sem ocupação</p>}
+          })}</ul> : <span className={`small muted ${styles.capacityEmpty}`}>Sem ocupação</span>}
         </section>;
       })}
     </div>
     {canReport && <button type="button" className="btn sm" onClick={() => setShowReport(!showReport)}>
       {showReport ? 'Ocultar uso recente' : 'Ver uso dos últimos sete dias'}
     </button>}
-    {showReport && <DataTable rows={usage.data} error={usage.error?.message}
-      cols={[
-        ['Faixa', span => `${dateTime(span.starts_at)} a ${dateTime(span.ends_at)}`],
-        ['Vagas garantidas', span => String(span.guaranteed)],
-        ['Consoles usados', span => span.used_consoles.join(', ') || 'Nenhum'],
-      ]} />}
+    {showReport && (usage.error?.message ? <Alert inline kind="error">{usage.error.message}</Alert>
+      : !usage.data ? <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />
+        : !usage.data.length ? <div className="empty">Nenhum registro encontrado.</div>
+          : <div className={styles.dayGroups} aria-label="Uso dos últimos sete dias">
+            {groupByDay(usage.data).map((group) => <section key={group.key} className={styles.dayGroup}>
+              <strong>{group.label}</strong>
+              <ul>{group.items.map((span) => <li key={`${span.starts_at}-${span.ends_at}`}>
+                <span>{shortRange(span.starts_at, span.ends_at, { omitSameDayDate: true })}</span>
+                <span>{span.guaranteed} {span.guaranteed === 1 ? 'vaga garantida' : 'vagas garantidas'}</span>
+                <span className="muted">{span.used_consoles.join(', ') || 'Nenhum'}</span>
+              </li>)}</ul>
+            </section>)}
+          </div>)}
   </details>;
 }
 
@@ -334,9 +356,8 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           <dt>Endpoint</dt><dd>{endpoint || '—'}</dd>
           <dt>Localização</dt><dd>{String(record.location || '—')}</dd>
           <dt>Status</dt><dd><StatusPill status={String(agent.status)} map={AGENT_STATUS} /></dd>
-          <dt>Último heartbeat</dt><dd>{dateTime(agent.last_heartbeat_at as string)}</dd>
+          <dt>Último heartbeat</dt><dd>{shortDateTime(agent.last_heartbeat_at as string)}</dd>
         </dl>
-        <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
         {!deleted && <form className="stack" onSubmit={(event) => { event.preventDefault(); void execute(); }}>
         <Field label="Ação"><select value={action} disabled={busy} onChange={(event) => {
           setAction(event.target.value);
@@ -358,11 +379,18 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           disabled={!action || busy || (action === 'delete' && (!reason.trim() || !password))}>{busy ? 'Executando…' : 'Executar'}</button>
         </form>}
       </div>
+      <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
       {summary && <p role="status">{summary}</p>}
       {error && <p role="alert" className="field invalid"><span className="err">{error}</span></p>}
-      {!!conflicts.length && <ul>{conflicts.map(span => <li key={span.starts_at}>
-        {dateTime(span.starts_at)} a {dateTime(span.ends_at)} · {span.consoles.join(', ')}
-      </li>)}</ul>}
+      {!!conflicts.length && <div className={styles.dayGroups} aria-label="Conflitos de horário">
+        {groupByDay(conflicts).map((group) => <section key={group.key} className={styles.dayGroup}>
+          <strong>{group.label}</strong>
+          <ul>{group.items.map((span) => <li key={`${span.starts_at}-${span.ends_at}`}>
+            <span>{shortRange(span.starts_at, span.ends_at, { omitSameDayDate: true })}</span>
+            <span>{span.consoles.join(', ')}</span>
+          </li>)}</ul>
+        </section>)}
+      </div>}
       {showCredentials && <>
         <section className={styles.startup} aria-labelledby="agent-credentials-title">
           <h3 id="agent-credentials-title">Como aplicar os tokens</h3>

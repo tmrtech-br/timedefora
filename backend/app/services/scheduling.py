@@ -52,7 +52,7 @@ def expire_stale_holds(conn, console_ids: list | None = None, expired_consoles: 
     q = "select id, user_id, console_id from reservations where status='pending_payment' and hold_expires_at <= %s"
     params: list = [n]
     if console_ids:
-        q += ' and console_id = any(%s)'
+        q += ' and console_id in (select public.physical_console_ids(x) from unnest(%s::uuid[]) x)'
         params.append(console_ids)
     rows = conn.execute(q + ' for update skip locked', params).fetchall()
     for r in rows:
@@ -143,17 +143,21 @@ def lock_consoles_for_capacity(conn, console_ids) -> None:
 
 def _busy(conn, console_id, a: datetime, b: datetime, exclude_reservation=None) -> list[tuple[datetime, datetime]]:
     rows = conn.execute(
-        """select starts_at s, blocked_until e from reservations where console_id=%s and status = any(%s)
+        """select starts_at s, blocked_until e from reservations where console_id in (select public.physical_console_ids(%s)) and status = any(%s)
              and not (status='pending_payment' and hold_expires_at <= %s)
              and starts_at < %s and blocked_until > %s and id is distinct from %s
            union all
-           select starts_at, ends_at from blackout_windows where console_id=%s and status='active' and starts_at < %s and ends_at > %s
+           select starts_at, ends_at from blackout_windows where console_id in (select public.physical_console_ids(%s)) and status='active' and starts_at < %s and ends_at > %s
            union all
            select greatest(s.contract_starts_at, %s), s.contract_ends_at from game_sessions s
-             where s.console_id=%s and s.status in ('ready','active') and s.contract_ends_at > %s
+             where s.console_id in (select public.physical_console_ids(%s)) and s.status in ('ready','active') and s.contract_ends_at > %s
+           union all
+           select %s::timestamptz, %s::timestamptz + (p.attempt_until-clock_timestamp())
+             from console_preparations p where p.console_id in (select public.physical_console_ids(%s))
+             and p.reservation_id is distinct from %s and p.attempt_until>clock_timestamp()
            order by 1""",
         (console_id, list(OCCUPYING), timeutil.now(), b, a, exclude_reservation, console_id, b, a,
-         timeutil.now(), console_id, a)).fetchall()
+         timeutil.now(), console_id, a, timeutil.now(), timeutil.now(), console_id, exclude_reservation)).fetchall()
     intervals = [(r['s'], r['e']) for r in rows]
     window = maintenance.booking_block(conn)
     if window:
@@ -574,7 +578,7 @@ def push_queue_after(conn, r: dict, needed_until, *, retry_on_contention=False):
                           a.ends_at window_end, c.operating_ends_at
                    from reservations r join games g on g.id=r.game_id join consoles c on c.id=r.console_id
                    left join console_game_assignments a on a.id=r.assignment_id
-                   where r.console_id=%s and r.id<>%s and r.status = any(%s) and r.starts_at >= %s
+                   where r.console_id in (select public.physical_console_ids(%s)) and r.id<>%s and r.status = any(%s) and r.starts_at >= %s
                    order by r.starts_at''',
                         (r['console_id'], r['id'], list(OCCUPYING), r['blocked_until'])).fetchall()
     window = maintenance.booking_block(conn)
@@ -588,7 +592,7 @@ def push_queue_after(conn, r: dict, needed_until, *, retry_on_contention=False):
         # Não move: horário marcado, já em sessão, ou o novo horário sairia da janela do jogo / operação do console.
         limit = min((t for t in (x['window_end'], x['operating_ends_at']) if t is not None), default=None)
         enters_maintenance = maintenance.intersects(window, x['starts_at'] + delta, x['blocked_until'] + delta)
-        if enters_maintenance or x['mode'] != 'queue' or x['has_session'] or (limit is not None and x['ends_at'] + delta > limit):
+        if x['console_id'] != r['console_id'] or enters_maintenance or x['mode'] != 'queue' or x['has_session'] or (limit is not None and x['ends_at'] + delta > limit):
             return x['starts_at'] if not moves else moves[0][0]['starts_at']
         moves.append((x, delta))
         cursor = x['blocked_until'] + delta

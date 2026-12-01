@@ -92,7 +92,7 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
       {slides.map((s, i) => (
         <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}`} aria-hidden="true"
           style={s.banner_url && (i === index || seen.includes(s.slug))
-            ? { backgroundImage: `url(${JSON.stringify(s.banner_url)}), url("/assets/locaplay-studio.webp")` } : undefined} />
+            ? { backgroundImage: `url(${JSON.stringify(s.banner_url)})` } : undefined} />
       ))}
       <div className="hero-copy">
         <h1 id="hero-title">timede<span className="hero-title-accent">fora</span></h1>

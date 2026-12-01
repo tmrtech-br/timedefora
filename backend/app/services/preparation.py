@@ -17,12 +17,12 @@ import logging
 import time
 from datetime import timedelta
 
-from psycopg.errors import LockNotAvailable
+from psycopg.errors import ExclusionViolation, LockNotAvailable
 
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..gamebridge import AdapterError, get_adapter
-from . import agent_audit, console_power, maintenance, notifications, scheduling
+from . import agent_audit, agent_capacity, console_power, maintenance, notifications, scheduling
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -93,7 +93,7 @@ def _row(conn, r, n) -> dict:
 
 
 def _console_busy(conn, r) -> bool:
-    return bool(conn.execute("""select 1 from game_sessions where console_id=%s and status in ('ready','active')
+    return bool(conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')
                                 and reservation_id<>%s""", (r['console_id'], r['id'])).fetchone())
 
 
@@ -110,8 +110,8 @@ def _claim(conn, reservation_id, n):
         return 'ready'
     if r['status'] != 'confirmed':
         return 'failed'
-    if conn.execute("""select 1 from game_sessions where console_id=%s and agent_cleanup_pending
-                       union all select 1 from console_diagnostic_runs where console_id=%s
+    if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and agent_cleanup_pending
+                       union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
                        and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():
         return 'pending'
     if blocked_by_maintenance(conn, r):
@@ -129,9 +129,11 @@ def _claim(conn, reservation_id, n):
     if _console_busy(conn, r):
         return 'pending'
     in_flight = conn.execute("""
-        select 1 from console_preparations where console_id=%s
-        and attempt_until > clock_timestamp() limit 1
-    """, (r['console_id'],)).fetchone()
+        select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+        where p.console_id in (select public.physical_console_ids(%s))
+        and (p.attempt_until > clock_timestamp() or (p.status='ready' and r.status in ('confirmed','active')
+             and p.reservation_id<>%s)) limit 1
+    """, (r['console_id'], r['id'])).fetchone()
     if in_flight:
         return 'pending'
     from . import launch_scripts
@@ -151,6 +153,10 @@ def _claim(conn, reservation_id, n):
 
 
 def _finish(conn, r, p, adapter, res, error, n):
+    # Mesma ordem da reserva: capacidade do PC antes da trava física do claim pronto.
+    agent_id = agent_capacity.for_console(conn, r['console_id'])
+    if agent_id:
+        agent_capacity.lock_agent(conn, agent_id)
     limit = deadline(conn, r)
     if error is None:
         if res.ok and (adapter.simulated or not res.simulated):
@@ -182,8 +188,12 @@ def _finish(conn, r, p, adapter, res, error, n):
 
 def ensure_now(reservation_id) -> str:
     """Prepara o console sem manter uma transação aberta durante a chamada ao agente."""
-    with tx() as conn:
-        claim = _claim(conn, reservation_id, timeutil.now())
+    try:
+        with tx() as conn:
+            claim = _claim(conn, reservation_id, timeutil.now())
+    except ExclusionViolation:
+        # Outro cadastro ganhou o claim físico entre a leitura e a escrita.
+        return 'pending'
     if isinstance(claim, str):
         return claim
     original, adapter, ref, payload, attempt = claim

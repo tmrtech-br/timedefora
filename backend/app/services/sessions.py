@@ -8,6 +8,7 @@ import logging
 from datetime import timedelta
 
 from psycopg.types.json import Jsonb
+from psycopg.errors import ExclusionViolation
 
 from ..core import security, timeutil
 from ..core.db import audit_event, insert, tx
@@ -86,11 +87,15 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             raise AppError(409, 'too_early', 'Sua sessão ainda não começou.', {'starts_at': r['starts_at'].isoformat()})
         if n >= r['ends_at']:
             raise AppError(409, 'session_over', 'O período contratado já terminou.')
-        other = conn.execute("""select id from game_sessions where console_id=%s and status in ('ready','active')
+        other = conn.execute("""select id from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')
                                 and reservation_id<>%s""", (r['console_id'], r['id'])).fetchone()
         if other:
             raise conflict('console_busy', 'O console ainda está em uso pela sessão anterior. Aguarde alguns instantes.')
-        s = prepare_session(conn, r)
+        try:
+            with conn.transaction():
+                s = prepare_session(conn, r)
+        except ExclusionViolation:
+            raise conflict('console_busy', 'O aparelho físico está em uso por outra reserva.')
         r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()   # fim pode ter ganho o tempo extra
         s = conn.execute('select * from game_sessions where id=%s for update', (s['id'],)).fetchone()
         if s['status'] not in ('ready', 'active'):
@@ -278,11 +283,11 @@ def _cleanup_agent(session_id):
         if not hint:
             return
         conn.execute('select id from consoles where id=%s for update', (hint['console_id'],))
-        busy = conn.execute("""select 1 from console_preparations where console_id=%s
+        busy = conn.execute("""select 1 from console_preparations where console_id in (select public.physical_console_ids(%s))
                                and attempt_until > clock_timestamp()
-                               union all select 1 from console_diagnostic_runs where console_id=%s
+                               union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
                                and status in ('running','cancelling')
-                               union all select 1 from game_sessions where console_id=%s and id<>%s
+                               union all select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and id<>%s
                                and agent_cleanup_attempt_until > clock_timestamp() limit 1""",
                             (hint['console_id'], hint['console_id'], hint['console_id'], session_id)).fetchone()
         if busy:
@@ -298,6 +303,13 @@ def _cleanup_agent(session_id):
         agent_audit.record(conn, 'agent.stop.requested', 'game_sessions', session_id,
                            console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
         successor = console_power._busy(conn, s['console_id'], session_id)
+        sibling_busy = conn.execute("""select 1 from game_sessions
+            where console_id in (select public.physical_console_ids(%s)) and console_id<>%s
+              and status in ('ready','active')
+            union all select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+            where p.console_id in (select public.physical_console_ids(%s)) and p.console_id<>%s
+              and (p.attempt_until>clock_timestamp() or (p.status='ready' and r.status='confirmed')) limit 1""",
+            (s['console_id'], s['console_id'], s['console_id'], s['console_id'])).fetchone()
         standby = not successor and should_standby(conn, ref, s)
         keep_connected = not standby and (
             successor or console_power.keep_connected_for_next(conn, ref, s['console_id'], s['reservation_id'])
@@ -306,7 +318,8 @@ def _cleanup_agent(session_id):
         try:
             adapter = get_adapter(ref.method)
             adapter.revoke_input(ref, str(session_id))
-            adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
+            if not sibling_busy:
+                adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
         except AdapterError as error:
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
