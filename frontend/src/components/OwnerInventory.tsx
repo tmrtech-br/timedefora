@@ -38,6 +38,20 @@ export default function OwnerInventory() {
   const [supportOpen, setSupportOpen] = useState(false);
   const { me } = useAuth();
   const openSupport = () => setSupportOpen(true);
+  const hasSubmitted = !!consoles.data?.some((c) => c.review_status === 'submitted');
+  const reloadConsoles = consoles.reload;
+  useEffect(() => {
+    if (!hasSubmitted) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void reloadConsoles();
+    };
+    const timer = setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [hasSubmitted, reloadConsoles]);
   useEffect(() => {
     const fromHash = () => {
       const h = window.location.hash.slice(1);

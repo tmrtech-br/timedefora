@@ -59,6 +59,8 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
     onSave={save} onClose={() => { setOpen(undefined); void reload(); }} onSupport={onSupport} />;
 
   const localDrafts = Object.entries(drafts).filter(([key]) => key.startsWith('draft-'));
+  const viewConsole = view && (consoles?.find((item) => item.id === view.id) ?? view);
+  const reasonConsole = reason && (consoles?.find((item) => item.id === reason.id) ?? reason);
   return <section className="card stack owner-registration-grid" aria-labelledby="owner-registrations-title">
     <div className="spread">
       <h2 id="owner-registrations-title">Meus cadastros</h2>
@@ -87,16 +89,16 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
           'O console sai do ar e do portal. A exclusão só é possível sem reservas futuras.')}>Excluir</button>
       </div>],
     ]} />
-    {view && <Modal title={view.name} onClose={() => setView(undefined)} allowEscape>
-      <div className="stack"><div><StatusPill status={registrationStatus(view)} map={LABELS} /></div>
-        <RegistrationSummary console={view} accounts={accounts} />
-        <OwnerConsoleHistory consoleId={view.id} />
-        {view.is_published && <div><button className="btn" onClick={() => { setView(undefined); setOpen({ id: view.id, step: 7 }); }}>Ver testes e publicação</button></div>}
+    {viewConsole && <Modal title={viewConsole.name} onClose={() => setView(undefined)} allowEscape>
+      <div className="stack"><div><StatusPill status={registrationStatus(viewConsole)} map={LABELS} /></div>
+        <RegistrationSummary console={viewConsole} accounts={accounts} />
+        <OwnerConsoleHistory consoleId={viewConsole.id} />
+        {viewConsole.is_published && <div><button className="btn" onClick={() => { setView(undefined); setOpen({ id: viewConsole.id, step: 7 }); }}>Ver testes e publicação</button></div>}
       </div>
     </Modal>}
-    {reason && <Modal title="Motivo da reprovação" onClose={() => setReason(undefined)} allowEscape>
-      <p style={{ whiteSpace: 'pre-wrap' }}>{reason.review_notes || 'A equipe não registrou observações.'}</p>
-      <button className="btn primary" onClick={() => { setOpen({ id: reason.id, step: 0 }); setReason(undefined); }}>Corrigir cadastro</button>
+    {reasonConsole && <Modal title="Motivo da reprovação" onClose={() => setReason(undefined)} allowEscape>
+      <p style={{ whiteSpace: 'pre-wrap' }}>{reasonConsole.review_notes || 'A equipe não registrou observações.'}</p>
+      <button className="btn primary" onClick={() => { setOpen({ id: reasonConsole.id, step: 0 }); setReason(undefined); }}>Corrigir cadastro</button>
     </Modal>}
     {discard && <Modal title="Excluir o rascunho?" onClose={() => setDiscard(undefined)} allowEscape>
       <p>Os dados preenchidos neste navegador serão apagados.</p>
