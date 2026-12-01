@@ -143,6 +143,40 @@ for (const viewport of [{ width: 1400, height: 900 }, { width: 390, height: 844 
       await expect(dialog.getByText('Cheia', { exact: true })).toHaveCount(42);
       await fits(dialog);
     });
+
+    test('editar agente usa duas colunas no desktop sem rolagem horizontal', async ({ page }) => {
+      const { dialog } = await open(page);
+      await dialog.getByLabel('Ação', { exact: true }).selectOption('edit');
+      const nameInput = dialog.getByLabel('Nome', { exact: true });
+      const submit = dialog.getByRole('button', { name: 'Executar', exact: true });
+      await expect(nameInput).toHaveValue('Agente de teste');
+      await expect(submit).toBeEnabled();
+      const layout = await dialog.evaluate(el => {
+        const body = el.querySelector('[class*="actionsBody"]')!;
+        const fields = body.querySelector('[class*="editFields"]')!;
+        const [name, capacity, , endpoint] = Array.from(fields.querySelectorAll('input')).map(input => input.getBoundingClientRect());
+        return {
+          bodyWidth: body.clientWidth,
+          bodyScrollWidth: body.scrollWidth,
+          nameTop: name.top,
+          capacityTop: capacity.top,
+          nameLeft: name.left,
+          capacityLeft: capacity.left,
+          endpointWidth: endpoint.width,
+          nameWidth: name.width,
+        };
+      });
+      expect(layout.bodyScrollWidth).toBeLessThanOrEqual(layout.bodyWidth);
+      if (viewport.width === 1400) {
+        expect(Math.abs(layout.nameTop - layout.capacityTop)).toBeLessThanOrEqual(4);
+        expect(layout.capacityLeft).toBeGreaterThan(layout.nameLeft);
+        expect(layout.endpointWidth).toBeGreaterThan(layout.nameWidth * 1.5);
+      } else {
+        expect(layout.capacityTop).toBeGreaterThan(layout.nameTop);
+      }
+      await fits(dialog);
+      await expect(dialog.getByRole('button', { name: 'Fechar', exact: true })).toBeVisible();
+    });
   });
 }
 
