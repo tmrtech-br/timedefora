@@ -7,6 +7,7 @@ import { toast } from '@/components/Toaster';
 import { OwnerConsoleHistory } from '@/components/OwnerReviewPanel';
 import { DataTable, useAction, useDelete } from '@/components/admin/common';
 import OwnerRegistration, { RegistrationSummary } from './OwnerRegistration';
+import { ConnectionPendingNotice, type ConnectionSettings } from './OwnerConnection';
 import { readRegistrationDrafts, type RegistrationDraft, type RegistrationDrafts } from './registrationDraft';
 import type { OwnerConsole, PsnAccount } from './shared';
 
@@ -67,6 +68,15 @@ export default function OwnerConsoles({ consoles, accounts, reload, reloadAccoun
       <button className="btn primary" onClick={() => setOpen({ id: `draft-${crypto.randomUUID()}` })}><Plus size={17} aria-hidden /> Novo cadastro</button>
     </div>
     {msg}{deletion.dialog}
+    {consoles?.filter((item) => item.pending?.connection).map((item) => (
+      <ConnectionPendingNotice
+        key={`pending-${item.id}`}
+        consoleName={`${item.name} (${item.code})`}
+        pending={item.pending!.connection as ConnectionSettings}
+        reviewStatus={item.review_status}
+        onGoToTest={() => setOpen({ id: item.id, step: 7 })}
+      />
+    ))}
     {localDrafts.map(([key, draft]) => {
       const unsaved = draft.fields.console as { name?: string; code?: string; platform_code?: string } | undefined;
       return <div className="spread owner-local-draft" key={key}>
