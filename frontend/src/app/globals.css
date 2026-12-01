@@ -184,6 +184,20 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .card { background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 .card h2 { margin: 0 0 12px; font-size: 18px; } .card h3 { margin: 0 0 10px; font-size: 16px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.waiting-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas:
+    'countdown live'
+    'prep policy';
+  gap: 16px;
+}
+.waiting-grid > .card { min-width: 0; }
+.waiting-grid .player { width: 100%; max-width: 100%; }
+.waiting-card-countdown { grid-area: countdown; }
+.waiting-card-prep { grid-area: prep; }
+.waiting-card-live { grid-area: live; }
+.waiting-card-policy { grid-area: policy; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .limited-scroll[data-scrollable='true'] { overflow-y: auto; padding-inline-end: 4px; }
@@ -352,6 +366,14 @@ html:has(.modal-shell[open]) { overflow: hidden; }
   .slogan { border-right: 0; white-space: normal; font-size: 19px; }
   .footer-item { border-right: 0; padding: 0; width: 50%; }
   .grid2, .grid3 { grid-template-columns: 1fr; }
+  .waiting-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'countdown'
+      'prep'
+      'live'
+      'policy';
+  }
   .countdown { font-size: 38px; }
 }
 /* Reduzir movimento: some o que se desloca, mas fica o retorno de que algo está acontecendo.

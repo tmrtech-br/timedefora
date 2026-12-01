@@ -129,8 +129,8 @@ function Room() {
       <PageHeader title="Sala de espera" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
-      <div className="grid2">
-        <section className="card" style={{ textAlign: 'center' }}>
+      <div className="waiting-grid">
+        <section className="card waiting-card-countdown" style={{ textAlign: 'center' }}>
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
@@ -162,7 +162,7 @@ function Room() {
               <QueueList items={r.public_queue} maxVisible={5} />
             </div>)}
         </section>
-        <section className="card stack">
+        <section className="card stack waiting-card-prep">
           <h2>Prepare-se</h2>
           <div className="row" role="radiogroup" aria-label="Dispositivo de entrada">
             <button className={`btn ${device === 'gamepad' ? 'primary' : ''}`} role="radio" aria-checked={device === 'gamepad'} onClick={() => setDevice('gamepad')}><Gamepad2 size={16} />Controle</button>
@@ -175,9 +175,8 @@ function Room() {
             <NetworkTest />
           </div>
         </section>
-      </div>
-      <PublicStreamCard title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
-      <section className="card small"><h3>Política de alocação</h3><p className="muted">{r.allocation_policy}</p>
+        <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
+        <section className="card small waiting-card-policy"><h3>Política de alocação</h3><p className="muted">{r.allocation_policy}</p>
         {r.status === 'confirmed' && !prepExpired && !r.cancellation_request && (
           <div className="stack" style={{ maxWidth: 520 }}>
             <Field label="Solicitar cancelamento (motivo)" hint="Informe pelo menos três caracteres."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
@@ -189,7 +188,8 @@ function Room() {
         {r.cancellation_request && <p>Solicitação de cancelamento: <b>{CANCEL_REQUEST_STATUS[r.cancellation_request.status] || r.cancellation_request.status}</b> {r.cancellation_request.decision_notes}</p>}
         {msg && <Alert inline kind="ok">{msg}</Alert>}
         {confirmation}
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

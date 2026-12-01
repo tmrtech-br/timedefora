@@ -7,12 +7,13 @@ type Props = {
   title: string;
   channel: PublicStreamChannel;
   sharePath?: string;
+  className?: string;
 };
 
 /** Card compartilhado "Assistir ao vivo" (player de espectador, compartilhamento e aviso). */
-export default function PublicStreamCard({ title, channel, sharePath }: Props) {
+export default function PublicStreamCard({ title, channel, sharePath, className }: Props) {
   return (
-    <section className="card" id="ao-vivo" aria-labelledby="t-live">
+    <section className={className ? `card ${className}` : 'card'} id="ao-vivo" aria-labelledby="t-live">
       <h2 id="t-live"><Radio size={18} aria-hidden /> Assistir ao vivo</h2>
       <PublicStream channel={channel} />
       {channel && <ShareStream title={title} live={channel.status === 'live'} path={sharePath} />}
