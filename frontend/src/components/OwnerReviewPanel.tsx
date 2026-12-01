@@ -7,6 +7,7 @@ import { post } from '@/lib/api';
 import { dateTime, duration, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, useAction } from '@/components/admin/common';
+import { ConnectionPendingNotice, type ConnectionSettings } from '@/components/owner/OwnerConnection';
 
 type Network = { download_mbps: number | null; upload_mbps: number | null; latency_ms: number | null; tested_at: string | null;
   min_download_mbps: number; min_upload_mbps: number; passed: boolean };
@@ -135,7 +136,9 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
 
 /* ------------------------------------------------------------------ testes do console */
 /** Testes e diagnóstico do console (liberados depois da aprovação). A publicação só é liberada com todos aprovados. */
-function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidated: () => void }) {
+function Diagnostics({ consoleId, onValidated, hasPendingConnection = false }: {
+  consoleId: string; onValidated: () => void; hasPendingConnection?: boolean;
+}) {
   const path = `/owner/consoles/${consoleId}/diagnostics`;
   const diag = useApi<DiagState>(path, 1500);
   const { run, msg, busy } = useAction();
@@ -144,9 +147,9 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
   const v = d?.validation;
   const tests = CONSOLE_TESTS.filter(([id]) => id !== 'psn_auth' || v?.network_route === 'internet_psn' || activeRun?.results.some((result) => result.test_type === id));
   const currentTest = tests.find(([id]) => !activeRun?.results.some((result) => result.test_type === id))?.[0];
-  // Só quando o console passa a ficar validado (não a cada renderização).
+  // Só quando o console passa a ficar validado ou um diagnóstico termina (não a cada renderização).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (v?.validated_at) onValidated(); }, [v?.validated_at]);
+  useEffect(() => { if (v?.validated_at) onValidated(); }, [v?.validated_at, d?.run?.finished_at]);
   const results = d?.run && !activeRun ? d.run.results : [];
   return <section className="owner-test-block">
     <header>
@@ -154,10 +157,12 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
       <div><h3>Conexão com o console</h3>
         <p>Deixe o console ligado (ou em repouso com Remote Play ativado) e a conta PSN conectada. O teste aplica a configuração, aguarda a
           conexão e confere imagem, áudio, controles e o agente. Pela PSN pode levar alguns minutos.</p></div>
-      {v?.validated_at && <span className="pill green">Console aprovado</span>}
+      {v?.validated_at && !hasPendingConnection && <span className="pill green">Console aprovado</span>}
     </header>
     {msg}
-    {v?.validated_at && <Alert inline kind="ok">Todos os testes aprovados em {dateTime(v.validated_at)}.</Alert>}
+    {v?.validated_at && (hasPendingConnection
+      ? <Alert inline kind="warn">A validação de {dateTime(v.validated_at)} vale apenas para a configuração em uso. Clique em “Aplicar configuração e testar” para validar a nova configuração.</Alert>
+      : <Alert inline kind="ok">Todos os testes aprovados em {dateTime(v.validated_at)}.</Alert>)}
     {results.length > 0 && <ul className="owner-test-grid">{results.map((t) => {
       const state = t.blocked_by ? 'skipped' : t.in_progress ? 'running' : t.result;
       return <li key={t.test_type} className={state}>
@@ -171,7 +176,7 @@ function Diagnostics({ consoleId, onValidated }: { consoleId: string; onValidate
     {d?.run?.error && !activeRun && <Alert inline kind="error">{d.run.error}</Alert>}
     <div><button className="btn primary" disabled={busy || !!activeRun} onClick={() => run(async () => {
       await post(path); await diag.reload();
-    })}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
+    })}><RefreshCw size={16} aria-hidden /> {activeRun ? 'Testando…' : v?.validated_at && !hasPendingConnection ? 'Testar de novo' : 'Aplicar configuração e testar'}</button></div>
     {activeRun && <ProgressModal
       status={activeRun.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun.status === 'running'
         ? currentTest === 'connection' && v?.network_route === 'internet_psn' ? 'Aguardando a conexão com o console pela PSN. Isso pode levar alguns minutos.' : 'Executando diagnóstico…'
@@ -209,10 +214,12 @@ function PublishChecklist({ items }: { items: { label: string; ok: boolean; hint
 }
 
 /** Situação da validação do console pela equipe + ações do proprietário + filas/sessões que o console teve. */
-export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished }: {
-  consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void;
+export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest }: {
+  consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void; onGoToTest?: () => void;
 }) {
   const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
+  const conn = useApi<{ current: ConnectionSettings | null; pending: ConnectionSettings | null }>(
+    phase !== 'publish' ? `/owner/consoles/${consoleId}/connection-settings` : null, 15000);
   const { run, msg, busy } = useAction();
   const r = review.data;
   const diag = useApi<DiagState>(phase !== 'review' && r?.approved_at ? `/owner/consoles/${consoleId}/diagnostics` : null, 15000);   // publicar exige testes ok
@@ -232,11 +239,17 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       <div className="row">
         {cardStatus && <StatusPill status={cardStatus} map={STATUS} />}
         <button className="btn sm" disabled={busy} onClick={() => void run(async () => {
-          await Promise.all([review.reload(), diag.reload()]); onChange();
+          await Promise.all([review.reload(), diag.reload(), conn.reload()]); onChange();
         }, 'Status atualizado.')}><RefreshCw size={14} aria-hidden /> Atualizar status</button>
       </div></div>
     {msg}{review.error && <Alert inline kind="error">{review.error.message}</Alert>}
     {r && <>
+      {phase !== 'publish' && conn.data?.pending && <ConnectionPendingNotice
+        pending={conn.data.pending}
+        current={conn.data.current}
+        reviewStatus={r.status}
+        onGoToTest={phase === 'review' ? onGoToTest : undefined}
+      />}
       {phase === 'review' && r.status === 'submitted' && <p className="small muted" style={{ margin: 0 }}>O cadastro foi enviado. A aba Teste será liberada após a aprovação da equipe.</p>}
       {phase === 'review' && r.status === 'approved' && <p className="small muted" style={{ margin: 0 }}>Cadastro aprovado. Abra a aba Teste para validar o console.</p>}
       {phase === 'review' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && r.missing.length === 0 &&
@@ -287,7 +300,8 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       </div>
       {phase === 'test' && r.approved_at && <>
         <NetworkTest consoleId={consoleId} network={r.network} onSaved={() => { review.reload(); onChange(); }} />
-        <Diagnostics key={consoleId} consoleId={consoleId} onValidated={() => { review.reload(); diag.reload(); onChange(); }} />
+        <Diagnostics key={consoleId} consoleId={consoleId} hasPendingConnection={!!conn.data?.pending}
+          onValidated={() => { review.reload(); diag.reload(); conn.reload(); onChange(); }} />
       </>}
     </>}
   </section>;

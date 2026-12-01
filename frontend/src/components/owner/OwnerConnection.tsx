@@ -12,11 +12,83 @@ import { useDraftValue } from './registrationDraft';
 type Settings = { method: 'remote_play_native' | 'remote_play_chiaki'; network_route: 'lan' | 'internet_psn' | 'internet_port_forward';
   console_identifier: string; internal_host: string; public_host: string; public_port: number | null; resolution: '720p' | '1080p';
   fps: 30 | 60; bitrate_kbps: number; standby_after_session: boolean; keep_awake_minutes: number };
+export type ConnectionSettings = Partial<Omit<Settings, 'method' | 'network_route' | 'resolution' | 'fps'>> & {
+  method?: string; network_route?: string; resolution?: string; fps?: number;
+};
 const DEFAULT: Settings = { method: 'remote_play_native', network_route: 'internet_psn', console_identifier: '', internal_host: '', public_host: '',
   public_port: null, resolution: '720p', fps: 30, bitrate_kbps: 6000, standby_after_session: true, keep_awake_minutes: 15 };
 
+function formatRoute(s?: ConnectionSettings | null) {
+  if (!s || s.method === 'unconfigured') return 'Não configurado';
+  if (s.method === 'remote_play_native' && s.network_route === 'internet_psn') return 'Remote Play (PSN)';
+  if (s.method === 'remote_play_chiaki') return 'Remote Play (Chiaki)';
+  return s.method || '—';
+}
+
+export function connectionDiffs(current: ConnectionSettings | null | undefined, pending: ConnectionSettings | null | undefined) {
+  if (!pending || !current || current.method === 'unconfigured') return [];
+  const fields: { label: string; format: (s: ConnectionSettings) => string }[] = [
+    { label: 'Conexão', format: (s) => formatRoute(s) },
+    { label: 'Identificação', format: (s) => (s.console_identifier ?? '').trim() || '—' },
+    { label: 'Resolução', format: (s) => s.resolution || '—' },
+    { label: 'FPS', format: (s) => (s.fps != null ? `${s.fps} fps` : '—') },
+    { label: 'Taxa de vídeo', format: (s) => (s.bitrate_kbps != null ? `${s.bitrate_kbps} kbps` : '—') },
+    { label: 'Manter ligado', format: (s) => (s.keep_awake_minutes != null ? `${s.keep_awake_minutes} min` : '—') },
+    { label: 'Repouso após sessão', format: (s) => (s.standby_after_session == null ? '—' : s.standby_after_session ? 'Sim' : 'Não') },
+  ];
+  return fields
+    .map(({ label, format }) => ({ label, current: format(current), pending: format(pending) }))
+    .filter((item) => item.current !== item.pending);
+}
+
+/** Aviso sobre alteração de conexão pendente de aprovação ou de aplicação nos testes. */
+export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoToTest, consoleName }: {
+  pending: ConnectionSettings | null | undefined;
+  current?: ConnectionSettings | null;
+  reviewStatus?: string | null;
+  onGoToTest?: () => void;
+  consoleName?: string;
+}) {
+  if (!pending) return null;
+  const approved = reviewStatus === 'approved';
+  const diffs = connectionDiffs(current, pending);
+  const notApprovedMsg = reviewStatus === 'submitted'
+    ? 'Alteração de conexão em análise pela equipe. Ela precisa ser aprovada antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste.'
+    : reviewStatus === 'changes_pending'
+      ? 'Alteração de conexão salva, mas ainda não enviada. Envie para análise e aguarde a aprovação antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste.'
+      : 'Configuração de conexão salva. Ela precisa da aprovação da equipe antes; depois, será necessário clicar em "Aplicar configuração e testar" na etapa Teste.';
+
+  return <Alert inline kind={approved ? 'warn' : 'info'}>
+    <div className="stack" style={{ gap: 8 }}>
+      {consoleName && <strong>{consoleName}</strong>}
+      <p style={{ margin: 0 }}>
+        {approved
+          ? 'Alteração aprovada, mas ainda não aplicada. Clique em "Aplicar configuração e testar" e aguarde os testes passarem. Até lá o console continua usando a configuração anterior.'
+          : notApprovedMsg}
+      </p>
+      {current !== undefined && (!current || current.method === 'unconfigured') && (
+        <p className="small" style={{ margin: 0 }}><strong>Em uso:</strong> Nenhuma configuração aplicada ainda.</p>
+      )}
+      {diffs.length > 0 && (
+        <ul className="stack" style={{ margin: 0, paddingLeft: 18, gap: 4 }}>
+          {diffs.map((d) => (
+            <li key={d.label} style={{ overflowWrap: 'anywhere' }}>
+              <strong>{d.label}:</strong> Em uso: <span>{d.current}</span> → Pendente: <strong>{d.pending}</strong>
+            </li>
+          ))}
+        </ul>
+      )}
+      {approved && onGoToTest && (
+        <div className="row"><button type="button" className="btn sm" onClick={onGoToTest}>Ir para Teste</button></div>
+      )}
+    </div>
+  </Alert>;
+}
+
 /** Método de conexão e qualidade da transmissão propostos pelo proprietário (a equipe aplica com o agente). */
-export default function OwnerConnection({ console: c, onSaved, wizard = false }: { console: OwnerConsole; onSaved: () => void; wizard?: boolean }) {
+export default function OwnerConnection({ console: c, onSaved, wizard = false, onGoToTest }: {
+  console: OwnerConsole; onSaved: () => void; wizard?: boolean; onGoToTest?: () => void;
+}) {
   const data = useApi<{ current: (Omit<Partial<Settings>, 'method'> & { method: string }) | null; pending: Settings | null }>(`/owner/consoles/${c.id}/connection-settings`);
   const [s, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
   const { run, msg, busy } = useAction();
@@ -31,7 +103,8 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false }:
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
-    {msg}{!wizard && data.data?.pending && <Alert inline kind="info">Configuração salva{c.approved_at ? ': clique em "Aplicar configuração e testar" em Validação e publicação.' : ' e enviada junto com a análise.'}</Alert>}
+    {msg}
+    <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
     {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
     <div className="stack" style={{ gap: 6 }}>
       <span className="small muted">Tipo de conexão</span>
