@@ -27,4 +27,14 @@ create index if not exists idx_support_attachments_user on public.support_attach
 create index if not exists idx_support_attachments_purge on public.support_attachments(purged_at) where purged_at is null;
 
 alter table public.support_attachments enable row level security;
-revoke all on public.support_attachments from anon, authenticated;
+drop trigger if exists support_attachments_audit on public.support_attachments;
+create trigger support_attachments_audit after insert or update or delete on public.support_attachments
+  for each row execute function public.audit_row_change();
+do $$ begin
+  if exists (select 1 from pg_roles where rolname='anon') then
+    revoke all on public.support_attachments from anon;
+  end if;
+  if exists (select 1 from pg_roles where rolname='authenticated') then
+    revoke all on public.support_attachments from authenticated;
+  end if;
+end $$;
