@@ -257,7 +257,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
           {review.error && <ErrorBox error={review.error} onRetry={review.reload} />}
           {id && review.loading && step == null ? <Loading /> : <>
             {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
-            {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} />}
+            {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} onGoToTest={canTest ? () => move(TEST) : undefined} />}
             {current && index === USE && (['PS4', 'PS5'].includes(current.platform_code)
               ? <OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} actions={validateButton} />
               : <div className="card stack"><p className="small muted" style={{ margin: 0 }}>Esta plataforma não usa conta PSN.</p>
@@ -266,7 +266,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             {current && index === PRICE && <OwnerPrice console={current} onReviewChange={refresh} actions={validateButton} />}
             {current && index === AVAILABILITY && <OwnerHours {...picker} wizard onReviewChange={refresh} onAdvance={advance} />}
             {current && index === REVIEW && <>
-              <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} />
+              <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} onGoToTest={canTest ? () => move(TEST) : undefined} />
               <RegistrationSummary console={current} accounts={accounts} />
               {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
             {current && index === TEST && canTest && <>
