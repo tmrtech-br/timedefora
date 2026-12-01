@@ -1026,9 +1026,7 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
         if row['owner_review_status'] != 'approved':
             raise conflict('configuration_pending_review', 'Aguarde a aprovação das alterações antes de testar o console.')
         pending = (row['owner_pending'] or {}).get('connection')
-        cfg = one(conn, '''select method, network_route, agent_id, psn_account_id, console_identifier,
-                                  resolution, fps, bitrate_kbps, standby_after_session, keep_awake_minutes
-                           from console_connection_configs where console_id=%s''', (console_id,))
+        cfg = one(conn, 'select * from console_connection_configs where console_id=%s', (console_id,))
         acc = _psn_for(conn, console_id)
         needs_psn = (pending or cfg or {}).get('network_route') == 'internet_psn'
         if needs_psn and (not acc or acc['status'] != 'linked'):
@@ -1045,17 +1043,15 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
         psn_accounts.push_server_credentials(acc['id'])
     target_psn = acc['id'] if acc and needs_psn else None
     psn_changed = bool(cfg and needs_psn and target_psn and str(cfg['psn_account_id'] or '') != str(target_psn))
-    to_apply = pending or ({k: cfg[k] for k in ('method', 'network_route', 'console_identifier', 'resolution', 'fps',
-                                                'bitrate_kbps', 'standby_after_session', 'keep_awake_minutes')}
-                           if psn_changed else None)
-    if to_apply:
-        conn_in = admin.ConnectionIn(**to_apply, agent_id=row['agent_id'], psn_account_id=target_psn,
-                                     reason='Configuração enviada pelo proprietário e aprovada pela equipe.')
-        changed = not cfg or any(str(cfg.get(k) or '') != str(getattr(conn_in, k) or '')
-                                 if k in ('agent_id', 'psn_account_id', 'console_identifier', 'method', 'network_route')
-                                 else cfg.get(k) != getattr(conn_in, k)
-                                 for k in ('method', 'network_route', 'agent_id', 'psn_account_id', 'console_identifier',
-                                           'resolution', 'fps', 'bitrate_kbps', 'standby_after_session', 'keep_awake_minutes'))
+    if pending or psn_changed:
+        # A proposta só contém os campos editáveis pelo proprietário. Preserve as demais
+        # opções aplicadas pela equipe, inclusive quando apenas a conta PSN mudou.
+        data = {k: cfg[k] for k in admin.ConnectionIn.model_fields if cfg and k in cfg and k != 'reason'}
+        data.update(pending or {})
+        data.update(agent_id=row['agent_id'], psn_account_id=target_psn,
+                    reason='Configuração enviada pelo proprietário e aprovada pela equipe.')
+        conn_in = admin.ConnectionIn(**data)
+        changed = not cfg or any(cfg.get(k) != v for k, v in conn_in.model_dump(exclude={'reason'}).items())
         if changed:
             admin.set_connection(console_id, conn_in, p)
         if pending:

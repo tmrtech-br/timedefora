@@ -31,7 +31,7 @@ const STEPS = [
 const [DATA, CONNECTION, USE, GAMES, PRICE, AVAILABILITY, REVIEW, TEST, DETECT] = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
 export const EMPTY_CONSOLE = { code: '', name: '', platform_code: 'PS4', model: '', serial_number: '', location: '', description: '' };
 type ConsoleFields = typeof EMPTY_CONSOLE;
-type Review = { status: string; missing: string[]; tests_validated?: boolean; is_published?: boolean; setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
+type Review = { status: string; missing: string[]; tests_validated?: boolean; setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
 function Row({ k, v }: { k: string; v?: React.ReactNode }) {
   return v ? <div><dt>{k}</dt><dd>{v}</dd></div> : null;
@@ -151,7 +151,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const tabsRef = useRef<HTMLElement>(null);
   const allowedFromServer = availableStep(review.data);
   const canTest = review.data?.status === 'approved';
-  const canDetect = canTest && (!!review.data?.tests_validated || !!review.data?.is_published || !!current?.is_published);
+  const canDetect = canTest && !!review.data?.tests_validated;
   const max = Math.min(REVIEW, Math.max(visited, allowedFromServer));
   const defaultStep = review.data?.status === 'submitted' || review.data?.status === 'rejected' ? REVIEW
     : canTest && (draft?.step ?? REVIEW) >= REVIEW ? (canDetect && draft?.step === DETECT ? DETECT : TEST) : draft?.step ?? allowedFromServer;

@@ -1,5 +1,52 @@
 import { expect, test } from '@playwright/test';
 
+for (const published of [false, true]) {
+  test(`teste aprovado é obrigatório para avançar, inclusive com rascunho e publicação=${published}`, async ({ page }) => {
+    const prefix = '/api/owner/consoles/console';
+    let validated = false;
+    await page.addInitScript(() => {
+      localStorage.setItem('lp-owner-registration:owner', JSON.stringify({
+        console: { version: 2, step: 8, furthest: 8, fields: {} },
+      }));
+    });
+    await page.route('**/api/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const reply = (json: unknown) => route.fulfill({ json });
+      if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true } });
+      if (path === '/api/owner/terms') return reply({ accepted_at: new Date().toISOString() });
+      if (path === '/api/owner/consoles') return reply([{
+        id: 'console', code: 'PS4-01', name: 'PS4 de teste', platform_code: 'PS4',
+        review_status: 'approved', is_published: false, approved_at: new Date().toISOString(),
+      }]);
+      if (path === `${prefix}/review`) return reply({
+        status: 'approved', approved_at: new Date().toISOString(), is_published: published,
+        tests_validated: validated, pending: {}, pending_windows: [], missing: [],
+        setup: { connection: true, psn: true, games: true, price: true, availability: true },
+      });
+      if (path === `${prefix}/diagnostics`) return reply({ run: null, validation: { validated_at: validated ? new Date().toISOString() : null } });
+      if (path === `${prefix}/launch-scripts`) return reply({ games: [], buttons: [] });
+      return reply([]);
+    });
+    await page.goto('/proprietario#cadastro');
+    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+    await expect(tabs.getByRole('button', { name: 'Teste', exact: false })).toHaveAttribute('aria-current', 'step');
+    await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Avançar', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Salvar rascunho' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeDisabled();
+    validated = true;
+    await page.reload();
+    await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+    await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeEnabled();
+    await tabs.getByRole('button', { name: 'Teste', exact: false }).click();
+    await page.getByRole('button', { name: 'Avançar', exact: true }).click();
+    await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toHaveAttribute('aria-current', 'step');
+  });
+}
+
 test('o cadastro salva um rascunho incompleto e libera somente etapas já alcançadas', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const prefix = '/api/owner/consoles/console';
@@ -71,8 +118,10 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
       is_published: published, review_notes: 'Confira o horário de sábado.',
       approved_at: now.toISOString() }]);
     if (path === `${prefix}/review`) return reply({
-      status: reviewStatus, approved_at: now.toISOString(), is_published: published, pending: {}, missing: [],
+      status: reviewStatus, approved_at: now.toISOString(), is_published: published, tests_validated: validated, pending: {}, missing: [],
       setup: { connection: true, psn: true, games: true, price: true, availability: true },
+      detections: { total: 1, approved: 1, missing: 0, submitted: 0, unsent: 0 },
+      network: { passed: true },
       notes: reviewStatus === 'rejected' ? 'Confira o horário de sábado.' : '',
       pending_windows: reviewStatus === 'changes_pending' ? [window] : [],
     });
@@ -84,6 +133,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
     if (path === `${prefix}/diagnostics/run/cancel`) { diagnosticStatus = 'cancelled'; return reply({ status: diagnosticStatus }); }
     if (path === `${prefix}/publish`) { published = true; return reply({ is_published: true }); }
     if (path === `${prefix}/games`) return reply({ games: [], drafts: [], assignments: [window] });
+    if (path === `${prefix}/launch-scripts`) return reply({ games: [], buttons: [] });
     if (path === `${prefix}/hours`) {
       if (route.request().method() === 'PUT') { reviewStatus = 'changes_pending'; return reply({ pending: true }); }
       return reply({ hours: [], pending: null });
@@ -125,6 +175,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   validated = true;
   await page.reload();
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
+  await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
   await review.getByRole('button', { name: 'Publicar para aluguel' }).click();
   await expect(page.getByRole('heading', { name: 'Meus cadastros' })).toBeVisible();
   await expect(page.getByText('Publicado', { exact: true })).toBeVisible();

@@ -1,5 +1,7 @@
 from uuid import uuid4
 
+import pytest
+
 from app.core.db import tx
 from conftest import admin_api, login, make_user
 
@@ -398,15 +400,20 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
     from app.core.db import insert
     from app.gamebridge import get_adapter
 
-    api, admin, user, cid, agent, _ = _approved_owner_console(world, freeze, 'com_teste')
+    api, admin, user, cid, agent, acc1 = _approved_owner_console(world, freeze, 'com_teste')
     gid = str(world['game']['id'])
     now = timeutil.now()
+    configured = admin.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': agent, 'psn_account_id': acc1, 'console_identifier': 'PS4-TESTE',
+        'resolution': '720p', 'fps': 30,
+    })
+    assert configured.status_code == 200, configured.text
     with tx() as conn:
         conn.execute('''update console_connection_configs
-                        set method='remote_play_native', network_route='internet_psn', agent_id=%s,
-                            connection_status='online', video_validated_at=%s, audio_validated_at=%s,
+                        set connection_status='online', video_validated_at=%s, audio_validated_at=%s,
                             control_validated_at=%s, heartbeat_validated_at=%s, validated_at=%s
-                        where console_id=%s''', (agent, now, now, now, now, now, cid))
+                        where console_id=%s''', (now, now, now, now, now, cid))
         acc2 = insert(conn, 'psn_accounts', {
             'agent_id': agent, 'label': 'conta-2', 'status': 'linked',
             'owner_user_id': user['id'],
@@ -414,6 +421,7 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
 
     assert api.get(f'/owner/consoles/{cid}/review').json()['tests_validated'] is True
     monkeypatch.setattr(get_adapter('remote_play_native'), 'script_test', lambda ref, payload: {'ok': True, 'message': 'ok', 'state': 'idle', 'data': {}})
+    monkeypatch.setattr(get_adapter('remote_play_native'), 'disconnect', lambda ref: None)
 
     assert api.post(f'/owner/consoles/{cid}/launch-scripts/{gid}/detect').status_code == 200
     assert api.put(f'/owner/consoles/{cid}/launch-scripts/{gid}/title', json={'title_id': 'CUSA05904', 'title_name': 'Jogo'}).status_code == 200
@@ -446,18 +454,26 @@ def test_proposta_em_console_nunca_aprovado_invalida_apenas_quando_muda(world):
     from app.core import security, timeutil
 
     api, user = _owner('nunca_aprovado')
+    admin, _ = admin_api('chefe_nunca_aprovado')
     created = api.post('/owner/consoles', json={'code': 'NUNCA-01', 'name': 'PS4 novo', 'platform_code': 'PS4'})
     assert created.status_code == 201, created.text
     cid = created.json()['id']
     assert api.put(f'/owner/consoles/{cid}/connection-settings', json={'console_identifier': 'PS4-1', 'resolution': '720p', 'fps': 30}).status_code == 200
     now = timeutil.now()
     with tx() as conn:
-        acc1 = insert(conn, 'psn_accounts', {'agent_id': None, 'label': 'psn-1', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
-        acc2 = insert(conn, 'psn_accounts', {'agent_id': None, 'label': 'psn-2', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
+        agent = insert(conn, 'console_agents', {'name': 'ag-nunca-aprovado', 'host_name': 'pc', 'is_simulated': False})
+        acc1 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-1', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
+        acc2 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-2', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
+    assert api.put(f'/owner/consoles/{cid}/connection', json={'psn_account_id': str(acc1['id'])}).status_code == 200
+    configured = admin.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agent['id']), 'psn_account_id': str(acc1['id']),
+        'console_identifier': 'PS4-1', 'resolution': '720p', 'fps': 30,
+    })
+    assert configured.status_code == 200, configured.text
+    with tx() as conn:
         conn.execute('''update console_connection_configs
-                        set method='remote_play_native', network_route='internet_psn', console_identifier='PS4-1',
-                            resolution='720p', fps=30, bitrate_kbps=6000, standby_after_session=true, keep_awake_minutes=15,
-                            video_validated_at=%s, audio_validated_at=%s, control_validated_at=%s,
+                        set video_validated_at=%s, audio_validated_at=%s, control_validated_at=%s,
                             heartbeat_validated_at=%s, validated_at=%s
                         where console_id=%s''', (now, now, now, now, now, cid))
     assert api.put(f'/owner/consoles/{cid}/connection', json={'psn_account_id': str(acc1['id'])}).status_code == 200
@@ -473,3 +489,68 @@ def test_proposta_em_console_nunca_aprovado_invalida_apenas_quando_muda(world):
     assert api.put(f'/owner/consoles/{cid}/connection', json={'psn_account_id': str(acc2['id'])}).status_code == 200
     assert api.get(f'/owner/consoles/{cid}/review').json()['tests_validated'] is False
     assert api.post(f'/owner/consoles/{cid}/publish').status_code == 409
+
+
+@pytest.mark.parametrize('proposal', ['psn_only', 'identical', 'identical_psn_change', 'host_change'])
+def test_diagnostics_preserva_configuracao_ao_aplicar_conta_psn(world, freeze, monkeypatch, proposal):
+    from app.core import timeutil
+    from app.core.db import insert
+    from app.gamebridge import get_adapter
+
+    api, admin, user, cid, agent, acc1 = _approved_owner_console(world, freeze, 'preserva_psn')
+    settings = {
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': agent, 'psn_account_id': acc1, 'console_identifier': 'PS4-TESTE',
+        'resolution': '720p', 'fps': 30,
+        'internal_host': '192.0.2.1' if proposal in ('psn_only', 'host_change') else None,
+        'low_latency': False, 'audio_enabled': False, 'video_encoder': 'software',
+    }
+    configured = admin.put(f'/admin/consoles/{cid}/connection', json=settings)
+    assert configured.status_code == 200, configured.text
+    with tx() as conn:
+        conn.execute("update consoles set owner_pending=owner_pending - 'connection' where id=%s", (cid,))
+        conn.execute('''update console_connection_configs set connection_status='online',
+                        video_validated_at=%s, audio_validated_at=%s, control_validated_at=%s,
+                        heartbeat_validated_at=%s, validated_at=%s where console_id=%s''',
+                     (timeutil.now(),) * 5 + (cid,))
+        conn.execute('update psn_accounts set credentials_enc=null where id=%s', (acc1,))
+        before = conn.execute('select * from console_connection_configs where console_id=%s', (cid,)).fetchone()
+        acc2 = insert(conn, 'psn_accounts', {
+            'agent_id': agent, 'label': 'psn-substituta', 'status': 'linked', 'owner_user_id': user['id'],
+        })
+    # Proposta idêntica não deve reaplicar defaults nem invalidar o teste já aprovado.
+    if proposal != 'psn_only':
+        assert api.put(f'/owner/consoles/{cid}/connection-settings', json={
+            'console_identifier': 'PS4-TESTE', 'resolution': '720p', 'fps': 30,
+        }).status_code == 200
+    if proposal in ('psn_only', 'identical_psn_change'):
+        assert api.put(f'/owner/consoles/{cid}/connection', json={'psn_account_id': str(acc2['id'])}).status_code == 200
+    if proposal != 'identical':
+        assert api.post(f'/owner/consoles/{cid}/submit').status_code == 200
+        assert admin.post(f'/admin/owner-reviews/{cid}/approve', json={'notes': 'ok'}).status_code == 200
+    disconnected = []
+    monkeypatch.setattr(get_adapter('remote_play_native'), 'disconnect', lambda ref: disconnected.append(ref))
+    # O agente é simulado apenas na liberação da conexão anterior; o diagnóstico fica na fila.
+    result = api.post(f'/owner/consoles/{cid}/diagnostics')
+    assert result.status_code == 202, result.text
+    with tx() as conn:
+        after = conn.execute('select * from console_connection_configs where console_id=%s', (cid,)).fetchone()
+    for field in ('low_latency', 'audio_enabled', 'video_encoder'):
+        assert after[field] == before[field], field
+    if proposal == 'psn_only':
+        assert after['internal_host'] == before['internal_host']
+    if proposal == 'identical':
+        assert after['validated_at'] == before['validated_at']
+        assert after['version'] == before['version']
+        assert disconnected == []
+    elif proposal == 'host_change':
+        assert after['internal_host'] is None
+        assert after['validated_at'] is None
+        assert after['version'] == before['version'] + 1
+    else:
+        assert str(after['psn_account_id']) == str(acc2['id'])
+        assert after['validated_at'] is None
+        assert after['version'] == before['version'] + 1
+    if proposal != 'identical':
+        assert len(disconnected) == 1
+    assert api.get(f'/owner/consoles/{cid}/connection-settings').json()['pending'] is None
