@@ -27,7 +27,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         """Onde está o console. Segredos do console (chave de registro, senha) ficam só no agente."""
         s = ref.settings or {}
         route = s.get('network_route') or 'lan'
-        return {'route': route, 'host': ref.internal_host if route == 'lan' else s.get('public_host'),
+        return {'physical_device_id': str(s.get('physical_device_id') or ''), 'route': route, 'host': ref.internal_host if route == 'lan' else s.get('public_host'),
                 'port': s.get('public_port'), 'platform_code': ref.platform_code,
                 'console_identifier': s.get('console_identifier'),
                 # qualidade pedida ao console (usada pelo Remote Play direto)

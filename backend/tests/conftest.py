@@ -52,7 +52,7 @@ BUSINESS_TABLES = ['session_events', 'session_input_tokens', 'session_connection
                    'notification_deliveries', 'dev_mailbox', 'support_messages', 'support_tickets', 'data_subject_requests',
                    'policy_acceptances', 'linked_accounts', 'oauth_states', 'mfa_recovery_codes', 'mfa_factors',
                    'password_reset_tokens', 'email_verification_codes', 'auth_sessions', 'role_assignments',
-                   'notification_preferences', 'users', 'rate_limit_buckets', 'global_settings']
+                   'notification_preferences', 'users', 'rate_limit_buckets', 'global_settings', 'physical_console_devices']
 
 
 @pytest.fixture(autouse=True)

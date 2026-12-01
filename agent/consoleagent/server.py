@@ -12,6 +12,7 @@ from .telemetry import event
 import importlib.util
 import logging
 import time
+from uuid import UUID
 from collections.abc import Callable
 
 from fastapi import FastAPI, Request
@@ -53,6 +54,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     app = FastAPI(title='LocaPlay ConsoleAgent', version=VERSION, docs_url=None, redoc_url=None)
     expected = f'Bearer {cfg.api_to_agent_token}'.encode()
     runtimes: dict[str, ConsoleRuntime] = {}
+    physical_runtimes: dict[str, ConsoleRuntime] = {}
     kinds: dict[str, str] = {}
     runtime_lock = threading.RLock()
     hub = WebRtcHub(
@@ -73,7 +75,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         else:
             kind = 'direct' if method in DIRECT_METHODS else 'chiaki' if method else kinds.get(console_id, 'chiaki')
         with runtime_lock:
-            r = runtimes.get(console_id)
+            physical_id = (body.get('target') or {}).get('physical_device_id')
+            physical_id = str(UUID(str(physical_id))) if physical_id else None
+            r = physical_runtimes.get(physical_id) if physical_id else None
+            r = r or runtimes.get(console_id)
+            if r is not None:
+                runtimes[console_id] = r
+                if physical_id:
+                    physical_runtimes[physical_id] = r
             if r is not None and (reuse_existing or deps is not None or kinds.get(console_id) == kind or not method):
                 return r
             if r is not None:                                     # método do console mudou no painel: troca o link
@@ -92,6 +101,13 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
+            if physical_id:
+                physical_runtimes[physical_id] = runtimes[console_id]
+            if r is not None:
+                for alias, existing in list(runtimes.items()):
+                    if existing is r:
+                        runtimes[alias] = runtimes[console_id]
+                        kinds[alias] = kind
             kinds[console_id] = kind
             return runtimes[console_id]
 
@@ -114,6 +130,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             body = {}
         if not isinstance(body, dict):
             body = {}
+        target = body.get('target') or {}
+        if not isinstance(target, dict):
+            return _error(422, 'invalid_target', 'Destino inválido.')
+        if target.get('physical_device_id'):
+            try:
+                UUID(str(target['physical_device_id']))
+            except (ValueError, TypeError, AttributeError):
+                return _error(422, 'invalid_target', 'Identidade física inválida.')
+            rt(console_id, body, reuse_existing=True)
         if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
@@ -261,6 +286,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                'streaming' if r.streaming else 'stopped', {'standby': False})
             if r.session_id and sid != r.session_id:
                 return _result(bool(sid), 'Há outra sessão ativa neste console.', 'streaming')
+            if sid and not r.session_id and r.job and r.job.is_protected():
+                return _result(True, 'Outro preparo pago está usando o console.', 'connecting', {'standby': False})
             # Sem sessão = limpeza de preparação. APIs antigas não enviam reservation_id.
             preparation_only = not sid
             if preparation_only and r.job and ((r.job.kind != 'prepare' and not r.job.reservation_id) or r.job.panel_test or

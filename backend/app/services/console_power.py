@@ -34,7 +34,7 @@ def keep_awake_minutes(ref) -> int:
 
 def _busy(conn, console_id, exclude_session=None) -> bool:
     """Outro jogador com sessão liberada/em andamento no console."""
-    q = "select 1 from game_sessions where console_id=%s and status in ('ready','active')"
+    q = "select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')"
     args: list = [console_id]
     if exclude_session:
         q += ' and id<>%s'
@@ -43,7 +43,7 @@ def _busy(conn, console_id, exclude_session=None) -> bool:
 
 
 def _upcoming(conn, console_id, within: timedelta, exclude_reservation=None) -> bool:
-    q = '''select 1 from reservations r where r.console_id=%s and r.status = any(%s) and r.starts_at <= %s
+    q = '''select 1 from reservations r where r.console_id in (select public.physical_console_ids(%s)) and r.status = any(%s) and r.starts_at <= %s
            and r.ends_at > %s
            and not (r.status='pending_payment' and r.hold_expires_at <= %s)'''
     n = timeutil.now()
@@ -69,14 +69,15 @@ def should_standby(conn, ref, console_id, exclude_session=None, exclude_reservat
     st = get_settings(conn)
     if not st.get('console_standby_enabled', True) or not (ref.settings or {}).get('standby_after_session', True):
         return False
-    if conn.execute("select 1 from console_diagnostic_runs where console_id=%s and status in ('running','cancelling') limit 1", (console_id,)).fetchone():
+    if conn.execute("select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s)) and status in ('running','cancelling') limit 1", (console_id,)).fetchone():
         return False
     if _busy(conn, console_id, exclude_session):
         return False
     if conn.execute("""select 1 from console_preparations p join reservations r on r.id=p.reservation_id
-                       where p.console_id=%s and (p.attempt_until > clock_timestamp() or
-                         (p.status='pending' and r.status='confirmed' and r.id is distinct from %s::uuid))
-                       limit 1""", (console_id, exclude_reservation)).fetchone():
+                       where p.console_id in (select public.physical_console_ids(%s)) and (p.attempt_until > clock_timestamp() or
+                         ((p.status='pending' or (p.status='ready' and p.console_id<>%s))
+                          and r.status='confirmed' and r.id is distinct from %s::uuid))
+                       limit 1""", (console_id, console_id, exclude_reservation)).fetchone():
         return False                                    # alguém está sendo preparado neste console
     return not keep_connected_for_next(conn, ref, console_id, exclude_reservation)
 
@@ -92,6 +93,15 @@ def standby_if_idle(console_id, reservation_id=None) -> bool:
     with tx() as conn:
         ref = console_ref(conn, console_id)
         if ref.method in ('unconfigured', 'simulated'):
+            return False
+        # Não envia nem stop sem standby quando outro cadastro usa o hardware.
+        if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s))
+                           and console_id<>%s and status in ('ready','active')
+                           union all select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+                           where p.console_id in (select public.physical_console_ids(%s)) and p.console_id<>%s
+                           and (p.attempt_until>clock_timestamp() or (p.status in ('pending','ready')
+                                and r.status in ('confirmed','active'))) limit 1""",
+                        (console_id, console_id, console_id, console_id)).fetchone():
             return False
         standby = should_standby(conn, ref, console_id)
         if not standby and not reservation_id:

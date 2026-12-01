@@ -88,7 +88,7 @@ def _start_due_sessions(n) -> int:
                 if preparation.blocked_by_maintenance(conn, r):
                     preparation.defer_for_maintenance(conn, r, n)
                     continue
-                busy = conn.execute("select 1 from game_sessions where console_id=%s and status in ('ready','active')",
+                busy = conn.execute("select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')",
                                     (r['console_id'],)).fetchone()
                 if busy:
                     continue
