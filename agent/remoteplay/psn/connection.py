@@ -11,6 +11,7 @@ from .negotiation import (
 )
 from .play_session import Ps4Control, authenticate_ps4_control, initialize_ps4_session
 from .registration import register_ps4
+from consoleagent import identity
 
 
 _reserved_accounts = set()
@@ -31,10 +32,14 @@ def reserve_ps4_account(account_id):
 
 
 @asynccontextmanager
-async def open_ps4_connection(client, token, receiver, progress, *, resolution='720p', fps=30, quality='medium'):
+async def open_ps4_connection(client, token, receiver, progress, *, resolution='720p', fps=30, quality='medium',
+                              identity_target=None):
     async with AsyncExitStack() as stack:
         peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, 'PS4'))
-        progress('console_join', 'O PS4 entrou na sessão PSN e enviou o DUID.', peer.duid)
+        if identity_target is not None:
+            check_identity(identity_target, account=peer.session.account_id, duid=peer.duid)
+        progress('console_join', 'O PS4 entrou na sessão PSN e enviou o DUID.',
+                 None if identity_target is not None else peer.duid)
         offer = await confirm_control_offer(client, token, peer, 'PS4', notifications)
         count = len(offer.request['connRequest']['candidate'])
         progress('control_ack', f'Oferta de controle com {count} candidato(s) confirmada.')
@@ -52,6 +57,8 @@ async def open_ps4_connection(client, token, receiver, progress, *, resolution='
         progress('control_rudp', 'O PS4 confirmou a abertura do canal RUDP.')
         local = next(item['addr'] for item in own['candidate'] if item['type'] == 'LOCAL')
         registration = await register_ps4(channel, counter, peer, offer.custom_data, local)
+        if identity_target is not None:
+            check_identity(identity_target, account=peer.session.account_id, duid=peer.duid, mac=registration.mac)
         progress('remote_registration', 'O PS4 aceitou o registro remoto.')
         nonce = await initialize_ps4_session(channel, registration)
         progress('remote_session_init', 'O PS4 aceitou a abertura da sessão Remote Play.')
@@ -79,3 +86,15 @@ async def open_ps4_connection(client, token, receiver, progress, *, resolution='
         frame = receiver.latest_video
         progress('media_video', f'O ConsoleAgent decodificou vídeo real do PS4 ({frame.width}×{frame.height}).')
         yield session
+
+
+_NOT_REGISTERED = object()
+
+
+def check_identity(target, *, account, duid, mac=_NOT_REGISTERED):
+    if identity.account_id(account) != identity.expected(target):
+        identity.reject('conta PSN divergente da esperada')
+    if identity.device_id(duid, 'duid') != identity.device_id(target.approved_duid, 'duid'):
+        identity.reject('DUID divergente da associação aprovada')
+    if mac is not _NOT_REGISTERED:
+        identity.check_mac(target, mac)

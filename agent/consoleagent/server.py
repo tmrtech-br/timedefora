@@ -24,6 +24,7 @@ from .config import AgentConfig
 from .gamepad import GamepadUnavailable
 from .links import ChiakiLink, DirectLink, PsnLink
 from .runtime import ConsoleRuntime, Deps, Target, target_from
+from .identity import CAPABILITY, IdentityError
 from .psn_routes import create_psn_router
 from .webrtc import WebRtcHub, WebRtcUnavailable
 
@@ -52,6 +53,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     """deps: dublês para testes (todos os consoles usam o mesmo link). Sem deps, cada console ganha o seu link:
     Remote Play direto (método remote_play_direct) ou chiaki-ng (demais)."""
     app = FastAPI(title='LocaPlay ConsoleAgent', version=VERSION, docs_url=None, redoc_url=None)
+
+    @app.exception_handler(IdentityError)
+    async def identity_error(request, exc):
+        return _error(409, 'identity_rejected', str(exc))
     expected = f'Bearer {cfg.api_to_agent_token}'.encode()
     runtimes: dict[str, ConsoleRuntime] = {}
     physical_runtimes: dict[str, ConsoleRuntime] = {}
@@ -116,7 +121,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION}
+        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': [CAPABILITY]}
 
     @app.post('/v1/consoles/{console_id}/{action:path}')
     async def command(console_id: str, action: str, request: Request):

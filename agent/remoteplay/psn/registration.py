@@ -20,6 +20,7 @@ class RemoteRegistrationError(ConnectionError):
 class RemoteRegistration:
     registration_key: bytes = field(repr=False)
     session_key: bytes = field(repr=False)
+    mac: bytes = field(default=b'', repr=False)
 
 
 def build_ps4_request(account_id: str, local_address: str, data1: bytes, data2: bytes,
@@ -77,4 +78,4 @@ async def register_ps4(channel, counter: int, peer, custom_data: bytes,
             raise ValueError
     except (KeyError, ValueError) as exc:
         raise RemoteRegistrationError('O PS4 retornou dados de registro incompletos ou inválidos.') from exc
-    return RemoteRegistration(registration_key, session_key)
+    return RemoteRegistration(registration_key, session_key, mac)
