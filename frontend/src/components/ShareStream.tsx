@@ -19,14 +19,14 @@ const Icon = {
 };
 
 /** Botões para compartilhar a transmissão ao vivo (link da página do jogo, âncora #ao-vivo). */
-export default function ShareStream({ title, live }: { title: string; live: boolean }) {
+export default function ShareStream({ title, live, path }: { title: string; live: boolean; path?: string }) {
   const [url, setUrl] = useState('');
   const [canNative, setCanNative] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
-    setUrl(`${window.location.origin}${window.location.pathname}#ao-vivo`);
+    setUrl(`${window.location.origin}${path || window.location.pathname}#ao-vivo`);
     setCanNative(typeof navigator.share === 'function');
-  }, []);
+  }, [path]);
   if (!url) return null;
 
   const text = live ? `Estou assistindo ${title} ao vivo na timedefora!` : `Assista ${title} ao vivo na timedefora`;
