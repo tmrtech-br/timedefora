@@ -90,6 +90,10 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
   { key: 'console_reconnect_timeout_seconds', title: 'Prazo para reconectar ao console durante uma sessão', unit: 's', min: 15, max: 300 },
   { key: 'agent_heartbeat_timeout_seconds', title: 'Tempo sem sinal do agente para marcar console offline', unit: 's', min: 30, max: 900 },
   { key: 'player_video_max_kbps', title: 'Qualidade máxima do vídeo para o jogador (720p30: 4000 · 720p60: 6000 · internet fraca: 2500)', unit: 'kbps', min: 1000, max: 15000 },
+  { key: 'min_download_mbps', title: 'Download mínimo para jogar', unit: 'Mbps', min: 1, max: 1000 },
+  { key: 'max_rtt_ms', title: 'Latência máxima para jogar (provisório)', unit: 'ms', min: 20, max: 500 },
+  { key: 'max_jitter_ms', title: 'Variação (jitter) máxima para jogar (provisório)', unit: 'ms', min: 5, max: 200 },
+  { key: 'max_packet_loss_pct', title: 'Perda máxima de pacotes para jogar (provisório — fase WebRTC)', unit: '%', min: 1, max: 20 },
   { key: 'owner_share_bps', title: 'Parcela do proprietário (3000 = 30%)', unit: 'pontos-base', min: 0, max: 10000 },
 ];
 

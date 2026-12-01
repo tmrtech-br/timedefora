@@ -1,10 +1,13 @@
 """Rotas do jogador: reservas, cancelamento, checkout, sessões/controles, suporte. Webhooks e agentes."""
 import json
+import math
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request
-from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
@@ -48,7 +51,8 @@ def _reservation_view(conn, r: dict) -> dict:
     pay = one(conn, "select id, status, method, checkout_url, provider from payments where reservation_id=%s order by created_at desc limit 1", (r['id'],))
     cr = one(conn, "select status, decision_notes from cancellation_requests where reservation_id=%s order by created_at desc limit 1", (r['id'],))
     out = jsonable({k: r[k] for k in ('id', 'code', 'status', 'mode', 'minutes', 'starts_at', 'ends_at', 'price_cents', 'discount_cents',
-                                      'total_cents', 'hold_expires_at', 'confirmed_at', 'cancel_reason', 'resolution_notes', 'created_at')})
+                                      'total_cents', 'hold_expires_at', 'confirmed_at', 'cancel_reason', 'resolution_notes', 'created_at',
+                                      'client_network_test')})
     out.update({'game': jsonable(g), 'console_name': c['name'], 'queue': jsonable(q), 'session': jsonable(s), 'payment': jsonable(pay),
                 'cancellation_request': jsonable(cr), 'server_time': timeutil.now().isoformat()})
     return out
@@ -230,6 +234,44 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
 # ----------------------------------------------------------------- sessões
 class JoinIn(BaseModel):
     input_device: str
+
+
+class NetworkTestIn(BaseModel):
+    status: Literal['good', 'poor', 'inconclusive']
+    download_mbps: float | None = Field(default=None, ge=0, le=10000)
+    rtt_ms: int | None = Field(default=None, ge=0, le=60000)
+    jitter_ms: int | None = Field(default=None, ge=0, le=60000)
+    source: Literal['checkout', 'waiting_room'] = 'waiting_room'
+    reason: str | None = Field(default=None, max_length=200)
+
+    @field_validator('download_mbps')
+    @classmethod
+    def _finite_download(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError('Valor inválido.')
+        return round(v, 1) if v is not None else None
+
+
+@router.post('/reservations/{rid}/network-test')
+def save_reservation_network_test(rid: uuid.UUID, body: NetworkTestIn, p: Principal = Depends(current_user)):
+    """Registra o último teste de conexão informado pelo dono da reserva (somente referência para suporte)."""
+    security.rate_limit(f'res-net:{p.user_id}', 30, 600)
+    payload = {
+        'status': body.status,
+        'download_mbps': body.download_mbps,
+        'rtt_ms': body.rtt_ms,
+        'jitter_ms': body.jitter_ms,
+        'source': body.source,
+        'reason': body.reason.strip() if body.reason else None,
+        'tested_at': timeutil.now().isoformat(),
+        'client_reported': True,
+    }
+    with tx() as conn:
+        r = one(conn, 'select id, user_id from reservations where id=%s for update', (rid,))
+        if not r or str(r['user_id']) != p.user_id:
+            raise not_found('Reserva não encontrada.')
+        conn.execute('update reservations set client_network_test=%s where id=%s', (Jsonb(payload), rid))
+    return {'ok': True, 'network_test': payload}
 
 
 @router.get('/reservations/{rid}/waiting-room')
