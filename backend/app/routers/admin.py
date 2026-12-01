@@ -1571,6 +1571,46 @@ class ReasonIn(BaseModel):
     resolution: str | None = None
 
 
+def _cancel_assignment_row(conn, aid, reason, actor_id):
+    # Baixa lógica: reservas e sessões históricas continuam referenciando a mesma linha.
+    conn.execute("update console_game_assignments set status='cancelled', updated_by=%s where id=%s", (actor_id, aid))
+    audit_event(conn, 'assignment.cancelled', 'console_game_assignments', aid, reason=reason)
+
+
+@router.delete('/assignments/{aid}')
+def delete_assignment(aid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        hint = one(conn, 'select console_id from console_game_assignments where id=%s', (aid,))
+        if not hint:
+            raise not_found()
+        # Mesma ordem da criação de reservas e da preparação: console antes do vínculo.
+        # Após a espera, as verificações abaixo enxergam reservas recém-confirmadas/criadas.
+        one(conn, 'select id from consoles where id=%s for update', (hint['console_id'],))
+        a = one(conn, "select * from console_game_assignments where id=%s and status='active' for update", (aid,))
+        if not a:
+            raise not_found()
+        params = (a['console_id'], a['game_id'])
+        if one(conn, """select 1 from reservations where console_id=%s and game_id=%s and ends_at > %s
+                         and (status in ('confirmed','active') or (status='pending_payment'
+                              and (hold_expires_at is null or hold_expires_at > %s))) limit 1""",
+               (*params, timeutil.now(), timeutil.now())):
+            raise conflict('assignment_has_reservations', 'Não é possível excluir o vínculo: há reserva futura ou em andamento '
+                           'deste jogo neste console, incluindo pagamento pendente válido.')
+        if one(conn, """select 1 from game_sessions s join reservations r on r.id=s.reservation_id
+                         where s.console_id=%s and r.game_id=%s
+                         and (s.status in ('ready','active') or s.agent_cleanup_pending) limit 1""", params):
+            raise conflict('assignment_has_session', 'Não é possível excluir o vínculo: há sessão ativa ou liberação '
+                           'de sessão em andamento deste jogo neste console.')
+        if one(conn, """select 1 from console_preparations cp join reservations r on r.id=cp.reservation_id
+                         where cp.console_id=%s and r.game_id=%s
+                         and (cp.attempt_until > clock_timestamp() or
+                              (cp.status in ('pending','ready') and r.status in ('confirmed','active'))) limit 1""", params):
+            raise conflict('assignment_has_preparation', 'Não é possível excluir o vínculo: há preparação ativa '
+                           'deste jogo neste console. Aguarde sua conclusão.')
+        _cancel_assignment_row(conn, aid, body.reason, p.user_id)
+    return {'ok': True}
+
+
 @router.post('/assignments/{aid}/cancel')
 def cancel_assignment(aid: uuid.UUID, body: ReasonIn, p: Principal = Depends(ADMIN)):
     with tx() as conn:
@@ -1578,8 +1618,7 @@ def cancel_assignment(aid: uuid.UUID, body: ReasonIn, p: Principal = Depends(ADM
         if not a:
             raise not_found()
         _resolve_affected(conn, _future_paid(conn, assignment_id=aid), body.resolution, body.reason, p.user_id)
-        conn.execute("update console_game_assignments set status='cancelled', updated_by=%s where id=%s", (p.user_id, aid))
-        audit_event(conn, 'assignment.cancelled', 'console_game_assignments', aid, reason=body.reason)
+        _cancel_assignment_row(conn, aid, body.reason, p.user_id)
     return {'ok': True}
 
 

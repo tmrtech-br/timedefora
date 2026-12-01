@@ -113,6 +113,8 @@ function ConsoleDateTime({ label, value, min, onChange }: {
 }
 
 function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string; onChange: () => void }) {
+  const { me } = useAuth();
+  const [confirm, confirmDialog] = useConfirm();
   const [window, setWindow] = useState(EMPTY_WINDOW);
   // Remonta o formulário após salvar: zera o estado "tocado" dos campos obrigatórios.
   const [formKey, setFormKey] = useState(0);
@@ -120,8 +122,12 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
   const assignments = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
   const { run, msg, busy } = useAction();
+  const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
+    me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
+    me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
   const validWindow = window.starts_at.length === 16 && window.ends_at.length === 16 && window.starts_at < window.ends_at;
   return <ConsoleSection group={group} title="Vínculo de jogos" summary={assignments.data?.length ? `${assignments.data.length} vínculo(s)` : 'Sem vínculos'}>
+    {confirmDialog}
     {msg}
     <form key={formKey} className="stack" onSubmit={(e) => {
       e.preventDefault();
@@ -145,7 +151,18 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       <div><button className="btn primary" disabled={busy || !window.game_id || !validWindow}>Vincular jogo</button></div>
     </form>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
-      cols={[[ 'Jogo', (r) => r.game_title ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)]]} />
+      cols={[[ 'Jogo', (r) => r.game_title ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
+        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy}
+          aria-label={`Excluir vínculo de ${r.game_title} no console ${c.name}`} onClick={async () => {
+            if (!await confirm({ title: 'Excluir vínculo de jogo', danger: true, confirm: 'Excluir vínculo',
+              message: <>Excluir o vínculo de <strong>{r.game_title}</strong> no console <strong>{c.name}</strong> ({c.code}),
+                de {dateTime(r.starts_at)} até {dateTime(r.ends_at)}? O jogo, o console e o histórico serão preservados.</> })) return;
+            void run(async () => {
+              await del(`/admin/assignments/${r.id}`, { reason: 'Exclusão de vínculo pelo editor do console.' });
+              void assignments.reload();
+              onChange();
+            }, 'Vínculo excluído.');
+          }}><Trash2 size={14} aria-hidden />Excluir vínculo</button>]]} />
   </ConsoleSection>;
 }
 
