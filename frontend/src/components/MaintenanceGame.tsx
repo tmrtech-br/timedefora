@@ -173,6 +173,7 @@ export default function MaintenanceGame() {
   }, [phase, draw]);
 
   function act() {
+    if (document.hidden) return;
     if (phase === 'running') { jump(game.current); return; }
     if (phase === 'over') { game.current = newGame(); setPoints(0); }
     setPhase('running');
@@ -190,7 +191,11 @@ export default function MaintenanceGame() {
       onPointerDown={(event) => { if (event.button === 0) act(); }}
       onKeyDown={(event) => { if (isAction(event.key)) { event.preventDefault(); if (!event.repeat) act(); } }}
       onKeyUp={(event) => { if (isAction(event.key)) event.preventDefault(); }}
-      onClick={(event) => event.preventDefault()}>
+      onClick={(event) => {
+        // Leitores de tela ativam pelo click, sem pointerdown ou keydown.
+        // Os demais cliques já foram tratados para manter o salto responsivo.
+        if (event.detail === 0) act();
+      }}>
       <canvas ref={canvas} className={styles.canvas} aria-hidden="true" />
       {phase !== 'running' && <span className={styles.overlay}>
         <strong>{phase === 'over' ? 'FIM DA FITA' : phase === 'paused' ? 'FITA PAUSADA' : 'CORRIDA DA FITA'}</strong>

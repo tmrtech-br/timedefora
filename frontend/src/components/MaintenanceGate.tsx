@@ -67,7 +67,12 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
   }, [refreshAuth]);
 
   const active = status?.state === 'active';
-  if ((!authPage && active && !superadmin) || (!authPage && unavailable && !status)) {
+  // Não monte o AppShell nem as páginas antes da primeira resposta: isso expunha
+  // navegação e disparava os efeitos das telas durante a manutenção.
+  if (!authPage && !superadmin && !status && !unavailable) {
+    return <main className={styles.viewport}><p role="status">Verificando disponibilidade…</p></main>;
+  }
+  if (!authPage && !superadmin && (active || (unavailable && !status))) {
     const title = active ? 'Sistema em manutenção' : 'Serviço temporariamente indisponível';
     const message = status?.message
       ?? (active
@@ -77,7 +82,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
 
     return (
       <main className={styles.viewport}>
-        <section className={styles.card} aria-live="polite" aria-labelledby="maintenance-title">
+        <section className={styles.card} aria-labelledby="maintenance-title">
           <header className={styles.header}>
             <div className={styles.brand}>
               <LogoIcon className={styles.brandIcon} />
@@ -89,7 +94,7 @@ export default function MaintenanceGate({ children }: { children: React.ReactNod
             </span>
           </header>
 
-          <div className={styles.body}>
+          <div className={styles.body} aria-live="polite">
             <h1 id="maintenance-title" className={styles.title}>{title}</h1>
             <p className={styles.message}>{message}</p>
           </div>

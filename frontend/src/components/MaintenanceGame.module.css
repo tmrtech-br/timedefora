@@ -44,9 +44,6 @@
   display: block;
   width: 100%;
   aspect-ratio: 600 / 190;
-  min-height: 130px;
-  object-fit: cover;
-  object-position: left center;
 }
 
 .overlay {
