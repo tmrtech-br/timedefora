@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import RequireAuth from '@/components/RequireAuth';
 import OwnerInventory from '@/components/OwnerInventory';
 import { Alert } from '@/components/ui';
@@ -46,6 +47,10 @@ function OwnerPortal() {
   const superadmin = me?.roles.includes('superadmin') === true;
   const staff = isStaff(me);
   const terms = useProgramTerms(!staff);
+  if (superadmin && (!me.mfa_enabled || !me.mfa_verified)) return <Alert inline kind="warn"><span>
+    {me.mfa_enabled ? 'Confirme o segundo fator para visualizar o portal do proprietário. ' : 'Ative a autenticação em dois fatores para visualizar o portal do proprietário. '}
+    <Link href="/mfa?proximo=/proprietario">{me.mfa_enabled ? 'Confirmar segundo fator' : 'Ativar autenticação em dois fatores'}</Link>
+  </span></Alert>;
   if (superadmin) return <SuperadminOwnerView />;
   if (staff) return <Alert inline kind="error">Contas da equipe não participam do programa de aluguel. Use uma conta pessoal.</Alert>;
   return (

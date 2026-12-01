@@ -88,20 +88,23 @@ def verified_user(p: Principal = Depends(current_user)) -> Principal:
     return p
 
 
+def authorize_staff(p: Principal, minimum: str, method: str, path: str, *, require_mfa: bool = False) -> Principal:
+    """Autoridade única para rotas administrativas e acessos transversais equivalentes."""
+    if not p.has(minimum):
+        raise forbidden()
+    if not is_allowed(p.permissions, f'level:{minimum}', route_menu(path), action_key(method, path)):
+        raise forbidden()
+    if (settings.require_admin_mfa or require_mfa) and minimum in STAFF_ROLES:
+        if not p.mfa_enabled:
+            raise AppError(403, 'mfa_setup_required', 'Ative a autenticação em dois fatores para acessar o painel.')
+        if not p.mfa_verified:
+            raise AppError(403, 'mfa_required', 'Confirme o código de autenticação em dois fatores.')
+    return p
+
+
 def require_role(minimum: str):
     def dep(request: Request, p: Principal = Depends(current_user)) -> Principal:
-        if not p.has(minimum):
-            raise forbidden()
-        path = request.scope['route'].path
-        if not is_allowed(p.permissions, f'level:{minimum}', route_menu(path),
-                          action_key(request.method, path)):
-            raise forbidden()
-        if settings.require_admin_mfa and minimum in STAFF_ROLES:
-            if not p.mfa_enabled:
-                raise AppError(403, 'mfa_setup_required', 'Ative a autenticação em dois fatores para acessar o painel.')
-            if not p.mfa_verified:
-                raise AppError(403, 'mfa_required', 'Confirme o código de autenticação em dois fatores.')
-        return p
+        return authorize_staff(p, minimum, request.method, request.scope['route'].path)
     dep.minimum_role = minimum
     return dep
 

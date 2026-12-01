@@ -361,12 +361,15 @@ def disconnect(user, session_id) -> None:
 
 
 def session_state(user, session_id) -> dict:
+    from ..core.deps import authorize_staff
     with tx() as conn:
         s = conn.execute("""select s.*, r.code, r.minutes, r.starts_at, r.ends_at, g.title, g.slug, c.name console_name
                             from game_sessions s join reservations r on r.id=s.reservation_id join games g on g.id=r.game_id
                             join consoles c on c.id=s.console_id where s.id=%s""", (session_id,)).fetchone()
         if not s or (str(s['user_id']) != user.user_id and not user.is_staff):
             raise not_found('Sessão não encontrada.')
+        if str(s['user_id']) != user.user_id:
+            authorize_staff(user, 'operator', 'GET', '/admin/sessions', require_mfa=True)
         ref = console_ref(conn, s['console_id'])
         live = conn.execute("""select id from session_connections where session_id=%s and disconnected_at is null
                                order by connected_at desc limit 1""", (session_id,)).fetchone()
