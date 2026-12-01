@@ -312,7 +312,6 @@ export default function OwnerReviews() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
-      <GameChanges />
       <section className="card stack">
         <div className="grid2">
           <Field label="Buscar cadastro"><input type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
@@ -340,6 +339,7 @@ export default function OwnerReviews() {
           ['Ações', (r) => <button className="btn sm primary" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}><Eye size={14} aria-hidden />Ver</button>],
         ]} />
       </section>
+      <GameChanges />
       {detections.error && <Alert inline kind="error">{detections.error.message}</Alert>}
       <section className="card"><h2>Reconhecimentos de jogos para conferir</h2>
         <DataTable limit={8} rows={detections.data ?? (detections.error ? [] : null)} empty="Nenhum reconhecimento aguardando conferência." cols={[
