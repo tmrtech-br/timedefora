@@ -1,13 +1,14 @@
 'use client';
 import { useEffect, useState } from 'react';
 import DateFilter from '@/components/DateFilter';
+import { Alert } from '@/components/ui';
 import { ApiError, post, put } from '@/lib/api';
 import { time } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import type { GameWindow } from './OwnerGames';
 import { useDraftValue } from './registrationDraft';
-import { ConsolePicker, type OwnerConsole } from './shared';
+import { ConsolePicker, OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole } from './shared';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 
 type Hour = { weekday: number; opens_at: string; closes_at: string };
@@ -95,6 +96,7 @@ export default function OwnerHours({ consoles, selected, setSelected, onReviewCh
     {current && <AvailabilityCalendar consoleId={current.id} rows={rows} />}
     {current && <div className="card stack">
       <h2 style={{ margin: 0 }}>Dias e horários disponíveis</h2>
+      <Alert inline kind="info">{OWNER_RENTAL_ONLY_NOTICE}</Alert>
       <p className="small muted" style={{ margin: 0 }}>O console só aceita reservas nesses horários (horário de Brasília), dentro dos períodos dos jogos.
         Sem nenhum dia marcado, vale o período inteiro de cada jogo.</p>
       {data.data?.pending && <p className="small muted">{locked ? 'Os novos horários foram enviados para análise.' : 'Há horários salvos para enviar à análise.'} Os horários em vigor valem até a aprovação.</p>}
