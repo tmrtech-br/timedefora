@@ -134,6 +134,7 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
     from . import sessions
     if not isinstance(data, dict) or data.get('session_active') is not True or type(data.get('streaming')) is not bool:
         return True
+
     if data.get('session_id') and data['session_id'] != str(session_id):
         return True
     seconds = data.get('seconds_without_video')
@@ -193,43 +194,116 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                 sessions.end_session(conn, s, 'failure')
                 return True
             if data['streaming']:
-                duration = math.ceil(max(0, (observed_at - s['console_down_since']).total_seconds()))
-                r, nxt, tail = next_occupant(conn, s)
-                credit = duration
-                if nxt:
-                    credit = min(credit, max(0, math.floor((nxt - r['blocked_until']).total_seconds())))
-                # Holds vencidos não ocupam a agenda, mas ainda participam da constraint de exclusão.
-                from . import agent_capacity, scheduling
-                agent_id = agent_capacity.for_console(conn, s['console_id'])
-                if agent_id is not None:
-                    agent_capacity.lock_agent(conn, agent_id)
-                scheduling.expire_stale_holds(conn, console_ids=[s['console_id']])
-                unavailable = scheduling._busy(conn, s['console_id'], r['blocked_until'],
-                                               r['blocked_until'] + timedelta(seconds=credit), r['id'])
-                for start, end in unavailable:
-                    if end > r['blocked_until']:
-                        credit = min(credit, max(0, math.floor((start - r['blocked_until']).total_seconds())))
-                # Não gera crédito financeiro por espera que já estava fora do contrato.
-                uncredited = min(duration-credit, math.ceil(max(0,
-                    (s['contract_ends_at'] - s['console_down_since']).total_seconds())))
-                delta = timedelta(seconds=credit)
-                conn.execute('update reservations set ends_at=ends_at+%s, blocked_until=blocked_until+%s where id=%s',
-                             (delta, delta, r['id']))
-                conn.execute('update session_input_tokens set expires_at=expires_at+%s where session_id=%s and revoked_at is null',
-                             (delta, s['id']))
-                conn.execute('update session_console_outages set ended_at=%s, credited_seconds=%s where session_id=%s and ended_at is null',
-                             (observed_at, credit, s['id']))
-                s = conn.execute("""update game_sessions set contract_ends_at=contract_ends_at+%s,
-                    console_down_since=null, console_reconnect_deadline=null, uncredited_seconds=uncredited_seconds+%s,
-                    console_video_generation=console_video_generation+1
-                    where id=%s returning *""", (delta, uncredited, s['id'])).fetchone()
-                sessions._event(conn, s['id'], 'console_reconnected', {'lost_seconds': duration, 'credited_seconds': credit,
-                    'uncredited_seconds': uncredited})
-                if uncredited:
-                    incident(conn, s)
-                notifications.notify(conn, str(s['user_id']), 'console_reconnected', {'segundos': credit, 'perdidos': uncredited},
-                    dedupe=f"console_back:{s['id']}:{observed_at.isoformat()}", link=f"/jogar/{s['id']}")
+                _credit_outage(conn, s, observed_at)
         return True
+
+
+def _credit_outage(conn, s, observed_at, *, outage_id=None):
+    from . import sessions
+    duration = math.ceil(max(0, (observed_at - s['console_down_since']).total_seconds()))
+    r, nxt, tail = next_occupant(conn, s)
+    credit = duration
+    if nxt:
+        credit = min(credit, max(0, math.floor((nxt - r['blocked_until']).total_seconds())))
+    # Holds vencidos não ocupam a agenda, mas ainda participam da constraint de exclusão.
+    from . import agent_capacity, scheduling
+    agent_id = agent_capacity.for_console(conn, s['console_id'])
+    if agent_id is not None:
+        agent_capacity.lock_agent(conn, agent_id)
+    scheduling.expire_stale_holds(conn, console_ids=[s['console_id']])
+    unavailable = scheduling._busy(conn, s['console_id'], r['blocked_until'],
+                                   r['blocked_until'] + timedelta(seconds=credit), r['id'])
+    for start, end in unavailable:
+        if end > r['blocked_until']:
+            credit = min(credit, max(0, math.floor((start - r['blocked_until']).total_seconds())))
+    # Não gera crédito financeiro por espera que já estava fora do contrato.
+    uncredited = min(duration-credit, math.ceil(max(0,
+        (s['contract_ends_at'] - s['console_down_since']).total_seconds())))
+    delta = timedelta(seconds=credit)
+    conn.execute('update reservations set ends_at=ends_at+%s, blocked_until=blocked_until+%s where id=%s',
+                 (delta, delta, r['id']))
+    conn.execute('update session_input_tokens set expires_at=expires_at+%s where session_id=%s and revoked_at is null',
+                 (delta, s['id']))
+    conn.execute('update session_console_outages set ended_at=%s, credited_seconds=%s where ' +
+                 ('id=%s' if outage_id is not None else 'session_id=%s and ended_at is null'),
+                 (observed_at, credit, outage_id if outage_id is not None else s['id']))
+    clear = '' if outage_id is not None else 'console_down_since=null, console_reconnect_deadline=null,'
+    s = conn.execute('update game_sessions set contract_ends_at=contract_ends_at+%s, ' + clear +
+        'uncredited_seconds=uncredited_seconds+%s, console_video_generation=console_video_generation+1 '
+        'where id=%s returning *', (delta, uncredited, s['id'])).fetchone()
+    sessions._event(conn, s['id'], 'console_reconnected', {'lost_seconds': duration, 'credited_seconds': credit,
+        'uncredited_seconds': uncredited})
+    if uncredited:
+        incident(conn, s)
+    notifications.notify(conn, str(s['user_id']), 'console_reconnected', {'segundos': credit, 'perdidos': uncredited},
+        dedupe=f"console_back:{s['id']}:{observed_at.isoformat()}", link=f"/jogar/{s['id']}")
+
+
+def apply_guarded_history(conn, s, history, observed_at):
+    """Histórico do agente já reconfirmado: mesmo ledger e mesmas travas do caminho legado."""
+    events = []
+    for event in history:
+        if not isinstance(event, dict):
+            continue
+        seq, start, end = event.get('sequence'), event.get('started_seconds_ago'), event.get('ended_seconds_ago')
+        if (type(seq) is not int or not 0 < seq < 2**63
+                or type(start) not in (int, float) or not math.isfinite(start) or not 0 <= start <= 86400
+                or type(end) not in (int, float) or not math.isfinite(end) or not 0 <= end <= start):
+            continue
+        events.append((observed_at-timedelta(seconds=start), observed_at-timedelta(seconds=end), seq))
+    merged = []
+    for start, end, seq in sorted(events):
+        if merged and start <= merged[-1][1]:
+            left, right, previous_seq = merged[-1]
+            merged[-1] = (left, max(right, end), seq if end >= right else previous_seq)
+        else:
+            merged.append((start, end, seq))
+    for start, end, seq in merged:
+        current = conn.execute('select * from game_sessions where id=%s', (s['id'],)).fetchone()
+        if current['status'] != 'active':
+            return
+        known = conn.execute('select ended_at from session_console_outages where session_id=%s and agent_sequence=%s',
+                             (s['id'], seq)).fetchone()
+        if known and known['ended_at'] is not None:
+            continue
+        covered = conn.execute('select max(ended_at) ended_at from session_console_outages where session_id=%s',
+                               (s['id'],)).fetchone()['ended_at']
+        if covered and end <= covered:
+            continue
+        if current['console_down_since']:
+            if end < current['console_down_since']:
+                # Histórico anterior e separado da espera atual. Credita seu próprio
+                # intervalo, mantendo a queda de perfil e o prazo atual abertos.
+                previous = conn.execute('select max(ended_at) ended_at from session_console_outages where session_id=%s',
+                                        (s['id'],)).fetchone()['ended_at']
+                start = max(start, previous or start, current['first_connected_at'], current['contract_starts_at'])
+                if start >= end:
+                    continue
+                outage = conn.execute('''insert into session_console_outages(session_id,started_at,ended_at,agent_sequence)
+                    values (%s,%s,%s,%s) returning id''', (s['id'], start, end, seq)).fetchone()
+                if end > start + timedelta(seconds=int(get_settings(conn)['console_reconnect_timeout_seconds'])):
+                    from . import sessions
+                    lost = math.ceil(max(0, (min(end, current['contract_ends_at'])-start).total_seconds()))
+                    conn.execute('update game_sessions set uncredited_seconds=uncredited_seconds+%s where id=%s', (lost, s['id']))
+                    sessions.end_session(conn, current, 'failure')
+                    return
+                _credit_outage(conn, {**current, 'console_down_since': start}, end, outage_id=outage['id'])
+                continue
+            previous = conn.execute('select max(ended_at) ended_at from session_console_outages where session_id=%s',
+                                    (s['id'],)).fetchone()['ended_at']
+            start = max(start, previous or start, current['first_connected_at'], current['contract_starts_at'])
+            if start < current['console_down_since']:
+                deadline = start + timedelta(seconds=int(get_settings(conn)['console_reconnect_timeout_seconds']))
+                conn.execute('update session_console_outages set started_at=%s where session_id=%s and ended_at is null',
+                             (start, s['id']))
+                conn.execute('update game_sessions set console_down_since=%s,console_reconnect_deadline=least(console_reconnect_deadline,%s) where id=%s',
+                             (start, deadline, s['id']))
+        closed = {'session_id': str(s['id']), 'session_active': True,
+                  'streaming': False, 'seconds_without_video': (end-start).total_seconds()}
+        if not _apply_status(s['id'], closed, end, sequence=seq, historical=True, existing_conn=conn):
+            return
+        if not _apply_status(s['id'], {**closed, 'streaming': True}, end, sequence=seq, historical=True, existing_conn=conn):
+            return
 
 
 def resolve_console_outages(n):
@@ -283,9 +357,49 @@ def defer_time_up(s, now):
 
 
 def _fetch(ref, session_id, method):
+    from . import profile_guard
     try:
-        res = get_adapter(method).get_stream_status(ref, str(session_id))
-        return (res.data if not res.simulated else None), timeutil.now(), _probe_clock()
+        adapter = get_adapter(method)
+        res = adapter.get_stream_status(ref, str(session_id))
+        observed_at = timeutil.now()
+        data = res.data if not res.simulated else None
+        if profile_guard.enabled(ref) and not res.ok:
+            data = None
+        if profile_guard.enabled(ref) and isinstance(data, dict):
+            # Consulta dirigida à sessão: runtime vazio significa reinício, nunca autorização.
+            if data.get('session_id') == '' and data.get('session_active') is False:
+                data = {**data, 'session_id': str(session_id), 'screen_state': 'inconclusiva',
+                        'profile_check': None, 'streaming': False}
+            game = ref.settings.get('profile_recovery_game')
+            if game and data.get('session_id') == str(session_id):
+                check = data.get('profile_check')
+                minimum = ref.settings.get('profile_recovery_min_generation', game['profile_generation_floor'])
+                if (data.get('session_active') is True and data.get('streaming') is True
+                        and data.get('screen_state') == 'confirmada'
+                        and profile_guard.valid_proof(check, ref.settings.get('profile_version'),
+                            data.get('video_generation'), observed_at, max_age=None)
+                        and check['generation'] >= game['profile_generation_floor'] and check['generation'] > minimum):
+                    return data, observed_at, _probe_clock()
+                data = {**data, 'streaming': False}
+                # Sem locks de banco durante OCR, conexão ou preparo. A máquina do agente
+                # serializa tentativas, e só o status sob lock concede crédito/acesso na API.
+                try:
+                    prepared = adapter.prepare_console(ref, game)
+                    profile_guard.require_prepared(adapter, ref, prepared)
+                    proof = prepared.data.get('profile_check') if isinstance(prepared.data, dict) else None
+                    if prepared.ok and profile_guard.valid_proof(proof, ref.settings.get('profile_version'),
+                            proof.get('generation') if proof else None, timeutil.now()) and (
+                            proof['generation'] >= game['profile_generation_floor'] and
+                            proof['generation'] > ref.settings.get('profile_recovery_min_generation', game['profile_generation_floor'])):
+                        ref.settings.update(profile_generation=proof['generation'], profile_proof_at=proof['at'])
+                        adapter.start_stream(ref, str(session_id))
+                        latest = adapter.get_stream_status(ref, str(session_id))
+                        if latest.ok and not latest.simulated:
+                            data = latest.data
+                            observed_at = timeutil.now()
+                except AdapterError:
+                    pass  # A espera e seu prazo continuam persistidos; não renová-los.
+        return data, observed_at if profile_guard.enabled(ref) else timeutil.now(), _probe_clock()
     except AdapterError:
         return None, timeutil.now(), _probe_clock()
 
@@ -323,13 +437,32 @@ def poll_console_sessions(n, stop_event=None):
     if stop_event and stop_event.is_set():
         return
     with tx() as conn:
-        rows = conn.execute("""select s.id, s.console_id, s.adapter_method, coalesce(cfg.agent_id,c.agent_id) agent_id
+        rows = conn.execute("""select s.*, coalesce(cfg.agent_id,c.agent_id) agent_id
             from game_sessions s join consoles c on c.id=s.console_id
             left join console_connection_configs cfg on cfg.console_id=c.id
             where s.status='active' and s.first_connected_at is not null
             and (s.console_status_checked_at is null or s.console_status_checked_at <= %s)
             order by s.console_status_checked_at nulls first, s.id""", (n - timedelta(seconds=POLL_INTERVAL),)).fetchall()
-        candidates = [(s, console_ref(conn, s['console_id'])) for s in rows if not get_adapter(s['adapter_method']).simulated]
+        from . import profile_guard, launch_scripts
+        candidates = []
+        for s in rows:
+            if get_adapter(s['adapter_method']).simulated:
+                continue
+            ref = profile_guard.bind_session(console_ref(conn, s['console_id']), s)
+            if s['profile_guard_enabled'] and s['console_down_since'] and n < failure_boundary(conn, s):
+                game = conn.execute('select g.* from games g join reservations r on r.game_id=g.id where r.id=%s',
+                                    (s['reservation_id'],)).fetchone()
+                if ref.settings.get('profile_version') == s['profile_version'] and ref.settings.get('profile_name_unique'):
+                    try:
+                        ref.settings['profile_recovery_min_generation'] = max(
+                            s['profile_generation'], s['profile_interruption_generation'] or 0)
+                        ref.settings['profile_recovery_game'] = {
+                            **launch_scripts.game_payload(conn, s['console_id'], game),
+                            'reservation_id': str(s['reservation_id']), 'recovery_session_id': str(s['id']),
+                            'profile_generation_floor': max(s['profile_generation'], s['profile_generation_floor'])}
+                    except Exception:
+                        log.exception('Falha ao montar preparo seguro de recuperação')
+            candidates.append((s, ref))
     with _pending_lock:
         for s, ref in candidates:
             if stop_event and stop_event.is_set():

@@ -62,6 +62,13 @@ T = {  # code: (subject/title, text, include_email)
     'owner_review': ('Análise do console {console}: {resultado}', '{mensagem} Veja no portal do proprietário: {link}', True),
     'owner_game_review': ('Alteração do jogo {jogo}: {resultado}', '{mensagem} Veja no portal do proprietário: {link}', True),
     'staff_incident': ('[timedefora] Incidente: {incidente}', '{incidente}. {detalhe}. Veja e defina a compensação no painel: {link}', True),
+    'owner_profile_interrupted': ('Volte ao perfil cadastrado',
+        'Verifique o console e volte ao perfil cadastrado. A sessão está bloqueada enquanto tentamos reconectar e confirmar o perfil. '
+        'Nenhum jogo será fechado. O tempo de espera está sendo registrado. Acompanhe: {link}', True),
+    'staff_profile_interrupted': ('Sessão aguardando confirmação do perfil',
+        'Verifique o console e oriente o proprietário a voltar ao perfil cadastrado. Acesso bloqueado; nenhum jogo foi fechado. '
+        'A reconexão exige nova prova. O tempo de espera é registrado e o saldo que não couber na agenda fica para revisão, '
+        'sem estorno automático. Painel: {link}', True),
     'console_failure': ('Problema no console', 'Detectamos uma falha no console {console}. Nossa equipe foi acionada; o tempo perdido será compensado conforme a política.', True),
     'reservation_cancelled': ('Reserva cancelada', 'A reserva {codigo} foi cancelada. Se houve pagamento, o reembolso foi solicitado.', True),
     'schedule_changed': ('Alteração na sua reserva', 'A reserva {codigo} foi alterada pela operação. Motivo: {motivo}. Acompanhe: {link}', True),

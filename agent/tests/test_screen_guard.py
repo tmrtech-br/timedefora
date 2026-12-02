@@ -69,6 +69,45 @@ def runtime(enabled=True):
     return r
 
 
+def test_f4_recovery_is_bound_to_session_and_generation(monkeypatch):
+    from consoleagent.runtime import Target, Job
+    r = runtime()
+    r._screen_interrupted = True
+    launched = []
+    def launch(*args, **kwargs):
+        launched.append(args)
+        return Job('prepare', 'qa', 'running')
+    monkeypatch.setattr(r, '_launch', launch)
+    game = {'slug': 'qa', 'recovery_session_id': r.session_id, 'profile_generation_floor': 27}
+    assert r.start_job(Target('qa', 'lan', None, 'PS4', '', ''), 'prepare', game).state == 'running'
+    assert len(launched) == 1
+    assert r.start_job(Target('qa', 'lan', None, 'PS4', '', ''), 'prepare', {**game, 'recovery_session_id': 'other'}).state == 'failed'
+    assert len(launched) == 1
+
+
+def test_f4_recovery_after_restart_uses_generation_floor(monkeypatch):
+    from consoleagent.runtime import Target
+    r = runtime()
+    r.session_id = ''
+    monkeypatch.setattr(r, '_bringup', lambda *a: 'Conectado')
+    monkeypatch.setattr(r, '_open_game', lambda *a: 'Confirmado')
+    monkeypatch.setattr(r, '_job_event', lambda *a, **k: None)
+    job = r.start_job(Target('qa', 'lan', None, 'PS4', '', '', profile_version=2), 'prepare',
+                      {'slug': 'qa', 'recovery_session_id': 'recovering', 'profile_generation_floor': 27})
+    job.thread.join(3)
+    assert job.state == 'ok'
+    assert job.data['profile_check']['generation'] > 27
+    assert not r.media_allowed('recovering', 27)
+    reused = r.start_job(Target('qa', 'lan', None, 'PS4', '', '', profile_version=2), 'prepare',
+                        {'slug': 'qa', 'recovery_session_id': 'recovering', 'profile_generation_floor': 28})
+    assert reused is job  # O status inconclusivo do trabalho não cria outro trabalho.
+    r._profile_proof_at -= 31
+    renewed = r.start_job(Target('qa', 'lan', None, 'PS4', '', '', profile_version=2), 'prepare',
+                         {'slug': 'qa', 'recovery_session_id': 'recovering', 'profile_generation_floor': 28})
+    renewed.thread.join(3)
+    assert renewed is not job
+
+
 def test_runtime_cuts_control_and_invalidates_generation(monkeypatch):
     r = runtime()
     r._screen_monitor = ScreenMonitor('Ghost Recon Wildlands')
