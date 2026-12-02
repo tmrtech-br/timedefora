@@ -483,7 +483,7 @@ export default function LaunchScripts({ base }: { base: string }) {
         {!staff && <div className={`row launch-guide${understood ? ' done' : ''}`}>
           <span className="small">{understood ? 'Confirmado: você sabe como deixar o console. Pode reconhecer os jogos.'
             : <>Antes de reconhecer, clique em <b>Como deixar o console</b>, leia o passo a passo e confirme que entendeu.</>}</span>
-          <ConsoleStateGuide acknowledged={understood} onAcknowledge={acknowledge} /></div>}
+          <ConsoleStateGuide acknowledged={understood} onAcknowledge={acknowledge} platformCode={d.console.platform_code} /></div>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
           {!staff && !understood && <p id="launch-locked-note" className="launch-locked-note small">Reconhecimento bloqueado até você confirmar como o console deve ficar.</p>}
           {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
