@@ -577,9 +577,10 @@ def download_ticket_attachment(aid: uuid.UUID, p: Principal = Depends(current_us
                              from support_attachments a
                              join support_tickets t on t.id = a.ticket_id
                             where a.id=%s''', (aid,))
-        if not row or row['purged_at'] is not None:
+        from ..services.console_error_guard import evidence_visible
+        if not row or row['purged_at'] is not None or not evidence_visible(row, p.is_staff):
             raise not_found('Anexo não encontrado.')
-        if str(row['ticket_user_id']) != p.user_id:
+        if row.get('staff_only') or str(row['ticket_user_id']) != p.user_id:
             if not p.is_staff:
                 raise not_found('Anexo não encontrado.')
             authorize_staff(p, 'operator', 'GET', '/admin/support/tickets/{tid}', require_mfa=True)

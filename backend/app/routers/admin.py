@@ -2756,7 +2756,7 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         t = one(conn, 'select * from support_tickets where id=%s', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid))}
+        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)
@@ -2823,7 +2823,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
     return {'ok': True}
 
 
-CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
+CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
 
 
 @router.get('/settings')

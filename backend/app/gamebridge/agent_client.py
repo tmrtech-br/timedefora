@@ -22,6 +22,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             raise AdapterError('not_configured', 'Modo protegido deve ser booleano explícito.')
         if 'screen_guard_enabled' in s and type(s['screen_guard_enabled']) is not bool:
             raise AdapterError('not_configured', 'Proteção de perfil deve ser booleana explícita.')
+        if 'console_error_guard_enabled' in s and type(s['console_error_guard_enabled']) is not bool:
+            raise AdapterError('not_configured', 'Diagnóstico de tela deve ser booleano explícito.')
         if not ref.agent_endpoint or not ref.agent_token:
             raise AdapterError('not_configured', 'ConsoleAgent não configurado (endpoint/credencial ausentes).')
         if not ref.agent_endpoint.startswith('https://') and not ref.agent_endpoint.startswith('http://127.0.0.1'):
@@ -53,14 +55,16 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
             guard = (ref.settings or {}).get('screen_guard_enabled') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard:
+            error_guard = (ref.settings or {}).get('console_error_guard_enabled') is True
+            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                 try:
                     capabilities = probe.json().get('capabilities', [])
                     supported = (probe.status_code == 200 and isinstance(capabilities, list)
-                                 and 'strict_pairing_v1' in capabilities and (not guard or 'screen_guard' in capabilities))
+                                 and 'strict_pairing_v1' in capabilities and (not guard or 'screen_guard' in capabilities)
+                                 and (not error_guard or 'console_error_guard' in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
                 if not supported:
