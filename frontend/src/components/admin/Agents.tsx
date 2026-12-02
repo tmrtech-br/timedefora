@@ -541,8 +541,11 @@ export default function Agents() {
           ['Consoles vinculados', r => String((r.occupancy as AgentOccupancy | undefined)?.consoles.length ?? '—')],
           ['Último heartbeat', (r) => dateTime(r.last_heartbeat_at as string)], ['Ações', (r) => <button className="btn sm" onClick={() => setSelectedAgent({ row: r })}>Ações</button>]]} />
       </section>
-      <section className="card stack"><h2>Capturadoras HDMI</h2>
-        <p className="small muted">Cada console precisa de uma entrada de captura independente. Saída HDMI de notebook não é capturadora. Respeite HDCP/DRM.</p>
+      <section className={`card stack ${styles.captureCard}`}>
+        <div className={styles.captureHead}>
+          <h2>Capturadoras HDMI</h2>
+          <p className="small muted">Cada console precisa de uma entrada de captura independente. Saída HDMI de notebook não é capturadora. Respeite HDCP/DRM.</p>
+        </div>
         <NewRecord title="Nova capturadora" editingTitle={cId ? "Editar capturadora" : undefined} onClose={() => { setCId(''); setC(EMPTY_CAPTURE); }}>{(close) => <><div className="grid3"><Field label="Agente" help="Computador que controla o dispositivo."><select value={c.agent_id} onChange={(e) => setC({ ...c, agent_id: e.target.value })}><option value="">Selecione</option>{agentOpts}</select></Field>
           <Field label="Fabricante" help="Empresa responsável pelo equipamento."><input value={c.manufacturer} onChange={(e) => setC({ ...c, manufacturer: e.target.value })} /></Field>
           <Field label="Modelo" help="Modelo do equipamento."><input value={c.model} onChange={(e) => setC({ ...c, model: e.target.value })} /></Field>

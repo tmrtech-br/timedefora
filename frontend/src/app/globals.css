@@ -1036,6 +1036,15 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .zz-item + .zz-item { margin-top: 20px; }
   .zz-link { display: none; }
 }
+.review-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px 12px; align-items: start; }
+.review-filters .field { gap: 4px; min-width: 0; }
+.review-filters .field-foot:has(> span:empty):not(:has(.counter)) { display: none; }
+.review-filter-actions { margin-top: 24px; align-items: center; }
+.review-filter-actions .btn { height: 42px; }
+@media (max-width: 760px) {
+  .review-filters { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .review-filter-actions { margin-top: 0; }
+}
 /* Aprovação de consoles (admin): visualização das configurações do proprietário */
 .review-details h3 { margin: 0 0 6px; font-size: 15px; }
 .review-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
