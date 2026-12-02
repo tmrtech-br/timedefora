@@ -228,7 +228,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       network_route: x.network_route || 'lan', public_host: x.public_host || '', public_port: x.public_port || '',
       resolution: x.resolution, fps: x.fps, codec: x.codec, bitrate_kbps: x.bitrate_kbps, low_latency: x.low_latency, audio_enabled: x.audio_enabled,
       capture_device_id: x.capture_device_id || '', control_adapter_id: x.control_adapter_id || '', video_encoder: x.video_encoder || '', capture_color_space: x.capture_color_space || '',
-      psn_account_id: x.psn_account_id || c.owner_requested_psn_account_id || '', psn_device_uid: x.psn_device_uid || '',
+      psn_account_id: x.psn_account_id || (x.method === 'remote_play_native' && (x.network_route || 'lan') === 'lan'
+        ? '' : c.owner_requested_psn_account_id || ''), psn_device_uid: x.psn_device_uid || '',
       standby_after_session: x.standby_after_session ?? true, keep_awake_minutes: x.keep_awake_minutes ?? 15, reason: '' });
   }, [c]);
   const m = String(cfg.method || 'unconfigured');
@@ -369,6 +370,11 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
               address={String(cfg.internal_host || '')} label="IP / hostname LAN do console" help="Endereço do console na mesma rede do agente."
               onSelect={(address) => setCfg({ ...cfg, internal_host: address, discovery_mode: 'manual' })} />
+              <Field label="Conta PSN do console" help="A conta escolhida precisa estar logada no console."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
+                <option value="">Seleção automática (comportamento atual)</option>
+                {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </select></Field>
             </> : <>
               <Field label="Conta PSN vinculada" help="Conta que possui o PS4 principal para uso remoto via internet."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Selecione uma conta</option>

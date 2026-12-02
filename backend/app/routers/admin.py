@@ -997,6 +997,12 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
                     errors['internal_host'] = 'Informe o IP/hostname do console na rede local.'
                 if not (body.console_identifier or '').strip():
                     errors['console_identifier'] = 'Informe a identificação local do console.'
+                if body.psn_account_id:
+                    account = one(conn, 'select agent_id, status, owner_user_id from psn_accounts where id=%s', (body.psn_account_id,))
+                    if not account or str(account['agent_id']) != str(body.agent_id) or account['status'] != 'linked':
+                        errors['psn_account_id'] = 'Conta PSN deve estar vinculada e pertencer ao agente selecionado.'
+                    elif account['owner_user_id'] != c['owner_user_id']:
+                        errors['psn_account_id'] = 'A conta PSN e o console precisam ter o mesmo titular.'
             elif body.network_route == 'internet_psn':
                 if not body.psn_account_id:
                     errors['psn_account_id'] = 'Selecione uma conta PSN vinculada ao agente.'
@@ -1036,7 +1042,9 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
         if body.network_route != 'internet_port_forward':
             body.public_host, body.public_port = None, None
         if body.network_route != 'internet_psn':
-            body.psn_account_id, body.psn_device_uid = None, None
+            body.psn_device_uid = None
+            if body.method != 'remote_play_native' or body.network_route != 'lan':
+                body.psn_account_id = None
         if body.method == 'hdmi_capture':
             if not body.capture_device_id:
                 errors['capture_device_id'] = 'Selecione a capturadora/entrada HDMI.'
