@@ -87,7 +87,7 @@ def test_aprovacao_alteracao_jogo_envia_email_completo_sem_bloco_motivo_vazio(wo
     assert 'Jogo Aprovado' in html and 'Jogo Aprovado' in text
     assert 'PS5 nº 01' in html and 'PS5 nº 01' in text
     assert 'aprovada' in html and 'aprovada' in text
-    assert '02/12/2026 às 15:30' in html and '02/12/2026 às 15:30' in text
+    assert '09/12/2026 às 15:30' in html and '09/12/2026 às 15:30' in text
     assert 'horário de Brasília' in html and 'horário de Brasília' in text
     assert 'Alteração aplicada' in html and 'Alteração aplicada' in text
     assert 'Motivo da recusa' not in html
@@ -131,7 +131,7 @@ def test_recusa_alteracao_jogo_com_motivo_longo_e_caracteres_especiais(world, fr
     assert 'cadastro aprovado continua valendo' in html.lower()
     assert 'cadastro aprovado continua valendo' in text.lower()
     assert 'ajustar' in html.lower() and 'reenviar' in html.lower()
-    assert 'PS5 nº 01' in html and '02/12/2026 às 16:45' in html
+    assert 'PS5 nº 01' in html and '09/12/2026 às 16:45' in html
     assert 'overflow-wrap:anywhere' in html
     assert '/proprietario' in text
     assert not PLACEHOLDER_RE.search(mail['subject'])
@@ -181,8 +181,8 @@ def test_migracao_069_idempotente_preserva_edicao_e_preenche_entregas_antigas(fr
     mail = last_email(owner['email'])
     assert mail is not None
     assert 'Corrija a capa do jogo.' in mail['body_html']
-    assert '02/12/2026 às 17:30' in mail['body_html']
-    assert '02/12/2026 às 17:50' not in mail['body_html']
+    assert '09/12/2026 às 17:30' in mail['body_html']
+    assert '09/12/2026 às 17:50' not in mail['body_html']
     assert not PLACEHOLDER_RE.search(mail['subject'])
     assert not PLACEHOLDER_RE.search(mail['body_html'])
     assert not PLACEHOLDER_RE.search(mail['body_text'])
