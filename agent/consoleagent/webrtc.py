@@ -39,6 +39,47 @@ def _require():
                                 f'(pip install -r requirements.txt). Detalhe: {e}') from e
 
 
+def guard_transport(transport, allowed):
+    """Corta também pacotes já codificados e retransmissões pedidas por NACK."""
+    if allowed is None:
+        return
+    send = getattr(transport, '_send_rtp', None)
+    if send is None:
+        raise WebRtcUnavailable('Transporte sem suporte ao corte protegido de mídia.')
+
+    async def send_rtp(packet):
+        if not allowed():
+            raise ConnectionError('Geração de mídia revogada.')
+        await send(packet)
+
+    transport._send_rtp = send_rtp
+
+
+def guard_track(track, allowed):
+    """Revoga também recv em andamento; um track antigo nunca volta a transmitir."""
+    if allowed is None:
+        return track
+    receive = track.recv
+    revoked = False
+
+    async def recv():
+        nonlocal revoked
+        from aiortc.mediastreams import MediaStreamError
+        if revoked or not allowed():
+            revoked = True
+            track.stop()
+            raise MediaStreamError
+        value = await receive()
+        if not allowed():
+            revoked = True
+            track.stop()
+            raise MediaStreamError
+        return value
+
+    track.recv = recv
+    return track
+
+
 def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
@@ -214,7 +255,7 @@ class WebRtcHub:
         self._negotiating: dict[str, asyncio.Lock] = {}
         self.max_kbps = max_kbps
 
-    async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None) -> tuple[dict, str]:
+    async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None) -> tuple[dict, str]:
         """Uma negociação por console de cada vez.
 
         Antes, a oferta nova fechava a anterior no meio da negociação: a anterior morria com CancelledError (503 no
@@ -224,12 +265,14 @@ class WebRtcHub:
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
             try:
-                return await self._answer(console_id, session_id, offer, link, on_input)
+                if media_allowed is None:
+                    return await self._answer(console_id, session_id, offer, link, on_input)
+                return await self._answer(console_id, session_id, offer, link, on_input, media_allowed)
             except (Exception, asyncio.CancelledError):
                 await self.close(console_id, session_id)
                 raise
 
-    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None) -> tuple[dict, str]:
+    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
@@ -300,8 +343,12 @@ class WebRtcHub:
         encoded = None
         if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
+        guard_track(decoded, media_allowed)
+        if encoded is not None:
+            guard_track(encoded, media_allowed)
         entry['video'] = encoded or decoded
         video_sender = pc.addTrack(entry['video'])
+        guard_transport(video_sender.transport, media_allowed)
         metrics = VideoTelemetry()
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
@@ -332,8 +379,10 @@ class WebRtcHub:
         if self.audio:
             a = link.audio_track() or make_audio_track()
             if a is not None:
+                guard_track(a, media_allowed)
                 entry['audio'] = a
-                pc.addTrack(a)
+                audio_sender = pc.addTrack(a)
+                guard_transport(audio_sender.transport, media_allowed)
                 note += ' e áudio'
             else:
                 note += ' (áudio indisponível: instale soundcard no agente)'
