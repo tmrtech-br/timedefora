@@ -395,30 +395,26 @@ class DirectLink:
         try:
             profiles = load_profiles()
             selected = self._selected_lan_user(t, profiles)
+            users = [profiles.get_user_profile(selected)] if selected else profiles.users
+            hosts = [host for user in users for host in user.hosts]
+            normalize_mac = lambda value: value.replace(':', '').replace('-', '').upper()
+            mac = normalize_mac(t.mac) if t.mac else ''
+            if not mac and len({normalize_mac(host.name) for host in hosts}) > 1:
+                raise LinkError('MAC do console ausente e mais de um console registrado. Não é seguro escolher a chave de registro; confira a descoberta de rede ou informe o MAC do alvo.')
+            for host in hosts:
+                if mac and normalize_mac(host.name) != mac:
+                    continue
+                key = bytes.fromhex(host.data['RegistKey']).decode(errors='ignore').rstrip('\x00')
+                if key:
+                    return key
             if selected:
-                user = profiles.get_user_profile(selected)
-                for host in user.hosts:
-                    if t.mac and host.name.upper() != t.mac.upper():
-                        continue
-                    key = bytes.fromhex(host.data['RegistKey']).decode(errors='ignore').rstrip('\x00')
-                    if key:
-                        return key
-                raise LinkError(f'Chave de registro da conta PSN "{selected}" ausente. Faça o pareamento com a mesma conta logada no console.')
-            for user in profiles.users:
-                for host in user.hosts:
-                    data = host.data
-                    if t.mac and host.name.upper() != t.mac.upper():
-                        continue
-                    key = bytes.fromhex(data['RegistKey']).decode(errors='ignore').rstrip('\x00')
-                    if key:
-                        return key
+                raise LinkError(f'Chave de registro da conta PSN "{selected}" ausente neste console. Faça o pareamento com a mesma conta logada no console.')
+            if hosts:
+                raise LinkError('Chave de registro ausente neste console. Confira o MAC e o registro local do alvo; nenhuma chave de outro console foi usada.')
         except LinkError:
-            if getattr(t, 'route', '') == 'lan' and getattr(t, 'psn_account_id', ''):
-                raise
+            raise
         except Exception:
-            if getattr(t, 'route', '') == 'lan' and getattr(t, 'psn_account_id', ''):
-                raise LinkError('Registro local da conta PSN escolhida inválido. Faça o pareamento novamente.') from None
-            pass
+            raise LinkError('Registro local inválido. Faça o pareamento novamente.') from None
         return t.regist_key
 
     def pair(self, t, pin: str):

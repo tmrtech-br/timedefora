@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import discovery
 from .chiaki import ChiakiError
@@ -803,7 +803,12 @@ class ConsoleRuntime:
         state = found[0].state if found else None
         if state == 'ligado':
             return 'Console ligado.'
-        key = self.link.regist_key(t)
+        # A descoberta LAN identifica o aparelho mesmo sem MAC no cadastro.
+        # Use uma cópia apenas na consulta; não altere a identidade do alvo.
+        key_target = t
+        if not identity.enabled(t) and found and found[0].host_id:
+            key_target = replace(t, mac=found[0].host_id)
+        key = self.link.regist_key(key_target)
         if not key:
             if state == 'em repouso':
                 raise Fail('Console em repouso e sem chave de registro para acordá-lo (pareie o console ou preencha "regist_key").')
