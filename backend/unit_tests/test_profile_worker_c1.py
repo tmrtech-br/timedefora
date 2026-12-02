@@ -35,6 +35,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
         (worker.owner_payouts, ('schedule_due', 'dispatch')),
         (worker.notifications, ('process_deliveries',)),
         (worker.payments, ('dispatch_refunds', 'reconcile_pending')),
+        (worker.support_attachments, ('purge_expired',)),
     ):
         for name in names:
             monkeypatch.setattr(target, name, lambda *a, **kw: 0)
