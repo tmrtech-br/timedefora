@@ -77,6 +77,8 @@ class FakePS4:
         return row[min(self.focus, len(row) - 1)]
 
     def screen_text(self):
+        if self.screen == 'closing':
+            return ['O aplicativo será fechado.', 'OK']
         return ['Fechar aplicativo', 'Informações'] if self.screen == 'options' else []
 
     def image(self):
