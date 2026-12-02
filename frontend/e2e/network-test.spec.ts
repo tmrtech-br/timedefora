@@ -76,6 +76,9 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
   };
 }
 
+const GOOD_CHUNK = Buffer.alloc(10_000_000, 120);
+const STAGGER_MS = [10, 600, 850, 1100];
+
 async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | 'high_latency') {
   let savedTests = 0;
   const postedPayloads: Array<Record<string, unknown>> = [];
@@ -85,16 +88,48 @@ async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | '
   let pingsInFlight = 0;
   let parallelMeasurement = false;
 
+  if (mode === 'poor') {
+    await page.addInitScript(() => {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!url.startsWith('https://speed.cloudflare.com/')) return origFetch(input, init);
+        const chunk = new Uint8Array(50_000);
+        let timer: number | undefined;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(chunk);
+            let sent = 1;
+            timer = window.setInterval(() => {
+              if (sent >= 18) {
+                window.clearInterval(timer);
+                try { controller.close(); } catch {}
+                return;
+              }
+              sent++;
+              try { controller.enqueue(chunk); } catch { window.clearInterval(timer); }
+            }, 125);
+            init?.signal?.addEventListener('abort', () => {
+              window.clearInterval(timer);
+              try { controller.error(new DOMException('Aborted', 'AbortError')); } catch {}
+            });
+          },
+          cancel() {
+            window.clearInterval(timer);
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200 }));
+      };
+    });
+  }
+
   await page.route('https://speed.cloudflare.com/**', async (route) => {
+    const slot = downloadCount % 4;
     downloadCount++;
     if (pingsInFlight > 0) parallelMeasurement = true;
     if (mode === 'inconclusive') return route.abort('failed');
-    if (mode === 'poor') {
-      await new Promise((r) => setTimeout(r, 120));
-      return route.fulfill({ status: 200, body: 'x'.repeat(1000) });
-    }
-    await new Promise((r) => setTimeout(r, 120));
-    return route.fulfill({ status: 200, body: 'x'.repeat(1_500_000) });
+    await new Promise((r) => setTimeout(r, STAGGER_MS[slot]));
+    return route.fulfill({ status: 200, body: GOOD_CHUNK });
   });
 
   await page.route('**/api/**', async (route) => {
@@ -187,9 +222,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('ótimo com latência alta simulada não vira "poor"', async ({ page }) => {
       const m = await setupMocks(page, 'high_latency');
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByText('Download ok · latência alta')).toBeVisible();
+      await expect(page.getByText('Download ok · tempo de resposta alto')).toBeVisible();
       await expect(page.getByText(/inclui o servidor/i)).toBeVisible();
-      await expect(page.getByText('Internet abaixo do mínimo')).toHaveCount(0);
+      await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
@@ -202,7 +237,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('resultado ruim pede confirmação e nunca bloqueia o pagamento', async ({ page }) => {
       const m = await setupMocks(page, 'poor');
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByText('Internet abaixo do mínimo')).toBeVisible();
+      await expect(page.getByText('Abaixo do recomendado', { exact: true })).toBeVisible();
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
@@ -231,3 +266,78 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     });
   });
 }
+
+test.describe('cenários complementares de NetworkTest', () => {
+  test('saveData ativado pula teste automático e permite disparo manual', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'connection', {
+        configurable: true,
+        value: { saveData: true, effectiveType: '4g' },
+      });
+    });
+    const m = await setupMocks(page, 'good');
+    await page.goto(`/checkout/${RES_ID}`);
+
+    const startBtn = page.getByRole('button', { name: 'Testar conexão' });
+    await expect(startBtn).toBeVisible();
+    await expect(startBtn).toBeEnabled();
+    expect(m.pingCount()).toBe(0);
+    expect(m.downloadCount()).toBe(0);
+    expect(m.savedTests()).toBe(0);
+
+    await startBtn.click();
+    await expect(page.getByText('Ótima para jogar')).toBeVisible();
+    expect(m.pingCount()).toBeGreaterThan(0);
+    expect(m.downloadCount()).toBeGreaterThan(0);
+    expect(m.savedTests()).toBe(1);
+  });
+
+  test('botão desabilita durante execução e erro ao salvar não bloqueia checkout', async ({ page }) => {
+    let releasePing!: () => void;
+    const pingGate = new Promise<void>((resolve) => {
+      releasePing = resolve;
+    });
+    let checkoutCalls = 0;
+    let networkTestCalls = 0;
+
+    await page.route('https://speed.cloudflare.com/**', async (route) => {
+      return route.fulfill({ status: 200, body: 'x'.repeat(1_500_000) });
+    });
+
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/me/session')) return route.fulfill({ json: SESSION });
+      if (path.endsWith('/features')) return route.fulfill({ json: FEATURES });
+      if (path.endsWith('/net/ping')) {
+        await pingGate;
+        return route.fulfill({ status: 204 });
+      }
+      if (path === `/api/reservations/${RES_ID}`) return route.fulfill({ json: makeReservation('pending_payment') });
+      if (path === `/api/reservations/${RES_ID}/waiting-room`) return route.fulfill({ json: makeReservation('confirmed') });
+      if (path === `/api/reservations/${RES_ID}/network-test`) {
+        networkTestCalls++;
+        return route.fulfill({ status: 500, json: { detail: 'Erro interno' } });
+      }
+      if (path === `/api/reservations/${RES_ID}/checkout`) {
+        checkoutCalls++;
+        return route.fulfill({ json: { checkout_url: `/sessoes/${RES_ID}` } });
+      }
+      return route.fulfill({ json: [] });
+    });
+
+    await page.goto(`/checkout/${RES_ID}`);
+    const runningBtn = page.getByRole('button', { name: 'Testando conexão…' });
+    await expect(runningBtn).toBeVisible();
+    await expect(runningBtn).toBeDisabled();
+
+    releasePing();
+    await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
+    await expect.poll(() => networkTestCalls).toBe(1);
+
+    const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+    await expect(payBtn).toBeEnabled();
+    await payBtn.click();
+    await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+    expect(checkoutCalls).toBe(1);
+  });
+});
