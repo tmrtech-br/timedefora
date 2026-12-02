@@ -114,3 +114,29 @@ Dependem da rede real (provedor em Fortaleza, aparelho, Wi-Fi vs dados móveis e
    - **`speed.cloudflare.com` (no mesmo aparelho):** Download, Latency, Jitter e PoP/cidade exibida.
    - **`speedtest.net`:** Download, Ping e servidor selecionado.
 
+---
+
+## Segunda rodada
+
+### Resultado observado após a 1ª correção
+- **iPhone no Wi-Fi:** valor ficou mais próximo do `speedtest.net`.
+- **Computador com cabo:** a discrepância continuou grande (antes: ~200 Mbps no site contra 357 Mbps no `speedtest.net`).
+- **Correção de premissa:** a hipótese de "download pelo túnel" é **falsa**. O download é feito direto de `https://speed.cloudflare.com/__down` (`NetworkTest.tsx`); apenas `/api/net/ping` passa pela API local via túnel.
+
+### Causa provável (código/cálculo vs. suposições)
+
+**Confirmado no código (`frontend/src/components/NetworkTest.tsx` e `frontend/src/lib/networkMeasure.ts`):**
+1. **Teto de 40 MB esgota em ~0,9–1,3 s em links rápidos:** um link de 357 Mbps (~44,6 MB/s) baixa 40 MB (`4` conexões × `10 MB`) em menos de 1 s após estabilizar. Descontado o aquecimento de `WARMUP_MS = 500` ms a partir do primeiro byte (`firstByteAt`), sobram apenas ~400–800 ms úteis — ou seja, 1 a 3 janelas completas de `BUCKET_MS = 250` ms (qualquer fração final `< 250 ms` é descartada).
+2. **Encerramento assimétrico das 4 conexões paralelas:** cada conexão tem limite fixo de `streamBytes = 10_000_000` e **não** é substituída quando termina. Se 1 ou 2 conexões iniciam antes ou sobem a janela TCP mais rápido, elas terminam seus 10 MB ainda perto do fim do aquecimento ou na primeira janela útil; nas janelas seguintes restam menos conexões ativas, derrubando a mediana reportada por `windowedMbps`.
+3. **Classificação correta, exibição enganosa:** quando `capReached` é `true` e há `>= 1` janela completa `>= minDownload`, `classifyDownload` já devolve `'good'`. O problema estava em exibir essa mediana de janela curta como se fosse a velocidade máxima medida, em vez de um **piso**.
+
+**Suposições (não medidas diretamente no ambiente do dono):**
+- Rampa de slow-start TCP/TLS de ~300–600 ms e diferença de partida entre as 4 conexões na rede do usuário.
+- Possível diferença de capacidade/rota entre o PoP da Cloudflare atendendo `speed.cloudflare.com` e o servidor local selecionado pelo `speedtest.net` em Fortaleza no momento do teste.
+
+### O que mudou nesta 2ª correção
+1. **Exibição de piso quando `capReached = true` (`NetworkTest.tsx`):** em vez de mostrar `Download X Mbps`, exibe `Download mais de X Mbps` com a explicação de que, em conexões muito rápidas, o teste termina cedo para não gastar dados. A classificação continua `'good'` e o pagamento nunca é bloqueado.
+2. **Segunda rodada opcional até 100 MB (`NetworkTest.tsx`):** se a primeira rodada atingir o teto em menos de `1000 ms` desde o primeiro byte **e** `navigator.connection` estiver disponível com `type` explícito não celular (ex.: `wifi` ou `ethernet`) e `saveData` falso, executa uma segunda rodada (`4` × `25 MB = 100 MB`). Se `navigator.connection` ou `type` não existir (ex.: Safari/iOS), não executa a segunda rodada. Em caso de falha na rodada estendida, mantém o resultado da primeira.
+3. **Testes sem rede real (`frontend/e2e/network-test.spec.ts`):** adicionados testes unitários puros de `windowedMbps` / `classifyDownload` simulando link de 357 Mbps com rampa e encerramento desigual de conexões, além de testes de UI com stream mockado para `capReached` (`mais de ... Mbps`) vs. fluxo normal.
+
+
