@@ -48,6 +48,8 @@ const TEST_DETAILS: Record<string, [string, string]> = {
   psn_auth: ['Verifica a autenticação da conta PSN configurada para a rota pela internet.', 'Login Sony expirado ou agente sem acesso à PSN.'],
 };
 const RESULT_PT: Record<string, string> = { passed: 'aprovado', failed: 'falhou', inconclusive: 'inconclusivo', not_available: 'não disponível' };
+const ACTIVE_SESSION_DIAGNOSTIC_MSG =
+  'O teste não foi executado porque há uma sessão de jogo em andamento neste console. Aguarde a sessão terminar para testar depois.';
 const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
@@ -184,6 +186,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelError, setCancelError] = useState<string>();
   const [finishedRun, setFinishedRun] = useState<Diagnostic>();
+  const [diagNotice, setDiagNotice] = useState<{ kind: 'warn' | 'error'; text: string }>();
   const batch = useApi<Diagnostic>(runId ? `/admin/consoles/${c.id}/diagnostic-runs/${runId}` : null, 2500);
   const activeRun = batch.data?.id === runId ? batch.data : null;
   const [statusReason, setStatusReason] = useState('');
@@ -199,8 +202,22 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const openingEnd = opening.endDate && opening.endTime ? `${opening.endDate}T${opening.endTime}` : '';
   const openingValid = !Object.values(opening).some(Boolean) || Boolean(openingStart && openingEnd && openingStart < openingEnd);
   useEffect(() => {
+    setDiagNotice(undefined);
+  }, [c.id]);
+  useEffect(() => {
     if (!activeRun || !['completed', 'failed', 'cancelled'].includes(activeRun.status)) return;
     setFinishedRun(activeRun);
+    if (activeRun.status === 'cancelled' && activeRun.results.length === 0) {
+      setDiagNotice({
+        kind: 'warn',
+        text: activeRun.error || 'O teste não foi executado porque o pedido foi cancelado antes de iniciar. Se houver uma sessão de jogo em andamento, aguarde a sessão terminar para testar depois.',
+      });
+    } else if (activeRun.status === 'failed') {
+      setDiagNotice({
+        kind: 'error',
+        text: activeRun.error ?? 'Diagnóstico interrompido.',
+      });
+    }
     setRunId(undefined);
     setCancelRequested(false);
     onChange();
@@ -216,13 +233,29 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   }, [c]);
   const m = String(cfg.method || 'unconfigured');
   const savedMethod = c.connection.method;
-  const queueDiagnostic = (test_type?: string) => void run(async () => {
-    const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code: pairCode || null, test_type });
-    setRequestedTest(test_type);
-    setCancelError(undefined);
-    setFinishedRun(undefined);
-    setRunId(job.id);
-  });
+  const queueDiagnostic = (test_type?: string) => {
+    if (c.active_session) {
+      setFinishedRun(undefined);
+      setDiagNotice({ kind: 'warn', text: ACTIVE_SESSION_DIAGNOSTIC_MSG });
+      return;
+    }
+    setDiagNotice(undefined);
+    void run(async () => {
+      try {
+        const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code: pairCode || null, test_type });
+        setRequestedTest(test_type);
+        setCancelError(undefined);
+        setFinishedRun(undefined);
+        setRunId(job.id);
+      } catch (error) {
+        const message = error instanceof Error && error.message
+          ? error.message
+          : 'Não foi possível iniciar o diagnóstico. Verifique sua conexão e tente novamente.';
+        setDiagNotice({ kind: 'error', text: message });
+        throw error;
+      }
+    });
+  };
   const savedRoute = c.connection.network_route || 'lan';
   const usesPsn = savedRoute === 'internet_psn';
   const nativePsnRoute = savedMethod === 'remote_play_native' && usesPsn;
@@ -397,6 +430,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {needsPin && <Field label="PIN de registro (8 dígitos)" hint="No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.">
           <input inputMode="numeric" value={pairCode} onChange={(e) => setPairCode(e.target.value.replace(/\D/g, '').slice(0, 8))} maxLength={8} placeholder="12345678" /></Field>}
         <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
+        {diagNotice && <Alert inline kind={diagNotice.kind}>{diagNotice.text}</Alert>}
         {runId && <ProgressModal
           status={cancelRequested || activeRun?.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun?.status === 'running' ? 'Executando diagnóstico…' : 'Na fila de diagnósticos.'}
           error={cancelError ?? batch.error?.message}
