@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { classifyDownload, windowedMbps, type DownloadChunk } from '../src/lib/networkMeasure';
 
 const NOW = '2026-12-01T15:00:00Z';
 const RES_ID = '11111111-1111-1111-1111-111111111111';
@@ -231,3 +232,166 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     });
   });
 }
+
+test.describe('cálculo puro (windowedMbps / classifyDownload)', () => {
+  test('link rápido (357 Mbps) com rampa de 400 ms atinge teto de 40 MB e classifica como good', () => {
+    // 357 Mbps = 44.625.000 B/s = 44.625 B/ms.
+    // Rampa linear de 0 a 44.625 B/ms em 400 ms (8.925.000 B), depois taxa plena.
+    const chunks: DownloadChunk[] = [];
+    let total = 0;
+    for (let t = 50; t <= 400; t += 50) {
+      const bytes = Math.round(44_625 * ((t - 25) / 400) * 50);
+      chunks.push({ t, bytes });
+      total += bytes;
+    }
+    for (let t = 450; total < 40_000_000; t += 50) {
+      const bytes = Math.min(2_231_250, 40_000_000 - total);
+      chunks.push({ t, bytes });
+      total += bytes;
+    }
+
+    const res = windowedMbps(chunks, 0, 500, 250, true);
+    expect(res.capReached).toBe(true);
+    expect(res.windowCount).toBe(2);
+    expect(res.mbps).toBe(357);
+    expect(classifyDownload(res, 50)).toBe('good');
+  });
+
+  test('link rápido com rampa de 600 ms e encerramento desigual das 4 conexões reporta piso abaixo de 357 Mbps', () => {
+    // Simula 4 conexões de 10 MB: uma termina cedo no aquecimento e as restantes
+    // sustentam ~200 Mbps nas 2 janelas úteis antes de bater o teto de 40 MB em 1150 ms.
+    const chunks: DownloadChunk[] = [
+      { t: 100, bytes: 3_000_000 },
+      { t: 300, bytes: 5_000_000 },
+      { t: 450, bytes: 4_000_000 },
+      { t: 550, bytes: 3_125_000 },
+      { t: 650, bytes: 3_125_000 },
+      { t: 800, bytes: 3_125_000 },
+      { t: 900, bytes: 3_125_000 },
+      { t: 1050, bytes: 10_000_000 },
+      { t: 1150, bytes: 5_500_000 },
+    ];
+
+    const res = windowedMbps(chunks, 0, 500, 250, true);
+    expect(res.capReached).toBe(true);
+    expect(res.windowCount).toBe(2);
+    expect(res.mbps).toBe(200);
+    expect(res.mbps!).toBeLessThan(357);
+    expect(classifyDownload(res, 50)).toBe('good');
+  });
+
+  test('link sem capReached mantém cálculo normal e classifica abaixo do mínimo como poor', () => {
+    const chunks: DownloadChunk[] = [
+      { t: 500, bytes: 375_000 },
+      { t: 750, bytes: 375_000 },
+      { t: 1000, bytes: 375_000 },
+      { t: 1250, bytes: 375_000 },
+      { t: 1500, bytes: 375_000 },
+      { t: 1750, bytes: 375_000 },
+      { t: 2000, bytes: 375_000 },
+    ];
+
+    const res = windowedMbps(chunks, 0, 500, 250, false);
+    expect(res.capReached).toBe(false);
+    expect(res.windowCount).toBe(6);
+    expect(res.mbps).toBe(12);
+    expect(classifyDownload(res, 50)).toBe('poor');
+  });
+});
+
+test.describe('exibição de piso quando capReached (sem rede real)', () => {
+  test('exibe "mais de X Mbps" e explicação quando capReached é verdadeiro, sem bloquear pagamento', async ({ page }) => {
+    await page.addInitScript(() => {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.startsWith('https://speed.cloudflare.com/')) {
+          return origFetch(input, init);
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const schedule = [
+              { delay: 50, size: 2_500_000 },
+              { delay: 550, size: 2_500_000 },
+              { delay: 800, size: 2_500_000 },
+              { delay: 1050, size: 2_500_000 },
+            ];
+            let pending = schedule.length;
+            for (const item of schedule) {
+              setTimeout(() => {
+                try {
+                  controller.enqueue(new Uint8Array(item.size));
+                } catch {
+                  // Stream abortado ao atingir o teto.
+                }
+                pending -= 1;
+                if (pending === 0) {
+                  try {
+                    controller.close();
+                  } catch {
+                    // Já fechado.
+                  }
+                }
+              }, item.delay);
+            }
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200 }));
+      };
+    });
+
+    const m = await setupMocks(page, 'good');
+    await page.goto(`/checkout/${RES_ID}`);
+    await expect(page.getByText('Ótima para jogar')).toBeVisible();
+    await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toBeVisible();
+    await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toBeVisible();
+
+    const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+    await expect(payBtn).toBeEnabled();
+    await payBtn.click();
+    expect(m.checkoutCalls()).toBe(1);
+  });
+
+  test('exibe valor normal (sem "mais de") quando capReached é falso', async ({ page }) => {
+    await page.addInitScript(() => {
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.startsWith('https://speed.cloudflare.com/')) {
+          return origFetch(input, init);
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const delays = [50, 550, 800, 1050, 1300, 1550, 1800, 2050, 2300];
+            let pending = delays.length;
+            for (const delay of delays) {
+              setTimeout(() => {
+                try {
+                  controller.enqueue(new Uint8Array(1_000_000));
+                } catch {
+                  // Stream abortado.
+                }
+                pending -= 1;
+                if (pending === 0) {
+                  try {
+                    controller.close();
+                  } catch {
+                    // Já fechado.
+                  }
+                }
+              }, delay);
+            }
+          },
+        });
+        return Promise.resolve(new Response(stream, { status: 200 }));
+      };
+    });
+
+    await setupMocks(page, 'good');
+    await page.goto(`/checkout/${RES_ID}`);
+    await expect(page.getByText('Ótima para jogar')).toBeVisible();
+    await expect(page.getByText(/Download \d+(?:\.\d+)? Mbps/)).toBeVisible();
+    await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toHaveCount(0);
+    await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toHaveCount(0);
+  });
+});

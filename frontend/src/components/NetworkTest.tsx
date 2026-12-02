@@ -13,11 +13,14 @@ export type NetworkTestResult = {
   mbps: number | null;
   rttMs: number | null;
   jitterMs: number | null;
+  capReached?: boolean;
   reason?: string;
 };
 
 const SPEED_CDN = 'https://speed.cloudflare.com';
 const MAX_TOTAL_BYTES = 40_000_000;
+const EXTENDED_MAX_TOTAL_BYTES = 100_000_000;
+const EXTENDED_FAST_CAP_MS = 1000;
 const WARMUP_MS = 500;
 const BUCKET_MS = 250;
 const USEFUL_WINDOW_MS = 3000;
@@ -28,6 +31,13 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 type ConnectionLike = {
   saveData?: boolean;
   effectiveType?: string;
+  type?: string;
+};
+
+type DownloadProfile = {
+  streams: number;
+  streamBytes: number;
+  maxTotalBytes: number;
 };
 
 function getConnection(): ConnectionLike | undefined {
@@ -35,7 +45,14 @@ function getConnection(): ConnectionLike | undefined {
   return (navigator as Navigator & { connection?: ConnectionLike }).connection;
 }
 
-function getDownloadProfile(): { streams: number; streamBytes: number; maxTotalBytes: number } {
+function canRunExtendedDownload(): boolean {
+  const conn = getConnection();
+  if (!conn || conn.saveData) return false;
+  if (typeof conn.type !== 'string') return false;
+  return conn.type !== 'cellular' && conn.type !== 'none' && conn.type !== 'unknown';
+}
+
+function getDownloadProfile(): DownloadProfile {
   const effectiveType = getConnection()?.effectiveType;
   if (effectiveType === 'slow-2g' || effectiveType === '2g') {
     return { streams: 2, streamBytes: 1_000_000, maxTotalBytes: 2_000_000 };
@@ -81,12 +98,15 @@ async function measureLatency(): Promise<{ rttMs: number; jitterMs: number }> {
   return { rttMs: Math.round(avg), jitterMs: Math.round(jitter) };
 }
 
-async function measureDownload(): Promise<WindowedMbpsResult> {
-  const { streams, streamBytes, maxTotalBytes } = getDownloadProfile();
+async function measureDownload(
+  profile: DownloadProfile = getDownloadProfile(),
+): Promise<WindowedMbpsResult & { elapsedFromFirstByteMs: number }> {
+  const { streams, streamBytes, maxTotalBytes } = profile;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), MAX_DURATION_MS);
   const chunks: DownloadChunk[] = [];
   let firstByteAt: number | null = null;
+  let lastByteAt: number | null = null;
   let totalBytes = 0;
   let capReached = false;
 
@@ -94,6 +114,7 @@ async function measureDownload(): Promise<WindowedMbpsResult> {
     if (len <= 0) return false;
     const now = performance.now();
     if (firstByteAt === null) firstByteAt = now;
+    lastByteAt = now;
     totalBytes += len;
     chunks.push({ t: now, bytes: len });
     const usefulElapsed = now - (firstByteAt + WARMUP_MS);
@@ -140,7 +161,12 @@ async function measureDownload(): Promise<WindowedMbpsResult> {
     window.clearTimeout(timer);
   }
 
-  return windowedMbps(chunks, firstByteAt, WARMUP_MS, BUCKET_MS, capReached);
+  const elapsedFromFirstByteMs =
+    firstByteAt !== null && lastByteAt !== null ? Math.max(0, lastByteAt - firstByteAt) : 0;
+  return {
+    ...windowedMbps(chunks, firstByteAt, WARMUP_MS, BUCKET_MS, capReached),
+    elapsedFromFirstByteMs,
+  };
 }
 
 export default function NetworkTest({
@@ -190,7 +216,21 @@ export default function NetworkTest({
     let next: NetworkTestResult;
     try {
       const { rttMs, jitterMs } = await measureLatency();
-      const dl = await measureDownload();
+      let dl = await measureDownload();
+      if (dl.capReached && dl.elapsedFromFirstByteMs < EXTENDED_FAST_CAP_MS && canRunExtendedDownload()) {
+        try {
+          const extended = await measureDownload({
+            streams: 4,
+            streamBytes: 25_000_000,
+            maxTotalBytes: EXTENDED_MAX_TOTAL_BYTES,
+          });
+          if (extended.mbps !== null && classifyDownload(extended, minDownload) !== 'inconclusive') {
+            dl = extended;
+          }
+        } catch {
+          // Mantém o resultado da primeira rodada se a rodada estendida falhar.
+        }
+      }
       const classification = classifyDownload(dl, minDownload);
       if (classification === 'inconclusive' || dl.mbps === null) {
         next = {
@@ -208,6 +248,7 @@ export default function NetworkTest({
           mbps: dl.mbps,
           rttMs,
           jitterMs,
+          capReached: dl.capReached,
           ...(downloadOk && latencyHigh
             ? { reason: 'Tempo de resposta do servidor ou variação acima do recomendado.' }
             : {}),
@@ -273,9 +314,16 @@ export default function NetworkTest({
       <div className="small" aria-live="polite">
         {result && !busy && result.status !== 'inconclusive' && (
           <div>
-            Download <b>{result.mbps} Mbps</b> · Tempo de resposta do servidor <b>{result.rttMs} ms</b>{' '}
+            Download{' '}
+            <b>{result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b> · Tempo de resposta do servidor{' '}
+            <b>{result.rttMs} ms</b>{' '}
             <span className="dim">(mede um pedido HTTPS até a plataforma, não é o ping do medidor de velocidade)</span> · Variação{' '}
             <b>{result.jitterMs} ms</b>
+          </div>
+        )}
+        {result && !busy && result.status !== 'inconclusive' && result.capReached && (
+          <div className="dim" style={{ marginTop: 4 }}>
+            Em conexões muito rápidas o teste termina cedo para não gastar dados — o valor acima é apenas um piso.
           </div>
         )}
         {highLatency && !busy && (
