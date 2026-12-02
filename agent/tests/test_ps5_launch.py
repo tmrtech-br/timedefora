@@ -310,3 +310,115 @@ def test_runtime_ps5_rejects_invalid_frame_with_cached_image(monkeypatch):
     with pytest.raises(Fail, match='sem vídeo'):
         ConsoleRuntime._standard_open(runtime, target, NS(), {'title': 'Gran Turismo 7'}, 'GT7')
     assert observed == [None]
+
+
+@pytest.mark.parametrize('focus,line,expected', [
+    ('Synthetic Galactic Adventure Deluxe | Avalia', 'Synthetic Galactic Adventure Deluxe | Avaliação', 'home'),
+    ('Synthetic Galactic Adventure Deluxe | Avalia', 'Synthetic Galactic Adventure Deluxe | Aval 0 1', 'home'),
+    ('Synthetic Galactic Adventure Deluxe | Avaliação', 'Synthetic Galactic Adventure Deluxe', 'home'),
+    ('Synthetic Galactic Adventure Deluxe', 'Synthetic Galactic Adventure Deluxe | Avaliação', 'home'),
+    ('Synthetic Galactic Adventure Deluxe', 'Unrelated Racing Championship', 'other'),
+    ('Synthetic Galactic Adventure 7', 'Synthetic Galactic Adventure 8', 'other'),
+    ('Synthetic Galactic Adventure', 'Synthetic Galactic Adversary', 'other'),
+    ('Jogo', 'Jogo de aventura', 'other'),
+    ('', 'Synthetic Galactic Adventure', 'other'),
+])
+def test_home_title_ocr_tail_agreement(monkeypatch, focus, line, expected):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), focus, ['Jogos', 'Mídia', line]) == expected
+
+
+@pytest.mark.parametrize('warning', vision.PS5_HOME_BLOCKED)
+def test_truncated_title_never_overrides_warning(monkeypatch, warning):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), 'Synthetic Galactic Adventure Deluxe',
+                             ['Synthetic Galactic Adventure Deluxe | Avaliação', warning]) == 'other'
+
+
+@pytest.mark.parametrize('warning', vision.PS5_HOME_BLOCKED)
+def test_warning_in_focus_cannot_disappear_with_truncation(monkeypatch, warning):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    title = 'Synthetic Galactic Adventure Deluxe'
+    assert vision.ps5_screen(capture(8), title + ' ' + warning, [title]) == 'other'
+
+
+@pytest.mark.parametrize('missing', ['tabs', 'outline', 'tiles'])
+def test_truncated_title_still_requires_home_geometry(monkeypatch, missing):
+    monkeypatch.setattr(vision, 'read_text', lambda image: [] if missing == 'tabs' else ['Jogos', 'Mídia'])
+    image = capture(8)
+    draw = ImageDraw.Draw(image)
+    if missing == 'outline':
+        draw.rectangle((100, 70, 235, 210), fill=0)
+    if missing == 'tiles':
+        draw.rectangle((240, 85, 800, 155), fill=0)
+    assert vision.ps5_screen(image, 'Synthetic Galactic Adventure Deluxe',
+                             ['Synthetic Galactic Adventure Deluxe | Avaliação']) == 'other'
+
+
+@pytest.mark.parametrize('target_is_long', [False, True])
+def test_long_title_mismatch_never_receives_cross(monkeypatch, target_is_long):
+    full = 'Synthetic Galactic Adventure Deluxe | Avaliação'
+    short = 'Synthetic Galactic Adventure Deluxe'
+    ps5 = PS5(row=['PlayStation Plus', 'PlayStation Store', full if not target_is_long else short])
+    original = ps5.ocr
+    def ocr(image):
+        if image.size == (1280, 720) and ps5.focus == 2:
+            return ['Jogos', 'Mídia', short if not target_is_long else full]
+        return original(image)
+    ps5.ocr = ocr
+    with pytest.raises(FlowError, match='não encontrado'):
+        run(monkeypatch, ps5, target=full if target_is_long else short)
+    assert not ps5.cross_names
+
+
+@pytest.mark.parametrize('guard,force', [(False, True), (True, True), (False, False)])
+def test_runtime_unknown_screen_logs_reason_and_traces_exact_frame(monkeypatch, tmp_path, caplog, guard, force):
+    from dataclasses import replace
+    from pathlib import Path
+    from test_job_isolation import runtime, target
+    from consoleagent import runtime as module
+    from consoleagent.runtime import ConsoleRuntime, Job
+
+    rt, _ = runtime(monkeypatch)
+    rt.cfg = replace(rt.cfg, screen_guard_enabled=guard)
+    ps5 = PS5('unknown')
+    image = ps5.image()
+    # O quadro posterior difere: o diagnóstico precisa salvar o quadro recusado.
+    frames = iter([NS(ok=True, image=image), NS(ok=True, image=capture(8))])
+    monkeypatch.setattr(rt.link, 'frame', lambda: next(frames))
+    monkeypatch.setattr(rt, '_bringup', lambda *args: 'conectado')
+    monkeypatch.setattr(rt, '_open_game', lambda t, j, g: ConsoleRuntime._standard_open(rt, t, j, g, 'Synthetic Game'))
+    monkeypatch.setattr(rt, 'ensure_pad', lambda: ps5)
+    monkeypatch.setattr(rt, '_release_after_failure', lambda: None)
+    monkeypatch.setattr(rt, '_end_panel_test', lambda: None)
+    monkeypatch.setattr(rt, '_schedule_idle_release', lambda j: None)
+    monkeypatch.setattr(vision, 'read_text', ps5.ocr)
+    monkeypatch.setattr(module, '__file__', str(tmp_path / 'consoleagent' / 'runtime.py'))
+    job = Job('prepare', 'synthetic', protected=True)
+    ConsoleRuntime._run(rt, replace(target(), platform='PS5'), job,
+                        {'title': 'Synthetic Game', 'title_id': 'PPSA01317', 'force': force})
+    assert job.state == 'failed'
+    assert 'PS5: tela não reconhecida' in caplog.text
+    assert not ps5.calls
+    files = list(Path(tmp_path).rglob('*.png'))
+    assert len(files) == (1 if force and not guard else 0)
+    if files:
+        assert 'unrecognized' in files[0].name
+        with Image.open(files[0]) as saved:
+            assert saved.tobytes() == image.tobytes()
+
+
+def test_runtime_untrusted_failure_does_not_log_contents(monkeypatch, caplog):
+    from test_job_isolation import runtime, target
+    from consoleagent.runtime import ConsoleRuntime, Job, Fail
+    rt, _ = runtime(monkeypatch)
+    def failed(*args):
+        raise Fail('synthetic-private-profile synthetic-secret raw OCR')
+    monkeypatch.setattr(rt, '_bringup', failed)
+    monkeypatch.setattr(rt, '_release_after_failure', lambda: None)
+    monkeypatch.setattr(rt, '_schedule_idle_release', lambda j: None)
+    ConsoleRuntime._run(rt, target(), Job('prepare', 'synthetic', protected=True), {})
+    assert 'preparação falhou' in caplog.text
+    assert 'synthetic-private-profile' not in caplog.text
+    assert 'synthetic-secret' not in caplog.text
+    assert 'raw OCR' not in caplog.text

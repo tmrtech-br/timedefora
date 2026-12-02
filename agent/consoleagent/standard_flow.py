@@ -27,6 +27,14 @@ class FlowError(Exception):
         self.seen = seen or []                   # jogos abertos no caminho: [{title_id, title_name}]
 
 
+class PS5FlowError(FlowError):
+    """Diagnóstico controlado: só frases do fluxo e título configurado, sem OCR/perfil."""
+
+    def __init__(self, message: str, image=None):
+        super().__init__(message)
+        self.image = image  # quadro recusado; persistência depende das regras do trace
+
+
 def names_match(console_name: str, wanted: str) -> bool:
     """Nome informado pelo console x nome cadastrado (ignora acentos, ®/™, maiúsculas; números precisam bater)."""
     from .vision import contains_text
@@ -340,31 +348,32 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         }
 
     if screen is None or not target or blocked(target):
-        raise FlowError('PS5: informe o nome do jogo e disponibilize a leitura da tela inicial.')
+        raise PS5FlowError('PS5: informe o nome do jogo e disponibilize a leitura da tela inicial.')
     if safe_screen and (detect or verify_profile is None):
-        raise FlowError('Inconclusivo: confirme o perfil exclusivo antes de abrir o jogo no PS5.')
+        raise PS5FlowError('Inconclusivo: confirme o perfil exclusivo antes de abrir o jogo no PS5.')
 
     def snapshot():
+        image = None
         try:
             image = screen()
             if image is None:
-                raise FlowError('PS5: tela não reconhecida; sem imagem do console.')
+                raise PS5FlowError('PS5: tela não reconhecida; sem imagem do console.')
             focus = focused_name(image, 'PS5')
             kind = ps5_screen(image, focus, read_text(image))
         except FlowError:
             raise
         except Exception as error:
-            raise FlowError('PS5: tela não reconhecida; leitura de imagem/OCR indisponível.') from error
+            raise PS5FlowError('PS5: tela não reconhecida; leitura de imagem/OCR indisponível.', image) from error
         if kind == 'other':
-            raise FlowError('PS5: tela não reconhecida (jogo/outra tela); volte à tela inicial de Jogos.')
+            raise PS5FlowError('PS5: tela não reconhecida (jogo/outra tela); volte à tela inicial de Jogos.', image)
         if safe_screen and not verify_profile():
-            raise FlowError('Inconclusivo: perfil exclusivo não confirmado no PS5.')
-        return kind, focus
+            raise PS5FlowError('Inconclusivo: perfil exclusivo não confirmado no PS5.')
+        return kind, focus, image
 
     def home():
-        kind, focus = snapshot()
+        kind, focus, image = snapshot()
         if kind != 'home':
-            raise FlowError('PS5: tela inicial não reconhecida; navegação interrompida.')
+            raise PS5FlowError('PS5: tela inicial não reconhecida; navegação interrompida.', image)
         return focus
 
     def launched():
@@ -384,7 +393,7 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         except Exception:
             return False
 
-    kind, focus = snapshot()
+    kind, focus, image = snapshot()
     if kind == 'control':
         progress('fechando a Central de Controle do PS5')
         _tap(pad, 'circle', sleep, 1)
@@ -401,10 +410,10 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         repeats = repeats + 1 if normalize(focus) == previous else 0
         if repeats >= 2:
             if normalize(focus) not in {'playstation plus', 'playstation store', 'ps plus', 'ps store', 'store'}:
-                raise FlowError('PS5: foco parado fora do começo conhecido da fileira.')
+                raise PS5FlowError('PS5: foco parado fora do começo conhecido da fileira.')
             break
     else:
-        raise FlowError('PS5: não foi possível confirmar o começo da fileira.')
+        raise PS5FlowError('PS5: não foi possível confirmar o começo da fileira.')
 
     progress('procurando o título na fileira do PS5')
     seen_names = set()
@@ -417,13 +426,13 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         if not blocked(focus) and ps5_title_matches(focus, target):
             p = _read(state, sleep)
             if p is None or p.online is not True:
-                raise FlowError('PS5: presença do perfil indisponível; abertura interrompida.')
+                raise PS5FlowError('PS5: presença do perfil indisponível; abertura interrompida.')
             if safe_screen and (p.title_id or p.title_name):
-                raise FlowError('Inconclusivo: aplicativo aberto durante o preparo seguro do PS5.')
+                raise PS5FlowError('Inconclusivo: aplicativo aberto durante o preparo seguro do PS5.')
             # A leitura de presença pode demorar: revalidar a tela imediatamente
             # antes do único X. Nenhum diálogo recebe confirmação automática.
             if not ps5_title_matches(home(), target):
-                raise FlowError('PS5: foco mudou antes da abertura; título não confirmado.')
+                raise PS5FlowError('PS5: foco mudou antes da abertura; título não confirmado.')
             _tap(pad, 'cross', sleep, 2)
             deadline = clock() + launch_timeout
             while clock() < deadline:
@@ -437,12 +446,12 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
                                             f'{p.title_name or target} ({p.title_id}) aberto pelo título no PS5.', seen)
                         result = _ready(frame_ok, sleep, settle, result)
                         if not launched():
-                            raise FlowError('PS5: abertura não confirmada após o carregamento.')
+                            raise PS5FlowError('PS5: abertura não confirmada após o carregamento.')
                         return result
                 sleep(2)
-            raise FlowError('PS5: abertura não confirmada pelo console; nenhum outro X foi enviado.')
+            raise PS5FlowError('PS5: abertura não confirmada pelo console; nenhum outro X foi enviado.')
         _tap(pad, 'dpad_right', sleep)
-    raise FlowError(f'PS5: jogo "{target}" não encontrado na fileira da tela inicial (até {limit} itens).')
+    raise PS5FlowError(f'PS5: jogo "{target}" não encontrado na fileira da tela inicial (até {limit} itens).')
 
 
 class NotHome(Exception):
