@@ -161,14 +161,16 @@ grep -m1 'session id' "$S/codex.log"; cat "$S/codex-final.txt" 2>/dev/null || ta
 - `already has an active writer`: pedir para fechar o painel do Codex; não matar processos sem autorização.
 - Falha do MCP `codex-cli` não impede nada: usar a CLI. Log: `%LOCALAPPDATA%\claude-cli-nodejs\Cache\<projeto>\mcp-logs-codex-cli\`.
 
-**Antigravity** (`agy` em `%LOCALAPPDATA%gyin`, versão 1.5.22). Dois perfis de chamada, porque no modo headless um bloqueia o outro (verificado em 2026-12-02):
+**Antigravity** (`agy` em `%LOCALAPPDATA%\agy\bin`, versão 1.5.22). Dois perfis de chamada, porque no modo headless um bloqueia o outro (verificado em 2026-12-02):
 
 ```bash
 export PATH="$PATH:$(cygpath "$LOCALAPPDATA")/agy/bin"
 # A) EDITAR arquivos (sem comandos): --mode accept-edits
-cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium --mode accept-edits \n  --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
+cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium --mode accept-edits \
+  --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
 # B) RODAR comandos (testes, git, gh, investigação): SEM --mode (modo padrão), sem permissão de escrita
-cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium \n  --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
+cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium \
+  --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
 rc=$?; head -c 1500 "$S/agy.json"; tail -3 "$S/agy.err"; exit $rc
 ```
 
