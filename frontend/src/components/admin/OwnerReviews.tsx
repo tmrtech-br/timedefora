@@ -312,15 +312,13 @@ export default function OwnerReviews() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
-      <section className="card stack">
-        <div className="grid2">
-          <Field label="Buscar cadastro"><input type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
-          <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Todas</option>
-            {Object.entries(REVIEW_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select></Field>
-        </div>
-        <div className="row"><button className="btn" onClick={() => { void list.reload(); void detections.reload(); }}>Atualizar status</button>
+      <section className="card review-filters">
+        <Field label="Buscar cadastro"><input type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
+        <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">Todas</option>
+          {Object.entries(REVIEW_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></Field>
+        <div className="row review-filter-actions"><button className="btn" onClick={() => { void list.reload(); void detections.reload(); }}>Atualizar status</button>
           {(status || query) && <button className="btn" onClick={() => { setQuery(''); setStatus(''); }}>Limpar filtros</button>}</div>
       </section>
       {list.error && <Alert inline kind="error">{list.error.message}</Alert>}
