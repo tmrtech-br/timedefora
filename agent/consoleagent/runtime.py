@@ -1035,6 +1035,18 @@ class ConsoleRuntime:
         from .standard_flow import FlowError, PS5FlowError, open_game
         lan = System(t, self.d.discover) if (t.local_host or t.direct) else None
         state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None, lan)
+        app_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_app_presence_enabled', False)
+        app = None
+        references = []
+        if app_enabled:
+            from .presence_app import AppPresence
+            from .vision import decode_reference
+            app = AppPresence(t.psn_account_id)
+            for name, data in ((game.get('launch') or {}).get('images') or {}).items():
+                try:
+                    references.append(decode_reference(name, data))
+                except Exception:
+                    raise Fail('PS5: imagem de referência inválida; revise o cadastro.') from None
 
         def progress(step: str) -> None:
             j.step = f'"{title}": {step}'
@@ -1074,9 +1086,24 @@ class ConsoleRuntime:
                           title_name=str(game.get('title_name') or game.get('title') or ''),
                           platform=t.platform,
                           safe_screen=self.cfg.screen_guard_enabled,
+                          app_presence_enabled=app_enabled, app_presence=app,
+                          screen_timeout=getattr(self.cfg, 'ps5_screen_timeout_seconds', 120.0),
+                          game_references=references,
                           verify_profile=lambda: self._verify_menu_profile(t))
         except FlowError as e:
             j.data = {'seen': e.seen}
+            if app_enabled:
+                j.data.update(confirmation_source=getattr(e, 'confirmation_source', ''),
+                              fallback_reason=getattr(e, 'fallback_reason', ''))
+                if game.get('detect'):
+                    from .vision import png_base64
+                    image = getattr(e, 'image', None)
+                    if image is not None:
+                        image = image.copy()
+                        image.thumbnail((640, 360))
+                        j.data['screenshot'] = png_base64(image)
+                    else:
+                        j.data['screenshot'] = self._evidence()
             failure = Fail(str(e))
             if isinstance(e, PS5FlowError):
                 failure.diagnostic_message = str(e)
@@ -1084,6 +1111,8 @@ class ConsoleRuntime:
                     trace('unrecognized', e.image)
             raise failure from e
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
+        if app_enabled:
+            j.data.update(confirmation_source=r.confirmation_source, fallback_reason=r.fallback_reason)
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
             self._sleep(8)                      # o jogo sai da tela preta de carregamento

@@ -200,6 +200,32 @@ def contains_text(screen_text: str, wanted: str) -> bool:
     return False
 
 
+def ps5_game_title_matches(lines: list[str], wanted: str) -> bool:
+    """OCR dentro do jogo: poucas letras ausentes; não serve para autorizar X.
+
+    Menus podem omitir o número da edição. Número presente divergente recusa.
+    Não aceita palavras curtas soltas ou extensões de outra edição do título.
+    """
+    from difflib import SequenceMatcher
+    target = normalize(wanted)
+    if target and any(normalize(line) == target for line in lines):
+        return True
+    letters = re.sub(r'\d', '', target).strip()
+    if len(letters.replace(' ', '')) < 8:
+        return False
+    for line in lines:
+        value = normalize(line)
+        digits = re.findall(r'\d+', value)
+        if digits and digits != re.findall(r'\d+', target):
+            continue
+        value = re.sub(r'\d', '', value).strip()
+        # Somente supressões pequenas; evita aceitar sufixos Prologue/Deluxe.
+        a, b = value.replace(' ', ''), letters.replace(' ', '')
+        if 0 <= len(b) - len(a) <= 2 and SequenceMatcher(None, a, b).ratio() >= 0.88:
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- OCR
 _engine = None
 
