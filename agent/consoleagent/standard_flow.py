@@ -157,7 +157,8 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               launch_timeout: float = 25.0, trace: Callable[[str], None] | None = None,
               screen: Callable[[], object] | None = None, read_name: Callable[[], str] | None = None,
               read_screen: Callable[[], list[str]] | None = None,
-              title_name: str = '') -> FlowResult:
+              title_name: str = '', safe_screen: bool = False,
+              verify_profile: Callable[[], bool] | None = None) -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). Com detect=True, procura pelo nome (`expected_name`) abrindo os últimos jogos
     usados, um ícone por vez (fecha o errado e tenta o próximo), e informa o código; sem nome, aceita o 1º que abrir."""
     global _trace
@@ -167,6 +168,11 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         raise FlowError('Código do jogo (CUSA/PPSA) não informado: reconheça o jogo no menu Roteiros.')
     if not state.available:
         raise FlowError('Sem como ler o estado do console (conta PSN não vinculada e console fora da rede local).')
+
+    if safe_screen:
+        return _safe_open(pad, state, frame_ok, expected, title_name or expected_name,
+                          read_name, read_screen, verify_profile, sleep, clock,
+                          max_tiles, settle, launch_timeout, detect)
 
     progress('lendo o estado do console')
     p = _read(state, sleep)
@@ -513,3 +519,52 @@ def _ready(frame_ok: Callable[[], bool], sleep: Callable, settle: float, result:
             return result
         sleep(3)
     raise FlowError(f'{result.title_id} aberto, mas sem imagem do console depois do carregamento.')
+
+
+def _safe_open(pad, state, frame_ok, expected, title, read_name, read_screen,
+               verify_profile, sleep, clock, max_tiles, settle, launch_timeout, detect):
+    """F3: somente menu reconhecido sem aplicação aberta; sem PS/fechar/OK cego."""
+    from .vision import ps4_home_screen
+    from .screen_guard import classify_screen
+
+    def inconclusive():
+        raise FlowError('Inconclusivo: confirme o perfil exclusivo no menu, sem jogo ou aviso aberto.')
+
+    if detect or not expected or not title or read_name is None or read_screen is None:
+        inconclusive()
+    previous = None
+    for tile in range(max_tiles + 2):
+        p = state.read()
+        if p is None or p.online is not True or p.title_id:
+            inconclusive()  # inclusive o mesmo jogo; presença não prova perfil
+        focus, lines = read_name(), read_screen()
+        # Uma assinatura de aviso prevalece até sobre o ícone/título esperado.
+        if not ps4_home_screen(focus, lines):
+            inconclusive()
+        if verify_profile is None or not verify_profile():
+            inconclusive()
+        if previous == focus:
+            inconclusive()
+        if names_match(focus, title):
+            pad.press('cross', HOLD)  # apenas no ícone do título confirmado
+            deadline = clock() + launch_timeout
+            while clock() < deadline:
+                sleep(2)
+                lines = read_screen()
+                kind = classify_screen(lines, title)
+                if kind == 'TELA_DE_SISTEMA':
+                    inconclusive()
+                p = state.read()
+                if p and p.title_id and p.title_id != expected:
+                    inconclusive()
+                if p and p.title_id == expected:
+                    sleep(settle)
+                    if frame_ok() and classify_screen(read_screen(), title) == 'JOGO_ESPERADO':
+                        return FlowResult(expected, p.title_name, 'menu', tile,
+                                          'Jogo e perfil confirmados no preparo seguro.')
+                    inconclusive()
+            inconclusive()
+        previous = focus
+        pad.press('dpad_right', HOLD)
+        sleep(1)
+    inconclusive()

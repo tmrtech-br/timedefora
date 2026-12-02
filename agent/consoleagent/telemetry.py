@@ -19,6 +19,14 @@ def event(action, *, console_id='', slug='', reservation_id='', session_id='', r
              _label(session_id, 8), _label(result))
 
 
+def profile_observed(result, names):
+    """Evento interno; nunca anexar nomes a mensagens ou respostas ao cliente."""
+    import json
+    # JSON escapa novas linhas/controles; tamanho limitado, sem OCR da tela inteira.
+    LOG.info('event=profile.observed result=%s names=%s', _label(result),
+             json.dumps([str(n)[:80] for n in names[:8]], ensure_ascii=True))
+
+
 def resume_skipped(reason, *, focus='', expected=''):
     """Diagnóstico no agent.log sem gravar texto arbitrário de OCR/perfil."""
     from .vision import normalize
