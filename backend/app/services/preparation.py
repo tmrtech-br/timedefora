@@ -18,12 +18,13 @@ import time
 from datetime import timedelta
 
 from psycopg.errors import ExclusionViolation, LockNotAvailable
+from psycopg.types.json import Jsonb
 
 from ..core import timeutil
 from ..core.db import insert, tx
 from ..core.errors import AppError
 from ..gamebridge import AdapterError, get_adapter
-from . import agent_audit, agent_capacity, console_power, maintenance, notifications, scheduling
+from . import agent_audit, agent_capacity, console_power, maintenance, notifications, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings
 
@@ -119,9 +120,21 @@ def _claim(conn, reservation_id, n):
         defer_for_maintenance(conn, r, n)
         return 'failed'
     p = _row(conn, r, n)
+    ref = console_ref(conn, r['console_id'])
+    if p['status'] == 'ready' and profile_guard.enabled(ref):
+        check = p.get('profile_check')
+        generation = check.get('generation') if isinstance(check, dict) else None
+        if not profile_guard.valid_proof(check, ref.settings.get('profile_version'), generation, n):
+            conn.execute("""update console_preparations set status='pending',profile_check=null,ready_at=null,
+                            last_message='Prova de perfil vencida. Aguardando novo preparo seguro.' where id=%s""", (p['id'],))
+            p = {**p, 'status': 'pending', 'profile_check': None}
     if p['status'] != 'pending':
         return p['status']
     if n < r['starts_at'] - lead(conn):
+        return 'pending'
+    if profile_guard.enabled(ref) and n < r['starts_at']:
+        # F3A só aceita início até 30s depois da prova. Acordar/abrir antes consumiria
+        # essa janela; o preparo protegido usa a tolerância PSN e o relógio já existente.
         return 'pending'
     limit = deadline(conn, r)
     if n >= limit:
@@ -139,7 +152,6 @@ def _claim(conn, reservation_id, n):
         return 'pending'
     from . import launch_scripts
 
-    ref = console_ref(conn, r['console_id'])
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
     try:
         payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id'])}
@@ -166,6 +178,15 @@ def _finish(conn, r, p, adapter, res, error, n):
     if agent_id:
         agent_capacity.lock_agent(conn, agent_id)
     limit = deadline(conn, r)
+    ref = console_ref(conn, r['console_id'])
+    if error is None and profile_guard.enabled(ref):
+        check = res.data.get('profile_check') if isinstance(res.data, dict) else None
+        generation = check.get('generation') if isinstance(check, dict) else None
+        if (res.simulated or not ref.settings.get('profile_name_unique')
+                or not profile_guard.valid_proof(check, ref.settings.get('profile_version'), generation, n)):
+            error = AdapterError('profile_unconfirmed', 'Perfil divergente ou inconclusivo. Volte ao perfil cadastrado e refaça o preparo seguro.')
+        elif res.ok:
+            conn.execute('update console_preparations set profile_check=%s where id=%s', (Jsonb(check), p['id']))
     if error is None:
         if res.ok and (adapter.simulated or not res.simulated):
             if n >= limit:
@@ -208,6 +229,7 @@ def ensure_now(reservation_id) -> str:
     res = error = None
     try:
         res = adapter.prepare_console(ref, payload)
+        profile_guard.require_prepared(adapter, ref, res)
     except AdapterError as exc:
         error = exc
 
@@ -216,7 +238,8 @@ def ensure_now(reservation_id) -> str:
         try:
             result = _persist_attempt(reservation_id, original, adapter, ref, attempt, res, error)
             if result == 'discarded':
-                console_power.standby_after_cancel(original['console_id'], reservation_id)
+                if not profile_guard.enabled(ref):
+                    console_power.standby_after_cancel(original['console_id'], reservation_id)
                 return 'failed'
             if result is not None:
                 return result

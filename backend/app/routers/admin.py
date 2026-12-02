@@ -2823,7 +2823,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
     return {'ok': True}
 
 
-CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps'}
+CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
 
 
 @router.get('/settings')
@@ -2895,6 +2895,13 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             known = {r['code'] for r in conn.execute('select code from platforms').fetchall()}
             if not all(isinstance(v, str) and v in known for v in body.value):
                 raise unprocessable('validation_error', 'Plataforma desconhecida.')
+        if key == 'screen_guard_enabled' and body.value != get_settings(conn)['screen_guard_enabled']:
+            # Serializa com join/preparo antes de trocar o contrato global.
+            conn.execute('select id from consoles order by id for update')
+            if one(conn, """select 1 from game_sessions where status in ('ready','active')
+                union all select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+                where p.attempt_until>clock_timestamp() or (p.status='ready' and r.status in ('confirmed','active')) limit 1"""):
+                raise conflict('console_busy', 'Aguarde o fim das sessões e preparos para alterar a proteção de perfil.')
         occupancy_before = {}
         if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
             agents = all_(conn, 'select id from console_agents order by id')

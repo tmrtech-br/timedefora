@@ -16,7 +16,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
     token = None
     if row and row['outbound_token_enc']:
         token = security.decrypt(row['outbound_token_enc'])
-    return ConsoleRef(console_id=str(row['console_pk']) if row else str(console_id), platform_code=row['platform_code'] if row else '',
+    ref = ConsoleRef(console_id=str(row['console_pk']) if row else str(console_id), platform_code=row['platform_code'] if row else '',
                       method=(row['method'] if row and row['method'] else 'unconfigured'),
                       agent_endpoint=row['endpoint_url'] if row else None, agent_token=token,
                       internal_host=row['internal_host'] if row else None,
@@ -26,3 +26,12 @@ def console_ref(conn, console_id) -> ConsoleRef:
                                                        'network_route', 'public_host', 'public_port', 'console_identifier',
                                                         'psn_account_id', 'psn_device_uid', 'standby_after_session',
                                                         'keep_awake_minutes')} if row else {})
+    from .settings_store import get_settings
+    from .profile_guard import profile_target
+    if get_settings(conn).get('screen_guard_enabled') is True:
+        profile = conn.execute('''select p.*, d.profile_version, d.profile_expired_at
+            from physical_console_devices d left join console_profiles p
+              on p.physical_device_id=d.id and p.is_current and p.profile_kind='padrao'
+            where d.id=%s''', (row['physical_device_id'] if row else None,)).fetchone()
+        ref.settings.update(screen_guard_enabled=True, **profile_target(profile))
+    return ref

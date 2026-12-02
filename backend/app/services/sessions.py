@@ -14,7 +14,7 @@ from ..core import security, timeutil
 from ..core.db import audit_event, insert, tx
 from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
-from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling
+from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (apply_console_status, resolve_console_outages, lock_session,
@@ -34,7 +34,16 @@ def prepare_session(conn, r: dict) -> dict:
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
     if s:
+        if s.get('profile_guard_enabled'):
+            if s.get('profile_interrupted_at'):
+                raise conflict('profile_interrupted', 'Sessão interrompida pela proteção de perfil. Aguarde a equipe.')
+            ref = console_ref(conn, r['console_id'])
+            check = profile_guard.preparation_proof(conn, r['id'], ref, active=s['status'] == 'active')
+            if check['generation'] != s['profile_generation'] or check['profile_version'] != s['profile_version']:
+                raise conflict('profile_unconfirmed', 'O preparo pertence a outra geração da sessão.')
         return s
+    ref = console_ref(conn, r['console_id'])
+    proof = profile_guard.preparation_proof(conn, r['id'], ref) if profile_guard.enabled(ref) else None
     # Relê a reserva: a preparação pode ter empurrado o fim (o tempo só conta com o console pronto).
     r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
     # Fim empurrado = contrato começa quando o console ficou pronto (sem empurrão: o próprio início da reserva).
@@ -49,7 +58,10 @@ def prepare_session(conn, r: dict) -> dict:
     s = insert(conn, 'game_sessions', {
         'reservation_id': r['id'], 'user_id': r['user_id'], 'console_id': r['console_id'], 'status': 'ready',
         'adapter_method': method['method'] if method else 'unconfigured', 'released_at': timeutil.now(),
-        'contract_starts_at': starts, 'contract_ends_at': r['ends_at']})
+        'contract_starts_at': starts, 'contract_ends_at': r['ends_at'],
+        'profile_guard_enabled': proof is not None, 'profile_version': proof['profile_version'] if proof else None,
+        'profile_generation': proof['generation'] if proof else None,
+        'profile_proof_at': proof['at'] if proof else None})
     conn.execute("update reservations set status='active' where id=%s", (r['id'],))
     _event(conn, s['id'], 'console_released')
     return s
@@ -113,12 +125,23 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         conn.execute("""update game_sessions set status='active', input_device=%s, first_connected_at=coalesce(first_connected_at,%s),
                         last_connected_at=%s where id=%s""", (input_device, n, n, s['id']))
         _event(conn, s['id'], 'joined', {'input_device': input_device})
-        ref = console_ref(conn, r['console_id'])
+        ref = profile_guard.bind_session(console_ref(conn, r['console_id']), s)
     adapter = get_adapter(ref.method)
     try:
         stream = adapter.start_stream(ref, str(s['id']))
     except AdapterError as e:
         with tx() as conn:
+            if s.get('profile_guard_enabled'):
+                conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='profile_unconfirmed'
+                                where session_id=%s and revoked_at is null""", (timeutil.now(), s['id']))
+                conn.execute('''update console_preparations set profile_check=null,
+                                last_message='Entrada bloqueada: refaça o preparo seguro do perfil.'
+                                where reservation_id=%s''', (s['reservation_id'],))
+                if s['status'] == 'ready':
+                    conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null
+                                    where id=%s and profile_interrupted_at is null""", (s['id'],))
+                conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='profile_unconfirmed'
+                                where id=%s""", (timeutil.now(), connection['id']))
             _event(conn, s['id'], 'stream_error', {'code': e.code})
             insert(conn, 'service_incidents', {'console_id': r['console_id'], 'reservation_id': r['id'], 'kind': 'stream_failure',
                                                'description': f'Falha ao iniciar stream: {e.code}'})
@@ -136,6 +159,13 @@ def _token_session(conn, session_id, token: str) -> dict:
         raise forbidden('Token de controle inválido.', code='invalid_input_token')
     if t['revoked_at'] or t['expires_at'] <= n or t['s_status'] != 'active' or t['contract_ends_at'] <= n:
         raise forbidden('Controle revogado: sessão encerrada ou token expirado.', code='input_revoked')
+    s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
+    if s.get('profile_interrupted_at'):
+        raise forbidden('Controle bloqueado pela proteção de perfil.', code='input_revoked')
+    if s.get('profile_guard_enabled'):
+        ref = console_ref(conn, t['console_id'])
+        if (not ref.settings.get('profile_name_unique') or ref.settings.get('profile_version') != s['profile_version']):
+            raise forbidden('Perfil aprovado alterado. Acesso bloqueado.', code='input_revoked')
     return t
 
 
@@ -146,7 +176,8 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
     security.rate_limit(f'webrtc:{session_id}', 20, 60)
     with tx() as conn:
         t = _token_session(conn, session_id, token)
-        ref = console_ref(conn, t['console_id'])
+        s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
+        ref = profile_guard.bind_session(console_ref(conn, t['console_id']), s)
         max_kbps = int(get_settings(conn).get('player_video_max_kbps') or 4000)   # Parâmetros do painel
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
@@ -156,7 +187,7 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         try:
             res = adapter.webrtc_offer(ref, str(session_id), agent_offer, max_kbps)
         except AdapterError as e:
-            if e.code != 'input_revoked':
+            if e.code != 'input_revoked' or profile_guard.enabled(ref):
                 raise
             # O agente perdeu a associação com a sessão (reinício, queda da conexão com o console…). O token acabou
             # de ser validado aqui — a API é a autoridade —, então reativa a sessão no agente e tenta uma vez mais.
@@ -177,13 +208,14 @@ def send_input(session_id, token: str, command: dict) -> dict:
         t = _token_session(conn, session_id, token)
         if str((command or {}).get('name', '')).lower() == 'share' and not get_settings(conn).get('share_button_enabled', False):
             raise AppError(400, 'blocked_command', 'O botão Share está bloqueado nesta plataforma.')
-        ref = console_ref(conn, t['console_id'])
+        s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
+        ref = profile_guard.bind_session(console_ref(conn, t['console_id']), s)
     adapter = get_adapter(ref.method)
     try:
         try:
             res = adapter.send_input(ref, str(session_id), command)
         except AdapterError as e:
-            if e.code != 'input_revoked':
+            if e.code != 'input_revoked' or profile_guard.enabled(ref):
                 raise
             # Token válido aqui (autoridade é a API): o agente só perdeu a associação — reativa e reenvia uma vez.
             adapter.start_stream(ref, str(session_id))
@@ -196,6 +228,8 @@ def send_input(session_id, token: str, command: dict) -> dict:
 
 def should_standby(conn, ref, s: dict) -> bool:
     """Hibernar ao fim da sessão: parâmetros globais + cadastro do console, sem reserva começando em breve."""
+    if s.get('profile_interrupted_at'):
+        return False  # D1: apenas soltar a conexão; não interferir no console de outro perfil
     return console_power.should_standby(conn, ref, s['console_id'], exclude_session=s['id'],
                                         exclude_reservation=s['reservation_id'])
 
@@ -206,6 +240,8 @@ def _continue_with_next(conn, s: dict, n):
     A próxima reserva é antecipada para começar agora (com os minutos dela), marcada como pronta sem nova
     preparação (o console já está com o jogo aberto) e a sessão é liberada. A tela do jogador entra sozinha nela.
     """
+    if s.get('profile_guard_enabled'):
+        return None  # outra reserva exige preparo próprio; prova não é transferível entre sessões
     r1 = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
     r2 = conn.execute('''select * from reservations where user_id=%s and console_id=%s and game_id=%s and id<>%s
                          and status='confirmed' and starts_at >= %s and starts_at <= %s
@@ -395,6 +431,9 @@ def session_state(user, session_id) -> dict:
     except AdapterError:
         metrics = None
     return {'id': str(s['id']), 'status': s['status'], 'game': s['title'], 'slug': s['slug'], 'console': s['console_name'],
+            **({'profile_state': 'interrompida' if s.get('profile_interrupted_at') else None,
+                'profile_unavailable_since': s['profile_unavailable_since'].isoformat() if s.get('profile_unavailable_since') else None}
+               if s.get('profile_guard_enabled') else {}),
             'reservation_code': s['code'], 'reservation_id': str(s['reservation_id']), 'contract_starts_at': s['contract_starts_at'].isoformat(),
             'contract_ends_at': s['contract_ends_at'].isoformat(), 'server_time': n.isoformat(),
             'remaining_seconds': max(0, int((s['contract_ends_at'] - n).total_seconds())) if s['status'] in ('ready', 'active') else 0,
