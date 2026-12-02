@@ -1,0 +1,27 @@
+.panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel input:not([type='checkbox']), .panel select, .panel textarea {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.panel button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.confirmation input {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}

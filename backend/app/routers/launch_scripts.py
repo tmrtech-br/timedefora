@@ -11,6 +11,7 @@ from ..core.deps import Principal, require_role
 from ..core.errors import conflict, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..services import launch_scripts as ls
+from ..services.console_profiles import lock_material_version, guard_material, guard_profile
 from ..services.consoles import console_ref
 from .common import jsonable
 from .owner import enrolled_owner, require_connection_tested
@@ -21,11 +22,13 @@ OPERATOR = require_role('operator')
 
 
 class ScriptIn(BaseModel):
+    expected_profile_version: int | None = Field(default=None, ge=0)
     steps: list[str] = Field(default_factory=list, max_length=ls.MAX_STEPS)
     images: dict[str, dict] = Field(default_factory=dict)
 
 
 class TitleIn(BaseModel):
+    expected_profile_version: int | None = Field(default=None, ge=0)
     from_detection: bool = False             # confirma o jogo achado pelo "Reconhecer": o print vem direto do agente
     title_id: str = Field(pattern=r'^[A-Za-z]{4}\d{5}(_\d{2})?$')
     title_name: str = Field(default='', max_length=120)
@@ -41,6 +44,7 @@ class StartIn(BaseModel):
 
 
 class TestIn(BaseModel):
+    expected_profile_version: int | None = Field(default=None, ge=0)
     start: Literal['auto', 'welcome', 'menu'] = 'auto'
     steps: list[str] | None = None            # roteiro ainda não salvo (rascunho na tela); senão o salvo
     images: dict[str, dict] | None = None
@@ -90,14 +94,16 @@ def _save(console_id: UUID, game_id: UUID, body: ScriptIn, p: Principal, owner_i
     steps, images = ls.validate(body.steps, body.images)
     with tx(p.user_id) as conn:
         _console(conn, console_id, owner_id)
+        profile_version = lock_material_version(conn, console_id, body.expected_profile_version)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         _linked_game(conn, console_id, game_id)
         from psycopg.types.json import Jsonb
-        conn.execute('''insert into game_launch_scripts(console_id, game_id, steps, images, updated_by, updated_at)
-                        values (%s,%s,%s,%s,%s,%s) on conflict (console_id, game_id) do update
-                        set steps=excluded.steps, images=excluded.images, updated_by=excluded.updated_by, updated_at=excluded.updated_at''',
-                     (console_id, game_id, Jsonb(steps), Jsonb(images), p.user_id, timeutil.now()))
+        conn.execute('''insert into game_launch_scripts(console_id, game_id, steps, images, updated_by, updated_at, profile_version)
+                        values (%s,%s,%s,%s,%s,%s,%s) on conflict (console_id, game_id) do update
+                        set steps=excluded.steps, images=excluded.images, updated_by=excluded.updated_by,
+                            updated_at=excluded.updated_at,profile_version=excluded.profile_version''',
+                     (console_id, game_id, Jsonb(steps), Jsonb(images), p.user_id, timeutil.now(), profile_version))
         audit_event(conn, 'console.launch_script_saved', 'consoles', console_id,
                     details={'game_id': str(game_id), 'steps': len(steps), 'images': sorted(images)})
     return {'ok': True, 'steps': steps}
@@ -122,6 +128,7 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
     shot = _evidence(console_id, code) if body.from_detection else None
     with tx(p.user_id) as conn:
         _console(conn, console_id, owner_id)
+        lock_material_version(conn, console_id, body.expected_profile_version)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         _linked_game(conn, console_id, game_id)
@@ -134,6 +141,7 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
                         values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,null,%s,%s,null) on conflict (console_id, game_id) do update
                         set title_id=excluded.title_id, title_name=excluded.title_name, settle_seconds=excluded.settle_seconds,
                             updated_by=excluded.updated_by, updated_at=excluded.updated_at,
+                            profile_version=excluded.profile_version,
                             evidence_png=excluded.evidence_png, detected_at=excluded.detected_at, detected_by=excluded.detected_by,
                             detection_submitted_at=null, detection_approved_at=excluded.detection_approved_at,
                             detection_approved_by=excluded.detection_approved_by, detection_notes=null''',
@@ -175,6 +183,7 @@ def _submit_detections(console_id: UUID, p: Principal):
 
 
 class DetectionReviewIn(BaseModel):
+    expected_profile_version: int | None = Field(default=None, ge=0)
     approve: bool
     notes: str = Field(default='', max_length=500)
 
@@ -182,6 +191,7 @@ class DetectionReviewIn(BaseModel):
 def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, p: Principal):
     with tx(p.user_id) as conn:
         _console(conn, console_id, None)
+        lock_material_version(conn, console_id, body.expected_profile_version)
         row = one(conn, 'select title_id from game_launch_scripts where console_id=%s and game_id=%s', (console_id, game_id))
         if not row or not row['title_id']:
             raise conflict('game_not_detected', 'Este jogo ainda não foi reconhecido no console.')
@@ -207,7 +217,9 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
             require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
         adapter, ref = _agent(conn, console_id, 'script_test')
-        payload = ls.game_payload(conn, console_id, game)
+        # Detecção precisa funcionar sem consumir título/roteiro da versão anterior.
+        from ..services.settings_store import get_settings
+        payload = {'max_tiles': int(get_settings(conn).get('game_detect_max_tiles', 5) or 5)}
     return _call(adapter.script_test, ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
                                             'detect': True, 'max_tiles': payload['max_tiles'], 'start': start})
 
@@ -222,11 +234,12 @@ def _delete(console_id: UUID, game_id: UUID, p: Principal, owner_id: str | None)
 
 def _agent(conn, console_id: UUID, action: str):
     """Adaptador do console para testar/capturar; nunca com jogador no console."""
-    if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (console_id,)):
+    guard_profile(conn, console_id)
+    if one(conn, "select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')", (console_id,)):
         raise conflict('session_active', 'Há uma sessão de jogo em andamento neste console. Teste o roteiro depois.')
     # Reserva cancelada deixa a preparação 'pending' para trás: só vale a de reserva ainda confirmada.
     if one(conn, """select 1 from console_preparations p join reservations r on r.id=p.reservation_id
-                    where p.console_id=%s and p.status='pending' and r.status='confirmed'""", (console_id,)):
+                    where p.console_id in (select public.physical_console_ids(%s)) and p.status='pending' and r.status='confirmed'""", (console_id,)):
         raise conflict('preparing', 'O console está sendo preparado para uma reserva. Teste o roteiro depois.')
     ref = console_ref(conn, console_id)
     if not ref.agent_endpoint or ref.method == 'unconfigured':
@@ -250,10 +263,14 @@ def _call(fn, *args):
 def _test(console_id: UUID, game_id: UUID, body: TestIn, owner_id: str | None):
     with tx() as conn:
         _console(conn, console_id, owner_id)
+        version = lock_material_version(conn, console_id, body.expected_profile_version)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
         if body.steps is not None:
+            if version:
+                # Rascunhos explícitos podem ser retestados; jamais buscar o config.json antigo.
+                guard_material(conn, console_id, {'profile_version': version, 'steps': body.steps})
             steps, images = ls.validate(body.steps, body.images or {})
             launch = {'steps': steps, 'images': images}
             payload = {'id': str(game['id']), 'slug': game['slug'], 'title': game['title'], 'launch': launch}

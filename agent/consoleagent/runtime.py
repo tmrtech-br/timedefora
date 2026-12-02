@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import discovery
 from .chiaki import ChiakiError
@@ -54,6 +54,9 @@ class Target:
     expected_account_id: str = field(default='', repr=False)
     approved_mac: str = field(default='', repr=False)
     approved_duid: str = field(default='', repr=False)
+    expected_profile_name: str = field(default='', repr=False)
+    profile_version: int = 0
+    profile_name_unique: bool = False
 
     @property
     def direct(self) -> bool:
@@ -96,6 +99,9 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  expected_profile_name=str(t.get('expected_profile_name') or ''),
+                  profile_version=t.get('profile_version', 0),
+                  profile_name_unique=t.get('profile_name_unique') is True,
                   protected_identity=protected, expected_account_id=expected_account,
                   approved_mac=str(entry.get('mac') or '') if protected else '',
                   approved_duid=str(entry.get('approved_duid') or '') if protected else '',
@@ -192,6 +198,109 @@ class ConsoleRuntime:
         self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
         self._outages_session = None
         self._recovery_at = None
+        self._screen_monitor = None
+        self._screen_interrupted = False
+        self._profile_confirmed = False
+        self._profile_proof_at = 0.0
+        self._profile_target = None
+        self._profile_verdict = 'inconclusivo'
+        self._profile_check = None
+
+    def media_allowed(self, session_id, generation):
+        """Cada track fica preso à sessão e geração que negociou, inclusive repasse."""
+        with self._lock:
+            return (session_id == self.session_id and self.link.running and
+                    (not self.cfg.screen_guard_enabled or (
+                        self._profile_confirmed and not self._screen_interrupted and
+                        generation == self.video_generation)))
+
+    def _profile_result(self, result, t=None):
+        from datetime import datetime, timezone
+        return {'status': result, 'generation': self.video_generation,
+                'at': datetime.now(timezone.utc).isoformat(),
+                'profile_version': t.profile_version if t else 0}
+
+    def _verify_menu_profile(self, t):
+        from .screen_guard import profile_verdict
+        from .vision import read_text, ps4_home_screen
+        from .telemetry import profile_observed
+        names = []
+        try:
+            image = self.link.frame().image if self._fresh_screen() else None
+            if image is not None:
+                w, h = image.size
+                # Região conservadora da barra PS4. Mais de uma linha é ambígua.
+                names = read_text(image.crop((int(w * .25), 0, int(w * .8), int(h * .16))))
+                lines = self._screen_text(image)
+                if not ps4_home_screen(self._focused_name(image), lines):
+                    names = []
+        except Exception:
+            names = []
+        verdict = profile_verdict(names, t.expected_profile_name, unique=t.profile_name_unique)
+        self._profile_verdict = verdict
+        profile_observed(verdict, names)
+        if verdict != 'confirmado':
+            return False
+        self._profile_proof_at = time.monotonic()
+        return True
+
+    def _fresh_screen(self):
+        stamp = getattr(self.link, 'last_video_at', 0.0)
+        return bool(self.link.running and stamp and 0 <= time.monotonic() - stamp <= 3)
+
+    def _interruption_profile_event(self, token, target, lines):
+        from .screen_guard import profile_verdict
+        from .vision import read_text, ps4_home_screen
+        from .telemetry import profile_observed
+        names = []
+        try:
+            image = self.link.frame().image if self._fresh_screen() else None
+            if image is not None:
+                w, h = image.size
+                if ps4_home_screen(self._focused_name(image), lines):
+                    region = (int(w * .25), 0, int(w * .8), int(h * .16))
+                else:
+                    # A bancada mostrou o nome no canto inferior direito dos avisos.
+                    region = (int(w * .7), int(h * .85), w, h)
+                names = read_text(image.crop(region))
+        except Exception:
+            names = []
+        t = target
+        verdict = profile_verdict(names, t.expected_profile_name if t else '',
+                                  unique=t.profile_name_unique if t else False)
+        profile_observed(verdict, names)
+        # Um nome igual num aviso não restaura prova nem mídia.
+        if verdict == 'divergente':
+            with self._lock:
+                if self._screen_interrupted and token == (self.session_id, self.video_generation):
+                    self._profile_check = self._profile_result(verdict, t)
+
+    def _poll_screen(self):
+        if not self.cfg.screen_guard_enabled:
+            return
+        # OCR fora do lock de entrada; a amostra só vale para a mesma sessão/geração.
+        with self._lock:
+            token = (self.session_id, self.video_generation, self._screen_monitor)
+            if not token[0] or token[2] is None or self._screen_interrupted:
+                return
+        lines = self._screen_text()
+        interrupted = False
+        with self._lock:
+            if token != (self.session_id, self.video_generation, self._screen_monitor):
+                return
+            if token[2].observe(lines, time.monotonic()):
+                self._screen_interrupted = True
+                self._profile_confirmed = False
+                self.ready_game = self.ready_identity = None
+                self.video_generation += 1
+                self._profile_check = self._profile_result('inconclusivo', self._profile_target)
+                self._drop_pad()
+                self._job_event('session.screen_interrupted', result='inconclusivo')
+                interrupted = True
+                interruption_token = (self.session_id, self.video_generation)
+                target = self._profile_target
+        if interrupted:
+            self._interruption_profile_event(interruption_token, target, lines)
 
     @property
     def link(self):
@@ -224,6 +333,8 @@ class ConsoleRuntime:
         with self._lock:
             now = time.monotonic()
             streaming = self.streaming and not (self.job and self.job.reconnect_session and self.job.state == 'running')
+            if self.cfg.screen_guard_enabled:
+                streaming = streaming and self._profile_confirmed and not self._screen_interrupted
             last = getattr(self.link, 'last_video_at', 0.0) or 0.0
             if streaming:
                 self._last_video_at = last or now
@@ -245,14 +356,20 @@ class ConsoleRuntime:
                     'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
                     'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
                                  'ended_seconds_ago': max(0, now-o['end']) if o['end'] is not None else None} for o in self._outages],
-                    'video_generation': self.video_generation}
+                    'video_generation': self.video_generation,
+                    **({'screen_state': 'interrompida' if self._screen_interrupted else
+                        ('confirmada' if self._profile_confirmed else 'inconclusiva'),
+                        'profile_check': self._profile_check} if self.cfg.screen_guard_enabled else {})}
 
     def _monitor_session(self, session_id, stop):
         while not stop.wait(self.MONITOR_INTERVAL):
+            self._poll_screen()
             with self._lock:
                 if self.session_id != session_id or stop.is_set():
                     return
                 state = self.stream_status()
+                if self.cfg.screen_guard_enabled:
+                    continue  # reconectar/reabrir nunca reconfirma perfil; exige novo preparo
                 if state['streaming']:
                     continue
                 if state['seconds_without_video'] >= self.RECONNECT_LIMIT:
@@ -277,14 +394,16 @@ class ConsoleRuntime:
         return (t.console_id, t.route, t.host, t.platform, t.identifier,
                 t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
                 t.resolution, t.fps, t.codec, t.bitrate_kbps,
-                t.protected_identity, t.expected_account_id, t.approved_mac, t.approved_duid)
+                t.protected_identity, t.expected_account_id, t.approved_mac, t.approved_duid,
+                t.expected_profile_name, t.profile_version, t.profile_name_unique)
 
     @classmethod
     def _identity(cls, t: Target, kind: str, game: dict) -> tuple:
         # Só memória: nunca registrar os campos de conexão/perfil.
         import json
         return (kind, game.get('slug'), *cls._connection_identity(t),
-                json.dumps({k: v for k, v in game.items() if k != 'reservation_id'}, sort_keys=True))
+                json.dumps({k: v for k, v in game.items() if k != 'reservation_id' and
+                            not (game.get('recovery_session_id') and k == 'profile_generation_floor')}, sort_keys=True))
 
     def _check_cancelled(self):
         j = getattr(self._current, 'job', None)
@@ -305,6 +424,7 @@ class ConsoleRuntime:
         self._check_cancelled()
 
     def _stop_link(self):
+        self._profile_confirmed = False
         self._paired_identity = None
         self._drop_pad()
         self._job_event('connection.stop_requested')
@@ -326,10 +446,38 @@ class ConsoleRuntime:
         with self._lock:
             j = self.job
             connection_identity = self._connection_identity(t)
+            recovery_session = game.get('recovery_session_id')
+            if 'profile_generation_floor' in game and recovery_session is None:
+                return Job(kind, slug, 'failed', 'ocupado', 'Geração de recuperação exige a sessão de destino.')
+            if recovery_session is not None:
+                floor = game.get('profile_generation_floor')
+                if (not self.cfg.screen_guard_enabled or kind != 'prepare'
+                        or not isinstance(recovery_session, str) or not recovery_session
+                        or self.session_retired(recovery_session)
+                        or (self.session_id and self.session_id != recovery_session)
+                        or type(floor) is not int or not 0 <= floor < 2**63-1):
+                    return Job(kind, slug, 'failed', 'ocupado', 'Recuperação sem contrato válido para esta sessão.')
+                if j and j.identity == identity and not j.cancelled.is_set() and (
+                        j.state == 'running' or (j.state == 'ok' and self.streaming and self._profile_confirmed
+                        and not self._screen_interrupted and time.monotonic()-self._profile_proof_at <= 30)):
+                    return j
+                if j and j.state == 'running':
+                    return Job(kind, slug, 'running', 'ocupado', 'Aguarde o preparo seguro em andamento.')
+                # Preparo conservador: não fecha aplicações. Após reinício a prova
+                # nasce acima do contador persistido na API e exige stream/start.
+                return self._launch(t, kind, game, identity, connection_identity, j, False)
+            if self.cfg.screen_guard_enabled and self._screen_interrupted and kind == 'connect':
+                return Job(kind, slug, 'failed', 'interrompida',
+                           'Inconclusivo: refaça o preparo seguro; reconexão não confirma o perfil.',
+                           data={'profile_check': self._profile_check})
             # Reconexão: pedido de conexão sem jogo, na mesma conexão e perfil do trabalho atual.
             same_link = (kind == 'connect' and not game and j is not None and not j.cancelled.is_set()
                          and j.connection_identity == connection_identity)
             if self.session_id:
+                if (self.cfg.screen_guard_enabled and self._screen_interrupted and kind == 'prepare'
+                        and not (j and j.state == 'running')):
+                    # Nova prova explícita; não fecha aplicações nem troca a conexão do outro perfil.
+                    return self._launch(t, kind, game, identity, connection_identity, j, False)
                 if self._down_since is not None and time.monotonic() - self._down_since >= self.RECONNECT_LIMIT:
                     return Job(kind, slug, 'failed', 'prazo', 'Prazo local de reconexão encerrado.')
                 if same_link:
@@ -406,6 +554,7 @@ class ConsoleRuntime:
                              connection_identity=connection_identity, reservation_id=reservation_id,
                              panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
                              preparation_game=preparation_game,
+                             activation_session=game.get('recovery_session_id'),
                              reconnect_session=self.session_id if kind == 'connect' else None)
         self._job_event(kind + '.requested', new)
         # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
@@ -423,6 +572,16 @@ class ConsoleRuntime:
             self._current.job = j
             try:
                 self._check_cancelled()
+                if self.cfg.screen_guard_enabled:
+                    with self._lock:
+                        self._profile_confirmed = False
+                        self._profile_verdict = 'inconclusivo'
+                        self.video_generation = max(self.video_generation, game.get('profile_generation_floor', 0)) + 1
+                        self.ready_game = self.ready_identity = None
+                        self._drop_pad()
+                        self._profile_check = self._profile_result('inconclusivo', t)
+                    if j.kind != 'prepare':
+                        raise Fail('Inconclusivo: é necessário um novo preparo com prova de perfil.')
                 if previous is not None and reset_connection:
                     j.step = 'encerrando a conexão anterior'
                     self._stop_link()
@@ -438,6 +597,15 @@ class ConsoleRuntime:
                     self._end_panel_test()
                 with self._lock:
                     self._check_cancelled()
+                    if self.cfg.screen_guard_enabled:
+                        from .screen_guard import ScreenMonitor
+                        self._profile_confirmed = True
+                        self._profile_proof_at = time.monotonic()
+                        self._screen_interrupted = False
+                        self._profile_target = t
+                        self._screen_monitor = ScreenMonitor(str((game or {}).get('title_name') or (game or {}).get('title') or ''))
+                        j.data['profile_check'] = self._profile_result('confirmado', t)
+                        self._profile_check = j.data['profile_check']
                     if self.session_id:
                         # Reconexão com jogador ativo: o controle antigo morreu com a conexão.
                         self._drop_pad()
@@ -457,6 +625,13 @@ class ConsoleRuntime:
                 self._job_event('job.finished', j, 'cancelled')
                 j.state, j.step, j.message = 'failed', 'cancelado', 'Preparação substituída ou descartada.'
             except Exception as e:
+                if self.cfg.screen_guard_enabled:
+                    with self._lock:
+                        self._profile_confirmed = False
+                        self._drop_pad()
+                        j.data['profile_check'] = self._profile_result(
+                            'divergente' if self._profile_verdict == 'divergente' else 'inconclusivo', t)
+                        self._profile_check = j.data['profile_check']
                 j.message = f'{j.step}: {e}'
                 log.warning('preparação falhou console=%s erro=%s', t.console_id, type(e).__name__)
                 self._release_after_failure()
@@ -628,7 +803,12 @@ class ConsoleRuntime:
         state = found[0].state if found else None
         if state == 'ligado':
             return 'Console ligado.'
-        key = self.link.regist_key(t)
+        # A descoberta LAN identifica o aparelho mesmo sem MAC no cadastro.
+        # Use uma cópia apenas na consulta; não altere a identidade do alvo.
+        key_target = t
+        if not identity.enabled(t) and found and found[0].host_id:
+            key_target = replace(t, mac=found[0].host_id)
+        key = self.link.regist_key(key_target)
         if not key:
             if state == 'em repouso':
                 raise Fail('Console em repouso e sem chave de registro para acordá-lo (pareie o console ou preencha "regist_key").')
@@ -646,6 +826,12 @@ class ConsoleRuntime:
         raise Fail('O console não ligou após o comando de acordar (confira "Ativar ligar o console pela rede" e a chave de registro).')
 
     def _open_game(self, t: Target, j: Job, game: dict) -> str:
+        if self.cfg.screen_guard_enabled:
+            if (type(t.profile_version) is not int or t.profile_version <= 0 or
+                    not t.expected_profile_name or not t.profile_name_unique or
+                    not game.get('title_id') or game.get('detect') or game.get('force')):
+                raise Fail('Inconclusivo: informe título, nome exclusivo e versão do perfil para o preparo seguro.')
+            return self._standard_open(t, j, game, str(game.get('title') or game.get('slug') or 'jogo'))
         slug, title = game.get('slug'), game.get('title') or game.get('slug') or 'jogo'
         launch = game.get('launch') if isinstance(game.get('launch'), dict) else {}
         if game.get('title_id') or game.get('detect'):
@@ -853,7 +1039,7 @@ class ConsoleRuntime:
             j.step = f'"{title}": {step}'
 
         trace = None
-        if game.get('force'):                    # teste pelo painel: guarda a tela depois de cada toque (agent/logs/flow-*)
+        if game.get('force') and not self.cfg.screen_guard_enabled:  # F3 não grava nomes em capturas
             from pathlib import Path
             folder = Path(__file__).resolve().parents[1] / 'logs' / time.strftime('flow-%Y%m%d-%H%M%S')
             folder.mkdir(parents=True, exist_ok=True)
@@ -879,7 +1065,9 @@ class ConsoleRuntime:
                           expected_name=str(game.get('title') or '') if by_name else '',
                           start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
                           screen=lambda: self.link.frame().image, read_name=self._focused_name, read_screen=self._screen_text,
-                          title_name=str(game.get('title_name') or game.get('title') or ''))
+                          title_name=str(game.get('title_name') or game.get('title') or ''),
+                          safe_screen=self.cfg.screen_guard_enabled,
+                          verify_profile=lambda: self._verify_menu_profile(t))
         except FlowError as e:
             j.data = {'seen': e.seen}
             raise Fail(str(e))
@@ -904,6 +1092,8 @@ class ConsoleRuntime:
 
     def _screen_text(self, image=None) -> list[str]:
         try:
+            if self.cfg.screen_guard_enabled and not self._fresh_screen():
+                return []
             from .vision import read_text
             img = image if image is not None else self.link.frame().image
             return read_text(img) if img is not None else []
@@ -911,14 +1101,14 @@ class ConsoleRuntime:
             return []
 
     def _focused_name(self, image=None) -> str:
-        """Nome do ícone em foco no menu do PS4 (texto grande à direita do ícone), lido por OCR."""
+        """Nome do ícone no recorte específico da plataforma conectada."""
         try:
-            from .vision import read_text
+            from .vision import focused_name
             img = image if image is not None else self.link.frame().image
             if img is None:
                 return ''
-            w, h = img.size
-            return ' '.join(read_text(img.crop((int(w * 0.33), int(h * 0.47), int(w * 0.98), int(h * 0.60))))).strip()
+            platform = getattr(getattr(self, '_target', None), 'platform', 'PS4')
+            return focused_name(img, platform)
         except Exception:
             return ''
 
@@ -950,6 +1140,10 @@ class ConsoleRuntime:
 
     def start_session(self, session_id: str) -> tuple[bool, str]:
         with self._lock:
+            if self.cfg.screen_guard_enabled and (
+                    not self._profile_confirmed or self._screen_interrupted or
+                    (self.session_id != session_id and time.monotonic() - self._profile_proof_at > 30)):
+                return False, 'Inconclusivo: faça novo preparo seguro para confirmar o perfil.'
             if not session_id or session_id in self._retired_sessions:
                 return False, 'Sessão encerrada neste console.'
             if self.job and (self.job.state == 'running' or self.job.cancelled.is_set()):
@@ -958,6 +1152,16 @@ class ConsoleRuntime:
                 return False, 'Há outra sessão de jogador ativa.'
             if not self.streaming:
                 return False, 'Console não está conectado (a preparação não terminou).'
+            if self.cfg.screen_guard_enabled and self.session_id != session_id:
+                from .screen_guard import classify_screen
+                if (self._screen_monitor is None or classify_screen(
+                        self._screen_text(), self._screen_monitor.expected_title) != 'JOGO_ESPERADO'):
+                    self._profile_confirmed = False
+                    self._screen_interrupted = True
+                    self.video_generation += 1
+                    self._profile_check = self._profile_result('inconclusivo', self._profile_target)
+                    self._drop_pad()
+                    return False, 'Inconclusivo: tela de sistema ou jogo não confirmado; refaça o preparo.'
             # A conexão com o console basta: tela preta/carregando/aviso aberto no momento não pode travar o jogador
             # (a imagem foi validada na preparação; aqui ela é só informativa).
             f = self.link.frame()
@@ -968,7 +1172,8 @@ class ConsoleRuntime:
                 self._down_since = None
                 self._retry_at = 0.0
                 if self._outages_session != session_id:
-                    self.video_generation = 0
+                    if not self.cfg.screen_guard_enabled:
+                        self.video_generation = 0
                     self._outages_session = session_id
                     self._outages = []
                     self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
@@ -984,13 +1189,19 @@ class ConsoleRuntime:
             self._job_event('session.started', result='active')
             return True, f'Sessão liberada. {f.message}'
 
-    def input(self, session_id: str, command: dict) -> None:
+    def input(self, session_id: str, command: dict, generation=None) -> None:
         waiting_at = time.monotonic()
         try:
             with self._lock:
                 waited_ms = (time.monotonic() - waiting_at) * 1000
                 if not session_id or session_id != self.session_id:
                     raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
+                if self.cfg.screen_guard_enabled:
+                    if type(generation) is not int or generation != self.video_generation:
+                        return  # canal antigo não altera nem neutraliza o controle da geração nova
+                    if not self.media_allowed(session_id, generation):
+                        self._drop_pad()
+                        return
                 if self.job and self.job.reconnect_session and self.job.state == 'running':
                     return  # O pad pertence ao roteiro; input do jogador não o fecha.
                 if not self.streaming:
@@ -1028,6 +1239,9 @@ class ConsoleRuntime:
         with self._lock:
             if session_id and self.session_id and session_id != self.session_id:
                 return                                                   # pedido de outra sessão: não afeta a atual
+            if self.cfg.screen_guard_enabled:
+                self._profile_confirmed = False
+                self.video_generation += 1
             if self.session_id:
                 # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
                 self.ready_game = None

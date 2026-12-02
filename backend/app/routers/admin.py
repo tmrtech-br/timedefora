@@ -713,7 +713,11 @@ def _console_view(conn, c: dict) -> dict:
     out['current_assignment'] = jsonable(one(conn, '''select a.id, g.title, a.starts_at, a.ends_at from console_game_assignments a join games g on g.id=a.game_id
                                                       where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s''',
                                              (c['id'], timeutil.now(), timeutil.now())))
-    out['pairing'] = jsonable(one(conn, "select id, status, paired_at, pairing_code_expires_at from remote_play_pairings where console_id=%s order by created_at desc limit 1", (c['id'],)))
+    out['pairing'] = jsonable(one(conn, '''select p.id,
+        case when public.profile_requirement_enforced(d.id,clock_timestamp()) and p.profile_version<>d.profile_version then 'revoked' else p.status end status,
+        p.paired_at,p.pairing_code_expires_at from remote_play_pairings p
+        join consoles c on c.id=p.console_id join physical_console_devices d on d.id=c.physical_device_id
+        where p.console_id=%s order by p.created_at desc limit 1''', (c['id'],)))
     out['active_session'] = jsonable(one(conn, "select id, status, contract_ends_at from game_sessions where console_id=%s and status in ('ready','active')", (c['id'],)))
     return out
 
@@ -993,6 +997,12 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
                     errors['internal_host'] = 'Informe o IP/hostname do console na rede local.'
                 if not (body.console_identifier or '').strip():
                     errors['console_identifier'] = 'Informe a identificação local do console.'
+                if body.psn_account_id:
+                    account = one(conn, 'select agent_id, status, owner_user_id from psn_accounts where id=%s', (body.psn_account_id,))
+                    if not account or str(account['agent_id']) != str(body.agent_id) or account['status'] != 'linked':
+                        errors['psn_account_id'] = 'Conta PSN deve estar vinculada e pertencer ao agente selecionado.'
+                    elif account['owner_user_id'] != c['owner_user_id']:
+                        errors['psn_account_id'] = 'A conta PSN e o console precisam ter o mesmo titular.'
             elif body.network_route == 'internet_psn':
                 if not body.psn_account_id:
                     errors['psn_account_id'] = 'Selecione uma conta PSN vinculada ao agente.'
@@ -1032,7 +1042,9 @@ def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(AD
         if body.network_route != 'internet_port_forward':
             body.public_host, body.public_port = None, None
         if body.network_route != 'internet_psn':
-            body.psn_account_id, body.psn_device_uid = None, None
+            body.psn_device_uid = None
+            if body.method != 'remote_play_native' or body.network_route != 'lan':
+                body.psn_account_id = None
         if body.method == 'hdmi_capture':
             if not body.capture_device_id:
                 errors['capture_device_id'] = 'Selecione a capturadora/entrada HDMI.'
@@ -2819,7 +2831,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
     return {'ok': True}
 
 
-CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps'}
+CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
 
 
 @router.get('/settings')
@@ -2891,6 +2903,13 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
             known = {r['code'] for r in conn.execute('select code from platforms').fetchall()}
             if not all(isinstance(v, str) and v in known for v in body.value):
                 raise unprocessable('validation_error', 'Plataforma desconhecida.')
+        if key == 'screen_guard_enabled' and body.value != get_settings(conn)['screen_guard_enabled']:
+            # Serializa com join/preparo antes de trocar o contrato global.
+            conn.execute('select id from consoles order by id for update')
+            if one(conn, """select 1 from game_sessions where status in ('ready','active')
+                union all select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+                where p.attempt_until>clock_timestamp() or (p.status='ready' and r.status in ('confirmed','active')) limit 1"""):
+                raise conflict('console_busy', 'Aguarde o fim das sessões e preparos para alterar a proteção de perfil.')
         occupancy_before = {}
         if key in ('prewake_enabled', 'prep_lead_minutes', 'setup_minutes', 'join_bonus_seconds'):
             agents = all_(conn, 'select id from console_agents order by id')

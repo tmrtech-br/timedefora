@@ -26,3 +26,9 @@ test('reconexão preserva saldo no instante da queda', () => {
   assert.equal(sessionSecondsLeft('active', end, downAt), 1790);
   assert.equal(sessionSecondsLeft('ended', end, downAt), 0);
 });
+test('perfil sem confirmação congela o saldo durante toda a espera', () => {
+  const since = '2026-12-02T12:10:00Z';
+  assert.equal(sessionSecondsLeft('active', end, now + 1200000, since), 1200);
+  assert.equal(sessionSecondsLeft('ended', end, now + 1200000, since), 0);
+  assert.equal(sessionSecondsLeft('active', end, now + 1200000, 'invalid'), 600);
+});

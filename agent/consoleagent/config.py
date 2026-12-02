@@ -49,6 +49,7 @@ class AgentConfig:
     video_h264_limit_bitrate: bool = False    # VBV do libx264 por sessão
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
+    screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
     extra: dict = field(default_factory=dict)
 
     @property
@@ -72,6 +73,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if type(cfg.screen_guard_enabled) is not bool:
+        raise ConfigError('screen_guard_enabled deve ser booleano.')
     if cfg.video_h264_hardware not in (None, 'nvenc', 'qsv'):
         raise ConfigError('video_h264_hardware deve ser null, nvenc ou qsv.')
     if cfg.video_h264_preset not in (None, 'medium', 'veryfast', 'superfast', 'ultrafast'):

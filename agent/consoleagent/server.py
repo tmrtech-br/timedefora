@@ -121,7 +121,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': [CAPABILITY]}
+        capabilities = [CAPABILITY]
+        if cfg.screen_guard_enabled:
+            capabilities.append('screen_guard')
+        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
     @app.post('/v1/consoles/{console_id}/{action:path}')
     async def command(console_id: str, action: str, request: Request):
@@ -196,7 +199,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if isinstance(mk, (int, float)) and 500 <= mk <= 20000:
             offer['max_kbps'] = int(mk)
         try:
-            answer, msg = await hub.answer(console_id, sid, offer, r.link, on_input=lambda cmd: r.input(sid, cmd))
+            options = {}
+            if r.cfg.screen_guard_enabled:
+                generation = r.video_generation
+                if not r.media_allowed(sid, generation):
+                    return _error(403, 'input_revoked', 'Sessão interrompida: refaça o preparo seguro.')
+                options['media_allowed'] = lambda: r.media_allowed(sid, generation)
+            on_input = (lambda cmd: r.input(sid, cmd, generation=generation)) if options else (lambda cmd: r.input(sid, cmd))
+            answer, msg = await hub.answer(console_id, sid, offer, r.link,
+                                           on_input=on_input, **options)
         except WebRtcUnavailable as e:
             return _result(False, str(e), 'degraded')
         except Exception as e:  # nunca derrubar o agente por falha de negociação
@@ -275,7 +286,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                            'streaming' if state['streaming'] else 'stopped', state)
         if action == 'input':
             try:
-                r.input(sid, body.get('command') or {})
+                if cfg.screen_guard_enabled:
+                    r.input(sid, body.get('command') or {}, generation=body.get('generation'))
+                else:
+                    r.input(sid, body.get('command') or {})
             except PermissionError as e:
                 code = 'blocked_command' if 'bloqueado' in str(e) else 'input_revoked'
                 return _error(403, code, str(e))
@@ -323,7 +337,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if r.session_id or (job and job.is_protected()):
                     return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
                 try:
-                    result = _test_controls(cfg, r)
+                    result = _test_controls(cfg, r, t)
                 finally:
                     released = r.release_unowned_connection(job)
                 if not released:
@@ -425,7 +439,7 @@ def _test_video_audio(r: ConsoleRuntime) -> dict:
                    {'video': b.to_dict(), 'motion': mv, 'audio_peak': peak, 'video_ok': video_ok, 'audio_ok': audio_ok})
 
 
-def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
+def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = None) -> dict:
     if not r.streaming:
         return _result(False, 'Console não conectado: use "Conectar" antes do teste de controles.', 'stopped')
     if r.session_id:
@@ -435,25 +449,37 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
     except GamepadUnavailable as e:
         return _result(False, str(e), 'degraded')
     from .media import motion
-    from .vision import normalize, ps4_home_screen, read_text
+    from .vision import normalize, ps4_home_screen, ps5_home_screen, read_text, focused_name, PS5_CONTROL_REGION
 
-    # Região da fileira de ícones e do nome em foco no menu PS4.
+    # PS4: fileira e título. PS5: somente título (ícones animam em repouso).
     # A barra superior (perfil/relógio) e o feed inferior não são prova de controle.
-    region = (0.04, 0.20, 0.98, 0.60)
+    connected = getattr(r, '_target', None)
+    platform = getattr(target or connected, 'platform', 'PS4')
+    region = PS5_CONTROL_REGION if platform == 'PS5' else (0.04, 0.20, 0.98, 0.60)
     data = {'control_result': 'inconclusive', 'observed_profile': None,
             'profile_ocr_error': None, 'region': region, 'samples': []}
-    guidance = (' Abra o menu inicial do PS4, deixe uma seleção que possa ir e voltar, '
+    guidance = (f' Abra o menu inicial do {platform}, deixe uma seleção que possa ir e voltar, '
                 'não mexa no controle físico e teste novamente.')
 
     def inconclusive(reason):
         return _result(False, 'Controle inconclusivo: ' + reason + guidance, 'streaming', data)
+
+    if platform not in ('PS4', 'PS5') or (connected and connected.platform != platform):
+        return inconclusive('a plataforma conectada não corresponde ao teste.')
+
+    def focus_name(image):
+        return normalize(focused_name(image, platform) if platform == 'PS5' else r._focused_name(image))
+
+    def home_screen(image, name):
+        lines = r._screen_text(image)
+        return ps5_home_screen(image, name, lines) if platform == 'PS5' else ps4_home_screen(name, lines)
 
     btn = (cfg.control_test_button or '').strip().lower()
     back = {'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
     data['button'] = btn
     try:
         before = r.link.frame()
-        if before.image is not None:
+        if before.image is not None and platform == 'PS4':
             w, h = before.image.size
             try:
                 # Recorte do nome do usuário na barra superior, sem o relógio.
@@ -466,13 +492,14 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
                                 '(somente deslocamentos horizontais reversíveis).')
         if not before.ok or before.image is None:
             return inconclusive('não foi possível capturar a seleção.')
-        focus = normalize(r._focused_name(before.image))
-        if not ps4_home_screen(focus, r._screen_text(before.image)):
+        focus = focus_name(before.image)
+        if not home_screen(before.image, focus):
             return inconclusive('o menu inicial não foi reconhecido com segurança.')
         time.sleep(0.9)
         idle = r.link.frame()
         noise = motion(before, idle, region, edges=True)
-        if not idle.ok or noise is None or noise > 0.5 or normalize(r._focused_name(idle.image)) != focus:
+        if (not idle.ok or noise is None or noise > 0.5 or focus_name(idle.image) != focus
+                or (platform == 'PS5' and not home_screen(idle.image, focus))):
             return inconclusive('a região da seleção não está estável em repouso.')
         moved_focus = None
         for _ in range(2):
@@ -482,8 +509,8 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
                 time.sleep(0.9)
                 after = r.link.frame()
                 changed = motion(idle, after, region, edges=True)
-                name = normalize(r._focused_name(after.image)) if after.ok and after.image is not None else ''
-                menu = bool(name and ps4_home_screen(name, r._screen_text(after.image)))
+                name = focus_name(after.image) if after.ok and after.image is not None else ''
+                menu = bool(name and home_screen(after.image, name))
             finally:
                 pad.press(back, 0.15)
                 time.sleep(0.9)
@@ -491,9 +518,13 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
             returned = motion(idle, restored, region, edges=True)
             data['samples'].append({'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
                                     'focus_before': focus, 'focus_after': name})
+            # PS5 pode redesenhar contornos ao voltar; o resíduo deve ser pequeno
+            # tanto em valor absoluto quanto em relação ao deslocamento provado.
             if (not after.ok or not restored.ok or changed is None or returned is None
-                    or changed <= max(0.5, noise * 3) or returned > 0.5 or not menu
-                    or not name or name == focus or normalize(r._focused_name(restored.image)) != focus
+                    or changed <= max(0.5, noise * 3)
+                    or returned > (min(2.5, changed * 0.2) if platform == 'PS5' else 0.5) or not menu
+                    or not name or name == focus or focus_name(restored.image) != focus
+                    or (platform == 'PS5' and not home_screen(restored.image, focus))
                     or (moved_focus is not None and name != moved_focus)):
                 return inconclusive('não houve deslocamento repetível da seleção com retorno ao ponto inicial.')
             moved_focus = name

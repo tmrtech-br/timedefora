@@ -285,6 +285,16 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         session = one(conn, "select 1 from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         # Console pronto = preparação concluída (acordado e jogo aberto) ou sessão já liberada (reconexão).
         ready = bool(session) or bool(prep and prep['status'] == 'ready')
+        from ..services import profile_guard
+        from ..services.consoles import console_ref
+        ref = console_ref(conn, r['console_id'])
+        if ready and profile_guard.enabled(ref):
+            active = one(conn, 'select * from game_sessions where reservation_id=%s', (r['id'],))
+            try:
+                profile_guard.preparation_proof(conn, r['id'], ref, active=bool(active and active['status'] == 'active'))
+                ready = not bool(active and active.get('profile_interrupted_at'))
+            except AppError:
+                ready = False
         limit = preparation.deadline(conn, r) if not ready and r['status'] == 'confirmed' else None
         if limit is not None and n >= limit and preparation.expire_due(conn, r['id'], n):
             r = one(conn, 'select * from reservations where id=%s', (r['id'],))
@@ -292,7 +302,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         v = _reservation_view(conn, r)
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
-        v['preparation'] = {'status': 'ready' if ready else (prep['status'] if prep else 'waiting'),
+        v['preparation'] = {'status': 'ready' if ready else ('pending' if prep and prep['status'] == 'ready' else (prep['status'] if prep else 'waiting')),
                             'message': (prep['last_message'] or '')[:300] if prep and not ready else '',
                             'started_at': prep['created_at'].isoformat() if prep else None,
                             'deadline_at': limit.isoformat() if limit else None}
@@ -626,6 +636,13 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
                         (c.get('console_id'), ag['id']))
             if not owned:
                 continue
+            from ..services import profile_guard
+            from ..services.console_reconnect import lock_session
+            session = one(conn, "select id from game_sessions where console_id=%s and status in ('ready','active')", (owned['console_id'],))
+            if session:
+                locked = lock_session(conn, session['id'], skip_locked=True)
+                if locked:
+                    profile_guard.apply_status(conn, locked, c, n)
             vals = {k: c.get(k) for k in fields if isinstance(c.get(k), (int, float))}
             status = c.get('status') if c.get('status') in ('online', 'degraded', 'offline', 'error') else 'online'
             conn.execute(f"insert into console_health_samples(console_id, agent_id, status{''.join(', ' + k for k in vals)}) "

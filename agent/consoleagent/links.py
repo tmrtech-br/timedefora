@@ -319,11 +319,47 @@ class DirectLink:
             raise LinkError(f'O console não respondeu em {host} (desligado, fora da rede ou IP errado).')
         return dev
 
+    def _selected_lan_user(self, t, profiles, *, for_registration=False) -> str | None:
+        if getattr(t, 'route', '') != 'lan' or not getattr(t, 'psn_account_id', ''):
+            return None
+        from remoteplay.psn.accounts import DEFAULT_PATH, shared_store
+        try:
+            record = shared_store(DEFAULT_PATH).get(t.psn_account_id)
+        except (OSError, ValueError, RuntimeError):
+            raise LinkError('Não foi possível ler a conta PSN escolhida no agente. Vincule a conta novamente.') from None
+        if record is None:
+            raise LinkError('Conta PSN escolhida não encontrada no agente. Vincule a conta novamente; nenhuma outra conta foi usada.')
+        if record.get('status') != 'linked':
+            raise LinkError('Conta PSN escolhida não está vinculada no agente. Vincule a conta novamente.')
+        try:
+            wanted = identity.account_id(record.get('account_id'), encoded=True)
+            matches = [user for user in profiles.users if identity.account_id(user.id, encoded=True) == wanted]
+        except identity.IdentityError:
+            raise LinkError('Identificação local da conta PSN inválida. Vincule a conta novamente.') from None
+        if not matches and for_registration:
+            # O vínculo pelo painel grava no cofre; o perfil LAN nasce no primeiro pareamento.
+            # Copiar somente identidade, nunca credenciais OAuth, para remoteplay_profiles.json.
+            import re
+            from pyremoteplay.profile import UserProfile
+            online_id = record.get('online_id')
+            if not isinstance(online_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', online_id) or online_id in profiles.usernames:
+                raise LinkError('Online ID da conta PSN escolhida ausente ou conflitante no agente. Vincule a conta novamente.')
+            profiles.update_user(UserProfile(online_id, {'id': record['account_id'], 'hosts': {}}))
+            return online_id
+        if len(matches) != 1:
+            raise LinkError('Perfil da conta PSN escolhida não encontrado ou ambíguo no agente. Faça o login local dessa conta; nenhuma outra conta foi usada.')
+        return matches[0].name
+
     def _user_for(self, dev, t, profiles) -> str | None:
         if identity.enabled(t):
             identity.check_mac(t, dev.mac_address)
             return identity.select_user(t, profiles).name
         users = profiles.get_users(dev.mac_address)
+        selected = self._selected_lan_user(t, profiles)
+        if selected:
+            if selected not in users:
+                raise LinkError(f'Conta PSN "{selected}" ainda não registrada neste console. Faça o pareamento com a mesma conta logada no console.')
+            return selected
         if t.psn_user and t.psn_user in users:
             return t.psn_user
         return users[0] if users else None
@@ -335,6 +371,8 @@ class DirectLink:
             dev = self._device(t.host)
             return bool(self._user_for(dev, t, load_profiles()))
         except LinkError:
+            if getattr(t, 'route', '') == 'lan' and getattr(t, 'psn_account_id', ''):
+                raise
             return None
 
     @identity.guarded
@@ -356,16 +394,27 @@ class DirectLink:
                 identity.reject('registro ou chave da conta esperada indisponível')
         try:
             profiles = load_profiles()
-            for user in profiles.users:
-                for host in user.hosts:
-                    data = host.data
-                    if t.mac and host.name.upper() != t.mac.upper():
-                        continue
-                    key = bytes.fromhex(data['RegistKey']).decode(errors='ignore').rstrip('\x00')
-                    if key:
-                        return key
+            selected = self._selected_lan_user(t, profiles)
+            users = [profiles.get_user_profile(selected)] if selected else profiles.users
+            hosts = [host for user in users for host in user.hosts]
+            normalize_mac = lambda value: value.replace(':', '').replace('-', '').upper()
+            mac = normalize_mac(t.mac) if t.mac else ''
+            if not mac and len({normalize_mac(host.name) for host in hosts}) > 1:
+                raise LinkError('MAC do console ausente e mais de um console registrado. Não é seguro escolher a chave de registro; confira a descoberta de rede ou informe o MAC do alvo.')
+            for host in hosts:
+                if mac and normalize_mac(host.name) != mac:
+                    continue
+                key = bytes.fromhex(host.data['RegistKey']).decode(errors='ignore').rstrip('\x00')
+                if key:
+                    return key
+            if selected:
+                raise LinkError(f'Chave de registro da conta PSN "{selected}" ausente neste console. Faça o pareamento com a mesma conta logada no console.')
+            if hosts:
+                raise LinkError('Chave de registro ausente neste console. Confira o MAC e o registro local do alvo; nenhuma chave de outro console foi usada.')
+        except LinkError:
+            raise
         except Exception:
-            pass
+            raise LinkError('Registro local inválido. Faça o pareamento novamente.') from None
         return t.regist_key
 
     def pair(self, t, pin: str):
@@ -380,19 +429,20 @@ class DirectLink:
             except LinkError as e:
                 return False, str(e)
             if user:
-                return True, f'Console {dev.host_name or t.host} já registrado neste agente (conta PSN "{user}").'
+                return True, f'Console {dev.host_name or t.host} já registrado neste agente (conta PSN "{user}"). Mantenha essa mesma conta logada no console.'
             return False, ('Console ainda não registrado neste agente. Informe o PIN de 8 dígitos exibido no console '
                            '(Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo).')
         if not (pin.isdigit() and len(pin) == 8):
             return False, 'Informe o PIN de 8 dígitos exibido no console (Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo).'
         try:
             profiles = load_profiles()
+            selected = self._selected_lan_user(t, profiles, for_registration=True)
         except LinkError as e:
             return False, str(e)
         if not profiles.usernames:
             return False, ('Nenhuma conta PSN vinculada ao agente. No PC do agente rode: '
                            'python -m consoleagent --psn-login (uma vez) e tente de novo.')
-        user = t.psn_user if t.psn_user in profiles.usernames else profiles.usernames[0]
+        user = selected or (t.psn_user if t.psn_user in profiles.usernames else profiles.usernames[0])
         try:
             dev = self._device(t.host)
         except LinkError as e:
@@ -401,8 +451,8 @@ class DirectLink:
             return False, 'O console precisa estar LIGADO (fora do modo de repouso) para o registro.'
         result = dev.register(user, pin, timeout=5.0, profiles=profiles, save=True)
         if not result:
-            return False, 'O console recusou o registro (PIN errado/expirado ou a conta PSN não é a mesma logada no console).'
-        return True, f'Console {dev.host_name or t.host} registrado para a conta PSN "{user}".'
+            return False, f'O console recusou o registro com a conta PSN "{user}" (PIN errado/expirado). Confira se essa mesma conta está logada no console.'
+        return True, f'Console {dev.host_name or t.host} registrado para a conta PSN "{user}". Mantenha essa mesma conta logada no console.'
 
     @identity.guarded
     def _pair_protected(self, t, pin):

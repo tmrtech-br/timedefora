@@ -62,10 +62,19 @@ T = {  # code: (subject/title, text, include_email)
     'owner_review': ('Análise do console {console}: {resultado}', '{mensagem} Veja no portal do proprietário: {link}', True),
     'owner_game_review': ('Alteração do jogo {jogo}: {resultado}', '{mensagem} Veja no portal do proprietário: {link}', True),
     'staff_incident': ('[timedefora] Incidente: {incidente}', '{incidente}. {detalhe}. Veja e defina a compensação no painel: {link}', True),
+    'owner_profile_interrupted': ('Volte ao perfil cadastrado',
+        'Verifique o console e volte ao perfil cadastrado. A sessão está bloqueada enquanto tentamos reconectar e confirmar o perfil. '
+        'Nenhum jogo será fechado. O tempo de espera está sendo registrado. Acompanhe: {link}', True),
+    'staff_profile_interrupted': ('Sessão aguardando confirmação do perfil',
+        'Verifique o console e oriente o proprietário a voltar ao perfil cadastrado. Acesso bloqueado; nenhum jogo foi fechado. '
+        'A reconexão exige nova prova. O tempo de espera é registrado e o saldo que não couber na agenda fica para revisão, '
+        'sem estorno automático. Painel: {link}', True),
     'console_failure': ('Problema no console', 'Detectamos uma falha no console {console}. Nossa equipe foi acionada; o tempo perdido será compensado conforme a política.', True),
     'reservation_cancelled': ('Reserva cancelada', 'A reserva {codigo} foi cancelada. Se houve pagamento, o reembolso foi solicitado.', True),
     'schedule_changed': ('Alteração na sua reserva', 'A reserva {codigo} foi alterada pela operação. Motivo: {motivo}. Acompanhe: {link}', True),
     'needs_resolution': ('Pagamento recebido após expiração', 'Recebemos o pagamento da reserva {codigo} após a expiração e o horário não estava mais disponível. Iniciamos o reembolso automático; você pode fazer uma nova reserva.', True),
+    'profile_adequacy_expired': ('Reserva aguardando análise da equipe',
+        'O prazo de adequação do aparelho da reserva {codigo} encerrou. A equipe analisará a disponibilidade e os próximos passos. Nenhum reembolso foi iniciado automaticamente.', True),
     'refund_completed': ('Reembolso processado', 'O reembolso de {valor} referente à reserva {codigo} foi processado.', True),
     'cancellation_decided': ('Solicitação de cancelamento analisada', 'Sua solicitação para a reserva {codigo} foi {decisao}. Observação: {observacao}', True),
     'support_reply': ('Resposta no seu chamado', 'A equipe respondeu ao chamado "{assunto}". Veja: {link}', True),

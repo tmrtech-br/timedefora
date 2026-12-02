@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator
+from uuid import UUID
 
 import psycopg
 from psycopg import sql
@@ -36,7 +37,7 @@ def close_pool() -> None:
 
 
 @contextmanager
-def tx(actor_id: str | None = None) -> Iterator[psycopg.Connection]:
+def tx(actor_id: str | UUID | None = None) -> Iterator[psycopg.Connection]:
     """Abre transação; define app.actor_id/app.actor_ip/app.request_id para os triggers de auditoria."""
     actions: list[Callable[[], None]] = []
     with get_pool().connection() as conn:
@@ -44,7 +45,7 @@ def tx(actor_id: str | None = None) -> Iterator[psycopg.Connection]:
             conn.execute(
                 "select set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
                 "set_config('app.request_id', %s, true)",
-                (actor_id or actor_id_var.get() or '', actor_ip_var.get() or '', request_id_var.get() or ''))
+                (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '', request_id_var.get() or ''))
             token = _commit_actions.set((conn, actions))
             try:
                 yield conn
