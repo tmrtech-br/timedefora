@@ -5,7 +5,8 @@ Caminhos (o estado vem da presença PSN e/ou do DDP local, ver presence.py):
 2. "Seja bem-vindo… pressione PS" (conta offline na PSN): PS mostra os perfis (último já selecionado) → ✕ → menu
    do console (foco em "Novidades").
 3. Menu do console (conta online, sem jogo): → até o ícone do jogo → ✕.
-Jogo certo já aberto: só espera ficar pronto. Outro jogo aberto: PS → menu → ícone → ✕ → ✕ (confirma fechar o atual).
+Jogo certo já aberto: só espera ficar pronto. Com OCR, outro aplicativo aberto: PS → menu → Options → fechar →
+confirmação lida na tela → presença sem aplicativo; só então procura e abre o jogo desejado.
 No menu do PS4 a fila começa em "Store", depois "Novidades"; o 1º ícone à direita de "Novidades" é o último jogo usado
 (visto em PS4 real, 28/11/2026). Depois de entrar no perfil o foco já está em "Novidades".
 Confirmação: o title ID informado pelo console precisa ser o esperado; ele surge no início do carregamento, então ainda
@@ -224,6 +225,13 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         if detect and names_match(p.title_name if p else '', expected_name):
             return _ready(frame_ok, sleep, 3, FlowResult(current, p.title_name, 'já aberto', 0, 'O jogo já estava aberto.', seen))
 
+    # A presença pode informar só o nome de um aplicativo (sem CUSA/PPSA).
+    # Fechar e confirmar antes da busca evita depender de um segundo cross cego
+    # ao abrir outro ícone, quando o diálogo pode ainda nem estar na tela.
+    if read_name is not None and read_screen is not None and p and (current or p.title_name):
+        _require_closed(pad, state, sleep, clock, read_screen, progress, read_name, seen)
+        current, first, tile, path = '', 1, 1, 'outro jogo fechado'
+
     # ------------------------------------------------ pelo nome do ícone em foco (OCR): só abre o ícone certo
     if read_name is not None:
         r = _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
@@ -234,6 +242,9 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
                 return _ready(frame_ok, sleep, settle, r)
             current = r.title_id or current                 # nome bateu mas o código não: segue pela posição
     while tile <= max_tiles:
+        if current and read_name is not None and read_screen is not None:
+            _require_closed(pad, state, sleep, clock, read_screen, progress, read_name, seen)
+            current, path = '', 'outro jogo fechado'
         progress(f'abrindo o jogo pelo menu (ícone {tile})' + (' — nova tentativa' if retried else ''))
         if current or tile > first or path == 'menu' or retried:
             _tap(pad, 'ps', sleep, 3)                       # volta ao menu do console (com ou sem jogo aberto)
@@ -358,11 +369,20 @@ def _open_focused(pad, state, sleep, clock, current: str, launch_timeout: float)
     return _wait_title(state, sleep, clock, launch_timeout, current)
 
 
+def _require_closed(pad, state, sleep, clock, read_screen, progress, read_name, seen):
+    if not _close_running(pad, state, sleep, clock, read_screen, progress, read_name):
+        message = 'Falha ao confirmar o encerramento do aplicativo; preparação interrompida.'
+        progress(message)
+        raise FlowError(message, seen)
+
+
 def _close_running(pad, state, sleep, clock, read_screen, progress, read_name) -> bool:
     """Fecha o jogo aberto: PS (menu, foco no jogo em execução) → Options → "Fechar aplicativo" → OK.
     Só aperta ✕ se o OCR achar "Fechar aplicativo" na tela; confirma pelo console que nenhum jogo ficou aberto."""
     p = state.read()
-    if p is None or not p.title_id:
+    if p is None or (p.source == 'psn' and p.online is not True):
+        return False
+    if not p.title_id and not p.title_name:
         return True
     progress(f'fechando {p.title_name or p.title_id} (nenhum jogo deixado aberto)')
     _tap(pad, 'ps', sleep, 3)
@@ -376,15 +396,22 @@ def _close_running(pad, state, sleep, clock, read_screen, progress, read_name) -
     _tap(pad, 'options', sleep, 2)
     text = ' '.join(read_screen() or [])
     from .vision import contains_text
-    if not contains_text(text, 'Fechar aplicativo'):
+    if not any(contains_text(text, label) for label in ('Fechar aplicativo', 'Close application')):
         _tap(pad, 'circle', sleep)                          # menu inesperado: volta sem fechar nada
         return False
     _tap(pad, 'cross', sleep, 2)                            # "Fechar aplicativo" é o 1º item das opções do jogo aberto
-    _tap(pad, 'cross', sleep, 3)                            # "O aplicativo será fechado" → OK
+    confirmed = False
     deadline = clock() + 15
     while clock() < deadline:
+        text = ' '.join(read_screen() or [])
+        if not confirmed and any(contains_text(text, label) for label in
+                                 ('O aplicativo será fechado', 'The application will be closed')):
+            # O diálogo pode aparecer depois da animação. Só confirmar quando lido.
+            _tap(pad, 'cross', sleep, 3)
+            confirmed = True
         q = state.read()
-        if q is not None and not q.title_id:
+        if (q is not None and not q.title_id and not q.title_name
+                and (q.source != 'psn' or q.online is True)):
             return True
         sleep(2)
     return False
@@ -432,6 +459,9 @@ def _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, c
     for name in [n for n in names if n and not is_app(n)]:
         if any(names_match(s['title_name'], name) for s in seen):
             continue
+        if current and read_screen is not None:
+            _require_closed(pad, state, sleep, clock, read_screen, progress, read_name, seen)
+            current, path = '', 'outro jogo fechado'
         progress(f'abrindo "{name}" para ler o código')
         home()
         try:

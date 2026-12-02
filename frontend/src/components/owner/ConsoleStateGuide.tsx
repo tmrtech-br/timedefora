@@ -82,10 +82,24 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'rest' | 'menu'>('rest');
+  const [checked, setChecked] = useState(false);
   const steps = tab === 'rest' ? REST_STEPS : MENU_STEPS;
+  function openGuide() {
+    setChecked(false);
+    setOpen(true);
+  }
+  function closeGuide() {
+    setOpen(false);
+    setChecked(false);
+  }
+  function confirmGuide() {
+    if (!checked) return;
+    onAcknowledge?.(true);
+    closeGuide();
+  }
   return <>
-    <button type="button" className={`btn sm csg-trigger${acknowledged ? '' : ' pulse'}`} onClick={() => setOpen(true)}><Bell size={14} aria-hidden /> {label}</button>
-    {open && <ModalShell title="Como o console deve ficar" onClose={() => setOpen(false)} allowEscape>
+    <button type="button" className={`btn sm csg-trigger${acknowledged ? '' : ' pulse'}`} onClick={openGuide}><Bell size={14} aria-hidden /> {label}</button>
+    {open && <ModalShell title="Como o console deve ficar" onClose={closeGuide} allowEscape>
       <div className="stack csg">
         <p className="small muted" style={{ margin: 0 }}>O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.</p>
         <div className="csg-tabs" role="tablist">
@@ -99,10 +113,10 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
         </div>
         {onAcknowledge && <div className="csg-confirm">
           <label className={`${switchStyles.switchRow} owner-switch-row`}>
-            <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={!!acknowledged}
-              onChange={(e) => onAcknowledge(e.target.checked)} />
+            <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked}
+              onChange={(e) => setChecked(e.target.checked)} />
             Li e entendi como o console deve ficar (em repouso ou no menu “Novidades”)</label>
-          <button type="button" className="btn primary" disabled={!acknowledged} onClick={() => setOpen(false)}>Entendi, reconhecer jogos</button>
+          <button type="button" className="btn primary" disabled={!checked} onClick={confirmGuide}>Entendi, reconhecer jogos</button>
         </div>}
       </div>
     </ModalShell>}
