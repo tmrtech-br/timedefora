@@ -1038,6 +1038,10 @@ class ConsoleRuntime:
         def progress(step: str) -> None:
             j.step = f'"{title}": {step}'
 
+        def screen():
+            frame = self.link.frame()
+            return frame.image if t.platform != 'PS5' or frame.ok else None
+
         trace = None
         if game.get('force') and not self.cfg.screen_guard_enabled:  # F3 não grava nomes em capturas
             from pathlib import Path
@@ -1064,8 +1068,9 @@ class ConsoleRuntime:
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
                           expected_name=str(game.get('title') or '') if by_name else '',
                           start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
-                          screen=lambda: self.link.frame().image, read_name=self._focused_name, read_screen=self._screen_text,
+                          screen=screen, read_name=self._focused_name, read_screen=self._screen_text,
                           title_name=str(game.get('title_name') or game.get('title') or ''),
+                          platform=t.platform,
                           safe_screen=self.cfg.screen_guard_enabled,
                           verify_profile=lambda: self._verify_menu_profile(t))
         except FlowError as e:
