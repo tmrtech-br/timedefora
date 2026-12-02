@@ -35,7 +35,7 @@ def prepare_session(conn, r: dict) -> dict:
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
     if s:
         if s.get('profile_guard_enabled'):
-            if s.get('profile_interrupted_at'):
+            if s.get('profile_interrupted_at') or s.get('console_down_since'):
                 raise conflict('profile_interrupted', 'Sessão interrompida pela proteção de perfil. Aguarde a equipe.')
             ref = console_ref(conn, r['console_id'])
             check = profile_guard.preparation_proof(conn, r['id'], ref, active=s['status'] == 'active')
@@ -160,7 +160,7 @@ def _token_session(conn, session_id, token: str) -> dict:
     if t['revoked_at'] or t['expires_at'] <= n or t['s_status'] != 'active' or t['contract_ends_at'] <= n:
         raise forbidden('Controle revogado: sessão encerrada ou token expirado.', code='input_revoked')
     s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
-    if s.get('profile_interrupted_at'):
+    if s.get('profile_interrupted_at') or (s.get('profile_guard_enabled') and s.get('console_down_since')):
         raise forbidden('Controle bloqueado pela proteção de perfil.', code='input_revoked')
     if s.get('profile_guard_enabled'):
         ref = console_ref(conn, t['console_id'])
@@ -432,11 +432,12 @@ def session_state(user, session_id) -> dict:
         metrics = None
     return {'id': str(s['id']), 'status': s['status'], 'game': s['title'], 'slug': s['slug'], 'console': s['console_name'],
             **({'profile_state': 'interrompida' if s.get('profile_interrupted_at') else None,
+                'profile_guard_enabled': True, 'profile_generation': s['profile_generation'],
                 'profile_unavailable_since': s['profile_unavailable_since'].isoformat() if s.get('profile_unavailable_since') else None}
                if s.get('profile_guard_enabled') else {}),
             'reservation_code': s['code'], 'reservation_id': str(s['reservation_id']), 'contract_starts_at': s['contract_starts_at'].isoformat(),
             'contract_ends_at': s['contract_ends_at'].isoformat(), 'server_time': n.isoformat(),
-            'remaining_seconds': max(0, int((s['contract_ends_at'] - n).total_seconds())) if s['status'] in ('ready', 'active') else 0,
+            'remaining_seconds': max(0, int((s['contract_ends_at'] - (s['console_down_since'] if s.get('profile_guard_enabled') and s['console_down_since'] else n)).total_seconds())) if s['status'] in ('ready', 'active') else 0,
             'console_connection': {'state': 'reconnecting' if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
                 'reopening_game': reopening,
                 'since': s['console_down_since'].isoformat() if s['console_down_since'] else None,

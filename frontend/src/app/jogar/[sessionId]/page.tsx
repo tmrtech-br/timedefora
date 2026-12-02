@@ -26,6 +26,7 @@ import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
+  profile_guard_enabled?: boolean; profile_generation?: number; profile_state?: string | null; profile_unavailable_since?: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
     uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
@@ -101,7 +102,10 @@ function Player() {
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
   const takenOver = !!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection;
   const reconnecting = s?.console_connection?.state === 'reconnecting';
-  const inputAllowed = !!token && s?.status === 'active' && !reconnecting && !takenOver;
+  const profilePaused = s?.profile_state === 'interrompida';
+  const [restoringProfile, setRestoringProfile] = useState(false);
+  const [profileRestoreFailed, setProfileRestoreFailed] = useState(false);
+  const inputAllowed = !!token && s?.status === 'active' && !reconnecting && !profilePaused && !restoringProfile && !profileRestoreFailed && !takenOver;
   const inputAllowedRef = useRef(false);
   inputAllowedRef.current = inputAllowed;
   const wasReconnecting = useRef(false);
@@ -126,6 +130,27 @@ function Player() {
       window.location.reload();                       // reabre vídeo e controle nesta aba
     } catch { toast('error', 'Não foi possível retomar aqui. Tente de novo.'); setReclaiming(false); }
   }
+  const profileOutage = useRef(false);
+  const previousProfileGeneration = useRef<number | undefined>(undefined);
+  const profileRestorePending = useRef(false);
+  useEffect(() => {
+    if (!s?.profile_guard_enabled || s.status !== 'active' || takenOver) return;
+    if (reconnecting || profilePaused) { profileOutage.current = true; return; }
+    const changed = previousProfileGeneration.current !== undefined && previousProfileGeneration.current !== s.profile_generation;
+    previousProfileGeneration.current = s.profile_generation;
+    if ((!profileOutage.current && !changed) || !s.reservation_id || profileRestorePending.current) return;
+    profileOutage.current = false;
+    profileRestorePending.current = true;
+    setRestoringProfile(true);
+    post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${s.reservation_id}/join`,
+      { input_device: s.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' })
+      .then((j) => {
+        try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* armazenamento indisponível */ }
+        setToken(j.input_token); setMyConnection(j.connection_id); setProfileRestoreFailed(false); reload();
+      })
+      .catch(() => setProfileRestoreFailed(true))
+      .finally(() => { profileRestorePending.current = false; setRestoringProfile(false); });
+  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, profilePaused, takenOver, reload]);
   // Celular/tablet: controle na tela (liga sozinho em telas de toque) e "tela cheia" própria (o iPhone não deixa um
   // <div> entrar em tela cheia de verdade).
   const [touchMode, setTouchMode] = useState(false);
@@ -296,8 +321,8 @@ function Player() {
 
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!s) return <Skeleton h={420} />;
-  const timerAt = reconnecting && s.console_connection?.since ? Date.parse(s.console_connection.since) : now();
-  const left = sessionSecondsLeft(s.status, s.contract_ends_at, timerAt);
+  const unavailableSince = (reconnecting ? s.console_connection?.since : null) || (profilePaused ? s.profile_unavailable_since : null);
+  const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);
   const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
@@ -317,6 +342,8 @@ function Player() {
       <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
+      {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
+      {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
       {reconnecting && <Alert kind="warn"><span role="status"><b>{s.console_connection?.reopening_game ? 'Reabrindo o jogo contratado' : 'Reconectando ao console'}</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
         {' '}Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
@@ -357,7 +384,7 @@ function Player() {
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={reconnecting || takenOver}
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={reconnecting || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
                     onToggleSound={toggleSound} onStats={setVstats} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>

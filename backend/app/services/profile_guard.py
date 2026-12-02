@@ -1,4 +1,5 @@
 """Prova F3: nenhuma decisão de tela é inferida pela API; o agente é a fonte."""
+import math
 from datetime import datetime, timezone
 
 from psycopg.types.json import Jsonb
@@ -100,35 +101,92 @@ def require_prepared(adapter, ref, res):
 
 
 def apply_status(conn, s, data, observed_at):
-    """Retorna True para sessões F3, evitando a reposição/reabertura automática da F4."""
+    """F4: perfil e mídia compartilham uma única queda, sob o lock da sessão."""
     if not s.get('profile_guard_enabled'):
         return False
     if (not isinstance(data, dict) or data.get('session_id') != str(s['id'])
-            or data.get('screen_state') != 'interrompida' or s.get('profile_interrupted_at')):
+            or s['status'] not in ('ready', 'active')
+            or not data.get('screen_state')
+            or (s.get('profile_observed_at') and observed_at <= s['profile_observed_at'])):
         return True
     check = data.get('profile_check')
     generation = data.get('video_generation')
-    if (not isinstance(check, dict) or type(generation) is not int or not 0 <= generation < 2**63
-            or type(check.get('generation')) is not int or type(check.get('profile_version')) is not int
-            or generation < s['profile_generation'] or check.get('generation') != generation
-            or check.get('profile_version') != s['profile_version']):
-        return True
-    try:
-        stamp = datetime.fromisoformat(check['at'])
-        if stamp.tzinfo is None or stamp > observed_at or stamp < s['profile_proof_at']:
+    stamp = observed_at
+    if not isinstance(check, dict):
+        generation = None  # Contador sem prova não é evidência de uma geração.
+    if isinstance(check, dict):
+        if (type(generation) is not int or not 0 <= generation < 2**63
+                or type(check.get('generation')) is not int or check['generation'] != generation
+                or type(check.get('profile_version')) is not int or check['profile_version'] != s['profile_version']):
             return True
-    except (ValueError, TypeError, KeyError):
-        return True
-    conn.execute('''update game_sessions set profile_interrupted_at=%s,
-                    profile_unavailable_since=%s where id=%s''', (stamp, stamp, s['id']))
-    conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='profile_interrupted'
-                    where session_id=%s and revoked_at is null""", (observed_at, s['id']))
-    details = {'generation': generation, 'profile_version': s['profile_version'], 'since': stamp.isoformat()}
-    conn.execute('insert into session_events(session_id,event_type,details) values (%s,%s,%s)',
-                 (s['id'], 'profile_interrupted', Jsonb(details)))
-    audit_event(conn, 'profile.session_interrupted', 'game_sessions', s['id'], details=details)
-    from .preparation import notify_staff
-    notify_staff(conn, 'staff_incident', {'incidente': 'Sessão interrompida pela proteção de perfil',
-                 'detalhe': 'Verifique o console e volte ao perfil cadastrado. Acesso bloqueado; nenhum jogo foi fechado.'},
-                 dedupe=f"profile_interrupted:{s['id']}", link='/admin/sessoes')
+        try:
+            stamp = datetime.fromisoformat(check['at'])
+            if stamp.tzinfo is None or stamp > observed_at:
+                return True
+        except (ValueError, TypeError, KeyError):
+            return True
+        # Reinício com contador menor é tratado apenas pela consulta dirigida da API.
+        if (generation < max(s['profile_generation'], s['profile_generation_floor'])
+                or stamp < max(s['profile_proof_at'], s.get('profile_check_at') or s['profile_proof_at'])):
+            return True
+    confirmed = (data.get('screen_state') == 'confirmada' and
+                 valid_proof(check, s['profile_version'], generation, observed_at, max_age=None))
+    same = confirmed and generation == s['profile_generation'] and stamp == s['profile_proof_at']
+    fresh = (confirmed and generation >= s['profile_generation_floor']
+             and generation > max(s['profile_generation'], s.get('profile_interruption_generation') or s['profile_generation'])
+             and (not s.get('profile_check_at') or stamp > s['profile_check_at'])
+             and stamp > max(s['profile_proof_at'], s.get('profile_interrupted_at') or s['profile_proof_at']))
+    available = confirmed and (same and not s.get('profile_interrupted_at') or fresh)
+    conn.execute('update game_sessions set profile_observed_at=%s,profile_check_at=greatest(profile_check_at,%s) where id=%s',
+                 (observed_at, stamp if isinstance(check, dict) else None, s['id']))
+    if available and type(data.get('streaming')) is not bool:
+        return True  # Heartbeat de perfil não afirma presença nem ausência de vídeo.
+    if not available and not s.get('profile_interrupted_at'):
+        since = max(stamp, s['first_connected_at'] or s['contract_starts_at'], s['contract_starts_at'])
+        floor = max(s['profile_generation'], generation if type(generation) is int else 0)
+        s = conn.execute('''update game_sessions set profile_interrupted_at=%s,
+                        profile_unavailable_since=%s,profile_interruption_generation=%s where id=%s returning *''',
+                         (since, since, floor, s['id'])).fetchone()
+        conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='profile_interrupted'
+                        where session_id=%s and revoked_at is null""", (observed_at, s['id']))
+        details = {'generation': generation, 'profile_version': s['profile_version'], 'since': since.isoformat()}
+        conn.execute('insert into session_events(session_id,event_type,details) values (%s,%s,%s)',
+                     (s['id'], 'profile_interrupted', Jsonb(details)))
+        audit_event(conn, 'profile.session_interrupted', 'game_sessions', s['id'], details=details)
+        from .preparation import notify_staff
+        from . import notifications
+        notify_staff(conn, 'staff_profile_interrupted', {},
+                     dedupe=f"profile_interrupted:{s['id']}:{since.isoformat()}", link='/admin/sessoes')
+        owner = conn.execute('select owner_user_id from consoles where id=%s', (s['console_id'],)).fetchone()
+        if owner and owner['owner_user_id']:
+            notifications.notify(conn, str(owner['owner_user_id']), 'owner_profile_interrupted', {},
+                dedupe=f"owner_profile_interrupted:{s['id']}:{since.isoformat()}", link='/notificacoes')
+    if not available and type(generation) is int and 0 <= generation < 2**63:
+        conn.execute('update game_sessions set profile_generation_floor=greatest(profile_generation_floor,%s) where id=%s',
+                     (generation, s['id']))
+    # Uma prova antiga não encerra nem mesmo uma queda que começou só por falta de vídeo.
+    streaming = available and data.get('streaming') is True and (not s.get('console_down_since') or fresh)
+    if streaming and (fresh or same) and isinstance(data.get('outages'), list):
+        from .console_reconnect import apply_guarded_history
+        apply_guarded_history(conn, s, data['outages'], observed_at)
+        s = conn.execute('select * from game_sessions where id=%s', (s['id'],)).fetchone()
+        if s['status'] != 'active':
+            return True
+    if fresh and streaming:
+        s = conn.execute('''update game_sessions set profile_generation=%s,profile_proof_at=%s,
+                            profile_interrupted_at=null,profile_unavailable_since=null,profile_interruption_generation=null,
+                            profile_generation_floor=%s where id=%s returning *''',
+                         (generation, stamp, generation, s['id'])).fetchone()
+        conn.execute('update console_preparations set profile_check=%s where reservation_id=%s',
+                     (Jsonb(check), s['reservation_id']))
+    if s['status'] == 'active' and s['first_connected_at']:
+        from .console_reconnect import _apply_status
+        seconds = data.get('seconds_without_video', 0)
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= 86400:
+            seconds = 0
+        if s.get('profile_unavailable_since'):
+            seconds = max(seconds, (observed_at - s['profile_unavailable_since']).total_seconds())
+        _apply_status(s['id'], {'session_id': str(s['id']), 'session_active': True,
+            'streaming': streaming, 'seconds_without_video': seconds,
+            'last_video_age_seconds': data.get('last_video_age_seconds', 0)}, observed_at, existing_conn=conn)
     return True
