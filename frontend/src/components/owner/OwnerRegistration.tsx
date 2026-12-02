@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CalendarClock, Check, CircleDollarSign, ClipboardCheck, FlaskConical, Gamepad2, Headphones, LockKeyhole, Radio, ScanSearch, UserRoundCheck } from 'lucide-react';
-import { ErrorBox, Field, Loading } from '@/components/ui';
+import { Alert, ErrorBox, Field, Loading } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { get, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -15,7 +15,7 @@ import OwnerPsn from './OwnerPsn';
 import OwnerGames, { OwnerPrice, type GameWindow } from './OwnerGames';
 import OwnerHours from './OwnerHours';
 import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './registrationDraft';
-import type { OwnerConsole, PsnAccount } from './shared';
+import { OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole, type PsnAccount } from './shared';
 
 const STEPS = [
   { title: 'Dados do console', icon: Gamepad2 },
@@ -101,6 +101,7 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
     if (!locked) void run(() => onSave(form));
   }}>
     {msg}
+    <Alert inline kind="info">{OWNER_RENTAL_ONLY_NOTICE}</Alert>
     <fieldset className="grid2 owner-registration-fields" disabled={locked || busy}>
       <Field label="Código do console" hint={c ? undefined : 'Use de 3 a 30 letras, números ou hífens.'}>
         <input required pattern="[A-Z0-9\x2D]{3,30}" maxLength={30} value={form.code} readOnly={!!c}

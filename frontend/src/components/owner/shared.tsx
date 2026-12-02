@@ -16,6 +16,9 @@ export const REVIEW_LABEL: Record<string, string> = {
   draft: 'Rascunho', submitted: 'Em análise', approved: 'Aprovado', changes_pending: 'Alterações não enviadas', rejected: 'Reprovado',
 };
 
+export const OWNER_RENTAL_ONLY_NOTICE =
+  'Este console é só para aluguel nos horários vendidos. Não use o console nesses horários.';
+
 /** Seletor do console em que o proprietário está trabalhando (compartilhado entre os menus). */
 export function ConsolePicker({ consoles, value, onChange }: { consoles: OwnerConsole[] | null; value: string; onChange: (id: string) => void }) {
   if (!consoles?.length) return <p className="muted">Cadastre um console em <a className="link-purple" href="#cadastro">Cadastro de console</a> primeiro.</p>;
