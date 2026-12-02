@@ -633,7 +633,8 @@ class ConsoleRuntime:
                             'divergente' if self._profile_verdict == 'divergente' else 'inconclusivo', t)
                         self._profile_check = j.data['profile_check']
                 j.message = f'{j.step}: {e}'
-                log.warning('preparação falhou console=%s erro=%s', t.console_id, type(e).__name__)
+                log.warning('preparação falhou console=%s erro=%s motivo=%s', t.console_id, type(e).__name__,
+                            getattr(e, 'diagnostic_message', 'detalhes omitidos'))
                 self._release_after_failure()
                 if (game or {}).get('force'):
                     self._end_panel_test()
@@ -1031,12 +1032,16 @@ class ConsoleRuntime:
     def _standard_open(self, t: Target, j: Job, game: dict, title: str) -> str:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
-        from .standard_flow import FlowError, open_game
+        from .standard_flow import FlowError, PS5FlowError, open_game
         lan = System(t, self.d.discover) if (t.local_host or t.direct) else None
         state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None, lan)
 
         def progress(step: str) -> None:
             j.step = f'"{title}": {step}'
+
+        def screen():
+            frame = self.link.frame()
+            return frame.image if t.platform != 'PS5' or frame.ok else None
 
         trace = None
         if game.get('force') and not self.cfg.screen_guard_enabled:  # F3 não grava nomes em capturas
@@ -1045,12 +1050,13 @@ class ConsoleRuntime:
             folder.mkdir(parents=True, exist_ok=True)
             count = [0]
 
-            def trace(label: str) -> None:
+            def trace(label: str, image=None) -> None:
                 count[0] += 1
                 try:
-                    f = self.link.frame()
-                    if f.image is not None:
-                        f.image.save(folder / f'{count[0]:02d}-{time.strftime("%H%M%S")}-{label}.png')
+                    if image is None:
+                        image = self.link.frame().image
+                    if image is not None:
+                        image.save(folder / f'{count[0]:02d}-{time.strftime("%H%M%S")}-{label}.png')
                 except Exception:
                     pass
             log.info('diagnóstico do fluxo em %s', folder)
@@ -1064,13 +1070,19 @@ class ConsoleRuntime:
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
                           expected_name=str(game.get('title') or '') if by_name else '',
                           start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
-                          screen=lambda: self.link.frame().image, read_name=self._focused_name, read_screen=self._screen_text,
+                          screen=screen, read_name=self._focused_name, read_screen=self._screen_text,
                           title_name=str(game.get('title_name') or game.get('title') or ''),
+                          platform=t.platform,
                           safe_screen=self.cfg.screen_guard_enabled,
                           verify_profile=lambda: self._verify_menu_profile(t))
         except FlowError as e:
             j.data = {'seen': e.seen}
-            raise Fail(str(e))
+            failure = Fail(str(e))
+            if isinstance(e, PS5FlowError):
+                failure.diagnostic_message = str(e)
+                if trace is not None and e.image is not None:
+                    trace('unrecognized', e.image)
+            raise failure from e
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'

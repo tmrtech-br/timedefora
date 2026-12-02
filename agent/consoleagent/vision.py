@@ -65,6 +65,7 @@ PS5_FOCUS_REGION = (230 / 1280, 160 / 720, 830 / 1280, 200 / 720)
 PS5_CONTROL_REGION = PS5_FOCUS_REGION
 PS5_HOME_BLOCKED = PS4_HOME_BLOCKED + (
     'configuracoes', 'settings', 'aviso', 'warning', 'centro de controle',
+    'central de controle',
     'control center', 'erro', 'error', 'atencao', 'attention', 'confirmar',
     'confirm', 'cancelar', 'cancel', 'desligar', 'turn off', 'modo de repouso',
 )
@@ -83,6 +84,32 @@ def focused_name(image, platform: str) -> str:
     return ' '.join(read_text(crop_region(image, region))).strip()
 
 
+def _ps5_home_title_agrees(name: str, line: str) -> bool:
+    """Concordância entre OCRs da home; nunca autoriza abrir um título.
+
+    O degradê pode cortar/corromper o final. Exige prefixo longo idêntico,
+    comprimentos próximos; números lidos nas duas versões devem coincidir.
+    Títulos curtos exigem igualdade. Ruído só no final não identifica um jogo.
+    """
+    from difflib import SequenceMatcher
+    if name == line:
+        return bool(name)
+    short, long = sorted((name, line), key=len)
+    if len(short) < 16 or len(short) < .70 * len(long):
+        return False
+    name_numbers, line_numbers = re.findall(r'\d+', name), re.findall(r'\d+', line)
+    if name_numbers and line_numbers and name_numbers != line_numbers:
+        return False
+    prefix = 0
+    for a, b in zip(short, long):
+        if a != b:
+            break
+        prefix += 1
+    if prefix < max(12, .75 * len(short)):
+        return False
+    return long.startswith(short) or SequenceMatcher(None, name, line).ratio() >= .90
+
+
 def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
     """Assinatura conservadora do PS5 em Jogos: abas, seleção ampliada e fileira.
 
@@ -93,9 +120,9 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
     import numpy as np
     name = normalize(focus)
     text = {normalize(line) for line in lines}
-    if image is None or not name or name not in text:
+    if image is None or not name or not any(_ps5_home_title_agrees(name, line) for line in text):
         return False
-    if any(word in ' '.join(text) for word in PS5_HOME_BLOCKED):
+    if any(word in ' '.join((*text, name)) for word in PS5_HOME_BLOCKED):
         return False
     tabs = {normalize(line) for line in read_text(crop_region(
         image, (45 / 1280, 25 / 720, 265 / 1280, 65 / 720)))}
@@ -114,6 +141,43 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
             return False
     tiles = [pixels[90:150, x:x + 60] for x in (240, 316, 392, 468, 544, 620, 696)]
     return sum(float(tile.std()) >= 10 for tile in tiles) >= 4
+
+
+def ps5_screen(image, focus: str, lines: list[str]) -> str:
+    """Central tem precedência sobre a fileira visível atrás dela; outra tela não autoriza entrada.
+
+    A barra não tem rótulo textual permanente. Compara oito ícones em posições
+    conhecidas com o asset aprovado de ícones de sistema, sem conteúdo de usuário.
+    Seis precisam coincidir; seleção/dots podem alterar até dois ícones.
+    """
+    if image is None:
+        return 'other'
+    import numpy as np
+    from PIL import Image
+    from pathlib import Path
+    text = normalize(' '.join(lines))
+    warnings = PS4_HOME_BLOCKED + ('aviso', 'warning', 'erro', 'error', 'confirmar', 'confirm', 'cancelar', 'cancel')
+    if any(word in text for word in warnings):
+        return 'other'
+    bar = np.asarray(image.convert('L').resize((1280, 720)).crop((250, 655, 820, 705)), dtype=float)
+    with Image.open(Path(__file__).with_name('assets') / 'ps5_control_icons.png') as reference:
+        template = np.asarray(reference, dtype=float)
+    matches = 0
+    for x in range(0, 570, 75):
+        a, b = bar[:, x:x + 40].ravel(), template[:, x:x + 40].ravel()
+        a, b = a - a.mean(), b - b.mean()
+        norm = float(np.linalg.norm(a) * np.linalg.norm(b))
+        matches += norm > 0 and float(np.dot(a, b) / norm) >= .85
+    if matches >= 6:
+        return 'control'
+    return 'home' if ps5_home_screen(image, focus, lines) else 'other'
+
+
+def ps5_title_matches(focus: str, wanted: str) -> bool:
+    """Título inteiro, sem fuzzy/substrings: OCR de ® pode produzir @."""
+    def title(value):
+        return normalize(value.replace('®', '').replace('™', '').replace('@', ''))
+    return bool(title(wanted)) and title(focus) == title(wanted)
 
 
 def contains_text(screen_text: str, wanted: str) -> bool:
