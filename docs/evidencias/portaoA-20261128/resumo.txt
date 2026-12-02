@@ -1,0 +1,16 @@
+
+== ios: 23:04:40 -> 23:15:19, 63 amostras
+  fps_enviado      med 29.93 p95 30.05 max 30.10
+  encode_media_ms  med 9.89 p95 14.06 max 14.84
+  encode_p95_ms    med 14.86 p95 21.77 max 23.79
+  bitrate Mbps     med 3.53 p95 4.84 max 12.63 | amostras acima de 4,5: 6
+  sessao toda              n=176 agente med 2.04 p95 3.22 max 3.53 | cpu total med 39.2 p95 61.0 | outros: monitor 0.37 vscode 0.08 nav 0.00 | ram agente 182
+  sem a janela do perfil   n=115 agente med 2.17 p95 3.31 max 3.53 | cpu total med 39.5 p95 65.8 | outros: monitor 0.37 vscode 0.09 nav 0.00 | ram agente 178
+
+== desktop: 23:20:25 -> 23:29:05, 53 amostras
+  fps_enviado      med 29.99 p95 30.10 max 30.10
+  encode_media_ms  med 7.30 p95 8.41 max 8.95
+  encode_p95_ms    med 10.43 p95 12.74 max 12.90
+  bitrate Mbps     med 3.50 p95 4.00 max 4.01 | amostras acima de 4,5: 0
+  sessao toda              n=154 agente med 0.80 p95 1.01 max 1.10 | cpu total med 19.9 p95 24.6 | outros: monitor 0.38 vscode 0.03 nav 0.00 | ram agente 168
+  sem a janela do perfil   n= 89 agente med 0.87 p95 1.03 max 1.10 | cpu total med 21.0 p95 24.4 | outros: monitor 0.38 vscode 0.03 nav 0.00 | ram agente 167
