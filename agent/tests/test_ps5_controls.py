@@ -102,6 +102,52 @@ def test_real_idle_tile_animation_does_not_block_focus_proof(monkeypatch):
     assert state.calls == ['dpad_right', 'dpad_left'] * 2
 
 
+@pytest.mark.parametrize('returned', [1.22, 0.97, 0.95, 0.94, 2.5])
+def test_ps5_accepts_small_return_residue_from_bench(monkeypatch, returned):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    measurements = iter([0.02, 15.1, returned, 15.1, returned])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert result['ok'], result
+    assert result['data']['control_result'] == 'passed'
+    assert state.calls == ['dpad_right', 'dpad_left'] * 2
+
+
+@pytest.mark.parametrize('changed,returned,returns', [
+    (15.1, 15.0, False),  # Another icon, even with substantial movement.
+    (15.1, 15.0, True),   # Matching OCR cannot excuse a large residue.
+    (15.1, 2.51, True),   # Absolute limit.
+    (4.0, 1.0, True),     # Small absolute residue, too large relative to movement.
+    (15.1, 0.94, False),  # Small residue cannot excuse a different name.
+])
+def test_ps5_rejects_unproven_return_residue(monkeypatch, changed, returned, returns):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch, returns=returns)
+    measurements = iter([0.02, changed, returned])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['data']['control_result'] == 'inconclusive'
+    assert result['data']['samples'][0]['return_motion'] == returned
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+@pytest.mark.parametrize('returned,approved', [(0.5, True), (0.51, False), (0.94, False)])
+def test_ps4_keeps_strict_return_residue_limit(monkeypatch, returned, approved):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    runtime._target.platform = 'PS4'
+    runtime._focused_name = lambda image: 'PlayStation Store' if state.selected else 'Boas-vindas'
+    monkeypatch.setattr(vision, 'ps4_home_screen', lambda *args: True)
+    measurements = iter([0.02, 15.1, returned, 15.1, returned])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert result['ok'] is approved, result
+    assert result['data']['control_result'] == ('passed' if approved else 'inconclusive')
+    assert state.calls == ['dpad_right', 'dpad_left'] * (2 if approved else 1)
+
+
 @pytest.mark.parametrize('kind', ['game', 'no_row', 'no_tabs', 'Configurações', 'Aviso',
                                   'Selecionar usuário', 'Centro de controle'])
 def test_unknown_ps5_screen_never_receives_input(monkeypatch, kind):
