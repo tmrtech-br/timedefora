@@ -15,6 +15,7 @@ import sys
 
 from . import VERSION, discovery
 from .config import ConfigError, load
+from .console_ui import FriendlyConsoleFormatter, format_error, format_stage, set_window_title
 
 
 _ADDRESS = re.compile(r'(?<![\w.])(?:(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w]))')
@@ -43,10 +44,17 @@ class MaskAddresses(logging.Filter):
 
 
 def configure_logging():
-    from .telemetry import configure_file_logging
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
+    from .telemetry import configure_file_logging, configure_technical_file_logging
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler) for h in root.handlers):
+        console = logging.StreamHandler()
+        console.setLevel(logging.INFO)
+        console.setFormatter(FriendlyConsoleFormatter())
+        root.addHandler(console)
     configure_file_logging()
-    for handler in logging.getLogger().handlers:
+    configure_technical_file_logging()
+    for handler in root.handlers:
         handler.addFilter(MaskAddresses())
     # Em INFO, o aioice lista os endereços de quem conecta; o httpx repete o sinal de vida a cada 30 s.
     for name in ('aioice', 'httpx'):
@@ -69,6 +77,7 @@ def main() -> int:
     ap.add_argument('--host', help='endereço do console (IP na rede local; para chiaki pela internet: IP público/DDNS)')
     args = ap.parse_args()
     configure_logging()
+    set_window_title()
 
     if args.discover:
         host = None if args.discover.lower() == 'broadcast' else args.discover
@@ -86,7 +95,7 @@ def main() -> int:
     try:
         cfg = load(args.config)
     except ConfigError as e:
-        print(f'ERRO: {e}', file=sys.stderr)
+        print(format_error(str(e)), file=sys.stderr)
         return 2
 
     if args.list:
@@ -109,12 +118,17 @@ def main() -> int:
     from .heartbeat import Heartbeat
     from .server import create_app
 
+    agent_log = logging.getLogger('consoleagent')
+    agent_log.info('Iniciando Time de Fora - Agente do console (v%s)... Não feche esta janela.', VERSION)
     hb = Heartbeat(cfg)
     hb.start()
-    logging.getLogger('consoleagent').info('ConsoleAgent %s em http://%s:%s · API %s · chiaki-ng %s', VERSION, cfg.listen_host,
-                                           cfg.listen_port, cfg.api_url, 'encontrado' if cfg.chiaki_found else 'não encontrado')
+    agent_log.info('ConsoleAgent %s em http://%s:%s · API %s · chiaki-ng %s', VERSION, cfg.listen_host, cfg.listen_port,
+                   cfg.api_url, 'encontrado' if cfg.chiaki_found else 'não encontrado')
     try:
-        uvicorn.run(create_app(cfg), host=cfg.listen_host, port=int(cfg.listen_port), log_level='warning')
+        uvicorn.run(create_app(cfg), host=cfg.listen_host, port=int(cfg.listen_port), log_level='warning', log_config=None)
+    except Exception as e:  # noqa: BLE001 - traceback vai para o arquivo; tela mostra mensagem simples
+        agent_log.error('%s', format_error(str(e)), exc_info=True)
+        return 1
     finally:
         hb.stop()
     return 0
@@ -175,7 +189,7 @@ def _check(cfg, args) -> int:
     last = None
     while j.state == 'running':
         if j.step != last:
-            print(f'  … {j.step}')
+            print(f'  … {format_stage(j.step)}')
             last = j.step
         time.sleep(0.5)
     print(('OK: ' if j.state == 'ok' else 'FALHOU: ') + j.message)
