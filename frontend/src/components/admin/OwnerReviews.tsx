@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import ConsoleProfileReviews from './ConsoleProfileReviews';
 import { patch, post } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
@@ -374,6 +375,7 @@ export default function OwnerReviews() {
         ]} />
       </section>
       <GameChanges />
+      <ConsoleProfileReviews />
       {detections.error && <Alert inline kind="error">{detections.error.message}</Alert>}
       <section className="card"><h2>Reconhecimentos de jogos para conferir</h2>
         <DataTable limit={8} rows={detections.data ?? (detections.error ? [] : null)} empty="Nenhum reconhecimento aguardando conferência." cols={[

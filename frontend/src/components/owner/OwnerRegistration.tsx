@@ -12,6 +12,7 @@ import OwnerReviewPanel from '@/components/OwnerReviewPanel';
 import LaunchScripts from '@/components/LaunchScripts';
 import OwnerConnection from './OwnerConnection';
 import OwnerPsn from './OwnerPsn';
+import OwnerConsoleProfile from './OwnerConsoleProfile';
 import OwnerGames, { OwnerPrice, type GameWindow } from './OwnerGames';
 import OwnerHours from './OwnerHours';
 import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './registrationDraft';
@@ -259,7 +260,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
             {current && index === CONNECTION && <OwnerConnection console={current} wizard onSaved={advance} onGoToTest={canTest ? () => move(TEST) : undefined} />}
             {current && index === USE && (['PS4', 'PS5'].includes(current.platform_code)
-              ? <OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} actions={validateButton} />
+              ? <><OwnerPsn {...picker} wizard accounts={accounts} reloadAccounts={refresh} reloadConsoles={refresh} onSaveDraft={saveDraft} actions={validateButton} />
+                <OwnerConsoleProfile key={current.id} console={current} accounts={accounts} /></>
               : <div className="card stack"><p className="small muted" style={{ margin: 0 }}>Esta plataforma não usa conta PSN.</p>
                 <div className="owner-step-actions">{validateButton}</div></div>)}
             {current && index === GAMES && <OwnerGames {...picker} wizard onReviewChange={refresh} onSaveDraft={saveDraft} actions={validateButton} />}
