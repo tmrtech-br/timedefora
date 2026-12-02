@@ -1,28 +1,29 @@
 import { expect, test, type Page } from '@playwright/test';
 import { classifyDownload, windowedMbps, type DownloadChunk } from '../src/lib/networkMeasure';
 
-const NOW = '2026-12-01T15:00:00Z';
 const RES_ID = '11111111-1111-1111-1111-111111111111';
 
-const SESSION = {
-  authenticated: true,
-  user: {
-    id: 'u-1',
-    full_name: 'Jogador Teste',
-    username: 'jogador',
-    email: 'jogador@teste.com',
-    status: 'active',
-    avatar_url: null,
-    email_verified: true,
-    roles: ['client'],
-    mfa_enabled: false,
-    mfa_verified: false,
-    has_password: true,
-    unread_notifications: 0,
-    marketing_opt_in: false,
-    created_at: '2026-11-01T00:00:00Z',
-  },
-};
+function makeSession() {
+  return {
+    authenticated: true,
+    user: {
+      id: 'u-1',
+      full_name: 'Jogador Teste',
+      username: 'jogador',
+      email: 'jogador@teste.com',
+      status: 'active',
+      avatar_url: null,
+      email_verified: true,
+      roles: ['client'],
+      mfa_enabled: false,
+      mfa_verified: false,
+      has_password: true,
+      unread_notifications: 0,
+      marketing_opt_in: false,
+      created_at: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    },
+  };
+}
 
 const FEATURES = {
   sales_paused: false,
@@ -46,22 +47,23 @@ const FEATURES = {
 };
 
 function makeReservation(status: 'pending_payment' | 'confirmed') {
+  const nowMs = Date.now();
   return {
     id: RES_ID,
     code: 'RES-M002',
     status,
     mode: 'scheduled',
     minutes: 30,
-    starts_at: '2026-12-01T15:10:00Z',
-    ends_at: '2026-12-01T15:40:00Z',
+    starts_at: new Date(nowMs + 10 * 60_000).toISOString(),
+    ends_at: new Date(nowMs + 40 * 60_000).toISOString(),
     price_cents: 1500,
     discount_cents: 0,
     total_cents: 1500,
-    hold_expires_at: '2026-12-01T15:05:00Z',
-    created_at: '2026-12-01T14:59:00Z',
+    hold_expires_at: new Date(nowMs + 5 * 60_000).toISOString(),
+    created_at: new Date(nowMs - 60_000).toISOString(),
     cancel_reason: null,
     resolution_notes: null,
-    server_time: NOW,
+    server_time: new Date(nowMs).toISOString(),
     game: { title: 'GTA VI', slug: 'gta-vi', cover_url: null },
     console_name: 'PS5-01',
     queue: null,
@@ -77,10 +79,23 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
   };
 }
 
-const GOOD_CHUNK = Buffer.alloc(10_000_000, 120);
-const STAGGER_MS = [10, 600, 850, 1100];
+type MockMode = 'good' | 'poor' | 'inconclusive' | 'high_latency' | 'cap_reached';
 
-async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | 'high_latency') {
+const DOWNLOAD_PROFILES: Record<Exclude<MockMode, 'inconclusive'>, { targetBytesPerSecPerStream: number; durationMs: number }> = {
+  // 4 streams × 3_125_000 B/s = 12,5 MB/s = 100 Mbps (< 40 MB em 2,25 s => capReached = false).
+  good: { targetBytesPerSecPerStream: 3_125_000, durationMs: 2250 },
+  high_latency: { targetBytesPerSecPerStream: 3_125_000, durationMs: 2250 },
+  // 4 streams × 500_000 B/s = 2 MB/s = 16 Mbps (abaixo de 50 Mbps => poor).
+  poor: { targetBytesPerSecPerStream: 500_000, durationMs: 2250 },
+  // 4 streams × 7_500_000 B/s = 30 MB/s = 240 Mbps (atinge 40 MB em ~1,3 s => capReached = true sem rodada estendida).
+  cap_reached: { targetBytesPerSecPerStream: 7_500_000, durationMs: 2500 },
+};
+
+async function setupMocks(
+  page: Page,
+  mode: MockMode,
+  options: { pingGate?: Promise<void>; failSave?: boolean } = {},
+) {
   let savedTests = 0;
   const postedPayloads: Array<Record<string, unknown>> = [];
   let checkoutCalls = 0;
@@ -89,61 +104,98 @@ async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | '
   let pingsInFlight = 0;
   let parallelMeasurement = false;
 
-  if (mode === 'poor') {
-    await page.addInitScript(() => {
+  if (mode !== 'inconclusive') {
+    const profile = DOWNLOAD_PROFILES[mode];
+    await page.addInitScript(({ targetBytesPerSecPerStream, durationMs }) => {
       const origFetch = window.fetch.bind(window);
-      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (!url.startsWith('https://speed.cloudflare.com/')) return origFetch(input, init);
-        const chunk = new Uint8Array(50_000);
+
+        // Passa pelo page.route (corpo vazio) para contabilizar downloadCount e parallelMeasurement sem transferir MB via CDP.
+        const probe = await origFetch(input, init);
+        if (!probe.ok) return probe;
+        if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
         let timer: number | undefined;
+        let closed = false;
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(chunk);
-            let sent = 1;
-            timer = window.setInterval(() => {
-              if (sent >= 18) {
-                window.clearInterval(timer);
-                try { controller.close(); } catch {}
+            const startedAt = performance.now();
+            let lastAt = startedAt;
+
+            const finish = (err?: unknown) => {
+              if (closed) return;
+              closed = true;
+              if (timer !== undefined) window.clearTimeout(timer);
+              try {
+                if (err) controller.error(err);
+                else controller.close();
+              } catch {
+                // Stream já encerrado.
+              }
+            };
+
+            const emit = (dtMs: number) => {
+              if (closed) return;
+              const bytes = Math.max(1, Math.round((targetBytesPerSecPerStream * dtMs) / 1000));
+              try {
+                controller.enqueue(new Uint8Array(bytes));
+              } catch {
+                finish();
+              }
+            };
+
+            init?.signal?.addEventListener('abort', () => {
+              finish(new DOMException('Aborted', 'AbortError'));
+            }, { once: true });
+
+            // Primeiro chunk imediato para fixar firstByteAt.
+            emit(50);
+
+            const step = () => {
+              if (closed) return;
+              const now = performance.now();
+              const dt = Math.min(250, Math.max(10, now - lastAt));
+              lastAt = now;
+              emit(dt);
+              if (now - startedAt >= durationMs) {
+                finish();
                 return;
               }
-              sent++;
-              try { controller.enqueue(chunk); } catch { window.clearInterval(timer); }
-            }, 125);
-            init?.signal?.addEventListener('abort', () => {
-              window.clearInterval(timer);
-              try { controller.error(new DOMException('Aborted', 'AbortError')); } catch {}
-            });
+              timer = window.setTimeout(step, 50);
+            };
+            timer = window.setTimeout(step, 50);
           },
           cancel() {
-            window.clearInterval(timer);
+            closed = true;
+            if (timer !== undefined) window.clearTimeout(timer);
           },
         });
-        return Promise.resolve(new Response(stream, { status: 200 }));
+        return new Response(stream, { status: 200 });
       };
-    });
+    }, profile);
   }
 
   await page.route('https://speed.cloudflare.com/**', async (route) => {
-    const slot = downloadCount % 4;
     downloadCount++;
     if (pingsInFlight > 0) parallelMeasurement = true;
     if (mode === 'inconclusive') return route.abort('failed');
-    await new Promise((r) => setTimeout(r, STAGGER_MS[slot]));
-    return route.fulfill({ status: 200, body: GOOD_CHUNK });
+    return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, body: '' });
   });
 
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
-    if (path.endsWith('/me/session')) return route.fulfill({ json: SESSION });
+    if (path === '/api/maintenance') return route.fulfill({ json: { state: 'off' } });
+    if (path.endsWith('/me/session')) return route.fulfill({ json: makeSession() });
     if (path.endsWith('/features')) return route.fulfill({ json: FEATURES });
     if (path.endsWith('/net/ping')) {
       pingCount++;
       pingsInFlight++;
       try {
+        if (options.pingGate) await options.pingGate;
         if (mode === 'inconclusive') return await route.abort('failed');
-        if (mode === 'poor') await new Promise((r) => setTimeout(r, 120));
         if (mode === 'high_latency') await new Promise((r) => setTimeout(r, 130));
         return await route.fulfill({ status: 204 });
       } finally {
@@ -155,6 +207,9 @@ async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | '
     if (path === `/api/reservations/${RES_ID}/network-test`) {
       savedTests++;
       postedPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
+      if (options.failSave) {
+        return route.fulfill({ status: 500, json: { detail: 'Erro interno' } });
+      }
       return route.fulfill({ json: { ok: true } });
     }
     if (path === `/api/reservations/${RES_ID}/checkout`) {
@@ -184,9 +239,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(page.getByText('Ótima para jogar')).toBeVisible();
       await expect(page.getByText(/Perda de pacotes: não medida/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
-      expect(m.savedTests()).toBeGreaterThanOrEqual(1);
+      await expect.poll(() => m.savedTests()).toBeGreaterThanOrEqual(1);
       expect(m.parallelMeasurement()).toBe(false);
 
+      const savedAfterFirst = m.savedTests();
       const pingsAfterFirst = m.pingCount();
       const downloadsAfterFirst = m.downloadCount();
       expect(pingsAfterFirst).toBeGreaterThan(0);
@@ -196,8 +252,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       expect(overflow).toBe(true);
 
       await page.getByRole('button', { name: 'Testar de novo' }).click();
+      await expect.poll(() => m.savedTests()).toBeGreaterThanOrEqual(savedAfterFirst + 1);
       await expect(page.getByText('Ótima para jogar')).toBeVisible();
-      expect(m.savedTests()).toBeGreaterThanOrEqual(2);
       expect(m.pingCount()).toBeGreaterThan(pingsAfterFirst);
       expect(m.downloadCount()).toBeGreaterThan(downloadsAfterFirst);
       expect(m.parallelMeasurement()).toBe(false);
@@ -239,6 +295,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const m = await setupMocks(page, 'poor');
       await page.goto(`/checkout/${RES_ID}`);
       await expect(page.getByText('Abaixo do recomendado', { exact: true })).toBeVisible();
+      expect(m.downloadCount()).toBeGreaterThan(0);
+      expect(m.parallelMeasurement()).toBe(false);
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
@@ -251,6 +309,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       await payBtn.click();
       await page.getByRole('button', { name: 'Continuar mesmo assim' }).click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
       expect(m.checkoutCalls()).toBe(1);
     });
 
@@ -263,6 +322,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
       await payBtn.click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
       expect(m.checkoutCalls()).toBe(1);
     });
   });
@@ -288,9 +348,9 @@ test.describe('cenários complementares de NetworkTest', () => {
 
     await startBtn.click();
     await expect(page.getByText('Ótima para jogar')).toBeVisible();
+    await expect.poll(() => m.savedTests()).toBe(1);
     expect(m.pingCount()).toBeGreaterThan(0);
     expect(m.downloadCount()).toBeGreaterThan(0);
-    expect(m.savedTests()).toBe(1);
   });
 
   test('botão desabilita durante execução e erro ao salvar não bloqueia checkout', async ({ page }) => {
@@ -298,48 +358,34 @@ test.describe('cenários complementares de NetworkTest', () => {
     const pingGate = new Promise<void>((resolve) => {
       releasePing = resolve;
     });
-    let checkoutCalls = 0;
-    let networkTestCalls = 0;
 
-    await page.route('https://speed.cloudflare.com/**', async (route) => {
-      return route.fulfill({ status: 200, body: 'x'.repeat(1_500_000) });
-    });
-
-    await page.route('**/api/**', async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      if (path.endsWith('/me/session')) return route.fulfill({ json: SESSION });
-      if (path.endsWith('/features')) return route.fulfill({ json: FEATURES });
-      if (path.endsWith('/net/ping')) {
-        await pingGate;
-        return route.fulfill({ status: 204 });
-      }
-      if (path === `/api/reservations/${RES_ID}`) return route.fulfill({ json: makeReservation('pending_payment') });
-      if (path === `/api/reservations/${RES_ID}/waiting-room`) return route.fulfill({ json: makeReservation('confirmed') });
-      if (path === `/api/reservations/${RES_ID}/network-test`) {
-        networkTestCalls++;
-        return route.fulfill({ status: 500, json: { detail: 'Erro interno' } });
-      }
-      if (path === `/api/reservations/${RES_ID}/checkout`) {
-        checkoutCalls++;
-        return route.fulfill({ json: { checkout_url: `/sessoes/${RES_ID}` } });
-      }
-      return route.fulfill({ json: [] });
-    });
+    const m = await setupMocks(page, 'good', { pingGate, failSave: true });
 
     await page.goto(`/checkout/${RES_ID}`);
     const runningBtn = page.getByRole('button', { name: 'Testando conexão…' });
     await expect(runningBtn).toBeVisible();
     await expect(runningBtn).toBeDisabled();
+    await expect.poll(() => m.pingCount()).toBeGreaterThanOrEqual(1);
+    const pingsWhileRunning = m.pingCount();
+    // Clique forçado com o botão desabilitado não deve disparar nova medição.
+    await runningBtn.click({ force: true });
+    expect(m.pingCount()).toBe(pingsWhileRunning);
+    expect(m.downloadCount()).toBe(0);
 
     releasePing();
+    await expect(page.getByText('Ótima para jogar')).toBeVisible();
+    await expect(page.getByText('Teste inconclusivo')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
-    await expect.poll(() => networkTestCalls).toBe(1);
+    await expect.poll(() => m.savedTests()).toBe(1);
+    // Erro 500 ao salvar o histórico de rede deve ser silencioso na interface.
+    await expect(page.getByText('Erro interno')).toHaveCount(0);
+    expect(m.postedPayloads()[0]).toMatchObject({ status: 'good', source: 'checkout' });
 
     const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
     await expect(payBtn).toBeEnabled();
     await payBtn.click();
     await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
-    expect(checkoutCalls).toBe(1);
+    expect(m.checkoutCalls()).toBe(1);
   });
 });
 
@@ -411,97 +457,29 @@ test.describe('cálculo puro (windowedMbps / classifyDownload)', () => {
 
 test.describe('exibição de piso quando capReached (sem rede real)', () => {
   test('exibe "mais de X Mbps" e explicação quando capReached é verdadeiro, sem bloquear pagamento', async ({ page }) => {
-    await page.addInitScript(() => {
-      const origFetch = window.fetch.bind(window);
-      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        if (!url.startsWith('https://speed.cloudflare.com/')) {
-          return origFetch(input, init);
-        }
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const schedule = [
-              { delay: 50, size: 2_500_000 },
-              { delay: 550, size: 2_500_000 },
-              { delay: 800, size: 2_500_000 },
-              { delay: 1050, size: 2_500_000 },
-            ];
-            let pending = schedule.length;
-            for (const item of schedule) {
-              setTimeout(() => {
-                try {
-                  controller.enqueue(new Uint8Array(item.size));
-                } catch {
-                  // Stream abortado ao atingir o teto.
-                }
-                pending -= 1;
-                if (pending === 0) {
-                  try {
-                    controller.close();
-                  } catch {
-                    // Já fechado.
-                  }
-                }
-              }, item.delay);
-            }
-          },
-        });
-        return Promise.resolve(new Response(stream, { status: 200 }));
-      };
-    });
-
-    const m = await setupMocks(page, 'good');
+    const m = await setupMocks(page, 'cap_reached');
     await page.goto(`/checkout/${RES_ID}`);
     await expect(page.getByText('Ótima para jogar')).toBeVisible();
     await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toBeVisible();
     await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toBeVisible();
+    expect(m.downloadCount()).toBeGreaterThan(0);
+    expect(m.parallelMeasurement()).toBe(false);
 
     const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
     await expect(payBtn).toBeEnabled();
     await payBtn.click();
+    await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
     expect(m.checkoutCalls()).toBe(1);
   });
 
   test('exibe valor normal (sem "mais de") quando capReached é falso', async ({ page }) => {
-    await page.addInitScript(() => {
-      const origFetch = window.fetch.bind(window);
-      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        if (!url.startsWith('https://speed.cloudflare.com/')) {
-          return origFetch(input, init);
-        }
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const delays = [50, 550, 800, 1050, 1300, 1550, 1800, 2050, 2300];
-            let pending = delays.length;
-            for (const delay of delays) {
-              setTimeout(() => {
-                try {
-                  controller.enqueue(new Uint8Array(1_000_000));
-                } catch {
-                  // Stream abortado.
-                }
-                pending -= 1;
-                if (pending === 0) {
-                  try {
-                    controller.close();
-                  } catch {
-                    // Já fechado.
-                  }
-                }
-              }, delay);
-            }
-          },
-        });
-        return Promise.resolve(new Response(stream, { status: 200 }));
-      };
-    });
-
-    await setupMocks(page, 'good');
+    const m = await setupMocks(page, 'good');
     await page.goto(`/checkout/${RES_ID}`);
     await expect(page.getByText('Ótima para jogar')).toBeVisible();
     await expect(page.getByText(/Download \d+(?:\.\d+)? Mbps/)).toBeVisible();
     await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toHaveCount(0);
     await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toHaveCount(0);
+    expect(m.downloadCount()).toBeGreaterThan(0);
+    expect(m.parallelMeasurement()).toBe(false);
   });
 });

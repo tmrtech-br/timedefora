@@ -1,22 +1,28 @@
 import { expect, test } from '@playwright/test';
 
-const ADMIN_USER = {
-  id: 'admin-1',
-  full_name: 'Admin Teste',
-  username: 'admin',
-  email: 'admin@teste.com',
-  status: 'active',
-  avatar_url: null,
-  email_verified: true,
-  roles: ['admin', 'superadmin'],
-  mfa_enabled: true,
-  mfa_verified: true,
-  admin_mfa_required: true,
-  has_password: true,
-  unread_notifications: 0,
-  marketing_opt_in: false,
-  created_at: '2026-11-01T00:00:00Z',
-};
+function isoOffset(minutes: number) {
+  return new Date(Date.now() + minutes * 60_000).toISOString();
+}
+
+function makeAdminUser() {
+  return {
+    id: 'admin-1',
+    full_name: 'Admin Teste',
+    username: 'admin',
+    email: 'admin@teste.com',
+    status: 'active',
+    avatar_url: null,
+    email_verified: true,
+    roles: ['admin', 'superadmin'],
+    mfa_enabled: true,
+    mfa_verified: true,
+    admin_mfa_required: true,
+    has_password: true,
+    unread_notifications: 0,
+    marketing_opt_in: false,
+    created_at: isoOffset(-30 * 24 * 60),
+  };
+}
 
 const FEATURES = {
   sales_paused: false,
@@ -35,7 +41,12 @@ const FEATURES = {
   disabled_platforms: [],
 };
 
-function makeReview(id: string, name: string, status: 'submitted' | 'changes_pending') {
+function makeReview(
+  id: string,
+  name: string,
+  status: 'submitted' | 'changes_pending',
+  agent?: { id: string; name: string },
+) {
   return {
     id,
     code: `C-${id}`,
@@ -47,7 +58,7 @@ function makeReview(id: string, name: string, status: 'submitted' | 'changes_pen
     platform_code: 'PS4',
     status,
     notes: '',
-    submitted_at: '2026-12-01T12:00:00Z',
+    submitted_at: isoOffset(-30),
     approved_at: null,
     pending: { rate: { min_minutes: 10, max_minutes: 60, rate_unit: 'minute', rate_cents: 100 } },
     owner_name: 'Proprietário Um',
@@ -59,8 +70,8 @@ function makeReview(id: string, name: string, status: 'submitted' | 'changes_pen
     current_bitrate: 6000,
     validated_at: null,
     hours: [],
-    agent_id: null,
-    agent_name: null,
+    agent_id: agent?.id ?? null,
+    agent_name: agent?.name ?? null,
     owner_username: 'owner1',
     owner_email: 'owner1@teste.com',
     psn_label: 'PSN-01',
@@ -74,8 +85,8 @@ function makeReview(id: string, name: string, status: 'submitted' | 'changes_pen
         id: 'w-1',
         game_id: 'g-1',
         status: 'pending_review',
-        starts_at: '2026-12-02T12:00:00Z',
-        ends_at: '2026-12-02T18:00:00Z',
+        starts_at: isoOffset(60),
+        ends_at: isoOffset(420),
         title: 'FC 26',
         game_status: 'published',
         slug: 'fc-26',
@@ -98,11 +109,13 @@ test.describe('OwnerReviews e contador de aprovações', () => {
 
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === '/api/maintenance') return route.fulfill({ json: { state: 'off' } });
       if (path.endsWith('/me/session')) {
+        const admin = makeAdminUser();
         return route.fulfill({
           json: {
             authenticated: true,
-            user: denyApprovals ? { ...ADMIN_USER, permission_overrides: { 'menu:aprovacoes': false } } : ADMIN_USER,
+            user: denyApprovals ? { ...admin, permission_overrides: { 'menu:aprovacoes': false } } : admin,
           },
         });
       }
@@ -141,22 +154,19 @@ test.describe('OwnerReviews e contador de aprovações', () => {
     await expect(page.getByText('Você não tem acesso a esta seção.')).toBeVisible();
   });
 
-  test('OwnerReviews: vazio, filtros, abas da análise, não-superadmin e clique repetido em Atualizar alterações', async ({ page }) => {
+  test('OwnerReviews: vazio, filtros, abas da análise e regras de não-superadmin na decisão', async ({ page }) => {
     let emptyMode = true;
-    let gameChangesCalls = 0;
-    let holdGameChanges = false;
-    let releaseGameChanges!: () => void;
-    const gameChangesGate = new Promise<void>((r) => {
-      releaseGameChanges = r;
-    });
+    let rejectPayload: Record<string, unknown> | null = null;
 
     await page.route('**/api/**', async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === '/api/maintenance') return route.fulfill({ json: { state: 'off' } });
       if (path.endsWith('/me/session')) {
         return route.fulfill({
           json: {
             authenticated: true,
-            user: { ...ADMIN_USER, roles: ['admin'] },
+            user: { ...makeAdminUser(), roles: ['admin'] },
           },
         });
       }
@@ -165,14 +175,13 @@ test.describe('OwnerReviews e contador de aprovações', () => {
         return route.fulfill({
           json: emptyMode
             ? []
-            : [makeReview('1', 'PS4 Alpha', 'submitted'), makeReview('2', 'PS4 Beta', 'changes_pending')],
+            : [
+                makeReview('1', 'PS4 Alpha', 'submitted', { id: 'ag-1', name: 'Agente-01' }),
+                makeReview('2', 'PS4 Beta', 'changes_pending'),
+              ],
         });
       }
-      if (path.endsWith('/admin/owner-reviews/game-changes')) {
-        gameChangesCalls++;
-        if (holdGameChanges) await gameChangesGate;
-        return route.fulfill({ json: [] });
-      }
+      if (path.endsWith('/admin/owner-reviews/game-changes')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/owner-reviews/detections')) return route.fulfill({ json: [] });
       if (path.endsWith('/admin/agents')) return route.fulfill({ json: [{ id: 'ag-1', name: 'Agente-01' }] });
       if (path.endsWith('/agent-capacity')) {
@@ -180,21 +189,17 @@ test.describe('OwnerReviews e contador de aprovações', () => {
           json: [{ id: 'ag-1', name: 'Agente-01', max_simultaneous_consoles: 4, peak: 1, projected_peak: 2, suggestions: [], conflicts: [] }],
         });
       }
+      if (path.endsWith('/admin/owner-reviews/1/reject') && req.method() === 'POST') {
+        rejectPayload = req.postDataJSON() as Record<string, unknown>;
+        return route.fulfill({ json: { ok: true } });
+      }
       return route.fulfill({ json: [] });
     });
 
     await page.goto('/admin/aprovacoes');
     await expect(page.getByText('Nenhum console aguardando análise.')).toBeVisible();
     await expect(page.getByText('Nenhuma alteração de jogo aguardando conferência.')).toBeVisible();
-
-    const callsBeforeRefresh = gameChangesCalls;
-    holdGameChanges = true;
-    const refreshChangesBtn = page.getByRole('button', { name: 'Atualizar alterações' });
-    await refreshChangesBtn.click();
-    await expect(page.getByRole('button', { name: 'Atualizando…' })).toBeDisabled();
-    releaseGameChanges();
-    await expect(page.getByText('Nenhuma alteração de jogo pendente.')).toBeVisible();
-    expect(gameChangesCalls).toBe(callsBeforeRefresh + 1);
+    await expect(page.getByRole('button', { name: 'Atualizar alterações' })).toHaveCount(0);
 
     emptyMode = false;
     await page.getByRole('button', { name: 'Atualizar status' }).click();
@@ -215,8 +220,25 @@ test.describe('OwnerReviews e contador de aprovações', () => {
     await modal.getByRole('tab', { name: 'Horários' }).click();
     await expect(modal.getByText(/Sem restrição de dia\/horário/)).toBeVisible();
     await modal.getByRole('tab', { name: 'Decisão' }).click();
+
+    // Agente já selecionado e sem conflito: aprovação fica bloqueada somente por não ser superadmin.
+    const agentSelect = modal.getByLabel('Agente que vai controlar o console');
+    await expect(agentSelect).toBeDisabled();
+    await expect(agentSelect.locator('option[value="ag-1"]')).toContainText('Agente-01');
+    await expect(agentSelect).toHaveValue('ag-1');
     await expect(modal.getByText('Somente superadministradores aprovam e vinculam o agente.')).toBeVisible();
     await expect(modal.getByRole('button', { name: /Aprovar vínculo/ })).toBeDisabled();
-    await expect(modal.getByRole('button', { name: 'Recusar com motivo' })).toBeDisabled();
+
+    // Recusa exige 5+ caracteres e é permitida para admin não-superadmin.
+    const rejectBtn = modal.getByRole('button', { name: 'Recusar com motivo' });
+    const notesField = modal.getByLabel('Motivo da recusa / observações');
+    await expect(rejectBtn).toBeDisabled();
+    await notesField.fill('1234');
+    await expect(rejectBtn).toBeDisabled();
+    await notesField.fill('Falta confirmar a conta PSN.');
+    await expect(rejectBtn).toBeEnabled();
+    await rejectBtn.click();
+    await expect.poll(() => rejectPayload).toEqual({ notes: 'Falta confirmar a conta PSN.' });
+    await expect(page.getByText('Ajustes solicitados ao proprietário.')).toBeVisible();
   });
 });
