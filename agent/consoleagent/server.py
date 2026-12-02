@@ -165,7 +165,13 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                 reservation_id=body.get('reservation_id') or (job.reservation_id if job else ''),
                                 session_id=sid)
             event('stop.requested', **stop_context)
-        res = await run_in_threadpool(handle, console_id, action, body)
+        try:
+            res = await run_in_threadpool(handle, console_id, action, body)
+        except Exception:
+            if action not in ('stream/stop', 'disconnect'):
+                raise
+            log.warning('Falha ao encerrar conexão remota.')
+            res = _result(False, 'Não foi possível confirmar o encerramento da conexão remota.', 'error')
         if stop_context is not None:
             event('stop.finished', **stop_context, result='ok' if res['ok'] else 'refused')
         if action in ('input/revoke', 'stream/stop') and res['ok']:
@@ -302,13 +308,27 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if body.get('standby') and (preparation_only or callable(getattr(r.link, 'standby', None))):
                 ok, msg = r.standby(body.get('reservation_id'), preparation_only=preparation_only)
                 return _result(not r.streaming, msg, 'stopped' if not r.streaming else 'streaming', {'standby': ok})
-            if cfg.stop_chiaki_after_session and not body.get('keep_connected'):
-                r.disconnect_if_idle()
+            # Manter o console acordado não exige manter o Uso remoto aberto.
+            if not r.disconnect_if_idle():
+                # Recusa por posse de outro trabalho não é falha de encerramento.
+                # Falhas reais de _stop_link lançam exceção e retornam ok=False.
+                return _result(True, 'Outro trabalho assumiu o console; conexão preservada.',
+                               'streaming' if r.streaming else 'connecting', {'standby': False})
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
         if action == 'test/video-audio':
             return _test_video_audio(r)
         if action == 'test/controls':
-            return _test_controls(cfg, r)
+            with r._operations, r._lock:
+                job = r.job
+                if r.session_id or (job and job.is_protected()):
+                    return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
+                try:
+                    result = _test_controls(cfg, r)
+                finally:
+                    released = r.release_unowned_connection(job)
+                if not released:
+                    return _result(False, 'Falha ao encerrar a conexão após o teste.', 'error')
+                return result
         return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
 
     app.include_router(create_psn_router(cfg.api_to_agent_token, discover=discover))
@@ -337,7 +357,8 @@ def _health(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
         parts.append(f'última conexão: {j.state} há {int(time.monotonic() - j.started)}s — {j.step}'
                      + (f': {j.message}' if j.message else ''))
     return _result(True, '. '.join(parts) + '.', 'streaming' if r.streaming else None,
-                   {'agent_version': VERSION, 'mode': link.kind, 'direct_available': direct_ok, 'chiaki_found': chiaki_ok,
+                   {'agent_version': VERSION, 'remote_connected': bool(link.running),
+                    'mode': link.kind, 'direct_available': direct_ok, 'chiaki_found': chiaki_ok,
                     'vgamepad': _has('vgamepad'), 'aiortc': _has('aiortc'), 'pycaw': _has('pycaw'),
                     'consoles_configured': sorted(cfg.consoles)})
 

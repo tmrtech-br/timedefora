@@ -254,7 +254,7 @@ def test_sessao_do_jogador_controle_exclusivo_e_bloqueios():
     assert r.status_code == 403 and r.json()['code'] == 'blocked_command'
     call(c, 'stream/stop', {'session_id': 's1'})
     assert call(c, 'input', {'session_id': 's1', 'command': btn}).status_code == 403        # revogado
-    assert w.chiaki.running                                                                 # conexão mantida p/ o próximo
+    assert not w.chiaki.running                    # Uso remoto liberado para o proprietário
     call(c, 'disconnect')
     assert not w.chiaki.running and w.pad.closed
 

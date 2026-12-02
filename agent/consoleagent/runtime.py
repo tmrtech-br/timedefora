@@ -158,6 +158,7 @@ class Job:
 
 
 class ConsoleRuntime:
+    PANEL_CONNECTION_SECONDS = 15.0
     MONITOR_INTERVAL = 1.0
     RECONNECT_INTERVAL = 5.0
     RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
@@ -238,6 +239,7 @@ class ConsoleRuntime:
                 if not (self.job and self.job.reconnect_session and self.job.state == 'running'):
                     self._drop_pad()
             return {'session_active': bool(self.session_id), 'session_id': self.session_id, 'streaming': streaming,
+                    'remote_connected': bool(self.link.running),
                     'reopening_game': bool(self.job and self.job.reopening_game and self.job.state == 'running'),
                     'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
                     'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
@@ -464,9 +466,30 @@ class ConsoleRuntime:
                 self._job_event('job.finished', j, 'failed')
             finally:
                 self._current.job = None
+                if not j.reconnect_session and not j.activation_session and not j.is_protected():
+                    self._schedule_idle_release(j)
                 if j.reconnect_session:
                     with self._lock:
                         self._retry_at = time.monotonic() + self.RECONNECT_INTERVAL
+
+    def _schedule_idle_release(self, job):
+        # Testes interrompidos/abandonados também têm prazo, sem depender da API.
+        log.info('Conexão de diagnóstico: liberação em %.0fs.', self.PANEL_CONNECTION_SECONDS)
+        timer = threading.Timer(self.PANEL_CONNECTION_SECONDS, self.release_unowned_connection, args=(job,))
+        timer.daemon = True
+        timer.start()
+
+    def release_unowned_connection(self, job) -> bool:
+        with self._operations, self._lock:
+            if self.session_id or self.job is not job or (job and (job.is_protected() or job.state == 'running')):
+                return False
+            try:
+                self._stop_link()
+            except Exception:
+                log.warning('Falha ao liberar conexão ociosa; nova tentativa em %.0fs.', self.PANEL_CONNECTION_SECONDS)
+                self._schedule_idle_release(job)
+                return False
+            return True
 
     def _end_panel_test(self) -> None:
         """Teste pelo painel (Reconhecer/Testar): encerra o Uso remoto. O PS4 aceita uma sessão por vez; deixá-la aberta
@@ -1028,6 +1051,8 @@ class ConsoleRuntime:
             if self.session_id:
                 return False, None
             j = self.job
+            if not preparation_only and j and j.is_protected():
+                return False, None
             if preparation_only and j and ((j.kind != 'prepare' and not j.reservation_id) or j.panel_test or
                                            (reservation_id and j.reservation_id != str(reservation_id))):
                 return False, None
@@ -1050,7 +1075,11 @@ class ConsoleRuntime:
         with self._operations, self._lock:
             if self.session_id or self.job is not j:
                 return False
-            self._stop_link()
+            try:
+                self._stop_link()
+            except Exception:
+                self._schedule_idle_release(j)
+                raise
             self.job = None
             return True
 
@@ -1073,7 +1102,11 @@ class ConsoleRuntime:
                     ok = bool(fn())
                 except Exception as e:
                     log.warning('falha ao pedir repouso erro=%s', type(e).__name__)
-            self._stop_link()
+            try:
+                self._stop_link()
+            except Exception:
+                self._schedule_idle_release(j)
+                raise
             self._job_event('standby.finished', j, 'standby' if ok else 'disconnected')
             self.job = None
             if fn is None:
