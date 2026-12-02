@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
@@ -10,7 +10,7 @@ import { useAuth } from '@/lib/auth';
 import { DataTable, useAction } from './common';
 import { GameSummary, type Game } from './Games';
 import LaunchScripts from '@/components/LaunchScripts';
-import { CalendarClock, Check, CircleDashed, Eye, Gamepad2, Gavel, LayoutGrid, Loader2, Network, Radio, UserRound } from 'lucide-react';
+import { CalendarClock, Check, CircleDashed, Eye, Gamepad2, Gavel, LayoutGrid, Network, Radio, UserRound } from 'lucide-react';
 
 type Window = { id: string; game_id: string; status: string; starts_at: string; ends_at: string; title: string; game_status: string; slug: string;
   cover_url: string | null; banner_url: string | null; short_description: string; age_rating: string | null; min_minutes: number; max_minutes: number };
@@ -276,43 +276,9 @@ function GameChanges() {
   const changes = useApi<GameChange[]>('/admin/owner-reviews/game-changes', 20000);
   // Conserva o snapshot aberto: polling nunca troca a versão que está sendo conferida.
   const [inspecting, setInspecting] = useState<GameChange>();
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshingRef = useRef(false);
-  const [notice, setNotice] = useState<{ id: number; kind: 'ok' | 'info' | 'error'; text: string } | null>(null);
-  const noticeSeq = useRef(0);
-
-  const refreshChanges = async () => {
-    if (refreshingRef.current) return;
-    refreshingRef.current = true;
-    setRefreshing(true);
-    setNotice(null);
-    try {
-      const result = await changes.refresh();
-      if (!result) {
-        setNotice({ id: ++noticeSeq.current, kind: 'error', text: 'Atualização interrompida. Tente novamente.' });
-        return;
-      }
-      if (!result.ok) {
-        setNotice({ id: ++noticeSeq.current, kind: 'error', text: result.error.message });
-        return;
-      }
-      const count = result.data.length;
-      const text = count === 0
-        ? 'Nenhuma alteração de jogo pendente.'
-        : `${count} ${count === 1 ? 'alteração de jogo pendente' : 'alterações de jogo pendentes'}.`;
-      setNotice({ id: ++noticeSeq.current, kind: count === 0 ? 'info' : 'ok', text });
-    } finally {
-      refreshingRef.current = false;
-      setRefreshing(false);
-    }
-  };
 
   return <section className="card stack"><h2>Alterações de jogos para conferir</h2>
-    {notice && <Alert key={notice.id} kind={notice.kind}>{notice.text}</Alert>}
     {changes.error && <Alert inline kind="error">{changes.error.message}</Alert>}
-    <button type="button" className="btn" disabled={refreshing} aria-busy={refreshing || undefined} onClick={() => void refreshChanges()}>
-      {refreshing ? <><Loader2 className="spin" size={16} aria-hidden />Atualizando…</> : 'Atualizar alterações'}
-    </button>
     <DataTable limit={8} rows={changes.data ?? (changes.error ? [] : null)} empty="Nenhuma alteração de jogo aguardando conferência." cols={[
       ['Jogo', (r) => r.title], ['Console', (r) => r.console_name], ['Enviado em', (r) => dateTime(r.submitted_at)],
       ['Ações', (r) => <button className="btn sm primary" onClick={() => setInspecting(r)}>Conferir alteração</button>],
