@@ -121,7 +121,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY]
+        capabilities = [CAPABILITY, 'media_readiness_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
@@ -276,7 +276,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if action == 'stream/start':
             if r.session_retired(sid):
                 return _error(403, 'input_revoked', 'Esta sessão já foi encerrada.')
-            ok, msg = r.start_stream(t, sid)
+            ok, msg = r.start_stream(t, sid, require_media=body.get('require_media') is True)
             return _result(ok, msg, 'streaming' if ok else 'connecting')
         if action == 'stream/status':
             state = r.stream_status()

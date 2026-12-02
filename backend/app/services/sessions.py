@@ -122,31 +122,53 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                                               'console_id': r['console_id'], 'token_hash': security.sha256(token),
                                               'expires_at': r['ends_at']})
         connection = insert(conn, 'session_connections', {'session_id': s['id'], 'ip': ip, 'user_agent': (ua or '')[:300]})
-        conn.execute("""update game_sessions set status='active', input_device=%s, first_connected_at=coalesce(first_connected_at,%s),
-                        last_connected_at=%s where id=%s""", (input_device, n, n, s['id']))
-        _event(conn, s['id'], 'joined', {'input_device': input_device})
         ref = profile_guard.bind_session(console_ref(conn, r['console_id']), s)
+        ref.settings['require_media'] = s['first_connected_at'] is None
     adapter = get_adapter(ref.method)
     try:
         stream = adapter.start_stream(ref, str(s['id']))
+        if not stream.ok or (not adapter.simulated and stream.simulated):
+            raise AdapterError('media_unconfirmed', 'O agente ainda não confirmou a transmissão do console.')
     except AdapterError as e:
         with tx() as conn:
+            # A tentativa não autorizada nunca inicia o relógio nem deixa controle aberto.
+            conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='stream_unconfirmed'
+                            where session_id=%s and token_hash=%s and revoked_at is null""",
+                         (timeutil.now(), s['id'], security.sha256(token)))
+            conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='stream_unconfirmed'
+                            where id=%s""", (timeutil.now(), connection['id']))
             if s.get('profile_guard_enabled'):
                 conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='profile_unconfirmed'
                                 where session_id=%s and revoked_at is null""", (timeutil.now(), s['id']))
                 conn.execute('''update console_preparations set profile_check=null,
                                 last_message='Entrada bloqueada: refaça o preparo seguro do perfil.'
                                 where reservation_id=%s''', (s['reservation_id'],))
-                if s['status'] == 'ready':
-                    conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null
-                                    where id=%s and profile_interrupted_at is null""", (s['id'],))
                 conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='profile_unconfirmed'
                                 where id=%s""", (timeutil.now(), connection['id']))
             _event(conn, s['id'], 'stream_error', {'code': e.code})
             insert(conn, 'service_incidents', {'console_id': r['console_id'], 'reservation_id': r['id'], 'kind': 'stream_failure',
                                                'description': f'Falha ao iniciar stream: {e.code}'})
-        raise AppError(503, 'stream_unavailable', 'Não foi possível iniciar a transmissão. O suporte foi notificado; '
-                       'o tempo perdido por falha da plataforma será compensado conforme a política.')
+        message = ('Inconclusivo: não foi possível confirmar a imagem do console no agente. '
+                   'Peça ao dono para conferir a rede/IP e o registro do console e refazer o preparo. '
+                   'O suporte foi notificado; esta tentativa não iniciou a contagem de tempo.'
+                   if s['first_connected_at'] is None else
+                   'Não foi possível iniciar a transmissão. O suporte foi notificado; '
+                   'o tempo perdido por falha da plataforma será compensado conforme a política.')
+        raise AppError(503, 'stream_unavailable', message)
+    with tx() as conn:
+        # Serializa com encerramento e substituição de aba durante a chamada ao agente.
+        current = conn.execute('select * from game_sessions where id=%s for update', (s['id'],)).fetchone()
+        n = timeutil.now()
+        authorized = conn.execute('''select 1 from session_input_tokens where session_id=%s and token_hash=%s
+                                     and revoked_at is null and expires_at>%s''',
+                                  (s['id'], security.sha256(token), n)).fetchone()
+        if (not current or current['status'] not in ('ready', 'active') or not authorized
+                or current['contract_ends_at'] <= n or current.get('profile_interrupted_at')
+                or (current.get('profile_guard_enabled') and current.get('console_down_since'))):
+            raise conflict('input_revoked', 'Entrada substituída ou sessão encerrada durante a conexão.')
+        conn.execute("""update game_sessions set status='active', input_device=%s, first_connected_at=coalesce(first_connected_at,%s),
+                        last_connected_at=%s where id=%s""", (input_device, n, n, s['id']))
+        _event(conn, s['id'], 'joined', {'input_device': input_device})
     return {'session_id': str(s['id']), 'input_token': token, 'connection_id': str(connection['id']), 'contract_ends_at': r['ends_at'].isoformat(),
             'server_time': n.isoformat(), 'simulated': adapter.simulated, 'stream': stream.to_dict()}
 
