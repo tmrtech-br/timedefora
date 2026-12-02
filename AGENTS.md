@@ -4,7 +4,7 @@ Vale para o Codex e para o Google AI (Antigravity, `agy`). O Claude é tech lead
 
 ## Comum aos dois
 
-- Trabalhe só no card recebido e só no git worktree indicado. Nunca dois agentes no mesmo worktree. A pasta `locaplay/` principal é a de produção: não edite, não troque de branch e não rode nada nela.
+- Trabalhe só no card recebido e só no git worktree indicado. Nunca dois agentes ao mesmo tempo no mesmo worktree. A pasta `locaplay/` principal é a de produção: não edite, não troque de branch e não rode nada nela.
 - Branch: `fase<N>/<codex|googleai>-<ID>`.
 - Não acesse o Trello. Cards, comentários e colunas são do Claude.
 - Nunca: rodar `dev.py`; fazer deploy, aplicar migração ou escrever em banco de produção; reiniciar API ou agente; expor segredos ou dados pessoais; push direto na `main`; `force-push`.
@@ -30,15 +30,15 @@ Vale para o Codex e para o Google AI (Antigravity, `agy`). O Claude é tech lead
 - **Investigação (somente leitura, qualquer card, inclusive 🔴):** logs, arquivos relevantes, causa, cenário de reprodução, dependências, conflitos, regressões, vulnerabilidades, desempenho, casos de teste. Entregue ao Claude um resumo curto com `arquivo:linha`, função e evidência. Investigar não autoriza implementar alto risco.
 - **Testes e QA:** pode criar testes unitários, de integração, de API e de tela (Pytest e Playwright, já usados no projeto; sem dependência nova desnecessária), de regressão, negativos, de valor-limite e de concorrência em ambiente isolado; avaliar cobertura; investigar teste instável. Em demanda complexa, só em worktree separado ou depois da implementação do Codex. Nunca: mudar regra de negócio para o teste passar, esconder falha, remover teste obrigatório, declarar sucesso sem evidência, simular resultado como se tivesse rodado, testar em produção ou em console físico sem autorização, afrouxar requisito de segurança.
 - **Pré-revisão** do código do Codex: critérios de aceite, bugs, regressões, exceções, validações, testes insuficientes, desempenho, vulnerabilidades, duplicação, impacto em outros módulos, contratos. Os achados vão ao Claude, que decide se devolve ao Codex. Não altere código do Codex sem delegação explícita e nunca revise o próprio código.
-- Em modo headless, comandos só rodam sem `--mode` e escrita só com `--mode accept-edits` (a skill diz qual perfil o Claude usa). Se algo for negado (`denied_actions`), avise em `NOTA` (`STATUS: bloqueado`), não finja o resultado.
-- Abre todos os PRs, inclusive os dos cards do Codex. PR de área sensível recebe a etiqueta `sensivel`.
+- Em modo headless, comandos só rodam sem `--mode` e escrita só com `--mode accept-edits` (a skill diz qual perfil o Claude usa). Tarefa que precisa editar e rodar testes é feita em duas chamadas. Se algo for negado (`denied_actions`), avise em `NOTA` (`STATUS: BLOQUEADO`), não finja o resultado.
+- Abre todos os PRs, inclusive os dos cards do Codex (o Claude abre e mescla PRs não sensíveis enquanto o fluxo de PR e merge do AGY não estiver validado; a skill registra o estado). PR de área sensível recebe a etiqueta `sensivel`.
 - Faz merge somente com os checks `CI` e `Aprovação` verdes, QA obrigatório concluído e publicação autorizada. Nunca contorna a proteção da `main`.
 - É o dono da CI:
   - Falha de infraestrutura: corrija e escreva `NOTA: ajuste de CI`.
   - Falha de teste: devolva `CI: <teste> → <mensagem>` em `NOTA`.
   - Teste instável: investigue e documente. Skip com o motivo e `FLAKY: <teste> → <motivo>` só para instabilidade comprovada (passa e falha no mesmo código) e nunca para esconder regressão nem liberar merge com teste obrigatório falhando.
   - Não altere `.github/workflows/gate.yml` sem autorização do Thiago.
-  - Falha de CI em área sensível: pare e devolva `STATUS: bloqueado`.
+  - Falha de CI em área sensível: pare e devolva `STATUS: BLOQUEADO`.
 
 ## Retorno (no máximo 5 linhas)
 

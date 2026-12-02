@@ -72,7 +72,7 @@ Os campos novos são preenchidos pelo Claude antes de delegar (o AGY pode invest
 
 Análise de impacto antes de delegar: arquivos, módulos, funções compartilhadas, endpoints, contratos frontend↔backend↔ConsoleAgent, tabelas/funções do banco, migrations, regras de negócio, dependências entre cards, config e bibliotecas, PRs abertos.
 
-- Um worktree e uma branch por card. **Nunca dois agentes no mesmo worktree.** Cada executor tem uma atividade de implementação ativa.
+- Um worktree e uma branch por card. **Nunca dois agentes ao mesmo tempo no mesmo worktree** (em sequência vale: o AGY testa e pré-revisa depois que o Codex terminou e liberou a árvore). Cada executor tem uma atividade de implementação ativa.
 - Independentes rodam em paralelo; a mesma regra de negócio é serializada. Banco, autenticação, pagamentos, reservas, perfis e sessões: cautela extra.
 - Arquivo compartilhado exige análise explícita, não é conflito automático. **Sem conflito textual no Git não é sem conflito funcional:** módulo ou contrato em comum serializa (o controlador faz isso por `modules` e `contracts`).
 - Dependência circular: o controlador acusa; o Claude resolve.
@@ -166,9 +166,9 @@ grep -m1 'session id' "$S/codex.log"; cat "$S/codex-final.txt" 2>/dev/null || ta
 ```bash
 export PATH="$PATH:$(cygpath "$LOCALAPPDATA")/agy/bin"
 # A) EDITAR arquivos (sem comandos): --mode accept-edits
-cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium --mode accept-edits   --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
+cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium --mode accept-edits \n  --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
 # B) RODAR comandos (testes, git, gh, investigação): SEM --mode (modo padrão), sem permissão de escrita
-cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium   --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
+cd "<worktree>" && agy -p "$(cat "$S/msg.txt")" --model gemini-4-hydrogen-medium \n  --output-format json </dev/null > "$S/agy.json" 2> "$S/agy.err"
 rc=$?; head -c 1500 "$S/agy.json"; tail -3 "$S/agy.err"; exit $rc
 ```
 
@@ -177,7 +177,7 @@ rc=$?; head -c 1500 "$S/agy.json"; tail -3 "$S/agy.err"; exit $rc
 - `git` dentro de worktree: o sandbox do AGY não alcança o gitdir em `locaplay/.git/worktrees/`; ele reexecuta fora do sandbox e funciona. Não usar `--add-dir` apontando para `locaplay/` (o AGY passa a trabalhar nela, que é a pasta de produção).
 - **JSON:** `conversation_id`, `status`, `response`, `duration_seconds`, `num_turns`, `usage` (tokens), `denied_actions`. Retomar: `--conversation <id>` (aceito; memória da conversa não provada). Sempre checar: `response` vazio, ou `denied_actions` não vazio, é falha mesmo com `status: SUCCESS` e código 0.
 - `pytest` não está instalado no Python global: testes de API só na CI (já registrado na memória); o AGY roda o que existir no ambiente e relata o que não puder rodar.
-- Nunca dois agentes no mesmo worktree, nem para "só olhar".
+- Nunca dois agentes ao mesmo tempo no mesmo worktree, nem para "só olhar". Para investigar durante a implementação de outro, usar worktree próprio.
 
 ## Limites semanais
 
