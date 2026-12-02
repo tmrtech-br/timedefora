@@ -703,7 +703,10 @@ def _console_view(conn, c: dict) -> dict:
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
     out['tests'] = jsonable(all_(conn, '''
-        select id, test_type, result, simulated, message, run_at, duration_ms, metrics->>'network_route' network_route
+        select id, test_type,
+          case when test_type='controls' and metrics->>'control_result'='inconclusive'
+               then 'inconclusive' else result end result,
+          simulated, message, run_at, duration_ms, metrics->>'network_route' network_route
         from console_connection_tests where console_id=%s order by run_at desc limit 20
     ''', (c['id'],)))
     out['last_health'] = jsonable(one(conn, 'select * from console_health_samples where console_id=%s order by checked_at desc limit 1', (c['id'],)))
@@ -1353,6 +1356,10 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
         else:
             r = adapter.health_check(ref)
         result, message, data = ('passed' if r.ok else 'failed'), r.message, getattr(r, 'data', {}) or {}
+        if test_type == 'controls':
+            metrics = data.copy()
+            if data.get('control_result') == 'inconclusive':
+                result = 'inconclusive'
         if test_type == 'latency' and data.get('no_measurement'):
             result = 'not_available'        # ausência de medição não é falha do console
         reported_simulated = bool(getattr(r, 'simulated', False))
@@ -1386,7 +1393,9 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
         conn.execute("delete from console_connection_tests where id = (select id from console_connection_tests "
                      "where console_id=%s and test_type=%s order by created_at desc limit 1) "
                      "and result='not_available' and message like 'Em andamento%%'", (cid, test_type))
-        insert(conn, 'console_connection_tests', {'console_id': cid, 'test_type': test_type, 'result': result,
+        # O histórico SQL mantém o contrato existente; o motivo específico fica em metrics.
+        stored_result = 'not_available' if result == 'inconclusive' else result
+        insert(conn, 'console_connection_tests', {'console_id': cid, 'test_type': test_type, 'result': stored_result,
                                                   'simulated': simulated, 'message': message,
                                                   'metrics': Jsonb({**metrics, 'network_route': cfg_at_start['network_route']}), 'run_by': p.user_id,
                                                   'duration_ms': duration_ms})
@@ -1401,7 +1410,8 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
             else:
                 for k in col:
                     conn.execute(f'update console_connection_configs set {k}=null, validated_at=null where id=%s', (cfg['id'],))
-                conn.execute("update console_connection_configs set connection_status='error', last_check_at=%s where id=%s", (n, cfg['id']))
+                if result != 'inconclusive':
+                    conn.execute("update console_connection_configs set connection_status='error', last_check_at=%s where id=%s", (n, cfg['id']))
                 conn.execute('update consoles set is_published=false where id=%s', (cid,))
         if test_type == 'pair' and result == 'passed' and data.get('secret_reference'):
             conn.execute("update remote_play_pairings set status='revoked', revoked_at=%s where console_id=%s and status in ('pending','paired')", (n, cid))
