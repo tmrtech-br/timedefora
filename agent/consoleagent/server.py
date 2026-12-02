@@ -121,7 +121,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': [CAPABILITY]}
+        capabilities = [CAPABILITY]
+        if cfg.screen_guard_enabled:
+            capabilities.append('screen_guard')
+        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
     @app.post('/v1/consoles/{console_id}/{action:path}')
     async def command(console_id: str, action: str, request: Request):
