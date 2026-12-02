@@ -63,7 +63,8 @@ def test_system_overlay_interrupts_immediately():
 def runtime(enabled=True):
     pad = SimpleNamespace(reset=lambda: None, close=lambda: None,
                           apply=lambda c: pytest.fail('input não deveria chegar ao console'))
-    link = SimpleNamespace(running=True, new_pad=lambda: pad, last_video_at=1)
+    link = SimpleNamespace(running=True, new_pad=lambda: pad, last_video_at=1,
+                           video_frame=lambda: object())
     r = ConsoleRuntime(AgentConfig('fake', 'fake', 'fake', screen_guard_enabled=enabled), Deps(link))
     r.session_id = 'simulated-session'
     return r
@@ -86,9 +87,11 @@ def test_f4_recovery_is_bound_to_session_and_generation(monkeypatch):
 
 
 def test_f4_recovery_after_restart_uses_generation_floor(monkeypatch):
+    import time
     from consoleagent.runtime import Target
     r = runtime()
     r.session_id = ''
+    r.link.last_video_at = time.monotonic()
     monkeypatch.setattr(r, '_bringup', lambda *a: 'Conectado')
     monkeypatch.setattr(r, '_open_game', lambda *a: 'Confirmado')
     monkeypatch.setattr(r, '_job_event', lambda *a, **k: None)
