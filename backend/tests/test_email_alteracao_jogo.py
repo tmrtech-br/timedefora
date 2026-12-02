@@ -109,7 +109,7 @@ def test_aprovacao_alteracao_jogo_envia_email_completo_sem_bloco_motivo_vazio(wo
 
 
 def test_recusa_alteracao_jogo_com_motivo_longo_e_caracteres_especiais(world, freeze):
-    freeze(at(2, 16, 45))
+    freeze(at(9, 16, 45))
     admin, _ = admin_api('chefe_recusa_email')
     owner, game, rev_id = _setup_pending_revision(world, title='Jogo <Especial> & "Teste"')
     long_reason = 'Faltam detalhes na descrição: <script>alert("xss")</script> & "aspas" — ' + ('ajuste ' * 60)
@@ -140,7 +140,7 @@ def test_recusa_alteracao_jogo_com_motivo_longo_e_caracteres_especiais(world, fr
 
 
 def test_migracao_069_idempotente_preserva_edicao_e_preenche_entregas_antigas(freeze):
-    freeze(at(2, 18, 0))
+    freeze(at(9, 18, 0))
     before = _owner_game_review_template('email')
     sql = (MIGRATIONS_DIR / '069_email_alteracao_jogo.sql').read_text(encoding='utf-8')
     with tx() as conn:
@@ -173,7 +173,7 @@ def test_migracao_069_idempotente_preserva_edicao_e_preenche_entregas_antigas(fr
         conn.execute(
             "insert into notification_deliveries(user_id, channel, event_code, template_code, dedupe_key, to_address, payload, created_at, next_attempt_at) "
             "values (%s, 'email', 'owner_game_review', 'owner_game_review', %s, %s, %s, %s, %s)",
-            (owner['id'], f'legacy:{uuid4()}', owner['email'], Jsonb(legacy_payload), at(2, 17, 30), at(2, 17, 50)),
+            (owner['id'], f'legacy:{uuid4()}', owner['email'], Jsonb(legacy_payload), at(9, 17, 30), at(9, 17, 50)),
         )
         conn.execute(sql)
 
