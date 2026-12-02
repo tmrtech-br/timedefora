@@ -20,6 +20,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         s = ref.settings or {}
         if 'protected_identity' in s and type(s['protected_identity']) is not bool:
             raise AdapterError('not_configured', 'Modo protegido deve ser booleano explícito.')
+        if 'screen_guard_enabled' in s and type(s['screen_guard_enabled']) is not bool:
+            raise AdapterError('not_configured', 'Proteção de perfil deve ser booleana explícita.')
         if not ref.agent_endpoint or not ref.agent_token:
             raise AdapterError('not_configured', 'ConsoleAgent não configurado (endpoint/credencial ausentes).')
         if not ref.agent_endpoint.startswith('https://') and not ref.agent_endpoint.startswith('http://127.0.0.1'):
@@ -40,23 +42,29 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 'keep_awake_minutes': s.get('keep_awake_minutes', 15)}
         if s.get('protected_identity') is True:
             target.update(protected_identity=True, expected_account_id=s.get('expected_account_id') or '')
+        if s.get('screen_guard_enabled') is True:
+            target.update(expected_profile_name=s.get('expected_profile_name') or '',
+                          profile_version=s.get('profile_version'),
+                          profile_name_unique=s.get('profile_name_unique') is True)
         return target
 
     def _call(self, ref: ConsoleRef, action: str, payload: dict | None = None, timeout: float | None = None) -> dict:
         self._check(ref)
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
-            if (ref.settings or {}).get('protected_identity') is True:
+            guard = (ref.settings or {}).get('screen_guard_enabled') is True
+            if (ref.settings or {}).get('protected_identity') is True or guard:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                 try:
                     capabilities = probe.json().get('capabilities', [])
-                    supported = probe.status_code == 200 and isinstance(capabilities, list) and 'strict_pairing_v1' in capabilities
+                    supported = (probe.status_code == 200 and isinstance(capabilities, list)
+                                 and 'strict_pairing_v1' in capabilities and (not guard or 'screen_guard' in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
                 if not supported:
-                    raise AdapterError('not_implemented', 'ConsoleAgent sem suporte ao pareamento protegido de QA.')
+                    raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
             body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **(payload or {})})
             r = httpx.post(url, json=body,
                            headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=timeout or self.timeout)
@@ -94,7 +102,15 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def connect(self, ref): return self._res(self._call(ref, 'connect', {'settings': ref.settings}))
     def poll_connection(self, ref):
         return self._res(self._call(ref, 'connect', {'settings': ref.settings, 'poll_only': True}))
-    def start_stream(self, ref, session_id): return self._res(self._call(ref, 'stream/start', {'session_id': session_id}))
+    def start_stream(self, ref, session_id):
+        from ..services.profile_guard import require_live, enabled
+        require_live(self, ref, session_id, starting=True)
+        res = self._res(self._call(ref, 'stream/start', {'session_id': session_id}))
+        if enabled(ref):
+            if not res.ok or res.simulated:
+                raise AdapterError('profile_unconfirmed', 'O agente não liberou a sessão protegida.')
+            require_live(self, ref, session_id)
+        return res
     def stop_stream(self, ref, session_id, standby=False, keep_connected=False):
         # standby=True: o agente pede repouso ao console (hoje só na rota PSN) e encerra a conexão.
         return self._res(self._call(ref, 'stream/stop', {'session_id': session_id, 'standby': bool(standby), 'keep_connected': keep_connected},
@@ -111,11 +127,15 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return StreamMetrics(**{k: v for k, v in d.items() if k in allowed})
 
     def send_input(self, ref, session_id, command):
-        return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command)}))
+        from ..services.profile_guard import enabled
+        extra = {'generation': ref.settings.get('profile_generation')} if enabled(ref) else {}
+        return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command), **extra}))
 
     def revoke_input(self, ref, session_id): return self._res(self._call(ref, 'input/revoke', {'session_id': session_id}))
 
     def webrtc_offer(self, ref, session_id, offer, max_kbps=None):
+        from ..services.profile_guard import require_live
+        require_live(self, ref, session_id)
         # O agente coleta os candidatos de rede (STUN) antes de responder: pode levar alguns segundos.
         return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps},
                                     timeout=40.0))
