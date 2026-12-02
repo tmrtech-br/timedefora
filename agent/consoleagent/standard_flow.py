@@ -15,10 +15,13 @@ espera a imagem assentar antes de liberar o jogador.
 from __future__ import annotations
 
 import time
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from .presence import Presence, StateReader, normalize_title
+
+log = logging.getLogger(__name__)
 
 
 class FlowError(Exception):
@@ -61,6 +64,8 @@ class FlowResult:
     tile: int                  # ícone usado (0 = jogo já estava aberto)
     message: str
     seen: list | None = None   # jogos abertos no caminho (reconhecimento)
+    confirmation_source: str = ''
+    fallback_reason: str = ''
 
 
 def resume_game(pad, state, frame_ok, expected: str, *, target: str, read_name, read_screen,
@@ -166,7 +171,9 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               screen: Callable[[], object] | None = None, read_name: Callable[[], str] | None = None,
               read_screen: Callable[[], list[str]] | None = None,
               title_name: str = '', safe_screen: bool = False,
-              verify_profile: Callable[[], bool] | None = None, platform: str = 'PS4') -> FlowResult:
+              verify_profile: Callable[[], bool] | None = None, platform: str = 'PS4',
+              app_presence_enabled: bool = False, app_presence=None,
+              screen_timeout: float = 120.0, game_references=()) -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). Com detect=True, procura pelo nome (`expected_name`) abrindo os últimos jogos
     usados, um ícone por vez (fecha o errado e tenta o próximo), e informa o código; sem nome, aceita o 1º que abrir."""
     global _trace
@@ -174,13 +181,14 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
     expected = normalize_title(expected)
     if not detect and not expected:
         raise FlowError('Código do jogo (CUSA/PPSA) não informado: reconheça o jogo no menu Roteiros.')
-    if not state.available:
+    if not state.available and not (platform == 'PS5' and app_presence_enabled):
         raise FlowError('Sem como ler o estado do console (conta PSN não vinculada e console fora da rede local).')
 
     if platform == 'PS5':
         return _ps5_open(pad, state, frame_ok, expected, expected_name if detect else (title_name or expected_name),
                          screen, sleep, clock, progress, max_tiles, settle, launch_timeout, detect,
-                         safe_screen, verify_profile)
+                         safe_screen, verify_profile, app_presence_enabled, app_presence,
+                         screen_timeout, game_references)
 
     if safe_screen:
         return _safe_open(pad, state, frame_ok, expected, title_name or expected_name,
@@ -333,7 +341,8 @@ MAX_APPS = 10            # aplicativos entre os jogos do menu que podem ser pula
 
 
 def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, progress,
-              max_tiles, settle, launch_timeout, detect, safe_screen, verify_profile):
+              max_tiles, settle, launch_timeout, detect, safe_screen, verify_profile,
+              app_presence_enabled=False, app_presence=None, screen_timeout=120.0, game_references=()):
     """PS5: círculo fecha Central; fileira reconhecida, título inteiro e um único X.
 
     Nunca usa o PS curto/âncora Novidades/fallback por posição do PS4. Jogo,
@@ -424,16 +433,22 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
             break
         seen_names.add(name)
         if not blocked(focus) and ps5_title_matches(focus, target):
-            p = _read(state, sleep)
-            if p is None or p.online is not True:
+            p = _app_read(app_presence) if app_presence_enabled else _read(state, sleep)
+            guarded_presence = _read(state, sleep) if safe_screen and app_presence_enabled else p
+            if (not app_presence_enabled or safe_screen) and (guarded_presence is None or guarded_presence.online is not True):
                 raise PS5FlowError('PS5: presença do perfil indisponível; abertura interrompida.')
-            if safe_screen and (p.title_id or p.title_name):
+            if safe_screen and (guarded_presence.title_id or guarded_presence.title_name
+                                or (p is not None and (p.title_id or p.title_name))):
                 raise PS5FlowError('Inconclusivo: aplicativo aberto durante o preparo seguro do PS5.')
             # A leitura de presença pode demorar: revalidar a tela imediatamente
             # antes do único X. Nenhum diálogo recebe confirmação automática.
             if not ps5_title_matches(home(), target):
                 raise PS5FlowError('PS5: foco mudou antes da abertura; título não confirmado.')
             _tap(pad, 'cross', sleep, 2)
+            if app_presence_enabled:
+                return _ps5_confirm(pad, app_presence, p, frame_ok, expected, target, screen,
+                                    sleep, clock, progress, tile, settle, launch_timeout,
+                                    screen_timeout, detect, game_references, safe_screen, verify_profile)
             deadline = clock() + launch_timeout
             while clock() < deadline:
                 p = state.read()
@@ -452,6 +467,124 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
             raise PS5FlowError('PS5: abertura não confirmada pelo console; nenhum outro X foi enviado.')
         _tap(pad, 'dpad_right', sleep)
     raise PS5FlowError(f'PS5: jogo "{target}" não encontrado na fileira da tela inicial (até {limit} itens).')
+
+
+def _app_read(app):
+    # Nunca propagar resposta/exceção de rede ou dados da conta para o job/log.
+    try:
+        p = app.read() if app is not None else None
+        if (isinstance(p, Presence) and type(p.online) is bool
+                and isinstance(p.title_id, str) and isinstance(p.title_name, str)
+                and (not p.title_id or normalize_title(p.title_id) == p.title_id)):
+            return p
+    except Exception:
+        pass
+    return None
+
+
+def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, clock,
+                 progress, tile, settle, app_timeout, screen_timeout, detect, references,
+                 safe_screen=False, verify_profile=None):
+    from .vision import (read_text, focused_name, ps5_screen, normalize, PS5_HOME_BLOCKED,
+                         ps5_game_title_matches, match_score, MATCH_THRESHOLD)
+    from .screen_guard import classify_screen
+    from PIL import ImageStat
+
+    reason = ('app_unavailable' if before is None else 'app_preexisting_title'
+              if before.title_id or before.title_name else 'app_offline' if not before.online else '')
+    if reason == 'app_preexisting_title':
+        progress('conta pode estar em uso em outro console')
+        log.warning('PS5: conta pode estar em uso em outro console')
+    deadline = clock() + app_timeout
+    stable_since = None
+    app_confirmed = False
+    consecutive = 0
+    skipped = False
+    fallback_logged = False
+    last_image = None
+
+    def fail(message, image=None):
+        if detect and reason and 'código manualmente' not in message:
+            message += ' Informe o código manualmente; a tela não fornece title_id.'
+        error = PS5FlowError(message, image)
+        error.confirmation_source = 'tela' if reason else 'psn'
+        error.fallback_reason = reason
+        log.info('ps5_confirmacao_falhou fonte=%s motivo_b=%s', error.confirmation_source, reason or 'nenhum')
+        raise error
+
+    while True:
+        if not reason:
+            p = _app_read(app)
+            if p is None:
+                reason = 'app_unavailable'
+            elif not p.online:
+                reason = 'app_offline'
+            elif p.title_id or p.title_name:
+                correct = (bool(p.title_id) and ps5_game_title_matches([p.title_name], target)
+                           if detect else p.title_id == expected)
+                if not correct:
+                    fail('PS5: PS App informa outro jogo; abertura não confirmada.')
+                if not app_confirmed:
+                    # O prazo de A cobre apenas a chegada do título. Inclusive
+                    # no último poll, a tela ganha seu próprio prazo completo.
+                    app_confirmed = True
+                    deadline = clock() + screen_timeout
+            elif not app_confirmed and clock() >= deadline:
+                reason = 'app_no_title'
+        if reason and not fallback_logged:
+            deadline = clock() + screen_timeout
+            fallback_logged = True
+            consecutive, stable_since = 0, None
+            log.info('ps5_confirmacao fonte=tela motivo_b=%s', reason)
+            progress(f'confirmando o jogo pela tela ({reason})')
+        if clock() >= deadline:
+            fail('PS5: abertura não confirmada; prazo de confirmação esgotado.', last_image)
+        try:
+            image = screen()
+            last_image = image
+            lines = read_text(image) if image is not None else []
+            text = normalize(' '.join(lines))
+            clean = (image is not None and frame_ok()
+                     and ps5_screen(image, focused_name(image, 'PS5'), lines) == 'other'
+                     and not any(word in text for word in PS5_HOME_BLOCKED)
+                     and classify_screen(lines, target) != 'TELA_DE_SISTEMA'
+                     and not any(word in text for word in ('conecte um controle', 'nao e possivel usar esse recurso')))
+            if safe_screen:
+                clean = (clean and classify_screen(lines, target) == 'JOGO_ESPERADO'
+                         and verify_profile is not None and verify_profile())
+            if reason and clean:
+                clean = ImageStat.Stat(image.convert('L').resize((160, 90))).mean[0] > 8
+            if reason and clean and not skipped and 'sony interactive entertainment' in text:
+                skipped = True
+                _tap(pad, 'circle', sleep)
+                consecutive, stable_since = 0, None
+                continue
+            positive = (ps5_game_title_matches(lines, target) or
+                        any(match_score(image, ref) >= MATCH_THRESHOLD for ref in references)) if reason and clean else False
+            confirmed = positive if reason else bool(p and p.title_id and (
+                ps5_game_title_matches([p.title_name], target) if detect else p.title_id == expected))
+            if clean and confirmed:
+                consecutive += 1
+                if stable_since is None:
+                    stable_since = clock()
+                # Estabilidade da evidência, não dos pixels: vídeos e menus
+                # animados são válidos. Cada leitura fica separada por 2 s.
+                if consecutive >= 2 and clock() - stable_since >= max(2, settle):
+                    source = 'tela' if reason else 'psn'
+                    log.info('ps5_confirmacao fonte=%s motivo_b=%s', source, reason or 'nenhum')
+                    if reason and detect:
+                        fail('PS5: jogo visto na tela. Informe o código manualmente; a tela não fornece title_id.', image)
+                    code = expected if reason or not detect else p.title_id
+                    return FlowResult(code, target, 'menu PS5', tile,
+                                      f'{target} ({code}) confirmado por {source}.',
+                                      [{'title_id': code, 'title_name': target}], source, reason)
+            else:
+                consecutive, stable_since = 0, None
+        except FlowError:
+            raise
+        except Exception:
+            consecutive, stable_since = 0, None
+        sleep(2)
 
 
 class NotHome(Exception):

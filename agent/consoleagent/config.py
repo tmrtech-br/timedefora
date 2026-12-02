@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +51,8 @@ class AgentConfig:
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
+    ps5_app_presence_enabled: bool = False     # preparo/reconhecimento PS5; PS4 e retomada preservados
+    ps5_screen_timeout_seconds: float = 120.0  # prazo próprio da confirmação visual de reserva
     extra: dict = field(default_factory=dict)
 
     @property
@@ -75,6 +78,11 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg.api_url = cfg.api_url.rstrip('/')
     if type(cfg.screen_guard_enabled) is not bool:
         raise ConfigError('screen_guard_enabled deve ser booleano.')
+    if type(cfg.ps5_app_presence_enabled) is not bool:
+        raise ConfigError('ps5_app_presence_enabled deve ser booleano.')
+    if (type(cfg.ps5_screen_timeout_seconds) not in (int, float)
+            or not math.isfinite(cfg.ps5_screen_timeout_seconds) or cfg.ps5_screen_timeout_seconds <= 0):
+        raise ConfigError('ps5_screen_timeout_seconds deve ser um número finito maior que zero.')
     if cfg.video_h264_hardware not in (None, 'nvenc', 'qsv'):
         raise ConfigError('video_h264_hardware deve ser null, nvenc ou qsv.')
     if cfg.video_h264_preset not in (None, 'medium', 'veryfast', 'superfast', 'ultrafast'):
