@@ -8,6 +8,12 @@ import pyotp
 import pytest
 
 TEST_DB = os.getenv('TEST_DATABASE_URL', 'postgresql://postgres@/locaplay_test?host=/tmp')
+# Somente neste processo de testes: permita que a função de relógio instalada
+# abaixo preceda pg_catalog, inclusive nos triggers e nas conexões do pool.
+os.environ['PGOPTIONS'] = os.environ.get('PGOPTIONS', '') + ' -c search_path=public,pg_catalog'
+TEST_NOW = datetime.fromisoformat(os.getenv('TEST_CLOCK_UTC', '2026-12-02T00:00:00+00:00'))
+if TEST_NOW.utcoffset() != timedelta(0):
+    raise ValueError('TEST_CLOCK_UTC deve conter uma data/hora com fuso UTC explícito')
 os.environ['DATABASE_URL'] = TEST_DB
 os.environ.setdefault('APP_SECRET_KEY', 'test-secret-key-for-automated-tests-000000')
 os.environ['RUN_WORKER'] = 'false'
@@ -37,6 +43,16 @@ def database():
         c.execute('drop schema if exists extensions cascade')
         c.execute('create schema public')
     migrate.migrate(TEST_DB, verbose=False)
+    # timeutil.set_now não alcança clock_timestamp() do PostgreSQL. Compartilhar
+    # uma linha confirmada mantém leases/triggers no mesmo instante do Python,
+    # inclusive quando um worker abre outra conexão durante uma chamada lenta.
+    # Não substituímos pg_catalog.clock_timestamp nem alteramos migrations.
+    with psycopg.connect(TEST_DB, autocommit=True) as c:
+        c.execute('''create table public._test_clock (
+            singleton boolean primary key check (singleton), instant timestamptz not null)''')
+        c.execute('insert into public._test_clock values (true, %s)', (TEST_NOW,))
+        c.execute('''create function public.clock_timestamp() returns timestamptz
+            language sql volatile as 'select instant from public._test_clock where singleton' ''')
     with tx() as conn:
         seed.base(conn)
     yield
@@ -56,8 +72,17 @@ BUSINESS_TABLES = ['session_events', 'session_input_tokens', 'session_connection
 
 
 @pytest.fixture(autouse=True)
-def clean(database):
-    timeutil.set_now(None)
+def clean(database, monkeypatch):
+    original_set_now = timeutil.set_now
+
+    def set_now(value):
+        instant = TEST_NOW if value is None else value
+        with psycopg.connect(TEST_DB, autocommit=True) as c:
+            c.execute('update public._test_clock set instant=%s where singleton', (instant,))
+        original_set_now(instant)
+
+    monkeypatch.setattr(timeutil, 'set_now', set_now)
+    timeutil.set_now(TEST_NOW)
     with get_pool().connection() as c:
         c.execute('alter table audit_logs disable trigger audit_logs_no_update')
         c.execute('truncate ' + ', '.join(BUSINESS_TABLES) + ', audit_logs restart identity cascade')
@@ -68,7 +93,7 @@ def clean(database):
     sim = _ADAPTERS['simulated']
     sim._streams.clear(); sim._revoked.clear(); sim.inputs.clear(); sim.fail_health.clear(); sim.fail_prepare.clear()
     yield
-    timeutil.set_now(None)
+    original_set_now(None)
 
 
 @pytest.fixture
