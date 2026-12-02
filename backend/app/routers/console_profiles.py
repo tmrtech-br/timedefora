@@ -18,7 +18,8 @@ ADMIN = require_role('admin')
 
 class ProposalIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    display_name: str = Field(min_length=1, max_length=80)
+    display_name: str
+    psn_online_id: str
     psn_account_id: UUID
     expected_version: int = Field(ge=0)
 
@@ -40,7 +41,7 @@ def owner_get(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 def owner_propose(console_id: UUID, body: ProposalIn, p: Principal = Depends(enrolled_owner)):
     with tx(p.user_id) as conn:
         return jsonable(profiles.propose(conn, console_id, p.user_id, body.display_name,
-                                        body.psn_account_id, body.expected_version))
+                                        body.psn_account_id, body.expected_version, body.psn_online_id))
 
 
 @admin_router.get('')

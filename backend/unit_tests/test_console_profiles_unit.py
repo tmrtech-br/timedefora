@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.errors import AppError
-from app.services.profile_policy import normalize_account, deadline, require_testable, public_profile, require_current_material, requirement_enforced
+from app.services.profile_policy import normalize_account, deadline, require_testable, public_profile, require_current_material, requirement_enforced, validate_profile_name, psn_name_warning
 
 
 @pytest.mark.parametrize('raw', ['0', '-1', 'abc', str(2**64), '', None])
@@ -41,8 +41,9 @@ def test_disabled_requirement_never_restricts_profile_history(state):
 
 def test_public_projection_never_exposes_account_secret():
     data = public_profile({'id': 'synthetic', 'version': 2, 'expected_account_enc': 'secret',
-                           'expected_account_hash': 'digest', 'display_name': 'QA', 'state': 'proposto'})
+                           'expected_account_hash': 'digest', 'display_name': 'QA', 'psn_online_id': 'QA_PSN', 'state': 'proposto'})
     assert data['display_name'] == 'QA'
+    assert data['psn_online_id'] == 'QA_PSN'
     assert not any('account' in key for key in data)
 
 
@@ -91,3 +92,38 @@ def test_once_enabled_a_profile_never_gets_initial_grace_again():
     assert requirement_enforced(row, start)
     row['profile_requirement_enabled'] = False
     assert not requirement_enforced(row, start)
+
+
+@pytest.mark.parametrize('value', [None, '', '   ', '\t\n', 'X' * 81])
+def test_required_psn_name_is_validated_without_echo(value):
+    with pytest.raises(AppError) as error:
+        validate_profile_name(value, 'psn_online_id')
+    assert error.value.code == 'invalid_psn_online_id'
+
+
+def test_psn_name_is_a_separate_snapshot_with_generic_warning():
+    assert validate_profile_name(' QA_PSN ', 'psn_online_id') == 'QA_PSN'
+    assert psn_name_warning('QA_PSN', 'QA_PSN') is None
+    assert psn_name_warning('QA_PSN', None) is None
+    assert psn_name_warning('QA_PSN', '') is None
+    assert psn_name_warning('OUTRO_PSN', 'QA_PSN') == 'psn_online_id_mismatch'
+    public = public_profile({'display_name': 'Barra QA', 'psn_online_id': 'OUTRO_PSN',
+                             'warning_code': 'psn_online_id_mismatch', 'state': 'proposto'})
+    assert public['state'] == 'proposto' and public['warning']
+    assert 'QA_PSN' not in public['warning'] and 'OUTRO_PSN' not in public['warning']
+
+
+@pytest.mark.parametrize('field,code', [('display_name', 'invalid_profile_name'),
+                                        ('psn_online_id', 'invalid_psn_online_id')])
+@pytest.mark.parametrize('value', [None, '', '   ', '\t\n', 'X' * 81, 'QA\nPSN'])
+def test_both_required_names_reject_invalid_input_without_echo(field, code, value):
+    with pytest.raises(AppError) as error:
+        validate_profile_name(value, field)
+    assert error.value.code == code
+    assert 'QA' not in error.value.message and 'X' * 81 not in error.value.message
+
+
+@pytest.mark.parametrize('field', ['display_name', 'psn_online_id'])
+def test_both_names_accept_limit_and_trim(field):
+    assert validate_profile_name(' X ', field) == 'X'
+    assert validate_profile_name('X' * 80, field) == 'X' * 80

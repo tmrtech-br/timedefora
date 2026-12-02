@@ -29,9 +29,9 @@ def owned(world):
     return {**world, 'owner': owner, 'account': account}
 
 
-def propose(w, version=0, name='Perfil QA'):
+def propose(w, version=0, name='Perfil QA', psn_online_id='QA_PSN'):
     with tx(w['owner']['id']) as conn:
-        return profiles.propose(conn, w['console']['id'], str(w['owner']['id']), name, w['account']['id'], version)
+        return profiles.propose(conn, w['console']['id'], str(w['owner']['id']), name, w['account']['id'], version, psn_online_id)
 
 
 def review(w, profile, action='aprovar'):
@@ -63,7 +63,7 @@ def test_ownership_and_roles(owned):
     other = make_user('other_owner', roles=('owner',))
     foreign = owner_api({**owned, 'owner': other})
     assert foreign.get(path).status_code == 404
-    body = {'display_name': 'QA', 'psn_account_id': str(owned['account']['id']), 'expected_version': 0}
+    body = {'display_name': 'QA', 'psn_online_id': 'QA_PSN', 'psn_account_id': str(owned['account']['id']), 'expected_version': 0}
     assert foreign.post(path, json=body).status_code == 404
     assert api.post(path, json={**body, 'state': 'habilitado'}).status_code == 422
     proposal = api.post(path, json=body)
@@ -112,8 +112,8 @@ def test_unique_default_version_snapshot_and_no_secrets_in_audit(owned):
         assert rows[1]['expected_account_enc'] not in serialized
         assert rows[1]['expected_account_hash'] not in serialized
         with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():
-            conn.execute('''insert into console_profiles(physical_device_id,version,display_name,expected_account_enc,
-                            expected_account_hash,proposed_by,proposed_at) values(%s,3,'QA','x','y',%s,now())''',
+            conn.execute('''insert into console_profiles(physical_device_id,version,display_name,psn_online_id,expected_account_enc,
+                            expected_account_hash,proposed_by,proposed_at) values(%s,3,'QA','QA_PSN','x','y',%s,now())''',
                          (rows[1]['physical_device_id'], owned['owner']['id']))
     with pytest.raises(AppError) as error:
         review(owned, first)
@@ -304,7 +304,7 @@ def test_replacement_wins_over_late_review(owned):
             barrier.wait(timeout=5)
             try:
                 if replace:
-                    profiles.propose(conn, owned['console']['id'], str(owned['owner']['id']), 'Novo QA', owned['account']['id'], 1)
+                    profiles.propose(conn, owned['console']['id'], str(owned['owner']['id']), 'Novo QA', owned['account']['id'], 1, 'QA_PSN')
                 else:
                     profiles.review(conn, owned['console']['id'], profile['id'], 1, owned['owner']['id'], 'aprovar')
                 return 'ok'
@@ -356,3 +356,49 @@ def migration_in_schema(sql, schema):
     sql = re.sub(r'\bpublic\.', schema + '.', sql)
     sql = sql.replace("'public'", "'" + schema + "'")
     return re.sub(r'(?i)(\b(?:schema|search_path\s*=)\s*)public\b', lambda m: m[1] + schema, sql)
+
+
+@pytest.mark.parametrize('field', ['display_name', 'psn_online_id'])
+@pytest.mark.parametrize('value', [None, '', '   ', 'X' * 81])
+def test_api_requires_both_names(owned, field, value):
+    api = owner_api(owned)
+    body = {'display_name': 'Barra QA', 'psn_online_id': 'QA_PSN',
+            'psn_account_id': str(owned['account']['id']), 'expected_version': 0}
+    path = f"/owner/consoles/{owned['console']['id']}/profile"
+    missing = dict(body)
+    del missing[field]
+    assert api.post(path, json=missing).status_code == 422
+    response = api.post(path, json={**body, field: value})
+    assert response.status_code == 422, response.text
+    if value is not None:
+        assert response.json()['code'] == ('invalid_profile_name' if field == 'display_name' else 'invalid_psn_online_id')
+    with tx() as conn:
+        assert profiles.current(conn, owned['console']['id'])['version'] == 0
+
+
+def test_two_name_snapshot_and_warning_survive_review_and_account_rename(owned):
+    profile = propose(owned, name='Barra QA', psn_online_id='QA_PSN')
+    assert profile['display_name'] == 'Barra QA' and profile['psn_online_id'] == 'QA_PSN'
+    assert profile['warning_code'] == 'psn_online_id_mismatch'
+    assert 'Barra QA' not in profile['warning'] and 'QA_PSN' not in profile['warning']
+    review(owned, profile)
+    with tx() as conn:
+        conn.execute("update psn_accounts set online_id='Novo PSN' where id=%s", (owned['account']['id'],))
+    api = owner_api(owned)
+    admin, _ = admin_api('names_admin', role='admin')
+    for client, role in ((api, 'owner'), (admin, 'admin')):
+        response = client.get(f"/{role}/consoles/{owned['console']['id']}/profile")
+        assert response.status_code == 200, response.text
+        current = response.json()['profile']
+        assert current['psn_online_id'] == 'QA_PSN' and current['display_name'] == 'Barra QA'
+        assert current['state'] == 'aprovado_para_teste'
+        assert current['warning_code'] == 'psn_online_id_mismatch'
+
+
+@pytest.mark.parametrize('field', ['display_name', 'psn_online_id'])
+@pytest.mark.parametrize('value', [None, '', '   ', 'X' * 81])
+def test_database_requires_both_names(owned, field, value):
+    profile = propose(owned)
+    with tx() as conn:
+        with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.NotNullViolation)), conn.transaction():
+            conn.execute(f'update console_profiles set {field}=%s where id=%s', (value, profile['id']))

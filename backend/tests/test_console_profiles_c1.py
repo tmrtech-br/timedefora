@@ -10,6 +10,7 @@ from app.core.db import insert, one, tx
 from app.core.errors import AppError, conflict
 from app.routers import psn_accounts
 from app.services import console_profiles as profiles, launch_scripts, payments, preparation, recovery
+from app.services.settings_store import get_settings
 from conftest import login, make_user, pay
 from test_console_profiles import owned, propose, review, activate
 from test_physical_console import sibling, book
@@ -86,7 +87,10 @@ def test_disable_requirement_before_proof_restores_legacy_offer(owned, freeze):
         assert one(conn, 'select is_published from consoles')['is_published']
         assert launch_scripts.game_payload(conn, owned['console']['id'], owned['game'])['title_id'] == 'CUSA00001'
         assert profiles.current(conn, owned['console']['id'])['profile']['id'] == profile['id']
-    response = book(login(make_user('rollback_player')), owned)
+    with tx() as conn:
+        lead = int(get_settings(conn)['scheduled_lead_minutes'])
+    start = (timeutil.now() + timedelta(minutes=lead + 1)).replace(second=0, microsecond=0)
+    response = book(login(make_user('rollback_player')), owned, start=start)
     assert response.status_code == 201, response.text
 
 

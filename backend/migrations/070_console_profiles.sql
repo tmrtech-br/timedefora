@@ -18,6 +18,8 @@ create table public.console_profiles (
     -- Reserva estrutural para M-005 B; nenhuma API cria vínculos de cliente nesta fase.
     client_user_id uuid references public.users(id),
     display_name text not null check (length(btrim(display_name)) between 1 and 80),
+    -- Snapshot informado do Online ID, independente da conta vinculada e do nome na barra.
+    psn_online_id text not null check (length(btrim(psn_online_id)) between 1 and 80),
     psn_account_id uuid references public.psn_accounts(id) on delete set null,
     expected_account_enc text not null,
     expected_account_hash text not null,

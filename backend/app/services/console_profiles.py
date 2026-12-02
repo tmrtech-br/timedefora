@@ -5,7 +5,7 @@ from psycopg.errors import ExclusionViolation
 from ..core import security, timeutil
 from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found, unprocessable
-from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced
+from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced, validate_profile_name
 
 log = logging.getLogger('locaplay.profiles')
 
@@ -45,7 +45,9 @@ def current(conn, console_id, owner_id=None):
             'expired_at': device['profile_expired_at']}
 
 
-def propose(conn, console_id, owner_id, name, account_id, expected_version):
+def propose(conn, console_id, owner_id, name, account_id, expected_version, psn_online_id):
+    name = validate_profile_name(name, 'display_name')
+    psn_online_id = validate_profile_name(psn_online_id, 'psn_online_id')
     device = device_for_console(conn, console_id, owner_id)
     # Ordem única com o relogin: conta -> aparelho. A identidade é copiada, nunca lida por referência mutável.
     account = one(conn, '''select * from psn_accounts where id=%s and owner_user_id=%s
@@ -59,14 +61,11 @@ def propose(conn, console_id, owner_id, name, account_id, expected_version):
     device = one(conn, 'select * from physical_console_devices where id=%s', (device['id'],))
     if device['profile_version'] != expected_version:
         raise conflict('stale_profile', 'O perfil mudou. Recarregue antes de enviar.')
-    name = name.strip()
-    if not name or len(name) > 80 or any(ord(ch) < 32 for ch in name):
-        raise unprocessable('invalid_profile_name', 'Informe o nome exibido do perfil (até 80 caracteres).')
     version = one(conn, 'select public.invalidate_profile_device(%s) version', (device['id'],))['version']
-    row = one(conn, '''insert into console_profiles(physical_device_id,version,display_name,psn_account_id,
+    row = one(conn, '''insert into console_profiles(physical_device_id,version,display_name,psn_online_id,psn_account_id,
                       expected_account_enc,expected_account_hash,proposed_by,proposed_at)
-                      values(%s,%s,%s,%s,%s,%s,%s,%s) returning *''',
-              (device['id'], version, name, account_id, security.encrypt(normalized),
+                      values(%s,%s,%s,%s,%s,%s,%s,%s,%s) returning *''',
+              (device['id'], version, name, psn_online_id, account_id, security.encrypt(normalized),
                security.hmac_hex('console-profile-account', normalized), owner_id, timeutil.now()))
     audit_event(conn, 'profile.proposed', 'console_profiles', row['id'], details={'version': version})
     return public_profile(row)

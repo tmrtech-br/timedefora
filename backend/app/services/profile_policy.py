@@ -25,14 +25,33 @@ def normalize_account(value):
     return str(number)
 
 
+def validate_profile_name(value, field):
+    name = value.strip() if isinstance(value, str) else ''
+    if not name or len(name) > 80 or any(ord(ch) < 32 for ch in name):
+        if field == 'psn_online_id':
+            raise unprocessable('invalid_psn_online_id', 'Informe o Online ID na PSN (até 80 caracteres).')
+        raise unprocessable('invalid_profile_name', 'Informe o nome exibido do perfil (até 80 caracteres).')
+    return name
+
+
+def psn_name_warning(psn, display):
+    if psn and display and psn != display:
+        return 'psn_online_id_mismatch'
+    return None
+
+
 def deadline(start):
     return start + timedelta(days=7)
 
 
 def public_profile(row):
-    keys = ('id', 'physical_device_id', 'version', 'display_name', 'state', 'is_current',
+    keys = ('id', 'physical_device_id', 'version', 'display_name', 'psn_online_id', 'state', 'is_current',
             'proposed_at', 'approved_by', 'approved_at', 'verified_at')
-    return {key: row.get(key) for key in keys}
+    result = {key: row.get(key) for key in keys}
+    result['warning_code'] = psn_name_warning(row.get('psn_online_id'), row.get('display_name'))
+    result['warning'] = ('O Online ID na PSN difere do nome exibido no console.'
+                         if result['warning_code'] else None)
+    return result
 
 
 def requirement_enforced(row, moment):
