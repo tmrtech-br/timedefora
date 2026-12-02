@@ -210,18 +210,25 @@ def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, 
 
 
 def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 'auto'):
-    """Reconhecer: o agente abre o último jogo usado no console e informa o código e o nome (o usuário confirma)."""
+    """Reconhecer no PS4 pelo código atual, quando salvo; senão mantém a busca pelo nome."""
     with tx() as conn:
-        _console(conn, console_id, owner_id)
+        console = _console(conn, console_id, owner_id)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
         adapter, ref = _agent(conn, console_id, 'script_test')
-        # Detecção precisa funcionar sem consumir título/roteiro da versão anterior.
         from ..services.settings_store import get_settings
         payload = {'max_tiles': int(get_settings(conn).get('game_detect_max_tiles', 5) or 5)}
+        if console['platform_code'] == 'PS4':
+            version = guard_profile(conn, console_id)
+            row = ls._row(conn, console_id, game_id)
+            # Material antigo não impede reconhecer novamente, nem orienta a busca.
+            if row and (not version or row['profile_version'] == version):
+                code = row['title_id'] or ''
+                if ls.TITLE_RE.fullmatch(code):
+                    payload['title_id'] = code
     return _call(adapter.script_test, ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
-                                            'detect': True, 'max_tiles': payload['max_tiles'], 'start': start})
+                                            'detect': True, **payload, 'start': start})
 
 
 def _delete(console_id: UUID, game_id: UUID, p: Principal, owner_id: str | None):

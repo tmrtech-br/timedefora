@@ -174,11 +174,14 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               verify_profile: Callable[[], bool] | None = None, platform: str = 'PS4',
               app_presence_enabled: bool = False, app_presence=None,
               screen_timeout: float = 120.0, game_references=()) -> FlowResult:
-    """Abre `expected` (ex.: CUSA05904). Com detect=True, procura pelo nome (`expected_name`) abrindo os últimos jogos
-    usados, um ícone por vez (fecha o errado e tenta o próximo), e informa o código; sem nome, aceita o 1º que abrir."""
+    """Abre `expected` (ex.: CUSA05904). No reconhecimento PS4, código informado prevalece
+    sobre o nome; sem código, mantém a busca por nome e, sem nome, aceita o 1º jogo."""
     global _trace
     _trace = trace or (lambda label: None)
+    supplied_code = expected
     expected = normalize_title(expected)
+    if detect and platform == 'PS4' and supplied_code and not expected:
+        raise FlowError('Código salvo inválido para reconhecer o jogo no PS4.')
     if not detect and not expected:
         raise FlowError('Código do jogo (CUSA/PPSA) não informado: reconheça o jogo no menu Roteiros.')
     if not state.available and not (platform == 'PS5' and app_presence_enabled):
@@ -227,7 +230,9 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
 
     current = p.title_id if p else ''
     target = expected_name if detect else (title_name or expected_name)
-    if not detect and current == expected:
+    if current == expected and (not detect or expected):
+        if detect:
+            target = p.title_name  # código confirmado: o nome cadastrado pode estar errado
         if read_name:
             focus = read_name() or ''
             if _menu_anchor(focus):
@@ -244,12 +249,15 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         progress('jogo já aberto; conferindo a imagem')
         return _ready(frame_ok, sleep, 3, FlowResult(expected, p.title_name, 'já aberto', 0, 'O jogo já estava aberto.'))
 
+    if detect and expected and (read_name is None or read_screen is None):
+        raise FlowError('Reconhecimento por código exige leitura da tela para fechar jogos incorretos.')
+
     # ------------------------------------------------ menu do console → ícone do jogo
     first = 2 if current else 1             # outro jogo aberto ocupa o 1º ícone (último usado)
     tile, retried, seen = first, False, []
     if current:
         seen.append({'title_id': current, 'title_name': p.title_name if p else ''})
-        if detect and names_match(p.title_name if p else '', expected_name):
+        if detect and not expected and names_match(p.title_name if p else '', expected_name):
             return _ready(frame_ok, sleep, 3, FlowResult(current, p.title_name, 'já aberto', 0, 'O jogo já estava aberto.', seen))
 
     # A presença pode informar só o nome de um aplicativo (sem CUSA/PPSA).
@@ -261,6 +269,10 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
 
     # ------------------------------------------------ pelo nome do ícone em foco (OCR): só abre o ícone certo
     if read_name is not None:
+        if detect and expected:
+            r = _detect_ps4_code(pad, state, sleep, clock, read_name, read_screen, progress,
+                                 max_tiles, target, expected, path, seen, launch_timeout)
+            return _ready(frame_ok, sleep, settle, r)
         r = _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
                      launch_timeout, read_screen)
         if r is not None:
@@ -304,7 +316,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
                             '(duas tentativas). Confira a tela do console.', seen)
         retried = False
         seen.append({'title_id': opened.title_id, 'title_name': opened.title_name})
-        ok = (names_match(opened.title_name, expected_name) if expected_name else True) if detect else opened.title_id == expected
+        ok = (names_match(opened.title_name, expected_name) if expected_name else True) if detect and not expected else opened.title_id == expected
         if ok:
             msg = f'{opened.title_name or opened.title_id} ({opened.title_id}) aberto pelo ícone {tile}.'
             result = FlowResult(opened.title_id, opened.title_name, 'outro jogo fechado' if current else path, tile, msg, seen)
@@ -313,7 +325,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         current = opened.title_id                           # abriu outro jogo: tenta o próximo ícone
         tile += 1
     names = ', '.join(f"{s['title_name'] or s['title_id']} ({s['title_id']})" for s in seen) or 'nenhum'
-    wanted = expected_name if detect else expected
+    wanted = expected_name if detect and not expected else expected
     raise FlowError(f'"{wanted}" não estava entre os jogos do menu do console (até {max_tiles} ícones). Jogos abertos: {names}. '
                     'Abra o jogo uma vez no console para ele voltar ao início do menu, ou escolha o jogo certo na lista.', seen)
 
@@ -607,7 +619,7 @@ def _to_store(pad, sleep, read_name, attempts: int = 3) -> bool:
     raise NotHome()
 
 
-def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int | None, list[str]]:
+def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '', *, stop_on_repeat=True) -> tuple[int | None, list[str]]:
     """Vai ao início da fila (Store → Novidades) e anda para a direita lendo o nome do ícone em foco."""
     anchor = read_name() or ''
     if not (names_match(anchor, 'Novidades') or names_match(anchor, "What's New")):
@@ -623,7 +635,7 @@ def _scan(pad, sleep, read_name, max_tiles: int, stop_at: str = '') -> tuple[int
         _tap(pad, 'dpad_right', sleep, 1.0)                 # espera a animação do foco antes de ler
         name = read_name() or ''
         previous = names[-1] if names else anchor
-        if name and name == previous:
+        if stop_on_repeat and name and name == previous:
             _tap(pad, 'dpad_right', sleep, 1.0)             # toque perdido? tenta andar mais uma vez
             name = read_name() or ''
             if name == previous:
@@ -689,6 +701,50 @@ def _close_running(pad, state, sleep, clock, read_screen, progress, read_name) -
             return True
         sleep(2)
     return False
+
+
+def _detect_ps4_code(pad, state, sleep, clock, read_name, read_screen, progress,
+                     max_tiles, target, expected, path, seen, launch_timeout):
+    """O nome prioriza a tentativa; só o código informado pelo console confirma.
+
+    Guarda posições da fila inicial e acompanha o movimento do último usado
+    para testar também edições diferentes com nomes iguais, sem sair do limite.
+    """
+    if read_screen is None:
+        raise FlowError('Reconhecimento por código exige leitura da tela para fechar jogos incorretos.', seen)
+    try:
+        _, names = _scan(pad, sleep, read_name, max_tiles, stop_on_repeat=False)
+    except NotHome:
+        raise FlowError('Não consegui voltar ao menu do console para reconhecer o código.', seen)
+    candidates = [i for i, name in enumerate(names) if name and not is_app(name)]
+    candidates.sort(key=lambda i: not names_match(names[i], target))
+    positions = list(range(len(names)))
+    for candidate in candidates:
+        progress(f'abrindo "{names[candidate]}" para procurar {expected}')
+        try:
+            anchored = _to_store(pad, sleep, read_name)
+        except NotHome:
+            anchored = False
+        if not anchored:
+            raise FlowError('Não consegui confirmar o menu do console para reconhecer o código.', seen)
+        tile = positions.index(candidate) + 1
+        for _ in range(tile + 1):  # Store → Novidades → posição atual do jogo
+            _tap(pad, 'dpad_right', sleep)
+        opened = _open_focused(pad, state, sleep, clock, '', launch_timeout)
+        if opened is None:
+            # Sem presença confirmada não é seguro tentar outro jogo.
+            _require_closed(pad, state, sleep, clock, read_screen, progress, read_name, seen)
+            raise FlowError(f'O console não informou o código após abrir "{names[candidate]}"; esperado {expected}.', seen)
+        seen.append({'title_id': opened.title_id, 'title_name': opened.title_name})
+        if opened.title_id == expected:
+            return FlowResult(opened.title_id, opened.title_name, path, tile,
+                              f'{opened.title_name or expected} ({expected}) confirmado pelo código.', seen)
+        _require_closed(pad, state, sleep, clock, read_screen, progress, read_name, seen)
+        path = 'outro jogo fechado'
+        positions.remove(candidate)
+        positions.insert(0, candidate)
+    shown = ', '.join(f"{s['title_name'] or s['title_id']} ({s['title_id']})" for s in seen) or 'nenhum'
+    raise FlowError(f'Código {expected} não encontrado no menu do console (até {max_tiles} jogos). Jogos abertos: {shown}.', seen)
 
 
 def _by_name(pad, state, sleep, clock, read_name, progress, max_tiles, target, current, detect, expected, path, seen,
