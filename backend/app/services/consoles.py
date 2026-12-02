@@ -28,7 +28,10 @@ def console_ref(conn, console_id) -> ConsoleRef:
                                                         'keep_awake_minutes')} if row else {})
     from .settings_store import get_settings
     from .profile_guard import profile_target
-    if get_settings(conn).get('screen_guard_enabled') is True:
+    settings = get_settings(conn)
+    if settings.get('console_error_guard_enabled') is True:
+        ref.settings['console_error_guard_enabled'] = True
+    if settings.get('screen_guard_enabled') is True:
         profile = conn.execute('''select p.*, d.profile_version, d.profile_expired_at
             from physical_console_devices d left join console_profiles p
               on p.physical_device_id=d.id and p.is_current and p.profile_kind='padrao'

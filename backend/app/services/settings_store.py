@@ -1,5 +1,6 @@
 """Leitura de global_settings com valores padrão documentados."""
 DEFAULTS = {
+    'console_error_guard_enabled': False,  # BUG-0042: evidência local do agente, opt-in
     'screen_guard_enabled': False,           # F3: exige prova de tela do perfil aprovado (QA, adesão explícita)
     'booking_rate_cents_per_minute': 0,       # 0 mantém os pacotes cadastrados
     'owner_share_bps': 3000,                  # percentual do proprietário em pontos-base

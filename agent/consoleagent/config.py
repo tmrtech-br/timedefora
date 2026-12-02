@@ -50,6 +50,7 @@ class AgentConfig:
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
+    console_error_guard_enabled: bool = False  # BUG-0042: OCR local e pausa por evidência
     extra: dict = field(default_factory=dict)
 
     @property
@@ -73,6 +74,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if type(cfg.console_error_guard_enabled) is not bool:
+        raise ConfigError('console_error_guard_enabled deve ser booleano.')
     if type(cfg.screen_guard_enabled) is not bool:
         raise ConfigError('screen_guard_enabled deve ser booleano.')
     if cfg.video_h264_hardware not in (None, 'nvenc', 'qsv'):

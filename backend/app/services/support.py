@@ -1,5 +1,6 @@
 from ..core.db import all_, insert
 from ..core.errors import conflict
+from ..core import timeutil
 from . import notifications
 
 
@@ -9,11 +10,12 @@ def ticket_messages(conn, ticket_id):
                         order by m.created_at, m.id''', (ticket_id,))
 
 
-def ticket_attachments(conn, ticket_id):
+def ticket_attachments(conn, ticket_id, *, staff=False):
     return all_(conn, '''select id, ticket_id, message_id, mime_type, size_bytes, created_at
                          from support_attachments
                          where ticket_id=%s and purged_at is null
-                         order by created_at, id''', (ticket_id,))
+                           and (not staff_only or %s) and (expires_at is null or expires_at > %s)
+                         order by created_at, id''', (ticket_id, staff, timeutil.now()))
 
 
 def reply(conn, ticket, author_id, body, *, is_staff):

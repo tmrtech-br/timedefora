@@ -177,6 +177,13 @@ class ConsoleRuntime:
     def __init__(self, cfg: AgentConfig, deps: Deps):
         self.cfg, self.d = cfg, deps
         self.pad = None
+        self._console_error = None
+        self._console_error_session = None
+        self._console_error_since = None
+        self._console_error_title = ''
+        self._console_error_at = 0.0
+        self._console_error_outages = []
+        self._console_error_sequence = (1 << 62) | (uuid.uuid4().int & ((1 << 61) - 1))
         self.session_id: str | None = None
         self.job: Job | None = None
         self.ready_game: str | None = None       # jogo aberto pela última preparação bem-sucedida
@@ -275,6 +282,56 @@ class ConsoleRuntime:
                 if self._screen_interrupted and token == (self.session_id, self.video_generation):
                     self._profile_check = self._profile_result(verdict, t)
 
+    def _poll_console_error(self):
+        if not self.cfg.console_error_guard_enabled:
+            return
+        from .console_error_guard import inspect_console
+        with self._lock:
+            sid = self.session_id
+            title = self._console_error_title
+        if not sid:
+            return
+        try:
+            last = getattr(self.link, 'last_video_at', None)
+            if (not getattr(self.link, 'running', True)
+                    or (last is not None and time.monotonic() - last > 5)):
+                result = {'result': 'erro_confirmado'}
+            else:
+                result = inspect_console(self.link.frame(), title)
+        except Exception:
+            # Exceção de captura não prova ausência de vídeo.
+            result = {'result': 'inconclusivo'}
+        with self._lock:
+            if self.session_id != sid:
+                return
+            now = time.monotonic()
+            if self._console_error_session != sid:
+                self._console_error_since = None
+                self._console_error_outages = []
+            if result['result'] == 'erro_confirmado':
+                if self._console_error_since is None:
+                    self._console_error_since = now
+                    self._console_error_sequence += 1
+                    self._console_error_outages.append({'sequence': self._console_error_sequence, 'start': now, 'end': None})
+                    self._console_error_outages = self._console_error_outages[-100:]
+            elif result['result'] == 'ok':
+                if self._console_error_since is not None and self._console_error_outages:
+                    self._console_error_outages[-1]['end'] = now
+                self._console_error_since = None
+            self._console_error = result
+            self._console_error_session = sid
+            self._console_error_at = now
+
+    def _console_error_status(self, now):
+        if (self._console_error_session != self.session_id or self._console_error is None
+                or now - self._console_error_at > 5):
+            return {'result': 'inconclusivo', 'seconds': 0}
+        return {**self._console_error,
+                'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
+                             'ended_seconds_ago': max(0, now-o['end']) if o['end'] is not None else None}
+                            for o in self._console_error_outages],
+                'seconds': max(0, now - self._console_error_since) if self._console_error_since is not None else 0}
+
     def _poll_screen(self):
         if not self.cfg.screen_guard_enabled:
             return
@@ -356,6 +413,7 @@ class ConsoleRuntime:
                     'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
                     'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
                                  'ended_seconds_ago': max(0, now-o['end']) if o['end'] is not None else None} for o in self._outages],
+                    **({'console_error': self._console_error_status(now)} if self.cfg.console_error_guard_enabled else {}),
                     'video_generation': self.video_generation,
                     **({'screen_state': 'interrompida' if self._screen_interrupted else
                         ('confirmada' if self._profile_confirmed else 'inconclusiva'),
@@ -363,6 +421,7 @@ class ConsoleRuntime:
 
     def _monitor_session(self, session_id, stop):
         while not stop.wait(self.MONITOR_INTERVAL):
+            self._poll_console_error()
             self._poll_screen()
             with self._lock:
                 if self.session_id != session_id or stop.is_set():
@@ -597,6 +656,8 @@ class ConsoleRuntime:
                     self._end_panel_test()
                 with self._lock:
                     self._check_cancelled()
+                    if j.kind == 'prepare':
+                        self._console_error_title = str((game or {}).get('title_name') or (game or {}).get('title') or '')
                     if self.cfg.screen_guard_enabled:
                         from .screen_guard import ScreenMonitor
                         self._profile_confirmed = True
@@ -1254,6 +1315,10 @@ class ConsoleRuntime:
             if self.job and self.job.activation_session and (session_id is None or self.job.activation_session == session_id) and self.job.state == 'running':
                 self.job.cancelled.set()
             self.session_id = None
+            self._console_error = None
+            self._console_error_session = None
+            self._console_error_since = None
+            self._console_error_outages = []
             if self.pad is not None:
                 try:
                     self.pad.reset()

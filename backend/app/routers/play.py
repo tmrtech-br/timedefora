@@ -527,7 +527,7 @@ def _validate_ticket_for_attachment(conn, tid: uuid.UUID, message_id: uuid.UUID 
         authorize_staff(p, 'operator', 'POST', '/admin/support/tickets/{tid}/messages', require_mfa=True)
     if t['status'] == 'closed':
         raise conflict('ticket_closed', 'Chamado encerrado. Abra um novo chamado.')
-    count = one(conn, 'select count(*) n from support_attachments where ticket_id=%s and purged_at is null', (tid,))['n']
+    count = one(conn, 'select count(*) n from support_attachments where ticket_id=%s and purged_at is null and not staff_only', (tid,))['n']
     if count >= support_attachments.MAX_ATTACHMENTS_PER_TICKET:
         raise bad_request('attachment_limit', f'Cada chamado aceita no máximo {support_attachments.MAX_ATTACHMENTS_PER_TICKET} imagens.')
     if message_id and not one(conn, 'select 1 from support_messages where id=%s and ticket_id=%s', (message_id, tid)):
@@ -577,9 +577,10 @@ def download_ticket_attachment(aid: uuid.UUID, p: Principal = Depends(current_us
                              from support_attachments a
                              join support_tickets t on t.id = a.ticket_id
                             where a.id=%s''', (aid,))
-        if not row or row['purged_at'] is not None:
+        from ..services.console_error_guard import evidence_visible
+        if not row or row['purged_at'] is not None or not evidence_visible(row, p.is_staff):
             raise not_found('Anexo não encontrado.')
-        if str(row['ticket_user_id']) != p.user_id:
+        if row.get('staff_only') or str(row['ticket_user_id']) != p.user_id:
             if not p.is_staff:
                 raise not_found('Anexo não encontrado.')
             authorize_staff(p, 'operator', 'GET', '/admin/support/tickets/{tid}', require_mfa=True)

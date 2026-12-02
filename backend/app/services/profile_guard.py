@@ -166,7 +166,9 @@ def apply_status(conn, s, data, observed_at):
                      (generation, s['id']))
     # Uma prova antiga não encerra nem mesmo uma queda que começou só por falta de vídeo.
     streaming = available and data.get('streaming') is True and (not s.get('console_down_since') or fresh)
-    if streaming and (fresh or same) and isinstance(data.get('outages'), list):
+    from .settings_store import get_settings
+    error_guard = get_settings(conn).get('console_error_guard_enabled') is True
+    if not error_guard and streaming and (fresh or same) and isinstance(data.get('outages'), list):
         from .console_reconnect import apply_guarded_history
         apply_guarded_history(conn, s, data['outages'], observed_at)
         s = conn.execute('select * from game_sessions where id=%s', (s['id'],)).fetchone()
@@ -179,7 +181,7 @@ def apply_status(conn, s, data, observed_at):
                          (generation, stamp, generation, s['id'])).fetchone()
         conn.execute('update console_preparations set profile_check=%s where reservation_id=%s',
                      (Jsonb(check), s['reservation_id']))
-    if s['status'] == 'active' and s['first_connected_at']:
+    if not error_guard and s['status'] == 'active' and s['first_connected_at']:
         from .console_reconnect import _apply_status
         seconds = data.get('seconds_without_video', 0)
         if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 <= seconds <= 86400:

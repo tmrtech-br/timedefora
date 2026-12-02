@@ -362,11 +362,11 @@ def purge_expired(now: datetime | None = None) -> int:
                  from support_attachments a
                  join support_tickets t on t.id = a.ticket_id
                 where a.purged_at is null
-                  and t.status = 'closed'
-                  and coalesce(t.closed_at, t.updated_at) <= %s
+                  and ((a.expires_at is not null and a.expires_at <= %s)
+                       or (t.status = 'closed' and coalesce(t.closed_at, t.updated_at) <= %s))
                 order by a.created_at
                 limit 200""",
-            (cutoff,),
+            (n, cutoff),
         )
     purged = 0
     for row in rows:

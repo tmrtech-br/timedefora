@@ -124,6 +124,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         capabilities = [CAPABILITY]
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
+        if cfg.console_error_guard_enabled:
+            capabilities.append('console_error_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
     @app.post('/v1/consoles/{console_id}/{action:path}')

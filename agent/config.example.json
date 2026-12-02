@@ -24,6 +24,7 @@
   "remoteplay_native_ctr": false,
   "stream_audio": true,
   "screen_guard_enabled": false,
+  "console_error_guard_enabled": false,
   "consoles": {
     "PS4-118": {
       "nickname": "PS4-118",
