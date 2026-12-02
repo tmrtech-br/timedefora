@@ -1,0 +1,16 @@
+R1 sem limite 00:00:52-00:10:22 n=58 fps med 29.99 min 29.50 <28:0 | Mbps med 3.79 p95 5.03 max 18.57 acima4.5:6 | encode med 3.92 p95med 5.38 ms | alvo med 3.93 | fluxos 1 | limite {None}
+R2 com limite 05:21:38-05:31:28 n=60 fps med 29.99 min 29.46 <28:0 | Mbps med 3.79 p95 4.07 max 4.10 acima4.5:0 | encode med 3.66 p95med 5.03 ms | alvo med 3.95 | fluxos 1 | limite {True}
+R1 sessao toda   n=165 agente med 1.03 p95 1.38 max 1.61 | cpu total med 23.5 p95 28.7 | vscode 0.06 | ram 172
+R1 apos perfil   n=102 agente med 1.11 p95 1.39 max 1.61 | cpu total med 24.7 p95 28.7 | vscode 0.06 | ram 172
+R2 sessao toda   n=219 agente med 0.97 p95 1.31 max 1.58 | cpu total med 21.4 p95 30.9 | vscode 0.02 | ram 174
+R2 apos perfil   n=137 agente med 1.02 p95 1.31 max 1.53 | cpu total med 21.9 p95 30.9 | vscode 0.02 | ram 174
+perfil cpu perfil_r1: 0.62 thread | chave descriptografia 13.3%
+perfil cpu perfil_r2: 0.61 thread | chave descriptografia 11.1%
+perfil gil perfil_r1: 0.43 thread | chave descriptografia 52.6%
+perfil gil perfil_r2: 0.44 thread | chave descriptografia 54.5%
+
+Avaliação do jogador (iPhone, Safari, 29/11):
+- Imagem em movimento rápido e troca de cena: normal.
+- Som: normal.
+- Atraso do controle: melhorou em relação à rodada 1 (percepção, não medido).
+Resultado: limite de taxa APROVADO.
