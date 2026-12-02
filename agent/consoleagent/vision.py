@@ -59,6 +59,63 @@ def ps4_home_screen(focus: str, lines: list[str], *, anchor=False) -> bool:
     return bool(text & {'iniciar', 'start', 'visao geral', 'overview'})
 
 
+PS5_FOCUS_REGION = (230 / 1280, 160 / 720, 830 / 1280, 200 / 720)
+# Ícones também animam em repouso. A prova mede só contornos do título;
+# a fileira inteira participa do reconhecimento, nunca da prova de movimento.
+PS5_CONTROL_REGION = PS5_FOCUS_REGION
+PS5_HOME_BLOCKED = PS4_HOME_BLOCKED + (
+    'configuracoes', 'settings', 'aviso', 'warning', 'centro de controle',
+    'control center', 'erro', 'error', 'atencao', 'attention', 'confirmar',
+    'confirm', 'cancelar', 'cancel', 'desligar', 'turn off', 'modo de repouso',
+)
+
+
+def crop_region(image, region):
+    w, h = image.size
+    return image.crop(tuple(int(v * size) for v, size in zip(region, (w, h, w, h))))
+
+
+def focused_name(image, platform: str) -> str:
+    """Somente título do ícone; regiões conhecidas, nunca nome de perfil."""
+    region = {'PS4': (0.33, 0.47, 0.98, 0.60), 'PS5': PS5_FOCUS_REGION}.get(platform)
+    if region is None or image is None:
+        return ''
+    return ' '.join(read_text(crop_region(image, region))).strip()
+
+
+def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
+    """Assinatura conservadora do PS5 em Jogos: abas, seleção ampliada e fileira.
+
+    Exige OCR espacial das abas e título abaixo da fileira. A geometria foi
+    calibrada em 720p; layouts diferentes ficam inconclusivos. Avisos têm
+    precedência mesmo se o menu continuar visível atrás deles.
+    """
+    import numpy as np
+    name = normalize(focus)
+    text = {normalize(line) for line in lines}
+    if image is None or not name or name not in text:
+        return False
+    if any(word in ' '.join(text) for word in PS5_HOME_BLOCKED):
+        return False
+    tabs = {normalize(line) for line in read_text(crop_region(
+        image, (45 / 1280, 25 / 720, 265 / 1280, 65 / 720)))}
+    if not ({'jogos', 'midia'} <= tabs or {'games', 'media'} <= tabs):
+        return False
+    pixels = np.asarray(image.convert('L').resize((1280, 720)), dtype=float)
+    # Contorno vertical dos dois lados da seleção ampliada (~120 px).
+    # O restante da fileira contém pelo menos quatro ícones menores (~70 px).
+    for left, right in ((109, 116), (226, 233)):
+        edge = abs(pixels[105:175, left:right] - pixels[105:175, left - 2:right - 2])
+        if float(edge.mean(axis=0).max()) < 8:
+            return False
+    for top, bottom in ((79, 85), (196, 203)):
+        edge = abs(pixels[top:bottom, 135:205] - pixels[top - 2:bottom - 2, 135:205])
+        if float(edge.mean(axis=1).max()) < 8:
+            return False
+    tiles = [pixels[90:150, x:x + 60] for x in (240, 316, 392, 468, 544, 620, 696)]
+    return sum(float(tile.std()) >= 10 for tile in tiles) >= 4
+
+
 def contains_text(screen_text: str, wanted: str) -> bool:
     """O texto procurado aparece na tela? Tolera erros pequenos do OCR (letra trocada, espaço a mais)."""
     w, s = normalize(wanted), normalize(screen_text)
