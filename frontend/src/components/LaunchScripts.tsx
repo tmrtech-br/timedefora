@@ -337,13 +337,38 @@ function ManualCodeHelp() {
           Prefira o botão “Reconhecer jogo”: ele lê o código direto do console e tira o print para a equipe.</p>
         <ol className="csg-steps">
           <li><span>1</span><div><b>Na PlayStation Store pelo navegador</b><p>Abra a página do jogo em store.playstation.com. O código aparece no endereço da página
-            (ex.: …/UP9000-<b>CUSA05904</b>_00-…).</p></div></li>
+            (ex.: …/UP9000-<b>CUSA05904</b>_00-…). Você também pode copiar e colar o link inteiro direto no campo do código.</p></div></li>
           <li><span>2</span><div><b>Na caixa do jogo físico</b><p>Procure na lateral ou na etiqueta do disco um código como <b>CUSA-05904</b>; digite sem o hífen.</p></div></li>
           <li><span>3</span><div><b>Confira a versão da sua região</b><p>Cada região tem um código. Use o da versão instalada no seu console (Brasil/América: geralmente começa com UP).</p></div></li>
         </ol>
       </div>
     </ModalShell>}
   </>;
+}
+
+const GAME_CODE_RE = /^[A-Z]{4}\d{5}(_\d{2})?$/;
+const PRODUCT_CODE_IN_LINK_RE = /(?:^|[\/-])([A-Z]{4}\d{5})(?:_\d{2})?(?=[-_\/?#]|$)/;
+
+function parseGameCodeInput(raw: string): { code: string; warning?: string } {
+  const trimmed = raw.trim();
+  const upper = trimmed.toUpperCase();
+  if (trimmed.length <= 12) {
+    return { code: upper.replace(/[^A-Z0-9_]/g, '').slice(0, 12) };
+  }
+
+  const isLinkOrProductId = /https?:/i.test(trimmed) || trimmed.includes('/') || trimmed.includes('.') || trimmed.includes('?')
+    || /^[A-Z]{2}\d{4}-/.test(upper);
+
+  if (isLinkOrProductId) {
+    const match = upper.match(PRODUCT_CODE_IN_LINK_RE);
+    if (match) return { code: match[1] };
+    return {
+      code: '',
+      warning: 'Link sem código de produto (CUSA/PPSA). Abra a página /product/ do jogo.',
+    };
+  }
+
+  return { code: upper.replace(/[^A-Z0-9_]/g, '').slice(0, 12) };
 }
 
 function GameOpening({ base, game, agentReady, account, platformCode, onSaved, onAdvanced }: {
@@ -354,6 +379,7 @@ function GameOpening({ base, game, agentReady, account, platformCode, onSaved, o
   const [startAt, setStartAt] = useState<Start>('auto');
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
+  const [codeWarning, setCodeWarning] = useState<string>();
   const [manual, setManual] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [notes, setNotes] = useState('');
@@ -420,9 +446,9 @@ function GameOpening({ base, game, agentReady, account, platformCode, onSaved, o
     {game.evidence_png && <details className="small"><summary>Print do reconhecimento</summary>
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
     {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
-    <div className="row launch-start">
+    <div className="row launch-start" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' }}>
       <Field label="Como o console está agora?" help="Automático lê o estado pela conta PSN vinculada. Se o perfil em uso no console for outra conta, informe aqui.">
-        <select value={startAt} onChange={(e) => setStartAt(e.target.value as Start)}>
+        <select value={startAt} style={{ minWidth: 0, maxWidth: '100%' }} onChange={(e) => setStartAt(e.target.value as Start)}>
           <option value="auto">Automático (recomendado)</option>
           <option value="welcome">Em repouso ou na tela “Seja bem-vindo”</option>
           <option value="menu">No menu do console (ex.: em “{menuExample}”)</option>
@@ -444,9 +470,13 @@ function GameOpening({ base, game, agentReady, account, platformCode, onSaved, o
         <ManualCodeHelp />
       </div>
       {manual && <div className="row launch-manual-fields">
-        <Field label="Código do jogo (CUSA/PPSA)"><input value={code} maxLength={12} placeholder="CUSA05904"
-          onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))} /></Field>
-        <button className="btn" disabled={busy || !/^[A-Z]{4}\d{5}(_\d{2})?$/.test(code)}
+        <Field label="Código do jogo (CUSA/PPSA)" error={codeWarning}><input value={code} maxLength={300} placeholder="CUSA05904 ou link da PS Store"
+          onChange={(e) => {
+            const parsed = parseGameCodeInput(e.target.value);
+            setCode(parsed.code);
+            setCodeWarning(parsed.warning);
+          }} /></Field>
+        <button className="btn" disabled={busy || !GAME_CODE_RE.test(code)}
           onClick={() => void saveTitle({ title_id: code, title_name: game.title_name ?? '' }, false)}>Salvar código</button>
       </div>}
     </div>
