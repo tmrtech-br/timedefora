@@ -346,10 +346,11 @@ function ManualCodeHelp() {
   </>;
 }
 
-function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
-  base: string; game: GameScript; agentReady: boolean; account: string | null; onSaved: () => Promise<void>; onAdvanced?: () => void;
+function GameOpening({ base, game, agentReady, account, platformCode, onSaved, onAdvanced }: {
+  base: string; game: GameScript; agentReady: boolean; account: string | null; platformCode: string; onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
   const staff = base.startsWith('/admin');
+  const menuExample = platformCode?.toUpperCase() === 'PS5' ? 'Boas-vindas' : 'Novidades';
   const [startAt, setStartAt] = useState<Start>('auto');
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
@@ -424,7 +425,7 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
         <select value={startAt} onChange={(e) => setStartAt(e.target.value as Start)}>
           <option value="auto">Automático (recomendado)</option>
           <option value="welcome">Em repouso ou na tela “Seja bem-vindo”</option>
-          <option value="menu">No menu do console (ex.: em “Novidades”)</option>
+          <option value="menu">No menu do console (ex.: em “{menuExample}”)</option>
         </select></Field>
     </div>
     <div className="row">
@@ -485,8 +486,8 @@ export default function LaunchScripts({ base }: { base: string }) {
           <ConsoleStateGuide acknowledged={understood} onAcknowledge={acknowledge} /></div>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
           {!staff && !understood && <p id="launch-locked-note" className="launch-locked-note small">Reconhecimento bloqueado até você confirmar como o console deve ficar.</p>}
-          {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id} onSaved={data.reload}
-            onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+          {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
+            platformCode={d.console.platform_code} onSaved={data.reload} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
         </fieldset>
       </>}
   </div>;
