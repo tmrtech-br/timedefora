@@ -66,12 +66,31 @@ def frame_from_luma(luma, size: tuple[int, int]) -> Frame:
     return Frame(True, f'Imagem recebida do console ({w}×{h}, brilho {mean}, variação {std}).', mean, std, size, img)
 
 
-def motion(a: Frame, b: Frame) -> float | None:
-    """Diferença média entre duas capturas (0 = imagem parada)."""
+def motion(a: Frame, b: Frame, region: tuple[float, float, float, float] | None = None,
+           *, edges: bool = False) -> float | None:
+    """Diferença média, opcionalmente num recorte proporcional (0 = imagem parada)."""
     if a.image is None or b.image is None or a.image.size != b.image.size:
         return None
-    from PIL import ImageChops, ImageStat
-    return round(ImageStat.Stat(ImageChops.difference(a.image, b.image)).mean[0], 2)
+    from PIL import ImageChops, ImageFilter, ImageStat
+    first, second = a.image, b.image
+    if region is not None:
+        left, top, right, bottom = region
+        if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+            return None
+        w, h = first.size
+        box = (int(left * w), int(top * h), int(right * w), int(bottom * h))
+        if box[0] == box[2] or box[1] == box[3]:
+            return None
+        first, second = first.crop(box), second.crop(box)
+    if edges:
+        # Contornos da seleção/texto, em vez da luminosidade do fundo animado.
+        # FIND_EDGES preserva a borda externa; descartá-la evita medir essa luminosidade.
+        if first.width < 3 or first.height < 3:
+            return None
+        inner = (1, 1, first.width - 1, first.height - 1)
+        first = first.convert('L').filter(ImageFilter.FIND_EDGES).crop(inner)
+        second = second.convert('L').filter(ImageFilter.FIND_EDGES).crop(inner)
+    return round(ImageStat.Stat(ImageChops.difference(first, second)).mean[0], 2)
 
 
 def audio_peak(pid: int | None, seconds: float = 1.5) -> tuple[float | None, str]:

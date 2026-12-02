@@ -55,6 +55,7 @@ def _upcoming(conn, console_id, within: timedelta, exclude_reservation=None) -> 
 
 
 def keep_connected_for_next(conn, ref, console_id, exclude_reservation=None) -> bool:
+    """Decide apenas se evita repouso; reserva futura não retém a conexão de Uso remoto."""
     st = get_settings(conn)
     if not st.get('keep_awake_for_next_enabled', True):
         return False

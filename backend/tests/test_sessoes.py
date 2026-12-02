@@ -224,7 +224,7 @@ def test_fim_de_sessao_pede_repouso_so_sem_reserva_proxima(world, freeze, monkey
     sid = api1.post(f"/reservations/{r1['id']}/join", json={'input_device': 'keyboard_mouse'}).json()['session_id']
     freeze(at(2, 9, 25))
     assert api1.post(f'/sessions/{sid}/end').status_code == 200
-    assert calls[-1] == (False, True)             # reserva seguinte começa em menos de 15 min: preserva a conexão
+    assert calls[-1] == (False, False)            # reserva próxima: não repousa, mas também não retém o Uso remoto (BUG-0053)
 
     with tx() as conn:
         conn.execute("update reservations set status='cancelled' where id=%s", (r2['id'],))

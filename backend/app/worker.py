@@ -13,7 +13,7 @@ from .core import timeutil
 from .core.db import get_pool, insert, tx
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import console_power, console_profiles, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions
+from .services import console_power, console_profiles, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -269,6 +269,7 @@ def tick() -> dict:
         out['emails'] = notifications.process_deliveries()
     out['refunds_dispatched'] = payments.dispatch_refunds()
     out['reconciled'] = payments.reconcile_pending()
+    out['support_attachments_purged'] = support_attachments.purge_expired(n)
     return out
 
 

@@ -27,7 +27,7 @@ CSRF_EXEMPT_PREFIXES = ('/webhooks/', '/agents/')
 MAINTENANCE_OPEN = {
     ('POST', '/auth/login'), ('POST', '/auth/logout'), ('POST', '/auth/mfa/verify'),
     ('GET', '/auth/google/status'), ('GET', '/auth/google/start'), ('GET', '/auth/google/callback'),
-    ('GET', '/maintenance'), ('GET', '/health'),
+    ('GET', '/maintenance'), ('GET', '/health'), ('GET', '/net/ping'),
     ('POST', '/webhooks/mercadopago'), ('POST', '/agents/heartbeat'),
 }
 
@@ -67,6 +67,7 @@ async def security_middleware(request: Request, call_next):
     actor_id_var.set(None)
     request.state.principal = None
     path = request.url.path
+    is_net_ping = request.method == 'GET' and path == '/net/ping'
     token = request.cookies.get(SESSION_COOKIE)
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and not path.startswith(CSRF_EXEMPT_PREFIXES):
         origin = request.headers.get('origin')
@@ -76,7 +77,7 @@ async def security_middleware(request: Request, call_next):
             header, cookie = request.headers.get('x-csrf-token'), request.cookies.get(CSRF_COOKIE)
             if not header or not cookie or header != cookie:
                 return JSONResponse({'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403)
-    if token:
+    if token and not is_net_ping:
         p = load_principal(token)
         request.state.principal = p
         if p:

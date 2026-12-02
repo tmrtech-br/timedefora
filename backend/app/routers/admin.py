@@ -23,7 +23,7 @@ from ..core.errors import AppError, bad_request, conflict, forbidden, not_found,
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import agent_capacity, console_power, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
-from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support
+from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -703,7 +703,10 @@ def _console_view(conn, c: dict) -> dict:
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
     out['tests'] = jsonable(all_(conn, '''
-        select id, test_type, result, simulated, message, run_at, duration_ms, metrics->>'network_route' network_route
+        select id, test_type,
+          case when test_type='controls' and metrics->>'control_result'='inconclusive'
+               then 'inconclusive' else result end result,
+          simulated, message, run_at, duration_ms, metrics->>'network_route' network_route
         from console_connection_tests where console_id=%s order by run_at desc limit 20
     ''', (c['id'],)))
     out['last_health'] = jsonable(one(conn, 'select * from console_health_samples where console_id=%s order by checked_at desc limit 1', (c['id'],)))
@@ -1357,6 +1360,10 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
         else:
             r = adapter.health_check(ref)
         result, message, data = ('passed' if r.ok else 'failed'), r.message, getattr(r, 'data', {}) or {}
+        if test_type == 'controls':
+            metrics = data.copy()
+            if data.get('control_result') == 'inconclusive':
+                result = 'inconclusive'
         if test_type == 'latency' and data.get('no_measurement'):
             result = 'not_available'        # ausência de medição não é falha do console
         reported_simulated = bool(getattr(r, 'simulated', False))
@@ -1390,7 +1397,9 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
         conn.execute("delete from console_connection_tests where id = (select id from console_connection_tests "
                      "where console_id=%s and test_type=%s order by created_at desc limit 1) "
                      "and result='not_available' and message like 'Em andamento%%'", (cid, test_type))
-        insert(conn, 'console_connection_tests', {'console_id': cid, 'test_type': test_type, 'result': result,
+        # O histórico SQL mantém o contrato existente; o motivo específico fica em metrics.
+        stored_result = 'not_available' if result == 'inconclusive' else result
+        insert(conn, 'console_connection_tests', {'console_id': cid, 'test_type': test_type, 'result': stored_result,
                                                   'simulated': simulated, 'message': message,
                                                   'metrics': Jsonb({**metrics, 'network_route': cfg_at_start['network_route']}), 'run_by': p.user_id,
                                                   'duration_ms': duration_ms})
@@ -1405,7 +1414,8 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
             else:
                 for k in col:
                     conn.execute(f'update console_connection_configs set {k}=null, validated_at=null where id=%s', (cfg['id'],))
-                conn.execute("update console_connection_configs set connection_status='error', last_check_at=%s where id=%s", (n, cfg['id']))
+                if result != 'inconclusive':
+                    conn.execute("update console_connection_configs set connection_status='error', last_check_at=%s where id=%s", (n, cfg['id']))
                 conn.execute('update consoles set is_published=false where id=%s', (cid,))
         if test_type == 'pair' and result == 'passed' and data.get('secret_reference'):
             conn.execute("update remote_play_pairings set status='revoked', revoked_at=%s where console_id=%s and status in ('pending','paired')", (n, cid))
@@ -2746,7 +2756,7 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         t = one(conn, 'select * from support_tickets where id=%s', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid))}
+        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid))}
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)
@@ -2762,7 +2772,11 @@ def reply_to_support_ticket(tid: uuid.UUID, body: SupportMessageIn, p: Principal
 def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         try:
-            return jsonable(_patch(conn, 'support_tickets', tid, body, {'status', 'priority', 'assigned_to'}))
+            row = _patch(conn, 'support_tickets', tid, body, {'status', 'priority', 'assigned_to'})
+            if 'status' in body:
+                closed_at = timeutil.now() if body['status'] == 'closed' else None
+                row = update(conn, 'support_tickets', tid, {'closed_at': closed_at})
+            return jsonable(row)
         except psycopg.errors.CheckViolation:
             raise unprocessable('validation_error', 'Status ou prioridade inválidos.')
 
@@ -2803,6 +2817,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
             conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='account_deleted' where user_id=%s and revoked_at is null", (timeutil.now(), d['user_id']))
             conn.execute('update linked_accounts set unlinked_at=%s where user_id=%s and unlinked_at is null', (timeutil.now(), d['user_id']))
             conn.execute("update session_feedback set comment='' where user_id=%s", (d['user_id'],))   # texto livre pode identificar
+            support_attachments.purge_user_attachments(conn, str(d['user_id']), timeutil.now())
         conn.execute('update data_subject_requests set status=%s, resolution=%s, resolved_by=%s, resolved_at=%s where id=%s',
                      (body.status, body.resolution, p.user_id, timeutil.now() if body.status != 'in_progress' else None, did))
     return {'ok': True}
@@ -2850,6 +2865,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         raise unprocessable('validation_error', 'Antecedência da preparação: use de 1 a 60 minutos.')
     if key == 'player_video_max_kbps' and not 1000 <= body.value <= 15000:
         raise unprocessable('validation_error', 'Qualidade do vídeo: use de 1000 a 15000 kbps.')
+    if key == 'support_attachment_retention_days' and (type(body.value) is not int or not 1 <= body.value <= 365):
+        raise unprocessable('validation_error', 'Prazo para apagar anexos: use de 1 a 365 dias.')
     if key == 'min_download_mbps' and (type(body.value) is not int or not 1 <= body.value <= 1000):
         raise unprocessable('validation_error', 'Download mínimo: use de 1 a 1000 Mbps.')
     if key == 'max_rtt_ms' and (type(body.value) is not int or not 20 <= body.value <= 500):

@@ -122,7 +122,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def disconnect(self, ref): return self._res(self._call(ref, 'disconnect'))
     def health_check(self, ref): return self._res(self._call(ref, 'health'))
     def test_video_audio(self, ref): return self._res(self._call(ref, 'test/video-audio'))
-    def test_controls(self, ref): return self._res(self._call(ref, 'test/controls'))
+    def test_controls(self, ref):
+        # Repouso, dois deslocamentos/retornos e OCR precisam de mais que os 5s padrão.
+        return self._res(self._call(ref, 'test/controls', timeout=30.0))
 
     def prepare_console(self, ref, game):
         # Repassa tudo que o agente usa para abrir o jogo: sem title_id/title_name ele cairia em "Sem roteiro para abrir".

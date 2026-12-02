@@ -1,0 +1,10 @@
+Teste longo: midia 06:09:15 -> 06:35:13 (25 min 58 s). Viradas de audio previstas: 06:20:10 e 06:31:05. Avisos de quadro corrompido: 0.
+sessao toda          agente med 0.95 p95 1.51 max 1.89 | cpu total med 21.6 p95 28.6 | ram agente 115-174 MB threads 69 | ram livre 7.7 GB | gpu temp 65 C | clock 139% min | tomada {True} | drop 0
+5 min iniciais bons  agente med 1.03 p95 1.56 max 1.64 | cpu total med 22.1 p95 28.5 | ram agente 171-173 MB threads 66 | ram livre 7.9 GB | gpu temp 64 C | clock 144% min | tomada {True} | drop 0
+5 min finais         agente med 1.13 p95 1.64 max 1.89 | cpu total med 23.2 p95 28.8 | ram agente 117-118 MB threads 66 | ram livre 8.2 GB | gpu temp 65 C | clock 145% min | tomada {True} | drop 0
+Taxa pedida abaixo de 2 Mbps: inicio (06:10:01-06:10:31), 06:12:21-06:16:01 e 06:16:51-06:17:31. De 06:17:31 ao fim, recuperada.
+
+Jogador (iPhone, Safari): imagem e som normais depois de 06:18. Atraso, horário do freeze e estado do Wi-Fi não informados.
+Prints do navegador: 06:23 30 FPS, RTT 3 ms, jitter 12 ms, 3850 kbps, perda 0%; 06:31 (2a virada) 30 FPS, RTT 5, jitter 16, 3685, perda 0%; 06:35 30 FPS, RTT 3, jitter 10, 3697, perda 0%.
+Nenhum print foi tirado durante a granulação ou o freeze. Bateria caiu de 61% para 58% sem indicador de carga: aparentemente não estava carregando.
+Resultado: correção da virada APROVADA.

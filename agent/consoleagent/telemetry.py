@@ -54,3 +54,20 @@ def configure_file_logging(folder=None, *, max_bytes=2 * 1024 * 1024, backup_cou
         root.addHandler(handler)
         LOG.setLevel(logging.INFO)
         return handler
+
+
+def configure_technical_file_logging(folder=None, *, max_bytes=5 * 1024 * 1024, backup_count=3):
+    """Registra log técnico completo (com tracebacks) em logs/agent-tecnico.log, fora do terminal."""
+    folder = Path(folder) if folder is not None else Path(__file__).resolve().parents[1] / 'logs'
+    folder.mkdir(parents=True, exist_ok=True)
+    path = (folder / 'agent-tecnico.log').resolve()
+    with _lock:
+        root = logging.getLogger()
+        for handler in root.handlers:
+            if isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename) == path:
+                return handler
+        handler = RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backup_count, encoding='utf-8')
+        handler.setLevel(logging.INFO)
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s', '%Y-%m-%d %H:%M:%S'))
+        root.addHandler(handler)
+        return handler
