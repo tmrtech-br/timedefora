@@ -1157,14 +1157,14 @@ class ConsoleRuntime:
             return []
 
     def _focused_name(self, image=None) -> str:
-        """Nome do ícone em foco no menu do PS4 (texto grande à direita do ícone), lido por OCR."""
+        """Nome do ícone no recorte específico da plataforma conectada."""
         try:
-            from .vision import read_text
+            from .vision import focused_name
             img = image if image is not None else self.link.frame().image
             if img is None:
                 return ''
-            w, h = img.size
-            return ' '.join(read_text(img.crop((int(w * 0.33), int(h * 0.47), int(w * 0.98), int(h * 0.60))))).strip()
+            platform = getattr(getattr(self, '_target', None), 'platform', 'PS4')
+            return focused_name(img, platform)
         except Exception:
             return ''
 

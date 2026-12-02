@@ -14,7 +14,7 @@ psutil>=5.9
 requests>=2.31
 aiohttp>=3.9
 # Vídeo no navegador (WebRTC)
-aiortc>=1.9         # WebRTC (inclui PyAV para codificar o vídeo)
+aiortc==1.17.0      # WebRTC (inclui PyAV). Fixo: video_encoder.py só adapta a 1.17.0; 1.17.1 quebrou 12 testes de mídia na CI
 numpy>=1.26
 mss>=9.0            # captura rápida da janela do chiaki-ng (~16 ms por quadro)
 soundcard>=0.4.3    # áudio: gravação da saída de som do PC (loopback)
