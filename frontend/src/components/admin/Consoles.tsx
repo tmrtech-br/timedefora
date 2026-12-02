@@ -55,6 +55,7 @@ const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
 const EMPTY_WINDOW = { game_id: '', starts_at: '', ends_at: '' };
 const localInput = (value?: string | null) => value ? new Date(Date.parse(value) - 10800000).toISOString().slice(0, 16) : '';
+const sanitizePin = (value: string) => value.replace(/\D/g, '').slice(0, 8);
 
 /** Aba ativa do assistente de console (null = layout antigo em seções recolhíveis). */
 const ActiveTab = createContext<string | null>(null);
@@ -179,6 +180,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const ctls = useApi<Dev[]>('/admin/control-adapters').data;
   const [cfg, setCfg] = useState<Record<string, unknown>>({});
   const group = useId();
+  const pinId = useId();
   const [basic, setBasic] = useState({ platform_code: c.platform_code, name: c.name, model: c.model, serial_number: c.serial_number || '', location: c.location, description: c.description });
   const [pairCode, setPairCode] = useState('');
   const [runId, setRunId] = useState<string>();
@@ -433,8 +435,48 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         <div className="row">Vídeo {flag(c.connection.video_validated_at)} Áudio {flag(c.connection.audio_validated_at)} Controle {flag(c.connection.control_validated_at)} Heartbeat {flag(c.connection.heartbeat_validated_at)}
           Conexão <StatusPill status={c.connection.connection_status} /></div>
         {nativePsnRoute && <p className="small muted">O registro remoto é realizado automaticamente no teste de conexão.</p>}
-        {needsPin && <Field label="PIN de registro (8 dígitos)" hint="No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.">
-          <input inputMode="numeric" value={pairCode} onChange={(e) => setPairCode(e.target.value.replace(/\D/g, '').slice(0, 8))} maxLength={8} placeholder="12345678" /></Field>}
+        {needsPin && (
+          <div className="field console-pin-field">
+            <div className="field-label">
+              <label htmlFor={pinId}>PIN de registro (8 dígitos)</label>
+            </div>
+            <div className="console-pin-control">
+              <input
+                id={pinId}
+                className="console-pin-input"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={pairCode}
+                aria-describedby={`${pinId}-count ${pinId}-hint`}
+                placeholder="12345678"
+                onChange={(e) => setPairCode(sanitizePin(e.target.value))}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData?.getData('text');
+                  if (pasted == null) return;
+                  e.preventDefault();
+                  const start = e.currentTarget.selectionStart ?? pairCode.length;
+                  const end = e.currentTarget.selectionEnd ?? pairCode.length;
+                  setPairCode(sanitizePin(pairCode.slice(0, start) + pasted + pairCode.slice(end)));
+                }}
+              />
+              <span
+                id={`${pinId}-count`}
+                className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {pairCode.length}/8
+              </span>
+            </div>
+            <span id={`${pinId}-hint`} className="dim small console-pin-hint">
+              No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.
+            </span>
+          </div>
+        )}
         <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
         {diagNotice && <Alert inline kind={diagNotice.kind}>{diagNotice.text}</Alert>}
         {runId && <ProgressModal
