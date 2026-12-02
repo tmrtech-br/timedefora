@@ -17,7 +17,9 @@ MATCH_THRESHOLD = 0.82          # correlação mínima para considerar a imagem 
 WORK_WIDTH = 640                # a busca por imagem roda numa cópia reduzida da tela (rápido)
 PS4_HOME_BLOCKED = ('fechar', 'close', 'excluir', 'delete', 'sair', 'log out', 'selecionar usuario',
                     'selecao de usuario', 'selecione um usuario', 'quem esta usando este controle',
-                    'switch user', 'seja bem vindo', 'welcome', 'sera fechado', 'will be closed')
+                    'switch user', 'seja bem vindo', 'welcome', 'sera fechado', 'will be closed',
+                    'conecte um controle', 'controle sem fio', 'connect a wireless controller',
+                    'nao e possivel usar esse recurso', 'uso remoto')
 
 
 class VisionUnavailable(Exception):
