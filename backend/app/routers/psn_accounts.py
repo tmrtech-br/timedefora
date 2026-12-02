@@ -402,10 +402,15 @@ def import_chiaki(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
     if not settings.psn_chiaki_import_enabled:
         raise forbidden('A importação do Chiaki está desabilitada.', code='chiaki_import_disabled')
     with tx() as conn:
-        row = _account(conn, account_id)
+        row = _account(conn, account_id, lock=True)
         target = _agent_target(conn, row)
     response = _send_agent(target, '/import/chiaki', {'label': row['label']})
     with tx() as conn:
+        if response.get('ok') and isinstance(response.get('account'), dict):
+            account = response['account']
+            _locked_account(conn, account_id, None, 'Esta conta está desativada.')
+            if account.get('account_id'):
+                update(conn, 'psn_accounts', account_id, {'account_id': account['account_id']})
         audit_event(conn, 'psn.chiaki_credentials_imported', 'psn_accounts', account_id)
     return {'ok': response.get('ok', False), 'message': response.get('message', '')}
 

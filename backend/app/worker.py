@@ -13,7 +13,7 @@ from .core import timeutil
 from .core.db import get_pool, insert, tx
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import console_power, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
+from .services import console_power, console_profiles, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -229,6 +229,14 @@ def tick() -> dict:
         if not acquired:
             return {'skipped': 'outra instância executando'}
         freed: set = set()
+        try:
+            with tx() as conn:
+                deadlines = console_profiles.expire_deadlines(conn, n)
+                out['profile_deadlines_expired'] = deadlines['expired']
+                out['profile_deadlines_failed'] = deadlines['failed']
+        except Exception:
+            log.exception('Falha no levantamento dos prazos de adequação')
+            out['profile_deadlines_error'] = True
         with tx() as conn:
             out['holds_expired'] = scheduling.expire_stale_holds(conn, expired_consoles=freed)
         with tx() as conn:

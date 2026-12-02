@@ -141,6 +141,8 @@ def test_migration_preserves_existing_overlaps(world):
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn, conn.transaction(force_rollback=True):
         # Reconstitui 061 apenas nesta transação do banco de teste.
+        conn.execute('drop table public.console_profiles')  # dependência aditiva da 070
+        conn.execute('drop function public.guard_profile_reassociation() cascade')
         for function in ['set_console_physical_device()', 'guard_physical_reservation()',
                          'guard_physical_runtime()', 'physical_console_ids(uuid)', 'console_serial_key(uuid,text)']:
             conn.execute('drop function public.' + function + ' cascade')

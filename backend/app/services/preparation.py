@@ -21,6 +21,7 @@ from psycopg.errors import ExclusionViolation, LockNotAvailable
 
 from ..core import timeutil
 from ..core.db import insert, tx
+from ..core.errors import AppError
 from ..gamebridge import AdapterError, get_adapter
 from . import agent_audit, agent_capacity, console_power, maintenance, notifications, scheduling
 from .consoles import console_ref
@@ -140,7 +141,14 @@ def _claim(conn, reservation_id, n):
 
     ref = console_ref(conn, r['console_id'])
     game = conn.execute('select id, slug, title from games where id=%s', (r['game_id'],)).fetchone() or {}
-    payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id'])}
+    try:
+        payload = {**launch_scripts.game_payload(conn, r['console_id'], game), 'reservation_id': str(r['id'])}
+    except AppError as exc:
+        if exc.code not in ('profile_not_approved', 'stale_profile_material'):
+            raise
+        conn.execute('update console_preparations set last_message=%s,attempt_until=null where id=%s',
+                     (exc.message, p['id']))
+        return 'pending'
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
             attempt_until=clock_timestamp() + interval '30 seconds'
