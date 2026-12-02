@@ -7,7 +7,7 @@ from ..core import security, timeutil
 from ..core.db import all_, one, tx
 from ..core.deps import Principal, client_ip, optional_user
 from ..core.errors import not_found
-from ..services import catalog, legal, scheduling
+from ..services import catalog, legal, scheduling, support_attachments
 from ..services.settings_store import PUBLIC_FLAGS, disabled_platforms, get_settings
 from .common import jsonable
 
@@ -122,7 +122,9 @@ def features():
     """Parâmetros liga/desliga públicos, para a interface esconder o que estiver desativado (o servidor também bloqueia)."""
     with tx() as conn:
         st = get_settings(conn)
-    return {k: st[k] for k in PUBLIC_FLAGS}
+    out = {k: st[k] for k in PUBLIC_FLAGS}
+    out['support_attachments_enabled'] = support_attachments.attachments_enabled()
+    return out
 
 
 AVAILABILITY_RANK = {'available': 0, 'in_use': 1, 'queue_open': 1, 'scheduled': 2, 'unavailable': 3, 'maintenance': 3,

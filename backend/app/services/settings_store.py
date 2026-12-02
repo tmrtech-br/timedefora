@@ -26,6 +26,7 @@ DEFAULTS = {
     'max_jitter_ms': 30,                      # variação (jitter) máxima provisória para jogar (ms)
     'max_packet_loss_pct': 2,                 # perda máxima provisória de pacotes (%; usada na fase WebRTC)
     'support_hours_text': 'Atendimento por chamado no site. Horário de resposta: 9h às 21h (horário de Brasília).',
+    'support_attachment_retention_days': 5,   # dias após fechar o chamado para apagar anexos do suporte
     # ---- Parâmetros liga/desliga (menu "Parâmetros" do painel). Aplicados no servidor, não só na interface.
     'disabled_platforms': [],                 # códigos de plataforma desligados (ex.: ["XBOX_SERIES"]): consoles e jogos somem da venda
     'signup_enabled': True,                   # novos cadastros (e-mail e Google)
