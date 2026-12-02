@@ -8,6 +8,7 @@ import httpx
 
 from . import VERSION
 from .config import AgentConfig
+from .console_ui import format_connection_state, format_error
 
 log = logging.getLogger('consoleagent.heartbeat')
 
@@ -44,7 +45,10 @@ class Heartbeat(threading.Thread):
             while not self.stop_event.is_set():
                 ok, msg = send_once(self.cfg, client)
                 if ok != self.last_ok:  # só registra mudanças, para não poluir o log
-                    (log.info if ok else log.warning)('heartbeat %s', 'OK — agente online no painel' if ok else f'FALHOU: {msg}')
+                    if ok:
+                        log.info('%s', format_connection_state('online'))
+                    else:
+                        log.warning('%s (motivo: %s)', format_error(msg), msg)
                     self.last_ok = ok
                 self.stop_event.wait(self.cfg.heartbeat_seconds)
 

@@ -2,6 +2,20 @@
 
 Programa que roda no **PC ao lado do console** (ou num PC com acesso a ele) e faz a ponte entre a API LocaPlay e o PS4/PS5.
 
+## Para quem opera o PC
+
+Se você opera o PC no dia a dia (sem mexer em código):
+
+- **Como abrir:** dê um duplo clique em `iniciar-agente.cmd` (nesta pasta `agent`). Se o PC usa inicialização automática, o script `Iniciar-Tudo.ps1` abre os serviços com títulos claros na barra de tarefas:
+  - **Time de Fora - Agente do console**: programa que conversa com o PS4/PS5.
+  - **Time de Fora - Túnel**: ligação segura entre este PC e o site.
+  - **Time de Fora - API**: servidor local do sistema.
+- **O que significam as mensagens na tela:**
+  - `Conectado ao LocaPlay. Tudo pronto para receber reservas.` → tudo certo, pode deixar minimizado.
+  - `A conexão com o console caiu. Tentando reconectar automaticamente...` → o agente está tentando recuperar sozinho.
+  - `Jogador conectado agora. Não feche o programa nem desligue o console.` → há alguém jogando; **não feche a janela**.
+- **Se aparecer algum erro:** leia a linha de **Próximo passo** exibida na tela. Os detalhes técnicos ficam salvos em `agent\logs\agent-tecnico.log` (nunca compartilhe `config.json` nem tokens).
+
 ```
 [Site/API LocaPlay] ⇄ HTTPS ⇄ [ConsoleAgent] ─┬─ chiaki-ng (processo separado) ⇄ PS4/PS5
                                                ├─ controle virtual DS4 (ViGEmBus) → chiaki-ng
