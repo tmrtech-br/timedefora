@@ -70,7 +70,7 @@ def test_modelo_owner_game_review_segue_padrao_e_tema_claro():
 
 
 def test_aprovacao_alteracao_jogo_envia_email_completo_sem_bloco_motivo_vazio(world, freeze):
-    freeze(at(2, 15, 30))
+    freeze(at(9, 15, 30))
     admin, _ = admin_api('chefe_aprov_email')
     owner, game, rev_id = _setup_pending_revision(world, title='Jogo Aprovado')
 
