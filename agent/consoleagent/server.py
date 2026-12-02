@@ -413,28 +413,75 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
         pad = r.ensure_pad()
     except GamepadUnavailable as e:
         return _result(False, str(e), 'degraded')
-    btn = (cfg.control_test_button or '').strip().lower()
-    if not btn:
-        # Sem apertar nada não há como provar que o console recebe os comandos: não aprova.
-        return _result(False, 'Controle ativo e console conectado, mas a resposta do console não foi medida. '
-                       'Defina "control_test_button" no config.json (botão inofensivo na tela atual, ex.: "dpad_right" '
-                       'no menu inicial) e teste de novo.', 'streaming')
-    before = r.link.frame()
-    pad.press(btn, 0.15)
-    time.sleep(0.9)
-    after = r.link.frame()
-    # Direcional: aperta o lado oposto para devolver a seleção da tela ao lugar (o teste não deixa rastro).
-    back = {'dpad_down': 'dpad_up', 'dpad_up': 'dpad_down', 'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
-    if back:
-        pad.press(back, 0.15)
     from .media import motion
-    mv = motion(before, after)
-    if mv is None:
-        return _result(False, f'Botão "{btn}" enviado, mas a imagem não pôde ser comparada. {after.message}', 'degraded')
-    changed = mv > 0.5
-    return _result(changed, f'Botão "{btn}" enviado ao console. Mudança na tela: {mv} — '
-                   + ('o console respondeu.' if changed else 'nenhuma reação visível (o botão pode não ter efeito nesta tela).'),
-                   'streaming', {'motion': mv, 'button': btn})
+    from .vision import normalize, ps4_home_screen, read_text
+
+    # Região da fileira de ícones e do nome em foco no menu PS4.
+    # A barra superior (perfil/relógio) e o feed inferior não são prova de controle.
+    region = (0.04, 0.20, 0.98, 0.60)
+    data = {'control_result': 'inconclusive', 'observed_profile': None,
+            'profile_ocr_error': None, 'region': region, 'samples': []}
+    guidance = (' Abra o menu inicial do PS4, deixe uma seleção que possa ir e voltar, '
+                'não mexa no controle físico e teste novamente.')
+
+    def inconclusive(reason):
+        return _result(False, 'Controle inconclusivo: ' + reason + guidance, 'streaming', data)
+
+    btn = (cfg.control_test_button or '').strip().lower()
+    back = {'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
+    data['button'] = btn
+    try:
+        before = r.link.frame()
+        if before.image is not None:
+            w, h = before.image.size
+            try:
+                # Recorte do nome do usuário na barra superior, sem o relógio.
+                data['observed_profile'] = ' '.join(read_text(before.image.crop(
+                    (int(w * 0.30), int(h * 0.02), int(w * 0.75), int(h * 0.16))))).strip() or None
+            except Exception as exc:
+                data['profile_ocr_error'] = str(exc)
+        if not back:
+            return inconclusive('configure "control_test_button" como "dpad_right" ou "dpad_left" '
+                                '(somente deslocamentos horizontais reversíveis).')
+        if not before.ok or before.image is None:
+            return inconclusive('não foi possível capturar a seleção.')
+        focus = normalize(r._focused_name(before.image))
+        if not ps4_home_screen(focus, r._screen_text(before.image)):
+            return inconclusive('o menu inicial não foi reconhecido com segurança.')
+        time.sleep(0.9)
+        idle = r.link.frame()
+        noise = motion(before, idle, region, edges=True)
+        if not idle.ok or noise is None or noise > 0.5 or normalize(r._focused_name(idle.image)) != focus:
+            return inconclusive('a região da seleção não está estável em repouso.')
+        moved_focus = None
+        for _ in range(2):
+            try:
+                # Mesmo se captura/OCR falhar, o comando oposto é enviado no finally.
+                pad.press(btn, 0.15)
+                time.sleep(0.9)
+                after = r.link.frame()
+                changed = motion(idle, after, region, edges=True)
+                name = normalize(r._focused_name(after.image)) if after.ok and after.image is not None else ''
+                menu = bool(name and ps4_home_screen(name, r._screen_text(after.image)))
+            finally:
+                pad.press(back, 0.15)
+                time.sleep(0.9)
+            restored = r.link.frame()
+            returned = motion(idle, restored, region, edges=True)
+            data['samples'].append({'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
+                                    'focus_before': focus, 'focus_after': name})
+            if (not after.ok or not restored.ok or changed is None or returned is None
+                    or changed <= max(0.5, noise * 3) or returned > 0.5 or not menu
+                    or not name or name == focus or normalize(r._focused_name(restored.image)) != focus
+                    or (moved_focus is not None and name != moved_focus)):
+                return inconclusive('não houve deslocamento repetível da seleção com retorno ao ponto inicial.')
+            moved_focus = name
+            idle = restored
+        data['control_result'] = 'passed'
+        return _result(True, 'Controle aprovado: a seleção mudou e voltou ao ponto inicial em duas repetições. '
+                       'O perfil observado é apenas informativo; este teste não valida a identidade.', 'streaming', data)
+    except Exception:
+        return inconclusive('não foi possível concluir a medição ou confirmar o retorno da seleção.')
 
 
 def _discover(cfg: AgentConfig, body: dict, t: Target, r: ConsoleRuntime, discover_fn: Callable) -> dict:

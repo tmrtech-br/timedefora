@@ -31,7 +31,7 @@ type DiagState = { run: { id: string; status: string; results: { test_type: stri
     heartbeat_validated_at: string | null; connection_status: string; method: string; network_route?: string } | null };
 const TEST_LABEL: Record<string, string> = { discover: 'Encontrar o console', pair: 'Pareamento', psn_auth: 'Conta PSN', connection: 'Conexão',
   video_audio: 'Imagem e áudio', controls: 'Controles', heartbeat: 'Agente', latency: 'Latência' };
-const RESULT_LABEL: Record<string, string> = { passed: '✓ Aprovado', failed: '✗ Falhou', not_available: '— Não se aplica' };
+const RESULT_LABEL: Record<string, string> = { passed: '✓ Aprovado', failed: '✗ Falhou', inconclusive: '◌ Inconclusivo', not_available: '— Não se aplica' };
 
 /* ------------------------------------------------------------------ teste de internet */
 const SPEED = 'https://speed.cloudflare.com';

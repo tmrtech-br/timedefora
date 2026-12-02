@@ -47,7 +47,7 @@ const TEST_DETAILS: Record<string, [string, string]> = {
   latency: ['Consulta uma medição de latência disponível.', 'A medição pode exigir uma sessão ativa.'],
   psn_auth: ['Verifica a autenticação da conta PSN configurada para a rota pela internet.', 'Login Sony expirado ou agente sem acesso à PSN.'],
 };
-const RESULT_PT: Record<string, string> = { passed: 'aprovado', failed: 'falhou', not_available: 'não disponível' };
+const RESULT_PT: Record<string, string> = { passed: 'aprovado', failed: 'falhou', inconclusive: 'inconclusivo', not_available: 'não disponível' };
 const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
