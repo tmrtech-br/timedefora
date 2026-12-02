@@ -311,15 +311,17 @@ def _cleanup_agent(session_id):
               and (p.attempt_until>clock_timestamp() or (p.status='ready' and r.status='confirmed')) limit 1""",
             (s['console_id'], s['console_id'], s['console_id'], s['console_id'])).fetchone()
         standby = not successor and should_standby(conn, ref, s)
-        keep_connected = not standby and (
-            successor or console_power.keep_connected_for_next(conn, ref, s['console_id'], s['reservation_id'])
-        )
+        # Reserva futura pode evitar repouso, mas não precisa reter o Uso remoto.
+        # O agente preserva uma sessão/preparo pago que já assumiu o hardware.
+        keep_connected = bool(successor)
     if ref.method != 'unconfigured':
         try:
             adapter = get_adapter(ref.method)
             adapter.revoke_input(ref, str(session_id))
             if not sibling_busy:
-                adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
+                result = adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
+                if not result.ok:
+                    raise AdapterError('agent_stop_failed', 'O agente não confirmou o encerramento da conexão.')
         except AdapterError as error:
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,

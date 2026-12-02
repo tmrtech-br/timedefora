@@ -146,7 +146,7 @@ def test_r3_new_reservation_reopens_game_when_ready_identity_is_invalid(monkeypa
 
 @pytest.mark.parametrize('stop_after_session', [False, True])
 @pytest.mark.parametrize('keep_connected', [False, True])
-def test_r4_no_standby_method_respects_session_disconnect_settings(stop_after_session, keep_connected):
+def test_r4_no_standby_method_releases_remote_regardless_of_legacy_settings(stop_after_session, keep_connected):
     from fastapi.testclient import TestClient
     from consoleagent.server import create_app
     from consoleagent.runtime import Deps
@@ -159,10 +159,9 @@ def test_r4_no_standby_method_respects_session_disconnect_settings(stop_after_se
     assert client.post('/v1/consoles/c1/stream/start', json={'session_id': 's1'}, headers=headers).json()['ok']
     response = client.post('/v1/consoles/c1/stream/stop', headers=headers,
                            json={'session_id': 's1', 'standby': True, 'keep_connected': keep_connected}).json()
-    should_disconnect = stop_after_session and not keep_connected
     assert response['ok'] and app.state.runtimes['c1'].session_id is None
-    assert link.running is not should_disconnect
-    assert link.stops == int(should_disconnect)
+    assert not link.running
+    assert link.stops == 1
 
 
 def test_r4_preparation_cleanup_still_disconnects_without_standby_method(monkeypatch):
