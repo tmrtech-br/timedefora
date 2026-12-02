@@ -62,6 +62,9 @@ T = {  # code: (subject/title, text, include_email)
     'owner_review': ('Análise do console {console}: {resultado}', '{mensagem} Veja no portal do proprietário: {link}', True),
     'owner_game_review': ('Alteração do jogo {jogo}: {resultado}', '{mensagem} Veja no portal do proprietário: {link}', True),
     'staff_incident': ('[timedefora] Incidente: {incidente}', '{incidente}. {detalhe}. Veja e defina a compensação no painel: {link}', True),
+    'staff_console_diagnostic': ('Diagnóstico inconclusivo do console',
+        'O agente não confirmou falha na tela. O tempo não foi pausado por este diagnóstico. '
+        'Avalie a captura privada no chamado e investigue a falha local com o jogador. A imagem expira em 24 horas.', False),
     'owner_profile_interrupted': ('Volte ao perfil cadastrado',
         'Verifique o console e volte ao perfil cadastrado. A sessão está bloqueada enquanto tentamos reconectar e confirmar o perfil. '
         'Nenhum jogo será fechado. O tempo de espera está sendo registrado. Acompanhe: {link}', True),

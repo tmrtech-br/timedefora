@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from PIL import Image
 
+from app import seed
 from app.core.db import one, tx
 from app.services import sessions, support_attachments
 from conftest import at, admin_api, login, make_user
@@ -19,6 +20,25 @@ def enable():
 def observe(sid, now, result, seconds=0, **extra):
     sessions.apply_console_status(sid, dict(session_id=sid, session_active=True, streaming=True,
         console_error=dict(result=result, seconds=seconds, **extra)), now)
+
+
+def test_seed_restores_staff_diagnostic_template_without_overwriting_edits():
+    with tx() as conn:
+        conn.execute("delete from notification_templates where code='staff_console_diagnostic'")
+        seed.base(conn)
+        templates = conn.execute("""select channel,subject,body_text from notification_templates
+            where code='staff_console_diagnostic'""").fetchall()
+        assert len(templates) == 1
+        assert templates[0]['channel'] == 'in_app'
+        assert '24 horas' in templates[0]['body_text']
+        conn.execute("""update notification_templates set subject='Título personalizado pela equipe'
+            where code='staff_console_diagnostic' and channel='in_app'""")
+        seed.base(conn)
+        restored = conn.execute("""select channel,subject from notification_templates
+            where code='staff_console_diagnostic'""").fetchall()
+        assert restored == [{'channel': 'in_app', 'subject': 'Título personalizado pela equipe'}]
+        conn.execute("delete from notification_templates where code='staff_console_diagnostic'")
+        seed.base(conn)
 
 
 def test_confirmed_error_pauses_and_ok_credits_once(world, freeze):
