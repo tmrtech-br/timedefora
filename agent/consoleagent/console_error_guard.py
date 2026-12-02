@@ -8,16 +8,24 @@ ERROR_PHRASES = (
     'nao foi possivel conectar ao ps5', 'remote play connection lost',
 )
 
+# Avisos truncados pelo OCR justificam suporte, mas nunca pausa. Evita
+# enviar capturas de gameplay/loading apenas porque o titulo nao apareceu.
+SUSPECT_PHRASES = (
+    'conecte um controle', 'nao e possivel usar esse recurso',
+    'ocorreu um erro no uso', 'a conexao com o ps4', 'a conexao com o ps5',
+    'nao foi possivel conectar ao ps4', 'nao foi possivel conectar ao ps5',
+    'remote play connection',
+)
+
 
 def inspect_console(frame, title):
-    # Reutiliza a detecção de ausência de imagem do link (media.Frame.ok).
-    # Texto ausente em um quadro válido nunca basta para confirmar erro.
+    # Captura local indisponivel e preto/loading nao provam falha do console.
     if not frame.ok or frame.image is None:
-        return {'result': 'erro_confirmado'}
+        return {'result': 'inconclusivo'}
     try:
         lines = vision.read_text(frame.image)
     except Exception:
-        lines = []
+        return {'result': 'inconclusivo'}
     text = vision.normalize(' '.join(lines))
     exact = {vision.normalize(line) for line in lines}
     if exact & {'sem sinal', 'no signal'} or any(p in text for p in ERROR_PHRASES):
@@ -25,8 +33,10 @@ def inspect_console(frame, title):
     kind = classify_screen(lines, title)
     if kind == 'TELA_DE_SISTEMA':
         return {'result': 'erro_confirmado'}
-    if kind == 'JOGO_ESPERADO':
-        return {'result': 'ok'}
-    image = frame.image.copy()
-    image.thumbnail((640, 360))
-    return {'result': 'inconclusivo', 'screenshot': vision.png_base64(image)}
+    if any(phrase in text for phrase in SUSPECT_PHRASES):
+        image = frame.image.copy()
+        image.thumbnail((640, 360))
+        return {'result': 'inconclusivo', 'screenshot': vision.png_base64(image)}
+    # Aqui "ok" significa imagem valida sem assinatura de erro; nao atesta
+    # titulo/perfil. classify_screen continua conservador para proteger midia.
+    return {'result': 'ok'}

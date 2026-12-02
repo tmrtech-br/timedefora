@@ -41,6 +41,36 @@ def test_default_is_disabled():
     assert DEFAULTS['console_error_guard_enabled'] is False
 
 
+@pytest.mark.parametrize('lock', [False, True])
+@pytest.mark.parametrize('player_count', [0, 2, 3])
+def test_private_evidence_does_not_consume_player_attachment_limit(monkeypatch, lock, player_count):
+    from types import SimpleNamespace
+    from app.routers import play
+    from app.core.errors import AppError
+    limit = play.support_attachments.MAX_ATTACHMENTS_PER_TICKET
+    assert limit == 3
+    rows = [{'staff_only': False, 'purged_at': None} for _ in range(player_count)]
+    rows += [{'staff_only': True, 'purged_at': None} for _ in range(limit)]
+    rows += [{'staff_only': False, 'purged_at': NOW}]
+
+    def one(conn, sql, params):
+        if 'count(*)' in sql:
+            return {'n': sum(row['purged_at'] is None and
+                             (not row['staff_only'] if 'not staff_only' in sql.lower() else True)
+                             for row in rows)}
+        return dict(id='ticket', user_id='owner', hidden_by_user_at=None, status='open')
+
+    monkeypatch.setattr(play, 'one', one)
+    validate = lambda: play._validate_ticket_for_attachment(
+        Mock(), 'ticket', None, SimpleNamespace(user_id='owner', is_staff=False), lock=lock)
+    if player_count >= limit:
+        with pytest.raises(AppError) as exc:
+            validate()
+        assert exc.value.code == 'attachment_limit'
+    else:
+        validate()
+
+
 @pytest.mark.parametrize('result,pauses', [('inconclusivo', False), ('erro_confirmado', True), ('ok', True)])
 def test_api_routes_agent_observation_to_existing_ledger(monkeypatch, result, pauses):
     from contextlib import nullcontext

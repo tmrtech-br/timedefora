@@ -14,10 +14,11 @@ from consoleagent import vision
 @pytest.mark.parametrize('lines,valid,expected', [
     (['Ocorreu um erro no uso remoto'], True, 'erro_confirmado'),
     (['Sem sinal'], True, 'erro_confirmado'),
-    ([], False, 'erro_confirmado'),
+    ([], False, 'inconclusivo'),
     (['Ghost Recon Wildlands'], True, 'ok'),
-    (['Carregando'], True, 'inconclusivo'),
-    ([], True, 'inconclusivo'),
+    (['Carregando'], True, 'ok'),
+    ([], True, 'ok'),
+    (['Objetivo atualizado', 'Municao 30'], True, 'ok'),
 ])
 def test_agent_capture_verdict(monkeypatch, lines, valid, expected):
     from consoleagent.console_error_guard import inspect_console
@@ -25,13 +26,44 @@ def test_agent_capture_verdict(monkeypatch, lines, valid, expected):
     frame = SimpleNamespace(ok=valid, image=Image.new('RGB', (80, 80), 'gray'))
     result = inspect_console(frame, 'Ghost Recon Wildlands')
     assert result['result'] == expected
-    assert bool(result.get('screenshot')) is (expected == 'inconclusivo')
+    assert 'screenshot' not in result
+
+
+@pytest.mark.parametrize('lines', [
+    ['Conecte um controle'],
+    ['Ghost Recon Wildlands', 'Nao e possivel usar esse recurso'],
+    ['Ocorreu um erro no uso'],
+    ['Remote Play connection'],
+])
+def test_only_suspected_error_sends_synthetic_screenshot(monkeypatch, lines):
+    import base64
+    import io
+    from consoleagent.console_error_guard import inspect_console
+    monkeypatch.setattr(vision, 'read_text', lambda image: lines)
+    frame = SimpleNamespace(ok=True, image=Image.new('RGB', (1280, 720), 'gray'))
+    result = inspect_console(frame, 'Ghost Recon Wildlands')
+    assert result['result'] == 'inconclusivo'
+    with Image.open(io.BytesIO(base64.b64decode(result['screenshot']))) as image:
+        assert image.size == (640, 360)
+
+
+@pytest.mark.parametrize('valid,image', [
+    (False, None), (True, None),
+    (False, Image.new('RGB', (80, 80), 'black')),
+    (False, Image.new('RGB', (80, 80), 'gray')),
+])
+def test_unavailable_or_black_capture_never_pauses_or_sends_image(monkeypatch, valid, image):
+    from consoleagent.console_error_guard import inspect_console
+    read = Mock(side_effect=AssertionError('captura local invalida'))
+    monkeypatch.setattr(vision, 'read_text', read)
+    assert inspect_console(SimpleNamespace(ok=valid, image=image), '') == {'result': 'inconclusivo'}
+    read.assert_not_called()
 
 
 def test_ocr_failure_is_inconclusive(monkeypatch):
     from consoleagent.console_error_guard import inspect_console
     monkeypatch.setattr(vision, 'read_text', Mock(side_effect=RuntimeError('OCR indisponível')))
-    assert inspect_console(SimpleNamespace(ok=True, image=Image.new('RGB', (80, 80))), '')['result'] == 'inconclusivo'
+    assert inspect_console(SimpleNamespace(ok=True, image=Image.new('RGB', (80, 80))), '') == {'result': 'inconclusivo'}
 
 
 def test_flag_off_does_not_capture():
@@ -60,14 +92,17 @@ def test_clock_and_history_use_only_local_observation(monkeypatch):
     assert r._console_error_status(now[0])['seconds'] == 3
     lines[0] = ['Carregando']
     r._poll_console_error()
-    assert r._console_error_status(now[0])['result'] == 'inconclusivo'
+    recovered = r._console_error_status(now[0])
+    assert recovered['result'] == 'ok' and recovered['seconds'] == 0
+    assert 'screenshot' not in recovered
+    assert recovered['outages'][0]['ended_seconds_ago'] == 0
     now[0] += 2
     lines[0] = ['Ghost Recon Wildlands']
     r._poll_console_error()
     status = r._console_error_status(now[0])
     assert status['result'] == 'ok' and status['seconds'] == 0
     assert status['outages'][0]['started_seconds_ago'] == 5
-    assert status['outages'][0]['ended_seconds_ago'] == 0
+    assert status['outages'][0]['ended_seconds_ago'] == 2
     now[0] += 6
     assert r._console_error_status(now[0])['result'] == 'inconclusivo'
     r.revoke('s')
