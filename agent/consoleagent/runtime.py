@@ -402,7 +402,8 @@ class ConsoleRuntime:
         # Só memória: nunca registrar os campos de conexão/perfil.
         import json
         return (kind, game.get('slug'), *cls._connection_identity(t),
-                json.dumps({k: v for k, v in game.items() if k != 'reservation_id'}, sort_keys=True))
+                json.dumps({k: v for k, v in game.items() if k != 'reservation_id' and
+                            not (game.get('recovery_session_id') and k == 'profile_generation_floor')}, sort_keys=True))
 
     def _check_cancelled(self):
         j = getattr(self._current, 'job', None)
@@ -445,6 +446,26 @@ class ConsoleRuntime:
         with self._lock:
             j = self.job
             connection_identity = self._connection_identity(t)
+            recovery_session = game.get('recovery_session_id')
+            if 'profile_generation_floor' in game and recovery_session is None:
+                return Job(kind, slug, 'failed', 'ocupado', 'Geração de recuperação exige a sessão de destino.')
+            if recovery_session is not None:
+                floor = game.get('profile_generation_floor')
+                if (not self.cfg.screen_guard_enabled or kind != 'prepare'
+                        or not isinstance(recovery_session, str) or not recovery_session
+                        or self.session_retired(recovery_session)
+                        or (self.session_id and self.session_id != recovery_session)
+                        or type(floor) is not int or not 0 <= floor < 2**63-1):
+                    return Job(kind, slug, 'failed', 'ocupado', 'Recuperação sem contrato válido para esta sessão.')
+                if j and j.identity == identity and not j.cancelled.is_set() and (
+                        j.state == 'running' or (j.state == 'ok' and self.streaming and self._profile_confirmed
+                        and not self._screen_interrupted and time.monotonic()-self._profile_proof_at <= 30)):
+                    return j
+                if j and j.state == 'running':
+                    return Job(kind, slug, 'running', 'ocupado', 'Aguarde o preparo seguro em andamento.')
+                # Preparo conservador: não fecha aplicações. Após reinício a prova
+                # nasce acima do contador persistido na API e exige stream/start.
+                return self._launch(t, kind, game, identity, connection_identity, j, False)
             if self.cfg.screen_guard_enabled and self._screen_interrupted and kind == 'connect':
                 return Job(kind, slug, 'failed', 'interrompida',
                            'Inconclusivo: refaça o preparo seguro; reconexão não confirma o perfil.',
@@ -533,6 +554,7 @@ class ConsoleRuntime:
                              connection_identity=connection_identity, reservation_id=reservation_id,
                              panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
                              preparation_game=preparation_game,
+                             activation_session=game.get('recovery_session_id'),
                              reconnect_session=self.session_id if kind == 'connect' else None)
         self._job_event(kind + '.requested', new)
         # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
@@ -554,7 +576,7 @@ class ConsoleRuntime:
                     with self._lock:
                         self._profile_confirmed = False
                         self._profile_verdict = 'inconclusivo'
-                        self.video_generation += 1
+                        self.video_generation = max(self.video_generation, game.get('profile_generation_floor', 0)) + 1
                         self.ready_game = self.ready_identity = None
                         self._drop_pad()
                         self._profile_check = self._profile_result('inconclusivo', t)
