@@ -37,16 +37,43 @@ def test_root_capabilities_follow_local_config(guard, capabilities):
     }
 
 
+@pytest.mark.parametrize('explicit_backend', [False, True])
+def test_f3b_adapter_missing_checkout(monkeypatch, tmp_path, explicit_backend):
+    # Isola a descoberta do checkout sem depender dos worktrees da máquina.
+    monkeypatch.setattr(sys.modules[__name__], '__file__',
+                        str(tmp_path / 'checkout' / 'agent' / 'tests' / 'test_capabilities.py'))
+    monkeypatch.delenv('LOCAPLAY_F3B_BACKEND', raising=False)
+    if explicit_backend:
+        monkeypatch.setenv('LOCAPLAY_F3B_BACKEND', str(tmp_path / 'missing-backend'))
+        expected = pytest.fail.Exception
+        reason = 'Contrato F3B não encontrado'
+    else:
+        expected = pytest.skip.Exception
+        reason = ('contrato F3B ausente: roda quando #61 estiver no checkout '
+                  'ou com LOCAPLAY_F3B_BACKEND')
+    with pytest.raises(expected, match=reason):
+        f3b_adapter.__wrapped__(monkeypatch)
+
+
 @pytest.fixture
 def f3b_adapter(monkeypatch):
     """Carrega os arquivos reais em namespace isolado, sem executar a API.
 
     F3B é somente leitura. LOCAPLAY_F3B_BACKEND permite outro checkout do #61.
-    A ausência dele falha explicitamente: o contrato nunca é substituído por mock.
+    Sem o checkout padrão, pula o contrato; caminho explícito inválido é erro.
+    O contrato nunca é substituído por mock.
     """
     default = Path(__file__).resolve().parents[3] / 'PERFILF3B' / 'backend'
     backend = Path(os.environ.get('LOCAPLAY_F3B_BACKEND', str(default)))
     directory = backend / 'app' / 'gamebridge'
+    for name in ('contract', 'agent_client'):
+        path = directory / f'{name}.py'
+        if not path.is_file():
+            if 'LOCAPLAY_F3B_BACKEND' in os.environ:
+                pytest.fail(f'Contrato F3B não encontrado: {path} '
+                            '(verifique LOCAPLAY_F3B_BACKEND)')
+            pytest.skip('contrato F3B ausente: roda quando #61 estiver no checkout '
+                        'ou com LOCAPLAY_F3B_BACKEND')
     monkeypatch.setattr(sys, 'dont_write_bytecode', True)
     package_name = '_f3b_capability_contract'
     package = ModuleType(package_name)
@@ -55,7 +82,6 @@ def f3b_adapter(monkeypatch):
     modules = {}
     for name in ('contract', 'agent_client'):
         path = directory / f'{name}.py'
-        assert path.is_file(), f'Contrato F3B não encontrado: {path}'
         spec = importlib.util.spec_from_file_location(f'{package_name}.{name}', path)
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, spec.name, module)
