@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from psycopg.errors import CheckViolation
+from psycopg.errors import CheckViolation, ExclusionViolation
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
@@ -17,7 +17,7 @@ from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
 from .core.errors import AppError
 from .gamebridge import CONTRACT_VERSION
-from .routers import admin, auth, catalog, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
+from .routers import admin, auth, catalog, console_profiles, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
 from .routers.me import MEDIA_DIR
 from .services import maintenance
 
@@ -143,8 +143,18 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 
 @app.exception_handler(CheckViolation)
+@app.exception_handler(ExclusionViolation)
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
+    profile_errors = {
+        'profile_device_busy': 'Resolva as reservas e aguarde o aparelho ficar ocioso.',
+        'profile_not_enabled': 'O perfil deste aparelho ainda não está habilitado.',
+        'stale_profile_material': 'O perfil mudou. Reconheça e teste o jogo novamente.',
+        'profile_reassociation_requires_review': 'A associação física deste aparelho exige revisão da equipe.',
+    }
+    if isinstance(exc, (CheckViolation, ExclusionViolation)) and exc.diag.message_primary in profile_errors:
+        code = exc.diag.message_primary
+        return JSONResponse({'detail': profile_errors[code], 'code': code}, status_code=409)
     if isinstance(exc, CheckViolation) and exc.diag.message_primary == 'Existe uma operação pendente para a conta PSN.':
         return JSONResponse({'detail': 'Retome a operação pendente em Contas PSN antes de vincular esta conta.',
                              'code': 'psn_operation_pending'}, status_code=409)
@@ -168,7 +178,8 @@ def health():
 
 
 for r in (auth.router, me.router, catalog.router, play.router, admin.router, psn_accounts.router, owner.router,
-          launch_scripts.owner_router, launch_scripts.admin_router, maintenance_routes.router):
+          launch_scripts.owner_router, launch_scripts.admin_router, console_profiles.owner_router,
+          console_profiles.admin_router, maintenance_routes.router):
     app.include_router(r)
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)

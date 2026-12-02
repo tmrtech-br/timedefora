@@ -121,7 +121,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': [CAPABILITY]}
+        capabilities = [CAPABILITY]
+        if cfg.screen_guard_enabled:
+            capabilities.append('screen_guard')
+        return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
     @app.post('/v1/consoles/{console_id}/{action:path}')
     async def command(console_id: str, action: str, request: Request):
@@ -196,7 +199,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if isinstance(mk, (int, float)) and 500 <= mk <= 20000:
             offer['max_kbps'] = int(mk)
         try:
-            answer, msg = await hub.answer(console_id, sid, offer, r.link, on_input=lambda cmd: r.input(sid, cmd))
+            options = {}
+            if r.cfg.screen_guard_enabled:
+                generation = r.video_generation
+                if not r.media_allowed(sid, generation):
+                    return _error(403, 'input_revoked', 'Sessão interrompida: refaça o preparo seguro.')
+                options['media_allowed'] = lambda: r.media_allowed(sid, generation)
+            on_input = (lambda cmd: r.input(sid, cmd, generation=generation)) if options else (lambda cmd: r.input(sid, cmd))
+            answer, msg = await hub.answer(console_id, sid, offer, r.link,
+                                           on_input=on_input, **options)
         except WebRtcUnavailable as e:
             return _result(False, str(e), 'degraded')
         except Exception as e:  # nunca derrubar o agente por falha de negociação
@@ -275,7 +286,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                            'streaming' if state['streaming'] else 'stopped', state)
         if action == 'input':
             try:
-                r.input(sid, body.get('command') or {})
+                if cfg.screen_guard_enabled:
+                    r.input(sid, body.get('command') or {}, generation=body.get('generation'))
+                else:
+                    r.input(sid, body.get('command') or {})
             except PermissionError as e:
                 code = 'blocked_command' if 'bloqueado' in str(e) else 'input_revoked'
                 return _error(403, code, str(e))

@@ -87,6 +87,14 @@ def used_seconds(conn, s, n):
 
 def apply_console_status(session_id, data, observed_at):
     """Inclui quedas já recuperadas entre duas consultas, sem repetir crédito."""
+    from . import profile_guard
+    with tx() as conn:
+        hint = conn.execute('select profile_guard_enabled from game_sessions where id=%s', (session_id,)).fetchone()
+        if hint and hint['profile_guard_enabled']:
+            s = lock_session(conn, session_id, skip_locked=True)
+            if s and s['status'] in ('ready', 'active'):
+                profile_guard.apply_status(conn, s, data, observed_at)
+            return
     if not isinstance(data, dict) or data.get('session_active') is not True:
         return
     if data.get('session_id') and data['session_id'] != str(session_id):

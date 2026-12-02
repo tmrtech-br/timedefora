@@ -15,6 +15,7 @@ import binascii
 import re
 
 from ..core.errors import unprocessable
+from .console_profiles import guard_material
 
 BUTTONS = ('cross', 'circle', 'square', 'triangle', 'l1', 'r1', 'l2', 'r2', 'l3', 'r3', 'options', 'share', 'ps', 'touchpad',
            'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right')
@@ -91,13 +92,14 @@ TITLE_RE = re.compile(r'^[A-Z]{4}\d{5}$')
 
 
 def _row(conn, console_id, game_id):
-    return conn.execute('select steps, images, title_id, title_name, settle_seconds from game_launch_scripts where console_id=%s and game_id=%s',
+    return conn.execute('select steps, images, title_id, title_name, settle_seconds, profile_version from game_launch_scripts where console_id=%s and game_id=%s',
                         (console_id, game_id)).fetchone()
 
 
 def for_console(conn, console_id, game_id) -> dict | None:
     """Roteiro salvo para o jogo neste console (passos extras; enviado ao agente na preparação)."""
     row = _row(conn, console_id, game_id)
+    guard_material(conn, console_id, row)
     if not row or not row['steps']:
         return None
     return {'steps': list(row['steps']), 'images': dict(row['images'] or {})}
@@ -112,6 +114,7 @@ def game_payload(conn, console_id, game: dict) -> dict:
            'max_tiles': int(settings.get('game_detect_max_tiles', 5) or 5),
            'reconnect_timeout_seconds': int(settings['console_reconnect_timeout_seconds'])}
     row = _row(conn, console_id, game.get('id')) if game.get('id') else None
+    guard_material(conn, console_id, row)
     if row and row['title_id']:
         out['title_id'] = row['title_id']
         if row['title_name']:
