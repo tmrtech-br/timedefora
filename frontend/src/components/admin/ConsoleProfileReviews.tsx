@@ -1,12 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Loading } from '@/components/ui';
+import { Alert, Field, Loading } from '@/components/ui';
 import ConsoleProfileStatus from '@/components/ConsoleProfileStatus';
 import { ApiError, get, post } from '@/lib/api';
-import { type ConsoleProfileState } from '@/lib/consoleProfile';
+import { normalizeProfileName, rejectionReasonError, type ConsoleProfileState } from '@/lib/consoleProfile';
 import styles from '@/components/consoleProfile.module.css';
 
 type Entry = { id: string; name: string; code: string; data: ConsoleProfileState };
+
+// A validação conta pontos Unicode como a API; Field não deve impor um limite UTF-16.
+function RejectionReasonInput(props: React.ComponentProps<'textarea'>) { return <textarea {...props} />; }
 
 function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<void> }) {
   const [confirmed, setConfirmed] = useState(false);
@@ -14,17 +17,22 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
   const saving = useRef(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState('');
+  const [attempted, setAttempted] = useState(false);
   const profile = entry.data.profile!;
 
-  async function approve() {
-    if (!confirmed || stale || saving.current) return;
+  async function review(action: 'aprovar' | 'recusar') {
+    if (action === 'recusar') setAttempted(true);
+    if ((action === 'aprovar' ? !confirmed : !!rejectionReasonError(reason)) || stale || saving.current || profile.version !== entry.data.version) return;
     saving.current = true; setBusy(true); setError('');
     try {
-      await post(`/admin/consoles/${entry.id}/profile/review`, { profile_id: profile.id, version: entry.data.version, action: 'aprovar' });
+      await post(`/admin/consoles/${entry.id}/profile/review`, { profile_id: profile.id, version: entry.data.version, action,
+        ...(action === 'recusar' ? { reason: normalizeProfileName(reason) } : {}) });
       await onDone();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'stale_profile') setStale(true);
-      else setError('Não foi possível aprovar o perfil. Recarregue a fila e confira o cadastro.');
+      else setError('Não foi possível analisar o perfil. Recarregue a fila e confira o cadastro.');
     } finally { saving.current = false; setBusy(false); }
   }
   return <article className={`card stack ${styles.panel}`} aria-label={`Perfil de ${entry.name}`}>
@@ -33,11 +41,21 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
     <dl><dt>Nome na barra do console</dt><dd>{profile.display_name}</dd>
       <dt>Nome na PSN (Online ID)</dt><dd>{profile.psn_online_id}</dd></dl>
     {error && <Alert inline kind="error">{error}</Alert>}
-    {stale && <Alert inline kind="warn">O perfil mudou. Recarregue a fila antes de aprovar novamente.</Alert>}
+    {stale && <Alert inline kind="warn">O perfil mudou. Recarregue a fila antes de analisar novamente.</Alert>}
     <label className={styles.confirmation}><input type="checkbox" checked={confirmed} disabled={busy || stale}
       onChange={(e) => setConfirmed(e.target.checked)} />Conferi na bancada os dois nomes e que o nome é exclusivo no console</label>
     <div className="row"><button className="btn primary" disabled={!confirmed || busy || stale || profile.version !== entry.data.version}
-      onClick={() => void approve()}>Aprovar perfil para teste</button></div>
+      onClick={() => void review('aprovar')}>Aprovar perfil para teste</button>
+      <button className="btn" disabled={busy || stale || profile.version !== entry.data.version}
+        onClick={() => { setRejecting(true); setAttempted(false); }}>Recusar perfil</button></div>
+    {rejecting && <form className="stack" noValidate onSubmit={(event) => { event.preventDefault(); void review('recusar'); }}>
+      <Field label="Motivo da recusa" required hint="Explique ao proprietário o que corrigir. De 10 a 1000 caracteres."
+        error={attempted ? rejectionReasonError(reason) : undefined}>
+        <RejectionReasonInput rows={4} value={reason} disabled={busy || stale} onChange={(event) => setReason(event.target.value)} />
+      </Field>
+      <div className="row"><button className="btn" disabled={busy || stale || profile.version !== entry.data.version}>Confirmar recusa</button>
+        <button className="btn" type="button" disabled={busy} onClick={() => setRejecting(false)}>Cancelar recusa</button></div>
+    </form>}
   </article>;
 }
 
