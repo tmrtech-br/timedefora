@@ -518,8 +518,11 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             returned = motion(idle, restored, region, edges=True)
             data['samples'].append({'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
                                     'focus_before': focus, 'focus_after': name})
+            # PS5 pode redesenhar contornos ao voltar; o resíduo deve ser pequeno
+            # tanto em valor absoluto quanto em relação ao deslocamento provado.
             if (not after.ok or not restored.ok or changed is None or returned is None
-                    or changed <= max(0.5, noise * 3) or returned > 0.5 or not menu
+                    or changed <= max(0.5, noise * 3)
+                    or returned > (min(2.5, changed * 0.2) if platform == 'PS5' else 0.5) or not menu
                     or not name or name == focus or focus_name(restored.image) != focus
                     or (platform == 'PS5' and not home_screen(restored.image, focus))
                     or (moved_focus is not None and name != moved_focus)):
