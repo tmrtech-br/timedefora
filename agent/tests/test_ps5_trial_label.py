@@ -16,6 +16,52 @@ LINES = [
     'tom clancy s rainbow six siegez l vati 3a8',
     'tom clancy s rainbow six siegeb l vati 3a8',
 ]
+CORRUPTED_FOCUS = 'tom clancy s rainbow six siegel t vah ad'
+CORRUPTED_LINES = [
+    'tom clancy s rainbow six siege ta vahe31a8',
+    'tom clancy s rainbow six vahe31a8',
+]
+
+
+@pytest.mark.parametrize('line', CORRUPTED_LINES)
+def test_corrupted_trial_label_recognizes_home_without_authorizing_x(monkeypatch, line):
+    assert vision._ps5_home_title_agrees(CORRUPTED_FOCUS, line)
+    assert vision._ps5_home_title_agrees(line, CORRUPTED_FOCUS)
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), CORRUPTED_FOCUS, [line]) == 'home'
+    for focus in (CORRUPTED_FOCUS, line):
+        assert not vision.ps5_title_matches(focus, TARGET)
+        assert not vision.ps5_title_matches(focus, "Tom Clancy's Rainbow Six")
+
+
+@pytest.mark.parametrize('name,line', [
+    ('fifa 23l t vah ad', 'fifa 24 ta vahe31a8'),
+    ('jogol t vah ad', 'jogo vahe31a8'),
+    # Comprimento e quantidade de palavras são limites independentes.
+    ('one two three four fivel t vah ad', 'one two three four vahe31a8'),
+    ('extraordinary galactic adventurel t vah ad', 'extraordinary galactic adventure vahe31a8'),
+    ('tom clancy s rainbow six siege 2l t vah ad', 'tom clancy s rainbow six siege 3 ta vahe31a8'),
+    ('tom clancy s rainbow six siege 2l t vah ad', 'tom clancy s rainbow six vahe31a8'),
+    ('tom clancy s rainbow six siege deluxel t vah ad',
+     'tom clancy s rainbow six siege ultimate ta vahe31a8'),
+    (CORRUPTED_FOCUS, 'tom clancy s rainbow six extraction ta vahe31a8'),
+])
+def test_corrupted_trial_label_keeps_short_titles_numbers_and_subtitles_distinct(name, line):
+    assert not vision._ps5_home_title_agrees(name, line)
+    assert not vision._ps5_home_title_agrees(line, name)
+
+
+@pytest.mark.parametrize('line', CORRUPTED_LINES)
+def test_corrupted_trial_label_exhausts_row_with_game_not_found(monkeypatch, line):
+    ps5 = PS5(row=['PlayStation Plus', 'PlayStation Store', CORRUPTED_FOCUS])
+    original = ps5.ocr
+    ps5.ocr = lambda image: ['Jogos', 'Mídia', line] if (
+        image.size == (1280, 720) and ps5.kind == 'home' and ps5.focus == 2) else original(image)
+    with pytest.raises(PS5FlowError, match='não encontrado na fileira da tela inicial'):
+        run(monkeypatch, ps5, target=TARGET)
+    assert ps5.focus == len(ps5.row) - 1
+    assert 'dpad_right' in ps5.calls
+    assert not ps5.cross_names
 
 
 @pytest.mark.parametrize('focus', FOCUSES)
