@@ -477,6 +477,14 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
         lines = r._screen_text(image)
         return ps5_home_screen(image, name, lines) if platform == 'PS5' else ps4_home_screen(name, lines)
 
+    def return_confirmed(capture, returned, changed):
+        # Os mesmos limites valem para a captura inicial e cada recaptura.
+        return (capture.ok and capture.image is not None
+                and returned is not None and changed is not None
+                and returned <= (min(2.5, changed * 0.2) if platform == 'PS5' else 0.5)
+                and focus_name(capture.image) == focus
+                and (platform != 'PS5' or home_screen(capture.image, focus)))
+
     btn = (cfg.control_test_button or '').strip().lower()
     back = {'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
     data['button'] = btn
@@ -519,15 +527,32 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 time.sleep(0.9)
             restored = r.link.frame()
             returned = motion(idle, restored, region, edges=True)
-            data['samples'].append({'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
-                                    'focus_before': focus, 'focus_after': name})
+            sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
+                      'focus_before': focus, 'focus_after': name}
+            data['samples'].append(sample)
+            return_ok = return_confirmed(restored, returned, changed)
+            if platform == 'PS5':
+                sample['return_recaptures'] = 0
+                deadline = time.monotonic() + 3.0
+                # Apenas observar o redesenho da tela; nunca reenviar comandos.
+                for _ in range(6):
+                    if return_ok or not restored.ok or restored.image is None or returned is None:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(0.5, remaining))
+                    sample['return_recaptures'] += 1
+                    restored = r.link.frame()
+                    returned = (motion(idle, restored, region, edges=True)
+                                if restored.ok and restored.image is not None else None)
+                    sample['return_motion'] = returned
+                    return_ok = return_confirmed(restored, returned, changed)
             # PS5 pode redesenhar contornos ao voltar; o resíduo deve ser pequeno
             # tanto em valor absoluto quanto em relação ao deslocamento provado.
-            if (not after.ok or not restored.ok or changed is None or returned is None
+            if (not after.ok or not return_ok or changed is None
                     or changed <= max(0.5, noise * 3)
-                    or returned > (min(2.5, changed * 0.2) if platform == 'PS5' else 0.5) or not menu
-                    or not name or name == focus or focus_name(restored.image) != focus
-                    or (platform == 'PS5' and not home_screen(restored.image, focus))
+                    or not menu or not name or name == focus
                     or (moved_focus is not None and name != moved_focus)):
                 return inconclusive('não houve deslocamento repetível da seleção com retorno ao ponto inicial.')
             moved_focus = name
