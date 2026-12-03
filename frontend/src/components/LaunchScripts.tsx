@@ -15,7 +15,6 @@ type GameScript = { game_id: string; title: string; slug: string; steps: string[
   detection_submitted_at?: string | null; detection_approved_at?: string | null; detection_notes?: string | null };
 type ScriptList = { console: { id: string; name: string; platform_code: string }; games: GameScript[]; agent_ready: boolean; buttons: string[];
   psn_online_id: string | null };
-type Start = 'auto' | 'welcome' | 'menu';
 type AgentResult = { ok: boolean; message: string; state: string | null; data: Record<string, unknown> };
 
 const BUTTON_LABEL: Record<string, string> = {
@@ -371,12 +370,10 @@ function parseGameCodeInput(raw: string): { code: string; warning?: string } {
   return { code: upper.replace(/[^A-Z0-9_]/g, '').slice(0, 12) };
 }
 
-function GameOpening({ base, game, agentReady, account, platformCode, onSaved, onAdvanced }: {
-  base: string; game: GameScript; agentReady: boolean; account: string | null; platformCode: string; onSaved: () => Promise<void>; onAdvanced?: () => void;
+function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
+  base: string; game: GameScript; agentReady: boolean; account: string | null; onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
   const staff = base.startsWith('/admin');
-  const menuExample = platformCode?.toUpperCase() === 'PS5' ? 'Boas-vindas' : 'Novidades';
-  const [startAt, setStartAt] = useState<Start>('auto');
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
   const [codeWarning, setCodeWarning] = useState<string>();
@@ -405,7 +402,7 @@ function GameOpening({ base, game, agentReady, account, platformCode, onSaved, o
   const start = (kind: 'detect' | 'test') => run(async () => {
     setOpen(true);
     setJob({ kind, result: { ok: false, message: 'Iniciando…', state: 'connecting', data: {} }, started: Date.now(), log: [] });
-    const r = await post<AgentResult>(`${base}/launch-scripts/${game.game_id}/${kind}`, { start: startAt });
+    const r = await post<AgentResult>(`${base}/launch-scripts/${game.game_id}/${kind}`, { start: 'auto' });
     track(r);
   });
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
@@ -446,14 +443,6 @@ function GameOpening({ base, game, agentReady, account, platformCode, onSaved, o
     {game.evidence_png && <details className="small"><summary>Print do reconhecimento</summary>
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
     {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
-    <div className="row launch-start" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' }}>
-      <Field label="Como o console está agora?" help="Automático lê o estado pela conta PSN vinculada. Se o perfil em uso no console for outra conta, informe aqui.">
-        <select value={startAt} style={{ minWidth: 0, maxWidth: '100%' }} onChange={(e) => setStartAt(e.target.value as Start)}>
-          <option value="auto">Automático (recomendado)</option>
-          <option value="welcome">Em repouso ou na tela “Seja bem-vindo”</option>
-          <option value="menu">No menu do console (ex.: em “{menuExample}”)</option>
-        </select></Field>
-    </div>
     <div className="row">
       <button className="btn primary sm" disabled={busy || running || !agentReady} onClick={() => void start('detect')}>
         {running && job?.kind === 'detect' ? 'Reconhecendo…' : game.title_id ? 'Reconhecer de novo' : 'Reconhecer jogo'}</button>
@@ -517,7 +506,7 @@ export default function LaunchScripts({ base }: { base: string }) {
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
           {!staff && !understood && <p id="launch-locked-note" className="launch-locked-note small">Reconhecimento bloqueado até você confirmar como o console deve ficar.</p>}
           {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
-            platformCode={d.console.platform_code} onSaved={data.reload} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+            onSaved={data.reload} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
         </fieldset>
       </>}
   </div>;
