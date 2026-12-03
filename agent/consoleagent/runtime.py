@@ -1072,6 +1072,81 @@ class ConsoleRuntime:
             j.data['cloud_launch'] = error.reason
             raise Fail(str(error)) from None
 
+    def _ps4_direct(self, t, j, game, state, lan, progress):
+        from ipaddress import IPv4Address, IPv4Network
+        from .ps4_direct import load_credential, launch
+        from .presence import StateReader
+        from .standard_flow import FlowResult, _ready
+        import re
+
+        code = str(game.get('title_id') or '')
+        if (t.platform != 'PS4' or not getattr(self.cfg, 'ps4_direct_launch_enabled', False)
+                or self.cfg.screen_guard_enabled or self.woke or lan is None
+                or not re.fullmatch(r'CUSA[0-9]{5}', code)):
+            return None
+        self._check_cancelled()
+        if not self._cloud_authorized(j, game):
+            return None
+        local_networks = ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16), (0xA9FE0000, 16))
+
+        def local_address(host):
+            try:
+                address = IPv4Address(host)
+            except ValueError:
+                return False
+            return any(address in IPv4Network(network) for network in local_networks)
+
+        # Não iniciar descoberta unicast para um endereço externo cadastrado.
+        if t.local_host and not local_address(t.local_host):
+            return None
+        initial = state.read()
+        if initial is None or initial.title_id:
+            return None
+        credential = load_credential()
+        if credential is None:
+            return None
+        try:
+            host, _ = lan.host()
+        except Fail:
+            return None
+        if not local_address(host):
+            return None
+        # Uma presença PSN atrasada não pode esconder outro jogo na rede local.
+        local_state = StateReader(lan=lan)
+        local = local_state.read()
+        if local is None or local.title_id:
+            return None
+
+        def authorized():
+            self._check_cancelled()
+            if not self._cloud_authorized(j, game):
+                raise Fail('PS4: abertura direta exige preparo pago ou Reconhecer jogo, sem sessão ativa.')
+
+        progress('abrindo pelo código no PS4')
+        started = time.monotonic()
+        outcome = launch(host, credential, code, before_send=authorized)
+        log.info('abertura direta PS4: %s (%.2fs)', outcome, time.monotonic() - started)
+        if outcome == 'not_sent':
+            return None
+        deadline = time.monotonic() + 45
+        while True:
+            authorized()
+            current = state.read()
+            if current is None or current.title_id != code:
+                current = local_state.read()
+            if current is not None and current.title_id == code:
+                configured = game.get('settle_seconds')
+                settle = float(self.cfg.game_settle_seconds if configured is None else configured)
+                result = FlowResult(code, current.title_name or str(game.get('title') or ''),
+                                    'direto PS4', 0, 'PS4 aberto pelo código; estado e imagem confirmados.',
+                                    [{'title_id': code, 'title_name': current.title_name}])
+                return _ready(lambda: self.link.frame().ok, self._sleep,
+                              0 if game.get('detect') else settle, result)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Fail('PS4: abertura direta sem confirmação do jogo; preparo interrompido.')
+            self._sleep(min(2, remaining))
+
     def _standard_open(self, t: Target, j: Job, game: dict, title: str) -> str:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
@@ -1125,6 +1200,8 @@ class ConsoleRuntime:
             settle = float(self.cfg.game_settle_seconds if configured_settle is None else configured_settle)
             by_name = bool(game.get('detect') or game.get('by_name'))
             r = None
+            if t.platform == 'PS4' and getattr(self.cfg, 'ps4_direct_launch_enabled', False):
+                r = self._ps4_direct(t, j, game, state, lan, progress)
             if cloud_enabled:
                 from .cloud_launch import CloudLaunchError
                 from .presence_app import AppPresence
