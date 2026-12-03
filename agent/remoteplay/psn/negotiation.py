@@ -201,7 +201,7 @@ async def open_control_candidates(client, token: str, peer: RemotePeer, platform
 
 
 async def wait_for_media_offer(client, token: str, peer: RemotePeer, notifications,
-                               control_offer: ControlOffer, *, timeout: float = 8) -> ControlOffer:
+                               control_offer: ControlOffer, *, timeout: float = 8, platform='PS4') -> ControlOffer:
     try:
         async with asyncio.timeout(timeout):
             async for kind, data, _ in notifications:
@@ -210,7 +210,7 @@ async def wait_for_media_offer(client, token: str, peer: RemotePeer, notificatio
                 message = _parse_control_offer(data) if kind == SESSION_MESSAGE_CREATED else None
                 if message is None:
                     continue
-                await acknowledge_offer(client, token, peer.session, peer.duid, 'PS4', message['reqId'])
+                await acknowledge_offer(client, token, peer.session, peer.duid, platform, message['reqId'])
                 if message['reqId'] != control_offer.request['reqId']:
                     return ControlOffer(message, control_offer.custom_data)
     except TimeoutError as exc:
