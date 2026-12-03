@@ -16,9 +16,12 @@ PNG = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 64).decode()
     ('PS4', 2, 1, 'CUSA05904', None),
     ('PS4', 2, None, 'CUSA05904', None),
     ('PS4', 0, None, None, None),
-    ('PS5', 0, None, 'PPSA01317', None),
+    ('PS5', 0, None, 'PPSA01317', 'PPSA01317'),
+    ('PS5', 2, 2, 'CUSA05904', 'CUSA05904'),
+    ('PS5', 2, 1, 'PPSA01317', None),
+    ('PS5', 2, 2, 'ABCD01317', None),
 ])
-def test_detect_envia_apenas_codigo_ps4_do_perfil_atual(world, monkeypatch, platform, current_version, material_version, code, expected_code):
+def test_detect_envia_apenas_codigo_do_perfil_atual(world, monkeypatch, platform, current_version, material_version, code, expected_code):
     from types import SimpleNamespace
     from app.routers import launch_scripts as router
     admin, _ = admin_api('detect_code_admin')

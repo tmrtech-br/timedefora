@@ -210,7 +210,7 @@ def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, 
 
 
 def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 'auto'):
-    """Reconhecer no PS4 pelo código atual, quando salvo; senão mantém a busca pelo nome."""
+    """Reconhecer pelo código do perfil atual no PS4/PS5; senão buscar por nome."""
     with tx() as conn:
         console = _console(conn, console_id, owner_id)
         if owner_id is not None:
@@ -219,13 +219,13 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
         adapter, ref = _agent(conn, console_id, 'script_test')
         from ..services.settings_store import get_settings
         payload = {'max_tiles': int(get_settings(conn).get('game_detect_max_tiles', 5) or 5)}
-        if console['platform_code'] == 'PS4':
+        if console['platform_code'] in ('PS4', 'PS5'):
             version = guard_profile(conn, console_id)
             row = ls._row(conn, console_id, game_id)
             # Material antigo não impede reconhecer novamente, nem orienta a busca.
             if row and (not version or row['profile_version'] == version):
                 code = row['title_id'] or ''
-                if ls.TITLE_RE.fullmatch(code):
+                if ls.TITLE_RE.fullmatch(code) and (console['platform_code'] == 'PS4' or code[:4] in ('PPSA', 'CUSA')):
                     payload['title_id'] = code
     return _call(adapter.script_test, ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
                                             'detect': True, **payload, 'start': start})
