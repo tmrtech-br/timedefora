@@ -105,7 +105,9 @@ def _ps5_trial_base(value: str, *, readable=False) -> str:
     """
     suffix = r'(?:(?:zll|ill) vati lad|(?:z|b) l vati 3a8)$'
     if readable:
-        suffix = r'(?:' + suffix + r'| (?:avaliacao|avalia|aval 0 1)$)'
+        # Variantes medidas apenas para reconhecer a home. Não ampliar a
+        # comparação estrita de ps5_title_matches, que usa readable=False.
+        suffix = r'(?:' + suffix + r'|l t vah ad$| (?:ta )?vahe31a8$| (?:avaliacao|avalia|aval 0 1)$)'
     base = re.sub(suffix, '', value).rstrip()
     if len(base) >= 24 and len(base.split()) >= 4:
         return base
@@ -120,8 +122,21 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
     Títulos curtos exigem igualdade. Ruído só no final não identifica um jogo.
     """
     # Concordância adicional do rótulo; sem ela, manter a calibração anterior.
-    if name and _ps5_trial_base(name, readable=True) == _ps5_trial_base(line, readable=True):
+    name_base = _ps5_trial_base(name, readable=True)
+    line_base = _ps5_trial_base(line, readable=True)
+    if name and name_base == line_base:
         return True
+    if name_base != name and line_base != line:
+        # O OCR pode perder a última palavra antes do rótulo. Só aceitar
+        # truncamento entre palavras na variante medida " vahe31a8";
+        # cada base já exige >=24 caracteres e >=4 palavras. Comparar os
+        # números das bases, sem confundir os dígitos do rótulo com sequências.
+        short_base, long_base = sorted((name_base, line_base), key=len)
+        short_value = name if short_base == name_base else line
+        if (short_value == short_base + ' vahe31a8'
+                and long_base.startswith(short_base + ' ')
+                and re.findall(r'\d+', name_base) == re.findall(r'\d+', line_base)):
+            return True
     from difflib import SequenceMatcher
     if name == line:
         return bool(name)
