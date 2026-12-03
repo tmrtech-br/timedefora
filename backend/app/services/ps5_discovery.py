@@ -84,7 +84,7 @@ def _device_contract():
 
 
 def _context(conn, console_id, account_id, owner_user_id=None, *, lock=False):
-    c = one(conn, '''select c.id, c.owner_user_id, p.code platform_code,
+    c = one(conn, '''select c.id, c.owner_user_id, c.physical_device_id, p.code platform_code,
                     coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id,
                     c.owner_requested_psn_account_id requested_account, cfg.psn_account_id configured_account
                     from consoles c join platforms p on p.id=c.platform_id
@@ -111,6 +111,7 @@ def _binding(c, a):
     # também invalida opções após novo login/troca de credenciais/agente.
     return {key: str(value) for key, value in {
         'console': c['id'], 'owner': c['owner_user_id'], 'account': a['id'],
+        'physical': c['physical_device_id'],
         'sony': a['account_id'], 'agent': c['agent_id'], 'account_agent': a['agent_id'],
         'requested': c['requested_account'], 'configured': c['configured_account'],
         'revision': a.get('updated_at'),
