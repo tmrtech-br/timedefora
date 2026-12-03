@@ -347,7 +347,8 @@ class RPStream:
 
     def _handle_later(self, msg: bytes):
         packet = Packet.parse(msg)
-        _LOGGER.debug(packet)
+        if not getattr(self._session, 'ps5_psn_native', False):
+            _LOGGER.debug(packet)
         # log_bytes("Stream RECV", msg)
         if self._cipher:
             gmac = packet.header.gmac
@@ -430,7 +431,8 @@ class RPStream:
             ecdh_pub_key=ecdh_pub_key,
             ecdh_sig=ecdh_sig,
         )
-        log_bytes("Big Payload", data)
+        if not getattr(self._session, 'ps5_psn_native', False):
+            log_bytes("Big Payload", data)
         self.send_data(data, chunk_flag, channel)
 
     def _format_launch_spec(self, handshake_key: bytes, format_type=None) -> bytes:

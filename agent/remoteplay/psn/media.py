@@ -19,8 +19,12 @@ PS4_RESOLUTIONS = ('360p', '540p', '720p')
 DEFAULT_PSN_KBPS = int(Quality.MEDIUM)          # 6 Mbps: equilíbrio para a subida doméstica da casa do console
 
 
-def stream_options(resolution: str | None, fps, bitrate_kbps) -> dict:
+def stream_options(resolution: str | None, fps, bitrate_kbps, *, platform='PS4') -> dict:
     """Converte o cadastro do console nos parâmetros aceitos pelo PS4 (720p no máximo no PS4 comum)."""
+    if platform == 'PS5':
+        return {'resolution': '720p', 'fps': 30, 'quality': 'medium'}
+    if platform != 'PS4':
+        raise ValueError('Plataforma de mídia inválida.')
     res = str(resolution or '720p').lower()
     res = res if res in PS4_RESOLUTIONS else '720p'
     try:
@@ -64,7 +68,13 @@ class _MediaTransport:
 
 @asynccontextmanager
 async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receiver, *,
-                         resolution='720p', fps=30, quality='medium', timeout=10):
+                         resolution='720p', fps=30, quality='medium', timeout=10, platform='PS4', progress=None):
+    if platform not in ('PS4', 'PS5'):
+        raise ValueError('Plataforma de mídia inválida.')
+    if platform == 'PS5':
+        resolution, fps, quality = '720p', 30, 'medium'
+        if not identifier:
+            raise RemotePlaySessionError('PS5 não forneceu identificador de sessão de mídia.')
     # A sessão de vídeo pode começar mesmo quando o PS4 não manda o ID pelo controle.
     if not identifier:
         identifier = str(int(time.monotonic())).encode() + base64.b64encode(secrets.token_bytes(48))
@@ -101,16 +111,28 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
     reader = None
     try:
         respond = control_probe_responder(udp, own, remote, selected)
-        await session.start_negotiated_stream(transport, endpoint, cipher, identifier)
+        kwargs = {'host_type': platform} if platform == 'PS5' else {}
+        await session.start_negotiated_stream(transport, endpoint, cipher, identifier, **kwargs)
         reader = asyncio.create_task(receive())
         async with asyncio.timeout(timeout):
             while receiver.latest_video is None:
                 if session.is_stopped or reader.done():
                     raise RemotePlaySessionError(session.error or 'O canal de mídia foi encerrado.')
                 await asyncio.sleep(0.05)
+            if platform == 'PS5':
+                if progress:
+                    progress('media_video', 'Vídeo H.264 decodificado.')
+                while not receiver.audio_snapshot():
+                    if session.is_stopped or reader.done():
+                        raise RemotePlaySessionError('Canal encerrado antes do áudio.')
+                    await asyncio.sleep(0.05)
+                if progress:
+                    progress('media_audio', 'Áudio decodificado recebido.')
         yield session
     except TimeoutError as exc:
-        raise RemotePlaySessionError('Nenhum quadro foi decodificado pelo canal de mídia dentro do prazo.') from exc
+        message = ('Vídeo e áudio não foram decodificados dentro do prazo.' if platform == 'PS5'
+                   else 'Nenhum quadro foi decodificado pelo canal de mídia dentro do prazo.')
+        raise RemotePlaySessionError(message) from exc
     finally:
         if reader:
             reader.cancel()

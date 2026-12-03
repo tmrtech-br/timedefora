@@ -201,7 +201,7 @@ async def open_control_candidates(client, token: str, peer: RemotePeer, platform
 
 
 async def wait_for_media_offer(client, token: str, peer: RemotePeer, notifications,
-                               control_offer: ControlOffer, *, timeout: float = 8) -> ControlOffer:
+                               control_offer: ControlOffer, *, timeout: float = 8, platform='PS4') -> ControlOffer:
     try:
         async with asyncio.timeout(timeout):
             async for kind, data, _ in notifications:
@@ -210,7 +210,7 @@ async def wait_for_media_offer(client, token: str, peer: RemotePeer, notificatio
                 message = _parse_control_offer(data) if kind == SESSION_MESSAGE_CREATED else None
                 if message is None:
                     continue
-                await acknowledge_offer(client, token, peer.session, peer.duid, 'PS4', message['reqId'])
+                await acknowledge_offer(client, token, peer.session, peer.duid, platform, message['reqId'])
                 if message['reqId'] != control_offer.request['reqId']:
                     return ControlOffer(message, control_offer.custom_data)
     except TimeoutError as exc:
@@ -354,7 +354,8 @@ async def _replay_notifications(pending, notifications):
 
 
 @asynccontextmanager
-async def open_remote_peer(client, token: str, platform: str, *, duid: str | None = None):
+async def open_remote_peer(client, token: str, platform: str, *, duid: str | None = None, progress=None,
+                           expected_account=None):
     if platform not in ('PS4', 'PS5') or (platform == 'PS5' and not DUID.fullmatch(duid or '')):
         raise NegotiationError('configuration', 'Plataforma ou DUID inválido para a sessão PSN.')
     stage = 'push_lookup'
@@ -380,6 +381,10 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                                             max_msg_size=256 * 1024) as socket:
                 stage = 'session_create'
                 session = await create_session(client, token, str(uuid.uuid4()))
+                if expected_account is not None and session.account_id != expected_account:
+                    raise NegotiationError('configuration', 'Conta da sessão PSN divergente da autorização local.')
+                if progress:
+                    progress('session_created', 'Sessão PSN criada.')
                 data1, data2 = secrets.token_bytes(16), secrets.token_bytes(16)
                 stage = 'session_notification'
                 notifications = _notifications(socket, session.session_id)
@@ -465,5 +470,7 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
             try:
                 await delete_session(client, token, session.session_id)
             except SessionManagerError:
+                if platform == 'PS5':
+                    raise NegotiationError('cleanup', 'Limpeza da sessão PSN não confirmada; confira antes de reabrir.') from None
                 # Do not expose the HTTP response or override a negotiation failure.
                 logging.getLogger(__name__).warning('A Sony não confirmou a limpeza da sessão de negociação.')

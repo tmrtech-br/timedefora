@@ -103,7 +103,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva a sessao ativa; start_job recusa a troca
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
-                               native_ctr=cfg.remoteplay_native_ctr)
+                               native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
                                   native_ctr=cfg.remoteplay_native_ctr)
@@ -157,7 +157,13 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if body.get('method') == 'remote_play_native' and (body.get('target') or {}).get('route') == 'internet_psn':
             target = body['target']
             if action != 'health' and target.get('platform_code', 'PS4') != 'PS4':
-                return _error(501, 'psn_transport_pending', 'O transporte nativo via PSN está disponível para PS4.')
+                if action not in ('disconnect', 'stream/stop'):
+                    if target.get('platform_code') != 'PS5' or cfg.ps5_psn_native_enabled is not True:
+                        return _error(501, 'psn_transport_pending', 'O transporte nativo via PSN está disponível para PS4.')
+                    try:
+                        target_from(cfg, console_id, body)
+                    except ValueError:
+                        return _error(422, 'ps5_local_authorization_required', 'Destino PS5 PSN sem autorização local válida.')
             if action in ('discover', 'pair', 'connect', 'console/prepare') and not target.get('psn_account_id'):
                 return _error(422, 'psn_account_required', 'Vincule uma conta PSN ao PS4 antes de conectar.')
         if action == 'stream/webrtc':
@@ -240,9 +246,17 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(True, 'Pesquisa na rede local concluída.', data={
                 'devices': [{'address': item.address, 'name': item.host_name or ''} for item in found],
             })
-        t = target_from(cfg, console_id, body)
-        r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
-               and body.get('preparation_only') and body.get('reservation_id')))
+        stopping_ps5 = (action == 'stream/stop' and (body.get('target') or {}).get('platform_code') == 'PS5'
+                        and (body.get('target') or {}).get('route') == 'internet_psn')
+        if stopping_ps5:
+            r = runtimes.get(console_id)
+            if r is None:
+                return _result(True, 'Conexão PS5 PSN já encerrada.', 'stopped')
+            t = None  # encerramento usa a posse existente, sem reautorizar novas aberturas
+        else:
+            t = target_from(cfg, console_id, body)
+            r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
+                   and body.get('preparation_only') and body.get('reservation_id')))
         sid = str(body.get('session_id') or '')
 
         if action == 'health':
