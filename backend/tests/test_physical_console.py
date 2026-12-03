@@ -122,10 +122,22 @@ def test_legacy_overlap_preserved_and_preparation_does_not_interrupt(world, free
     a, b = login(make_user('first')), login(make_user('second'))
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn:
+        conn.execute("update reservations set created_at=created_at-interval '1 second' where id=%s", (first['id'],))
         conn.execute('update consoles set physical_device_id=%s where id=%s',
                      (world['console']['physical_device_id'], other['console']['id']))
+    rejected = b.post(f"/reservations/{second['id']}/checkout", json={'method': 'pix'})
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'slot_taken'
     assert pay(a, first['id']).status_code == 200
-    assert pay(b, second['id']).status_code == 200
+    # Reconstitui também o legado já confirmado em cadastros antes independentes,
+    # para manter a regressão de preparo sem permitir pagamento do hold perdedor.
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (second['id'],))['status'] == 'pending_payment'
+        assert one(conn, 'select count(*) n from payments where reservation_id=%s', (second['id'],))['n'] == 0
+        conn.execute('update consoles set physical_device_id=%s where id=%s',
+                     (other['console']['physical_device_id'], other['console']['id']))
+        assert scheduling.confirm_reservation(conn, second['id'], 'legacy_fixture') == 'confirmed'
+        conn.execute('update consoles set physical_device_id=%s where id=%s',
+                     (world['console']['physical_device_id'], other['console']['id']))
     freeze(at(2, 8))
     joined = a.post(f"/reservations/{first['id']}/join", json={'input_device': 'gamepad'})
     assert joined.status_code == 200

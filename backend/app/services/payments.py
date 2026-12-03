@@ -54,9 +54,11 @@ def start_checkout(user, reservation_id, method: str) -> dict:
             raise not_found('Reserva não encontrada.')
         if r['status'] != 'pending_payment' or r['hold_expires_at'] <= timeutil.now():
             raise conflict('hold_expired', 'Esta reserva provisória expirou. Faça uma nova reserva.')
+        if not scheduling.physical_slot_available(conn, r['id']):
+            raise conflict('slot_taken', 'O aparelho está ocupado neste horário. Escolha outro horário.')
         if r['total_cents'] == 0:
-            scheduling.confirm_reservation(conn, r['id'], 'free')
-            return {'free': True, 'status': 'confirmed'}
+            outcome = scheduling.confirm_reservation(conn, r['id'], 'free')
+            return {'free': True, 'status': outcome}
         existing = conn.execute("""select * from payments where reservation_id=%s and method=%s and status in ('created','pending')
                                    order by created_at desc limit 1""", (r['id'], method)).fetchone()
         if existing and existing['checkout_url']:
@@ -87,6 +89,10 @@ def start_checkout(user, reservation_id, method: str) -> dict:
                          (p['id'], lease))
         raise
     with tx() as conn:
+        current = conn.execute('select * from reservations where id=%s for update', (reservation_id,)).fetchone()
+        if (current['status'] != 'pending_payment' or current['hold_expires_at'] <= timeutil.now()
+                or not scheduling.physical_slot_available(conn, reservation_id)):
+            raise conflict('checkout_changed', 'A disponibilidade mudou durante a preparação do checkout.')
         completed = conn.execute("""update payments set status='pending', provider_preference_id=%s, checkout_url=%s,
                                     checkout_attempt_until=null where id=%s and checkout_attempt_until=%s and status='created'""",
                                  (res['preference_id'], res['checkout_url'], p['id'], lease)).rowcount

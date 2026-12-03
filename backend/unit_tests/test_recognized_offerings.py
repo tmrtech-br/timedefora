@@ -5,7 +5,7 @@ PostgreSQL. A suíte HTTP em tests/test_recognized_offerings.py cobre o contrato
 """
 import ast
 import __future__
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import re
@@ -198,16 +198,23 @@ def test_payment_of_previous_reservation_does_not_require_recognition(inventory)
 
     class Connection:
         def execute(self, sql, params=()):
+            self.result = row
+            if sql == 'select public.physical_reservation_available(%s) available':
+                assert params == ('existing',)
+                self.result = {'available': True}
             if sql.startswith("update reservations set status='confirmed'"):
                 row['status'] = 'confirmed'
             return self
 
         def fetchone(self):
-            return row
+            return self.result
+
+        def transaction(self):
+            return nullcontext()
 
     ns.update(maintenance=SimpleNamespace(intersects=lambda *a: False, booking_block=lambda *a: None),
               _start_at_payment=lambda *a: None, recompute_queue=lambda *a: None)
-    functions('services/scheduling.py', ['confirm_reservation'], ns)
+    functions('services/scheduling.py', ['physical_slot_available', 'confirm_reservation'], ns)
     assert ns['confirm_reservation'](Connection(), 'existing', 'test') == 'confirmed'
     assert row['status'] == 'confirmed'
 
