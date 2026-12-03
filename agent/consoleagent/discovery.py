@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import socket
 import time
+import ipaddress
 from dataclasses import dataclass, field
+
+from .identity import device_id, IdentityError
 
 # Porta e versão do protocolo por família (mesmos valores usados por clientes Remote Play de código aberto).
 PROTOCOL = {
@@ -66,6 +69,16 @@ def parse_response(data: bytes, address: str) -> ConsoleInfo | None:
                        host_type=headers.get('host-type'), system_version=headers.get('system-version'), raw=headers)
 
 
+def matches_identity(info: ConsoleInfo, host: str | None, host_id: str, platform: str) -> bool:
+    """Exige identidade completa; nome e família isolados nunca identificam o aparelho."""
+    try:
+        return (bool(info.address) and (host is None or info.address == host)
+                and info.host_type == family(platform)
+                and device_id(info.host_id) == device_id(host_id))
+    except IdentityError:
+        return False
+
+
 def wakeup_message(regist_key: str, platform_code: str | None) -> bytes:
     """Mensagem WAKEUP do Remote Play. A credencial é a chave de registro (hex, ex.: "2ebf539d") como número.
 
@@ -94,12 +107,30 @@ def wakeup(host: str, regist_key: str, platform_code: str | None = 'PS4', port: 
 
 
 def discover(host: str | None, platform_code: str | None = 'PS4', timeout: float = 2.0, port: int | None = None,
-             attempts: int = 2) -> list[ConsoleInfo]:
-    """Envia SRCH ao host (ou broadcast quando host é None/255.255.255.255) e coleta as respostas."""
+             attempts: int = 2, *, expected_host_id: str | None = None) -> list[ConsoleInfo]:
+    """Coleta SRCH. Com ID cadastrado exige unicast/IP literal e identidade completa.
+
+    Sem ID mantém o parser permissivo usado no registro/descoberta legados.
+    Cada chamada usa socket novo e prazo monotônico, sem cache de respostas.
+    """
     fam = family(platform_code)
     target_port = int(port or PROTOCOL[fam]['port'])
     target = host or '255.255.255.255'
     broadcast = target == '255.255.255.255'
+    if expected_host_id is not None:
+        device_id(expected_host_id)  # valida antes de qualquer I/O
+        address = ipaddress.IPv4Address(target)
+        if broadcast or address.is_multicast or address.is_unspecified:
+            raise ValueError('A descoberta estrita exige IP unicast do console.')
+    elif not broadcast:
+        # A rota legada aceita hostname: enviar e validar contra o mesmo IP.
+        try:
+            target = str(ipaddress.IPv4Address(target))
+        except ipaddress.AddressValueError:
+            try:
+                target = socket.gethostbyname(target)
+            except OSError:
+                return []
     msg = search_message(platform_code)
     found: dict[str, ConsoleInfo] = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -123,7 +154,11 @@ def discover(host: str | None, platform_code: str | None = 'PS4', timeout: float
                 break
             except OSError:
                 break
+            if not broadcast and addr != target:
+                continue
             info = parse_response(data, addr)
+            if info and expected_host_id is not None and not matches_identity(info, target, expected_host_id, fam):
+                continue
             if info:
                 found[info.host_id or addr] = info
             if not broadcast and found:
