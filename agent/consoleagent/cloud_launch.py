@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import time
 import uuid
+from datetime import datetime, timezone
 
 from .presence import Presence, normalize_title
 
@@ -22,9 +23,17 @@ _FAILURES = {'failed', 'failure', 'rejected', 'cancelled', 'canceled', 'error'}
 
 class CloudLaunchError(Exception):
     """Código local fixo, sem conteúdo de rede nem identificadores Sony."""
-    def __init__(self, reason, *, sent=False):
+    def __init__(self, reason, *, sent=False, blocked_until=None):
         self.reason, self.sent = reason, sent
+        self.blocked_until = blocked_until
         super().__init__(f'PS5 cloud: {reason}. Operação interrompida; a equipe deve verificar o console.')
+
+    def __str__(self):
+        if self.blocked_until is not None:
+            until = datetime.fromtimestamp(self.blocked_until, timezone.utc).isoformat()
+            return (f'PS5 cloud: {self.reason}. Abertura inconclusiva; tentativas automáticas suspensas '
+                    f'até {until}. A equipe deve verificar o console.')
+        return super().__str__()
 
 
 class _Journal:
@@ -74,7 +83,8 @@ class _Journal:
                     or not isinstance(row.get('reservation_id'), str) or not isinstance(row.get('title_id'), str)):
                 raise ValueError()
             if row['state'] in {'pending', 'inconclusive'} and self.wall_clock() < row['blocked_until']:
-                raise CloudLaunchError('pending', sent=True)
+                log.warning('ps5_cloud_recusado motivo=pending blocked_until=%.3f', row['blocked_until'])
+                raise CloudLaunchError('pending', sent=True, blocked_until=row['blocked_until'])
             return row
         except CloudLaunchError:
             raise
@@ -230,11 +240,11 @@ class CloudLauncher:
                 if not intent:
                     return None  # autenticação recusada antes do callback/envio
                 self._inconclusive(row)
-                raise CloudLaunchError('submission_unknown', sent=sent) from None
+                raise CloudLaunchError('submission_unknown', sent=sent, blocked_until=row['blocked_until']) from None
             if (status not in (200, 201, 202) or not isinstance(body, dict)
                     or not isinstance(body.get('commandId'), str) or not _ID.fullmatch(body['commandId'])):
                 self._inconclusive(row)
-                raise CloudLaunchError('submission_unknown', sent=True)
+                raise CloudLaunchError('submission_unknown', sent=True, blocked_until=row['blocked_until'])
             row['command_id'] = body['commandId']
             self.journal.save(row)
             return self._observe(row, expected, authorized, observe, progress)
@@ -242,7 +252,7 @@ class CloudLauncher:
     def _inconclusive(self, row):
         row.update(state='inconclusive', blocked_until=self.wall_clock() + self.inconclusive_seconds)
         self.journal.save(row)
-        log.warning('ps5_cloud_inconclusive: console bloqueado; equipe deve reconciliar antes de nova tentativa')
+        log.warning('ps5_cloud_inconclusive: console bloqueado blocked_until=%.3f; equipe deve reconciliar', row['blocked_until'])
 
     def _observe(self, row, expected, authorized, observe, progress, completed=False,
                  quarantine_on_failure=True):
@@ -285,8 +295,10 @@ class CloudLauncher:
                     return p
                 self.sleep(min(2, max(0, deadline - self.clock())))
             raise CloudLaunchError('wrong_title' if wrong_title_seen else 'unconfirmed', sent=True)
-        except BaseException:
+        except BaseException as error:
             # Cancelamento/erro de observação também deixa evidência persistente.
             if quarantine_on_failure and row['state'] != 'failed':
                 self._inconclusive(row)
+                if isinstance(error, CloudLaunchError):
+                    error.blocked_until = row['blocked_until']
             raise

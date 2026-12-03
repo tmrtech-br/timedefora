@@ -14,8 +14,9 @@ Regras:
 from __future__ import annotations
 
 import logging
+import math
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from psycopg.errors import ExclusionViolation, LockNotAvailable
 from psycopg.types.json import Jsonb
@@ -35,6 +36,15 @@ PREP_GRACE_PSN = timedelta(minutes=3)
 PERMANENT = {'not_implemented', 'not_configured', 'unsupported_platform'}
 # Estados que ocupam o console (mesmos da restrição reservations_no_overlap).
 BLOCKING = ('pending_payment', 'confirmed', 'active')
+CLOUD_PAUSED = 'PS5: abertura inconclusiva; tentativas automáticas suspensas'
+
+
+def cloud_pause_until(p, n):
+    """Prazo persistido na trava existente; não confundir com tentativa em andamento."""
+    if (p and (p.get('last_message') or '').startswith(CLOUD_PAUSED)
+            and p.get('attempt_until') and p['attempt_until'] > n):
+        return p['attempt_until']
+    return None
 
 
 def lead(conn) -> timedelta:
@@ -143,12 +153,16 @@ def _claim(conn, reservation_id, n):
     if _console_busy(conn, r):
         return 'pending'
     in_flight = conn.execute("""
-        select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+        select p.id, p.status, p.last_message, p.attempt_until from console_preparations p join reservations r on r.id=p.reservation_id
         where p.console_id in (select public.physical_console_ids(%s))
         and (p.attempt_until > clock_timestamp() or (p.status='ready' and r.status in ('confirmed','active')
              and p.reservation_id<>%s)) limit 1
     """, (r['console_id'], r['id'])).fetchone()
     if in_flight:
+        paused_until = cloud_pause_until(in_flight, n)
+        if paused_until and in_flight['id'] != p['id']:
+            conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
+                         (in_flight['last_message'], paused_until, p['id']))
         return 'pending'
     from . import launch_scripts
 
@@ -208,6 +222,23 @@ def _finish(conn, r, p, adapter, res, error, n):
     else:
         msg, permanent = error.message, error.code in PERMANENT
     timed_out = n >= limit
+    data = res.data if error is None and isinstance(res.data, dict) else {}
+    blocked = data.get('cloud_blocked_until')
+    if (data.get('cloud_launch') and type(blocked) in (int, float) and math.isfinite(blocked)):
+        try:
+            until = datetime.fromtimestamp(blocked, timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            until = None
+        if until is not None and until > n:
+            msg = f'{CLOUD_PAUSED} até {until.isoformat()}. A equipe deve verificar o console.'
+            conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
+                         (msg, until, p['id']))
+            notify_staff(conn, 'staff_incident', {'incidente': 'Abertura cloud inconclusiva', 'detalhe': msg},
+                         dedupe=f"cloud_preparation:{p['id']}:{until.isoformat()}", link='/admin/sessoes')
+            if timed_out:
+                _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}), completed_attempt=False)
+                return 'failed'
+            return 'pending'
     if permanent or timed_out:
         _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}) if timed_out else msg, completed_attempt=True)
         return 'failed'

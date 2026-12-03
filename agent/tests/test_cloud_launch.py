@@ -84,6 +84,100 @@ def good():
     return Presence(True, TITLE, 'Jogo fictício', 'psn_app')
 
 
+@pytest.mark.parametrize('reason', ['presenca', 'offline', 'titulo_divergente', 'sem_nome',
+                                  'frame', 'tela_home', 'palavra_bloqueada', 'perfil'])
+def test_observation_reports_only_fixed_reason(runtime_rig, monkeypatch, reason, caplog):
+    from consoleagent.standard_flow import ps5_cloud_observation
+    r = runtime_rig
+    presence = good()
+    if reason == 'presenca':
+        presence = None
+    elif reason == 'offline':
+        presence.online = False
+    elif reason == 'titulo_divergente':
+        presence.title_id = 'PPSA99999'
+    elif reason == 'sem_nome':
+        presence.title_name = ''
+    monkeypatch.setattr(r.vision, 'ps5_screen', lambda *a: 'home' if reason == 'tela_home' else 'other')
+    monkeypatch.setattr(r.vision, 'read_text', lambda *a: ['licença SEGREDO-OCR'] if reason == 'palavra_bloqueada' else [])
+    rejected = []
+    with caplog.at_level('INFO'):
+        result = ps5_cloud_observation(SimpleNamespace(read=lambda: presence), TITLE, 'SEGREDO-TITULO',
+            lambda: r.frame.image, lambda: reason != 'frame', require_name=True,
+            safe_screen=reason == 'perfil', verify_profile=lambda: False,
+            diagnostic=lambda code, image: rejected.append(code))
+    assert rejected == [reason]
+    assert result is None or (reason == 'titulo_divergente' and result.title_id != TITLE)
+    assert f'motivo={reason}' in caplog.text
+    assert all(secret not in caplog.text for secret in [TITLE, DUID, 'SEGREDO-OCR', 'SEGREDO-TITULO'])
+
+
+def test_quarantine_has_deadline_on_initial_failure_and_refusal(rig, caplog):
+    with pytest.raises(CloudLaunchError) as first:
+        run(rig, observe=lambda: None)
+    assert first.value.blocked_until == 660
+    with pytest.raises(CloudLaunchError) as refused:
+        rig.launcher().check_pending()
+    assert refused.value.blocked_until == 660
+    assert 'motivo=pending' in caplog.text and 'blocked_until=660' in caplog.text
+    assert all(secret not in caplog.text for secret in [DUID, TITLE, 'reservation-1', 'fake-access'])
+    assert len(posts(rig)) == 1
+
+
+def test_runtime_quarantine_exports_deadline_and_saves_diagnostic(runtime_rig, rig, monkeypatch, tmp_path):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    monkeypatch.setattr(r.vision, 'read_text', lambda *a: ['licença SEGREDO-OCR'])
+    monkeypatch.setattr(r.runtime, '_save_cloud_diagnostic', lambda reason, image: image.save(tmp_path / f'{reason}.png'))
+    with pytest.raises(Fail, match='tentativas automáticas suspensas'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_blocked_until'] == 660
+    assert (tmp_path / 'palavra_bloqueada.png').is_file()
+    with pytest.raises(Fail):
+        r.runtime._cloud_preflight(r.target, r.job, r.game)
+    assert r.job.data['cloud_blocked_until'] == 660
+    assert len(posts(rig)) == 1
+
+
+@pytest.mark.parametrize('stage', ['read', 'screen', 'ocr', 'profile'])
+def test_observation_exception_never_logs_raw_data(runtime_rig, monkeypatch, caplog, stage):
+    from consoleagent.standard_flow import ps5_cloud_observation
+    r = runtime_rig
+    def broken(*a):
+        raise RuntimeError('SEGREDO-OCR fake-access account-123')
+    if stage == 'ocr':
+        monkeypatch.setattr(r.vision, 'read_text', broken)
+    rejected = []
+    with caplog.at_level('INFO'):
+        assert ps5_cloud_observation(SimpleNamespace(read=broken if stage == 'read' else good),
+            TITLE, 'Jogo', broken if stage == 'screen' else lambda: r.frame.image, lambda: True,
+            safe_screen=True, verify_profile=broken if stage == 'profile' else lambda: True,
+            diagnostic=lambda code, image: rejected.append(code)) is None
+    assert rejected == [{'read': 'presenca', 'screen': 'frame', 'ocr': 'frame', 'profile': 'perfil'}[stage]]
+    assert all(secret not in caplog.text for secret in ['SEGREDO-OCR', 'fake-access', 'account-123', TITLE, DUID])
+
+
+def test_diagnostic_is_local_png_without_identifiers(runtime_rig, monkeypatch, tmp_path, caplog):
+    from consoleagent import runtime
+    monkeypatch.setattr(runtime, '__file__', str(tmp_path / 'consoleagent' / 'runtime.py'))
+    with caplog.at_level('INFO'):
+        runtime_rig.runtime._save_cloud_diagnostic('palavra_bloqueada', runtime_rig.frame.image)
+    files = list((tmp_path / 'logs').glob('flow-*/*-cloud-palavra_bloqueada.png'))
+    assert len(files) == 1
+    from PIL import Image
+    with Image.open(files[0]) as image:
+        assert image.size == runtime_rig.frame.image.size
+    assert all(secret not in str(files[0]) + caplog.text for secret in [DUID, TITLE, 'reservation-1'])
+
+
+def test_diagnostic_write_failure_is_safe(runtime_rig, caplog):
+    def broken(*a):
+        raise OSError('secret identifier token')
+    runtime_rig.runtime._save_cloud_diagnostic('frame', SimpleNamespace(save=broken))
+    assert 'ps5_cloud_captura indisponivel' in caplog.text
+    assert 'secret identifier token' not in caplog.text
+
+
 def run(rig, observe=good, authorized=lambda: True, launcher=None):
     return (launcher or rig.launcher()).open(TITLE, reservation_id='reservation-1',
                                              authorized=authorized, observe=observe)
@@ -294,7 +388,7 @@ def test_concurrent_launcher_cannot_send_while_first_observes(rig):
 
 
 @pytest.fixture
-def runtime_rig(rig, monkeypatch):
+def runtime_rig(rig, monkeypatch, tmp_path):
     from PIL import Image
     from consoleagent import standard_flow as flow, vision, presence_app
     from consoleagent.runtime import ConsoleRuntime, Target, Job, Deps
@@ -306,6 +400,8 @@ def runtime_rig(rig, monkeypatch):
                            new_pad=lambda: pytest.fail('cloud não deve apertar botões'))
     cfg = AgentConfig('fake', 'fake', 'fake', ps5_cloud_launch_enabled=True)
     runtime = ConsoleRuntime(cfg, Deps(link, sleep=rig.clock.sleep))
+    from consoleagent import runtime as runtime_module
+    monkeypatch.setattr(runtime_module, '__file__', str(tmp_path / 'consoleagent' / 'runtime.py'))
     target = Target('console-1', 'lan', 'mock', 'PS5', 'mock', 'mock',
                     psn_account_id='record', ps5_cloud_duid=DUID)
     job = Job('prepare', 'fake', reservation_id='reservation-1')
