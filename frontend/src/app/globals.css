@@ -1187,7 +1187,9 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .launch-guide { justify-content: space-between; padding: 10px 14px; border-radius: 11px; border: 1px solid rgba(255, 154, 47, .35); background: rgba(255, 140, 40, .06); }
 .launch-manual { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .launch-manual-fields { align-items: flex-end; }
-.launch-manual-fields .field { flex: 1 1 220px; max-width: 320px; }
+.launch-manual-fields .field { flex: 1 1 220px; max-width: 320px; min-width: 0; }
+.launch-manual-fields .field input { width: 100%; min-width: 0; }
+.launch-manual .owner-switch-row { min-width: 0; }
 .launch-help { color: #d8b4ff; }
 .launch-review { padding: 12px; border-radius: 10px; border: 1px solid rgba(255, 191, 60, .45); background: rgba(255, 191, 60, .06); }
 
@@ -1290,7 +1292,12 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .csg-confirm label { flex: 1 1 240px; min-width: 0; }
 .csg-confirm input.switch { flex-shrink: 0; }
 .launch-games { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.launch-games:disabled > .card { opacity: .45; filter: grayscale(.5); pointer-events: none; user-select: none; }
+.launch-games-list { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-width: 100%; }
+.launch-games-list[data-scrollable='true'] { max-height: 520px; overflow-y: auto; overflow-x: hidden; padding-inline-end: 4px; }
+.launch-games-list > .card { flex: none; min-width: 0; max-width: 100%; }
+.launch-opening { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.launch-cooldown { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(41, 214, 240, .4); background: rgba(41, 214, 240, .08); color: #b9f2fb; }
+.launch-games:disabled .launch-opening { opacity: .45; filter: grayscale(.5); pointer-events: none; user-select: none; }
 .launch-locked-note { margin: 0; padding: 9px 12px; border-radius: 10px; border: 1px dashed rgba(255, 154, 47, .5); color: #ffcf96; }
 .owner-price.pending .owner-price-badge { color: #ffd98a; border-color: rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .08); }
 @media (prefers-reduced-motion: reduce) { .csg-trigger.pulse { animation: none; } }
