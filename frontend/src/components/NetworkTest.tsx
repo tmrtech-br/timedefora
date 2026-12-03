@@ -302,54 +302,71 @@ export default function NetworkTest({
           : null;
 
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <button type="button" className="btn sm" onClick={() => void run()} disabled={busy}>
-          {busy ? <Loader2 className="spin" size={15} aria-hidden /> : result ? <RefreshCw size={15} aria-hidden /> : <Wifi size={15} aria-hidden />}
-          {busy ? 'Testando conexão…' : result ? 'Testar de novo' : 'Testar conexão'}
-        </button>
-        {pill && !busy && <span className={`pill ${pill.tone}`}>{pill.text}</span>}
-      </div>
-
-      <div className="small" aria-live="polite">
+    <div className="net-test">
+      <div className="net-test-body" aria-live="polite">
+        {pill && !busy && (
+          <div className="net-test-head">
+            <span className={`pill ${pill.tone}`}>{pill.text}</span>
+          </div>
+        )}
         {result && !busy && result.status !== 'inconclusive' && (
-          <div>
-            Download{' '}
-            <b>{result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b> · Tempo de resposta do servidor{' '}
-            <b>{result.rttMs} ms</b>{' '}
-            <span className="dim">(mede um pedido HTTPS até a plataforma, não é o ping do medidor de velocidade)</span> · Variação{' '}
-            <b>{result.jitterMs} ms</b>
+          <div className="net-test-metrics small">
+            <div className="net-test-metric">
+              <span className="muted">Download</span>
+              <b>{result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b>
+            </div>
+            <div className="net-test-metric">
+              <span className="muted">Tempo de resposta do servidor</span>
+              <b>{result.rttMs} ms</b>
+            </div>
+            <div className="net-test-metric">
+              <span className="muted">Variação</span>
+              <b>{result.jitterMs} ms</b>
+            </div>
+          </div>
+        )}
+        {result && !busy && result.status !== 'inconclusive' && (
+          <div className="net-test-note small dim">
+            (mede um pedido HTTPS até a plataforma, não é o ping do medidor de velocidade)
           </div>
         )}
         {result && !busy && result.status !== 'inconclusive' && result.capReached && (
-          <div className="dim" style={{ marginTop: 4 }}>
+          <div className="net-test-note small dim">
             Em conexões muito rápidas o teste termina cedo para não gastar dados — o valor acima é apenas um piso.
           </div>
         )}
         {highLatency && !busy && (
-          <div style={{ marginTop: 6 }}>
+          <div className="net-test-alert">
             <Alert inline kind="warn">
               Você pode jogar mesmo assim, mas o tempo de resposta do servidor ou a variação ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms) — a qualidade pode ser afetada, com travamentos ou atraso nos comandos (essa medida inclui o servidor e a rota até ele). Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
         {result?.status === 'poor' && !busy && (
-          <div style={{ marginTop: 6 }}>
+          <div className="net-test-alert">
             <Alert inline kind="warn">
               Você pode jogar mesmo assim: a velocidade de download ficou abaixo do recomendado ({minDownload} Mbps), então a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
         {result?.status === 'inconclusive' && !busy && (
-          <div style={{ marginTop: 6 }}>
+          <div className="net-test-alert">
             <Alert inline kind="warn">
               Não foi possível concluir o teste de conexão (isso não significa que sua internet esteja ruim). Você pode jogar mesmo assim, mas se a conexão estiver abaixo de {minDownload} Mbps ou instável, a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, prefira cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
-        <div className="dim" style={{ marginTop: 4 }}>
-          Valores recomendados (não impedem de jogar): {minDownload} Mbps de download · até {maxRtt} ms de tempo de resposta · até {maxJitter} ms de variação. Perda de pacotes: não medida pelo navegador nesta etapa.
-        </div>
+      </div>
+
+      <div className="net-test-recs small dim">
+        Valores recomendados (não impedem de jogar): {minDownload} Mbps de download · até {maxRtt} ms de tempo de resposta · até {maxJitter} ms de variação. Perda de pacotes: não medida pelo navegador nesta etapa.
+      </div>
+
+      <div className="net-test-actions">
+        <button type="button" className="btn sm" onClick={() => void run()} disabled={busy}>
+          {busy ? <Loader2 className="spin" size={15} aria-hidden /> : result ? <RefreshCw size={15} aria-hidden /> : <Wifi size={15} aria-hidden />}
+          {busy ? 'Testando conexão…' : result ? 'Testar de novo' : 'Testar conexão'}
+        </button>
       </div>
     </div>
   );
