@@ -51,6 +51,9 @@ def _has(module: str) -> bool:
 
 
 DIRECT_METHODS = {'remote_play_direct', 'remote_play_native'}
+# Contrato anunciado independentemente da autorização local do protótipo.
+# Deve coincidir com backend/app/services/ps5_psn.py; não habilita operações.
+PS5_PSN_CAPABILITY = 'ps5_psn_v1'
 
 
 def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, deps: Deps | None = None) -> FastAPI:
@@ -125,7 +128,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY]
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY]
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
