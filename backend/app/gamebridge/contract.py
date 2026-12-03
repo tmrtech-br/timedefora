@@ -5,6 +5,7 @@ connect, startStream→start_stream, stopStream→stop_stream, getStreamStatus�
 getMetrics→get_metrics, sendInput→send_input, revokeInput→revoke_input, disconnect, healthCheck→health_check.
 Também há equivalentes TypeScript em frontend/src/lib/gamebridge.ts (somente tipos).
 """
+import math
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -139,22 +140,34 @@ ALLOWED_COMMANDS = {
 BLOCKED_BUTTONS = {'ps', 'home', 'guide', 'touchpad_settings'}
 
 
-def validate_command(command: dict) -> dict:
-    kind = command.get('type')
-    if kind == 'button':
-        name = str(command.get('name', '')).lower()
-        if name in BLOCKED_BUTTONS:
-            raise AdapterError('blocked_command', 'Comando bloqueado por segurança.')
-        if name not in ALLOWED_COMMANDS['button']:
-            raise AdapterError('invalid_command', f'Botão desconhecido: {name}')
-        return {'type': 'button', 'name': name, 'pressed': bool(command.get('pressed', True))}
-    if kind == 'axis':
-        name = str(command.get('name', '')).lower()
-        if name not in ALLOWED_COMMANDS['axis']:
-            raise AdapterError('invalid_command', f'Eixo desconhecido: {name}')
-        try:
-            value = float(command.get('value', 0))
-        except (TypeError, ValueError):
-            raise AdapterError('invalid_command', 'Valor de eixo inválido.')
-        return {'type': 'axis', 'name': name, 'value': max(-1.0, min(1.0, value))}
-    raise AdapterError('invalid_command', 'Tipo de comando inválido.')
+BUTTONS = frozenset(ALLOWED_COMMANDS['button'])
+AXES = frozenset(ALLOWED_COMMANDS['axis'])
+
+
+def validate_command(obj: dict) -> dict:
+    if isinstance(obj, dict) and obj.get('type') == 'state':
+        seq, axes, buttons = obj.get('seq'), obj.get('axes'), obj.get('buttons')
+        if (set(obj) != {'type', 'seq', 'axes', 'buttons'}
+                or type(seq) is not int or not 0 < seq <= 2**53
+                or not isinstance(axes, dict) or set(axes) != AXES
+                or any(type(v) not in (int, float) or not -1 <= v <= 1 or not math.isfinite(v) for v in axes.values())
+                or not isinstance(buttons, list) or len(buttons) > len(BUTTONS)
+                or any(not isinstance(b, str) or b not in BUTTONS or b == 'touchpad' for b in buttons)):
+            raise AdapterError('invalid_command', 'Estado de controle inválido.')
+        return obj
+    if not isinstance(obj, dict) or set(obj) - {'type', 'name', 'value', 'pressed', 'seq'}:
+        raise AdapterError('invalid_command', 'Comando contém campos não permitidos.')
+    kind, name = obj.get('type'), obj.get('name')
+    if kind == 'button' and isinstance(name, str) and name.lower() in BLOCKED_BUTTONS:
+        raise AdapterError('blocked_command', 'Comando bloqueado por segurança.')
+    seq = obj.get('seq')
+    if seq is not None and (type(seq) is not int or not 0 < seq <= 2**53):
+        raise AdapterError('invalid_command', 'Sequência de controle inválida.')
+    if kind == 'button' and isinstance(name, str) and name in BUTTONS and type(obj.get('pressed', True)) is bool and 'value' not in obj:
+        return {'type': kind, 'name': name, 'pressed': obj.get('pressed', True), **({'seq': seq} if seq is not None else {})}
+    if kind == 'axis' and isinstance(name, str) and name in AXES and type(obj.get('value')) in (int, float) and 'pressed' not in obj:
+        value = obj['value']
+        if -1 <= value <= 1 and math.isfinite(value):
+            value = float(value)
+            return {'type': kind, 'name': name, 'value': value, **({'seq': seq} if seq is not None else {})}
+    raise AdapterError('invalid_command', 'Botão ou eixo inválido ou bloqueado.')

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from . import discovery
 from .chiaki import ChiakiError
 from .config import AgentConfig
-from .gamepad import GamepadUnavailable
+from .gamepad import GamepadUnavailable, PLAYER_BLOCKED
 from .links import LinkError
 from .telemetry import event
 from .input_timing import InputTiming
@@ -195,6 +195,7 @@ class ConsoleRuntime:
         self._down_since = None
         self._retry_at = 0.0
         self.video_generation = 0
+        self._input_connection = None
         self._retired_sessions: dict[str, None] = {}
         self._outages: list[dict] = []
         self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
@@ -1303,13 +1304,32 @@ class ConsoleRuntime:
             self._job_event('session.started', result='active')
             return True, f'Sessão liberada. {f.message}'
 
-    def input(self, session_id: str, command: dict, generation=None) -> None:
+    def bind_input_channel(self, session_id: str, *, share_button_enabled=False, generation=None):
+        """Fence independente do guard visual; troca e reset usam o lock do pad."""
+        with self._lock:
+            if not session_id or session_id != self.session_id:
+                raise PermissionError('Controle revogado.')
+            generation = self.video_generation if generation is None else generation
+            if self.cfg.screen_guard_enabled and not self.media_allowed(session_id, generation):
+                raise PermissionError('Controle revogado.')
+            script_owns_pad = self.job and self.job.reconnect_session and self.job.state == 'running'
+            if self.pad is not None and not script_owns_pad:
+                self.pad.reset()
+            connection = object()
+            self._input_connection = connection
+        return lambda command: self.input(session_id, command, generation=generation,
+                                          connection=connection, share_button_enabled=share_button_enabled)
+
+    def input(self, session_id: str, command: dict, generation=None, *,
+              connection=None, share_button_enabled=False) -> None:
         waiting_at = time.monotonic()
         try:
             with self._lock:
                 waited_ms = (time.monotonic() - waiting_at) * 1000
                 if not session_id or session_id != self.session_id:
                     raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
+                if connection is not None and connection is not self._input_connection:
+                    return
                 if self.cfg.screen_guard_enabled:
                     if type(generation) is not int or generation != self.video_generation:
                         return  # canal antigo não altera nem neutraliza o controle da geração nova
@@ -1321,8 +1341,24 @@ class ConsoleRuntime:
                 if not self.streaming:
                     self._drop_pad()
                     return
+                from remoteplay.media.webrtc_control import validate_command, BUTTONS
+                if (isinstance(command, dict) and command.get('type') == 'button'
+                        and isinstance(command.get('name'), str)
+                        and command['name'].lower() in PLAYER_BLOCKED):
+                    raise PermissionError('Comando bloqueado por segurança.')
+                command = validate_command(command)
+                if share_button_enabled is not True and (command.get('name') == 'share' or
+                        'share' in command.get('buttons', ())):
+                    raise PermissionError('Botão Share bloqueado nesta plataforma.')
                 try:
-                    self.ensure_pad().apply(command)
+                    pad = self.ensure_pad()
+                    if command['type'] == 'state':
+                        for name in sorted(BUTTONS):
+                            pad.apply({'type': 'button', 'name': name, 'pressed': name in command['buttons']})
+                        for name, value in command['axes'].items():
+                            pad.apply({'type': 'axis', 'name': name, 'value': value})
+                    else:
+                        pad.apply(command)
                 except PermissionError:
                     raise
                 except (LinkError, GamepadUnavailable, OSError, RuntimeError):
@@ -1368,6 +1404,7 @@ class ConsoleRuntime:
             if self.job and self.job.activation_session and (session_id is None or self.job.activation_session == session_id) and self.job.state == 'running':
                 self.job.cancelled.set()
             self.session_id = None
+            self._input_connection = None
             if self.pad is not None:
                 try:
                     self.pad.reset()

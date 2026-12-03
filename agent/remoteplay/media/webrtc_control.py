@@ -30,12 +30,16 @@ def parse_command(data: str | bytes) -> dict:
         obj = json.loads(data)
     except (ValueError, UnicodeError) as exc:
         raise ControlProtocolError('Comando WebRTC não é JSON válido.') from exc
+    return validate_command(obj)
+
+
+def validate_command(obj: dict) -> dict:
     if isinstance(obj, dict) and obj.get('type') == 'state':
         seq, axes, buttons = obj.get('seq'), obj.get('axes'), obj.get('buttons')
         if (set(obj) != {'type', 'seq', 'axes', 'buttons'}
                 or type(seq) is not int or not 0 < seq <= 2**53
                 or not isinstance(axes, dict) or set(axes) != AXES
-                or any(type(v) not in (int, float) or not math.isfinite(v) or not -1 <= v <= 1 for v in axes.values())
+                or any(type(v) not in (int, float) or not -1 <= v <= 1 or not math.isfinite(v) for v in axes.values())
                 or not isinstance(buttons, list) or len(buttons) > len(BUTTONS)
                 or any(not isinstance(b, str) or b not in BUTTONS or b == 'touchpad' for b in buttons)):
             raise ControlProtocolError('Estado de controle inválido.')
@@ -46,11 +50,12 @@ def parse_command(data: str | bytes) -> dict:
     seq = obj.get('seq')
     if seq is not None and (type(seq) is not int or not 0 < seq <= 2**53):
         raise ControlProtocolError('Sequência de controle inválida.')
-    if kind == 'button' and isinstance(name, str) and name in BUTTONS and type(obj.get('pressed', True)) is bool:
+    if kind == 'button' and isinstance(name, str) and name in BUTTONS and type(obj.get('pressed', True)) is bool and 'value' not in obj:
         return {'type': kind, 'name': name, 'pressed': obj.get('pressed', True), **({'seq': seq} if seq is not None else {})}
-    if kind == 'axis' and isinstance(name, str) and name in AXES and type(obj.get('value')) in (int, float):
-        value = float(obj['value'])
-        if math.isfinite(value) and -1 <= value <= 1:
+    if kind == 'axis' and isinstance(name, str) and name in AXES and type(obj.get('value')) in (int, float) and 'pressed' not in obj:
+        value = obj['value']
+        if -1 <= value <= 1 and math.isfinite(value):
+            value = float(value)
             return {'type': kind, 'name': name, 'value': value, **({'seq': seq} if seq is not None else {})}
     raise ControlProtocolError('Botão ou eixo WebRTC inválido ou bloqueado.')
 
@@ -73,6 +78,7 @@ class ControlChannel:
         self.last_seq = {}
         self.pending = {}
         self.applied = {}
+        self.control_received = {}
         self.dirty = set()
         self.last_received = time.monotonic()
         self.window = self.last_received
@@ -109,6 +115,7 @@ class ControlChannel:
                 return False
             self.last_seq[key] = seq
         self.last_received = now
+        command['_received_at'] = now
         if command['type'] == 'state':
             self.receive_timing.interval(now)
         # Um marcador por eixo/estado: atualizações substituem o conteúdo que
@@ -143,15 +150,27 @@ class ControlChannel:
 
     def _apply_batch(self, commands):
         for command in commands:
+            command = dict(command)
+            received_at = command.pop('_received_at', time.monotonic())
             if command['type'] == 'state':
                 buttons = set(command['buttons'])
                 known = buttons | {name for kind, name in self.applied if kind == 'button'}
                 for name in sorted(known):
+                    self.control_received[('button', name)] = received_at
                     self._write({'type': 'button', 'name': name, 'pressed': name in buttons})
                 for name, value in command['axes'].items():
+                    self.control_received[('axis', name)] = received_at
                     self._write({'type': 'axis', 'name': name, 'value': value})
             else:
+                self.control_received[(command['type'], command['name'])] = received_at
                 self._write(command)
+        self._expire()
+
+    def _expire(self):
+        now = time.monotonic()
+        for (kind, name), received_at in list(self.control_received.items()):
+            if now - received_at >= .35:
+                self._write({'type': kind, 'name': name, **({'value': 0} if kind == 'axis' else {'pressed': False})})
 
     def _neutral(self):
         for kind, name in list(self.applied):
@@ -163,8 +182,7 @@ class ControlChannel:
                 try:
                     first = await asyncio.wait_for(self.queue.get(), .05)
                 except asyncio.TimeoutError:
-                    if time.monotonic() - self.last_received >= .35:
-                        await asyncio.to_thread(self._neutral)
+                    await asyncio.to_thread(self._expire)
                     continue
                 commands = [first]
                 count = 1
