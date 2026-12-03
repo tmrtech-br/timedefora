@@ -18,6 +18,7 @@ type Review = {
   pending: { rate?: { rate_cents: number; rate_unit: string; min_minutes: number; max_minutes: number } };
   missing: string[]; pending_windows: { id: string; title: string; starts_at: string; ends_at: string }[];
   network?: Network; detections?: Detections;
+  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[] };
 };
 type HistoryRow = { code: string; status: string; mode: string; minutes: number; starts_at: string; ends_at: string; total_cents: number;
   game: string; player: string; seconds_used: number | null; end_reason: string | null; first_connected_at: string | null };
@@ -226,7 +227,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   const validated = !!diag.data?.validation?.validated_at;
   const pendingWindows = !!r?.pending_windows.length;
   const det = r?.detections;
-  const detectionsApproved = !!det && det.total > 0 && det.approved === det.total;
+  const detectionsApproved = (r?.publication_games?.offered_count ?? 0) > 0;
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
   const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed;
@@ -278,11 +279,14 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
       {phase === 'publish' && r.approved_at && !r.is_published && det && <PublishChecklist items={[
         { label: 'Testes do console aprovados', ok: validated, hint: 'Rode os testes na aba Teste.' },
         { label: 'Internet aprovada', ok: !!r.network?.passed, hint: 'Faça o teste de internet na aba Teste.' },
-        { label: `Jogos reconhecidos (${det.total - det.missing}/${det.total})`, ok: det.total > 0 && det.missing === 0, hint: 'Clique em “Reconhecer jogo” em cada jogo abaixo.' },
-        { label: 'Reconhecimento aprovado pela equipe', ok: detectionsApproved,
-          hint: det.submitted > 0 ? 'Enviado: aguarde a equipe conferir os prints.' : 'Envie o reconhecimento para a equipe aprovar.' },
+        { label: 'Ao menos um jogo com reconhecimento aprovado (simulados dispensados)', ok: detectionsApproved,
+          hint: 'Reconheça ao menos um jogo e envie para aprovação da equipe.' },
         { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
       ]} />}
+      {!!r.publication_games?.excluded_games.length && <Alert kind="warn">
+        Jogos ocultos ao cliente por falta de reconhecimento aprovado: {r.publication_games.excluded_games.map((g) => g.title).join(', ')}.
+        {' '}Você pode publicar os demais jogos. Reservas existentes são mantidas.
+      </Alert>}
       <div className="row">
         {phase !== 'test' && ['draft', 'rejected', 'changes_pending'].includes(r.status) && <button className="btn primary" disabled={busy || r.missing.length > 0}
           onClick={() => act('submit', 'Enviado para análise. A equipe foi avisada.')}><Send size={16} aria-hidden /> Enviar para análise</button>}

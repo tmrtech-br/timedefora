@@ -120,7 +120,8 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
     if (path === `${prefix}/review`) return reply({
       status: reviewStatus, approved_at: now.toISOString(), is_published: published, tests_validated: validated, pending: {}, missing: [],
       setup: { connection: true, psn: true, games: true, price: true, availability: true },
-      detections: { total: 1, approved: 1, missing: 0, submitted: 0, unsent: 0 },
+      detections: { total: 2, approved: 1, missing: 1, submitted: 0, unsent: 0 },
+      publication_games: { offered_count: 1, excluded_games: [{ game_id: 'sem-reconhecimento', title: 'Jogo sem reconhecimento' }] },
       network: { passed: true },
       notes: reviewStatus === 'rejected' ? 'Confira o horário de sábado.' : '',
       pending_windows: reviewStatus === 'changes_pending' ? [window] : [],
@@ -176,6 +177,8 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await page.reload();
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
   await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
+  await expect(review.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
+  await expect(review.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
   await review.getByRole('button', { name: 'Publicar para aluguel' }).click();
   await expect(page.getByRole('heading', { name: 'Meus cadastros' })).toBeVisible();
   await expect(page.getByText('Publicado', { exact: true })).toBeVisible();

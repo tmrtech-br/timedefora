@@ -21,7 +21,7 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..services import agent_capacity, console_power, maintenance, session_feedback
+from ..services import agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.consoles import console_ref
@@ -695,6 +695,7 @@ CONSOLE_FIELDS = {'code', 'name', 'manufacturer', 'model', 'serial_number', 'des
 
 def _console_view(conn, c: dict) -> dict:
     out = jsonable(c)
+    out['publication_games'] = game_offerings.publication_games(conn, c['id'])
     cfg = one(conn, '''select cfg.*, ag.name agent_name from console_connection_configs cfg
                        left join console_agents ag on ag.id=cfg.agent_id where cfg.console_id=%s''', (c['id'],))
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
@@ -1477,46 +1478,54 @@ def set_owner_agent(cid: uuid.UUID, body: OwnerAgentIn, p: Principal = Depends(S
     return {'ok': True}
 
 
-def _publish_console(cid: uuid.UUID, require_assignment: bool = False):
+def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=None):
+    # O proprietário já validou os requisitos na transação que mantém a trava.
     try:
+        if conn is not None:
+            return _publish_console_in_transaction(conn, cid, require_assignment)
         with tx() as conn:
-            console = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null for update', (cid,))
-            if not console:
-                raise not_found()
-            if console['owner_user_id'] and not one(conn, 'select 1 from owner_console_rates where console_id=%s', (cid,)):
-                raise conflict('rate_required', 'Configure a tarifa e a duração das sessões antes de publicar.')
-            if (require_assignment or console['owner_user_id']) and not one(conn, '''
-                select 1 from console_game_assignments a join games g on g.id=a.game_id
-                where a.console_id=%s and a.status='active' and a.ends_at>%s
-                  and g.deleted_at is null and g.status='published'
-                for share of a, g
-            ''', (cid, timeutil.now())):
-                window = one(conn, '''
-                    select a.status, g.status game_status from console_game_assignments a
-                    join games g on g.id=a.game_id
-                    where a.console_id=%s and a.status in ('active','pending_review')
-                      and a.ends_at>%s and g.deleted_at is null and g.status in ('published','draft')
-                    order by (g.status='published') desc, a.starts_at limit 1
-                ''', (cid, timeutil.now()))
-                if window and window['game_status'] == 'published':
-                    raise conflict('assignment_pending_review', 'O jogo já está vinculado. A equipe precisa aprovar o período antes da publicação.')
-                if window and window['game_status'] == 'draft':
-                    raise conflict('game_pending_review', 'O jogo vinculado ainda está em revisão. Aguarde a publicação do jogo pela equipe.')
-                raise conflict('assignment_required', 'Vincule um jogo publicado a um período que ainda não terminou.')
-            current_agent = agent_capacity.for_console(conn, cid)
-            cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
-            target = (cfg and cfg['agent_id']) or current_agent
-            for agent_id in sorted({current_agent, target} - {None}):
-                agent_capacity.lock_agent(conn, agent_id)
-            previous = agent_capacity.snapshot(conn, current_agent)
-            conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
-            published_agent = agent_capacity.for_console(conn, cid)
-            agent_capacity.validate(conn, published_agent,
-                                    previous=previous if current_agent == published_agent else None)
-            audit_event(conn, 'console.published', 'consoles', cid)
-            return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
+            return _publish_console_in_transaction(conn, cid, require_assignment)
     except psycopg.errors.CheckViolation:
         raise conflict('not_validated', 'Publicação bloqueada: valide vídeo, áudio, controle, heartbeat e conexão primeiro.')
+
+
+def _publish_console_in_transaction(conn, cid, require_assignment=False):
+    console = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null for update', (cid,))
+    if not console:
+        raise not_found()
+    if console['owner_user_id'] and not one(conn, 'select 1 from owner_console_rates where console_id=%s', (cid,)):
+        raise conflict('rate_required', 'Configure a tarifa e a duração das sessões antes de publicar.')
+    if (require_assignment or console['owner_user_id']) and not one(conn, '''
+        select 1 from console_game_assignments a join games g on g.id=a.game_id
+        where a.console_id=%s and a.status='active' and a.ends_at>%s
+          and g.deleted_at is null and g.status='published'
+        for share of a, g
+    ''', (cid, timeutil.now())):
+        window = one(conn, '''
+            select a.status, g.status game_status from console_game_assignments a
+            join games g on g.id=a.game_id
+            where a.console_id=%s and a.status in ('active','pending_review')
+              and a.ends_at>%s and g.deleted_at is null and g.status in ('published','draft')
+            order by (g.status='published') desc, a.starts_at limit 1
+        ''', (cid, timeutil.now()))
+        if window and window['game_status'] == 'published':
+            raise conflict('assignment_pending_review', 'O jogo já está vinculado. A equipe precisa aprovar o período antes da publicação.')
+        if window and window['game_status'] == 'draft':
+            raise conflict('game_pending_review', 'O jogo vinculado ainda está em revisão. Aguarde a publicação do jogo pela equipe.')
+        raise conflict('assignment_required', 'Vincule um jogo publicado a um período que ainda não terminou.')
+    game_offerings.require_publishable(conn, cid)
+    current_agent = agent_capacity.for_console(conn, cid)
+    cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
+    target = (cfg and cfg['agent_id']) or current_agent
+    for agent_id in sorted({current_agent, target} - {None}):
+        agent_capacity.lock_agent(conn, agent_id)
+    previous = agent_capacity.snapshot(conn, current_agent)
+    conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
+    published_agent = agent_capacity.for_console(conn, cid)
+    agent_capacity.validate(conn, published_agent,
+                            previous=previous if current_agent == published_agent else None)
+    audit_event(conn, 'console.published', 'consoles', cid)
+    return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
 
 @router.post('/consoles/{cid}/unpublish')
