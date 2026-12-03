@@ -1,10 +1,13 @@
 import asyncio
+import base64
+import struct
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from remoteplay.psn.media import open_ps4_media, stream_options
-from remoteplay.psn.play_session import RemotePlaySessionError
+from remoteplay.psn.play_session import Ps4Control, RemotePlaySessionError
 from pyremoteplay.session import Session
 
 
@@ -12,6 +15,58 @@ def test_ps5_forces_conservative_profile():
     assert stream_options('1080p', 60, 20000, platform='PS5') == {
         'resolution': '720p', 'fps': 30, 'quality': 'medium'}
     assert stream_options('540p', 60, 10000)['fps'] == 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('platform', ['PS4', 'PS5'])
+@pytest.mark.parametrize('payload,valid', [
+    (None, False),
+    (b'A1b2C3d4E5f6G7h8', False),
+    (b'A' * 23, False),
+    (b'A1' * 12, True),
+    (b'Z' * 79, True),
+    (b'A' * 80, False),
+    (b'A' * 23 + b'!', False),
+], ids=['absent', 'bench-16', 'short-23', 'valid-24', 'valid-79', 'long-80', 'non-alnum'])
+async def test_control_session_id_reaches_media_or_uses_fallback(monkeypatch, platform, payload, valid):
+    # Exercita o parser real de 0x33 sem leitor, rede ou cifra de console.
+    control = object.__new__(Ps4Control)
+    control.identifier = None
+    data = b'\x10' + payload if payload is not None else b''
+    control.frame = struct.pack('!IH2x', len(data), 0x33) + data if data else b''
+    control.cipher = SimpleNamespace(decrypt=lambda value: value)
+    await control._consume()
+    assert control.identifier == (payload if valid else None)
+
+    async def start(session, transport, endpoint, cipher, identifier, **kwargs):
+        assert identifier == (payload if valid else b'12345' + base64.b64encode(b'\x01' * 48))
+        assert kwargs == ({'host_type': 'PS5'} if platform == 'PS5' else {})
+
+    class FakeSession:
+        is_stopped = False
+        def __init__(self, *args, **kwargs):
+            self._thread_executor = Mock()
+        start_negotiated_stream = start
+        def stop(self):
+            self.is_stopped = True
+
+    token_bytes = Mock(return_value=b'\x01' * 48)
+    monkeypatch.setattr('remoteplay.psn.media.secrets.token_bytes', token_bytes)
+    monkeypatch.setattr('remoteplay.psn.media.time', SimpleNamespace(monotonic=lambda: 12345.0))
+    monkeypatch.setattr('remoteplay.psn.media.Session', FakeSession)
+    monkeypatch.setattr('remoteplay.psn.media.control_probe_responder', lambda *args: None)
+    raw = Mock()
+    raw.is_closing.return_value = False
+    receiver = SimpleNamespace(latest_video=object(), audio_snapshot=lambda: [object()])
+    async with open_ps4_media(SimpleNamespace(transport=raw), {'addr': '192.0.2.10', 'port': 9296},
+                              {}, {}, None, control.identifier, receiver, platform=platform) as session:
+        assert not session.is_stopped
+    if valid:
+        token_bytes.assert_not_called()
+    else:
+        token_bytes.assert_called_once_with(48)
+    assert session.is_stopped
+    raw.close.assert_not_called()
 
 
 @pytest.mark.asyncio
