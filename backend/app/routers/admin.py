@@ -711,9 +711,10 @@ def _console_view(conn, c: dict) -> dict:
         from console_connection_tests where console_id=%s order by run_at desc limit 20
     ''', (c['id'],)))
     out['last_health'] = jsonable(one(conn, 'select * from console_health_samples where console_id=%s order by checked_at desc limit 1', (c['id'],)))
-    out['current_assignment'] = jsonable(one(conn, '''select a.id, g.title, a.starts_at, a.ends_at from console_game_assignments a join games g on g.id=a.game_id
-                                                      where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s''',
+    out['current_assignments'] = jsonable(all_(conn, '''select a.id, g.title, a.starts_at, a.ends_at from console_game_assignments a join games g on g.id=a.game_id
+                                                      where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s order by g.title, a.id''',
                                              (c['id'], timeutil.now(), timeutil.now())))
+    out['current_assignment'] = next(iter(out['current_assignments']), None)  # compatibilidade
     out['pairing'] = jsonable(one(conn, '''select p.id,
         case when public.profile_requirement_enforced(d.id,clock_timestamp()) and p.profile_version<>d.profile_version then 'revoked' else p.status end status,
         p.paired_at,p.pairing_code_expires_at from remote_play_pairings p
@@ -1654,7 +1655,7 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
             agent_capacity.validate(conn, agent, previous=previous,
                                     candidate=body.console_id if status == 'pending_review' else None)
     except psycopg.errors.ExclusionViolation:
-        raise conflict('overlap', 'Conflito: este console já possui um jogo vinculado em parte deste período.')
+        raise conflict('overlap', 'Conflito: este jogo já possui uma janela neste console em parte deste período.')
     return jsonable(created if count > 1 else created[0])
 
 
@@ -1688,7 +1689,7 @@ def patch_assignment(aid: uuid.UUID, body: AssignmentPatch, p: Principal = Depen
             audit_event(conn, 'assignment.changed', 'console_game_assignments', aid, reason=body.reason)
             return jsonable(row)
     except psycopg.errors.ExclusionViolation:
-        raise conflict('overlap', 'Conflito com outra janela deste console.')
+        raise conflict('overlap', 'Conflito com outra janela deste jogo no mesmo console.')
 
 
 class ReasonIn(BaseModel):
@@ -3118,7 +3119,7 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
             audit_event(conn, 'owner.console_approved', 'consoles', cid, reason=body.notes, details={'agent_id': str(agent)})
             _notify_owner_review(conn, cid, True, body.notes)
     except psycopg.errors.ExclusionViolation:
-        raise conflict('overlap', 'Uma janela pedida pelo proprietário conflita com outra já ativa neste console. Recuse e peça ajuste.')
+        raise conflict('overlap', 'Uma janela pedida pelo proprietário conflita com outra do mesmo jogo já ativa neste console. Recuse e peça ajuste.')
     return {'ok': True}
 
 

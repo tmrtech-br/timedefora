@@ -1,6 +1,7 @@
 """Contratos GameBridge e administração de consoles/conexões/vínculos."""
 import ast
 import inspect
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -177,10 +178,13 @@ def test_vinculo_sobreposto_plataforma_e_recorrencia(world, freeze):
     g = api.post('/admin/games', json={'slug': 'god-of-war', 'title': 'God of War', 'platform_codes': ['PS5'], 'genres': ['Ação']}).json()
     cid = str(world['console']['id'])
     r = api.post('/admin/assignments', json={'console_id': cid, 'game_id': g['id'], 'starts_at': at(2, 9).isoformat(), 'ends_at': at(2, 11).isoformat()})
-    assert r.status_code == 409 and r.json()['code'] == 'overlap'               # conflita com GTA 08–10
-    r = api.post('/admin/assignments', json={'console_id': cid, 'game_id': g['id'], 'starts_at': at(2, 10).isoformat(),
+    assert r.status_code == 201                                             # jogo diferente durante GTA 08–10
+    r = api.post('/admin/assignments', json={'console_id': cid, 'game_id': g['id'], 'starts_at': at(2, 10).isoformat(), 'ends_at': at(2, 12).isoformat()})
+    assert r.status_code == 409 and r.json()['code'] == 'overlap'               # mesmo jogo durante God of War 09–11
+    r = api.post('/admin/assignments', json={'console_id': cid, 'game_id': g['id'], 'starts_at': at(2, 11).isoformat(),
                                             'ends_at': at(2, 12).isoformat(), 'repeat': 'daily', 'occurrences': 3})
-    assert r.status_code == 201 and len(r.json()) == 3                          # jogos distintos em horários distintos
+    assert r.status_code == 201 and len(r.json()) == 3                          # recorrência sem sobrepor o mesmo jogo
+    assert [datetime.fromisoformat(item['starts_at']) for item in r.json()] == [at(day, 11) for day in (2, 3, 4)]
     sw = api.post('/admin/games', json={'slug': 'zelda', 'title': 'Zelda', 'platform_codes': ['SWITCH']}).json()
     r = api.post('/admin/assignments', json={'console_id': cid, 'game_id': sw['id'], 'starts_at': at(3, 13).isoformat(), 'ends_at': at(3, 14).isoformat()})
     assert r.status_code == 422 and r.json()['code'] == 'platform_mismatch'

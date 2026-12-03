@@ -4,8 +4,8 @@ Regra central: para confirmar uma reserva com início S, duração D na janela [
     S >= A  e  S + D <= B  e  sem conflito com reservas/holds/sessões/manutenção/setup.
 B é exclusivo para INICIAR; uma sessão pode TERMINAR exatamente em B.
 
-Concorrência: as linhas dos consoles candidatos são bloqueadas (SELECT ... FOR UPDATE) e a
-constraint de exclusão `reservations_no_overlap` no PostgreSQL é a garantia final contra overbooking.
+Concorrência: as linhas dos consoles candidatos são bloqueadas (SELECT ... FOR UPDATE) e
+os guards do aparelho físico no PostgreSQL são a garantia final contra overbooking entre jogos e cadastros.
 """
 import secrets
 from dataclasses import dataclass
@@ -644,6 +644,12 @@ def _start_at_payment(conn, r: dict, n) -> None:
                      (r['starts_at'] + delta, r['ends_at'] + delta, r['blocked_until'] + delta, r['id']))
 
 
+def physical_slot_available(conn, reservation_id) -> bool:
+    """Trava o hardware e arbitra conflitos legados no banco até o commit."""
+    return conn.execute('select public.physical_reservation_available(%s) available',
+                        (reservation_id,)).fetchone()['available']
+
+
 def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> str:
     """Chamado pelo processamento de pagamento aprovado. Retorna o estado final.
     Pagamento tardio: se o hold expirou e o horário ainda está livre, reconfirma; se não, NÃO fura a fila:
@@ -653,17 +659,23 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
     if r['status'] in ('confirmed', 'active', 'completed'):
         return r['status']
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
+    physically_available = physical_slot_available(conn, r['id'])
     paid_at = min(approved_at, n) if approved_at else n     # aprovação no provedor (aviso pode atrasar)
     overlaps_maintenance = maintenance.intersects(
         maintenance.booking_block(conn), r['starts_at'], r['blocked_until'])
-    if r['status'] == 'pending_payment' and r['hold_expires_at'] > paid_at and not overlaps_maintenance:
-        _start_at_payment(conn, r, paid_at)
-        conn.execute("update reservations set status='confirmed', confirmed_at=%s, hold_expires_at=null where id=%s", (n, r['id']))
-        conn.execute("update reservation_holds set released_at=%s, release_reason='paid' where reservation_id=%s and released_at is null", (n, r['id']))
-        conn.execute("update coupon_redemptions set status='redeemed' where reservation_id=%s", (r['id'],))
-        recompute_queue(conn, r['console_id'])
-        return 'confirmed'
-    if r['status'] in ('pending_payment', 'expired'):
+    if (physically_available and r['status'] == 'pending_payment'
+            and r['hold_expires_at'] > paid_at and not overlaps_maintenance):
+        try:
+            with conn.transaction():
+                _start_at_payment(conn, r, paid_at)
+                conn.execute("update reservations set status='confirmed', confirmed_at=%s, hold_expires_at=null where id=%s", (n, r['id']))
+                conn.execute("update reservation_holds set released_at=%s, release_reason='paid' where reservation_id=%s and released_at is null", (n, r['id']))
+                conn.execute("update coupon_redemptions set status='redeemed' where reservation_id=%s", (r['id'],))
+                recompute_queue(conn, r['console_id'])
+                return 'confirmed'
+        except psycopg.errors.ExclusionViolation:
+            physically_available = False
+    if physically_available and r['status'] in ('pending_payment', 'expired'):
         still_ok = not overlaps_maintenance and r['starts_at'] > n and not any(
             bs < r['blocked_until'] and be > r['starts_at'] for bs, be in _busy(conn, r['console_id'], r['starts_at'], r['blocked_until'], r['id']))
         a = conn.execute("select * from console_game_assignments where id=%s and status='active'", (r['assignment_id'],)).fetchone()

@@ -17,13 +17,17 @@ import { dateTime, money } from '@/lib/format';
 import { DataTable, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
+function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
+  return c.current_assignments?.map((a) => a.title).join(', ') || c.current_assignment?.title || '—';
+}
+
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
   publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[] };
   owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
-  last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; active_session: { id: string } | null;
+  last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
   pairing: { status: string } | null; method_history?: { id: string; from_method: string; to_method: string; reason: string; created_at: string }[];
   operating_starts_at?: string | null; operating_ends_at?: string | null;
   hours?: { weekday: number; opens_at: string; closes_at: string }[] };
@@ -573,7 +577,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         )], ['Resultado', (r) => <StatusPill status={String(r.result)} />],
           ['Simulado', (r) => (r.simulated ? 'sim' : 'não')], ['Mensagem', (r) => String(r.message)], ['Quando', (r) => dateTime(String(r.run_at))]]} />
         <p className="small muted">Telemetria: {c.last_health ? `${c.last_health.status} · FPS ${c.last_health.fps ?? 'não disponível'} · RTT ${c.last_health.rtt_ms ?? 'não disponível'} · bitrate ${c.last_health.bitrate_kbps ?? 'não disponível'} · ${dateTime(String(c.last_health.checked_at))}${c.last_health.simulated ? ' (simulado)' : ''}` : 'sem amostras'}</p>
-        <p className="small muted">Jogo vinculado agora: {c.current_assignment ? `${c.current_assignment.title} até ${dateTime(c.current_assignment.ends_at)}` : 'nenhum'} · Sessão ativa: {c.active_session ? 'sim' : 'não'} · Pareamento: {c.pairing?.status || '—'}</p>
+        <p className="small muted">Jogos vinculados agora: {currentGames(c)} · Sessão ativa: {c.active_session ? 'sim' : 'não'} · Pareamento: {c.pairing?.status || '—'}</p>
       </ConsoleSection>
 
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
@@ -628,7 +632,7 @@ export function consoleTabs(c: AdminConsole | null, { onboarding = false, public
     { title: 'Dados do console', icon: Gamepad2, hint: c ? `${c.code} · ${c.platform_code}` : 'Código, nome e plataforma', done: !!c },
     { title: 'Método de conexão e transmissão', icon: Radio, hint: conn && conn.method !== 'unconfigured' ? conn.method_label ?? 'Configurado' : 'Não configurado',
       done: !!conn && conn.method !== 'unconfigured' },
-    { title: 'Vínculo de jogos', icon: Link2, hint: c?.current_assignment ? `Agora: ${c.current_assignment.title}` : 'Jogos e períodos' },
+    { title: 'Vínculo de jogos', icon: Link2, hint: c ? `Agora: ${currentGames(c)}` : 'Jogos e períodos' },
     { title: 'Horário de funcionamento', icon: CalendarClock, hint: c?.hours?.length || c?.operating_starts_at ? 'Configurado' : 'Sem restrição' },
     { title: 'Testes e diagnóstico', icon: FlaskConical, hint: conn?.validated_at ? 'Validado' : 'Pendente', done: !!conn?.validated_at },
     { title: 'Detectar jogo no console', icon: ScanSearch, hint: 'Código e print' },
@@ -741,7 +745,7 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
       ['Áudio', connection.audio_enabled ? 'Ativado' : 'Desativado'], ['Baixa latência', connection.low_latency ? 'Ativada' : 'Desativada'],
     ] },
     { title: 'Disponibilidade e diagnóstico', rows: [
-      ['Jogo vinculado agora', c.current_assignment?.title ?? '—'], ['Sessão ativa', c.active_session ? 'Sim' : 'Não'],
+      ['Jogos vinculados agora', currentGames(c)], ['Sessão ativa', c.active_session ? 'Sim' : 'Não'],
       ['Período de operação', c.operating_starts_at && c.operating_ends_at
         ? `${dateTime(c.operating_starts_at)} a ${dateTime(c.operating_ends_at)}` : 'Sem período específico'],
       ['Última validação', dateTime(connection.validated_at)],
@@ -785,7 +789,7 @@ export default function Consoles({ registration = false }: { registration?: bool
       <section className="card"><h2>Consoles cadastrados</h2><DataTable rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
-        ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogo agora', (r) => String((r.current_assignment as { title?: string })?.title || '—')],
+        ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
         ['Ações', (r) => <div className="row">
           <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
           <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
