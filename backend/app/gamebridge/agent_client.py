@@ -129,7 +129,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def send_input(self, ref, session_id, command):
         from ..services.profile_guard import enabled
         extra = {'generation': ref.settings.get('profile_generation')} if enabled(ref) else {}
-        return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command), **extra}))
+        return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command),
+                        'input_policy': ref.settings.get('input_policy', {}), **extra}))
 
     def revoke_input(self, ref, session_id): return self._res(self._call(ref, 'input/revoke', {'session_id': session_id}))
 
@@ -137,7 +138,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         from ..services.profile_guard import require_live
         require_live(self, ref, session_id)
         # O agente coleta os candidatos de rede (STUN) antes de responder: pode levar alguns segundos.
-        return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps},
+        return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps,
+                        'input_policy': ref.settings.get('input_policy', {})},
                                     timeout=40.0))
     def disconnect(self, ref): return self._res(self._call(ref, 'disconnect'))
     def health_check(self, ref): return self._res(self._call(ref, 'health'))

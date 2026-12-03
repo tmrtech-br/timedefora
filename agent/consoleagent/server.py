@@ -205,7 +205,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if not r.media_allowed(sid, generation):
                     return _error(403, 'input_revoked', 'Sessão interrompida: refaça o preparo seguro.')
                 options['media_allowed'] = lambda: r.media_allowed(sid, generation)
-            on_input = (lambda cmd: r.input(sid, cmd, generation=generation)) if options else (lambda cmd: r.input(sid, cmd))
+            policy = body.get('input_policy')
+            share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
+            on_input = r.bind_input_channel(sid, share_button_enabled=share_enabled,
+                                            generation=generation if options else None)
             answer, msg = await hub.answer(console_id, sid, offer, r.link,
                                            on_input=on_input, **options)
         except WebRtcUnavailable as e:
@@ -286,10 +289,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                            'streaming' if state['streaming'] else 'stopped', state)
         if action == 'input':
             try:
-                if cfg.screen_guard_enabled:
-                    r.input(sid, body.get('command') or {}, generation=body.get('generation'))
-                else:
-                    r.input(sid, body.get('command') or {})
+                policy = body.get('input_policy')
+                share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
+                r.input(sid, body.get('command') or {}, generation=body.get('generation'),
+                        share_button_enabled=share_enabled)
             except PermissionError as e:
                 code = 'blocked_command' if 'bloqueado' in str(e) else 'input_revoked'
                 return _error(403, code, str(e))

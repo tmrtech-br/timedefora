@@ -14,6 +14,7 @@ from ..core import security, timeutil
 from ..core.db import audit_event, insert, tx
 from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
+from ..gamebridge.contract import validate_command
 from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
@@ -178,7 +179,9 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         t = _token_session(conn, session_id, token)
         s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
         ref = profile_guard.bind_session(console_ref(conn, t['console_id']), s)
-        max_kbps = int(get_settings(conn).get('player_video_max_kbps') or 4000)   # Parâmetros do painel
+        policy = get_settings(conn)
+        ref.settings['input_policy'] = {'share_button_enabled': policy.get('share_button_enabled') is True}
+        max_kbps = int(policy.get('player_video_max_kbps') or 4000)   # Parâmetros do painel
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
     if offer.get('device_family') in ('ios', 'android', 'desktop'):
@@ -206,10 +209,17 @@ def send_input(session_id, token: str, command: dict) -> dict:
     security.rate_limit(f'input:{session_id}', 3600, 60)  # ~60 comandos/s (botões + analógicos)
     with tx() as conn:
         t = _token_session(conn, session_id, token)
-        if str((command or {}).get('name', '')).lower() == 'share' and not get_settings(conn).get('share_button_enabled', False):
+        try:
+            command = validate_command(command)
+        except AdapterError as e:
+            raise AppError(400, e.code, e.message)
+        uses_share = command.get('name') == 'share' or 'share' in command.get('buttons', ())
+        share_enabled = uses_share and get_settings(conn).get('share_button_enabled') is True
+        if uses_share and not share_enabled:
             raise AppError(400, 'blocked_command', 'O botão Share está bloqueado nesta plataforma.')
         s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
         ref = profile_guard.bind_session(console_ref(conn, t['console_id']), s)
+        ref.settings['input_policy'] = {'share_button_enabled': share_enabled}
     adapter = get_adapter(ref.method)
     try:
         try:
