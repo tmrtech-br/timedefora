@@ -10,11 +10,11 @@ import {
 import LaunchScripts from '@/components/LaunchScripts';
 import { Alert, Field, FieldHelp, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { del, get, patch, post, put } from '@/lib/api';
+import { del, get, patch, post, put, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import { DataTable, fromLocalInput, useAction, useConfirm } from './common';
+import { DataTable, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -120,16 +120,28 @@ function ConsoleDateTime({ label, value, min, onChange }: {
   </div>;
 }
 
+function formatAssignmentError(error: unknown): string {
+  const apiError = error as Partial<ApiError>;
+  const message = apiError.message || 'Não foi possível vincular o jogo.';
+  const fields = apiError.fields && Object.keys(apiError.fields).length
+    ? ' Corrija: ' + Object.entries(apiError.fields).map(([k, v]) => `${FIELD_LABELS[k] || k} (${String(v).replace(/^Valor inválido\.?$/, 'valor inválido ou não preenchido').replace(/^Campo obrigatório\.?$/, 'obrigatório')})`).join(' · ') + '.'
+    : '';
+  return message + fields;
+}
+
 function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string; onChange: () => void }) {
   const { me } = useAuth();
   const [confirm, confirmDialog] = useConfirm();
   const [window, setWindow] = useState(EMPTY_WINDOW);
   // Remonta o formulário após salvar: zera o estado "tocado" dos campos obrigatórios.
   const [formKey, setFormKey] = useState(0);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
   const assignments = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
   const { run, msg, busy } = useAction();
+  useEffect(() => { setLinkError(null); }, [c.id]);
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
@@ -137,17 +149,24 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   return <ConsoleSection group={group} title="Vínculo de jogos" summary={assignments.data?.length ? `${assignments.data.length} vínculo(s)` : 'Sem vínculos'}>
     {confirmDialog}
     {msg}
-    <form key={formKey} className="stack" onSubmit={(e) => {
+    <form key={formKey} className="stack" onSubmit={async (e) => {
       e.preventDefault();
-      if (!validWindow) return;
-      void run(async () => {
+      if (!validWindow || linking) return;
+      setLinking(true);
+      setLinkError(null);
+      try {
         await post('/admin/assignments', { console_id: c.id, game_id: window.game_id,
           starts_at: fromLocalInput(window.starts_at), ends_at: fromLocalInput(window.ends_at) });
         setWindow(EMPTY_WINDOW);
         setFormKey((k) => k + 1);
         void assignments.reload();
         onChange();
-      }, 'Jogo vinculado.');
+        void run(async () => {}, 'Jogo vinculado.');
+      } catch (error) {
+        setLinkError(formatAssignmentError(error));
+      } finally {
+        setLinking(false);
+      }
     }}>
       <div className="stack">
         <Field label="Jogo" required><select required value={window.game_id} onChange={(e) => setWindow({ ...window, game_id: e.target.value })}>
@@ -156,11 +175,12 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
         <ConsoleDateTime label="inicial" value={window.starts_at} onChange={(starts_at) => setWindow({ ...window, starts_at })} />
         <ConsoleDateTime label="final" value={window.ends_at} min={window.starts_at || undefined} onChange={(ends_at) => setWindow({ ...window, ends_at })} />
       </div>
-      <div><button className="btn primary" disabled={busy || !window.game_id || !validWindow}>Vincular jogo</button></div>
+      <div><button className="btn primary" disabled={busy || linking || !window.game_id || !validWindow}>Vincular jogo</button></div>
+      {linkError && <Alert inline kind="error">{linkError}</Alert>}
     </form>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => r.game_title ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
-        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy}
+        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy || linking}
           aria-label={`Excluir vínculo de ${r.game_title} no console ${c.name}`} onClick={async () => {
             if (!await confirm({ title: 'Excluir vínculo de jogo', danger: true, confirm: 'Excluir vínculo',
               message: <>Excluir o vínculo de <strong>{r.game_title}</strong> no console <strong>{c.name}</strong> ({c.code}),
