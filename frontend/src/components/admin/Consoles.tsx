@@ -183,6 +183,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const pinId = useId();
   const [basic, setBasic] = useState({ platform_code: c.platform_code, name: c.name, model: c.model, serial_number: c.serial_number || '', location: c.location, description: c.description });
   const [pairCode, setPairCode] = useState('');
+  const [rePair, setRePair] = useState(false);
   const [runId, setRunId] = useState<string>();
   const [requestedTest, setRequestedTest] = useState<string>();
   const [cancelRequested, setCancelRequested] = useState(false);
@@ -205,6 +206,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const openingValid = !Object.values(opening).some(Boolean) || Boolean(openingStart && openingEnd && openingStart < openingEnd);
   useEffect(() => {
     setDiagNotice(undefined);
+    setPairCode('');
+    setRePair(false);
   }, [c.id]);
   useEffect(() => {
     if (!activeRun || !['completed', 'failed', 'cancelled'].includes(activeRun.status)) return;
@@ -245,7 +248,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     setDiagNotice(undefined);
     void run(async () => {
       try {
-        const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code: pairCode || null, test_type });
+        const code = pinLocked ? null : (pairCode || null);
+        const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code, test_type });
         setRequestedTest(test_type);
         setCancelError(undefined);
         setFinishedRun(undefined);
@@ -265,7 +269,15 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const needsPin = savedMethod === 'remote_play_direct' ||
     (savedMethod === 'remote_play_native' && savedRoute === 'lan') ||
     (savedMethod === 'remote_play_chiaki' && !usesPsn);
-  const testsDisabled = busy || Boolean(runId) || savedMethod === 'unconfigured' || (needsPin && pairCode.length !== 8);
+  const paired = c.pairing?.status !== 'revoked' && (
+    c.pairing?.status === 'paired' ||
+    c.connection.connection_status === 'online' ||
+    Boolean(c.connection.validated_at) ||
+    Boolean(c.tests?.some((t) => t.test_type === 'connection' && t.result === 'passed'))
+  );
+  const pinLocked = needsPin && paired && !rePair;
+  const pinRequired = needsPin && (!paired || rePair);
+  const testsDisabled = busy || Boolean(runId) || savedMethod === 'unconfigured' || (pinRequired && pairCode.length !== 8);
   const canSetOwnerAgent = Boolean(c.owner_user_id && !c.is_published && me?.roles.includes('superadmin'));
   const info = methods?.find((x) => x.method === m);
   const set = (k: string, v: unknown) => setCfg({ ...cfg, [k]: v });
@@ -450,6 +462,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
                 autoComplete="one-time-code"
                 autoCapitalize="none"
                 spellCheck={false}
+                disabled={pinLocked}
                 value={pairCode}
                 aria-describedby={`${pinId}-count ${pinId}-hint`}
                 placeholder="12345678"
@@ -472,9 +485,36 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
                 {pairCode.length}/8
               </span>
             </div>
-            <span id={`${pinId}-hint`} className="dim small console-pin-hint">
-              No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.
-            </span>
+            {pinLocked ? (
+              <div className="row">
+                <span id={`${pinId}-hint`} className="dim small console-pin-hint">
+                  Console já pareado. Os testes estão liberados sem PIN.
+                </span>
+                <button type="button" className="btn sm" onClick={() => setRePair(true)}>
+                  Parear novamente
+                </button>
+              </div>
+            ) : (
+              <div className="row">
+                <span id={`${pinId}-hint`} className="dim small console-pin-hint">
+                  {paired
+                    ? 'No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.'
+                    : 'No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. O PIN é necessário para liberar os testes.'}
+                </span>
+                {paired && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      setRePair(false);
+                      setPairCode('');
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
         <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
@@ -509,7 +549,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </li>)}</ul>
         </details>}
         <div className="row">{TESTS.filter(([test]) => test !== 'psn_auth' || usesPsn).map(([t, l]) =>
-          <button key={t} className="btn sm" disabled={testsDisabled || (t === 'pair' && usesPsn)}
+          <button key={t} className="btn sm" disabled={testsDisabled || (t === 'pair' && (usesPsn || pinLocked))}
             onClick={() => queueDiagnostic(t)}>{l}</button>)}</div>
         <div className="spread"><h3 style={{ margin: 0 }}>Histórico de testes</h3>
           <button className="btn sm" disabled={busy || (!c.tests?.length && !finishedRun)} title="Apaga o histórico exibido e preserva as validações"
