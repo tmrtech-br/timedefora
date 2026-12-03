@@ -71,6 +71,18 @@ PS5_HOME_BLOCKED = PS4_HOME_BLOCKED + (
 )
 
 
+def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
+    """Reconhece somente o toast de conexão, sem autorizar qualquer entrada."""
+    for start in range(len(lines)):
+        for end in (start + 1, start + 2):
+            notice = ' '.join(lines[start:end]).strip()
+            if not re.fullmatch(r'[\w-]{1,32}\s+se conectou pelo uso\s+remoto\.?', notice, re.IGNORECASE):
+                continue
+            remaining = normalize(' '.join([focus, *lines[:start], *lines[end:]]))
+            return not any(word in remaining for word in PS5_HOME_BLOCKED)
+    return False
+
+
 def crop_region(image, region):
     w, h = image.size
     return image.crop(tuple(int(v * size) for v, size in zip(region, (w, h, w, h))))
