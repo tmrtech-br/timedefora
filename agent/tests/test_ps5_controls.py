@@ -1,5 +1,7 @@
 """MEL-0051: capturas recortadas e comandos simulados; nunca conecta ao console."""
 from pathlib import Path
+import json
+import re
 from itertools import chain, repeat
 from types import SimpleNamespace as NS
 
@@ -12,6 +14,13 @@ from consoleagent.media import Frame
 from consoleagent.runtime import ConsoleRuntime
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'ps5'
+
+
+@pytest.fixture(autouse=True)
+def control_logs(monkeypatch, tmp_path):
+    root = tmp_path / 'control-logs'
+    monkeypatch.setattr(server, 'CONTROL_LOG_ROOT', root)
+    return root
 
 
 def home(index=0):
@@ -142,6 +151,94 @@ def settling_clock(monkeypatch):
     monkeypatch.setattr(server.time, 'sleep', sleep)
     monkeypatch.setattr(server.time, 'monotonic', lambda: clock.now)
     return clock
+
+
+@pytest.mark.parametrize('failed', ['residuo', 'foco', 'menu'])
+@pytest.mark.parametrize('size', [(1280, 720), (1920, 1080)])
+def test_failed_ps5_return_saves_only_measured_crops(monkeypatch, control_logs, failed, size):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    settling_clock(monkeypatch)
+    frames = []
+    original_frame = runtime.link.frame
+    def frame():
+        capture = original_frame()
+        capture.image = capture.image.resize(size)
+        frames.append(capture.image.copy())
+        return capture
+    runtime.link.frame = frame
+    # OCR de cada captura, independente do estado atual do controle.
+    def focus(image, platform):
+        index = next(i for i, captured in enumerate(captures) if captured is image)
+        return 'Store' if index == 2 or (failed == 'foco' and index >= 3) else 'Boas-vindas'
+    captures = []
+    def tracked_frame():
+        capture = frame()
+        captures.append(capture.image)
+        return capture
+    runtime.link.frame = tracked_frame
+    monkeypatch.setattr(vision, 'focused_name', focus)
+    monkeypatch.setattr(vision, 'ps5_home_screen', lambda image, *args:
+                        not (failed == 'menu' and any(image is item for item in captures[3:])))
+    measurements = chain([0.0, 16.89], repeat(4.38 if failed == 'residuo' else 0.0))
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['data']['samples'][0]['return_recaptures'] == 6
+    folders = list(control_logs.iterdir())
+    assert len(folders) == 1
+    folder = folders[0]
+    assert re.fullmatch(r'control-\d{8}-\d{6}', folder.name)
+    assert {p.name for p in folder.iterdir()} == {'antes.png', 'depois.png', 'volta.png', 'info.json'}
+    box = tuple(int(value * size[i % 2]) for i, value in enumerate(vision.PS5_CONTROL_REGION))
+    for filename, image in [('antes.png', frames[1]), ('depois.png', frames[2]), ('volta.png', frames[-1])]:
+        expected = image.crop(box)
+        with Image.open(folder / filename) as saved:
+            assert saved.size == expected.size
+            assert saved.tobytes() == expected.tobytes()
+    info = json.loads((folder / 'info.json').read_text(encoding='utf-8'))
+    assert info['idle'] == 0.0
+    assert info['changed'] == 16.89
+    assert info['returned'] == (4.38 if failed == 'residuo' else 0.0)
+    assert info['focus'] == {'idle': 'boas vindas', 'changed': 'store',
+                             'returned': 'store' if failed == 'foco' else 'boas vindas'}
+    assert info['failed_conditions'] == [failed]
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+@pytest.mark.parametrize('platform,returns,responds', [
+    ('PS5', True, True), ('PS5', True, False), ('PS4', True, True), ('PS4', False, True),
+])
+def test_control_crops_not_saved_without_failed_ps5_return(monkeypatch, control_logs, platform, returns, responds):
+    runtime, state = setup(monkeypatch, returns=returns, responds=responds)
+    settling_clock(monkeypatch)
+    runtime._target.platform = platform
+    monkeypatch.setattr(vision, 'ps4_home_screen', lambda *args: True)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert result['ok'] is (returns and responds)
+    assert not control_logs.exists()
+
+
+@pytest.mark.parametrize('stage', ['mkdir', 'png', 'json'])
+def test_control_crop_disk_errors_do_not_change_result(monkeypatch, control_logs, stage):
+    runtime, state = setup(monkeypatch, returns=False)
+    settling_clock(monkeypatch)
+    attempts = []
+    def disk_error(*args, **kwargs):
+        attempts.append(stage)
+        raise OSError('disco indisponivel')
+    if stage == 'mkdir':
+        monkeypatch.setattr(Path, 'mkdir', disk_error)
+    elif stage == 'png':
+        monkeypatch.setattr(Image.Image, 'save', disk_error)
+    else:
+        monkeypatch.setattr(Path, 'write_text', disk_error)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert 'deslocamento repet' in result['message']
+    assert result['data']['samples'][0]['return_recaptures'] == 6
+    assert attempts == [stage]
+    assert state.calls == ['dpad_right', 'dpad_left']
 
 
 @pytest.mark.parametrize('unsettled', ['residue', 'focus', 'menu'])

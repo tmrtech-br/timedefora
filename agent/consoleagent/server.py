@@ -11,7 +11,10 @@ import threading
 from .telemetry import event
 import importlib.util
 import logging
+import json
 import time
+from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 from collections.abc import Callable
 
@@ -29,6 +32,7 @@ from .psn_routes import create_psn_router
 from .webrtc import WebRtcHub, WebRtcUnavailable
 
 log = logging.getLogger('consoleagent')
+CONTROL_LOG_ROOT = Path(__file__).resolve().parents[1] / 'logs'
 
 
 def _result(ok: bool, message: str, state: str | None = None, data: dict | None = None) -> dict:
@@ -485,6 +489,37 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 and focus_name(capture.image) == focus
                 and (platform != 'PS5' or home_screen(capture.image, focus)))
 
+    def save_failed_return():
+        # Evidência auxiliar: nunca altera a medição, os comandos ou a resposta.
+        try:
+            captures = {'idle': idle, 'changed': after, 'returned': restored}
+            names = {key: focus_name(capture.image) if capture.image is not None else ''
+                     for key, capture in captures.items()}
+            failed = []
+            if (not restored.ok or restored.image is None or returned is None or changed is None
+                    or returned > min(2.5, changed * 0.2)):
+                failed.append('residuo')
+            if names['returned'] != focus:
+                failed.append('foco')
+            if restored.image is None or not home_screen(restored.image, focus):
+                failed.append('menu')
+            # Mesmas coordenadas inteiras de media.motion; nunca persistir o quadro inteiro.
+            crops = {}
+            for key, capture in captures.items():
+                w, h = capture.image.size
+                left, top, right, bottom = region
+                crops[key] = capture.image.crop((int(left * w), int(top * h),
+                                                 int(right * w), int(bottom * h)))
+            folder = CONTROL_LOG_ROOT / datetime.now().strftime('control-%Y%m%d-%H%M%S')
+            folder.mkdir(parents=True, exist_ok=False)
+            for key, filename in [('idle', 'antes'), ('changed', 'depois'), ('returned', 'volta')]:
+                crops[key].save(folder / f'{filename}.png', format='PNG')
+            info = {'idle': noise, 'changed': changed, 'returned': returned,
+                    'focus': names, 'failed_conditions': failed, 'region': region}
+            (folder / 'info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
+        except Exception:
+            pass  # Disco/OCR indisponível não pode mudar o diagnóstico.
+
     btn = (cfg.control_test_button or '').strip().lower()
     back = {'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
     data['button'] = btn
@@ -548,6 +583,8 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                                 if restored.ok and restored.image is not None else None)
                     sample['return_motion'] = returned
                     return_ok = return_confirmed(restored, returned, changed)
+                if not return_ok:
+                    save_failed_return()
             # PS5 pode redesenhar contornos ao voltar; o resíduo deve ser pequeno
             # tanto em valor absoluto quanto em relação ao deslocamento provado.
             if (not after.ok or not return_ok or changed is None
