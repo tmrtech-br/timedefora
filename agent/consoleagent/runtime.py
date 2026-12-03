@@ -1218,7 +1218,10 @@ class ConsoleRuntime:
             by_name = bool(game.get('detect') or game.get('by_name'))
             r = None
             if t.platform == 'PS4':
-                r = self._ps4_direct(t, j, game, state, lan, progress)
+                if getattr(self.cfg, 'ps4_direct_launch_enabled', False):
+                    r = self._ps4_direct(t, j, game, state, lan, progress)
+                else:
+                    log.info('abertura direta PS4: não tentada (chave desligada)')
             if cloud_enabled:
                 from .cloud_launch import CloudLaunchError
                 from .presence_app import AppPresence
