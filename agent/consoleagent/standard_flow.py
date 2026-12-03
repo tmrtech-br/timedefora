@@ -370,6 +370,162 @@ def _ps5_read_screen(screen, sleep, clock):
         sleep(2)
 
 
+PS5_HOME_HOLD_SECONDS = 1.5
+
+
+def _ps5_snapshot(screen, sleep, clock):
+    from .vision import ps5_screen
+    image = None
+    try:
+        image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock)
+        if image is not None:
+            return ps5_screen(image, focus, lines), focus, image
+    except FlowError:
+        raise
+    except Exception:
+        pass
+    raise PS5FlowError('PS5: tela inicial de Jogos e foco não reconhecidos.', image)
+
+
+def _ps5_home(screen, sleep, clock):
+    kind, focus, image = _ps5_snapshot(screen, sleep, clock)
+    if kind != 'home':
+        raise PS5FlowError('PS5: tela inicial de Jogos e foco não reconhecidos.', image)
+    return focus
+
+
+def close_ps5_game(pad, app, target, screen, *, sleep=time.sleep, clock=time.monotonic,
+                   timeout=25.0):
+    """PS longo → home/jogo confirmado → Options → seleção lida → X.
+
+    O término só é confirmado por home e presença online sem aplicativo.
+    Uma leitura ausente/offline jamais é evidência de encerramento.
+    """
+    from .vision import ps5_title_matches, ps5_close_focused
+    if not target or is_app(target):
+        raise PS5FlowError('PS5: jogo a fechar não identificado.')
+    _ps5_read_screen(screen, sleep, clock)
+    pad.press('ps', PS5_HOME_HOLD_SECONDS)
+    sleep(2)
+    if not ps5_title_matches(_ps5_home(screen, sleep, clock), target):
+        raise PS5FlowError('PS5: foco não corresponde ao jogo a fechar; Options não enviado.')
+    _tap(pad, 'options', sleep, 1)
+    try:
+        image, _, _, _ = _ps5_read_screen(screen, sleep, clock)
+        selected = ps5_close_focused(image)
+    except FlowError:
+        raise
+    except Exception:
+        selected = False
+    if not selected:
+        _tap(pad, 'circle', sleep)
+        raise PS5FlowError('PS5: foco em Fechar jogo não comprovado; menu cancelado sem X.')
+    _tap(pad, 'cross', sleep, 2)
+    deadline = clock() + timeout
+    while clock() <= deadline:
+        p = _app_read(app)
+        if p and p.online is True and not p.title_id and not p.title_name:
+            kind, focus, _ = _ps5_snapshot(screen, sleep, clock)
+            if kind == 'home' and ps5_title_matches(focus, target):
+                return
+        sleep(2)
+    raise PS5FlowError('PS5: presença PS App não confirmou o fechamento do jogo.')
+
+
+def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
+                     progress, max_tiles, launch_timeout, screen_timeout, settle, references):
+    from .vision import normalize, ps5_title_matches
+    seen = []
+    limit = max(1, min(15, max_tiles))
+    steps = limit + MAX_APPS
+
+    def anchor():
+        focus = _ps5_home(screen, sleep, clock)
+        repeats = 0
+        for _ in range(steps):
+            previous = normalize(focus)
+            _tap(pad, 'dpad_left', sleep)
+            focus = _ps5_home(screen, sleep, clock)
+            repeats = repeats + 1 if normalize(focus) == previous else 0
+            if repeats >= 2:
+                if normalize(focus) in {'playstation plus', 'playstation store', 'ps plus', 'ps store', 'store'}:
+                    return
+                break
+        raise PS5FlowError('PS5: começo da fileira não confirmado.')
+
+    def blocked(name):
+        return is_app(name) or normalize(name) in {
+            'store', 'ps store', 'ps plus', 'boas vindas', 'welcome', 'welcome hub',
+            'galeria de midia', 'media gallery', 'game library', 'explorar', 'explore',
+            'jogos', 'games', 'midia', 'media', 'game base',
+        }
+
+    def empty_presence():
+        p = _app_read(app)
+        if p is None or p.online is not True:
+            raise PS5FlowError('PS5: presença PS App indisponível para reconhecer por código.')
+        return p
+
+    try:
+        before = empty_presence()
+        if before.title_id or before.title_name:
+            close_ps5_game(pad, app, before.title_name, screen, sleep=sleep, clock=clock, timeout=launch_timeout)
+        kind, _, _ = _ps5_snapshot(screen, sleep, clock)
+        if kind == 'control':
+            _tap(pad, 'circle', sleep, 1)
+        anchor()
+        candidates, visited = [], set()
+        for _ in range(steps):
+            focus = _ps5_home(screen, sleep, clock)
+            name = normalize(focus)
+            if name in visited:
+                break
+            visited.add(name)
+            if not blocked(focus):
+                candidates.append(focus)
+                if len(candidates) >= limit:
+                    break
+            _tap(pad, 'dpad_right', sleep)
+        candidates.sort(key=lambda name: (not ps5_title_matches(name, target), not names_match(name, target)))
+        for tile, candidate in enumerate(candidates, 1):
+            anchor()
+            for _ in range(steps):
+                if ps5_title_matches(_ps5_home(screen, sleep, clock), candidate):
+                    break
+                _tap(pad, 'dpad_right', sleep)
+            else:
+                raise PS5FlowError('PS5: jogo saiu da fileira durante o reconhecimento.')
+            before = empty_presence()
+            if before.title_id or before.title_name:
+                raise PS5FlowError('PS5: aplicativo aberto antes do reconhecimento; busca interrompida.')
+            if not ps5_title_matches(_ps5_home(screen, sleep, clock), candidate) or blocked(candidate):
+                raise PS5FlowError('PS5: foco mudou antes da abertura por código.')
+            progress(f'reconhecendo jogo pelo código (ícone {tile})')
+            _tap(pad, 'cross', sleep, 2)
+            deadline = clock() + launch_timeout
+            opened = None
+            while clock() < deadline:
+                p = empty_presence()
+                if p.title_id and p.title_name:
+                    opened = p
+                    break
+                sleep(2)
+            if opened is None:
+                raise PS5FlowError('PS5: PS App não informou o código do jogo; nenhum outro X enviado.')
+            seen.append({'title_id': opened.title_id, 'title_name': opened.title_name})
+            if opened.title_id == expected:
+                result = _ps5_confirm(pad, app, before, frame_ok, expected, opened.title_name, screen,
+                                      sleep, clock, progress, tile, settle, launch_timeout,
+                                      screen_timeout, False, references)
+                result.seen = seen
+                return result
+            close_ps5_game(pad, app, opened.title_name, screen, sleep=sleep, clock=clock, timeout=launch_timeout)
+        raise PS5FlowError(f'PS5: código {expected} ausente entre os jogos da fileira (até {limit} jogos).')
+    except FlowError as error:
+        error.seen = seen
+        raise
+
+
 def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, progress,
               max_tiles, settle, launch_timeout, detect, safe_screen, verify_profile,
               app_presence_enabled=False, app_presence=None, screen_timeout=120.0, game_references=()):
@@ -390,6 +546,10 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         raise PS5FlowError('PS5: informe o nome do jogo e disponibilize a leitura da tela inicial.')
     if safe_screen and (detect or verify_profile is None):
         raise PS5FlowError('Inconclusivo: confirme o perfil exclusivo antes de abrir o jogo no PS5.')
+
+    if detect and expected and app_presence_enabled:
+        return _ps5_detect_code(pad, app_presence, expected, target, screen, frame_ok, sleep, clock,
+                                progress, max_tiles, launch_timeout, screen_timeout, settle, game_references)
 
     def snapshot():
         image = None

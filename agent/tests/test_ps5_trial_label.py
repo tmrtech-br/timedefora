@@ -1,0 +1,85 @@
+"""Rótulo Avaliação cortado: somente strings e imagens sintéticas."""
+import pytest
+
+from consoleagent import vision
+from consoleagent.presence import Presence
+from consoleagent.standard_flow import PS5FlowError
+from test_ps5_launch import PS5, capture, run, synthetic_control_reference
+
+
+TARGET = "Tom Clancy's Rainbow Six Siege"
+FOCUSES = [
+    'tom clancy s rainbow six siegezll vati lad',
+    'tom clancy s rainbow six siegeill vati lad',
+]
+LINES = [
+    'tom clancy s rainbow six siegez l vati 3a8',
+    'tom clancy s rainbow six siegeb l vati 3a8',
+]
+
+
+@pytest.mark.parametrize('focus', FOCUSES)
+@pytest.mark.parametrize('line', LINES)
+def test_trial_label_ocr_agrees_and_recognizes_home(monkeypatch, focus, line):
+    assert vision._ps5_home_title_agrees(focus, line)
+    assert vision._ps5_home_title_agrees(line, focus)
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), focus, ['Jogos', 'Mídia', line]) == 'home'
+
+
+@pytest.mark.parametrize('focus', FOCUSES + LINES)
+def test_trial_focus_matches_only_exact_registered_title(focus):
+    assert vision.ps5_title_matches(focus, TARGET)
+    for other in ['Gran Turismo 7', TARGET + ' 2', TARGET + ' X', TARGET + ' Deluxe',
+                  "Tom Clancy's Rainbow Six Extraction", "Tom Clancy's Rainbow Six"]:
+        assert not vision.ps5_title_matches(focus, other)
+
+
+@pytest.mark.parametrize('name,line', [
+    (FOCUSES[0], LINES[0].replace('siege', 'siege 2')),
+    (FOCUSES[0].replace('siege', 'siege 2'), LINES[0].replace('siege', 'siege 3')),
+    (FOCUSES[0], LINES[0].replace('siege', 'siege extraction')),
+    (FOCUSES[0].replace('siege', 'siege deluxe'), LINES[0].replace('siege', 'siege ultimate')),
+    ('synthetic galactic adventure part 7', 'synthetic galactic adventure part 8'),
+    ('jogozll vati lad', 'jogob l vati 3a8'),
+])
+def test_shared_prefix_does_not_hide_other_title(name, line):
+    assert not vision._ps5_home_title_agrees(name, line)
+    assert not vision._ps5_home_title_agrees(line, name)
+    assert not vision.ps5_title_matches(name, line)
+
+
+@pytest.mark.parametrize('name,line', [
+    ('synthetic galactic adventure deluxe', 'synthetic galactic adventure deluxe plus'),
+    ('synthetic galactic adventure part ii', 'synthetic galactic adventure part iii'),
+    ('synthetic galactic adventure deluxe', 'synthetic galactic adventure delux'),
+    ('synthetic galactic adventure expedition', 'synthetic galactic adventure expeditio'),
+    ('synthetic galactic adventure expedition', 'synthetic galactic adventure expeditiom'),
+])
+def test_legacy_home_tail_tolerance_never_authorizes_title(name, line):
+    # A home já aceitava estes pares; identificação para X segue estrita.
+    assert vision._ps5_home_title_agrees(name, line)
+    assert vision._ps5_home_title_agrees(line, name)
+    assert not vision.ps5_title_matches(name, line)
+    assert not vision.ps5_title_matches(line, name)
+
+
+@pytest.mark.parametrize('suffix', ['zll vati outra', 'zll vati lad 2', ' deluxe', ' 2'])
+def test_unrecognized_or_extended_suffix_never_authorizes_input(suffix):
+    assert not vision.ps5_title_matches(vision.normalize(TARGET) + suffix, TARGET)
+
+
+@pytest.mark.parametrize('target', [TARGET, 'Gran Turismo 7', TARGET + ' 2', TARGET + ' Deluxe'])
+def test_open_sends_cross_only_for_exact_base_title(monkeypatch, target):
+    ps5 = PS5(row=['PlayStation Plus', 'PlayStation Store', FOCUSES[0]])
+    original = ps5.ocr
+    ps5.ocr = lambda image: ['Jogos', 'Mídia', LINES[0]] if (
+        image.size == (1280, 720) and ps5.kind == 'home' and ps5.focus == 2) else original(image)
+    ps5.read = lambda: Presence(True, ps5.running, TARGET if ps5.running else '')
+    if target == TARGET:
+        assert run(monkeypatch, ps5, target=target).title_name == TARGET
+        assert ps5.cross_names == [FOCUSES[0]]
+    else:
+        with pytest.raises(PS5FlowError, match='não encontrado'):
+            run(monkeypatch, ps5, target=target)
+        assert not ps5.cross_names
