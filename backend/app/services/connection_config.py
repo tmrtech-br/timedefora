@@ -7,7 +7,6 @@ A estrutura privada 075 só é usada com ps5_psn_enabled literalmente True.
 import uuid
 import re
 from fastapi.encoders import jsonable_encoder
-from psycopg import IntegrityError
 from psycopg.errors import DeadlockDetected, SerializationFailure
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -82,16 +81,16 @@ def release_connection(ref) -> None:
         pass
 
 
-def apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=None):
+def apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=None, only_if_changed=False):
     """Aplica atomicamente; conflitos concorrentes não expõem detalhes do banco."""
     try:
         return _apply_connection(cid, body, p, owner_user_id=owner_user_id,
-                                 approved_proposal=approved_proposal)
-    except (IntegrityError, DeadlockDetected, SerializationFailure):
+                                 approved_proposal=approved_proposal, only_if_changed=only_if_changed)
+    except (DeadlockDetected, SerializationFailure):
         raise conflict('connection_conflict', 'A configuração entrou em conflito. Recarregue antes de aplicar.') from None
 
 
-def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=None):
+def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=None, only_if_changed=False):
     body = body.model_copy(deep=True)
     snapshot, selection, announcement, fresh_options = _prepare_ps5(cid, body, owner_user_id, approved_proposal)
     if body.method not in ('unconfigured', 'remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'native_remote_play', 'hdmi_capture', 'simulated'):
@@ -208,6 +207,14 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
         connection_fields = ('method', 'agent_id', 'network_route', 'internal_host', 'console_identifier', 'psn_account_id', 'psn_device_uid')
         connection_changed = any(str(cfg.get(k) or '') != str(data.get(k) or '') for k in connection_fields)
         connection_changed = connection_changed or bool(selection) and str(cfg.get('ps5_selection_id')) != str(body.ps5_selection_id)
+        if only_if_changed and not connection_changed and all(cfg.get(k) == v for k, v in data.items()):
+            # Mesmo sem reaplicar, aprovação/proposta/versão/conta foram conferidas
+            # sob lock. PS5 também exige inventário atual antes de limpar a proposta.
+            if selection:
+                _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_id)
+            if owner_user_id is not None and approved_proposal is not None:
+                conn.execute("update consoles set owner_pending = owner_pending - 'connection' where id=%s", (cid,))
+            return {'ok': True, 'applied': False}
         _ensure_idle(conn, cid)
         if cfg['method'] != body.method:
             fut = future_paid(conn, console_id=cid)
@@ -247,7 +254,7 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
                      ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
     release_connection(previous)
-    return {'ok': True}
+    return {'ok': True, 'applied': True}
 
 
 def _signature(c, cfg):
@@ -318,8 +325,13 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
             if body.ps5_option_id or body.ps5_selection_id:
                 raise unprocessable('ps5_selection_invalid', 'Seleção PS5 só se aplica à rota nativa PS5 PSN.')
             return snapshot, None, None, []
+        if body.psn_device_uid:
+            # O payload legado com DUID bruto continua sendo erro de validação,
+            # inclusive com a chave desligada; nunca chega ao inventário privado.
+            raise unprocessable('validation_error', 'Selecione agente, conta e uma opção privada PS5.',
+                                fields={'network_route': 'Para PS5 pela PSN, utilize a seleção privada do console.'})
         require_ps5_psn(conn, ps5_discovery._CONTRACT)
-        if not body.agent_id or body.psn_device_uid or not body.psn_account_id:
+        if not body.agent_id or not body.psn_account_id:
             raise unprocessable('validation_error', 'Selecione agente, conta e uma opção privada PS5.')
         if bool(body.ps5_option_id) == bool(body.ps5_selection_id):
             raise unprocessable('ps5_selection_required', 'Informe uma única seleção privada PS5.')

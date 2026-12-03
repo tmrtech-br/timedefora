@@ -1131,11 +1131,9 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
                     reason='Configuração enviada pelo proprietário e aprovada pela equipe.')
         data['expected_version'] = cfg['version']
         conn_in = connection_config.ConnectionIn(**data)
-        changed = not cfg or any(cfg.get(k) != v for k, v in conn_in.model_dump(exclude={'reason', 'expected_version', 'ps5_option_id'}).items())
-        if changed or pending or ps5_psn:
-            connection_config.apply_connection(console_id, conn_in, p, owner_user_id=p.user_id,
-                                               approved_proposal=pending)
-            applied = True
+        result = connection_config.apply_connection(console_id, conn_in, p, owner_user_id=p.user_id,
+                                                    approved_proposal=pending, only_if_changed=True)
+        applied = result['applied']
     with tx(p.user_id) as conn:
         current = owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
         latest = one(conn, 'select version from console_connection_configs where console_id=%s', (console_id,))

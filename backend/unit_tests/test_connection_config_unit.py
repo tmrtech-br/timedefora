@@ -324,3 +324,70 @@ def test_initial_ps5_apply_persists_after_account_update(ps5, monkeypatch, sourc
         ps5.console['owner_pending'] = {'connection': proposal.copy()}
         apply(ps5, owner_user_id='owner', approved_proposal=proposal)
     assert calls == [CID]
+
+@pytest.mark.parametrize('error_type', ['IntegrityError', 'CheckViolation', 'ExclusionViolation'])
+def test_existing_integrity_errors_reach_original_handler(env, monkeypatch, error_type):
+    import psycopg
+    from psycopg import errors
+    cls = psycopg.IntegrityError if error_type == 'IntegrityError' else getattr(errors, error_type)
+    original = cls('synthetic-business-rule')
+    def fail(*args): raise original
+    monkeypatch.setattr(env.service, 'update', fail)
+    with pytest.raises(cls) as error: apply(env)
+    assert error.value is original
+
+
+def test_identical_approved_proposal_only_clears_pending(env):
+    proposal = {'resolution': env.body.resolution}
+    env.console['owner_pending'] = {'connection': proposal.copy(), 'other': {'keep': True}}
+    result = apply(env, owner_user_id='owner', approved_proposal=proposal, only_if_changed=True)
+    assert result['applied'] is False
+    assert not env.writes
+    assert env.cfg['version'] == 7
+    assert any("owner_pending = owner_pending - 'connection'" in sql for sql in env.sql)
+    assert not any('is_published=false' in sql for sql in env.sql)
+
+
+def test_identical_ps5_revalidates_inventory_without_reapplication(ps5):
+    ps5.cfg.update(resolution='720p', fps=30, codec='h264', bitrate_kbps=6000)
+    result = apply(ps5, only_if_changed=True)
+    assert result['applied'] is False
+    assert ps5.calls == ['announcement', 'inventory']
+    assert not ps5.writes
+
+@pytest.mark.parametrize('change', ['version', 'proposal', 'account', 'approval'])
+def test_identical_proposal_rechecks_context_before_clearing(env, monkeypatch, change):
+    proposal = {'resolution': env.body.resolution}
+    env.console['owner_pending'] = {'connection': proposal.copy()}
+    original = env.service._prepare_ps5
+    def prepare(*args):
+        snapshot = original(*args)
+        if change == 'version': env.cfg['version'] += 1
+        elif change == 'proposal': env.console['owner_pending'] = {'connection': {'resolution': '720p'}}
+        elif change == 'account': env.console['owner_requested_psn_account_id'] = UUID(int=99)
+        else: env.console['owner_review_status'] = 'changes_pending'
+        return snapshot
+    monkeypatch.setattr(env.service, '_prepare_ps5', prepare)
+    with pytest.raises(AppError):
+        apply(env, owner_user_id='owner', approved_proposal=proposal, only_if_changed=True)
+    assert not env.writes
+    assert not any("owner_pending = owner_pending - 'connection'" in sql for sql in env.sql)
+
+
+def test_identical_ps5_still_rejects_removed_device(ps5):
+    ps5.cfg.update(resolution='720p', fps=30, codec='h264', bitrate_kbps=6000)
+    ps5.inventory = []
+    with pytest.raises(AppError) as error: apply(ps5, only_if_changed=True)
+    assert error.value.code == 'ps5_selection_invalid'
+    assert not ps5.writes
+
+
+def test_legacy_raw_ps5_request_keeps_validation_error_contract(env):
+    env.console['platform_code'] = 'PS5'
+    env.body.psn_device_uid = 'ab' * 32
+    with pytest.raises(AppError) as error: apply(env)
+    assert error.value.status == 422
+    assert error.value.code == 'validation_error'
+    assert 'network_route' in error.value.extra['fields']
+    assert not env.writes
+    assert all('ps5_' not in sql for sql in env.sql)
