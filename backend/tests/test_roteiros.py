@@ -1,5 +1,6 @@
 """Roteiros de abertura: proprietário e equipe editam; a preparação envia o roteiro ao agente."""
 import base64
+import pytest
 
 from app.core.db import tx
 from app.services import launch_scripts
@@ -7,6 +8,35 @@ from conftest import admin_api
 from test_owner import _owner
 
 PNG = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'0' * 64).decode()
+
+
+@pytest.mark.parametrize('platform,current_version,material_version,code,expected_code', [
+    ('PS4', 0, None, 'CUSA05904', 'CUSA05904'),
+    ('PS4', 2, 2, 'CUSA05904', 'CUSA05904'),
+    ('PS4', 2, 1, 'CUSA05904', None),
+    ('PS4', 2, None, 'CUSA05904', None),
+    ('PS4', 0, None, None, None),
+    ('PS5', 0, None, 'PPSA01317', None),
+])
+def test_detect_envia_apenas_codigo_ps4_do_perfil_atual(world, monkeypatch, platform, current_version, material_version, code, expected_code):
+    from types import SimpleNamespace
+    from app.routers import launch_scripts as router
+    admin, _ = admin_api('detect_code_admin')
+    cid, gid = str(world['console']['id']), str(world['game']['id'])
+    with tx() as conn:
+        conn.execute('update consoles set platform_id=(select id from platforms where code=%s) where id=%s', (platform, cid))
+        conn.execute('''insert into game_launch_scripts(console_id,game_id,title_id,profile_version)
+                        values (%s,%s,%s,%s)''', (cid, gid, code, material_version))
+    sent = []
+    adapter = SimpleNamespace(script_test=lambda ref, payload: sent.append(payload) or {'ok': True})
+    monkeypatch.setattr(router, '_agent', lambda *args: (adapter, None))
+    monkeypatch.setattr(router, 'guard_profile', lambda *args: current_version)
+    response = admin.post(f'/admin/consoles/{cid}/launch-scripts/{gid}/detect')
+    assert response.status_code == 200, response.text
+    assert sent[0].get('title_id') == expected_code and sent[0]['detect'] is True
+    with tx() as conn:
+        row = conn.execute('select title_id,detection_approved_at from game_launch_scripts where console_id=%s and game_id=%s', (cid, gid)).fetchone()
+    assert row['title_id'] == code and row['detection_approved_at'] is None
 
 
 def test_roteiro_do_console_do_proprietario(world):
