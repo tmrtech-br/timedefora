@@ -965,6 +965,19 @@ class ConnectionIn(BaseModel):
 HOST_RE = re.compile(r'^(?:\d{1,3}\.){3}\d{1,3}$|^[A-Za-z0-9.-]{1,120}$')
 
 
+class Ps5DiscoveryIn(BaseModel):
+    account_id: uuid.UUID
+
+
+@router.post('/consoles/{cid}/ps5-options')
+def discover_ps5_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = Depends(ADMIN)):
+    from ..core.deps import authorize_staff
+    from ..services.ps5_discovery import discover
+    # Preservar também a permissão de escrita já usada pelo cadastro.
+    authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
+    return discover(cid, body.account_id)
+
+
 @router.put('/consoles/{cid}/connection')
 def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(ADMIN)):
     if body.method not in ('unconfigured', 'remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'native_remote_play', 'hdmi_capture', 'simulated'):
