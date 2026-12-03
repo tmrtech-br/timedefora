@@ -54,6 +54,7 @@ class AgentConfig:
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
     ps5_app_presence_enabled: bool = False     # preparo/reconhecimento PS5; PS4 e retomada preservados
     ps5_screen_timeout_seconds: float = 120.0  # prazo próprio da confirmação visual de reserva
+    ps4_direct_launch_enabled: bool = False
     ps5_cloud_launch_enabled: bool = False
     ps5_cloud_observation_seconds: float = 60.0
     ps5_cloud_inconclusive_seconds: float = 600.0
@@ -86,6 +87,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('ps5_app_presence_enabled deve ser booleano.')
     if type(cfg.ps5_cloud_launch_enabled) is not bool:
         raise ConfigError('ps5_cloud_launch_enabled deve ser booleano.')
+    if type(cfg.ps4_direct_launch_enabled) is not bool:
+        raise ConfigError('ps4_direct_launch_enabled deve ser booleano.')
     for name, minimum in (('ps5_cloud_observation_seconds', 60), ('ps5_cloud_inconclusive_seconds', 1)):
         value = getattr(cfg, name)
         if type(value) not in (int, float) or not math.isfinite(value) or value < minimum:
