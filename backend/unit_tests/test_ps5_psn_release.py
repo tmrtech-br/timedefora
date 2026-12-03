@@ -84,7 +84,7 @@ def test_admin_behavior_is_preserved(monkeypatch, released_connection, platform,
                               console_identifier='synthetic')
     config = body.model_dump(exclude={'reason'}) | {'id': 'config', 'version': 1}
     @contextmanager
-    def tx():
+    def tx(*args):
         yield released_connection
     def one(conn, sql, args):
         if 'from psn_accounts' in sql:
@@ -103,6 +103,12 @@ def test_admin_behavior_is_preserved(monkeypatch, released_connection, platform,
     monkeypatch.setattr(admin, 'tx', tx)
     monkeypatch.setattr(admin, 'one', one)
     monkeypatch.setattr(admin, 'update', lambda conn, table, id, data: saved.append(data))
+    from app.services import connection_config
+    monkeypatch.setattr(connection_config, 'tx', tx)
+    monkeypatch.setattr(connection_config, 'one', one)
+    monkeypatch.setattr(connection_config, 'update', lambda conn, table, id, data: saved.append(data))
+    monkeypatch.setattr(connection_config, 'console_ref', lambda *a: None)
+    monkeypatch.setattr(connection_config, 'release_connection', lambda *a: None)
     monkeypatch.setattr(admin, '_console_view', lambda *a: {})
     monkeypatch.setattr(admin, 'console_ref', lambda *a: None)
     monkeypatch.setattr(admin, '_release_agent_connection', lambda *a: None)
@@ -114,9 +120,8 @@ def test_admin_behavior_is_preserved(monkeypatch, released_connection, platform,
         with pytest.raises(AppError) as exc:
             admin.set_connection(cid, body, SimpleNamespace(user_id='admin'))
         assert exc.value.status == 422
-        assert exc.value.extra['fields']['network_route'] == (
-            'Remote Play nativo pela PSN ainda funciona só com PS4. '
-            'Use a rota "Mesma rede" para o PS5.')
+        assert exc.value.code == 'validation_error'
+        assert exc.value.message == 'Selecione agente, conta e uma opção privada PS5.'
         assert saved == []
 
 
@@ -132,8 +137,8 @@ def test_owner_still_rejects_ps5_psn(monkeypatch, released_connection):
         owner.put_connection_settings(UUID(int=3), owner.ConnectionSettingsIn(),
                                       SimpleNamespace(user_id='owner'))
     assert (exc.value.status, exc.value.code, exc.value.message) == (
-        422, 'validation_error',
-        'Por enquanto o aluguel pela internet (PSN) funciona só com PS4.')
+        422, 'ps5_selection_required',
+        'Vincule a conta e escolha o console PS5.')
 
 
 @pytest.mark.parametrize('platform,route,accepted', [
