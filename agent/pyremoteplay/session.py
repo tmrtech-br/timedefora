@@ -692,7 +692,8 @@ class Session:
             for task in self._tasks:
                 task.cancel()
         if self._thread_executor:
-            self._thread_executor.shutdown()
+            # Workers may be waiting for a stream write on this very loop.
+            self._thread_executor.shutdown(wait=False, cancel_futures=True)
         if self._protocol:
             self._protocol.close()
         if self.events:

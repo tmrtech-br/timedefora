@@ -6,6 +6,7 @@ import logging
 import socket
 import threading
 import time
+from concurrent.futures import Future
 from struct import pack_into
 from typing import TYPE_CHECKING
 
@@ -59,6 +60,7 @@ class RPStream:
         def __init__(self, stream):
             self.transport = None
             self.stream = stream
+            self._failed = False
 
         def connection_made(self, transport):
             """Callback for connection made."""
@@ -71,10 +73,59 @@ class RPStream:
 
         def error_received(self, exc):
             _LOGGER.error("Stream Protocol Error: %s", exc)
+            self._fail()
+
+        def connection_lost(self, exc):
+            """A fatal Proactor write closes the transport through this callback."""
+            self._fail()
+
+        def _fail(self):
+            if not self._failed and not self.stream.stop_event.is_set():
+                self._failed = True
+                self.stream._session.error = 'Queda de conexão Remote Play: transporte indisponível.'
+                # Finish the pending write callback before session cleanup runs.
+                self.stream._session.loop.call_soon(self.stream._session.stop)
+
+        def on_loop(self, callback, *args):
+            """Serialize packet construction and writes on the transport's loop."""
+            loop = self.stream._session.loop
+            try:
+                current = asyncio.get_running_loop()
+            except RuntimeError:
+                current = None
+            if current is loop:
+                return callback(*args)
+            result = Future()
+
+            def invoke():
+                if not result.set_running_or_notify_cancel():
+                    return
+                try:
+                    result.set_result(callback(*args))
+                except Exception as error:
+                    result.set_exception(error)
+
+            loop.call_soon_threadsafe(invoke)
+            try:
+                return result.result(timeout=5)
+            except TimeoutError:
+                result.cancel()  # An expired command must never be sent later.
+                loop.call_soon_threadsafe(self._fail)
+                raise ConnectionError('Queda de conexão Remote Play: envio expirou.') from None
 
         def sendto(self, data, addr):
             """Send data."""
-            self.transport.sendto(data, addr)
+            return self.on_loop(self._sendto, data, addr)
+
+        def _sendto(self, data, addr):
+            if self._failed or self.transport is None or self.transport.is_closing():
+                self._fail()
+                raise ConnectionError('Queda de conexão Remote Play: transporte fechado.')
+            try:
+                self.transport.sendto(data, addr)
+            except Exception as error:
+                self._fail()
+                raise ConnectionError('Queda de conexão Remote Play: falha no envio de dados.') from error
 
         def close(self):
             """Close Protocol"""
@@ -197,6 +248,11 @@ class RPStream:
 
     def send_data(self, data: bytes, flag: int, channel: int, proto=False):
         """Send Data Packet."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_data, data, flag, channel, proto)
+        return self._send_data(data, flag, channel, proto)
+
+    def _send_data(self, data, flag, channel, proto):
         advance_by = 0
         if self._cipher:
             self.advance_sequence()
@@ -228,6 +284,13 @@ class RPStream:
 
     def send_feedback(self, feedback_type: int, sequence: int, data=b"", state=None):
         """Send feedback packet."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_feedback, feedback_type, sequence, data, state)
+        return self._send_feedback(feedback_type, sequence, data, state)
+
+    def _send_feedback(self, feedback_type, sequence, data, state):
+        if self.stop_event.is_set():
+            raise ConnectionError('Queda de conexão Remote Play: sessão encerrada.')
         msg = FeedbackPacket(
             feedback_type,
             sequence=sequence,
@@ -239,6 +302,11 @@ class RPStream:
 
     def send_congestion(self, received: int, lost: int):
         """Send congestion packet."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_congestion, received, lost)
+        return self._send_congestion(received, lost)
+
+    def _send_congestion(self, received, lost):
         msg = CongestionPacket(received=received, lost=lost)
         self.send(msg.bytes(self._cipher))
 

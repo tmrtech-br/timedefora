@@ -218,3 +218,49 @@ for (const viewport of [
     }
   });
 }
+
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 430, height: 932 },
+  { width: 320, height: 640 },
+]) {
+  test.describe(`sala de espera Prepare-se sem vazio (${viewport.width}x${viewport.height})`, () => {
+    test.use({ viewport });
+
+    test('sem vazio grande abaixo do título ou no rodapé de .waiting-card-prep', async ({ page }) => {
+      await setupMocks(page, 'high_latency');
+      await page.goto(`/sessoes/${RES_ID}`);
+
+      const prepCard = page.locator('.waiting-card-prep');
+      await expect(prepCard).toBeVisible();
+      await expect(prepCard.locator('.net-test .pill')).toBeVisible();
+
+      const metrics = await page.evaluate(() => {
+        const doc = document.documentElement;
+        const card = document.querySelector('.waiting-card-prep') as HTMLElement | null;
+        const title = card?.querySelector('h2') as HTMLElement | null;
+        const radios = card?.querySelector('[role="radiogroup"]') as HTMLElement | null;
+        const lastChild = card?.lastElementChild as HTMLElement | null;
+        if (!card || !title || !radios || !lastChild) return null;
+
+        const cardRect = card.getBoundingClientRect();
+        const titleRect = title.getBoundingClientRect();
+        const radiosRect = radios.getBoundingClientRect();
+        const lastRect = lastChild.getBoundingClientRect();
+
+        return {
+          pageOverflow: doc.scrollWidth > doc.clientWidth,
+          cardOverflow: card.scrollWidth > card.clientWidth,
+          titleToRadiosGap: radiosRect.top - titleRect.bottom,
+          bottomEmptySpace: cardRect.bottom - lastRect.bottom,
+        };
+      });
+
+      expect(metrics).not.toBeNull();
+      expect(metrics!.pageOverflow).toBe(false);
+      expect(metrics!.cardOverflow).toBe(false);
+      expect(metrics!.titleToRadiosGap).toBeLessThanOrEqual(24);
+      expect(metrics!.bottomEmptySpace).toBeLessThanOrEqual(32);
+    });
+  });
+}

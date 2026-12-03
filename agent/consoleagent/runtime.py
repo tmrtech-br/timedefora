@@ -1214,6 +1214,11 @@ class ConsoleRuntime:
             j.step = f'"{title}": {step}'
 
         def screen():
+            if hasattr(self.link, 'check_connection'):
+                try:
+                    self.link.check_connection()
+                except LinkError as error:
+                    raise FlowError(str(error)) from error
             frame = self.link.frame()
             return frame.image if t.platform != 'PS5' or frame.ok else None
 
@@ -1284,6 +1289,8 @@ class ConsoleRuntime:
                           game_references=references,
                           verify_profile=lambda: self._verify_menu_profile(t))
         except FlowError as e:
+            if hasattr(self.link, 'check_connection'):
+                self.link.check_connection()
             j.data = {'seen': e.seen}
             if app_enabled:
                 j.data.update(confirmation_source=getattr(e, 'confirmation_source', ''),
@@ -1665,6 +1672,8 @@ class Screen:
         self.last_text = ''
 
     def _image(self):
+        if hasattr(self.link, 'check_connection'):
+            self.link.check_connection()
         f = self.link.frame()
         if f.image is None:
             raise Fail(f'Sem imagem do console para conferir a tela: {f.message}')

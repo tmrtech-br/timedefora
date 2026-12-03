@@ -211,14 +211,17 @@ class CheckedPad:
 class DirectPad:
     """Controle do jogador enviado direto na sessão Remote Play deste console (não existe controle virtual no Windows)."""
 
-    def __init__(self, controller):
+    def __init__(self, controller, check=lambda: None, check_player=None):
         from .input_timing import InputTiming
         self._c = controller
+        self._check = check
+        self._check_player = check if check_player is None else check_player
         self._pressed: set[str] = set()
         self.send_timing = InputTiming('console_send_interval')
         self._c.on_state_sent = self.send_timing.interval
 
     def apply(self, command: dict) -> None:
+        self._check_player()
         kind, name = command.get('type'), str(command.get('name', '')).lower()
         if name in PLAYER_BLOCKED:
             raise PermissionError('Comando bloqueado por segurança.')
@@ -240,6 +243,7 @@ class DirectPad:
 
     def press(self, name: str, hold: float = 0.12) -> None:
         """Toque curto (roteiros internos; pode usar o botão PS)."""
+        self._check()
         name = name.lower()
         if name not in _BUTTONS:
             raise ValueError(f'Botão desconhecido: {name}')
@@ -248,6 +252,7 @@ class DirectPad:
         # movimento (ex.: ← várias vezes). Reenvia o histórico: o console aplica só o evento mais novo (o "soltar").
         for _ in range(2):
             time.sleep(0.12)
+            self._check()
             try:
                 self._c._send_event()
             except Exception:
@@ -255,10 +260,16 @@ class DirectPad:
 
     def reset(self) -> None:
         for name in list(self._pressed):
-            self._c.button(_BUTTONS[name], 'release')
+            try:
+                self._c.button(_BUTTONS[name], 'release')
+            except Exception:
+                pass  # Try every release even when one write fails during shutdown.
         self._pressed.clear()
-        self._c.stick('left', point=(0.0, 0.0))
-        self._c.stick('right', point=(0.0, 0.0))
+        for stick in ('left', 'right'):
+            try:
+                self._c.stick(stick, point=(0.0, 0.0))
+            except Exception:
+                pass
 
     def close(self) -> None:
         try:
@@ -282,6 +293,7 @@ class DirectLink:
         self.device = None
         self.receiver = None
         self.error = ''
+        self._connection_error = ''
 
     # ------------------------------------------------------------ infraestrutura
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
@@ -511,16 +523,20 @@ class DirectLink:
             raise LinkError('A sessão não ficou pronta no prazo: ' + _explain_refusal(reason, getattr(t, 'platform', None)))
         dev.controller.start()
         self.error = ''
+        self._connection_error = ''
 
     @property
     def last_video_at(self) -> float:
         return self.receiver.last_video_at if self.receiver else 0.0
 
     STALE_SECONDS = 10.0          # sem quadro novo por mais que isso = conexão morta (ex.: console entrou em repouso)
+    CONTROL_VIDEO_MAX_AGE = 2.0   # automação exige vídeo recente antes de reconhecer ou navegar
 
     @property
     def running(self) -> bool:
         d = self.device
+        if self._connection_error:
+            return False
         if not (d and d.session and d.connected and not d.session.is_stopped):
             return False
         rec = self.receiver
@@ -530,9 +546,9 @@ class DirectLink:
         # enquanto transmite, então ficar sem quadro novo é sinal confiável de conexão morta.
         last = rec.last_video_at or rec.created_at
         if time.monotonic() - last > (self.STALE_SECONDS if rec.last_video_at else self.SESSION_TIMEOUT):
-            if not self.error:
-                self.error = 'O console parou de enviar imagem (repouso, desligado ou rede caiu).'
-                log.warning('Remote Play: %s', self.error)
+            self._connection_error = 'O console parou de enviar imagem (repouso, desligado ou rede caiu).'
+            self.error = self._connection_error
+            log.warning('Remote Play: %s', self.error)
             return False
         return True
 
@@ -579,6 +595,11 @@ class DirectLink:
         return self.receiver.latest_video if self.receiver else None
 
     def frame(self) -> media.Frame:
+        if self.device is not None:
+            try:
+                self.check_connection(automation=False)
+            except LinkError as error:
+                return media.Frame(False, str(error))
         f = self.video_frame()
         if f is None:
             return media.Frame(False, 'Nenhum quadro de vídeo recebido do console ainda.')
@@ -607,7 +628,16 @@ class DirectLink:
     def new_pad(self):
         if not self.device:
             raise GamepadUnavailable('Console não conectado: o controle só existe durante a sessão Remote Play.')
-        return DirectPad(self.device.controller)
+        return DirectPad(self.device.controller, self.check_connection,
+                         lambda: self.check_connection(automation=False))
+
+    def check_connection(self, *, automation=True):
+        """A short video pause blocks automation without retiring the player's session."""
+        if not self.running:
+            raise LinkError('Queda de conexão Remote Play: transporte ou vídeo indisponível; reconecte o console.')
+        if automation and (not self.last_video_at
+                           or time.monotonic() - self.last_video_at > self.CONTROL_VIDEO_MAX_AGE):
+            raise LinkError('Vídeo Remote Play sem quadro recente; automação interrompida até a imagem voltar.')
 
     def log_tail(self) -> str:
         s = self.device.session if self.device else None
@@ -823,10 +853,14 @@ class PsnLink(DirectLink):
 
 
 async def _shutdown_device(dev) -> None:
+    executor = getattr(getattr(dev, 'session', None), '_thread_executor', None)
     try:
         dev.controller.stop()
     finally:
         dev.disconnect()
+        if executor is not None:
+            # Let queued writes finish on the session loop before disposing the receiver.
+            await asyncio.to_thread(executor.shutdown, wait=True)
         await asyncio.sleep(0.3)
 
 
