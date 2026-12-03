@@ -11,6 +11,7 @@ Fontes consultadas, sob `LicenseRef-AGPL-3.0-only-OpenSSL`:
 - `lib/src/ctrl.c`: `ctrl_connect`, H.264=1 little-endian cifrado no contador 4,
   avanço adicional do contador local PS5/RUDP (próximo envio: 6), PadProcNo=3.
 - `lib/src/session.c`: versão PS5 1.0, caminhos init/ctrl.
+- `ctrl_message_received_session_id`/`ctrl_message_set_fallback_session_id` (`ctrl.c`) e `session.c`: ID inválido ou ausente usa substituto, inclusive no PS5; permanece a validação alfanumérica de 24..79 caracteres.
 - `lib/src/remote/holepunch.c`: sinalização já incorporada no agente.
 
 `tests/fixtures/chiaki_psn_43728af.json` preserva as colunas públicas 1 e 8

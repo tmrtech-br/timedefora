@@ -73,9 +73,7 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
         raise ValueError('Plataforma de mídia inválida.')
     if platform == 'PS5':
         resolution, fps, quality = '720p', 30, 'medium'
-        if not identifier:
-            raise RemotePlaySessionError('PS5 não forneceu identificador de sessão de mídia.')
-    # A sessão de vídeo pode começar mesmo quando o PS4 não manda o ID pelo controle.
+    # PS4 e PS5 usam o mesmo substituto quando o controle não fornece um ID válido.
     if not identifier:
         identifier = str(int(time.monotonic())).encode() + base64.b64encode(secrets.token_bytes(48))
     endpoint = selected['addr'], selected['port']
