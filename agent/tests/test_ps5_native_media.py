@@ -40,11 +40,15 @@ async def test_ps5_requires_audio_and_video_and_closes(monkeypatch, audio, succe
     class FakeSession:
         is_stopped = False
         error = ''
-        def __init__(self, *a, **kw): pass
+        def __init__(self, *a, **kw):
+            from concurrent.futures import ThreadPoolExecutor
+            self._thread_executor = ThreadPoolExecutor()
         async def start_negotiated_stream(self, *a, **kw): types.append(kw['host_type'])
         def stop(self): stopped.append(True)
     class Udp:
-        transport = None
+        from unittest.mock import Mock
+        transport = Mock()
+        transport.is_closing.return_value = False
         async def receive_peer_packet(self): await asyncio.Future()
     monkeypatch.setattr('remoteplay.psn.media.Session', FakeSession)
     monkeypatch.setattr('remoteplay.psn.media.control_probe_responder', lambda *a: None)
@@ -90,7 +94,8 @@ def test_ps5_buttons_and_analogs_use_existing_feedback(monkeypatch):
         def bytes(self,*a): return b'packet'
     monkeypatch.setattr('pyremoteplay.stream.FeedbackPacket',Packet)
     session=SimpleNamespace(type='PS5',is_ready=True,is_stopped=False)
-    stream=SimpleNamespace(_session=session,_cipher=None,send=lambda data:None)
+    stream=SimpleNamespace(_session=session,_cipher=None,_protocol=None,stop_event=asyncio.Event(),send=lambda data:None)
+    stream._send_feedback=lambda *a,**kw:RPStream._send_feedback(stream,*a,**kw)
     stream.send_feedback=lambda *a,**kw:RPStream.send_feedback(stream,*a,**kw)
     session.stream=stream
     controller=Controller(session)

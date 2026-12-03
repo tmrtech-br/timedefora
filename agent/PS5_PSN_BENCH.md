@@ -25,14 +25,19 @@ registro local do cofre DPAPI já usado pelo agente; não é o Account ID Sony.
 `ps5_cloud_duid` nem inferir equivalência entre identidades cloud e Remote Play.
 Não forneça tokens, Account ID, IP ou chaves em argumentos da linha de comando.
 
-Com o ambiente do agente instalado, no worktree autorizado:
+Após o merge e a publicação autorizada, o dono deve executar a bancada na pasta
+do agente instalado, com o venv e o `config.json` de produção:
 
 ```powershell
-Set-Location E:\LocadoraOnline\_worktrees\MEL0068\agent
-E:\LocadoraOnline\_envs\agent-win313\Scripts\python.exe -m consoleagent.ps5_psn_bench --config .\config.json --console BANCADA-PS5 --timeout 180
+Set-Location E:\LocadoraOnline\locaplay\agent
+& "$env:LOCALAPPDATA\Timedefora\agent-venv\Scripts\python.exe" -m consoleagent.ps5_psn_bench --config .\config.json --console BANCADA-PS5 --timeout 180
 ```
 
 Execute sob o mesmo usuário Windows que vinculou a conta pelo fluxo existente.
+O cofre existente é `E:\LocadoraOnline\locaplay\agent\data\psn_accounts.json.dpapi`;
+ele só existe nessa instalação. Não copiar ou recriar o cofre no worktree de
+desenvolvimento. Os caminhos acima são instruções para o dono após o merge;
+esta implementação e seus testes não executam nada na pasta de produção.
 A ferramenta não inicia o servidor nem faz login por conta própria; pode renovar
 o token pelo cofre existente. Exige chave booleana e vínculo local de plataforma,
 conta e DUID antes de ler o cofre ou fazer rede. Não inicia jogos ou presença.
@@ -44,6 +49,9 @@ PS: abrir e fechar a central de controle. Responda `s`/`n` na própria ferrament
 O segundo toque e a confirmação visual são necessários para declarar o controle
 observado/restaurado. Se cancelar ou expirar após o primeiro toque, restaure a
 tela com o controle físico. Cada pressão é solta em `finally`.
+Durante as confirmações, queda de transporte ou vídeo sem quadro recente
+interrompe a ferramenta e impede o próximo toque. Uma sessão caída não pode ser
+aprovada usando o último quadro guardado.
 
 Etapas públicas: dispositivo, sessão, ingresso, candidatos/RUDP, registro,
 inicialização, autenticação, candidatos de mídia, vídeo, áudio e controle.

@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import sys
+import time
 
 from .config import load
 from .runtime import target_from
@@ -70,6 +71,28 @@ async def confirm(message, timeout=60):
             await asyncio.sleep(.05)
 
 
+def _check_live(session, receiver):
+    from .links import DirectLink
+    if (session.is_stopped or not receiver.last_video_at
+            or time.monotonic() - receiver.last_video_at > DirectLink.CONTROL_VIDEO_MAX_AGE):
+        raise ConnectionError('Queda de conexão ou vídeo sem quadro recente na bancada PSN.')
+
+
+async def _ask_live(ask, message, session, receiver):
+    """Interrompe a confirmação se a conexão cair; não envia o segundo toque às cegas."""
+    _check_live(session, receiver)
+    reply = asyncio.create_task(ask(message))
+    try:
+        while not reply.done():
+            _check_live(session, receiver)
+            await asyncio.wait((reply,), timeout=.1)
+        _check_live(session, receiver)
+        return reply.result()
+    finally:
+        reply.cancel()
+        await asyncio.gather(reply, return_exceptions=True)
+
+
 async def run(cfg, target, report, *, timeout=90, ask=confirm):
     import httpx
     from pyremoteplay.controller import Controller
@@ -97,12 +120,12 @@ async def run(cfg, target, report, *, timeout=90, ask=confirm):
                     controller.start()
                     try:
                         # Efeito físico exige observação independente; envio não comprova controle.
+                        _check_live(session, receiver)
                         await reversible_button(controller)
-                        opened = await ask('A central abriu no PS5 correto?')
+                        opened = await _ask_live(ask, 'A central abriu no PS5 correto?', session, receiver)
                         await reversible_button(controller)
-                        restored = await ask('A tela inicial foi restaurada e vídeo/áudio estão corretos?')
-                        if session.is_stopped:
-                            return False
+                        restored = await _ask_live(ask, 'A tela inicial foi restaurada e vídeo/áudio estão corretos?',
+                                                   session, receiver)
                         if opened and restored:
                             print('OK: controle observado e restaurado', flush=True)
                             return True

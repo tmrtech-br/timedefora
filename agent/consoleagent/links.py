@@ -687,6 +687,7 @@ class PsnLink(DirectLink):
         _, _, AVReceiver = _rp()
         self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
         self.error = ''
+        self._connection_error = ''
         try:
             from concurrent.futures import TimeoutError as FutureTimeout
             future = self._opening_future = asyncio.run_coroutine_threadsafe(self._open_owned(t), self._ensure_loop())
@@ -820,8 +821,23 @@ class PsnLink(DirectLink):
 
     @property
     def running(self):
-        return bool(self._session and not self._session.is_stopped and self.receiver
-                    and time.monotonic() - self.receiver.last_video_at <= self.STALE_SECONDS)
+        if self._connection_error:
+            return False
+        if not self._session or not self.receiver:
+            return False
+        if (self._session.is_stopped or (self._connection is not None and self._connection.done())
+                or time.monotonic() - self.receiver.last_video_at > self.STALE_SECONDS):
+            self._connection_error = 'Queda de conexão Remote Play: transporte ou vídeo PSN indisponível.'
+            self.error = self._connection_error
+            return False
+        return True
+
+    def frame(self) -> media.Frame:
+        try:
+            self.check_connection(automation=False)
+        except LinkError as error:
+            return media.Frame(False, str(error))
+        return super().frame()
 
     def stop(self):
         if self._connection is not None or self._opening_future is not None or self._opening is not None:
@@ -849,7 +865,8 @@ class PsnLink(DirectLink):
     def new_pad(self):
         if self._controller is None:
             raise GamepadUnavailable('Conecte ao PS4 pela PSN antes de usar o controle.')
-        return DirectPad(self._controller)
+        return DirectPad(self._controller, self.check_connection,
+                         lambda: self.check_connection(automation=False))
 
 
 async def _shutdown_device(dev) -> None:
