@@ -265,8 +265,8 @@ def test_refusal_messages_are_actionable():
     from pyremoteplay.errors import RPErrorHandler
 
     busy = RPErrorHandler()(0x80108B13)
-    assert 'reinicie o PS4' in _explain_refusal(busy)
-    assert 'outra sessão' in _explain_refusal(RPErrorHandler()(0x80108B10))
+    assert 'reinicie o PS4' in _explain_refusal(busy, 'PS4')
+    assert 'outra sessão' in _explain_refusal(RPErrorHandler()(0x80108B10), 'PS4')
 
 
 @pytest.mark.asyncio
