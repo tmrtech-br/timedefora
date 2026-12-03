@@ -176,7 +176,16 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
     import numpy as np
     name = normalize(focus)
     text = {normalize(line) for line in lines}
-    if image is None or not name or not any(_ps5_home_title_agrees(name, line) for line in text):
+    # O rótulo de avaliação corrompe o restante do título de formas abertas.
+    # Três palavras iniciais iguais bastam somente para navegar na home;
+    # abas, contorno, fileira e ausência de avisos continuam obrigatórios.
+    prefix = name.split()[:3]
+    trial_prefix = len(prefix) == 3 and any(
+        line.split()[:3] == prefix
+        and re.search(r'\b(?:vati|vah|avalia|aval 0 1)', name + ' ' + line)
+        for line in text)
+    if image is None or not name or not (
+            trial_prefix or any(_ps5_home_title_agrees(name, line) for line in text)):
         return False
     if any(word in ' '.join((*text, name)) for word in PS5_HOME_BLOCKED):
         return False
