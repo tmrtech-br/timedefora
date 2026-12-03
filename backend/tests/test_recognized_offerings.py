@@ -89,7 +89,7 @@ def test_zero_approved_does_not_publish(inventory, role, state):
     response = api.post(path)
     assert response.status_code == 409, response.text
     assert response.json()['code'] == 'no_recognized_games'
-    assert 'nenhum jogo' in response.json()['message']
+    assert 'nenhum jogo' in response.json()['detail']
     with tx() as conn:
         assert not one(conn, 'select is_published from consoles where id=%s', (cid,))['is_published']
 
