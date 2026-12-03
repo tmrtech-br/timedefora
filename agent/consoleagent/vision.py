@@ -96,6 +96,22 @@ def focused_name(image, platform: str) -> str:
     return ' '.join(read_text(crop_region(image, region))).strip()
 
 
+def _ps5_trial_base(value: str, *, readable=False) -> str:
+    """Remove somente assinaturas conhecidas do rótulo final, já normalizado.
+
+    O separador | pode se fundir ao nome como zll/ill/z l/b l. Não aplica
+    fuzzy ao título: um sufixo desconhecido permanece e impede a igualdade.
+    Exige uma base longa para não interpretar títulos curtos como rótulos.
+    """
+    suffix = r'(?:(?:zll|ill) vati lad|(?:z|b) l vati 3a8)$'
+    if readable:
+        suffix = r'(?:' + suffix + r'| (?:avaliacao|avalia|aval 0 1)$)'
+    base = re.sub(suffix, '', value).rstrip()
+    if len(base) >= 24 and len(base.split()) >= 4:
+        return base
+    return value
+
+
 def _ps5_home_title_agrees(name: str, line: str) -> bool:
     """Concordância entre OCRs da home; nunca autoriza abrir um título.
 
@@ -103,6 +119,9 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
     comprimentos próximos; números lidos nas duas versões devem coincidir.
     Títulos curtos exigem igualdade. Ruído só no final não identifica um jogo.
     """
+    # Concordância adicional do rótulo; sem ela, manter a calibração anterior.
+    if name and _ps5_trial_base(name, readable=True) == _ps5_trial_base(line, readable=True):
+        return True
     from difflib import SequenceMatcher
     if name == line:
         return bool(name)
@@ -257,10 +276,15 @@ def ps5_close_focused(image) -> bool:
 
 
 def ps5_title_matches(focus: str, wanted: str) -> bool:
-    """Título inteiro, sem fuzzy/substrings: OCR de ® pode produzir @."""
+    """Título inteiro, sem fuzzy: tolera marcas e o rótulo OCR medido.
+
+    O alvo cadastrado nunca é truncado. A tolerância da home a rótulos
+    legíveis/cortados não amplia esta autorização de fechar/abrir jogos.
+    """
     def title(value):
         return normalize(value.replace('®', '').replace('™', '').replace('@', ''))
-    return bool(title(wanted)) and title(focus) == title(wanted)
+    actual, target = title(focus), title(wanted)
+    return bool(target) and (actual == target or _ps5_trial_base(actual) == target)
 
 
 def contains_text(screen_text: str, wanted: str) -> bool:
