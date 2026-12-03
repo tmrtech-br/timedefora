@@ -5,11 +5,10 @@ import AuthCard from '@/components/AuthCard';
 import CodeField from '@/components/CodeField';
 import QrCode from '@/components/QrCode';
 import { ApiError, post } from '@/lib/api';
-import { isStaff, useAuth } from '@/lib/auth';
+import { isStaff, safeNextPath, useAuth } from '@/lib/auth';
 
 function Mfa() {
   const router = useRouter();
-  const next = useSearchParams().get('proximo') || '/admin';
   const { me, loading, refresh, logout } = useAuth();
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -17,7 +16,7 @@ function Mfa() {
   const [enrollment, setEnrollment] = useState<{ secret: string; otpauth_uri: string }>();
   const [recovery, setRecovery] = useState<string[]>([]);
   const setupRequired = me?.roles.includes('superadmin') && !me.mfa_enabled;
-  const destination = next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') ? next : '/';
+  const destination = safeNextPath(useSearchParams().get('proximo'), '/admin');
   useEffect(() => {
     if (loading || isStaff(me)) return;
     router.replace(!me ? '/entrar' : me.email_verified ? '/' : '/verificar-email');

@@ -29,3 +29,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
 export const useAuth = () => useContext(AuthCtx);
 export const isStaff = (me: Me | null) => !!me && me.roles.some((r) => ['operator', 'admin', 'superadmin'].includes(r));
+
+/** Garante redirecionamento apenas para rota interna da aplicação (bloqueia //, barra invertida e caracteres de controle). */
+export function safeNextPath(next: string | null | undefined, fallback = '/'): string {
+  const target = next || fallback;
+  return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\') && !/[\u0000-\u001f]/.test(target) ? target : '/';
+}
