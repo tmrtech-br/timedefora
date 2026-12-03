@@ -1,0 +1,760 @@
+"""Etapa 1: HTTP em memória, relógio e disco temporários; nenhum console/Sony."""
+import base64
+import json
+import socket
+import time
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from consoleagent.cloud_launch import CloudLauncher, CloudLaunchError
+from consoleagent.presence import Presence
+from consoleagent.presence_app import AppClient
+from remoteplay.psn.accounts import PsnAccountStore
+
+
+TITLE, DUID = 'PPSA12345', 'console-ficticio-123456'
+
+
+class Protector:
+    def encrypt(self, value):
+        return value
+
+    decrypt = encrypt
+
+
+class Clock:
+    now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail('Rede real proibida nesta suíte')
+    # asyncio no Windows usa socketpair local para acordar o event loop.
+    # Bloquear o transporte HTTP real não interfere nessa infraestrutura.
+    monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', forbidden)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, 'handle_async_request', forbidden)
+    monkeypatch.setattr(socket, 'create_connection', forbidden)
+    monkeypatch.setattr(socket.socket, 'sendto', forbidden)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    clock, calls = Clock(), []
+    app = PsnAccountStore(tmp_path / 'app', Protector())
+    remote = PsnAccountStore(tmp_path / 'remote', Protector())
+    account = base64.b64encode((123456).to_bytes(8, 'little')).decode()
+    remote.upsert('record', 'fake', account_id=account, status='linked')
+    app.upsert('record', 'fake', account_id=account, status='linked',
+               access_token='fake-access', refresh_token='fake-refresh', expires_at=time.time()+3600)
+    settings = dict(inventory=[TITLE], command='completed', post=200, get=200,
+                    command_id='command-12345', status_id='command-12345', result='success')
+
+    def handler(request):
+        calls.append(request)
+        if request.method == 'POST':
+            if settings['post'] == 'timeout':
+                raise httpx.ReadTimeout('fake-access', request=request)
+            return httpx.Response(settings['post'], json={'commandId': settings['command_id']})
+        if request.url.path.endswith('/clients'):
+            inventory = settings['inventory']
+            data = {} if inventory is None else {'installedTitles': {'titles': [{'npTitleId': t} for t in inventory]}}
+            return httpx.Response(settings['get'], json={'clients': [dict(duid=DUID, platform='PS5', systemData=data)]})
+        return httpx.Response(settings['get'], json={'commands': [{
+            'commandId': settings['status_id'], 'commandStatus': settings['command'],
+            'commandResult': settings['result']}]})
+
+    client = AppClient('record', app, remote, transport=httpx.MockTransport(handler), clock=clock, sleep=clock.sleep)
+    def launcher(**kwargs):
+        return CloudLauncher(client, kwargs.pop('duid', DUID), journal_dir=tmp_path / 'journal',
+                             clock=clock, wall_clock=clock, sleep=clock.sleep, **kwargs)
+    return SimpleNamespace(clock=clock, calls=calls, settings=settings, client=client,
+                           app=app, remote=remote, launcher=launcher, root=tmp_path / 'journal')
+
+
+def good():
+    return Presence(True, TITLE, 'Jogo fictício', 'psn_app')
+
+
+def run(rig, observe=good, authorized=lambda: True, launcher=None):
+    return (launcher or rig.launcher()).open(TITLE, reservation_id='reservation-1',
+                                             authorized=authorized, observe=observe)
+
+
+def posts(rig):
+    return [r for r in rig.calls if r.method == 'POST']
+
+
+def test_completed_and_two_observations_release(rig):
+    assert run(rig).title_id == TITLE
+    assert len(posts(rig)) == 1
+    assert json.loads(posts(rig)[0].content)['commandDetail'] == {
+        'platform': 'PS5', 'duid': DUID, 'commandType': 'launchTitle', 'parameters': {'titleIds': [TITLE]}}
+    assert rig.clock.now >= 2
+    assert all('fake-access' not in p.read_text() for p in rig.root.glob('*.json'))
+
+
+@pytest.mark.parametrize('inventory', [None, []])
+def test_inventory_unavailable_or_empty_allows_fallback_without_post(rig, inventory):
+    rig.settings['inventory'] = inventory
+    assert run(rig) is None
+    assert not posts(rig)
+
+
+def test_nonempty_inventory_without_title_fails_without_fallback(rig):
+    rig.settings['inventory'] = ['PPSA99999']
+    with pytest.raises(CloudLaunchError, match='not_installed'):
+        run(rig)
+    assert not posts(rig)
+
+
+@pytest.mark.parametrize('status', [401, 403, 429, 500])
+def test_get_refused_allows_fallback(rig, status):
+    rig.settings['get'] = status
+    assert run(rig) is None
+    assert not posts(rig)
+
+
+def test_missing_duid_does_not_pick_only_console(rig):
+    assert run(rig, launcher=rig.launcher(duid='')) is None
+    assert not rig.calls
+
+
+def test_wrong_duid_does_not_pick_first_console(rig):
+    assert run(rig, launcher=rig.launcher(duid='different-console')) is None
+    assert not posts(rig)
+
+
+@pytest.mark.parametrize('kind', ['timeout', 401, 403, 429, 500])
+def test_post_uncertain_never_falls_back_and_survives_restart(rig, kind):
+    rig.settings['post'] = kind
+    with pytest.raises(CloudLaunchError):
+        run(rig)
+    with pytest.raises(CloudLaunchError, match='pending'):
+        run(rig, launcher=rig.launcher())
+    assert len(posts(rig)) == 1
+
+
+@pytest.mark.parametrize('state,result,status_id', [
+    ('executing', '', 'command-12345'), ('completed', 'unknown', 'command-12345'),
+    ('completed', 'success', 'other-command'), ('unexpected', '', 'command-12345')])
+def test_unknown_status_observes_for_sixty_seconds_and_blocks(rig, state, result, status_id):
+    rig.settings.update(command=state, result=result, status_id=status_id)
+    with pytest.raises(CloudLaunchError):
+        run(rig, observe=lambda: None)
+    assert rig.clock.now >= 60
+    with pytest.raises(CloudLaunchError, match='pending'):
+        rig.launcher().check_pending()
+    assert len(posts(rig)) == 1
+
+
+def test_executing_with_presence_alone_cannot_release(rig):
+    rig.settings['command'] = 'executing'
+    with pytest.raises(CloudLaunchError):
+        run(rig)
+    assert rig.clock.now >= 60
+
+
+@pytest.mark.parametrize('state,result', [('failed', 'success'), ('completed', 'failed'), ('rejected', '')])
+def test_terminal_failure_does_not_release_or_fallback(rig, state, result):
+    rig.settings.update(command=state, result=result)
+    with pytest.raises(CloudLaunchError, match='command_failed'):
+        run(rig)
+    assert len(posts(rig)) == 1
+
+
+def test_completed_without_safe_observation_is_not_success(rig):
+    with pytest.raises(CloudLaunchError, match='unconfirmed'):
+        run(rig, observe=lambda: None)
+    assert rig.clock.now >= 60
+
+
+def test_persistent_intent_exists_before_post(rig):
+    original = rig.client._transport.handler
+    def handler(request):
+        if request.method == 'POST':
+            row = json.loads(next(rig.root.glob('*.json')).read_text())
+            assert row['state'] == 'pending' and row['title_id'] == TITLE
+        return original(request)
+    rig.client._transport = httpx.MockTransport(handler)
+    run(rig)
+
+
+def test_revoked_authorization_before_post_sends_nothing(rig):
+    def allowed():
+        return not rig.calls
+    with pytest.raises(CloudLaunchError, match='unauthorized'):
+        run(rig, authorized=allowed)
+    assert not posts(rig)
+
+
+def test_authorization_lost_after_post_blocks_release(rig):
+    with pytest.raises(CloudLaunchError):
+        run(rig, authorized=lambda: not posts(rig))
+    assert len(posts(rig)) == 1
+
+
+def test_configurable_quarantine_expiry(rig):
+    rig.settings['post'] = 'timeout'
+    with pytest.raises(CloudLaunchError):
+        run(rig, launcher=rig.launcher(inconclusive_seconds=900))
+    rig.clock.now = 899
+    with pytest.raises(CloudLaunchError, match='pending'):
+        rig.launcher().check_pending()
+    rig.clock.now = 901
+    rig.launcher().check_pending()
+
+
+def test_corrupt_diary_fails_closed(rig):
+    run(rig)
+    next(rig.root.glob('*.json')).write_text('bad json')
+    with pytest.raises(CloudLaunchError, match='journal'):
+        rig.launcher().check_pending()
+
+
+def test_shared_client_rejects_account_mismatch_without_network(rig):
+    rig.app.update('record', account_id=base64.b64encode((999).to_bytes(8, 'little')).decode())
+    assert run(rig) is None
+    assert not rig.calls
+
+
+def test_short_observation_configuration_rejected(rig):
+    with pytest.raises(ValueError):
+        rig.launcher(observation_seconds=59)
+
+
+def test_command_id_missing_never_falls_back(rig):
+    rig.settings['command_id'] = None
+    with pytest.raises(CloudLaunchError, match='submission_unknown'):
+        run(rig)
+    assert len(posts(rig)) == 1
+
+
+def test_failed_action_overrides_completed_success(rig):
+    original = rig.client._transport.handler
+    def handler(request):
+        if request.method == 'GET' and request.url.path.endswith('/commands'):
+            return httpx.Response(200, json={'commands': [{'commandId': 'command-12345',
+                'commandStatus': 'completed', 'commandResult': 'success', 'actions': [{'action': 'failed'}]}]})
+        return original(request)
+    rig.client._transport = httpx.MockTransport(handler)
+    with pytest.raises(CloudLaunchError, match='command_failed'):
+        run(rig)
+
+
+def test_duplicate_success_reobserves_without_new_post(rig):
+    run(rig)
+    run(rig, launcher=rig.launcher())
+    assert len(posts(rig)) == 1
+
+
+def test_wrong_presence_cannot_release(rig):
+    with pytest.raises(CloudLaunchError, match='wrong_title'):
+        run(rig, observe=lambda: Presence(True, 'PPSA99999'))
+    assert rig.clock.now >= 60
+    assert len(posts(rig)) == 1
+
+
+def test_pending_blocks_even_fallback_without_title(rig):
+    rig.settings['post'] = 'timeout'
+    with pytest.raises(CloudLaunchError):
+        run(rig)
+    with pytest.raises(CloudLaunchError, match='pending'):
+        rig.launcher().open('', reservation_id='other', authorized=lambda: True, observe=good)
+    assert len(posts(rig)) == 1
+
+
+def test_journal_disk_failure_prevents_post_and_fallback(rig, monkeypatch):
+    import consoleagent.cloud_launch as cloud
+    def failed(*args):
+        raise OSError('fake storage error')
+    monkeypatch.setattr(cloud.os, 'replace', failed)
+    with pytest.raises(CloudLaunchError, match='journal_unavailable'):
+        run(rig)
+    assert not posts(rig)
+
+
+def test_concurrent_launcher_cannot_send_while_first_observes(rig):
+    attempts = []
+    def observe():
+        with pytest.raises(CloudLaunchError, match='pending'):
+            rig.launcher().open(TITLE, reservation_id='other', authorized=lambda: True, observe=good)
+        attempts.append(True)
+        return good()
+    run(rig, observe=observe)
+    assert len(attempts) == 2 and len(posts(rig)) == 1
+
+
+@pytest.fixture
+def runtime_rig(rig, monkeypatch):
+    from PIL import Image
+    from consoleagent import standard_flow as flow, vision, presence_app
+    from consoleagent.runtime import ConsoleRuntime, Target, Job, Deps
+    from consoleagent.config import AgentConfig
+
+    image = Image.new('L', (100, 100), 100)
+    frame = SimpleNamespace(image=image, ok=True, message='mock')
+    link = SimpleNamespace(kind='direct', running=True, frame=lambda: frame,
+                           new_pad=lambda: pytest.fail('cloud não deve apertar botões'))
+    cfg = AgentConfig('fake', 'fake', 'fake', ps5_cloud_launch_enabled=True)
+    runtime = ConsoleRuntime(cfg, Deps(link, sleep=rig.clock.sleep))
+    target = Target('console-1', 'lan', 'mock', 'PS5', 'mock', 'mock',
+                    psn_account_id='record', ps5_cloud_duid=DUID)
+    job = Job('prepare', 'fake', reservation_id='reservation-1')
+    runtime.job = job
+    monkeypatch.setattr(runtime, '_cloud_launcher', lambda *a: rig.launcher())
+    monkeypatch.setattr(runtime, '_evidence', lambda: 'fake-evidence')
+    monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: SimpleNamespace(read=good))
+    monkeypatch.setattr(vision, 'read_text', lambda image: [])
+    monkeypatch.setattr(vision, 'focused_name', lambda *a: '')
+    monkeypatch.setattr(vision, 'ps5_screen', lambda *a: 'other')
+    return SimpleNamespace(runtime=runtime, target=target, job=job, frame=frame, flow=flow, vision=vision,
+                           game={'title_id': TITLE, 'title': 'Jogo fictício', 'slug': 'fake', 'reservation_id': 'reservation-1'})
+
+
+@pytest.mark.parametrize('detect', [False, True])
+def test_runtime_prepares_and_recognizes_via_cloud(rig, runtime_rig, detect):
+    r = runtime_rig
+    if detect:
+        r.job.reservation_id = ''
+        r.game.update(detect=True, force=True)
+    assert 'cloud PS5' in r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['title_id'] == TITLE
+    assert len(posts(rig)) == 1
+    if detect:
+        assert r.job.data['screenshot'] == 'fake-evidence'
+
+
+def test_disabled_runtime_uses_original_flow_only(runtime_rig, monkeypatch):
+    r = runtime_rig
+    r.runtime.cfg.ps5_cloud_launch_enabled = False
+    monkeypatch.setattr(r.runtime, '_cloud_launcher', lambda *a: pytest.fail('flag desligada'))
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    observed = []
+    def legacy(*args, **kwargs):
+        observed.append((args, kwargs))
+        return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
+    monkeypatch.setattr(r.flow, 'open_game', legacy)
+    assert 'menu PS5' in r.runtime._open_game(r.target, r.job, r.game)
+    assert len(observed) == 1
+    assert observed[0][1]['app_presence_enabled'] is False
+    assert observed[0][0][0] == 'existing-pad'
+
+
+def test_ps4_is_unchanged_by_cloud_flag(runtime_rig, monkeypatch):
+    r = runtime_rig
+    r.target.platform = 'PS4'
+    monkeypatch.setattr(r.runtime, '_cloud_launcher', lambda *a: pytest.fail('PS4 não pode chamar cloud'))
+    monkeypatch.setattr(r.runtime, '_standard_open', lambda *a: 'PS4 original')
+    assert r.runtime._open_game(r.target, r.job, r.game) == 'PS4 original'
+
+
+@pytest.mark.parametrize('mode', ['session', 'other_session', 'recovery', 'script', 'cancelled'])
+def test_runtime_authorization_guards(rig, runtime_rig, mode):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    if mode in ('session', 'other_session'):
+        r.runtime.session_id = mode
+    elif mode == 'recovery':
+        r.job.activation_session = 'old-session'
+    elif mode == 'script':
+        r.job.reservation_id = ''
+        r.game['force'] = True
+    else:
+        r.job.cancelled.set()
+    with pytest.raises(Fail):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert not rig.calls
+
+
+def test_runtime_active_session_is_refused_even_for_cached_prepare(runtime_rig):
+    r = runtime_rig
+    r.runtime.session_id = 'active'
+    result = r.runtime.start_job(r.target, 'prepare', r.game, wait=0)
+    assert result.state == 'failed'
+
+
+@pytest.mark.parametrize('inventory', [None, [], ['PPSA99999']])
+def test_runtime_fallback_only_when_inventory_is_unavailable(rig, runtime_rig, monkeypatch, inventory):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    rig.settings['inventory'] = inventory
+    legacy_calls = []
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    def legacy(*args, **kwargs):
+        legacy_calls.append(True)
+        return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
+    monkeypatch.setattr(r.flow, 'open_game', legacy)
+    if inventory:
+        with pytest.raises(Fail, match='not_installed'):
+            r.runtime._open_game(r.target, r.job, r.game)
+        assert not legacy_calls
+    else:
+        r.runtime._open_game(r.target, r.job, r.game)
+        assert legacy_calls == [True]
+    assert not posts(rig)
+
+
+def test_runtime_never_calls_ocr_after_uncertain_post(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    rig.settings['post'] = 'timeout'
+    monkeypatch.setattr(r.flow, 'open_game', lambda *a, **k: pytest.fail('fallback depois de POST'))
+    with pytest.raises(Fail):
+        r.runtime._open_game(r.target, r.job, r.game)
+    with pytest.raises(Fail, match='pending'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert len(posts(rig)) == 1
+
+
+@pytest.mark.parametrize('kind,lines,video', [
+    ('home', [], True), ('control', [], True), ('other', ['Configurações'], True),
+    ('other', ['Quem está usando este controle?'], True), ('other', [], False)])
+def test_presence_without_safe_video_cannot_release(rig, runtime_rig, monkeypatch, kind, lines, video):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    monkeypatch.setattr(r.vision, 'ps5_screen', lambda *a: kind)
+    monkeypatch.setattr(r.vision, 'read_text', lambda *a: lines)
+    r.frame.ok = video
+    with pytest.raises(Fail):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert len(posts(rig)) == 1 and rig.clock.now >= 60
+
+
+def test_profile_is_checked_after_cloud_open(runtime_rig, rig):
+    r = runtime_rig
+    calls = []
+    def profile():
+        calls.append(len(posts(rig)))
+        return False
+    from consoleagent.standard_flow import ps5_cloud_observation
+    result = ps5_cloud_observation(SimpleNamespace(read=good), TITLE, 'Jogo fictício',
+        lambda: r.frame.image, lambda: True, safe_screen=True, verify_profile=profile)
+    assert result is None and calls == [0]
+
+
+def test_duid_only_comes_from_local_config(runtime_rig):
+    from consoleagent.runtime import target_from
+    r = runtime_rig
+    r.runtime.cfg.consoles = {'PS5-1': {'ps5_cloud_duid': DUID}}
+    body = {'target': {'console_identifier': 'PS5-1', 'ps5_cloud_duid': 'untrusted'}}
+    assert target_from(r.runtime.cfg, 'console', body).ps5_cloud_duid == DUID
+    body['target']['console_identifier'] = 'unconfigured'
+    assert target_from(r.runtime.cfg, 'console', body).ps5_cloud_duid == ''
+
+
+@pytest.mark.parametrize('update', [
+    {'ps5_cloud_launch_enabled': 'true'}, {'ps5_cloud_observation_seconds': 59},
+    {'ps5_cloud_observation_seconds': True}, {'ps5_cloud_inconclusive_seconds': 0},
+    {'ps5_cloud_inconclusive_seconds': float('inf')}, {'consoles': {'fake': {'ps5_cloud_duid': '../bad'}}}])
+def test_invalid_config_is_rejected(tmp_path, update):
+    from consoleagent.config import load, ConfigError
+    path = tmp_path / 'cfg.json'
+    path.write_text(json.dumps(dict(api_url='fake', agent_token='fake', api_to_agent_token='fake', **update)))
+    with pytest.raises(ConfigError):
+        load(path)
+
+
+def test_crash_after_intent_remains_pending_on_restart(rig):
+    original = rig.client._transport.handler
+    def handler(request):
+        if request.method == 'POST':
+            raise KeyboardInterrupt()
+        return original(request)
+    rig.client._transport = httpx.MockTransport(handler)
+    with pytest.raises(KeyboardInterrupt):
+        run(rig)
+    with pytest.raises(CloudLaunchError, match='pending'):
+        rig.launcher().check_pending()
+
+
+def test_diary_excludes_other_process(rig):
+    import subprocess
+    import sys
+    launcher = rig.launcher()
+    script = '''
+import sys
+from consoleagent.cloud_launch import CloudLauncher, CloudLaunchError
+try:
+    CloudLauncher(None, sys.argv[2], journal_dir=sys.argv[1]).check_pending()
+    print('unexpected')
+except CloudLaunchError as e:
+    print(e.reason)
+'''
+    with launcher.journal.locked():
+        result = subprocess.run([sys.executable, '-B', '-c', script, str(rig.root), DUID],
+                                capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0 and result.stdout.strip() == 'pending'
+
+
+def test_auth_failure_before_post_allows_fallback(rig):
+    original = rig.client._transport.handler
+    def handler(request):
+        response = original(request)
+        if request.url.path.endswith('/clients'):
+            rig.app.update('record', expires_at=0)
+        if request.url.path.endswith('/token'):
+            return httpx.Response(400, json={'error': 'invalid_grant'})
+        return response
+    rig.client._transport = httpx.MockTransport(handler)
+    assert run(rig) is None
+    assert not [r for r in posts(rig) if r.url.path.endswith('/commands')]
+    assert not list(rig.root.glob('*.json'))
+
+
+def test_client_never_exposes_transport_exception_or_token(rig, caplog):
+    original = rig.client._transport.handler
+    def handler(request):
+        if request.method == 'POST':
+            raise httpx.ReadError('fake-access fake-refresh private-personal-data', request=request)
+        return original(request)
+    rig.client._transport = httpx.MockTransport(handler)
+    with pytest.raises(CloudLaunchError) as error:
+        run(rig)
+    output = str(error.value) + caplog.text + ''.join(p.read_text() for p in rig.root.glob('*.json'))
+    assert all(secret not in output for secret in ('fake-access', 'fake-refresh', 'private-personal-data'))
+
+
+def test_runtime_reuses_ps5_detect_code_on_safe_fallback(rig, runtime_rig, monkeypatch):
+    r = runtime_rig
+    r.runtime.cfg.ps5_app_presence_enabled = True
+    r.job.reservation_id = ''
+    r.game.update(detect=True, force=True)
+    rig.settings['inventory'] = []
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    seen = []
+    def detect(*args):
+        seen.append(True)
+        return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
+    monkeypatch.setattr(r.flow, '_ps5_detect_code', detect)
+    r.runtime._open_game(r.target, r.job, r.game)
+    assert seen == [True] and not posts(rig)
+
+
+def test_runtime_accepts_normalized_title_code(rig, runtime_rig):
+    r = runtime_rig
+    r.game['title_id'] = 'ppsa12345_00'
+    r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['title_id'] == TITLE
+
+
+def test_profile_rejection_uses_existing_proof_without_post(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    r.runtime.cfg.screen_guard_enabled = True
+    r.target.profile_version = 1
+    r.target.expected_profile_name = 'Perfil autorizado'
+    r.target.profile_name_unique = True
+    r.game['title_id'] = TITLE
+    seen = []
+    def verify(*args):
+        seen.append(bool(posts(rig)))
+        return False
+    monkeypatch.setattr(r.runtime, '_verify_menu_profile', verify)
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    def legacy(*args, **kwargs):
+        assert kwargs['safe_screen'] is True
+        if not kwargs['verify_profile']():
+            raise r.flow.PS5FlowError('Perfil não confirmado pelo fluxo existente.')
+        pytest.fail('Perfil divergente não pode liberar preparo')
+    monkeypatch.setattr(r.flow, 'open_game', legacy)
+    with pytest.raises(Fail):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert seen == [False]
+    assert not rig.calls
+
+
+def test_ocr_failure_never_releases_or_leaks_raw_message(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    def broken(*args):
+        raise RuntimeError('sensitive-screen-content')
+    monkeypatch.setattr(r.vision, 'read_text', broken)
+    with pytest.raises(Fail) as error:
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert 'sensitive-screen-content' not in str(error.value)
+    assert rig.clock.now >= 60
+
+
+def test_recognition_requires_name_from_presence(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    from consoleagent import presence_app
+    r = runtime_rig
+    r.job.reservation_id = ''
+    r.game.update(detect=True, force=True)
+    monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: SimpleNamespace(
+        read=lambda: Presence(True, TITLE)))
+    with pytest.raises(Fail, match='unconfirmed'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert len(posts(rig)) == 1
+
+
+def test_status_429_stops_polling_and_has_no_fallback(rig):
+    original = rig.client._transport.handler
+    status_calls = []
+    def handler(request):
+        if request.method == 'GET' and request.url.path.endswith('/commands'):
+            status_calls.append(True)
+            return httpx.Response(429, headers={'Retry-After': '900'})
+        return original(request)
+    rig.client._transport = httpx.MockTransport(handler)
+    with pytest.raises(CloudLaunchError, match='status_unavailable'):
+        run(rig)
+    assert len(status_calls) == 1 and len(posts(rig)) == 1
+    assert rig.clock.now == 0
+    assert rig.client._gate.blocked_until == 900
+
+
+def test_cloud_defaults_are_opt_in():
+    from consoleagent.config import AgentConfig
+    cfg = AgentConfig('fake', 'fake', 'fake')
+    assert cfg.ps5_cloud_launch_enabled is False
+    assert cfg.ps5_cloud_observation_seconds >= 60
+    assert cfg.ps5_cloud_inconclusive_seconds == 600
+
+
+def test_previous_title_can_lag_twenty_three_seconds(rig):
+    def observe():
+        return Presence(True, 'PPSA99999') if rig.clock.now < 23 else good()
+    assert run(rig, observe=observe).title_id == TITLE
+    assert rig.clock.now == 26
+    assert len(posts(rig)) == 1
+
+
+def test_divergent_title_resets_confirmation_sequence(rig):
+    readings = iter([good(), Presence(True, 'PPSA99999'), good(), good()])
+    assert run(rig, observe=lambda: next(readings)).title_id == TITLE
+    assert rig.clock.now == 6
+    assert len(posts(rig)) == 1
+
+
+def test_runtime_waits_for_previous_title_to_clear(rig, runtime_rig, monkeypatch):
+    from consoleagent import presence_app
+    r = runtime_rig
+    def read():
+        return Presence(True, 'PPSA99999') if rig.clock.now < 23 else good()
+    monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: SimpleNamespace(read=read))
+    r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['title_id'] == TITLE
+    assert rig.clock.now == 26 and len(posts(rig)) == 1
+
+
+def test_runtime_reports_wrong_title_only_at_deadline(rig, runtime_rig, monkeypatch):
+    from consoleagent import presence_app
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: SimpleNamespace(
+        read=lambda: Presence(True, 'PPSA99999')))
+    with pytest.raises(Fail, match='wrong_title'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert rig.clock.now == 60 and len(posts(rig)) == 1
+
+
+@pytest.mark.parametrize('observation', [None, Presence(True, 'PPSA99999')])
+def test_confirmed_duplicate_failure_does_not_quarantine(rig, observation):
+    run(rig)
+    path = next(rig.root.glob('*.json'))
+    confirmed = path.read_bytes()
+    with pytest.raises(CloudLaunchError):
+        run(rig, observe=lambda: observation, launcher=rig.launcher())
+    assert path.read_bytes() == confirmed
+    rig.launcher().check_pending()
+    assert len(posts(rig)) == 1
+
+
+@pytest.mark.parametrize('status', [401, 403, 429])
+def test_status_refusal_fails_promptly_as_inconclusive(rig, status):
+    original = rig.client._transport.handler
+    status_calls = []
+    def handler(request):
+        if request.method == 'GET' and request.url.path.endswith('/commands'):
+            status_calls.append(True)
+            return httpx.Response(status)
+        return original(request)
+    rig.client._transport = httpx.MockTransport(handler)
+    with pytest.raises(CloudLaunchError, match='status_unavailable'):
+        run(rig, observe=lambda: pytest.fail('Status recusado não deve continuar observando'))
+    assert rig.clock.now == 0 and len(status_calls) == 1 and len(posts(rig)) == 1
+    row = json.loads(next(rig.root.glob('*.json')).read_text())
+    assert row['state'] == 'inconclusive' and row['blocked_until'] == 600
+
+
+@pytest.mark.parametrize('profile_confirmed', [False, True])
+def test_screen_guard_uses_existing_flow_without_cloud(rig, runtime_rig, monkeypatch, profile_confirmed):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    r.runtime.cfg.screen_guard_enabled = True
+    r.target.profile_version = 1
+    r.target.expected_profile_name = 'Perfil autorizado'
+    r.target.profile_name_unique = True
+    seen = []
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    monkeypatch.setattr(r.runtime, '_verify_menu_profile', lambda *a: profile_confirmed)
+    def legacy(*args, **kwargs):
+        seen.append(kwargs)
+        assert kwargs['safe_screen'] is True
+        if not kwargs['verify_profile']():
+            raise r.flow.PS5FlowError('Perfil não confirmado pelo fluxo existente.')
+        return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
+    monkeypatch.setattr(r.flow, 'open_game', legacy)
+    if profile_confirmed:
+        assert 'menu PS5' in r.runtime._open_game(r.target, r.job, r.game)
+    else:
+        with pytest.raises(Fail, match='Perfil não confirmado'):
+            r.runtime._open_game(r.target, r.job, r.game)
+    assert len(seen) == 1
+    assert not rig.calls
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('source', ['panel', 'config'])
+@pytest.mark.parametrize('panel_test', [False, True])
+def test_ps5_without_code_preserves_registered_script(rig, runtime_rig, monkeypatch, enabled, source, panel_test):
+    import consoleagent.runtime as runtime_module
+    r = runtime_rig
+    r.runtime.cfg.ps5_cloud_launch_enabled = enabled
+    r.game.pop('title_id')
+    if panel_test:
+        r.job.reservation_id = ''
+        r.game['force'] = True
+    r.target.games['fake'] = ['circle']
+    if source == 'panel':
+        r.game['launch'] = {'steps': ['cross']}
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    monkeypatch.setattr(r.runtime, '_standard_open', lambda *a: pytest.fail('Roteiro cadastrado não pode ser ignorado'))
+    executed = []
+    monkeypatch.setattr(runtime_module, 'run_pad_steps', lambda pad, steps, *a, **k: executed.append((pad, steps)))
+    result = r.runtime._open_game(r.target, r.job, r.game)
+    assert executed == [('existing-pad', ['cross'] if source == 'panel' else ['circle'])]
+    assert ('roteiro do painel' if source == 'panel' else 'roteiro do agente') in result
+    assert r.runtime.ready_game == 'fake'
+    assert not rig.calls
+
+
+@pytest.mark.parametrize('fallback', ['screen_guard', 'script'])
+def test_pending_command_blocks_even_when_cloud_path_is_ineligible(rig, runtime_rig, monkeypatch, fallback):
+    from consoleagent.runtime import Fail
+    import consoleagent.runtime as runtime_module
+    rig.settings['post'] = 'timeout'
+    with pytest.raises(CloudLaunchError):
+        run(rig)
+    calls_before = len(rig.calls)
+    r = runtime_rig
+    if fallback == 'screen_guard':
+        r.runtime.cfg.screen_guard_enabled = True
+    else:
+        r.game.pop('title_id')
+        r.game['launch'] = {'steps': ['cross']}
+    monkeypatch.setattr(r.runtime, '_standard_open', lambda *a: pytest.fail('Pendência impede navegação'))
+    monkeypatch.setattr(runtime_module, 'run_pad_steps', lambda *a, **k: pytest.fail('Pendência impede roteiro'))
+    with pytest.raises(Fail, match='pending'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert len(rig.calls) == calls_before

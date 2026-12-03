@@ -29,6 +29,7 @@ class AgentConfig:
     #   {"nickname": apelido no chiaki-ng, "regist_key": chave de registro (hex) para acordar,
     #    "passcode": senha de 4 dígitos do console (opcional), "profile": perfil do chiaki-ng (opcional),
     #    "host": endereço (opcional; sobrepõe o do painel), "psn_gui_steps": roteiro de teclas (rota PSN),
+    #    "ps5_cloud_duid": identificador cloud PS5 escolhido explicitamente (nunca vindo do jogador),
     #    "games": {"slug-do-jogo": ["ps", "wait:2", "dpad_right", "cross"]}}
     consoles: dict = field(default_factory=dict)
     wake_timeout_seconds: float = 60.0
@@ -53,6 +54,9 @@ class AgentConfig:
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
     ps5_app_presence_enabled: bool = False     # preparo/reconhecimento PS5; PS4 e retomada preservados
     ps5_screen_timeout_seconds: float = 120.0  # prazo próprio da confirmação visual de reserva
+    ps5_cloud_launch_enabled: bool = False
+    ps5_cloud_observation_seconds: float = 60.0
+    ps5_cloud_inconclusive_seconds: float = 600.0
     extra: dict = field(default_factory=dict)
 
     @property
@@ -80,6 +84,12 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('screen_guard_enabled deve ser booleano.')
     if type(cfg.ps5_app_presence_enabled) is not bool:
         raise ConfigError('ps5_app_presence_enabled deve ser booleano.')
+    if type(cfg.ps5_cloud_launch_enabled) is not bool:
+        raise ConfigError('ps5_cloud_launch_enabled deve ser booleano.')
+    for name, minimum in (('ps5_cloud_observation_seconds', 60), ('ps5_cloud_inconclusive_seconds', 1)):
+        value = getattr(cfg, name)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < minimum:
+            raise ConfigError(f'{name} deve ser um número finito >= {minimum}.')
     if (type(cfg.ps5_screen_timeout_seconds) not in (int, float)
             or not math.isfinite(cfg.ps5_screen_timeout_seconds) or cfg.ps5_screen_timeout_seconds <= 0):
         raise ConfigError('ps5_screen_timeout_seconds deve ser um número finito maior que zero.')
@@ -94,6 +104,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     if not isinstance(cfg.consoles, dict) or not all(isinstance(v, dict) for v in cfg.consoles.values()):
         raise ConfigError('"consoles" deve ser um objeto: {"PS4-118": {"nickname": ..., "regist_key": ...}}.')
     for name, c in cfg.consoles.items():
+        duid = c.get('ps5_cloud_duid', '')
+        if not isinstance(duid, str) or (duid and (len(duid) > 256 or not all(
+                ch.isascii() and (ch.isalnum() or ch in '_-') for ch in duid))):
+            raise ConfigError(f'consoles.{name}.ps5_cloud_duid inválido.')
         key = str(c.get('regist_key') or '').strip().lower()
         if key and (len(key) > 16 or any(ch not in '0123456789abcdef' for ch in key)):
             raise ConfigError(f'consoles.{name}.regist_key inválida (texto hexadecimal, ex.: 2ebf539d).')

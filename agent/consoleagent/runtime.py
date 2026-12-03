@@ -57,6 +57,7 @@ class Target:
     expected_profile_name: str = field(default='', repr=False)
     profile_version: int = 0
     profile_name_unique: bool = False
+    ps5_cloud_duid: str = field(default='', repr=False)
 
     @property
     def direct(self) -> bool:
@@ -99,6 +100,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  ps5_cloud_duid=str(entry.get('ps5_cloud_duid') or ''),
                   expected_profile_name=str(t.get('expected_profile_name') or ''),
                   profile_version=t.get('profile_version', 0),
                   profile_name_unique=t.get('profile_name_unique') is True,
@@ -445,6 +447,9 @@ class ConsoleRuntime:
         slug, identity = game.get('slug'), self._identity(t, kind, game)
         with self._lock:
             j = self.job
+            if (self._cloud_enabled(t) and not self.cfg.screen_guard_enabled
+                    and kind == 'prepare' and self.session_id):
+                return Job(kind, slug, 'failed', 'ocupado', 'Abertura cloud proibida durante sessão de jogador.')
             connection_identity = self._connection_identity(t)
             recovery_session = game.get('recovery_session_id')
             if 'profile_generation_floor' in game and recovery_session is None:
@@ -572,6 +577,11 @@ class ConsoleRuntime:
             self._current.job = j
             try:
                 self._check_cancelled()
+                if self._cloud_enabled(t) and j.kind == 'prepare':
+                    self._cloud_preflight(t, j, game or {})
+                elif self._cloud_enabled(t) and j.kind == 'connect' and not self.session_id:
+                    # A conexão por GUI também pode executar passos de navegação.
+                    self._cloud_launcher(t).check_pending()
                 if self.cfg.screen_guard_enabled:
                     with self._lock:
                         self._profile_confirmed = False
@@ -827,6 +837,8 @@ class ConsoleRuntime:
         raise Fail('O console não ligou após o comando de acordar (confira "Ativar ligar o console pela rede" e a chave de registro).')
 
     def _open_game(self, t: Target, j: Job, game: dict) -> str:
+        if self._cloud_enabled(t):
+            self._cloud_preflight(t, j, game)
         if self.cfg.screen_guard_enabled:
             if (type(t.profile_version) is not int or t.profile_version <= 0 or
                     not t.expected_profile_name or not t.profile_name_unique or
@@ -1029,10 +1041,45 @@ class ConsoleRuntime:
                 raise Fail('Vídeo perdido durante a reabertura.')
             return 'Reabertura interrompida; vídeo e controle devolvidos ao jogador.'
 
+    def _cloud_enabled(self, t):
+        return t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False)
+
+    def _cloud_authorized(self, j, game):
+        with self._lock:
+            return (self.job is j and j.kind == 'prepare' and not j.cancelled.is_set()
+                    and not self.session_id and not j.activation_session and not j.reconnect_session
+                    and not game.get('recovery_session_id')
+                    and (bool(j.reservation_id) and not game.get('force')
+                         or game.get('detect') is True and game.get('force') is True))
+
+    def _cloud_launcher(self, t, app=None):
+        from .cloud_launch import CloudLauncher
+        from .presence_app import AppPresence
+        return CloudLauncher(app or AppPresence(t.psn_account_id), t.ps5_cloud_duid,
+                             observation_seconds=self.cfg.ps5_cloud_observation_seconds,
+                             inconclusive_seconds=self.cfg.ps5_cloud_inconclusive_seconds,
+                             sleep=self._sleep)
+
+    def _cloud_preflight(self, t, j, game):
+        from .cloud_launch import CloudLaunchError
+        will_launch = not self.cfg.screen_guard_enabled and bool(game.get('title_id') or game.get('detect'))
+        if will_launch and not self._cloud_authorized(j, game):
+            raise Fail('PS5: abertura cloud exige preparo pago ou Reconhecer jogo, sem sessão ativa.')
+        try:
+            self._cloud_launcher(t).check_pending()
+        except CloudLaunchError as error:
+            j.data['cloud_launch'] = error.reason
+            raise Fail(str(error)) from None
+
     def _standard_open(self, t: Target, j: Job, game: dict, title: str) -> str:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
         from .standard_flow import FlowError, PS5FlowError, open_game
+        # A prova existente de perfil não confirma PS5 dentro do jogo. Manter o
+        # preparo protegido atual, sem POST, até existir uma prova compatível.
+        cloud_enabled = (t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False)
+                         and not self.cfg.screen_guard_enabled
+                         and bool(game.get('title_id') or game.get('detect')))
         lan = System(t, self.d.discover) if (t.local_host or t.direct) else None
         state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None, lan)
         app_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_app_presence_enabled', False)
@@ -1076,7 +1123,33 @@ class ConsoleRuntime:
             configured_settle = game.get('settle_seconds')
             settle = float(self.cfg.game_settle_seconds if configured_settle is None else configured_settle)
             by_name = bool(game.get('detect') or game.get('by_name'))
-            r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
+            r = None
+            if cloud_enabled:
+                from .cloud_launch import CloudLaunchError
+                from .presence_app import AppPresence
+                from .presence import normalize_title
+                from .standard_flow import FlowResult, ps5_cloud_observation
+                app = app or AppPresence(t.psn_account_id)
+                launcher = self._cloud_launcher(t, app)
+                try:
+                    p = launcher.open(str(game.get('title_id') or ''),
+                        reservation_id=j.reservation_id or f'recognize-{j.started}',
+                        authorized=lambda: self._cloud_authorized(j, game),
+                        observe=lambda: ps5_cloud_observation(app, normalize_title(game.get('title_id') or ''), title,
+                            screen, lambda: self.link.frame().ok, safe_screen=self.cfg.screen_guard_enabled,
+                            verify_profile=lambda: self._verify_menu_profile(t),
+                            require_name=game.get('detect') is True), progress=progress)
+                except CloudLaunchError as error:
+                    j.data['cloud_launch'] = error.reason
+                    raise Fail(str(error)) from None
+                if p is not None:
+                    r = FlowResult(p.title_id, p.title_name or title, 'cloud PS5', 0,
+                                   'PS5 aberto pelo código; presença e tela confirmadas.',
+                                   [{'title_id': p.title_id, 'title_name': p.title_name}], 'psn+tela', '')
+                else:
+                    progress('cloud sem envio; usando abertura pela tela')
+            if r is None:
+                r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
                           woke=self.woke, detect=by_name, sleep=self._sleep, progress=progress,
                           settle=0 if game.get('detect') else settle, trace=trace,
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
@@ -1111,7 +1184,7 @@ class ConsoleRuntime:
                     trace('unrecognized', e.image)
             raise failure from e
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
-        if app_enabled:
+        if app_enabled or (cloud_enabled and r.path == 'cloud PS5'):
             j.data.update(confirmation_source=r.confirmation_source, fallback_reason=r.fallback_reason)
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
