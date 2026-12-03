@@ -674,41 +674,54 @@ def _app_read(app):
 
 
 def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_screen=False,
-                          verify_profile=None, require_name=False):
+                          verify_profile=None, require_name=False, diagnostic=None):
     """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
     from .vision import (focused_name, read_text, ps5_screen, normalize,
                          PS5_HOME_BLOCKED, ps5_remote_connection_notice)
     from .screen_guard import classify_screen
 
-    p = _app_read(app)
-    if p is None or p.online is not True:
+    def reject(reason, image=None):
+        log.info('ps5_cloud_observacao motivo=%s', reason)
+        if diagnostic is not None:
+            diagnostic(reason, image)
         return None
+
+    p = _app_read(app)
+    if p is None:
+        return reject('presenca')
+    if p.online is not True:
+        return reject('offline')
     if p.title_id and p.title_id != expected:
         # O coordenador zera a sequência e só declara divergência ao fim do prazo.
+        reject('titulo_divergente')
         return p
     if p.title_id != expected:
-        return None
+        return reject('presenca')
     if require_name and not p.title_name:
-        return None  # Reconhecer não inventa nome a partir do cadastro.
+        return reject('sem_nome')  # Reconhecer não inventa nome a partir do cadastro.
+    image = None
+    stage = 'frame'
     try:
         image = screen()
         if image is None or not frame_ok():
-            return None
+            return reject('frame', image)
         focus, lines = focused_name(image, 'PS5'), read_text(image)
         text = normalize(' '.join(lines))
-        if (ps5_screen(image, focus, lines) != 'other'
-                or ps5_remote_connection_notice(focus, lines)
+        if ps5_screen(image, focus, lines) != 'other':
+            return reject('tela_home', image)
+        if (ps5_remote_connection_notice(focus, lines)
                 or any(word in text for word in PS5_HOME_BLOCKED)
                 or any(word in text for word in ('licenca', 'license', 'playstation store', 'biblioteca',
                                                  'game library', 'selecionar perfil', 'switch user'))
                 or classify_screen(lines, target) == 'TELA_DE_SISTEMA'):
-            return None
+            return reject('palavra_bloqueada', image)
         # Mesma prova de perfil do preparo protegido, conferida DEPOIS da abertura.
+        stage = 'perfil'
         if safe_screen and (verify_profile is None or not verify_profile()):
-            return None
+            return reject('perfil', image)
     except Exception:
         # Falha de OCR/frame não é prova de jogo e não sai como diagnóstico bruto.
-        return None
+        return reject(stage, image)
     return p
 
 

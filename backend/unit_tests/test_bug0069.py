@@ -1,0 +1,109 @@
+"""Bloqueio cloud sem banco, rede ou console."""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from app.gamebridge.contract import AdapterResult
+from app.services import preparation
+import pytest
+
+
+@pytest.mark.parametrize('deadline_expired', [False, True])
+def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypatch, deadline_expired):
+    now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
+    until = now + timedelta(minutes=10)
+    r = dict(id='r', console_id='c', status='confirmed', starts_at=now, game_id='g')
+    p = dict(id='p', status='pending', last_message='', attempt_until=None)
+    writes = []
+    notices = []
+    failures = []
+
+    class Conn:
+        def execute(self, sql, args=None):
+            if sql.startswith('update console_preparations set last_message='):
+                writes.append(args)
+                p.update(last_message=args[0], attempt_until=args[1])
+            if 'from reservations where id=' in sql:
+                return SimpleNamespace(fetchone=lambda: r)
+            if 'from consoles where id=' in sql:
+                return SimpleNamespace(fetchone=lambda: {'id': 'c'})
+            if 'agent_cleanup_pending' in sql:
+                return SimpleNamespace(fetchone=lambda: None)
+            if 'from console_preparations p join reservations' in sql:
+                return SimpleNamespace(fetchone=lambda: p if p['attempt_until'] > now else None)
+            if 'attempts=attempts+1' in sql:
+                raise AssertionError('preparo reenviado durante bloqueio')
+            return SimpleNamespace(fetchone=lambda: None)
+
+    monkeypatch.setattr(preparation.agent_capacity, 'for_console', lambda *a: None)
+    monkeypatch.setattr(preparation, 'console_ref', lambda *a: SimpleNamespace(settings={}))
+    monkeypatch.setattr(preparation, 'deadline', lambda *a: now + timedelta(minutes=3))
+    monkeypatch.setattr(preparation, 'blocked_by_maintenance', lambda *a: False)
+    monkeypatch.setattr(preparation.maintenance, 'lock', lambda *a, **kw: None)
+    monkeypatch.setattr(preparation, '_row', lambda *a: p)
+    monkeypatch.setattr(preparation, 'lead', lambda *a: timedelta(minutes=5))
+    monkeypatch.setattr(preparation, '_console_busy', lambda *a: False)
+    monkeypatch.setattr(preparation, 'notify_staff', lambda *a, **kw: notices.append(a[2]))
+    monkeypatch.setattr(preparation, '_fail', lambda *a, **kw: failures.append(kw))
+    if deadline_expired:
+        monkeypatch.setattr(preparation, 'deadline', lambda *a: now)
+    res = AdapterResult(ok=False, simulated=False, message='falhou', data={'cloud_launch': 'unconfirmed',
+                                                        'cloud_blocked_until': until.timestamp()})
+    assert preparation._finish(Conn(), r, p, SimpleNamespace(simulated=False), res, None, now) == ('failed' if deadline_expired else 'pending')
+    assert p['attempt_until'] == until
+    assert 'tentativas automáticas suspensas' in p['last_message']
+    assert until.isoformat() in p['last_message']
+    if deadline_expired:
+        assert failures == [{'completed_attempt': False}]
+    else:
+        for _ in range(4):
+            assert preparation._claim(Conn(), 'r', now) == 'pending'
+        assert len(writes) == 1
+        # Outra reserva/jogo do mesmo console herda o prazo, sem novo envio.
+        other = dict(id='p2', status='pending', last_message='', attempt_until=None)
+        monkeypatch.setattr(preparation, '_row', lambda *a: other)
+        r.update(id='r2', game_id='g2')
+        assert preparation._claim(Conn(), 'r2', now) == 'pending'
+        assert writes[-1] == (p['last_message'], until, 'p2')
+    assert len(notices) == 1 and until.isoformat() in notices[0]['detalhe']
+
+
+def test_pause_expires_and_does_not_confuse_running_attempt():
+    now = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    p = dict(status='pending', last_message=preparation.CLOUD_PAUSED, attempt_until=now + timedelta(seconds=1))
+    assert preparation.cloud_pause_until(p, now) == p['attempt_until']
+    assert preparation.cloud_pause_until(p, p['attempt_until']) is None
+    assert preparation.cloud_pause_until({**p, 'last_message': 'Em andamento'}, now) is None
+
+
+def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
+    from contextlib import contextmanager
+    from fastapi import BackgroundTasks
+    from app.routers import play
+    from app.services import consoles
+    now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
+    until = now + timedelta(minutes=10)
+    r = dict(id='r', user_id='u', console_id='c', status='confirmed', starts_at=now,
+             ends_at=now + timedelta(minutes=30))
+    prep = dict(status='pending', last_message=preparation.CLOUD_PAUSED, created_at=now, attempt_until=until)
+    @contextmanager
+    def tx():
+        yield object()
+    def one(conn, sql, args):
+        if 'from reservations' in sql:
+            return r
+        if 'console_preparations' in sql:
+            return prep
+        return None
+    monkeypatch.setattr(play, 'tx', tx)
+    monkeypatch.setattr(play, 'one', one)
+    monkeypatch.setattr(play.timeutil, 'now', lambda: now)
+    monkeypatch.setattr(play, '_reservation_view', lambda *a: {})
+    monkeypatch.setattr(play.scheduling, 'public_queue', lambda *a: [])
+    monkeypatch.setattr(play.recovery, 'eligibility', lambda *a: None)
+    monkeypatch.setattr(consoles, 'console_ref', lambda *a: SimpleNamespace(settings={}))
+    monkeypatch.setattr(preparation, 'deadline', lambda *a: now + timedelta(minutes=3))
+    background = BackgroundTasks()
+    result = play.waiting_room('r', background, SimpleNamespace(user_id='u'))
+    assert result['preparation']['status'] == 'blocked'
+    assert result['preparation']['retry_at'] == until.isoformat()
+    assert not result['can_join'] and background.tasks == []

@@ -666,8 +666,12 @@ class ConsoleRuntime:
                             'divergente' if self._profile_verdict == 'divergente' else 'inconclusivo', t)
                         self._profile_check = j.data['profile_check']
                 j.message = f'{j.step}: {e}'
-                log.warning('preparação falhou console=%s erro=%s motivo=%s', t.console_id, type(e).__name__,
-                            getattr(e, 'diagnostic_message', 'detalhes omitidos'))
+                if j.data.get('cloud_launch'):
+                    log.warning('preparação falhou cloud motivo=%s blocked_until=%s',
+                                j.data['cloud_launch'], j.data.get('cloud_blocked_until'))
+                else:
+                    log.warning('preparação falhou console=%s erro=%s motivo=%s', t.console_id, type(e).__name__,
+                                getattr(e, 'diagnostic_message', 'detalhes omitidos'))
                 self._release_after_failure()
                 if (game or {}).get('force'):
                     self._end_panel_test()
@@ -1091,8 +1095,29 @@ class ConsoleRuntime:
         try:
             self._cloud_launcher(t).check_pending()
         except CloudLaunchError as error:
-            j.data['cloud_launch'] = error.reason
-            raise Fail(str(error)) from None
+            self._cloud_failure(j, error)
+
+    def _cloud_failure(self, j, error):
+        j.data['cloud_launch'] = error.reason
+        if error.blocked_until is not None:
+            j.data['cloud_blocked_until'] = error.blocked_until
+        raise Fail(str(error)) from None
+
+    def _save_cloud_diagnostic(self, reason, image):
+        """Captura local no padrão flow, sem OCR ou identificadores no nome/log."""
+        from pathlib import Path
+        import uuid
+        try:
+            if image is None:
+                image = self.link.frame().image
+            if image is not None:
+                folder = Path(__file__).resolve().parents[1] / 'logs' / (
+                    time.strftime('flow-%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
+                folder.mkdir(parents=True, exist_ok=True)
+                image.save(folder / f'01-{time.strftime("%H%M%S")}-cloud-{reason}.png')
+                log.info('ps5_cloud_captura salva na pasta de logs')
+        except Exception:
+            log.warning('ps5_cloud_captura indisponivel')
 
     def _ps4_direct(self, t, j, game, state, lan, progress):
         from ipaddress import IPv4Address, IPv4Network
@@ -1256,6 +1281,11 @@ class ConsoleRuntime:
                 from .standard_flow import FlowResult, ps5_cloud_observation
                 app = app or AppPresence(t.psn_account_id)
                 launcher = self._cloud_launcher(t, app)
+                last_rejection = [None, None]
+
+                def diagnostic(reason, image):
+                    last_rejection[:] = [reason, image]
+
                 try:
                     p = launcher.open(str(game.get('title_id') or ''),
                         reservation_id=j.reservation_id or f'recognize-{j.started}',
@@ -1263,10 +1293,12 @@ class ConsoleRuntime:
                         observe=lambda: ps5_cloud_observation(app, normalize_title(game.get('title_id') or ''), title,
                             screen, lambda: self.link.frame().ok, safe_screen=self.cfg.screen_guard_enabled,
                             verify_profile=lambda: self._verify_menu_profile(t),
-                            require_name=game.get('detect') is True), progress=progress)
+                            require_name=game.get('detect') is True, diagnostic=diagnostic), progress=progress)
                 except CloudLaunchError as error:
-                    j.data['cloud_launch'] = error.reason
-                    raise Fail(str(error)) from None
+                    if error.sent and error.reason != 'pending':
+                        reason, image = last_rejection
+                        self._save_cloud_diagnostic(reason or 'inconclusivo', image)
+                    self._cloud_failure(j, error)
                 if p is not None:
                     r = FlowResult(p.title_id, p.title_name or title, 'cloud PS5', 0,
                                    'PS5 aberto pelo código; presença e tela confirmadas.',

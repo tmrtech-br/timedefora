@@ -21,7 +21,7 @@ import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesL
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
-  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null };
+  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 function Room() {
@@ -81,7 +81,8 @@ function Room() {
   const prepRemaining = r.preparation?.deadline_at ? (new Date(r.preparation.deadline_at).getTime() - now()) / 1000 : null;
   const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
-  const prepLabel = /PSN não encontrou o PS4/i.test(prepMessage)
+  const prepBlocked = r.preparation?.status === 'blocked';
+  const prepLabel = prepBlocked ? 'Abertura inconclusiva. Preparação pausada' : /PSN não encontrou o PS4/i.test(prepMessage)
     ? 'A PSN ainda não encontrou o console'
     : /conectando ao console|aguardando a imagem|conexão.*console/i.test(prepMessage)
     ? 'Conectando ao console pelo Remote Play'
@@ -136,6 +137,7 @@ function Room() {
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
         <section className="card waiting-card-countdown" style={{ textAlign: 'center' }}>
+          {prepBlocked && <Alert inline kind="warn">Tentativas automáticas suspensas até {dateTime(r.preparation?.retry_at)}. A equipe deve verificar o console.</Alert>}
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
@@ -149,7 +151,7 @@ function Room() {
             </div>
           </> : preparingConsole ? <>
             <p className="muted" role="status">{prepLabel}</p>
-            {!err && !['error', 'failed'].includes(r.preparation?.status ?? '') && <PreparationLoading />}
+            {!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading />}
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
@@ -158,7 +160,7 @@ function Room() {
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
             <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
-              {preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
+              {prepBlocked ? 'Preparação pausada' : preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
           {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
             <div className="waiting-queue">

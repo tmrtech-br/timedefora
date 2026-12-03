@@ -156,6 +156,38 @@ async function setupMocks(page: Page, mode: 'high_latency' | 'poor') {
   });
 }
 
+for (const beforeStart of [true, false]) {
+  test(`BUG-0069: bloqueio cloud mostra prazo sem repetir preparo (antes do início=${beforeStart})`, async ({ page }) => {
+    await setupMocks(page, 'high_latency');
+    const room = makeWaitingRoom();
+    const writes: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() !== 'GET') writes.push(request.url());
+    });
+    await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+      ...room,
+      starts_at: beforeStart ? room.starts_at : NOW,
+      preparation: {
+        status: 'blocked',
+        message: 'PS5: abertura inconclusiva; tentativas automáticas suspensas',
+        retry_at: '2026-12-01T15:10:00Z',
+        deadline_at: '2026-12-01T15:13:00Z',
+      },
+    } }));
+    await page.goto(`/sessoes/${RES_ID}`);
+    const warning = page.getByText(/Tentativas automáticas suspensas até/);
+    await expect(warning).toContainText('01/12/2026, 12:10');
+    await expect(page.getByRole('button', { name: 'Preparação pausada', exact: true })).toBeDisabled();
+    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText('Abertura inconclusiva. Preparação pausada');
+    await expect(page.locator('.waiting-card-countdown > div[aria-hidden="true"]')).toHaveCount(0);
+    // Avança além de dois ciclos de polling: consultar estado não deve disparar POST.
+    await page.clock.install();
+    await page.clock.fastForward(7000);
+    await expect(warning).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 800 },
   { width: 320, height: 640 },
