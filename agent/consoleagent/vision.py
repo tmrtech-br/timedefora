@@ -96,7 +96,7 @@ def focused_name(image, platform: str) -> str:
     return ' '.join(read_text(crop_region(image, region))).strip()
 
 
-def _ps5_trial_base(value: str, *, readable=False) -> str:
+def _ps5_trial_base(value: str) -> str:
     """Remove somente assinaturas conhecidas do rótulo final, já normalizado.
 
     O separador | pode se fundir ao nome como zll/ill/z l/b l. Não aplica
@@ -104,14 +104,26 @@ def _ps5_trial_base(value: str, *, readable=False) -> str:
     Exige uma base longa para não interpretar títulos curtos como rótulos.
     """
     suffix = r'(?:(?:zll|ill) vati lad|(?:z|b) l vati 3a8)$'
-    if readable:
-        # Variantes medidas apenas para reconhecer a home. Não ampliar a
-        # comparação estrita de ps5_title_matches, que usa readable=False.
-        suffix = r'(?:' + suffix + r'|l t vah ad$| (?:ta )?vahe31a8$| (?:avaliacao|avalia|aval 0 1)$)'
     base = re.sub(suffix, '', value).rstrip()
     if len(base) >= 24 and len(base.split()) >= 4:
         return base
     return value
+
+
+def _ps5_home_trial_base(value: str) -> str | None:
+    """Família do rótulo final, exclusivamente para concordância da home.
+
+    O marcador vah/vati pode carregar até cinco caracteres e uma cauda
+    curta. Até duas palavras de 1–2 letras antes dele representam ruído
+    do separador; até três traços z/l/i/b/v podem se fundir ao título.
+    Dígitos da base nunca são removidos como ruído do separador.
+    """
+    marker = re.search(
+        r'(?: [a-z]{1,2}){0,2} (?:avaliacao|avalia|aval 0 1|(?:vah|vati)[a-z0-9]{0,5}'
+        r'(?: [a-z0-9]{1,3})?)$', value)
+    if marker is None:
+        return None
+    return re.sub(r'[zlibv]{1,3}$', '', value[:marker.start()]).rstrip()
 
 
 def _ps5_home_title_agrees(name: str, line: str) -> bool:
@@ -122,21 +134,19 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
     Títulos curtos exigem igualdade. Ruído só no final não identifica um jogo.
     """
     # Concordância adicional do rótulo; sem ela, manter a calibração anterior.
-    name_base = _ps5_trial_base(name, readable=True)
-    line_base = _ps5_trial_base(line, readable=True)
-    if name and name_base == line_base:
-        return True
-    if name_base != name and line_base != line:
-        # O OCR pode perder a última palavra antes do rótulo. Só aceitar
-        # truncamento entre palavras na variante medida " vahe31a8";
-        # cada base já exige >=24 caracteres e >=4 palavras. Comparar os
-        # números das bases, sem confundir os dígitos do rótulo com sequências.
+    name_base = _ps5_home_trial_base(name)
+    line_base = _ps5_home_trial_base(line)
+    if name_base is not None or line_base is not None:
+        if name_base is None or line_base is None:
+            # Um marcador isolado exige a mesma base exata no outro OCR.
+            return (name_base == line if name_base is not None else line_base == name)
+        # Só truncamento entre palavras de até cinco letras (+ espaço),
+        # mantendo a tolerância curta do final sem absorver outro subtítulo.
         short_base, long_base = sorted((name_base, line_base), key=len)
-        short_value = name if short_base == name_base else line
-        if (short_value == short_base + ' vahe31a8'
-                and long_base.startswith(short_base + ' ')
-                and re.findall(r'\d+', name_base) == re.findall(r'\d+', line_base)):
-            return True
+        return (len(short_base) >= 24 and len(short_base.split()) >= 4
+                and len(long_base) - len(short_base) <= 6
+                and (short_base == long_base or long_base.startswith(short_base + ' '))
+                and re.findall(r'\d+', name_base) == re.findall(r'\d+', line_base))
     from difflib import SequenceMatcher
     if name == line:
         return bool(name)

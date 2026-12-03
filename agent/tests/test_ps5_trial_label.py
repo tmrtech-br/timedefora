@@ -22,6 +22,59 @@ CORRUPTED_LINES = [
     'tom clancy s rainbow six vahe31a8',
 ]
 
+STRUCTURAL_PAIRS = [
+    (CORRUPTED_FOCUS, line) for line in CORRUPTED_LINES
+] + [
+    ('tom clancy s rainbow six siegez vah ad', 'tom clancy s rainbow six vah 3a8'),
+    ('tom clancy s rainbow six siege i vati ad', 'tom clancy s rainbow six siege lu vati ad'),
+    ('tom clancy s rainbow six siegebv vati 3a8', CORRUPTED_FOCUS),
+    ('tom clancy s rainbow six siege avaliacao', CORRUPTED_FOCUS),
+    ('tom clancy s rainbow six siege q vahb7 xy', 'tom clancy s rainbow six vati9'),
+    ('synthetic galactic adventure part 7z vah ad',
+     'synthetic galactic adventure part 7 ta vati 3a8'),
+]
+
+
+@pytest.mark.parametrize('focus,line', STRUCTURAL_PAIRS)
+def test_structural_trial_family_agrees_only_on_home(monkeypatch, focus, line):
+    assert vision._ps5_home_title_agrees(focus, line)
+    assert vision._ps5_home_title_agrees(line, focus)
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), focus, [line]) == 'home'
+    for reading in (focus, line):
+        assert not vision.ps5_title_matches(reading, TARGET)
+
+
+@pytest.mark.parametrize('focus,line', [
+    (CORRUPTED_FOCUS, 'tom clancy s rainbow six extraction'),
+    ('tom clancy s rainbow six siege vah ad', 'tom clancy s rainbow six extraction vati ad'),
+    ('tom clancy s rainbow six siege deluxe vah ad',
+     'tom clancy s rainbow six siege ultimate vah 3a8'),
+    ('tom clancy s rainbow six siege 2 vah ad', 'tom clancy s rainbow six vah ad'),
+    ('tom clancy s rainbow six siege 2 vah ad', 'tom clancy s rainbow six siege 3 vah ad'),
+    ('one two three four vah ad', 'one two three four vati ad'),
+    ('extraordinary galactic adventure vah ad', 'extraordinary galactic adventure vati ad'),
+    ('tom clancy s rainbow six siege vah outra', 'tom clancy s rainbow six vati ad'),
+    ('tom clancy s rainbow six siege vah ad 2', 'tom clancy s rainbow six vati ad'),
+    ('tom clancy s rainbow six siege vahhhhhhhh', 'tom clancy s rainbow six vati ad'),
+])
+def test_structural_trial_family_rejects_ambiguous_bases_and_markers(focus, line):
+    assert not vision._ps5_home_title_agrees(focus, line)
+    assert not vision._ps5_home_title_agrees(line, focus)
+
+
+@pytest.mark.parametrize('suffix', ['avaliacao', 'avalia', 'aval 0 1', 'vah ad'])
+def test_single_trial_marker_requires_exact_home_base_without_authorizing_x(suffix):
+    base = 'synthetic galactic adventure deluxe'
+    labeled = base + ' ' + suffix
+    assert vision._ps5_home_title_agrees(base, labeled)
+    assert vision._ps5_home_title_agrees(labeled, base)
+    for other in (base + ' plus', 'synthetic galactic adventure ultimate'):
+        assert not vision._ps5_home_title_agrees(other, labeled)
+        assert not vision._ps5_home_title_agrees(labeled, other)
+    assert not vision.ps5_title_matches(labeled, base)
+    assert not vision.ps5_title_matches(base, labeled)
+
 
 @pytest.mark.parametrize('line', CORRUPTED_LINES)
 def test_corrupted_trial_label_recognizes_home_without_authorizing_x(monkeypatch, line):
