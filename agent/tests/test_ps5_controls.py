@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import pytest
 from PIL import Image, ImageDraw
 
-from consoleagent import server, vision
+from consoleagent import media, server, vision
 from consoleagent.config import AgentConfig
 from consoleagent.media import Frame
 from consoleagent.runtime import ConsoleRuntime
@@ -153,6 +153,83 @@ def settling_clock(monkeypatch):
     return clock
 
 
+@pytest.mark.parametrize('different_title', [False, True])
+def test_ps5_return_ignores_dark_background_but_requires_same_title(monkeypatch, different_title):
+    runtime, state = setup(monkeypatch)
+    settling_clock(monkeypatch)
+    measurements = []
+    original_motion = media.motion
+    def measure(*args, **kwargs):
+        measurements.append(kwargs)
+        return original_motion(*args, **kwargs)
+    monkeypatch.setattr(media, 'motion', measure)
+    original_frame = runtime.link.frame
+    def frame():
+        capture = original_frame()
+        if state.tick >= 4 and not state.selected:
+            image = capture.image
+            # Preserve light text, change only the dark artwork within the measured crop.
+            box = tuple(int(v * image.size[i % 2]) for i, v in enumerate(vision.PS5_CONTROL_REGION))
+            crop = image.crop(box)
+            pixels = crop.load()
+            for y in range(crop.height):
+                for x in range(crop.width):
+                    if pixels[x, y] <= 170:
+                        pixels[x, y] = 160 if (x + y) % 2 else 20
+            if different_title:
+                crop = Image.new('L', crop.size, 20)
+                ImageDraw.Draw(crop).rectangle((0, 0, crop.width // 3, crop.height - 1), fill=255)
+            image.paste(crop, box[:2])
+        return capture
+    runtime.link.frame = frame
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert result['ok'] is (not different_title), result
+    sample = result['data']['samples'][0]
+    assert sample['return_motion_method'] == 'light_text_gt_170'
+    assert state.calls == ['dpad_right', 'dpad_left'] * (1 if different_title else 2)
+    assert sample['return_recaptures'] == (6 if different_title else 0)
+    assert measurements[:2] == [{'edges': True}, {'edges': True}]
+    assert measurements[2] == {'edges': False, 'light_text': True}
+    if different_title:
+        assert measurements[3:] == [{'light_text': True}] * 6
+    else:
+        assert measurements[3:] == [{'edges': True}, {'edges': False, 'light_text': True}]
+
+
+@pytest.mark.parametrize('background', [0, 170, 255])
+def test_ps5_empty_initial_text_mask_never_approves(monkeypatch, background):
+    runtime, state = setup(monkeypatch)
+    settling_clock(monkeypatch)
+    original_frame = runtime.link.frame
+    def frame():
+        capture = original_frame()
+        if not state.selected:
+            image = capture.image
+            box = tuple(int(v * image.size[i % 2]) for i, v in enumerate(vision.PS5_CONTROL_REGION))
+            ImageDraw.Draw(image).rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill=background)
+        return capture
+    runtime.link.frame = frame
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok'], result
+    assert result['data']['samples'][0]['return_motion'] is None
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+def test_light_text_motion_threshold_and_missing_text():
+    first = Image.new('L', (100, 40), 170)
+    ImageDraw.Draw(first).rectangle((10, 10, 19, 19), fill=171)
+    second = first.point(lambda value: 255 if value > 170 else 0)
+    assert media.motion(Frame(True, '', image=first), Frame(True, '', image=second),
+                        light_text=True) == 0.0
+    for value in [0, 170, 255]:
+        blank = Frame(True, '', image=Image.new('L', first.size, value))
+        assert media.motion(blank, blank, light_text=True) is None
+    sparse = Image.new('L', first.size, 0)
+    sparse.putpixel((10, 10), 255)
+    capture = Frame(True, '', image=sparse)
+    assert media.motion(capture, capture, light_text=True) is None
+
+
 @pytest.mark.parametrize('failed', ['residuo', 'foco', 'menu'])
 @pytest.mark.parametrize('size', [(1280, 720), (1920, 1080)])
 def test_failed_ps5_return_saves_only_measured_crops(monkeypatch, control_logs, failed, size):
@@ -200,6 +277,7 @@ def test_failed_ps5_return_saves_only_measured_crops(monkeypatch, control_logs, 
     assert info['idle'] == 0.0
     assert info['changed'] == 16.89
     assert info['returned'] == (4.38 if failed == 'residuo' else 0.0)
+    assert info['return_motion_method'] == 'light_text_gt_170'
     assert info['focus'] == {'idle': 'boas vindas', 'changed': 'store',
                              'returned': 'store' if failed == 'foco' else 'boas vindas'}
     assert info['failed_conditions'] == [failed]
