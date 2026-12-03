@@ -153,6 +153,13 @@ def test_migration_preserves_existing_overlaps(world):
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn, conn.transaction(force_rollback=True):
         # Reconstitui 061 apenas nesta transação do banco de teste.
+        # Dependências aditivas da 075 também não existiam no snapshot 061.
+        for function in ['ps5_guard_selection()', 'ps5_clear_selection_references()',
+                         'ps5_validate_selection_reference()', 'ps5_invalidate_context()']:
+            conn.execute('drop function public.' + function + ' cascade')
+        conn.execute('alter table consoles drop column owner_ps5_selection_id')
+        conn.execute('alter table console_connection_configs drop column ps5_selection_id')
+        conn.execute('drop table public.ps5_console_selections')
         conn.execute('drop table public.console_profiles')  # dependência aditiva da 070
         conn.execute('drop function public.guard_profile_reassociation() cascade')
         for function in ['set_console_physical_device()', 'guard_physical_reservation()',

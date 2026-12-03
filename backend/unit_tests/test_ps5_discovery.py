@@ -16,7 +16,7 @@ def env(monkeypatch):
     monkeypatch.setattr(security.settings, 'secret_key', 'synthetic-discovery-key')
     state = SimpleNamespace(depth=0, enabled=True, calls=[], devices=[{
         'name': 'Sala', 'platform': 'PS5', 'remoteplay_enabled': True, 'duid': 'ab' * 32}],
-        console={'id': 'console', 'owner_user_id': 'owner', 'platform_code': 'PS5',
+        console={'id': 'console', 'owner_user_id': 'owner', 'platform_code': 'PS5', 'physical_device_id': 'physical',
                  'agent_id': None, 'requested_account': None, 'configured_account': None},
         account={'id': 'account', 'owner_user_id': 'owner', 'account_id': 'sony-private',
                  'status': 'linked', 'agent_id': None, 'agent_action': None,
