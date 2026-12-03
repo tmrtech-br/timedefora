@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Ciclo de vida da conexão com o PS4, da sinalização à mídia decodificada."""
+"""Ciclo PSN PS4 e protótipo PS5 opt-in, da sinalização à mídia decodificada."""
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from threading import Lock
 
@@ -33,19 +33,22 @@ def reserve_ps4_account(account_id):
 
 
 @contextmanager
-def reserve_psn_identity(account_id, duid):
+def reserve_psn_identity(account_id, duid, *, record_id=None):
     from .native import normalize_duid
     device = normalize_duid(duid)
+    accounts = {account_id, record_id} - {None}
     with _reservation_lock:
-        if account_id in _reserved_accounts or device in _reserved_devices:
+        if accounts & _reserved_accounts or device in _reserved_devices:
             raise ConnectionError('Conta ou dispositivo PSN já em uso.')
-        _reserved_accounts.add(account_id)
+        _reserved_accounts.update(accounts)
         _reserved_devices.add(device)
     try:
-        yield
+        from .lease import reserve_process_keys
+        with reserve_process_keys([f'account:{a}' for a in accounts] + [f'device:{device}']):
+            yield
     finally:
         with _reservation_lock:
-            _reserved_accounts.discard(account_id)
+            _reserved_accounts.difference_update(accounts)
             _reserved_devices.discard(device)
 
 
@@ -73,7 +76,10 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         progress('device_validated', 'Dispositivo autorizado encontrado na conta.')
     profile = {'platform': platform} if platform == 'PS5' else {}
     async with AsyncExitStack() as stack:
-        peer_args = {'duid': duid} if platform == 'PS5' else {}
+        if platform == 'PS5':
+            from .private_logs import private_ps5_logs
+            stack.enter_context(private_ps5_logs())
+        peer_args = {'duid': duid, 'progress': progress, 'expected_account': expected_account} if platform == 'PS5' else {}
         peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, platform, **peer_args))
         if platform == 'PS5' and (peer.duid.lower() != duid or peer.session.account_id != expected_account):
             raise ValueError('Identidade da sessão PSN divergente da autorização local.')
@@ -121,7 +127,8 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         await control.switch_to_media()
         session = await stack.enter_async_context(open_ps4_media(
             media_udp, media_selected, media_own, media_remote, cipher, control.identifier, receiver,
-            resolution=resolution, fps=fps, quality=quality, **profile,
+            resolution=resolution, fps=fps, quality=quality,
+            **(dict(platform=platform, progress=progress) if platform == 'PS5' else {}),
         ))
         session.ps4_control = control          # canal de controle RUDP (repouso ao fim da sessão)
         frame = receiver.latest_video
@@ -139,4 +146,3 @@ def check_identity(target, *, account, duid, mac=_NOT_REGISTERED):
         identity.reject('DUID divergente da associação aprovada')
     if mac is not _NOT_REGISTERED:
         identity.check_mac(target, mac)
-

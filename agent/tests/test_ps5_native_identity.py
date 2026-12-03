@@ -43,3 +43,10 @@ def test_link_target_requires_local_authorization():
     with pytest.raises(ValueError):
         validate_target(SimpleNamespace(platform='PS5', psn_device_uid='ab'*32,
                                         psn_account_id='synthetic-record', ps5_psn_authorized=False))
+
+
+def test_changed_duid_invalidates_connection_reuse():
+    from dataclasses import replace
+    from consoleagent.runtime import ConsoleRuntime
+    t = target_from(config(), 'bench', {'target': {'route': 'internet_psn'}})
+    assert ConsoleRuntime._connection_identity(t) != ConsoleRuntime._connection_identity(replace(t, psn_device_uid='cd'*32))

@@ -680,7 +680,8 @@ class PsnLink(DirectLink):
             self.stop()
             if identity.enabled(t):
                 identity.transport_failure(exc)
-            error = LinkError(str(exc) or 'A conexão com o PS4 pela PSN expirou.')
+            error = LinkError('Falha no protótipo PS5 PSN; consulte a etapa da bancada.' if t.platform == 'PS5'
+                              else str(exc) or 'A conexão com o PS4 pela PSN expirou.')
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
             error.retryable = not isinstance(exc, ValueError)
             raise error from exc
@@ -701,6 +702,12 @@ class PsnLink(DirectLink):
         from remoteplay.psn.media import stream_options
         from remoteplay.psn.oauth import request_token
 
+        ps5 = target.platform == 'PS5'
+        if ps5:
+            from remoteplay.psn.native import validate_target
+            if not self._ps5_enabled:
+                raise LinkError('Protótipo PS5 PSN desabilitado na configuração local.')
+            validate_target(target)
         options = stream_options(target.resolution, target.fps, getattr(target, 'bitrate_kbps', 0))
         if identity.enabled(target):
             identity.expected(target)
@@ -716,6 +723,18 @@ class PsnLink(DirectLink):
 
         async def run():
             try:
+                if ps5:
+                    from remoteplay.psn.native import open_authorized_connection
+                    async with httpx.AsyncClient(follow_redirects=False) as client:
+                        async with open_authorized_connection(client, shared_store(DEFAULT_PATH), target,
+                                                               self.receiver, progress, enabled=self._ps5_enabled) as session:
+                            self._session = session
+                            self._controller = Controller(session)
+                            self._controller.start()
+                            self.error = ''
+                            ready.set()
+                            await session.stop_event.wait()
+                    return
                 with reserve_ps4_account(target.psn_account_id):
                     async with httpx.AsyncClient(follow_redirects=False) as client:
                         token = await shared_store(DEFAULT_PATH).access_token(
@@ -742,7 +761,7 @@ class PsnLink(DirectLink):
                 self._controller = self._session = None
 
         self._connection = asyncio.create_task(run())
-        self._connection.add_done_callback(_log_psn_end)
+        self._connection.add_done_callback(_log_psn_end_safe if ps5 else _log_psn_end)
         waiting = asyncio.create_task(ready.wait())
         try:
             async with asyncio.timeout(70):
@@ -809,6 +828,11 @@ async def _shutdown_device(dev) -> None:
     finally:
         dev.disconnect()
         await asyncio.sleep(0.3)
+
+
+def _log_psn_end_safe(task):
+    if not task.cancelled() and task.exception() is not None:
+        log.warning('Protótipo PS5 PSN: conexão encerrada (%s).', type(task.exception()).__name__)
 
 
 _REFUSALS = {

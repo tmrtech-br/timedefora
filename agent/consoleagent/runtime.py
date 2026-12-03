@@ -415,11 +415,12 @@ class ConsoleRuntime:
 
     @staticmethod
     def _connection_identity(t: Target) -> tuple:
+        native = (t.psn_device_uid, t.ps5_psn_authorized) if t.platform == 'PS5' and t.route == 'internet_psn' else ()
         return (t.console_id, t.route, t.host, t.platform, t.identifier,
                 t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
                 t.resolution, t.fps, t.codec, t.bitrate_kbps,
                 t.protected_identity, t.expected_account_id, t.approved_mac, t.approved_duid,
-                t.expected_profile_name, t.profile_version, t.profile_name_unique)
+                t.expected_profile_name, t.profile_version, t.profile_name_unique, *native)
 
     @classmethod
     def _identity(cls, t: Target, kind: str, game: dict) -> tuple:

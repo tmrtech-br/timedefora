@@ -62,3 +62,24 @@ async def test_cancel_releases_identity():
         await pending
     with reserve_psn_identity('42', 'ab'*32):
         pass
+
+
+def test_process_exclusion_and_release(tmp_path, monkeypatch):
+    from remoteplay.psn import lease
+    import subprocess
+    import sys
+    monkeypatch.setattr(lease, 'LOCK_ROOT', tmp_path / 'leases')
+    code = ('from pathlib import Path; from remoteplay.psn import lease; '
+            f'lease.LOCK_ROOT=Path({str(lease.LOCK_ROOT)!r}); '
+            'ctx=lease.reserve_process_keys(["synthetic"]); ctx.__enter__(); ctx.__exit__(None,None,None)')
+    with lease.reserve_process_keys(['synthetic']):
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True)
+        assert result.returncode != 0 and b'ConnectionError' in result.stderr
+    assert subprocess.run([sys.executable, '-c', code], capture_output=True).returncode == 0
+
+
+def test_ps4_record_alias_conflicts_with_ps5():
+    from remoteplay.psn.connection import reserve_ps4_account
+    with reserve_psn_identity('42', 'ab'*32, record_id='record'):
+        with pytest.raises(ConnectionError):
+            with reserve_ps4_account('record'): pass
