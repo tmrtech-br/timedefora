@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Camera, CircleHelp, FlaskConical, Plus, Save, Trash2, Wand2, X } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, ModalShell, StatusPill } from '@/components/ui';
 import ConsoleStateGuide from '@/components/owner/ConsoleStateGuide';
@@ -370,8 +370,10 @@ function parseGameCodeInput(raw: string): { code: string; warning?: string } {
   return { code: upper.replace(/[^A-Z0-9_]/g, '').slice(0, 12) };
 }
 
-function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
-  base: string; game: GameScript; agentReady: boolean; account: string | null; onSaved: () => Promise<void>; onAdvanced?: () => void;
+function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, onJobFinish, onSaved, onAdvanced }: {
+  base: string; game: GameScript; agentReady: boolean; account: string | null;
+  jobLocked: boolean; onJobStart: () => void; onJobFinish: () => void;
+  onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
   const staff = base.startsWith('/admin');
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
@@ -387,6 +389,22 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
   }, approve ? 'Reconhecimento aprovado.' : 'Reconhecimento recusado: o proprietário vai refazer.');
   const { busy, msg, run } = useAction();
   const running = job?.result.state === 'connecting';
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (running && !wasRunning.current) {
+      wasRunning.current = true;
+      onJobStart();
+    } else if (!running && wasRunning.current) {
+      wasRunning.current = false;
+      onJobFinish();
+    }
+  }, [running, onJobStart, onJobFinish]);
+  useEffect(() => () => {
+    if (wasRunning.current) {
+      wasRunning.current = false;
+      onJobFinish();
+    }
+  }, [onJobFinish]);
   const track = (r: AgentResult) => setJob((j) => {
     if (!j) return j;
     const text = (r.state === 'connecting' ? String((r.data as JobData).step || r.message).replace(/^"[^"]*":\s*/, '') : r.message).trim();
@@ -402,8 +420,13 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
   const start = (kind: 'detect' | 'test') => run(async () => {
     setOpen(true);
     setJob({ kind, result: { ok: false, message: 'Iniciando…', state: 'connecting', data: {} }, started: Date.now(), log: [] });
-    const r = await post<AgentResult>(`${base}/launch-scripts/${game.game_id}/${kind}`, { start: 'auto' });
-    track(r);
+    try {
+      const r = await post<AgentResult>(`${base}/launch-scripts/${game.game_id}/${kind}`, { start: 'auto' });
+      track(r);
+    } catch (e) {
+      setJob((j) => j ? { ...j, result: { ok: false, message: (e as Error).message || 'Erro ao iniciar.', state: 'error', data: {} } } : j);
+      throw e;
+    }
   });
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
@@ -444,9 +467,9 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
       <img className="launch-evidence-thumb" src={`data:image/png;base64,${game.evidence_png}`} alt={`Print do reconhecimento de ${game.title}`} /></details>}
     {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
     <div className="row">
-      <button className="btn primary sm" disabled={busy || running || !agentReady} onClick={() => void start('detect')}>
+      <button className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
         {running && job?.kind === 'detect' ? 'Reconhecendo…' : game.title_id ? 'Reconhecer de novo' : 'Reconhecer jogo'}</button>
-      {(game.title_id || game.steps.length > 0) && <button className="btn sm" disabled={busy || running || !agentReady} onClick={() => void start('test')}>
+      {(game.title_id || game.steps.length > 0) && <button className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
         {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</button>}
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}
       {onAdvanced && <button className="btn sm" onClick={onAdvanced}>Roteiro avançado</button>}
@@ -478,6 +501,11 @@ function GameOpening({ base, game, agentReady, account, onSaved, onAdvanced }: {
 export default function LaunchScripts({ base }: { base: string }) {
   const data = useApi<ScriptList>(`${base}/launch-scripts`);
   const [editing, setEditing] = useState<string>();
+  const [anyRunning, setAnyRunning] = useState(false);
+  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [listMaxHeight, setListMaxHeight] = useState<number>();
   const d = data.data;
   const game = d?.games.find((g) => g.game_id === editing);
   const staff = base.startsWith('/admin');
@@ -487,6 +515,59 @@ export default function LaunchScripts({ base }: { base: string }) {
   useEffect(() => {
     try { setUnderstood(window.localStorage.getItem(ackKey) === '1'); } catch { /* armazenamento indisponível */ }
   }, [ackKey]);
+  useEffect(() => {
+    setAnyRunning(false);
+    setCooldownUntil(null);
+    setCooldownSeconds(0);
+  }, [base]);
+  useEffect(() => {
+    if (cooldownUntil === null) {
+      setCooldownSeconds(0);
+      return;
+    }
+    const update = () => {
+      const remaining = Math.ceil((cooldownUntil - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setCooldownUntil(null);
+        setCooldownSeconds(0);
+      } else {
+        setCooldownSeconds(remaining);
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntil]);
+  const handleJobStart = useCallback(() => {
+    setAnyRunning(true);
+  }, []);
+  const handleJobFinish = useCallback(() => {
+    setAnyRunning(false);
+    setCooldownUntil(Date.now() + 30_000);
+    setCooldownSeconds(30);
+  }, []);
+  const gameCount = d?.games.length ?? 0;
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || gameCount <= 2 || editing) {
+      setListMaxHeight(undefined);
+      return;
+    }
+    const measure = () => {
+      const first = el.children[0] as HTMLElement | undefined;
+      const second = el.children[1] as HTMLElement | undefined;
+      if (!first || !second) return;
+      const h = Math.ceil(second.getBoundingClientRect().bottom - first.getBoundingClientRect().top);
+      if (h > 0) setListMaxHeight(h);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.children[0]) ro.observe(el.children[0]);
+    if (el.children[1]) ro.observe(el.children[1]);
+    return () => ro.disconnect();
+  }, [gameCount, editing, d]);
   function acknowledge(value: boolean) {
     setUnderstood(value);
     try { if (value) window.localStorage.setItem(ackKey, '1'); else window.localStorage.removeItem(ackKey); } catch { /* ignora */ }
@@ -494,6 +575,8 @@ export default function LaunchScripts({ base }: { base: string }) {
   if (data.loading && !d) return <Loading />;
   if (data.error) return <ErrorBox error={data.error} onRetry={data.reload} />;
   if (!d) return null;
+  const scrollable = d.games.length > 2;
+  const jobLocked = anyRunning || cooldownSeconds > 0;
   return <div className="stack">
     {!d.agent_ready && <Alert kind="info">Reconhecer e testar ficam disponíveis depois que o console for aprovado e a conexão for aplicada a um agente.</Alert>}
     {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={data.reload} onClose={() => setEditing(undefined)} />
@@ -503,10 +586,23 @@ export default function LaunchScripts({ base }: { base: string }) {
           <span className="small">{understood ? 'Confirmado: você sabe como deixar o console. Pode reconhecer os jogos.'
             : <>Antes de reconhecer, clique em <b>Como deixar o console</b>, leia o passo a passo e confirme que entendeu.</>}</span>
           <ConsoleStateGuide acknowledged={understood} onAcknowledge={acknowledge} platformCode={d.console.platform_code} /></div>}
+        {cooldownSeconds > 0 && <p className="launch-cooldown small" role="status" aria-live="polite">
+          Aguarde {cooldownSeconds} s para o próximo reconhecimento</p>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
           {!staff && !understood && <p id="launch-locked-note" className="launch-locked-note small">Reconhecimento bloqueado até você confirmar como o console deve ficar.</p>}
-          {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
-            onSaved={data.reload} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+          <div
+            ref={listRef}
+            className="launch-games-list"
+            data-scrollable={scrollable ? 'true' : undefined}
+            style={scrollable && listMaxHeight ? { maxHeight: listMaxHeight } : undefined}
+            tabIndex={scrollable ? 0 : undefined}
+            role={scrollable ? 'region' : undefined}
+            aria-label={scrollable ? 'Jogos vinculados ao console' : undefined}
+          >
+            {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
+              jobLocked={jobLocked} onJobStart={handleJobStart} onJobFinish={handleJobFinish}
+              onSaved={data.reload} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+          </div>
         </fieldset>
       </>}
   </div>;

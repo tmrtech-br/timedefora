@@ -77,9 +77,9 @@ def _list(console_id: UUID, owner_id: str | None):
             select g.id game_id, g.title, g.slug, s.steps, s.images, s.updated_at, s.title_id, s.title_name, s.settle_seconds,
                    s.evidence_png, s.detected_at, s.detection_submitted_at, s.detection_approved_at, s.detection_notes
             from games g left join game_launch_scripts s on s.game_id=g.id and s.console_id=%s
-            where g.deleted_at is null and (s.id is not null or exists (
+            where g.deleted_at is null and exists (
                 select 1 from console_game_assignments a where a.console_id=%s and a.game_id=g.id
-                  and a.status in ('active','pending_review')))
+                  and a.status in ('active','pending_review'))
             order by g.title''', (console_id, console_id))
         ref = console_ref(conn, console_id)
         account = one(conn, '''select pa.online_id from console_connection_configs cc join psn_accounts pa
