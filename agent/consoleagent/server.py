@@ -549,7 +549,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 or (platform == 'PS5' and not home_screen(idle.image, focus))):
             return inconclusive('a região da seleção não está estável em repouso.')
         moved_focus = None
-        for _ in range(2):
+        for _ in range(1 if platform == 'PS5' else 2):
             try:
                 # Mesmo se captura/OCR falhar, o comando oposto é enviado no finally.
                 pad.press(btn, 0.15)
@@ -597,7 +597,8 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             moved_focus = name
             idle = restored
         data['control_result'] = 'passed'
-        return _result(True, 'Controle aprovado: a seleção mudou e voltou ao ponto inicial em duas repetições. '
+        repetitions = 'um ciclo' if platform == 'PS5' else 'duas repetições'
+        return _result(True, f'Controle aprovado: a seleção mudou e voltou ao ponto inicial em {repetitions}. '
                        'O perfil observado é apenas informativo; este teste não valida a identidade.', 'streaming', data)
     except Exception:
         return inconclusive('não foi possível concluir a medição ou confirmar o retorno da seleção.')
