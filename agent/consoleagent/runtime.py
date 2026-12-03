@@ -58,6 +58,8 @@ class Target:
     profile_version: int = 0
     profile_name_unique: bool = False
     ps5_cloud_duid: str = field(default='', repr=False)
+    psn_device_uid: str = field(default='', repr=False)
+    ps5_psn_authorized: bool = field(default=False, repr=False)
 
     @property
     def direct(self) -> bool:
@@ -71,6 +73,23 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     route = t.get('route') or settings.get('network_route') or body.get('route') or 'lan'
     ident = (t.get('console_identifier') or settings.get('console_identifier') or body.get('console_identifier') or '').strip()
     entry = cfg.consoles.get(ident) or cfg.consoles.get(console_id) or {}
+    platform = t.get('platform_code') or body.get('platform_code') or entry.get('platform') or 'PS4'
+    native_duid, native_account = '', ''
+    if platform == 'PS5' and route == 'internet_psn':
+        from remoteplay.psn.native import normalize_duid
+        if cfg.ps5_psn_native_enabled is not True:
+            raise ValueError('Protótipo PS5 PSN desabilitado na configuração local.')
+        if entry.get('platform') != 'PS5':
+            raise ValueError('Plataforma PS5 exige autorização local explícita.')
+        native_duid = normalize_duid(entry.get('psn_device_uid'))
+        native_account = entry.get('psn_account_id')
+        if not isinstance(native_account, str) or not native_account.strip():
+            raise ValueError('Conta PSN exige vínculo local explícito.')
+        for source in (t, settings):
+            if 'psn_device_uid' in source and normalize_duid(source['psn_device_uid']) != native_duid:
+                raise ValueError('DUID divergente da autorização local.')
+            if 'psn_account_id' in source and source['psn_account_id'] != native_account:
+                raise ValueError('Conta PSN divergente da autorização local.')
     for source in (entry, t, settings):
         if 'protected_identity' in source and type(source['protected_identity']) is not bool:
             identity.reject('modo protegido deve ser booleano explícito')
@@ -100,6 +119,8 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
+                  ps5_psn_authorized=bool(native_duid),
                   ps5_cloud_duid=str(entry.get('ps5_cloud_duid') or ''),
                   expected_profile_name=str(t.get('expected_profile_name') or ''),
                   profile_version=t.get('profile_version', 0),
@@ -112,7 +133,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
                   regist_key=str(entry.get('regist_key') or ''), passcode=str(entry.get('passcode') or ''),
                   profile=str(entry.get('profile') or ''), psn_gui_steps=list(entry.get('psn_gui_steps') or []),
                   games=dict(entry.get('games') or {}), psn_user=str(entry.get('psn_user') or ''),
-                  psn_account_id=str(t.get('psn_account_id') or settings.get('psn_account_id') or ''),
+                  psn_account_id=native_account or str(t.get('psn_account_id') or settings.get('psn_account_id') or ''),
                   mac=str(entry.get('mac') or ''), resolution=str(t.get('resolution') or settings.get('resolution') or '720p'),
                   fps=fps, codec=str(t.get('codec') or settings.get('codec') or 'h264'), bitrate_kbps=max(0, bitrate),
                   local_host=str(entry.get('host') or t.get('local_host') or (host if route in DIRECT_ROUTES else '') or '').strip())

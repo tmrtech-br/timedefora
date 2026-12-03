@@ -641,12 +641,18 @@ class PsnLink(DirectLink):
     def start(self, t, sleep=time.sleep):
         if t.platform == 'PS5' and not self._ps5_enabled:
             raise LinkError('Protótipo PS5 PSN desabilitado na configuração local.')
+        if t.platform == 'PS5':
+            from remoteplay.psn.native import validate_target
+            try:
+                validate_target(t)
+            except ValueError as exc:
+                raise LinkError(str(exc)) from None
         self.stop()
         if identity.enabled(t):
             identity.expected(t)
             identity.device_id(t.approved_mac)
             identity.device_id(t.approved_duid, 'duid')
-        if t.platform != 'PS4' or not t.psn_account_id:
+        if t.platform not in ('PS4', 'PS5') or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
         self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
