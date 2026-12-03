@@ -182,15 +182,21 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
     name = normalize(focus)
     text = {normalize(line) for line in lines}
     # O rótulo de avaliação corrompe o restante do título de formas abertas.
-    # Três palavras iniciais iguais bastam somente para navegar na home;
-    # abas, contorno, fileira e ausência de avisos continuam obrigatórios.
+    # Quatro palavras iniciais iguais permitem navegar sem ler o rótulo.
+    # Com três, preserva a exigência anterior de marcador reconhecido.
+    # Abas, contorno, fileira e ausência de avisos continuam obrigatórios;
+    # somente ps5_title_matches autoriza abrir/fechar o título.
+    title_prefix = name.split()[:4]
+    title_agrees = len(title_prefix) == 4 and any(
+        line.split()[:4] == title_prefix for line in text)
     prefix = name.split()[:3]
     trial_prefix = len(prefix) == 3 and any(
         line.split()[:3] == prefix
         and re.search(r'\b(?:vati|vah|avalia|aval 0 1)', name + ' ' + line)
         for line in text)
     if image is None or not name or not (
-            trial_prefix or any(_ps5_home_title_agrees(name, line) for line in text)):
+            title_agrees or trial_prefix
+            or any(_ps5_home_title_agrees(name, line) for line in text)):
         return False
     if any(word in ' '.join((*text, name)) for word in PS5_HOME_BLOCKED):
         return False

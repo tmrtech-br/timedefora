@@ -22,6 +22,87 @@ CORRUPTED_LINES = [
     'tom clancy s rainbow six vahe31a8',
 ]
 
+UNMARKED_FOCUS = 'tom clancy s rainbow six siege9 vali 3ad'
+
+
+@pytest.mark.parametrize('suffix', ['siegeq vali 3a6', 'siegeq vail 3a6',
+                                    'siegeq xyz 3a6', 'siegeq'])
+def test_four_word_home_prefix_ignores_label_spelling(monkeypatch, suffix):
+    line = 'tom clancy s rainbow six ' + suffix
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    for focus, reading in ((UNMARKED_FOCUS, line), (line, UNMARKED_FOCUS)):
+        assert vision.ps5_screen(capture(8), focus, [reading]) == 'home'
+        assert not vision.ps5_title_matches(focus, TARGET)
+
+
+@pytest.mark.parametrize('focus,line', [
+    ('synthetic galactic adventure deluxe xyz', 'synthetic galactic adventure deluxe abc'),
+    ('one two three four xyz', 'one two three four abc'),
+])
+def test_exactly_four_initial_words_allow_home_only(monkeypatch, focus, line):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), focus, [line]) == 'home'
+    assert not vision.ps5_title_matches(focus, line)
+
+
+@pytest.mark.parametrize('focus,line', [
+    ('tom clancy s division vali 3ad', UNMARKED_FOCUS),
+    ('synthetic galactic adventure expedition vali', 'synthetic galactic adventure racing vali'),
+    ('one two three four xyz', 'one two three five abc'),
+    ('one two', 'one two three four'),
+    ('', UNMARKED_FOCUS),
+])
+def test_fewer_than_four_initial_words_keep_unknown_titles_other(monkeypatch, focus, line):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), focus, [line]) == 'other'
+
+
+@pytest.mark.parametrize('marker,expected', [('vati', 'home'), ('vah', 'home'),
+                                             ('avaliacao', 'home'), ('vali', 'other'),
+                                             ('xyz', 'other')])
+def test_three_word_prefix_keeps_existing_marker_requirement(monkeypatch, marker, expected):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    assert vision.ps5_screen(capture(8), 'one two three aaa ' + marker,
+                             ['one two three bbb ' + marker]) == expected
+
+
+def test_unmarked_home_navigates_row_without_sending_cross(monkeypatch):
+    ps5 = PS5(row=['PlayStation Plus', 'PlayStation Store', UNMARKED_FOCUS])
+    original = ps5.ocr
+    ps5.ocr = lambda image: ['Jogos', 'Mídia', 'tom clancy s rainbow six siegeq vali 3a6'] if (
+        image.size == (1280, 720) and ps5.kind == 'home' and ps5.focus == 2) else original(image)
+    with pytest.raises(PS5FlowError, match='não encontrado na fileira da tela inicial'):
+        run(monkeypatch, ps5, target=TARGET)
+    assert ps5.focus == len(ps5.row) - 1
+    assert 'dpad_right' in ps5.calls
+    assert not ps5.cross_names
+
+
+@pytest.mark.parametrize('missing', ['tabs', 'outline', 'tiles', 'image'])
+def test_unmarked_prefix_still_requires_home_geometry(monkeypatch, missing):
+    from PIL import ImageDraw
+    monkeypatch.setattr(vision, 'read_text',
+                        lambda image: [] if missing == 'tabs' else ['Jogos', 'Mídia'])
+    image = capture(8)
+    draw = ImageDraw.Draw(image)
+    if missing == 'outline':
+        draw.rectangle((100, 70, 235, 210), fill=0)
+    if missing == 'tiles':
+        draw.rectangle((240, 85, 800, 155), fill=0)
+    assert vision.ps5_screen(None if missing == 'image' else image, UNMARKED_FOCUS,
+                             ['tom clancy s rainbow six siegeq vali 3a6']) == 'other'
+
+
+@pytest.mark.parametrize('warning', vision.PS5_HOME_BLOCKED)
+@pytest.mark.parametrize('in_focus', [False, True])
+def test_unmarked_prefix_never_overrides_home_blocks(monkeypatch, warning, in_focus):
+    monkeypatch.setattr(vision, 'read_text', lambda image: ['Jogos', 'Mídia'])
+    focus = UNMARKED_FOCUS + (' ' + warning if in_focus else '')
+    lines = ['tom clancy s rainbow six siegeq vali 3a6']
+    if not in_focus:
+        lines.append(warning)
+    assert vision.ps5_screen(capture(8), focus, lines) == 'other'
+
 STRUCTURAL_PAIRS = [
     (CORRUPTED_FOCUS, line) for line in CORRUPTED_LINES
 ] + [
