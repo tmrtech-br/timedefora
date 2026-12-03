@@ -133,6 +133,8 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
     comprimentos próximos; números lidos nas duas versões devem coincidir.
     Títulos curtos exigem igualdade. Ruído só no final não identifica um jogo.
     """
+    if name == line:
+        return bool(name)
     # Concordância adicional do rótulo; sem ela, manter a calibração anterior.
     name_base = _ps5_home_trial_base(name)
     line_base = _ps5_home_trial_base(line)
@@ -148,8 +150,6 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
                 and (short_base == long_base or long_base.startswith(short_base + ' '))
                 and re.findall(r'\d+', name_base) == re.findall(r'\d+', line_base))
     from difflib import SequenceMatcher
-    if name == line:
-        return bool(name)
     short, long = sorted((name, line), key=len)
     if len(short) < 16 or len(short) < .70 * len(long):
         return False
