@@ -672,6 +672,45 @@ def _app_read(app):
     return None
 
 
+def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_screen=False,
+                          verify_profile=None, require_name=False):
+    """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
+    from .vision import (focused_name, read_text, ps5_screen, normalize,
+                         PS5_HOME_BLOCKED, ps5_remote_connection_notice)
+    from .screen_guard import classify_screen
+
+    p = _app_read(app)
+    if p is None or p.online is not True:
+        return None
+    if p.title_id and p.title_id != expected:
+        # O coordenador zera a sequência e só declara divergência ao fim do prazo.
+        return p
+    if p.title_id != expected:
+        return None
+    if require_name and not p.title_name:
+        return None  # Reconhecer não inventa nome a partir do cadastro.
+    try:
+        image = screen()
+        if image is None or not frame_ok():
+            return None
+        focus, lines = focused_name(image, 'PS5'), read_text(image)
+        text = normalize(' '.join(lines))
+        if (ps5_screen(image, focus, lines) != 'other'
+                or ps5_remote_connection_notice(focus, lines)
+                or any(word in text for word in PS5_HOME_BLOCKED)
+                or any(word in text for word in ('licenca', 'license', 'playstation store', 'biblioteca',
+                                                 'game library', 'selecionar perfil', 'switch user'))
+                or classify_screen(lines, target) == 'TELA_DE_SISTEMA'):
+            return None
+        # Mesma prova de perfil do preparo protegido, conferida DEPOIS da abertura.
+        if safe_screen and (verify_profile is None or not verify_profile()):
+            return None
+    except Exception:
+        # Falha de OCR/frame não é prova de jogo e não sai como diagnóstico bruto.
+        return None
+    return p
+
+
 def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, clock,
                  progress, tile, settle, app_timeout, screen_timeout, detect, references,
                  safe_screen=False, verify_profile=None):
