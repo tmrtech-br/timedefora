@@ -352,6 +352,24 @@ def is_app(name: str) -> bool:
 MAX_APPS = 10            # aplicativos entre os jogos do menu que podem ser pulados numa varredura
 
 
+def _ps5_read_screen(screen, sleep, clock):
+    """Aguarda só o toast de conexão: releituras em 2 s, sem tocar no controle."""
+    from .vision import focused_name, read_text, ps5_remote_connection_notice
+
+    started = clock()
+    waiting = False
+    while True:
+        image = screen()
+        focus = focused_name(image, 'PS5') if image is not None else ''
+        lines = read_text(image) if image is not None else []
+        if not ps5_remote_connection_notice(focus, lines):
+            return image, focus, lines, clock() - started if waiting else 0
+        if clock() >= started + 20:
+            raise PS5FlowError('PS5: aviso de conexão pelo Uso remoto não desapareceu em 20 s; operação interrompida.', image)
+        waiting = True
+        sleep(2)
+
+
 def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, progress,
               max_tiles, settle, launch_timeout, detect, safe_screen, verify_profile,
               app_presence_enabled=False, app_presence=None, screen_timeout=120.0, game_references=()):
@@ -360,7 +378,7 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
     Nunca usa o PS curto/âncora Novidades/fallback por posição do PS4. Jogo,
     perfil ou diálogo desconhecido exige voltar manualmente à tela inicial.
     """
-    from .vision import focused_name, read_text, ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED
+    from .vision import ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED
     from .screen_guard import classify_screen
 
     def blocked(name):
@@ -376,11 +394,10 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
     def snapshot():
         image = None
         try:
-            image = screen()
+            image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock)
             if image is None:
                 raise PS5FlowError('PS5: tela não reconhecida; sem imagem do console.')
-            focus = focused_name(image, 'PS5')
-            kind = ps5_screen(image, focus, read_text(image))
+            kind = ps5_screen(image, focus, lines)
         except FlowError:
             raise
         except Exception as error:
@@ -401,16 +418,17 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         # A presença pode continuar informando o jogo enquanto o menu/aviso
         # está aberto. Exigir saída da fileira/Central, sem confirmação de aviso.
         try:
-            image = screen()
+            image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock)
             if image is None:
                 return False
-            lines = read_text(image)
-            if ps5_screen(image, focused_name(image, 'PS5'), lines) != 'other':
+            if ps5_screen(image, focus, lines) != 'other':
                 return False
             if any(word in normalize(' '.join(lines)) for word in PS5_HOME_BLOCKED):
                 return False
             kind = classify_screen(lines, target)
             return kind == 'JOGO_ESPERADO' if safe_screen else kind != 'TELA_DE_SISTEMA'
+        except FlowError:
+            raise
         except Exception:
             return False
 
@@ -497,7 +515,7 @@ def _app_read(app):
 def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, clock,
                  progress, tile, settle, app_timeout, screen_timeout, detect, references,
                  safe_screen=False, verify_profile=None):
-    from .vision import (read_text, focused_name, ps5_screen, normalize, PS5_HOME_BLOCKED,
+    from .vision import (ps5_screen, normalize, PS5_HOME_BLOCKED,
                          ps5_game_title_matches, match_score, MATCH_THRESHOLD)
     from .screen_guard import classify_screen
     from PIL import ImageStat
@@ -552,12 +570,12 @@ def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, cl
         if clock() >= deadline:
             fail('PS5: abertura não confirmada; prazo de confirmação esgotado.', last_image)
         try:
-            image = screen()
+            image, focus, lines, waited = _ps5_read_screen(screen, sleep, clock)
+            deadline += waited
             last_image = image
-            lines = read_text(image) if image is not None else []
             text = normalize(' '.join(lines))
             clean = (image is not None and frame_ok()
-                     and ps5_screen(image, focused_name(image, 'PS5'), lines) == 'other'
+                     and ps5_screen(image, focus, lines) == 'other'
                      and not any(word in text for word in PS5_HOME_BLOCKED)
                      and classify_screen(lines, target) != 'TELA_DE_SISTEMA'
                      and not any(word in text for word in ('conecte um controle', 'nao e possivel usar esse recurso')))

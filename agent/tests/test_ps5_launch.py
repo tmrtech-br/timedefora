@@ -115,6 +115,86 @@ def run(monkeypatch, ps5, **kwargs):
                      settle=0, launch_timeout=4, **kwargs)
 
 
+@pytest.mark.parametrize('after_cross,use_app', [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize('duration', [6, 20, None])
+def test_remote_connection_notice_waits_without_input(monkeypatch, after_cross, use_app, duration):
+    ps5 = PS5()
+    original_ocr = ps5.ocr
+    polls = []
+
+    def ocr(image):
+        lines = original_ocr(image)
+        if image.size != (1280, 720) or bool(ps5.running) != after_cross:
+            return lines
+        if not polls or duration is None or ps5.now - polls[0][0] < duration:
+            polls.append((ps5.now, list(ps5.calls)))
+            return lines + ['jogador_teste se conectou pelo Uso', 'remOtO.']
+        return lines
+
+    ps5.ocr = ocr
+    options = {}
+    if use_app:
+        from test_ps5_app_launch import App
+        options = dict(app_presence_enabled=True, app_presence=App(
+            ps5, Presence(True), Presence(True, 'PPSA01317', 'Gran Turismo 7')))
+    if duration is None:
+        with pytest.raises(FlowError, match='aviso.*Uso remoto.*20'):
+            run(monkeypatch, ps5, **options)
+        assert ps5.now - polls[0][0] == pytest.approx(20)
+    else:
+        assert run(monkeypatch, ps5, **options).title_id == 'PPSA01317'
+    assert polls
+    assert all(calls == polls[0][1] for _, calls in polls)
+    assert all(b[0] - a[0] == pytest.approx(2) for a, b in zip(polls, polls[1:]))
+    if after_cross:
+        assert ps5.calls[ps5.calls.index('cross'):] == ['cross']
+    elif duration is None:
+        assert ps5.calls == []
+
+
+@pytest.mark.parametrize('warning', [
+    'Confirmar', 'Outro usuario esta usando o Uso remoto', 'Uso remoto desconectado',
+    'jogador_teste se desconectou do Uso remoto.',
+])
+def test_remote_connection_notice_with_other_block_never_waits_or_presses(monkeypatch, warning):
+    ps5 = PS5()
+    original = ps5.ocr
+    ps5.ocr = lambda image: original(image) + ([
+        'jogador_teste se conectou pelo Uso', 'remOtO.', warning,
+    ] if image.size == (1280, 720) else [])
+    with pytest.raises(FlowError, match='reconhecida'):
+        run(monkeypatch, ps5)
+    assert ps5.calls == []
+    assert ps5.now == 0
+
+
+@pytest.mark.parametrize('lines', [
+    ['jogador_teste se conectou pelo Uso remoto.'],
+    ['jogador_teste se conectou pelo Uso', 'remOtO.'],
+])
+def test_remote_notice_does_not_relax_home_classification(monkeypatch, lines):
+    ps5 = PS5()
+    monkeypatch.setattr(vision, 'read_text', ps5.ocr)
+    assert vision.ps5_remote_connection_notice(ps5.name(), lines)
+    assert vision.ps5_screen(ps5.image(), ps5.name(), [ps5.name(), *lines]) == 'other'
+    assert not vision.ps4_home_screen('Jogo ficticio', ['Jogo ficticio', 'Iniciar', ' '.join(lines)])
+
+
+@pytest.mark.parametrize('notice', [
+    'Outro usuario se conectou pelo Uso remoto.',
+    'jogador_teste se desconectou do Uso remoto.',
+    'Uso remoto desconectado.',
+])
+def test_other_remote_notices_never_wait_or_press(monkeypatch, notice):
+    ps5 = PS5()
+    original = ps5.ocr
+    ps5.ocr = lambda image: original(image) + ([notice] if image.size == (1280, 720) else [])
+    with pytest.raises(FlowError, match='reconhecida'):
+        run(monkeypatch, ps5)
+    assert ps5.calls == []
+    assert ps5.now == 0
+
+
 @pytest.mark.parametrize('kind', ['home', 'control'])
 @pytest.mark.parametrize('detect', [False, True])
 def test_launch_and_detect_only_matching_title(monkeypatch, kind, detect):
