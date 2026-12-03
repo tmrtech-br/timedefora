@@ -628,8 +628,9 @@ class PsnLink(DirectLink):
 
     path = 'Remote Play do PS4 pela PSN'
 
-    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False):
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False):
         super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr)
+        self._ps5_enabled = ps5_psn_native_enabled is True
         self._connection = None
         self._session = None
         self._controller = None
@@ -638,6 +639,8 @@ class PsnLink(DirectLink):
 
     @identity.guarded
     def start(self, t, sleep=time.sleep):
+        if t.platform == 'PS5' and not self._ps5_enabled:
+            raise LinkError('Protótipo PS5 PSN desabilitado na configuração local.')
         self.stop()
         if identity.enabled(t):
             identity.expected(t)

@@ -56,6 +56,7 @@ class AgentConfig:
     ps5_screen_timeout_seconds: float = 120.0  # prazo próprio da confirmação visual de reserva
     ps4_direct_launch_enabled: bool = False
     ps5_cloud_launch_enabled: bool = False
+    ps5_psn_native_enabled: bool = False      # protótipo local MEL-0068; opt-in explícito
     ps5_cloud_observation_seconds: float = 60.0
     ps5_cloud_inconclusive_seconds: float = 600.0
     extra: dict = field(default_factory=dict)
@@ -81,6 +82,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if type(cfg.ps5_psn_native_enabled) is not bool:
+        raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
     if type(cfg.screen_guard_enabled) is not bool:
         raise ConfigError('screen_guard_enabled deve ser booleano.')
     if type(cfg.ps5_app_presence_enabled) is not bool:
