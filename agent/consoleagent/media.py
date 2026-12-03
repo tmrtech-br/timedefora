@@ -67,7 +67,7 @@ def frame_from_luma(luma, size: tuple[int, int]) -> Frame:
 
 
 def motion(a: Frame, b: Frame, region: tuple[float, float, float, float] | None = None,
-           *, edges: bool = False) -> float | None:
+           *, edges: bool = False, light_text: bool = False) -> float | None:
     """Diferença média, opcionalmente num recorte proporcional (0 = imagem parada)."""
     if a.image is None or b.image is None or a.image.size != b.image.size:
         return None
@@ -82,7 +82,16 @@ def motion(a: Frame, b: Frame, region: tuple[float, float, float, float] | None 
         if box[0] == box[2] or box[1] == box[3]:
             return None
         first, second = first.crop(box), second.crop(box)
-    if edges:
+    if light_text:
+        # Retorno PS5: arte escura pode mudar sem alterar o texto do título.
+        # A máscara inicial precisa conter texto claro e fundo com contraste;
+        # menos de 0,1% de pixels claros é ruído, mais de 99% é um recorte claro uniforme.
+        first = first.convert('L').point(lambda value: 255 if value > 170 else 0)
+        second = second.convert('L').point(lambda value: 255 if value > 170 else 0)
+        coverage = ImageStat.Stat(first).mean[0] / 255
+        if not 0.001 <= coverage <= 0.99:
+            return None
+    elif edges:
         # Contornos da seleção/texto, em vez da luminosidade do fundo animado.
         # FIND_EDGES preserva a borda externa; descartá-la evita medir essa luminosidade.
         if first.width < 3 or first.height < 3:

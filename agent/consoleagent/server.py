@@ -515,6 +515,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             for key, filename in [('idle', 'antes'), ('changed', 'depois'), ('returned', 'volta')]:
                 crops[key].save(folder / f'{filename}.png', format='PNG')
             info = {'idle': noise, 'changed': changed, 'returned': returned,
+                    'return_motion_method': sample['return_motion_method'],
                     'focus': names, 'failed_conditions': failed, 'region': region}
             (folder / 'info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
         except Exception:
@@ -561,12 +562,13 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 pad.press(back, 0.15)
                 time.sleep(0.9)
             restored = r.link.frame()
-            returned = motion(idle, restored, region, edges=True)
+            returned = motion(idle, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
             sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
                       'focus_before': focus, 'focus_after': name}
             data['samples'].append(sample)
             return_ok = return_confirmed(restored, returned, changed)
             if platform == 'PS5':
+                sample['return_motion_method'] = 'light_text_gt_170'
                 sample['return_recaptures'] = 0
                 deadline = time.monotonic() + 3.0
                 # Apenas observar o redesenho da tela; nunca reenviar comandos.
@@ -579,13 +581,13 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                     time.sleep(min(0.5, remaining))
                     sample['return_recaptures'] += 1
                     restored = r.link.frame()
-                    returned = (motion(idle, restored, region, edges=True)
+                    returned = (motion(idle, restored, region, light_text=True)
                                 if restored.ok and restored.image is not None else None)
                     sample['return_motion'] = returned
                     return_ok = return_confirmed(restored, returned, changed)
                 if not return_ok:
                     save_failed_return()
-            # PS5 pode redesenhar contornos ao voltar; o resíduo deve ser pequeno
+            # PS5 compara a máscara do texto claro ao voltar; o resíduo deve ser pequeno
             # tanto em valor absoluto quanto em relação ao deslocamento provado.
             if (not after.ok or not return_ok or changed is None
                     or changed <= max(0.5, noise * 3)
