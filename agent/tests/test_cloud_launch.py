@@ -546,7 +546,7 @@ def test_runtime_accepts_normalized_title_code(rig, runtime_rig):
     assert r.job.data['title_id'] == TITLE
 
 
-def test_profile_rejection_after_post_never_releases(rig, runtime_rig, monkeypatch):
+def test_profile_rejection_uses_existing_proof_without_post(rig, runtime_rig, monkeypatch):
     from consoleagent.runtime import Fail
     r = runtime_rig
     r.runtime.cfg.screen_guard_enabled = True
@@ -559,10 +559,17 @@ def test_profile_rejection_after_post_never_releases(rig, runtime_rig, monkeypat
         seen.append(bool(posts(rig)))
         return False
     monkeypatch.setattr(r.runtime, '_verify_menu_profile', verify)
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    def legacy(*args, **kwargs):
+        assert kwargs['safe_screen'] is True
+        if not kwargs['verify_profile']():
+            raise r.flow.PS5FlowError('Perfil não confirmado pelo fluxo existente.')
+        pytest.fail('Perfil divergente não pode liberar preparo')
+    monkeypatch.setattr(r.flow, 'open_game', legacy)
     with pytest.raises(Fail):
         r.runtime._open_game(r.target, r.job, r.game)
-    assert seen and all(seen)
-    assert len(posts(rig)) == 1 and rig.clock.now >= 60
+    assert seen == [False]
+    assert not rig.calls
 
 
 def test_ocr_failure_never_releases_or_leaks_raw_message(rig, runtime_rig, monkeypatch):
@@ -678,3 +685,76 @@ def test_status_refusal_fails_promptly_as_inconclusive(rig, status):
     assert rig.clock.now == 0 and len(status_calls) == 1 and len(posts(rig)) == 1
     row = json.loads(next(rig.root.glob('*.json')).read_text())
     assert row['state'] == 'inconclusive' and row['blocked_until'] == 600
+
+
+@pytest.mark.parametrize('profile_confirmed', [False, True])
+def test_screen_guard_uses_existing_flow_without_cloud(rig, runtime_rig, monkeypatch, profile_confirmed):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    r.runtime.cfg.screen_guard_enabled = True
+    r.target.profile_version = 1
+    r.target.expected_profile_name = 'Perfil autorizado'
+    r.target.profile_name_unique = True
+    seen = []
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    monkeypatch.setattr(r.runtime, '_verify_menu_profile', lambda *a: profile_confirmed)
+    def legacy(*args, **kwargs):
+        seen.append(kwargs)
+        assert kwargs['safe_screen'] is True
+        if not kwargs['verify_profile']():
+            raise r.flow.PS5FlowError('Perfil não confirmado pelo fluxo existente.')
+        return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
+    monkeypatch.setattr(r.flow, 'open_game', legacy)
+    if profile_confirmed:
+        assert 'menu PS5' in r.runtime._open_game(r.target, r.job, r.game)
+    else:
+        with pytest.raises(Fail, match='Perfil não confirmado'):
+            r.runtime._open_game(r.target, r.job, r.game)
+    assert len(seen) == 1
+    assert not rig.calls
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('source', ['panel', 'config'])
+@pytest.mark.parametrize('panel_test', [False, True])
+def test_ps5_without_code_preserves_registered_script(rig, runtime_rig, monkeypatch, enabled, source, panel_test):
+    import consoleagent.runtime as runtime_module
+    r = runtime_rig
+    r.runtime.cfg.ps5_cloud_launch_enabled = enabled
+    r.game.pop('title_id')
+    if panel_test:
+        r.job.reservation_id = ''
+        r.game['force'] = True
+    r.target.games['fake'] = ['circle']
+    if source == 'panel':
+        r.game['launch'] = {'steps': ['cross']}
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
+    monkeypatch.setattr(r.runtime, '_standard_open', lambda *a: pytest.fail('Roteiro cadastrado não pode ser ignorado'))
+    executed = []
+    monkeypatch.setattr(runtime_module, 'run_pad_steps', lambda pad, steps, *a, **k: executed.append((pad, steps)))
+    result = r.runtime._open_game(r.target, r.job, r.game)
+    assert executed == [('existing-pad', ['cross'] if source == 'panel' else ['circle'])]
+    assert ('roteiro do painel' if source == 'panel' else 'roteiro do agente') in result
+    assert r.runtime.ready_game == 'fake'
+    assert not rig.calls
+
+
+@pytest.mark.parametrize('fallback', ['screen_guard', 'script'])
+def test_pending_command_blocks_even_when_cloud_path_is_ineligible(rig, runtime_rig, monkeypatch, fallback):
+    from consoleagent.runtime import Fail
+    import consoleagent.runtime as runtime_module
+    rig.settings['post'] = 'timeout'
+    with pytest.raises(CloudLaunchError):
+        run(rig)
+    calls_before = len(rig.calls)
+    r = runtime_rig
+    if fallback == 'screen_guard':
+        r.runtime.cfg.screen_guard_enabled = True
+    else:
+        r.game.pop('title_id')
+        r.game['launch'] = {'steps': ['cross']}
+    monkeypatch.setattr(r.runtime, '_standard_open', lambda *a: pytest.fail('Pendência impede navegação'))
+    monkeypatch.setattr(runtime_module, 'run_pad_steps', lambda *a, **k: pytest.fail('Pendência impede roteiro'))
+    with pytest.raises(Fail, match='pending'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert len(rig.calls) == calls_before

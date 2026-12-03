@@ -447,7 +447,8 @@ class ConsoleRuntime:
         slug, identity = game.get('slug'), self._identity(t, kind, game)
         with self._lock:
             j = self.job
-            if self._cloud_enabled(t) and kind == 'prepare' and self.session_id:
+            if (self._cloud_enabled(t) and not self.cfg.screen_guard_enabled
+                    and kind == 'prepare' and self.session_id):
                 return Job(kind, slug, 'failed', 'ocupado', 'Abertura cloud proibida durante sessão de jogador.')
             connection_identity = self._connection_identity(t)
             recovery_session = game.get('recovery_session_id')
@@ -844,8 +845,6 @@ class ConsoleRuntime:
                     not game.get('title_id') or game.get('detect') or game.get('force')):
                 raise Fail('Inconclusivo: informe título, nome exclusivo e versão do perfil para o preparo seguro.')
             return self._standard_open(t, j, game, str(game.get('title') or game.get('slug') or 'jogo'))
-        if self._cloud_enabled(t):
-            return self._standard_open(t, j, game, str(game.get('title') or game.get('slug') or 'jogo'))
         slug, title = game.get('slug'), game.get('title') or game.get('slug') or 'jogo'
         launch = game.get('launch') if isinstance(game.get('launch'), dict) else {}
         if game.get('title_id') or game.get('detect'):
@@ -1063,7 +1062,8 @@ class ConsoleRuntime:
 
     def _cloud_preflight(self, t, j, game):
         from .cloud_launch import CloudLaunchError
-        if not self._cloud_authorized(j, game):
+        will_launch = not self.cfg.screen_guard_enabled and bool(game.get('title_id') or game.get('detect'))
+        if will_launch and not self._cloud_authorized(j, game):
             raise Fail('PS5: abertura cloud exige preparo pago ou Reconhecer jogo, sem sessão ativa.')
         try:
             self._cloud_launcher(t).check_pending()
@@ -1075,7 +1075,11 @@ class ConsoleRuntime:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
         from .standard_flow import FlowError, PS5FlowError, open_game
-        cloud_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False)
+        # A prova existente de perfil não confirma PS5 dentro do jogo. Manter o
+        # preparo protegido atual, sem POST, até existir uma prova compatível.
+        cloud_enabled = (t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False)
+                         and not self.cfg.screen_guard_enabled
+                         and bool(game.get('title_id') or game.get('detect')))
         lan = System(t, self.d.discover) if (t.local_host or t.direct) else None
         state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None, lan)
         app_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_app_presence_enabled', False)
