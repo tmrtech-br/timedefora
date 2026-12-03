@@ -534,11 +534,12 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
     Nunca usa o PS curto/âncora Novidades/fallback por posição do PS4. Jogo,
     perfil ou diálogo desconhecido exige voltar manualmente à tela inicial.
     """
-    from .vision import ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED
+    from .vision import (ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED,
+                         PS5_ROW_END_APPS)
     from .screen_guard import classify_screen
 
     def blocked(name):
-        return is_app(name) or normalize(name) in {
+        return is_app(name) or normalize(name) in PS5_ROW_END_APPS or normalize(name) in {
             'store', 'ps store', 'ps plus', 'boas vindas', 'welcome', 'welcome hub',
         }
 

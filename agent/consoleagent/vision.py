@@ -69,6 +69,11 @@ PS5_HOME_BLOCKED = PS4_HOME_BLOCKED + (
     'control center', 'erro', 'error', 'atencao', 'attention', 'confirmar',
     'confirm', 'cancelar', 'cancel', 'desligar', 'turn off', 'modo de repouso',
 )
+# Apps conhecidos no fim da fileira de Jogos; reconhecer permite só navegar.
+PS5_ROW_END_APPS = frozenset({
+    'galeria de midia', 'media gallery', 'share factory studio', 'sharefactory studio',
+    'remote play', 'biblioteca de jogos', 'game library',
+})
 
 
 def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
@@ -195,7 +200,7 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
         return False
     pixels = np.asarray(image.convert('L').resize((1280, 720)), dtype=float)
     # Contorno vertical dos dois lados da seleção ampliada (~120 px).
-    # O restante da fileira contém pelo menos quatro ícones menores (~70 px).
+    # No meio da fileira há pelo menos quatro ícones menores à direita.
     for left, right in ((109, 116), (226, 233)):
         edge = abs(pixels[105:175, left:right] - pixels[105:175, left - 2:right - 2])
         if float(edge.mean(axis=0).max()) < 8:
@@ -205,7 +210,15 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
         if float(edge.mean(axis=1).max()) < 8:
             return False
     tiles = [pixels[90:150, x:x + 60] for x in (240, 316, 392, 468, 544, 620, 696)]
-    return sum(float(tile.std()) >= 10 for tile in tiles) >= 4
+    if sum(float(tile.std()) >= 10 for tile in tiles) >= 4:
+        return True
+    # Galeria → Share Factory → Remote Play → Biblioteca deixam de três a
+    # zero itens à direita. Só esses apps admitem a assinatura do fim:
+    # ambos os ícones anteriores visíveis (um parcial na borda esquerda).
+    # Abas, título, seleção e bloqueios acima continuam obrigatórios.
+    return name in PS5_ROW_END_APPS and all(
+        float(pixels[90:150, left:right].std()) >= 10
+        for left, right in ((0, 25), (33, 93)))
 
 
 def ps5_screen(image, focus: str, lines: list[str]) -> str:
