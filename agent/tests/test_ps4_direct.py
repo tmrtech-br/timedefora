@@ -443,3 +443,41 @@ def test_config_chave_exige_booleano(tmp_path, value):
                                     ps4_direct_launch_enabled=value)), encoding='utf-8')
     with pytest.raises(ConfigError, match='ps4_direct_launch_enabled'):
         load(path)
+
+
+def test_log_console_sem_ip_local(runtime_rig, caplog):
+    r = runtime_rig
+    r.target.route = 'internet_psn'
+    r.target.local_host = ''
+    with caplog.at_level('INFO', logger='consoleagent.runtime'):
+        r.run()
+    assert not r.calls and r.nav
+    assert 'abertura direta PS4: não tentada (console sem IP local)' in caplog.messages
+
+
+@pytest.mark.parametrize('outcome', ['accepted', 'not_sent'])
+def test_log_abertura_tentada_nao_registra_nao_tentada(runtime_rig, caplog, outcome):
+    r = runtime_rig
+    r.outcome = outcome
+    with caplog.at_level('INFO', logger='consoleagent.runtime'):
+        r.run()
+    assert len(r.calls) == 1
+    assert not any('não tentada' in message for message in caplog.messages)
+
+
+def test_log_ps5_sem_linha(runtime_rig, caplog):
+    r = runtime_rig
+    r.target.platform = 'PS5'
+    with caplog.at_level('INFO', logger='consoleagent.runtime'):
+        r.run()
+    assert not r.calls and r.nav
+    assert not any('abertura direta PS4' in message for message in caplog.messages)
+
+
+def test_log_chave_desligada(runtime_rig, caplog):
+    r = runtime_rig
+    r.cfg.ps4_direct_launch_enabled = False
+    with caplog.at_level('INFO', logger='consoleagent.runtime'):
+        r.run()
+    assert not r.calls and r.nav
+    assert 'abertura direta PS4: não tentada (chave desligada)' in caplog.messages
