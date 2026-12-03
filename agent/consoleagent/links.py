@@ -504,11 +504,11 @@ class DirectLink:
         if not self._run(dev.connect(), self.SESSION_TIMEOUT):
             reason = getattr(session, 'error', '') or 'sem detalhes.'
             self.stop()
-            raise LinkError('O console recusou a conexão: ' + _explain_refusal(reason))
+            raise LinkError('O console recusou a conexão: ' + _explain_refusal(reason, getattr(t, 'platform', None)))
         if not self._run(dev.async_wait_for_session(self.SESSION_TIMEOUT), self.SESSION_TIMEOUT + 5):
             reason = getattr(session, 'error', '') or 'sem detalhes.'
             self.stop()                                  # não deixar meia sessão aberta no console
-            raise LinkError('A sessão não ficou pronta no prazo: ' + _explain_refusal(reason))
+            raise LinkError('A sessão não ficou pronta no prazo: ' + _explain_refusal(reason, getattr(t, 'platform', None)))
         dev.controller.start()
         self.error = ''
 
@@ -804,16 +804,24 @@ async def _shutdown_device(dev) -> None:
 
 _REFUSALS = {
     'Another Remote Play session is connected to host':
-        'o PS4 já tem outra sessão de Uso Remoto aberta (celular, PC ou uma sessão anterior que não foi encerrada). '
-        'Feche o outro aparelho; se não houver nenhum, aguarde 1 a 2 minutos ou reinicie o PS4.',
+        'o {console} já tem outra sessão de Uso Remoto aberta (celular, PC ou uma sessão anterior que não foi encerrada). '
+        'Feche o outro aparelho; se não houver nenhum, aguarde 1 a 2 minutos ou reinicie o {console}.',
     'Remote Play busy on host; previous session not released':
-        'o PS4 ainda não liberou a sessão de Uso Remoto anterior. Aguarde 1 a 2 minutos; se continuar, reinicie o PS4.',
-    'RP Crashed on Host; Host needs restart': 'o Uso Remoto travou no PS4. Reinicie o console.',
+        'o {console} ainda não liberou a sessão de Uso Remoto anterior. Aguarde 1 a 2 minutos; se continuar, reinicie o {console}.',
+    'RP Crashed on Host; Host needs restart': 'o Uso Remoto travou no {console}. Reinicie o console.',
 }
 
 
-def _explain_refusal(reason: str) -> str:
-    return _REFUSALS.get(reason, reason)
+def _platform_label(platform: str | None) -> str:
+    value = str(platform or '').strip().upper()
+    return value if value in ('PS4', 'PS5') else 'console'
+
+
+def _explain_refusal(reason: str, platform: str | None = None) -> str:
+    template = _REFUSALS.get(reason)
+    if template is None:
+        return reason
+    return template.format(console=_platform_label(platform))
 
 
 def _log_psn_end(task: asyncio.Task) -> None:
