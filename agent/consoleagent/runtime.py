@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from . import discovery
 from .chiaki import ChiakiError
 from .config import AgentConfig
-from .gamepad import GamepadUnavailable
+from .gamepad import GamepadUnavailable, PLAYER_BLOCKED
 from .links import LinkError
 from .telemetry import event
 from .input_timing import InputTiming
@@ -1269,6 +1269,10 @@ class ConsoleRuntime:
                     self._drop_pad()
                     return
                 from remoteplay.media.webrtc_control import validate_command, BUTTONS
+                if (isinstance(command, dict) and command.get('type') == 'button'
+                        and isinstance(command.get('name'), str)
+                        and command['name'].lower() in PLAYER_BLOCKED):
+                    raise PermissionError('Comando bloqueado por segurança.')
                 command = validate_command(command)
                 if share_button_enabled is not True and (command.get('name') == 'share' or
                         'share' in command.get('buttons', ())):

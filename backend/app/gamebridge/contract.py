@@ -158,6 +158,8 @@ def validate_command(obj: dict) -> dict:
     if not isinstance(obj, dict) or set(obj) - {'type', 'name', 'value', 'pressed', 'seq'}:
         raise AdapterError('invalid_command', 'Comando contém campos não permitidos.')
     kind, name = obj.get('type'), obj.get('name')
+    if kind == 'button' and isinstance(name, str) and name.lower() in BLOCKED_BUTTONS:
+        raise AdapterError('blocked_command', 'Comando bloqueado por segurança.')
     seq = obj.get('seq')
     if seq is not None and (type(seq) is not int or not 0 < seq <= 2**53):
         raise AdapterError('invalid_command', 'Sequência de controle inválida.')

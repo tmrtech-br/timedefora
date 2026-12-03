@@ -223,6 +223,60 @@ class TrustedPolicy(unittest.IsolatedAsyncioTestCase):
             else:
                 with self.assertRaises(PermissionError): callbacks[0](command)
 
+    def test_agent_preserves_refusal_status_and_code(self):
+        r = InputValidation().make_runtime()
+        handle = production_function('agent/consoleagent/server.py', 'handle', dict(
+            cfg=r.cfg, rt=lambda *a, **k: r, target_from=lambda *a: None,
+            _error=lambda status, code, message: (status, code),
+            _result=lambda *a: (200, 'ok')))
+        for name in ('ps', 'home', 'guide', 'touchpad', 'touchpad_settings'):
+            with self.subTest(name=name):
+                self.assertEqual(handle('console', 'input', dict(session_id='session',
+                    command=dict(type='button', name=name))), (403, 'blocked_command'))
+        for command in (dict(type='button', name='unknown'),
+                        dict(type='button', name='cross', pressed='false'),
+                        dict(type='axis', name='left_x', value=float('inf'))):
+            with self.subTest(command=command):
+                self.assertEqual(handle('console', 'input', dict(session_id='session', command=command)),
+                                 (400, 'invalid_command'))
+        self.assertEqual(handle('console', 'input', dict(session_id='other',
+            command=dict(type='button', name='cross'))), (403, 'input_revoked'))
+
+    def test_backend_preserves_blocked_and_invalid_error_codes(self):
+        for name in ('ps', 'home', 'guide', 'touchpad_settings'):
+            with self.subTest(name=name):
+                with self.assertRaises(AdapterError) as error:
+                    validate_command(dict(type='button', name=name))
+                self.assertEqual(error.exception.code, 'blocked_command')
+        for name in ('unknown', 'touchpad'):
+            with self.subTest(name=name):
+                with self.assertRaises(AdapterError) as error:
+                    validate_command(dict(type='button', name=name))
+                self.assertEqual(error.exception.code, 'invalid_command')
+
+    def test_backend_keeps_status_for_each_refusal(self):
+        class AppError(Exception):
+            def __init__(self, status, code, message): self.status, self.code = status, code
+        def token_session(conn, sid, token):
+            if token == 'revoked':
+                raise AppError(403, 'input_revoked', 'revoked')
+            return {'console_id': 'console'}
+        ns = dict(tx=lambda: nullcontext(object()), _token_session=token_session,
+                  get_settings=lambda conn: {'share_button_enabled': False},
+                  security=SimpleNamespace(rate_limit=Mock()), AdapterError=AdapterError,
+                  AppError=AppError, validate_command=validate_command)
+        send = production_function('backend/app/services/sessions.py', 'send_input', ns)
+        cases = [('token', dict(type='button', name=name), 400, 'blocked_command')
+                 for name in ('ps', 'home', 'guide', 'touchpad_settings', 'share')]
+        cases += [('token', dict(type='button', name='unknown'), 400, 'invalid_command'),
+                  ('token', dict(type='button', name='cross', pressed='false'), 400, 'invalid_command'),
+                  ('revoked', dict(type='button', name='cross'), 403, 'input_revoked')]
+        for token, command, status, code in cases:
+            with self.subTest(token=token, command=command):
+                with self.assertRaises(AppError) as error:
+                    send('session', token, command)
+                self.assertEqual((error.exception.status, error.exception.code), (status, code))
+
     def test_backend_overwrites_browser_policy_and_forwards_http_policy(self):
         class AppError(Exception):
             def __init__(self, status, code, message): self.status, self.code = status, code
