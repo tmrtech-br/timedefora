@@ -192,11 +192,14 @@ button:disabled { cursor: not-allowed; opacity: .5; }
     'countdown live'
     'prep policy';
   gap: 16px;
+  align-items: start;
 }
 .waiting-grid > .card { min-width: 0; }
 .waiting-grid .player { width: 100%; max-width: 100%; }
 .waiting-card-countdown { grid-area: countdown; }
 .waiting-card-prep { grid-area: prep; }
+.waiting-card-prep > h2,
+.waiting-card-prep .stack > p { margin: 0; }
 .waiting-card-live { grid-area: live; }
 .waiting-card-policy { grid-area: policy; display: flex; flex-direction: column; gap: 14px; }
 .waiting-section { display: flex; flex-direction: column; gap: 8px; }
