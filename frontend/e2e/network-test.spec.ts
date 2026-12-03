@@ -77,7 +77,11 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
   };
 }
 
-async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | 'high_latency') {
+async function setupMocks(
+  page: Page,
+  mode: 'good' | 'poor' | 'inconclusive' | 'high_latency',
+  opts?: { mockDownload?: boolean },
+) {
   let savedTests = 0;
   const postedPayloads: Array<Record<string, unknown>> = [];
   let checkoutCalls = 0;
@@ -86,17 +90,82 @@ async function setupMocks(page: Page, mode: 'good' | 'poor' | 'inconclusive' | '
   let pingsInFlight = 0;
   let parallelMeasurement = false;
 
-  await page.route('https://speed.cloudflare.com/**', async (route) => {
-    downloadCount++;
-    if (pingsInFlight > 0) parallelMeasurement = true;
-    if (mode === 'inconclusive') return route.abort('failed');
-    if (mode === 'poor') {
-      await new Promise((r) => setTimeout(r, 120));
-      return route.fulfill({ status: 200, body: 'x'.repeat(1000) });
-    }
-    await new Promise((r) => setTimeout(r, 120));
-    return route.fulfill({ status: 200, body: 'x'.repeat(1_500_000) });
-  });
+  if (opts?.mockDownload !== false) {
+    await page.exposeFunction('__onSpeedDownload', () => {
+      downloadCount++;
+      if (pingsInFlight > 0) parallelMeasurement = true;
+    });
+
+    const chunkBytes = mode === 'poor' ? 50_000 : 250_000;
+    await page.addInitScript(
+      ({ bytes, fail }) => {
+        const origFetch = window.fetch.bind(window);
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (!url.startsWith('https://speed.cloudflare.com/__down')) {
+            return origFetch(input, init);
+          }
+          void (window as unknown as { __onSpeedDownload?: () => void }).__onSpeedDownload?.();
+          if (fail) {
+            return Promise.reject(new TypeError('Failed to fetch'));
+          }
+          const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+          if (signal?.aborted) {
+            return Promise.reject(new DOMException('Aborted', 'AbortError'));
+          }
+          let timerId: number | undefined;
+          let onAbort: (() => void) | undefined;
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              let sent = 0;
+              const totalTicks = 30;
+              const cleanup = () => {
+                if (timerId !== undefined) {
+                  window.clearInterval(timerId);
+                  timerId = undefined;
+                }
+                if (signal && onAbort) {
+                  signal.removeEventListener('abort', onAbort);
+                }
+              };
+              onAbort = () => {
+                cleanup();
+                try {
+                  controller.error(new DOMException('Aborted', 'AbortError'));
+                } catch {
+                  // stream já encerrado
+                }
+              };
+              signal?.addEventListener('abort', onAbort, { once: true });
+              timerId = window.setInterval(() => {
+                if (signal?.aborted) {
+                  onAbort?.();
+                  return;
+                }
+                controller.enqueue(new Uint8Array(bytes));
+                sent += 1;
+                if (sent >= totalTicks) {
+                  cleanup();
+                  controller.close();
+                }
+              }, 100);
+            },
+            cancel() {
+              if (timerId !== undefined) {
+                window.clearInterval(timerId);
+                timerId = undefined;
+              }
+              if (signal && onAbort) {
+                signal.removeEventListener('abort', onAbort);
+              }
+            },
+          });
+          return Promise.resolve(new Response(stream, { status: 200 }));
+        };
+      },
+      { bytes: chunkBytes, fail: mode === 'inconclusive' },
+    );
+  }
 
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
@@ -146,7 +215,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('resultado ótimo no checkout e sala de espera, com reteste manual', async ({ page }) => {
       const m = await setupMocks(page, 'good');
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect(page.getByText(/Perda de pacotes: não medida/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
       expect(m.savedTests()).toBeGreaterThanOrEqual(1);
@@ -161,7 +230,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       expect(overflow).toBe(true);
 
       await page.getByRole('button', { name: 'Testar de novo' }).click();
-      await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       expect(m.savedTests()).toBeGreaterThanOrEqual(2);
       expect(m.pingCount()).toBeGreaterThan(pingsAfterFirst);
       expect(m.downloadCount()).toBeGreaterThan(downloadsAfterFirst);
@@ -175,7 +244,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.getByRole('button', { name: 'Pagar com Pix' }).click();
       await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
       expect(m.checkoutCalls()).toBe(1);
-      await expect(page.getByText('Ótima para jogar')).toBeVisible();
+      await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect.poll(() => m.savedTests()).toBe(savedBeforeWaitingRoom + 1);
       expect(m.postedPayloads().at(-1)).toEqual({
         ...lastCheckoutPayload,
@@ -188,9 +257,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('ótimo com latência alta simulada não vira "poor"', async ({ page }) => {
       const m = await setupMocks(page, 'high_latency');
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByText('Download ok · latência alta')).toBeVisible();
+      await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto');
       await expect(page.getByText(/inclui o servidor/i)).toBeVisible();
-      await expect(page.getByText('Internet abaixo do mínimo')).toHaveCount(0);
+      await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
@@ -203,7 +272,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('resultado ruim pede confirmação e nunca bloqueia o pagamento', async ({ page }) => {
       const m = await setupMocks(page, 'poor');
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByText('Internet abaixo do mínimo')).toBeVisible();
+      await expect(page.locator('.net-test .pill')).toHaveText('Abaixo do recomendado');
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
@@ -222,7 +291,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('teste inconclusivo avisa impacto e permite compra direta', async ({ page }) => {
       const m = await setupMocks(page, 'inconclusive');
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByText('Teste inconclusivo')).toBeVisible();
+      await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
       await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
@@ -340,10 +409,12 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
       };
     });
 
-    const m = await setupMocks(page, 'good');
+    const m = await setupMocks(page, 'good', { mockDownload: false });
     await page.goto(`/checkout/${RES_ID}`);
-    await expect(page.getByText('Ótima para jogar')).toBeVisible();
-    await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toBeVisible();
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+    const downloadMetric = page.locator('.net-test-metric').first();
+    await expect(downloadMetric).toContainText('Download');
+    await expect(downloadMetric).toContainText(/mais de \d+(?:\.\d+)? Mbps/);
     await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toBeVisible();
 
     const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
@@ -387,10 +458,13 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
       };
     });
 
-    await setupMocks(page, 'good');
+    await setupMocks(page, 'good', { mockDownload: false });
     await page.goto(`/checkout/${RES_ID}`);
-    await expect(page.getByText('Ótima para jogar')).toBeVisible();
-    await expect(page.getByText(/Download \d+(?:\.\d+)? Mbps/)).toBeVisible();
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+    const downloadMetric = page.locator('.net-test-metric').first();
+    await expect(downloadMetric).toContainText('Download');
+    await expect(downloadMetric).toContainText(/\d+(?:\.\d+)? Mbps/);
+    await expect(downloadMetric).not.toContainText(/mais de/i);
     await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toHaveCount(0);
     await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toHaveCount(0);
   });
