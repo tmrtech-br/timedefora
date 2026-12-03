@@ -1037,6 +1037,13 @@ class ConnectionSettingsIn(BaseModel):
     keep_awake_minutes: int = Field(default=15, ge=0, le=240)
 
 
+@router.post('/consoles/{console_id}/ps5-options')
+def discover_ps5_options(console_id: UUID, body: admin.Ps5DiscoveryIn,
+                         p: Principal = Depends(enrolled_owner)):
+    from ..services.ps5_discovery import discover
+    return discover(console_id, body.account_id, owner_user_id=p.user_id)
+
+
 @router.get('/consoles/{console_id}/connection-settings')
 def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
