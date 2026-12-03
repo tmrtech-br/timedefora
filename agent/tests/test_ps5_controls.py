@@ -1,5 +1,6 @@
 """MEL-0051: capturas recortadas e comandos simulados; nunca conecta ao console."""
 from pathlib import Path
+from itertools import chain, repeat
 from types import SimpleNamespace as NS
 
 import pytest
@@ -124,7 +125,7 @@ def test_ps5_accepts_small_return_residue_from_bench(monkeypatch, returned):
 def test_ps5_rejects_unproven_return_residue(monkeypatch, changed, returned, returns):
     from consoleagent import media
     runtime, state = setup(monkeypatch, returns=returns)
-    measurements = iter([0.02, changed, returned])
+    measurements = chain([0.02, changed], repeat(returned))
     monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
     assert not result['ok']
@@ -133,10 +134,103 @@ def test_ps5_rejects_unproven_return_residue(monkeypatch, changed, returned, ret
     assert state.calls == ['dpad_right', 'dpad_left']
 
 
+def settling_clock(monkeypatch):
+    clock = NS(now=0.0, sleeps=[])
+    def sleep(seconds):
+        clock.sleeps.append(seconds)
+        clock.now += seconds
+    monkeypatch.setattr(server.time, 'sleep', sleep)
+    monkeypatch.setattr(server.time, 'monotonic', lambda: clock.now)
+    return clock
+
+
+@pytest.mark.parametrize('unsettled', ['residue', 'focus', 'menu'])
+def test_ps5_passively_waits_for_return_to_settle(monkeypatch, unsettled):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    clock = settling_clock(monkeypatch)
+    measurements = iter([0.25, 16.89, 2.77 if unsettled == 'residue' else 2.5,
+                         2.5, 16.89, 2.5])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    original_focus, original_home = vision.focused_name, vision.ps5_home_screen
+    monkeypatch.setattr(vision, 'focused_name', lambda image, platform:
+                        'PlayStation Store' if unsettled == 'focus' and state.tick == 4
+                        else original_focus(image, platform))
+    monkeypatch.setattr(vision, 'ps5_home_screen', lambda *args:
+                        False if unsettled == 'menu' and state.tick == 4 else original_home(*args))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert result['ok'], result
+    assert [s['return_motion'] for s in result['data']['samples']] == [2.5, 2.5]
+    assert [s['return_recaptures'] for s in result['data']['samples']] == [1, 0]
+    assert clock.sleeps.count(0.5) == 1
+    assert state.calls == ['dpad_right', 'dpad_left'] * 2
+
+
+def test_ps5_unsettled_return_stops_after_three_seconds(monkeypatch):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    clock = settling_clock(monkeypatch)
+    measurements = chain([0.25, 16.89], repeat(2.77))
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['data']['control_result'] == 'inconclusive'
+    sample = result['data']['samples'][0]
+    assert sample['return_motion'] == 2.77
+    assert sample['return_recaptures'] == 6
+    assert sum(clock.sleeps[3:]) == pytest.approx(3.0)
+    assert state.tick == 10
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+def test_ps5_return_deadline_includes_recapture_processing(monkeypatch):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    clock = settling_clock(monkeypatch)
+    original_frame = runtime.link.frame
+    def frame():
+        if state.tick >= 4:
+            clock.now += 1.0
+        return original_frame()
+    runtime.link.frame = frame
+    measurements = chain([0.25, 16.89], repeat(2.77))
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['data']['samples'][0]['return_recaptures'] == 2
+    assert clock.now == pytest.approx(5.7)  # 2.7 s originais + prazo de 3 s.
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+@pytest.mark.parametrize('failure', ['exception', 'not_ok', 'no_image'])
+def test_ps5_invalid_recapture_is_inconclusive(monkeypatch, failure):
+    from consoleagent import media
+    runtime, state = setup(monkeypatch)
+    clock = settling_clock(monkeypatch)
+    original_frame = runtime.link.frame
+    def frame():
+        if state.tick == 4:
+            if failure == 'exception':
+                raise RuntimeError('capture unavailable')
+            return Frame(failure != 'not_ok', 'invalid', image=home() if failure == 'not_ok' else None)
+        return original_frame()
+    runtime.link.frame = frame
+    measurements = iter([0.25, 16.89, 2.77])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['data']['control_result'] == 'inconclusive'
+    assert result['data']['samples'][0]['return_recaptures'] == 1
+    assert result['data']['samples'][0]['return_motion'] == (2.77 if failure == 'exception' else None)
+    assert clock.sleeps.count(0.5) == 1
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
 @pytest.mark.parametrize('returned,approved', [(0.5, True), (0.51, False), (0.94, False)])
 def test_ps4_keeps_strict_return_residue_limit(monkeypatch, returned, approved):
     from consoleagent import media
     runtime, state = setup(monkeypatch)
+    clock = settling_clock(monkeypatch)
     runtime._target.platform = 'PS4'
     runtime._focused_name = lambda image: 'PlayStation Store' if state.selected else 'Boas-vindas'
     monkeypatch.setattr(vision, 'ps4_home_screen', lambda *args: True)
@@ -146,6 +240,8 @@ def test_ps4_keeps_strict_return_residue_limit(monkeypatch, returned, approved):
     assert result['ok'] is approved, result
     assert result['data']['control_result'] == ('passed' if approved else 'inconclusive')
     assert state.calls == ['dpad_right', 'dpad_left'] * (2 if approved else 1)
+    assert 0.5 not in clock.sleeps
+    assert all('return_recaptures' not in sample for sample in result['data']['samples'])
 
 
 @pytest.mark.parametrize('kind', ['game', 'no_row', 'no_tabs', 'Configurações', 'Aviso',
