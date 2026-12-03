@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 from ..core import timeutil
-from . import scheduling
+from . import game_offerings, scheduling
 from .settings_store import disabled_platforms, get_settings
 
 STATUS_LABEL = {'available': 'Disponível', 'in_use': 'Em uso', 'queue_open': 'Fila aberta', 'scheduled': 'Agendado',
@@ -96,9 +96,21 @@ PLATFORM_ON = """(not exists (select 1 from game_platforms gp where gp.game_id=g
                               where gp.game_id=games.id and not (pl.code = any(%s))))"""
 
 
+def visible_sql() -> str:
+    # Só o reconhecimento controla a visibilidade. Publicação e estado operacional
+    # continuam sendo requisitos de venda em eligible_consoles.
+    return f"""(not exists (select 1 from console_game_assignments a join consoles c on c.id=a.console_id
+                           where a.game_id=games.id and a.status in ('active','pending_review')
+                             and a.ends_at>clock_timestamp() and c.deleted_at is null)
+                or exists (select 1 from console_game_assignments a join consoles c on c.id=a.console_id
+                           where a.game_id=games.id and a.status in ('active','pending_review') and a.ends_at>clock_timestamp()
+                             and c.deleted_at is null
+                             and {game_offerings.recognized_sql()}))"""
+
+
 def published_games(conn) -> list[dict]:
     """Jogos publicados, exceto os que só existem em plataformas desligadas nos Parâmetros."""
-    return conn.execute(f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} "
+    return conn.execute(f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} and {visible_sql()} "
                         "order by is_coming_soon, featured_rank nulls last, title", (disabled_platforms(conn),)).fetchall()
 
 

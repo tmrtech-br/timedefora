@@ -17,7 +17,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, owners as owner_program
+from ..services import agent_capacity, game_offerings, owners as owner_program
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -694,6 +694,7 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                                          'network_upload_mbps': net['upload_mbps']})}
         return jsonable({**c, 'missing': list(issues.values()), 'pending_windows': pending_windows,
                          'network': network, 'detections': detections,
+                         'publication_games': game_offerings.publication_games(conn, console_id),
                          'tests_validated': tests_validated,
                          'setup': {'connection': 'connection' not in issues, 'psn': 'psn' not in issues,
                                    'games': 'games' not in issues, 'price': 'rate' not in issues, 'availability': hours_saved},
@@ -734,7 +735,7 @@ def withdraw_review(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 @router.post('/consoles/{console_id}/publish')
 def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        row = owned_console(conn, console_id, p.user_id, allow_published=True)
+        row = owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
         if row['owner_approved_at'] is None:
             raise conflict('not_approved', 'A equipe precisa validar o console e vincular o agente antes da publicação.')
         if row['owner_review_status'] != 'approved':
@@ -743,26 +744,11 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                 raise conflict('assignment_pending_review', 'A equipe precisa aprovar o período do jogo antes da publicação.')
             raise conflict('not_approved', 'Aguarde a aprovação das alterações antes de publicar o console.')
         require_connection_tested(conn, console_id)
-        missing = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
-                                left join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
-                                where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
-                                  and g.deleted_at is null and s.title_id is null order by g.title''', (console_id, timeutil.now()))
-        if missing:
-            raise conflict('game_not_detected', 'Detecte o jogo no console antes de publicar (aba Detectar jogo): '
-                           + ', '.join(m['title'] for m in missing) + '.')
-        unapproved = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
-                                   join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
-                                   where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
-                                     and g.deleted_at is null and s.detection_approved_at is null order by g.title''',
-                          (console_id, timeutil.now()))
-        if unapproved:
-            raise conflict('detection_not_approved', 'A equipe precisa aprovar o reconhecimento antes da publicação: '
-                           + ', '.join(m['title'] for m in unapproved) + '.')
         net = one(conn, 'select network_download_mbps, network_upload_mbps, network_tested_at from consoles where id=%s', (console_id,))
         if not network_ok(net):
             raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
                            f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
-    return admin._publish_console(console_id)
+        return admin._publish_console(console_id, conn=conn)
 
 
 # Internet mínima do local do console. O vídeo do Remote Play sai do console (upload); o download pedido pela operação

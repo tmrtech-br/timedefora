@@ -20,6 +20,7 @@ type Method = { method: string; label: string; status: string; applicable: boole
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
+  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[] };
   owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
   last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; active_session: { id: string } | null;
@@ -607,7 +608,10 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {onDelete && <div><button className="btn danger" onClick={onDelete}>Excluir este console</button></div>}
       </ConsoleSection>}
         {publication && <ConsoleSection group={group} title="Publicação" summary={c.is_published ? 'Publicado' : 'Não publicado'}>
-          <p className="small muted" style={{ margin: 0 }}>Publicar coloca o console à venda. Exige conexão validada nos testes e pelo menos um jogo vinculado.</p>
+          <p className="small muted" style={{ margin: 0 }}>Publicar exige conexão validada e pelo menos um jogo com reconhecimento aprovado neste console. Simulados são dispensados do reconhecimento.</p>
+          {!!c.publication_games?.excluded_games.length && <p className="small muted" style={{ margin: 0 }}>
+            Jogos ocultos ao cliente por falta de reconhecimento aprovado: {c.publication_games.excluded_games.map((g) => g.title).join(', ')}.
+            {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
           <div className="row">
           <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
           <button className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</button>

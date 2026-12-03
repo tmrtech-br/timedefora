@@ -18,7 +18,7 @@ from ..config import settings as app_settings
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, maintenance, notifications
+from . import agent_capacity, game_offerings, maintenance, notifications
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -79,7 +79,7 @@ def game_sellable(conn, game: dict) -> None:
 
 def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> list[dict]:
     """Consoles publicados, validados e online que possuem vínculo ativo do jogo ainda não encerrado."""
-    q = """select c.id, c.code, c.name, c.platform_id, c.owner_user_id, c.operating_starts_at, c.operating_ends_at from consoles c
+    q = f"""select c.id, c.code, c.name, c.platform_id, c.owner_user_id, c.operating_starts_at, c.operating_ends_at from consoles c
            join console_connection_configs cfg on cfg.console_id=c.id
            where c.deleted_at is null and c.is_published and c.status='online' and cfg.validated_at is not null
              and cfg.method <> 'unconfigured'
@@ -87,14 +87,20 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
                  select 1 from owner_console_rates rate where rate.console_id=c.id and not rate.paused
              ))
              and exists (select 1 from console_game_assignments a where a.console_id=c.id and (%s::uuid is null or a.game_id=%s)
-                         and a.status='active' and a.ends_at > %s)
+                         and a.status='active' and a.ends_at > %s and {game_offerings.recognized_sql()})
              and not exists (select 1 from platforms pl where pl.id=c.platform_id and pl.code = any(%s))"""
     params: list = [game_id, game_id, timeutil.now(), disabled_platforms(conn)]
     if console_id:
         q += ' and c.id=%s'
         params.append(console_id)
     q += ' order by c.id' + (' for update of c' if lock else '')
-    return conn.execute(q, params).fetchall()
+    rows = conn.execute(q, params).fetchall()
+    if lock and rows:
+        ids = {row['id'] for row in rows}
+        game_offerings.lock_recognition(conn, ids)
+        # A aprovação pode ter mudado enquanto aguardávamos as travas.
+        rows = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in ids]
+    return rows
 
 
 def recovery_queue_slots(conn, minutes: int) -> list[tuple[dict, Slot]]:
@@ -106,9 +112,10 @@ def recovery_queue_slots(conn, minutes: int) -> list[tuple[dict, Slot]]:
     consoles = eligible_consoles(conn, None)
     if not consoles:
         return []
-    windows = conn.execute('''select a.*, g.title, g.slug, g.cover_url from console_game_assignments a
+    windows = conn.execute(f'''select a.*, g.title, g.slug, g.cover_url from console_game_assignments a
         join games g on g.id=a.game_id where a.console_id=any(%s) and a.status='active'
         and a.ends_at>%s and a.starts_at<%s and g.status='published' and g.deleted_at is null
+        and {game_offerings.recognized_sql()}
         order by a.console_id, a.game_id, a.starts_at''', ([c['id'] for c in consoles], n, horizon)).fetchall()
     by_console = {}
     for window in windows:
@@ -505,6 +512,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     candidates = eligible_consoles(conn, game_id, console_id)
     console_ids = {row['id'] for row in candidates} | {old['console_id'] for old in abandoned}
     lock_consoles_for_capacity(conn, console_ids)
+    game_offerings.lock_recognition(conn, console_ids)
     candidates = [row for row in eligible_consoles(conn, game_id, console_id) if row['id'] in console_ids]
     for old in abandoned:
         release_reservation(conn, old, 'cancelled', 'Substituída por uma nova reserva do mesmo jogo.', user.user_id)

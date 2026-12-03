@@ -283,7 +283,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               </div></>}
             {current && index === DETECT && canDetect && <>
               <p className="small muted" style={{ margin: 0 }}>Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código pelo próprio
-                console e tira um print. Depois envie o reconhecimento para a equipe conferir: a publicação só é liberada com todos os jogos aprovados.</p>
+                console e tira um print. Envie o reconhecimento para a equipe conferir: basta um jogo aprovado para publicar. Os jogos sem reconhecimento aprovado ficam ocultos ao cliente.</p>
               <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
                 onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} />
               <LaunchScripts key={scriptsKey} base={`/owner/consoles/${current.id}`} /></>}

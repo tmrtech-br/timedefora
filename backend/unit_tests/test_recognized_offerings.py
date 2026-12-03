@@ -1,0 +1,333 @@
+"""Regressão SQL isolada; não importa a aplicação nem conecta a um banco externo.
+
+Executa as funções de produção com SQLite, traduzindo apenas parâmetros e travas
+PostgreSQL. A suíte HTTP em tests/test_recognized_offerings.py cobre o contrato real.
+"""
+import ast
+import __future__
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+import re
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1] / 'app'
+NOW = datetime(2026, 12, 2, tzinfo=timezone.utc)
+
+
+def functions(path, names, namespace):
+    tree = ast.parse((ROOT / path).read_text(encoding='utf-8'))
+    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert len(nodes) == len(names)
+    for node in nodes:
+        node.decorator_list = []
+        node.args.defaults = [ast.Constant(None) if isinstance(d, ast.Call) else d for d in node.args.defaults]
+    module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
+    exec(compile(module, str(ROOT / path), 'exec', flags=__future__.annotations.compiler_flag), namespace)
+    return namespace
+
+
+class Database:
+    def __init__(self):
+        self.db = sqlite3.connect(':memory:')
+        self.db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
+        self.queries = []
+        self.db.executescript('''
+            create table consoles (id text, code text, name text, platform_id text, owner_user_id text,
+                operating_starts_at text, operating_ends_at text, deleted_at text, is_published bool, status text);
+            create table console_connection_configs (console_id text, method text, validated_at text);
+            create table owner_console_rates (console_id text, paused bool);
+            create table console_game_assignments (id text, console_id text, game_id text, status text, ends_at text);
+            create table game_launch_scripts (console_id text, game_id text, title_id text,
+                detection_approved_at text, detection_submitted_at text, detection_notes text);
+            create table games (id text, title text, status text, deleted_at text);
+            create table platforms (id text, code text);
+            insert into consoles values ('c','C','Console','p',null,null,null,null,1,'online');
+            insert into console_connection_configs values ('c','remote_play_native','ok');
+            insert into games values ('approved','Aprovado','published',null), ('hidden','Oculto','published',null);
+            insert into console_game_assignments values ('a','c','approved','active','2027'), ('b','c','hidden','active','2027');
+            insert into game_launch_scripts values ('c','approved','CUSA00001','ok',null,null);
+            alter table consoles add column agent_capacity_released bool;
+            alter table console_connection_configs add column agent_id text;
+        ''')
+
+    def execute(self, sql, params=()):
+        self.queries.append(sql)
+        sql = re.sub(r' for (?:update|share)(?: of [a-z, ]+)?$', '', sql.strip(), flags=re.I)
+        sql = sql.replace('=any(', '= any(')
+        sql = sql.replace('::uuid', '').replace('= any(%s)', ' in (select value from json_each(%s))')
+        import json
+        params = [json.dumps(p) if isinstance(p, list) else p.isoformat() if isinstance(p, datetime) else p for p in params]
+        return self.db.execute(sql.replace('%s', '?'), params)
+
+
+@pytest.fixture
+def inventory():
+    db = Database()
+    ns = {'timeutil': SimpleNamespace(now=lambda: NOW), 'disabled_platforms': lambda conn: []}
+    offerings = ROOT / 'services' / 'game_offerings.py'
+    if offerings.exists():
+        errors = {}
+        exec((ROOT / 'core' / 'errors.py').read_text(encoding='utf-8'), errors)
+        ns.update(errors)
+        offer_ns = {'timeutil': ns['timeutil'], 'conflict': errors['conflict']}
+        names = [n.name for n in ast.parse(offerings.read_text(encoding='utf-8')).body if isinstance(n, ast.FunctionDef)]
+        functions('services/game_offerings.py', names, offer_ns)
+        ns['game_offerings'] = SimpleNamespace(**offer_ns)
+    functions('services/scheduling.py', ['eligible_consoles'], ns)
+    return db, ns
+
+
+@pytest.mark.parametrize('title,approved,submitted,notes', [
+    (None, None, None, None), ('CUSA00002', None, 'sent', None),
+    ('CUSA00002', None, None, 'Reprovado'), (None, 'ok', None, None),
+])
+def test_unrecognized_pending_rejected_and_missing_title_hidden(inventory, title, approved, submitted, notes):
+    db, ns = inventory
+    db.execute('insert into game_launch_scripts values (%s,%s,%s,%s,%s,%s)', ('c', 'hidden', title, approved, submitted, notes))
+    assert ns['eligible_consoles'](db, 'hidden') == []
+    assert len(ns['eligible_consoles'](db, 'approved')) == 1
+    assert len(ns['eligible_consoles'](db, None)) == 1
+
+
+def test_simulated_exempt_and_approval_scoped_to_console(inventory):
+    db, ns = inventory
+    db.execute("insert into game_launch_scripts values ('other','hidden','CUSA00002','ok',null,null)")
+    assert ns['eligible_consoles'](db, 'hidden') == []
+    db.execute("update console_connection_configs set method='simulated'")
+    assert len(ns['eligible_consoles'](db, 'hidden')) == 1
+
+
+def test_later_link_hidden_until_approved(inventory):
+    db, ns = inventory
+    db.execute("insert into games values ('later','Posterior','published',null)")
+    db.execute("insert into console_game_assignments values ('later','c','later','active','2027')")
+    assert ns['eligible_consoles'](db, 'later') == []
+    db.execute("insert into game_launch_scripts values ('c','later','CUSA00003','ok',null,null)")
+    assert len(ns['eligible_consoles'](db, 'later')) == 1
+
+
+def test_no_approved_game_removes_console_from_general_availability(inventory):
+    db, ns = inventory
+    db.execute('delete from game_launch_scripts')
+    assert ns['eligible_consoles'](db, None) == []
+
+
+def publishers(inventory):
+    db, ns = inventory
+    active = []
+
+    @contextmanager
+    def transaction():
+        active.append(db)
+        try:
+            yield db
+        finally:
+            active.pop()
+
+    def view(conn, row):
+        assert active == [conn]
+        return row
+
+    ns.update(tx=transaction, one=lambda conn, sql, params=(): conn.execute(sql, params).fetchone(),
+              _console_view=view, audit_event=lambda *a, **kw: None,
+              agent_capacity=SimpleNamespace(for_console=lambda *a: None, snapshot=lambda *a: None,
+                                             validate=lambda *a, **kw: None),
+              psycopg=SimpleNamespace(errors=SimpleNamespace(CheckViolation=type('CheckViolation', (Exception,), {}))))
+    functions('routers/admin.py', ['_publish_console', '_publish_console_in_transaction'], ns)
+    owner_ns = {**ns, 'admin': SimpleNamespace(_publish_console=ns['_publish_console']),
+                'owned_console': lambda conn, cid, uid, **kw: {'owner_approved_at': NOW, 'owner_review_status': 'approved'},
+                'require_connection_tested': lambda *a: None, 'network_ok': lambda row: True}
+    owner_ns['one'] = lambda *a: {}
+    functions('routers/owner.py', ['owner_publish'], owner_ns)
+    return ns, owner_ns
+
+
+@pytest.mark.parametrize('role', ['admin', 'owner'])
+@pytest.mark.parametrize('scenario', ['mixed', 'none', 'simulated'])
+def test_publication_partial_or_zero_for_both_roles(inventory, role, scenario):
+    db, _ = inventory
+    ns, owner_ns = publishers(inventory)
+    db.execute('update consoles set is_published=false')
+    if scenario == 'none':
+        db.execute('delete from game_launch_scripts')
+    elif scenario == 'simulated':
+        db.execute('delete from game_launch_scripts')
+        db.execute("update console_connection_configs set method='simulated'")
+    publish = (lambda: ns['_publish_console']('c')) if role == 'admin' else (
+        lambda: owner_ns['owner_publish']('c', SimpleNamespace(user_id='owner')))
+    if scenario == 'none':
+        with pytest.raises(ns['AppError']) as error:
+            publish()
+        assert error.value.code == 'no_recognized_games'
+        assert 'nenhum jogo' in error.value.message
+        assert not db.execute('select is_published from consoles').fetchone()['is_published']
+    else:
+        assert publish()['is_published']
+        report = ns['game_offerings'].publication_games(db, 'c')
+        assert report['offered_count'] == (2 if scenario == 'simulated' else 1)
+        assert [g['title'] for g in report['excluded_games']] == ([] if scenario == 'simulated' else ['Oculto'])
+    lock = next(i for i, q in enumerate(db.queries) if 'from consoles' in q and 'for update' in q)
+    check = next(i for i, q in enumerate(db.queries) if 'select distinct g.id game_id' in q)
+    assert lock < check
+
+
+def test_catalog_hides_unapproved_but_keeps_editorial_and_other_console_approval(inventory):
+    db, ns = inventory
+    db.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())
+    functions('services/catalog.py', ['visible_sql'], ns)
+    sql = 'select id from games where ' + ns['visible_sql']() + ' order by id'
+    assert [r['id'] for r in db.execute(sql)] == ['approved']
+    db.execute("insert into games values ('editorial','Em breve','published',null)")
+    assert [r['id'] for r in db.execute(sql)] == ['approved', 'editorial']
+    db.execute("insert into consoles (id,is_published) values ('other',true)")
+    db.execute("insert into console_game_assignments values ('x','other','hidden','active','2027')")
+    db.execute("insert into game_launch_scripts values ('other','hidden','CUSA00002','ok',null,null)")
+    assert [r['id'] for r in db.execute(sql)] == ['approved', 'editorial', 'hidden']
+
+
+def test_payment_of_previous_reservation_does_not_require_recognition(inventory):
+    _, ns = inventory
+    from datetime import timedelta
+    row = {'id': 'existing', 'status': 'pending_payment', 'console_id': 'c',
+           'hold_expires_at': NOW + timedelta(minutes=10), 'starts_at': NOW + timedelta(hours=1),
+           'blocked_until': NOW + timedelta(hours=2)}
+
+    class Connection:
+        def execute(self, sql, params=()):
+            if sql.startswith("update reservations set status='confirmed'"):
+                row['status'] = 'confirmed'
+            return self
+
+        def fetchone(self):
+            return row
+
+    ns.update(maintenance=SimpleNamespace(intersects=lambda *a: False, booking_block=lambda *a: None),
+              _start_at_payment=lambda *a: None, recompute_queue=lambda *a: None)
+    functions('services/scheduling.py', ['confirm_reservation'], ns)
+    assert ns['confirm_reservation'](Connection(), 'existing', 'test') == 'confirmed'
+    assert row['status'] == 'confirmed'
+
+
+@pytest.mark.parametrize('revoke_after_first_read', [False, True])
+def test_new_reservation_refuses_unrecognized_and_rechecks_after_lock(inventory, revoke_after_first_read):
+    db, ns = inventory
+    from datetime import timedelta
+    db.db.executescript('''
+        create table reservations (id text, user_id text, game_id text, console_id text, status text,
+                                   hold_expires_at text, ends_at text);
+        create table payments (reservation_id text, status text);
+    ''')
+    settings = {'queue_mode_enabled': True, 'scheduled_mode_enabled': True, 'sales_paused': False,
+                'max_pending_holds_per_user': 5, 'max_future_reservations_per_user': 5,
+                'booking_rate_cents_per_minute': 100, 'setup_minutes': 0, 'booking_horizon_days': 7}
+
+    def lock(conn, ids):
+        conn.execute('select id from consoles where id = any(%s) for update', (list(ids),)).fetchall()
+        if revoke_after_first_read:
+            conn.execute("update game_launch_scripts set detection_approved_at=null where console_id='c'")
+
+    ns.update(get_settings=lambda conn: settings, datetime=datetime, timedelta=timedelta,
+              maintenance=SimpleNamespace(require_booking_open=lambda conn: {'state': 'open'}),
+              lock_consoles_for_capacity=lock, expire_stale_holds=lambda conn: 0,
+              explain_unavailable=lambda *a: 'Nenhum jogo aprovado disponível.')
+    functions('services/scheduling.py', ['game_sellable', 'join_bonus', 'find_slots', 'create_reservation'], ns)
+    gid = 'approved' if revoke_after_first_read else 'hidden'
+    with pytest.raises(ns['AppError']) as error:
+        ns['create_reservation'](SimpleNamespace(user_id='client'), gid, 10, 'queue', None, None, True, conn=db)
+    assert error.value.code == 'no_availability'
+    assert db.execute('select count(*) n from reservations').fetchone()['n'] == 0
+    if revoke_after_first_read:
+        checks = [i for i, q in enumerate(db.queries) if 'select c.id, c.code' in q]
+        stable = next(i for i, q in enumerate(db.queries) if 'from game_launch_scripts' in q and 'for share' in q)
+        assert checks[0] < stable < checks[1]
+
+
+def test_locked_eligibility_rechecks_after_waiting_for_recognition(inventory):
+    db, ns = inventory
+    original = ns['game_offerings'].lock_recognition
+
+    def changed_while_waiting(conn, ids):
+        conn.execute("update game_launch_scripts set detection_approved_at=null where console_id='c'")
+        original(conn, ids)
+
+    ns['game_offerings'].lock_recognition = changed_while_waiting
+    assert ns['eligible_consoles'](db, 'approved', lock=True) == []
+    assert any('from game_launch_scripts' in q and 'for share' in q for q in db.queries)
+
+
+def test_recovery_suggestions_filter_each_game_on_mixed_console(inventory):
+    db, ns = inventory
+    from datetime import timedelta
+    db.db.executescript('''
+        alter table games add column slug text;
+        alter table games add column cover_url text;
+        alter table console_game_assignments add column starts_at text;
+        update console_game_assignments set starts_at='2026-12-02T08:00:00+00:00', ends_at='2026-12-02T12:00:00+00:00';
+    ''')
+
+    def datetime_rows(cursor, row):
+        return {column[0]: datetime.fromisoformat(value) if isinstance(value, str) and 'T' in value else value
+                for column, value in zip(cursor.description, row)}
+
+    db.db.row_factory = datetime_rows
+    ns.update(timedelta=timedelta, Slot=lambda *a: a,
+              get_settings=lambda conn: {'setup_minutes': 0, 'booking_horizon_days': 7, 'queue_lead_minutes': 0},
+              _busy=lambda *a: [], _hours=lambda *a: [], _first_free_start=lambda start, *a: start)
+    functions('services/scheduling.py', ['recovery_queue_slots', 'join_bonus', '_ceil_minute'], ns)
+    assert [w['game_id'] for w, _ in ns['recovery_queue_slots'](db, 10)] == ['approved']
+
+
+def test_simulated_console_without_assignments_can_publish(inventory):
+    db, _ = inventory
+    ns, _ = publishers(inventory)
+    db.execute("update console_connection_configs set method='simulated'")
+    db.execute('delete from console_game_assignments')
+    db.execute('delete from game_launch_scripts')
+    db.execute('update consoles set is_published=false')
+    assert ns['_publish_console']('c')['is_published']
+
+
+@pytest.mark.parametrize('published,status,assignment_status,deleted', [
+    (False, 'online', 'active', None),
+    (True, 'offline', 'active', None),
+    (False, 'offline', 'pending_review', None),
+    (True, 'online', 'pending_review', None),
+    (False, 'offline', 'active', 'deleted'),
+])
+@pytest.mark.parametrize('simulated', [False, True])
+def test_catalog_recognition_independent_of_publication_and_status(inventory, published, status, assignment_status, deleted, simulated):
+    db, ns = inventory
+    db.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())
+    functions('services/catalog.py', ['visible_sql'], ns)
+    db.execute('update consoles set is_published=%s, status=%s, deleted_at=%s', (published, status, deleted))
+    db.execute('update console_game_assignments set status=%s', (assignment_status,))
+    if simulated:
+        db.execute("update console_connection_configs set method='simulated'")
+        db.execute('delete from game_launch_scripts')
+    ids = [r['id'] for r in db.execute('select id from games where ' + ns['visible_sql']() + ' order by id')]
+    assert 'approved' in ids
+    assert ('hidden' in ids) == (simulated or deleted is not None)
+
+
+def test_deleted_console_approval_does_not_unhide_live_unrecognized_link(inventory):
+    db, ns = inventory
+    db.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())
+    functions('services/catalog.py', ['visible_sql'], ns)
+    db.execute("insert into consoles (id,deleted_at,is_published) values ('deleted','deleted',true)")
+    db.execute("insert into console_game_assignments values ('deleted','deleted','hidden','active','2027')")
+    db.execute("insert into game_launch_scripts values ('deleted','hidden','CUSA00002','ok',null,null)")
+    assert [r['id'] for r in db.execute('select id from games where ' + ns['visible_sql']())] == ['approved']
+
+
+def test_unconfigured_publication_keeps_error_prefix_expected_by_jornada(inventory):
+    db, _ = inventory
+    ns, _ = publishers(inventory)
+    db.execute("update console_connection_configs set method='unconfigured'")
+    db.execute('delete from console_game_assignments')
+    with pytest.raises(ns['AppError']) as error:
+        ns['_publish_console']('c')
+    assert 'Publicação bloqueada' in error.value.message
