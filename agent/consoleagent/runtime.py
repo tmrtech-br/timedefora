@@ -1079,14 +1079,27 @@ class ConsoleRuntime:
         from .standard_flow import FlowResult, _ready
         import re
 
-        code = str(game.get('title_id') or '')
-        if (t.platform != 'PS4' or not getattr(self.cfg, 'ps4_direct_launch_enabled', False)
-                or self.cfg.screen_guard_enabled or self.woke or lan is None
-                or not re.fullmatch(r'CUSA[0-9]{5}', code)):
+        if t.platform != 'PS4':
             return None
+
+        def skip(reason: str) -> None:
+            log.info('abertura direta PS4: não tentada (%s)', reason)
+            return None
+
+        code = str(game.get('title_id') or '')
+        if not getattr(self.cfg, 'ps4_direct_launch_enabled', False):
+            return skip('chave desligada')
+        if self.cfg.screen_guard_enabled:
+            return skip('proteção de tela ligada')
+        if self.woke:
+            return skip('console acabou de ser acordado')
+        if lan is None:
+            return skip('console sem IP local')
+        if not re.fullmatch(r'CUSA[0-9]{5}', code):
+            return skip('sem código CUSA')
         self._check_cancelled()
         if not self._cloud_authorized(j, game):
-            return None
+            return skip('preparo sem autorização')
         local_networks = ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16), (0xA9FE0000, 16))
 
         def local_address(host):
@@ -1098,24 +1111,28 @@ class ConsoleRuntime:
 
         # Não iniciar descoberta unicast para um endereço externo cadastrado.
         if t.local_host and not local_address(t.local_host):
-            return None
+            return skip('endereço fora da rede privada')
         initial = state.read()
-        if initial is None or initial.title_id:
-            return None
+        if initial is None:
+            return skip('estado ilegível')
+        if initial.title_id:
+            return skip('outro jogo ou o mesmo jogo aberto')
         credential = load_credential()
         if credential is None:
-            return None
+            return skip('credencial ausente')
         try:
             host, _ = lan.host()
         except Fail:
-            return None
+            return skip('console não respondeu na rede local')
         if not local_address(host):
-            return None
+            return skip('endereço fora da rede privada')
         # Uma presença PSN atrasada não pode esconder outro jogo na rede local.
         local_state = StateReader(lan=lan)
         local = local_state.read()
-        if local is None or local.title_id:
-            return None
+        if local is None:
+            return skip('estado ilegível')
+        if local.title_id:
+            return skip('outro jogo ou o mesmo jogo aberto')
 
         def authorized():
             self._check_cancelled()
@@ -1200,7 +1217,7 @@ class ConsoleRuntime:
             settle = float(self.cfg.game_settle_seconds if configured_settle is None else configured_settle)
             by_name = bool(game.get('detect') or game.get('by_name'))
             r = None
-            if t.platform == 'PS4' and getattr(self.cfg, 'ps4_direct_launch_enabled', False):
+            if t.platform == 'PS4':
                 r = self._ps4_direct(t, j, game, state, lan, progress)
             if cloud_enabled:
                 from .cloud_launch import CloudLaunchError
