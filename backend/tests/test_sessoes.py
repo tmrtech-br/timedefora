@@ -259,6 +259,38 @@ def test_sessao_continua_na_proxima_reserva_do_mesmo_jogador(world, freeze):
     assert s2['remaining_seconds'] == 30 * 60                    # minutos da 2ª reserva, a partir de agora
 
 
+def test_continuacao_mantem_a_conexao_do_console(world, freeze, monkeypatch):
+    """BUG-0085: o encerramento da sessão anterior revoga o controle, mas não desconecta a sucessora."""
+    from app.gamebridge.simulated import SimulatedAdapter
+
+    revoked, stopped = [], []
+    revoke, stop = SimulatedAdapter.revoke_input, SimulatedAdapter.stop_stream
+    monkeypatch.setattr(SimulatedAdapter, 'revoke_input',
+                        lambda self, ref, sid: (revoked.append(sid), revoke(self, ref, sid))[1])
+    monkeypatch.setattr(SimulatedAdapter, 'stop_stream',
+                        lambda self, ref, sid, **kw: (stopped.append(sid), stop(self, ref, sid, **kw))[1])
+    freeze(at(2, 8, 0))
+    api = login(make_user('continua_conectado'))
+    r1 = reserve(api, world, 10).json()
+    pay(api, r1['id'])
+    worker.tick()
+    j1 = api.post(f"/reservations/{r1['id']}/join", json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 5))
+    r2 = reserve(api, world, 30).json()
+    pay(api, r2['id'])
+    freeze(at(2, 8, 10))
+    worker.tick()
+    j2 = api.post(f"/reservations/{r2['id']}/join", json={'input_device': 'gamepad'}).json()
+    assert j1['session_id'] in revoked
+    assert j1['session_id'] not in stopped
+    with tx() as conn:
+        first = one(conn, 'select agent_cleanup_pending from game_sessions where id=%s', (j1['session_id'],))
+    assert first['agent_cleanup_pending'] is False
+    freeze(at(2, 8, 41))
+    worker.tick()                                  # sem outra reserva: a sucessora libera o console
+    assert j2['session_id'] in stopped
+
+
 def test_sem_continuacao_para_outro_jogador(world, freeze):
     freeze(at(2, 8, 0))
     a = login(make_user('cont_a'))

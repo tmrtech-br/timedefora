@@ -25,6 +25,18 @@ def test_session_end_releases_remote_even_when_console_stays_awake(keep):
     assert call('stream/status')['data']['remote_connected'] is False
 
 
+def test_continuation_revoke_keeps_connection_and_accepts_successor():
+    """BUG-0085: só revogar a sessão anterior deixa o console conectado para a sucessora."""
+    link = FlakyPsnLink(0)
+    link._on = True
+    app, call = client_for(link)
+    assert call('stream/start', session_id='s1')['ok']
+    assert call('input/revoke', session_id='s1')['ok']
+    assert link.running
+    assert call('stream/start', session_id='s2')['ok']
+    assert link.running
+
+
 def test_panel_controls_releases_connection_even_when_test_fails():
     link = FlakyPsnLink(0)
     link._on = True

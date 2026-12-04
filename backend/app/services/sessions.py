@@ -362,6 +362,11 @@ def _cleanup_agent(session_id):
             where p.console_id in (select public.physical_console_ids(%s)) and p.console_id<>%s
               and (p.attempt_until>clock_timestamp() or (p.status='ready' and r.status='confirmed')) limit 1""",
             (s['console_id'], s['console_id'], s['console_id'], s['console_id'])).fetchone()
+        # BUG-0085: na sessão contínua o console segue com o jogo aberto; só o controle da anterior é revogado.
+        continued = conn.execute("""select 1 from session_events e
+            join game_sessions n on n.id=(e.details->>'session_id')::uuid
+            where e.session_id=%s and e.event_type='continued' and n.status in ('ready','active') limit 1""",
+            (session_id,)).fetchone()
         standby = not successor and should_standby(conn, ref, s)
         # Reserva futura pode evitar repouso, mas não precisa reter o Uso remoto.
         # O agente preserva uma sessão/preparo pago que já assumiu o hardware.
@@ -376,7 +381,7 @@ def _cleanup_agent(session_id):
         try:
             adapter = get_adapter(ref.method)
             adapter.revoke_input(ref, str(session_id))
-            if not sibling_busy:
+            if not sibling_busy and not continued:
                 result = adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
                 if not result.ok:
                     raise AdapterError('agent_stop_failed', 'O agente não confirmou o encerramento da conexão.')

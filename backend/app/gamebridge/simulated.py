@@ -43,7 +43,8 @@ class SimulatedAdapter(ConsoleStreamingAdapter):
 
     def start_stream(self, ref, session_id):
         with self._lock:
-            if any(c == ref.console_id and s != session_id for s, c in self._streams.items()):
+            # Como no agente real, sessão revogada não ocupa mais o console.
+            if any(c == ref.console_id and s != session_id and s not in self._revoked for s, c in self._streams.items()):
                 raise AdapterError('console_busy', 'Console simulado já está transmitindo para outra sessão.')
             self._streams[session_id] = ref.console_id
             self._revoked.discard(session_id)
