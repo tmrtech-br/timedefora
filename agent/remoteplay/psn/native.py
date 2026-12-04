@@ -2,6 +2,28 @@
 """Guardas do protótipo PS5: identidade explícita, sem fallback."""
 import re
 from contextlib import asynccontextmanager
+from uuid import UUID
+
+
+def validate_backend_association(console_id, target, grant):
+    """Contrato privado; o chamador HTTP autentica o backend e valida a concessão."""
+    try:
+        a = target['ps5_association']
+        if (not isinstance(a, dict) or a['contract'] != 'ps5_psn_v1'
+                or a['console_id'] != console_id or a['physical_device_id'] != target['physical_device_id']
+                or a['psn_account_id'] != target['psn_account_id'] or not a['psn_account_id']
+                or type(a['revision']) is not int or a['revision'] < 1
+                or not isinstance(a['account_id'], str) or not a['account_id'].isascii()
+                or not a['account_id'].isdecimal() or not 0 < int(a['account_id']) < 2**64
+                or not isinstance(grant, dict) or grant['console_id'] != console_id
+                or 'physical:'+a['physical_device_id'] not in grant['resources']):
+            raise ValueError()
+        for value in (a['selection_id'], a['physical_device_id'], console_id):
+            UUID(value)
+        return (normalize_duid(a['device_uid']), a['psn_account_id'], str(int(a['account_id'])),
+                (a['selection_id'], a['revision']))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ValueError('Associação PS5 PSN inválida ou divergente.') from None
 
 
 def normalize_duid(value):
@@ -36,6 +58,8 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
     if record is None or record.get('status') != 'linked':
         raise ValueError('Conta PSN local indisponível para a bancada.')
     account = identity.account_id(record.get('account_id'), encoded=True)
+    if getattr(target, 'psn_expected_account', '') and account != target.psn_expected_account:
+        raise ValueError('Conta PSN divergente da associação aprovada.')
     if identity.enabled(target) and account != identity.expected(target):
         identity.reject('conta do registro PSN divergente')
     with reserve_psn_identity(account, duid, record_id=target.psn_account_id):

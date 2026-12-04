@@ -1,11 +1,12 @@
-"""Portão de produto PS5 PSN para reutilização nas próximas etapas MEL-0068.
+"""Portão PS5 PSN e associação privada aplicada para o transporte backend→agente.
 
-Ainda não integrado aos cadastros, adapter ou admissões: as recusas existentes
-permanecem. Esta guarda verifica apenas chave/capacidade, não autorização,
-identidade, piloto ou prontidão operacional do console.
+Não substitui os portões de publicação, piloto, perfil ou prontidão operacional.
 """
 from ..core.errors import AppError
 from .settings_store import get_settings
+from ..core.db import tx, one
+from ..core import security
+import re
 
 # Versão no nome, como strict_pairing_v1 no anúncio GET / do agente.
 # Alterações incompatíveis exigem nova versão; não inferir pelo release do agente.
@@ -25,3 +26,43 @@ def require_ps5_psn(conn, agent_announcement: object) -> None:
     if not isinstance(capabilities, list) or PS5_PSN_CAPABILITY not in capabilities:
         raise AppError(409, 'ps5_psn_agent_incompatible',
                        'O agente não é compatível com o contrato PS5 PSN exigido.')
+
+
+def association_for_dispatch(ref, announcement):
+    """Resolve somente seleção aplicada, com conta/titular/físico atuais. Sem rede na transação."""
+    with tx() as conn:
+        require_ps5_psn(conn, announcement)
+        row = one(conn, '''select s.*, a.account_id, cfg.version, cfg.agent_id, cfg.method,
+            cfg.network_route from consoles c
+            join platforms p on p.id=c.platform_id
+            join console_connection_configs cfg on cfg.console_id=c.id
+            join ps5_console_selections s on s.id=cfg.ps5_selection_id
+            join psn_accounts a on a.id=cfg.psn_account_id
+            where c.id=%s and c.deleted_at is null and p.code='PS5'
+              and cfg.method='remote_play_native' and cfg.network_route='internet_psn'
+              and s.console_id=c.id and s.physical_device_id=c.physical_device_id
+              and s.owner_user_id is not distinct from c.owner_user_id
+              and s.psn_account_id=a.id and s.invalidated_at is null
+              and a.owner_user_id is not distinct from c.owner_user_id
+              and a.agent_id=cfg.agent_id and a.status='linked'
+              and a.account_id is not null and a.agent_action is null''', (ref.console_id,))
+        if row:
+            context = [str(row[k]) for k in ('physical_device_id', 'agent_id', 'version',
+                                             'method', 'network_route', 'psn_account_id')]
+            if ref.settings.get('central_exclusion_context') != context:
+                row = None
+        if not row:
+            raise AppError(409, 'ps5_selection_invalid', 'Associação PS5 indisponível. Consulte novamente.')
+        try:
+            duid = security.decrypt(row['device_identity_enc'])
+            account = row['account_id']
+            if (not isinstance(duid, str) or re.fullmatch('[0-9a-f]{64}', duid) is None
+                    or not isinstance(account, str) or not account.isascii() or not account.isdecimal()
+                    or not 0 < int(account) < 2**64):
+                raise ValueError()
+        except Exception:
+            raise AppError(409, 'ps5_selection_invalid', 'Associação PS5 indisponível. Consulte novamente.') from None
+        return {'contract': PS5_PSN_CAPABILITY, 'console_id': ref.console_id,
+                'physical_device_id': str(row['physical_device_id']),
+                'psn_account_id': str(row['psn_account_id']), 'account_id': str(int(account)),
+                'device_uid': duid, 'selection_id': str(row['id']), 'revision': row['revision']}
