@@ -38,6 +38,7 @@
     "agent/pyremoteplay/__version__.py",
     "agent/pyremoteplay/av.py",
     "agent/pyremoteplay/const.py",
+    "agent/pyremoteplay/control_trace.py",
     "agent/pyremoteplay/controller.py",
     "agent/pyremoteplay/crypt.py",
     "agent/pyremoteplay/ddp.py",
@@ -57,6 +58,9 @@
     "agent/pyremoteplay/tracker.py",
     "agent/pyremoteplay/util.py"
   ],
+  "local_module_provenance": {
+    "agent/pyremoteplay/control_trace.py": "Arquivo novo do projeto LocaPlay, criado no MEL-0062; nao proveniente do pyremoteplay upstream."
+  },
   "reference_fixture": "agent/tests/fixtures/chiaki_psn_43728af.json",
   "notices_and_licenses": {
     "agent/remoteplay/NOTICE.md": "8bedf2f3a6184e2b1b9a311ff26e6bc72ac9c8b3e9f7728a6c01e5cca003da19",
