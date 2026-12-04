@@ -1,60 +1,28 @@
 """Reconciliação manual do journal cloud; não despacha comandos ao console."""
-import math
 import uuid
 from datetime import datetime, timezone
 
-import httpx
-
 from ..core.db import audit_event, one, tx
 from ..core.errors import AppError, conflict, not_found
-from ..gamebridge import AdapterError
-from ..gamebridge.agent_client import AgentDelegatingAdapter
+from ..gamebridge import AdapterError, get_adapter
 from .consoles import console_ref
 from .preparation import CLOUD_PAUSED
 
-CAPABILITY = 'cloud_suspension_v1'
-
 
 def _command(ref, action, payload=None):
-    """Canal somente de journal, fora do despacho de transporte/operational_leases."""
+    """Usa somente o contrato GameBridge; o adaptador cuida do protocolo do agente."""
     try:
-        AgentDelegatingAdapter()._check(ref)
-    except AdapterError as exc:
-        raise AppError(502, exc.code, exc.message) from None
-    headers = {'Authorization': f'Bearer {ref.agent_token}'}
-    base = ref.agent_endpoint.rstrip('/')
-    try:
-        probe = httpx.get(base + '/', headers=headers, timeout=5)
-        capabilities = probe.json().get('capabilities')
-        if probe.status_code != 200:
-            raise AppError(502, 'agent_unavailable', 'Agente indisponível para consultar a suspensão.')
-        if not isinstance(capabilities, list) or CAPABILITY not in capabilities:
-            raise AppError(502, 'not_implemented', 'Atualize o agente para reconciliar a suspensão cloud.')
-        response = httpx.post(f'{base}/v1/cloud-suspensions/{ref.console_id}/{action}',
-            headers=headers, timeout=5, json={'target': {
-                'console_identifier': (ref.settings or {}).get('console_identifier')}, **(payload or {})})
-        result = response.json()
-        if response.status_code == 409:
-            raise conflict('suspension_changed', 'A suspensão mudou ou está ocupada; consulte novamente.')
-        if response.status_code != 200 or result.get('ok') is not True or result.get('simulated') is not False:
-            raise AppError(502, 'suspension_agent_error', 'O agente não confirmou a operação no journal.')
-        data = result.get('data')
-        if not isinstance(data, dict):
-            raise ValueError()
+        adapter = get_adapter(ref.method)
         if action == 'status':
-            if type(data.get('active')) is not bool:
-                raise ValueError()
-            if data['active']:
-                until = data.get('blocked_until')
-                if (type(until) not in (int, float) or not math.isfinite(until)
-                        or not isinstance(data.get('operation_id'), str) or not data['operation_id']):
-                    raise ValueError()
-                datetime.fromtimestamp(until, timezone.utc)
-        return data
-    except httpx.HTTPError:
-        raise AppError(502, 'agent_unavailable', 'Agente indisponível; suspensão preservada.') from None
-    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
-        raise AppError(502, 'suspension_invalid_receipt', 'Resposta inválida do agente; consulte novamente.') from None
+            result = adapter.cloud_suspension_status(ref)
+        else:
+            result = adapter.release_cloud_suspension(ref, expected=payload['expected'],
+                                                       request_id=payload['request_id'])
+    except AdapterError as exc:
+        raise AppError(409 if exc.code == 'suspension_changed' else 502, exc.code, exc.message) from None
+    if not result.ok or result.simulated or not isinstance(result.data, dict):
+        raise AppError(502, 'suspension_invalid_receipt', 'O adaptador não confirmou a operação no journal.')
+    return result.data
 
 
 def status(cid):

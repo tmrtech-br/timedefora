@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.deps import Principal, optional_user
 from app.core.errors import AppError
+from app.gamebridge import AdapterError, AdapterResult
 from app.routers import admin
 from app.services import cloud_suspension as service
 
@@ -17,6 +18,72 @@ from app.services import cloud_suspension as service
 CID = UUID('00000000-0000-0000-0000-000000000075')
 PATH = f'/admin/consoles/{CID}/cloud-suspension'
 ACTIVE = dict(active=True, blocked_until=4102444800, operation_id='operation')
+
+
+def test_service_uses_registered_adapter_without_http(monkeypatch):
+    calls = []
+    class Adapter:
+        def cloud_suspension_status(self, ref):
+            calls.append(('status', ref))
+            return AdapterResult(ok=True, simulated=False, data=ACTIVE.copy())
+
+        def release_cloud_suspension(self, ref, *, expected, request_id):
+            calls.append(('release', ref, expected, request_id))
+            return AdapterResult(ok=True, simulated=False, data={'released': True, 'request_id': request_id})
+
+    monkeypatch.setattr(service, 'get_adapter', lambda method: Adapter() if method == 'registered' else pytest.fail(method))
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: pytest.fail('serviço fez HTTP'))
+    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('serviço fez HTTP'))
+    ref = SimpleNamespace(method='registered')
+    assert service._command(ref, 'status') == ACTIVE
+    assert service._command(ref, 'release', {'expected': ACTIVE, 'request_id': 'receipt'}) == {
+        'released': True, 'request_id': 'receipt'}
+    assert calls == [('status', ref), ('release', ref, ACTIVE, 'receipt')]
+
+
+@pytest.mark.parametrize('code,status', [('suspension_changed', 409), ('agent_unavailable', 502)])
+def test_adapter_errors_keep_api_status(monkeypatch, code, status):
+    def fail(ref):
+        raise AdapterError(code, 'Resposta do adaptador')
+    monkeypatch.setattr(service, 'get_adapter', lambda method: SimpleNamespace(cloud_suspension_status=fail))
+    with pytest.raises(AppError) as error:
+        service._command(SimpleNamespace(method='registered'), 'status')
+    assert error.value.code == code and error.value.status == status
+
+
+def test_unsupported_adapter_cannot_fabricate_release(monkeypatch):
+    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('simulador enviou comando'))
+    with pytest.raises(AppError) as error:
+        service._command(SimpleNamespace(method='simulated'), 'release', {'expected': ACTIVE, 'request_id': 'r'})
+    assert error.value.code == 'not_implemented'
+
+
+@pytest.mark.parametrize('action', ['status', 'release'])
+def test_registered_agent_adapter_uses_only_journal_channel(monkeypatch, action):
+    from app.gamebridge import ConsoleRef, get_adapter
+    ref = ConsoleRef(console_id=str(CID), platform_code='PS5', method='remote_play_native',
+                     agent_endpoint='https://agent.invalid', agent_token='synthetic',
+                     settings={'console_identifier': 'local-console', 'network_route': 'internet_psn'})
+    calls = []
+    payload = {'expected': ACTIVE, 'request_id': 'receipt'}
+    data = ACTIVE if action == 'status' else {'released': True, 'request_id': 'receipt'}
+    def probe(url, **kwargs):
+        calls.append('probe')
+        assert url == 'https://agent.invalid/'
+        assert kwargs['headers'] == {'Authorization': 'Bearer synthetic'}
+        return httpx.Response(200, json={'capabilities': ['cloud_suspension_v1']})
+    def command(url, **kwargs):
+        calls.append(action)
+        assert url == f'https://agent.invalid/v1/cloud-suspensions/{CID}/{action}'
+        assert kwargs['headers'] == {'Authorization': 'Bearer synthetic'}
+        assert kwargs['json'] == {'target': {'console_identifier': 'local-console'},
+                                  **(payload if action == 'release' else {})}
+        return httpx.Response(200, json={'ok': True, 'simulated': False, 'data': data})
+    monkeypatch.setattr(httpx, 'get', probe)
+    monkeypatch.setattr(httpx, 'post', command)
+    monkeypatch.setattr(get_adapter(ref.method), '_call', lambda *a, **kw: pytest.fail('despacho de transporte'))
+    assert service._command(ref, action, payload if action == 'release' else None) == data
+    assert calls == ['probe', action]
 
 
 @pytest.fixture
@@ -133,7 +200,7 @@ def test_old_agent_is_probed_before_post(monkeypatch):
     monkeypatch.setattr(httpx, 'get', lambda *a, **kw: httpx.Response(200, json={'capabilities': []}))
     monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('agente antigo recebeu comando'))
     with pytest.raises(AppError) as error:
-        service._command(ref, 'release', {})
+        service._command(ref, 'release', {'expected': ACTIVE, 'request_id': 'receipt'})
     assert error.value.code == 'not_implemented'
 
 
@@ -149,7 +216,7 @@ def test_transport_unavailable_is_error(monkeypatch, response):
         raise httpx.ConnectError('offline')
     monkeypatch.setattr(httpx, 'post', fail)
     with pytest.raises(AppError) as error:
-        service._command(ref, 'release', {})
+        service._command(ref, 'release', {'expected': ACTIVE, 'request_id': 'receipt'})
     assert error.value.status == 502
 
 
