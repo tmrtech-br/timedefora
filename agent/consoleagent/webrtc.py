@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
-from .media_telemetry import VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video
+from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
@@ -174,6 +174,30 @@ def make_link_video_track(link, max_width: int = 1280):
                             fps=getattr(link, 'video_fps', 30), source_info=source_info)
 
 
+class _AudioClock:
+    """Mantém a cadência de 20 ms e salta também o PTS quando perde prazos."""
+
+    def __init__(self):
+        self.deadline = None
+        self.pts = 0
+
+    def catch_up(self):
+        skipped = max(0, int((time.monotonic() - self.deadline + 1e-9) / .020))
+        self.deadline += skipped * .020
+        self.pts += skipped * 960
+        return skipped
+
+    async def wait(self):
+        if self.deadline is None:
+            self.deadline = time.monotonic()
+        self.deadline += .020
+        delay = self.deadline - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        # O próprio sleep pode retornar tarde se o event loop ficar bloqueado.
+        return self.catch_up()
+
+
 def make_audio_track():
     """Áudio da saída padrão do PC (loopback). None se a biblioteca soundcard não estiver instalada."""
     try:
@@ -191,9 +215,10 @@ def make_audio_track():
 
         def __init__(self):
             super().__init__()
-            self._q: queue.Queue = queue.Queue(maxsize=50)
+            self._q: queue.Queue = queue.Queue(maxsize=2)  # 40 ms de PCM pendente
             self._run = True
-            self._pts = 0
+            self._clock = _AudioClock()
+            self._audio_metrics = AudioTelemetry()
             threading.Thread(target=self._reader, daemon=True, name='audio-loopback').start()
 
         def _reader(self):
@@ -209,21 +234,30 @@ def make_audio_track():
                         try:
                             self._q.put_nowait(data)
                         except queue.Full:
-                            self._q.get_nowait()          # descarta o mais antigo (atraso menor)
+                            try:
+                                self._q.get_nowait()      # consumidor pode ter retirado antes
+                            except queue.Empty:
+                                pass
+                            else:
+                                self._audio_metrics.record(discarded=BLOCK / RATE)
                             self._q.put_nowait(data)
+                        self._audio_metrics.record(pending=self._q.qsize() * BLOCK / RATE)
             except Exception as e:
                 log.warning('captura de áudio parou: %s', e)
 
         async def recv(self):
+            skipped = await self._clock.wait()
             loop = asyncio.get_running_loop()
             try:
                 data = await loop.run_in_executor(None, lambda: self._q.get(timeout=0.1))
             except queue.Empty:
                 data = np.zeros((BLOCK, 2), dtype=np.float32)       # silêncio se a captura atrasar
+            skipped += self._clock.catch_up()
+            self._audio_metrics.record(skipped=skipped, pending=self._q.qsize() * BLOCK / RATE)
             pcm = (np.clip(data[:BLOCK], -1, 1) * 32767).astype(np.int16).reshape(1, -1)
             frame = av.AudioFrame.from_ndarray(pcm, format='s16', layout='stereo')
-            frame.sample_rate, frame.pts, frame.time_base = RATE, self._pts, fractions.Fraction(1, RATE)
-            self._pts += BLOCK
+            frame.sample_rate, frame.pts, frame.time_base = RATE, self._clock.pts, fractions.Fraction(1, RATE)
+            self._clock.pts += BLOCK
             return frame
 
         def stop(self):
