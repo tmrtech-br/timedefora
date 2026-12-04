@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
-from .media_telemetry import VideoTelemetry, observe_sender, report_video
+from .media_telemetry import VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
@@ -80,7 +80,7 @@ def guard_track(track, allowed):
     return track
 
 
-def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30):
+def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
     import av
@@ -91,6 +91,8 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
     class ConsoleVideoTrack(VideoStreamTrack):
         def __init__(self):
             super().__init__()
+            self.source_metrics = SourceTelemetry() if trace_enabled() else None
+            self._source = None
             self._black = None
             self.frame_rate = fps if fps in (30, 60) else 30
             self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
@@ -110,6 +112,8 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
 
         def _grab(self):
             src = get_frame()
+            if self.source_metrics is not None:
+                self._source = source_info(src) if source_info is not None else None
             if src is None:
                 if self._black is None:
                     self._black = av.VideoFrame.from_ndarray(np.zeros((720, 1280, 3), dtype=np.uint8), format='rgb24')
@@ -125,9 +129,19 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
             return av.VideoFrame.from_ndarray(arr, format='rgb24'), True
 
+        def _observed_grab(self):
+            started = time.monotonic()
+            result = self._grab()
+            return result, started, time.monotonic(), self._source
+
         async def recv(self):
             pts, time_base = await self.next_timestamp()
-            frame, real = await asyncio.get_running_loop().run_in_executor(None, self._grab)
+            if self.source_metrics is None:
+                frame, real = await asyncio.get_running_loop().run_in_executor(None, self._grab)
+            else:
+                submitted = time.monotonic()
+                (frame, real), started, finished, source = await asyncio.get_running_loop().run_in_executor(None, self._observed_grab)
+                self.source_metrics.record(source, submitted, started, finished, time.monotonic())
             if real:
                 self.sent.append(time.monotonic())
             frame.pts, frame.time_base = pts, time_base
@@ -148,8 +162,16 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
 
 def make_link_video_track(link, max_width: int = 1280):
     """A trilha decodificada acompanha a troca de receiver na mesma conexão do navegador."""
+    def source_info(frame):
+        receiver = getattr(link, 'receiver', None)
+        evidence = getattr(receiver, '_video_evidence', None)
+        # Replacement during sampling is unknown, never a false attribution.
+        if frame is not None and evidence is not None and evidence[0] is frame:
+            return receiver, evidence[1], evidence[2]
+        return None
+
     return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
-                            fps=getattr(link, 'video_fps', 30))
+                            fps=getattr(link, 'video_fps', 30), source_info=source_info)
 
 
 def make_audio_track():
@@ -352,6 +374,7 @@ class WebRtcHub:
         video_sender = pc.addTrack(entry['video'])
         guard_transport(video_sender.transport, media_allowed)
         metrics = VideoTelemetry()
+        metrics.source = decoded.source_metrics
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
         observed = observe_sender(video_sender, metrics,

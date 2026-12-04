@@ -252,6 +252,13 @@ def test_known_sequence_overflow_is_preserved():
         FeedbackPacket(FeedbackPacket.Type.STATE, sequence=65536, state=ControllerState()).bytes()
 
 
+def test_observer_does_not_introduce_overflow_before_existing_filter():
+    evidence, _ = trace()
+    evidence.snapshot(65536, ControllerState(), [None] * 4)
+    evidence.loop_started(65536, ControllerState())
+    assert evidence.tx.used == 0
+
+
 
 def test_hooks_have_no_file_io_or_blocking_lock(monkeypatch):
     import builtins
@@ -281,3 +288,110 @@ def test_packet_queued_before_replacement_cannot_enter_new_trace():
     protocol._sendto(data, ('127.0.0.1', 9296))
     assert old.tx.used == new.tx.used == 0
     assert protocol.transport.sendto.call_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('threaded', [False, True])
+async def test_full_pipeline_origins_and_unchanged_wire(threaded):
+    from pyremoteplay.controller import Controller
+    outputs = []
+    for enabled in (False, True):
+        evidence, clock = trace()
+        stream = object.__new__(RPStream)
+        stream.control_trace = evidence if enabled else None
+        stream._stop_event = asyncio.Event()
+        stream._session = NS(type='PS5', loop=asyncio.get_running_loop())
+        stream._cipher = Cipher()
+        stream._host, stream._port = '127.0.0.1', 9296
+        stream._protocol = RPStream.Protocol(stream)
+        sent = []
+        stream._protocol.transport = NS(is_closing=lambda: False,
+                                        sendto=lambda data, addr: sent.append(bytes(data)))
+        pad = Controller(NS(is_ready=True, is_stopped=False, stream=stream))
+        calls = []
+        def apply(command):
+            calls.append(dict(command))
+            stick, axis = command['name'].split('_')
+            pad.stick(stick, axis=axis, value=command['value'])
+        channel = ControlChannel(apply, control_trace=stream.control_trace)
+        for seq, name, value in ((10, 'left_x', 1), (11, 'right_y', -.5), (12, 'left_x', 0)):
+            assert channel.submit(json.dumps(dict(type='axis', name=name, value=value, seq=seq)))
+            clock.now += 1_000_000
+            channel._apply_batch([channel.queue.get_nowait()])
+            channel.pending.clear()  # the worker clears markers when draining a batch
+            clock.now += 2_000_000
+            if threaded:
+                await asyncio.to_thread(pad.update_sticks)
+            else:
+                pad.update_sticks()
+        outputs.append((sent, calls, stream._cipher.key_pos))
+        if enabled:
+            rx, tx = records(evidence.rx), records(evidence.tx)
+            assert [r[1] for r in rx] == [1, 5] * 3
+            assert [r[1] for r in tx if r[1] != 8] == [6, 7, 2, 3] * 3
+            origins = [r for r in tx if r[1] == 8 and r[3] == 1]
+            assert {(r[2], r[8] & 15) for r in origins} == {(10, 1), (11, 8)}
+            summary = evidence.summary()
+            assert summary['inicio'] == 2 and summary['soltura'] == 1
+            assert summary['atrasos']['rx_aplicacao']['media_ms'] == 1
+            assert summary['atrasos']['rx_snapshot_soltura']['n'] == 1
+            assert summary['atrasos']['snapshot_loop']['n'] == 3
+            assert summary['atrasos']['loop_tx']['n'] == 3
+    assert outputs[0] == outputs[1]
+
+
+def test_disabled_hooks_do_not_call_trace_or_change_callbacks(monkeypatch):
+    from pyremoteplay.controller import Controller
+    def forbidden(*args, **kwargs):
+        raise AssertionError('disabled trace hook called')
+    for name in ('receive', 'applied', 'snapshot', 'loop_started', 'sent'):
+        monkeypatch.setattr(ControlTrace, name, forbidden)
+    send = Mock()
+    pad = Controller(NS(is_ready=True, is_stopped=False, stream=NS(send_feedback=send)))
+    commands = []
+    channel = ControlChannel(commands.append)
+    assert channel.submit(json.dumps(state(1)))
+    channel._apply_batch([channel.queue.get_nowait()])
+    assert len(commands) == 4
+    assert all(set(c) == {'type', 'name', 'value'} for c in commands)
+    pad.stick('left', axis='x', value=.5)
+    pad.update_sticks()
+    pad.update_sticks()
+    assert send.call_count == 1
+
+
+def test_origin_latency_is_first_snapshot_only_and_survives_window_boundary():
+    evidence, clock = trace()
+    command = dict(type='axis', name='left_x', value=1)
+    evidence.receive(command, 10)
+    assert evidence.summary()['inicio'] == 1
+    clock.now += 1_000_000
+    evidence.applied(command, 10)
+    pad = ControllerState(left=StickState(1, 0))
+    origins = [(evidence.origin_token, 10, pad.left.x), None, None, None]
+    clock.now += 1_000_000
+    evidence.snapshot(1, pad, origins)
+    clock.now += 1_000_000
+    evidence.snapshot(2, pad, origins)
+    row = evidence.summary()
+    assert row['atrasos']['rx_snapshot_inicio'] == dict(n=1, media_ms=2., max_ms=2.)
+    replacement, _ = trace()
+    replacement.snapshot(3, pad, origins)
+    assert [r[1] for r in records(replacement.tx)] == [6]
+
+
+def test_lease_release_has_unknown_origin_and_unchanged_callbacks():
+    from pyremoteplay.controller import Controller
+    evidence, _ = trace()
+    pad = Controller(NS(stream=NS(control_trace=evidence)))
+    calls = []
+    def apply(command):
+        calls.append(dict(command))
+        pad.stick('left', axis='x', value=command['value'])
+    channel = ControlChannel(apply, control_trace=evidence)
+    channel.submit(json.dumps(dict(type='axis', name='left_x', value=1, seq=10)))
+    channel._apply_batch([channel.queue.get_nowait()])
+    channel.control_received['axis', 'left_x'] -= 1
+    channel._expire()
+    assert [c['value'] for c in calls] == [1, 0]
+    assert pad._trace_origins[0][1] is None

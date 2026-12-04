@@ -93,7 +93,11 @@ class RPStream:
                 current = asyncio.get_running_loop()
             except RuntimeError:
                 current = None
+            trace = getattr(self.stream, "control_trace", None)
+
             if current is loop:
+                if trace is not None:
+                    self._trace_loop_start(trace, callback, args)
                 return callback(*args)
             result = Future()
 
@@ -101,6 +105,8 @@ class RPStream:
                 if not result.set_running_or_notify_cancel():
                     return
                 try:
+                    if trace is not None:
+                        self._trace_loop_start(trace, callback, args)
                     result.set_result(callback(*args))
                 except Exception as error:
                     result.set_exception(error)
@@ -112,6 +118,10 @@ class RPStream:
                 result.cancel()  # An expired command must never be sent later.
                 loop.call_soon_threadsafe(self._fail)
                 raise ConnectionError('Queda de conexão Remote Play: envio expirou.') from None
+
+        def _trace_loop_start(self, trace, callback, args):
+            if callback == self.stream._send_feedback and args[3] is not None:
+                trace.loop_started(args[1], args[3])
 
         def sendto(self, data, addr):
             """Send data."""
