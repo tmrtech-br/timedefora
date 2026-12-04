@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import time
+import threading
 import uuid
 from collections import deque
 
@@ -100,6 +101,33 @@ def observe_network(sender, metrics):
 
 def trace_enabled():
     return os.environ.get('CONTROL_TRACE_ENABLED', 'false').lower() == 'true'
+
+
+class AudioTelemetry:
+    """Uma janela por origem, compartilhada entre captura e consumo."""
+
+    def __init__(self):
+        self.enabled = trace_enabled()
+        self._lock = threading.Lock()
+        self._last = time.monotonic()
+        self._discarded = self._pending = self._skipped = 0
+
+    def record(self, *, discarded=0, pending=0, skipped=0):
+        if not self.enabled:
+            return
+        with self._lock:
+            self._discarded += discarded
+            self._pending = max(self._pending, pending)
+            self._skipped += skipped
+            now = time.monotonic()
+            if now - self._last < 10:
+                return
+            row = {'audio_descartado_ms': round(self._discarded * 1000, 3),
+                   'audio_pendente_max_ms': round(self._pending * 1000, 3),
+                   'audio_intervalos_pulados': self._skipped}
+            self._last = now
+            self._discarded = self._pending = self._skipped = 0
+        log.info('audio_metrics %s', json.dumps(row, separators=(',', ':')))
 
 
 async def report_control(trace):

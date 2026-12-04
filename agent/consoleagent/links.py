@@ -951,6 +951,24 @@ def _log_psn_end(task: asyncio.Task) -> None:
         log.warning('Remote Play PSN: conexão encerrada: %s: %s', exc.__class__.__name__, exc)
 
 
+def _audio_duration(frame):
+    return getattr(frame, 'samples', 960) / (getattr(frame, 'sample_rate', 48000) or 48000)
+
+
+def _slice_audio(frame, start, stop):
+    """Recorta só a cópia de reprodução; o diagnóstico mantém o frame original."""
+    import av
+    import numpy as np
+
+    channels = len(frame.layout.channels)
+    data = frame.to_ndarray()
+    data = data[:, start:stop] if frame.format.is_planar else data[:, start * channels:stop * channels]
+    result = av.AudioFrame.from_ndarray(np.ascontiguousarray(data), format=frame.format.name,
+                                       layout=frame.layout.name)
+    result.sample_rate = frame.sample_rate
+    return result
+
+
 def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
@@ -971,6 +989,10 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             self.last_video_at = 0.0
             self.created_at = time.monotonic()
             self._audio = deque(maxlen=50)
+            self._audio_seconds = 0.0
+            self._audio_partial_seconds = 0.0
+            from .media_telemetry import AudioTelemetry
+            self._audio_metrics = AudioTelemetry()
             self._monitor_audio = deque(maxlen=50)
             self._lock = threading.Lock()
 
@@ -993,16 +1015,48 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
 
         def handle_audio(self, frame):
             with self._lock:
-                self._audio.append(frame)
                 self._monitor_audio.append(frame)
+                duration = _audio_duration(frame)
+                discarded = 0.0
+                # Reserva até 20 ms para a montagem do bloco na trilha.
+                if duration > .040:
+                    keep = max(1, int(frame.sample_rate * .040))
+                    frame = _slice_audio(frame, frame.samples - keep, frame.samples)
+                    discarded += duration - _audio_duration(frame)
+                    duration = _audio_duration(frame)
+                if len(self._audio) == self._audio.maxlen:
+                    removed = _audio_duration(self._audio.popleft())
+                    self._audio_seconds -= removed
+                    discarded += removed
+                self._audio.append(frame)
+                self._audio_seconds += duration
+                while self._audio_seconds > .040 + 1e-9:
+                    removed = _audio_duration(self._audio.popleft())
+                    self._audio_seconds -= removed
+                    discarded += removed
+                self._audio_metrics.record(discarded=discarded,
+                                           pending=self._audio_seconds + self._audio_partial_seconds)
+
+        def record_audio_playback(self, partial, *, discarded=0, skipped=0):
+            with self._lock:
+                self._audio_partial_seconds = partial
+                self._audio_metrics.record(discarded=discarded, skipped=skipped,
+                                           pending=self._audio_seconds + partial)
 
         def audio_snapshot(self):
             with self._lock:
                 return list(self._monitor_audio)
 
-        def pop_audio(self):
+        def pop_audio(self, max_samples=None):
             with self._lock:
-                return self._audio.popleft() if self._audio else None
+                if not self._audio:
+                    return None
+                frame = self._audio.popleft()
+                if max_samples is not None and frame.samples > max_samples:
+                    self._audio.appendleft(_slice_audio(frame, max_samples, frame.samples))
+                    frame = _slice_audio(frame, 0, max_samples)
+                self._audio_seconds = max(0.0, self._audio_seconds - _audio_duration(frame))
+                return frame
 
     return FrameReceiver()
 
@@ -1014,6 +1068,8 @@ def make_receiver_audio_track(link: DirectLink):
     import av
     import numpy as np
     from aiortc import MediaStreamTrack
+    from .webrtc import _AudioClock
+    from .media_telemetry import AudioTelemetry
 
     RATE, BLOCK = 48000, 960
 
@@ -1023,19 +1079,24 @@ def make_receiver_audio_track(link: DirectLink):
         def __init__(self):
             super().__init__()
             self._buf = np.zeros((0, 2), dtype=np.int16)
-            self._pts = 0
-            self._next = None
+            self._clock = _AudioClock()
+            self._receiver = None
+            self._audio_metrics = AudioTelemetry()
 
         async def recv(self):
-            if self._next is None:
-                self._next = time.monotonic()
-            self._next += BLOCK / RATE
-            delay = self._next - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
+            skipped = await self._clock.wait()
             rec = link.receiver
+            discarded = 0.0
+            if rec is not self._receiver or skipped:
+                discarded = len(self._buf) / RATE
+                self._buf = np.zeros((0, 2), dtype=np.int16)
+            if rec is not self._receiver:
+                if self._receiver is not None:
+                    self._receiver.record_audio_playback(0, discarded=discarded)
+                discarded = 0.0
+            self._receiver = rec
             while rec is not None and len(self._buf) < BLOCK:
-                fr = rec.pop_audio()
+                fr = rec.pop_audio(BLOCK - len(self._buf))
                 if fr is None:
                     break
                 arr = fr.to_ndarray().reshape(-1, 2) if fr.layout.name == 'stereo' else np.repeat(fr.to_ndarray().reshape(-1, 1), 2, axis=1)
@@ -1044,11 +1105,13 @@ def make_receiver_audio_track(link: DirectLink):
                 chunk, self._buf = self._buf[:BLOCK], self._buf[BLOCK:]
             else:
                 chunk = np.zeros((BLOCK, 2), dtype=np.int16)        # silêncio enquanto não chega áudio
-            if len(self._buf) > BLOCK * 10:
-                self._buf = self._buf[-BLOCK * 2:]                   # atraso acumulado: descarta o excesso
+            if rec is not None:
+                rec.record_audio_playback(len(self._buf) / RATE, discarded=discarded, skipped=skipped)
+            else:
+                self._audio_metrics.record(discarded=discarded, skipped=skipped)
             frame = av.AudioFrame.from_ndarray(chunk.reshape(1, -1), format='s16', layout='stereo')
-            frame.sample_rate, frame.pts, frame.time_base = RATE, self._pts, fractions.Fraction(1, RATE)
-            self._pts += BLOCK
+            frame.sample_rate, frame.pts, frame.time_base = RATE, self._clock.pts, fractions.Fraction(1, RATE)
+            self._clock.pts += BLOCK
             return frame
 
     return ReceiverAudioTrack()
