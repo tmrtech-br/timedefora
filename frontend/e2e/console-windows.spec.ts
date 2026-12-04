@@ -56,6 +56,7 @@ async function setupRoutes(page: Page) {
           user: {
             id: 'u-admin',
             email: 'admin@test.local',
+            username: 'admin',
             full_name: 'Admin Teste',
             roles: ['admin'],
             admin_mfa_required: false,

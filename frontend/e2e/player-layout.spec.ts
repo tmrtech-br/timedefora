@@ -15,6 +15,15 @@ for (const [engine, deviceName] of [['webkit', 'iPhone 13'], ['chromium', 'Pixel
       const mobile = deviceName !== 'Desktop Chrome';
       const phase = process.env.PLAYER_LAYOUT_PHASE || 'after';
       const inputs: { name: string; pressed: boolean }[] = [];
+      let prevButtons = new Set<string>();
+      await page.exposeFunction('__onWebRtcControl', (raw: string) => {
+        const msg = JSON.parse(raw) as { type?: string; buttons?: string[] };
+        if (msg.type !== 'state' || !Array.isArray(msg.buttons)) return;
+        const next = new Set(msg.buttons);
+        for (const name of next) if (!prevButtons.has(name)) inputs.push({ name, pressed: true });
+        for (const name of prevButtons) if (!next.has(name)) inputs.push({ name, pressed: false });
+        prevButtons = next;
+      });
       await page.addInitScript(() => {
         sessionStorage.setItem('lp_input_layout', 'fake');
         Object.defineProperty(HTMLHtmlElement.prototype, 'requestFullscreen', { value: undefined, configurable: true });
@@ -23,7 +32,15 @@ for (const [engine, deviceName] of [['webkit', 'iPhone 13'], ['chromium', 'Pixel
           connectionState = 'connected';
           localDescription = { sdp: 'v=0' };
           onconnectionstatechange?: () => void;
-          createDataChannel() { return { readyState: 'closed', addEventListener() {}, removeEventListener() {} }; }
+          createDataChannel() {
+            return {
+              readyState: 'open',
+              bufferedAmount: 0,
+              addEventListener() {},
+              removeEventListener() {},
+              send(data: string) { (window as unknown as { __onWebRtcControl?: (d: string) => void }).__onWebRtcControl?.(data); },
+            };
+          }
           addTransceiver() {}
           async createOffer() { return this.localDescription; }
           async setLocalDescription() {}

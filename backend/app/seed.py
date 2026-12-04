@@ -178,7 +178,7 @@ def demo(conn) -> None:
                                                       'message': 'Validação SIMULADA no seed de demonstração.'})
         conn.execute('update consoles set is_published=true where id=%s', (c['id'],))
     for slug, title, plat, genres, img, desc, short, console_code, rank in DEMO_GAMES:
-        g = one(conn, 'select id from games where slug=%s', (slug,))
+        g = one(conn, 'select id, is_coming_soon from games where slug=%s', (slug,))
         if not g:
             g = insert(conn, 'games', {'slug': slug, 'title': title, 'short_description': short, 'description': desc,
                                        'cover_url': img, 'banner_url': '/assets/hero-characters.webp' if slug == 'gta-vi' else img,
@@ -192,13 +192,18 @@ def demo(conn) -> None:
                 gid = one(conn, '''insert into genres(slug, name) values (%s,%s) on conflict (slug) do update set name=genres.name returning id''',
                           (gn.lower().replace(' ', '-'), gn))['id']
                 conn.execute('insert into game_genres(game_id, genre_id) values (%s,%s) on conflict do nothing', (g['id'], gid))
+        elif g['is_coming_soon']:
+            conn.execute("update games set is_coming_soon=false, status='published', is_demo=true where id=%s", (g['id'],))
+            pl = one(conn, 'select id from platforms where code=%s', (plat,))
+            if not one(conn, 'select 1 from game_platforms where game_id=%s and platform_id=%s', (g['id'], pl['id'])):
+                insert(conn, 'game_platforms', {'game_id': g['id'], 'platform_id': pl['id']})
         c = one(conn, 'select id from consoles where code=%s', (console_code,))
-        # Janelas diárias 08:00–23:59 (Fortaleza) por 7 dias a partir de hoje
+        # Janelas diárias 00:00–24:00 (Fortaleza) por 7 dias a partir de hoje (inclui madrugada)
         today = timeutil.local(n).date()
         for d in range(0, 7):
             day = today + timedelta(days=d)
-            s = datetime.combine(day, time(8, 0), tzinfo=timeutil.TZ)
-            e = datetime.combine(day, time(23, 59), tzinfo=timeutil.TZ)
+            s = datetime.combine(day, time(0, 0), tzinfo=timeutil.TZ)
+            e = datetime.combine(day + timedelta(days=1), time(0, 0), tzinfo=timeutil.TZ)
             if d == 0 and n > s:
                 s = timeutil.local(n).replace(second=0, microsecond=0)
             if not one(conn, "select 1 from console_game_assignments where console_id=%s and status='active' and starts_at < %s and ends_at > %s", (c['id'], e, s)):

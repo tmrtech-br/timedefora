@@ -19,7 +19,7 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
     if (path === '/api/me/session') return route.fulfill({ json: {
       authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true },
     } });
-    if (path === '/api/owner/terms') return route.fulfill({ json: { accepted_at: '2026-11-01T12:00:00Z' } });
+    if (path === '/api/owner/program-terms') return route.fulfill({ json: { accepted_at: '2026-11-01T12:00:00Z', is_owner: true } });
     if (path === '/api/owner/consoles') return route.fulfill({ json: [consoleRow] });
     if (path === '/api/owner/consoles/console/review') return route.fulfill({ json: { status: 'draft',
       setup: { connection: true, psn: account.status === 'linked', games: true, price, availability: false },

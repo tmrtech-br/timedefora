@@ -13,7 +13,7 @@ for (const published of [false, true]) {
       const path = new URL(route.request().url()).pathname;
       const reply = (json: unknown) => route.fulfill({ json });
       if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true } });
-      if (path === '/api/owner/terms') return reply({ accepted_at: new Date().toISOString() });
+      if (path === '/api/owner/program-terms') return reply({ accepted_at: new Date().toISOString(), is_owner: true });
       if (path === '/api/owner/consoles') return reply([{
         id: 'console', code: 'PS4-01', name: 'PS4 de teste', platform_code: 'PS4',
         review_status: 'approved', is_published: false, approved_at: new Date().toISOString(),
@@ -57,7 +57,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
     const path = new URL(request.url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
     if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true } });
-    if (path === '/api/owner/terms') return reply({ accepted_at: new Date().toISOString() });
+    if (path === '/api/owner/program-terms') return reply({ accepted_at: new Date().toISOString(), is_owner: true });
     if (path === '/api/owner/consoles') {
       if (request.method() === 'POST') {
         console = { ...request.postDataJSON(), id: 'console', review_status: 'draft' };
@@ -113,7 +113,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
     const path = new URL(route.request().url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
     if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true } });
-    if (path === '/api/owner/terms') return reply({ accepted_at: now.toISOString() });
+    if (path === '/api/owner/program-terms') return reply({ accepted_at: now.toISOString(), is_owner: true });
     if (path === '/api/owner/consoles') return reply([{ id: 'console', code: 'PS4-01', name: 'PS4 de teste', platform_code: 'PS4', review_status: reviewStatus,
       is_published: published, review_notes: 'Confira o horário de sábado.',
       approved_at: now.toISOString() }]);
@@ -216,7 +216,7 @@ test('Ajuda abre uma conversa com o suporte na mesma página', async ({ page }) 
     const path = new URL(request.url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
     if (path === '/api/me/session') return reply({ authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true } });
-    if (path === '/api/owner/terms') return reply({ accepted_at: new Date().toISOString() });
+    if (path === '/api/owner/program-terms') return reply({ accepted_at: new Date().toISOString(), is_owner: true });
     if (path === '/api/support/tickets' && request.method() === 'POST') {
       expect(request.postDataJSON()).toMatchObject({ subject: 'Portal do proprietário', category: 'geral' });
       message = request.postDataJSON().message;
@@ -242,6 +242,7 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   let approved = false;
   const others = Array.from({ length: 5 }, (_, i) => ({
     id: `outro-${i}`, code: `PS4-0${i + 2}`, name: `Outro console ${i + 1}`, status: 'changes_pending',
+    pending: {}, hours: [], windows: [],
   }));
   await page.route('**/api/**', (route) => {
     const request = route.request();
