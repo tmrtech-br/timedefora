@@ -398,6 +398,11 @@ def runtime_rig(rig, monkeypatch, tmp_path):
     frame = SimpleNamespace(image=image, ok=True, message='mock')
     link = SimpleNamespace(kind='direct', running=True, frame=lambda: frame,
                            new_pad=lambda: pytest.fail('cloud não deve apertar botões'))
+    link.last_video_at = time.monotonic()
+    def live_frame():
+        link.last_video_at = time.monotonic()
+        return frame
+    link.frame = live_frame
     cfg = AgentConfig('fake', 'fake', 'fake', ps5_cloud_launch_enabled=True)
     runtime = ConsoleRuntime(cfg, Deps(link, sleep=rig.clock.sleep))
     from consoleagent import runtime as runtime_module
@@ -664,7 +669,8 @@ def test_profile_rejection_uses_existing_proof_without_post(rig, runtime_rig, mo
     monkeypatch.setattr(r.flow, 'open_game', legacy)
     with pytest.raises(Fail):
         r.runtime._open_game(r.target, r.job, r.game)
-    assert seen == [False]
+    assert seen == []  # A prova PS4 não deve ser consultada para cloud PS5.
+    assert r.job.data['cloud_launch'] == 'profile_proof_unavailable'
     assert not rig.calls
 
 
@@ -801,12 +807,10 @@ def test_screen_guard_uses_existing_flow_without_cloud(rig, runtime_rig, monkeyp
             raise r.flow.PS5FlowError('Perfil não confirmado pelo fluxo existente.')
         return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
     monkeypatch.setattr(r.flow, 'open_game', legacy)
-    if profile_confirmed:
-        assert 'menu PS5' in r.runtime._open_game(r.target, r.job, r.game)
-    else:
-        with pytest.raises(Fail, match='Perfil não confirmado'):
-            r.runtime._open_game(r.target, r.job, r.game)
-    assert len(seen) == 1
+    with pytest.raises(Fail, match='profile_proof_unavailable'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert seen == []  # Nenhuma navegação pode substituir a prova PS5 ausente.
+    assert r.job.data['ps5_readiness']['profile_proof'] == 'unavailable'
     assert not rig.calls
 
 
