@@ -45,9 +45,9 @@ def platform_world(selected_world):
     return {**selected_world, 'owner': {'id': None}}
 
 
-def token(conn, w, duid=DUID, *, expires=None):
+def token(conn, w, duid=DUID, *, expires=None, display_name=None):
     c, a = discovery._context(conn, w['console']['id'], w['account']['id'], w['owner']['id'])
-    return security.encrypt(json.dumps({'purpose': 'ps5-discovery-v1', 'binding': discovery._binding(c, a),
+    return security.encrypt(json.dumps({'display_name': display_name, 'purpose': 'ps5-discovery-v1', 'binding': discovery._binding(c, a),
                                        'expires': expires or int(time.time()) + 300, 'duid': duid}))
 
 
@@ -55,6 +55,19 @@ def persist(w, destination='configuration', **kwargs):
     with tx() as conn:
         return service.persist_selection(token(conn, w, **kwargs), w['console']['id'], w['account']['id'],
                                          owner_user_id=w['owner']['id'], destination=destination, conn=conn)
+
+
+@pytest.mark.parametrize('name', ['Sala', None])
+def test_saved_display_name_roundtrip_without_private_fields(selected_world, name):
+    w = selected_world
+    result = persist(w, display_name=name)
+    with tx() as conn:
+        row = one(conn, 'select display_name from ps5_console_selections where id=%s', (result['selection_id'],))
+        assert row['display_name'] == name
+        summary = service.selection_summary(conn, w['console']['id'], result['selection_id'], w['account']['id'])
+    assert summary == {'ps5_selection_id': result['selection_id'], 'ps5_display_name': name}
+    assert DUID not in str(summary)
+    assert set(summary) == {'ps5_selection_id', 'ps5_display_name'}
 
 
 def sibling(w, *, same_physical=True, owner=None):

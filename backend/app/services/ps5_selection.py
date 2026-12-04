@@ -29,16 +29,16 @@ def persist_selection(option_id, console_id, account_id, *, destination='proposa
     try:
         # Savepoint também protege o chamador que captura AppError e continua.
         with conn.transaction():
-            duid = resolve_option(option_id, console_id, account_id,
-                                  owner_user_id=owner_user_id, conn=conn)
-            return persist_resolved_selection(duid, console_id, account_id,
-                                              destination=destination, conn=conn)
+            option = resolve_option(option_id, console_id, account_id,
+                                    owner_user_id=owner_user_id, conn=conn, details=True)
+            return persist_resolved_selection(option['duid'], console_id, account_id,
+                                              display_name=option['display_name'], destination=destination, conn=conn)
     except (IntegrityError, DeadlockDetected, SerializationFailure):
         raise conflict('ps5_selection_conflict',
                        'Seleção incompatível com o cadastro físico ou titular. Confira o vínculo do aparelho.') from None
 
 
-def persist_resolved_selection(duid, console_id, account_id, *, destination, conn):
+def persist_resolved_selection(duid, console_id, account_id, *, destination, conn, display_name=None):
     """Interno: identidade resolvida/revalidada na mesma transação pelo serviço.
 
     Não aceita payload de rota; constraints continuam validando físico/titular/conta.
@@ -52,12 +52,12 @@ def persist_resolved_selection(duid, console_id, account_id, *, destination, con
                             where console_id=%s and invalidated_at is null''', (console_id,))
             row = one(conn, '''insert into ps5_console_selections
                 (console_id, psn_account_id, physical_device_id, owner_user_id,
-                 device_identity_enc, device_hmac, origin, revision)
-                values (%s,%s,%s,%s,%s,%s,'psn_discovery_v1',
+                 device_identity_enc, device_hmac, display_name, origin, revision)
+                values (%s,%s,%s,%s,%s,%s,%s,'psn_discovery_v1',
                         (select coalesce(max(revision),0)+1 from ps5_console_selections where console_id=%s))
                 returning id, revision''',
                 (console_id, account_id, c['physical_device_id'], c['owner_user_id'],
-                 security.encrypt(duid), security.hmac_hex('ps5-remoteplay-device-v1', duid), console_id))
+                 security.encrypt(duid), security.hmac_hex('ps5-remoteplay-device-v1', duid), display_name, console_id))
             if destination == 'configuration':
                 conn.execute('update console_connection_configs set ps5_selection_id=%s where console_id=%s',
                              (row['id'], console_id))
@@ -67,3 +67,19 @@ def persist_resolved_selection(duid, console_id, account_id, *, destination, con
         raise conflict('ps5_selection_conflict',
                        'Seleção incompatível com o cadastro físico ou titular. Confira o vínculo do aparelho.') from None
     return {'selection_id': row['id'], 'revision': row['revision']}
+
+
+def selection_summary(conn, console_id, selection_id, account_id):
+    """Projeção mínima para rotas que já autorizaram o acesso ao cadastro."""
+    if not selection_id or not account_id:
+        return {}
+    row = one(conn, '''select s.id, s.display_name from ps5_console_selections s
+        join consoles c on c.id=s.console_id
+        join psn_accounts a on a.id=s.psn_account_id
+        where s.id=%s and s.console_id=%s and s.psn_account_id=%s
+          and s.invalidated_at is null and c.deleted_at is null
+          and s.physical_device_id=c.physical_device_id
+          and s.owner_user_id is not distinct from c.owner_user_id
+          and a.owner_user_id is not distinct from c.owner_user_id
+          and a.status='linked' and a.agent_action is null''', (selection_id, console_id, account_id))
+    return {'ps5_selection_id': row['id'], 'ps5_display_name': row['display_name']} if row else {}

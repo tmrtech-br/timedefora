@@ -702,6 +702,10 @@ def _console_view(conn, c: dict) -> dict:
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
     out['connection'] = jsonable(cfg)
     if cfg:
+        if cfg.get('ps5_selection_id'):
+            out['connection'].pop('ps5_selection_id', None)
+            out['connection'].update(jsonable(connection_config.ps5_selection.selection_summary(
+                conn, c['id'], cfg['ps5_selection_id'], cfg.get('psn_account_id'))))
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
     out['tests'] = jsonable(all_(conn, '''

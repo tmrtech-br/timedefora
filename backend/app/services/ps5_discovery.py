@@ -242,14 +242,15 @@ def discover(console_id, account_id, *, owner_user_id=None):
                 option['reason'] = 'Uso Remoto desabilitado.'
             else:
                 option['option_id'] = security.encrypt(json.dumps({
-                    'purpose': 'ps5-discovery-v1', 'binding': binding, 'expires': expires, 'duid': duid.lower()}))
+                    'purpose': 'ps5-discovery-v1', 'binding': binding, 'expires': expires,
+                    'duid': duid.lower(), 'display_name': option['name']}))
             options.append(option)
     if failed:
         raise AppError(502, 'ps5_discovery_failed', _FAILURE) from None
     return {'options': options}
 
 
-def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, conn=None):
+def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, conn=None, details=False):
     """Resolve apenas no servidor; não é endpoint. Não substitui reconsulta do inventário.
 
     A etapa 3 pode fornecer sua transação para persistir a associação atomicamente.
@@ -257,7 +258,7 @@ def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, con
     """
     if conn is None:
         with tx() as current:
-            return resolve_option(option_id, console_id, account_id, owner_user_id=owner_user_id, conn=current)
+            return resolve_option(option_id, console_id, account_id, owner_user_id=owner_user_id, conn=current, details=details)
     require_ps5_psn(conn, _CONTRACT)
     c, a = _context(conn, console_id, account_id, owner_user_id, lock=True)
     try:
@@ -274,4 +275,7 @@ def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, con
             raise ValueError()
     except Exception:
         raise conflict('ps5_option_invalid', _INVALID) from None
-    return payload['duid']
+    name = payload.get('display_name')
+    if not isinstance(name, str) or not name or len(name) > 80:
+        name = None  # Opções anteriores à 077 continuam válidas, sem inventar um nome.
+    return {'duid': payload['duid'], 'display_name': name} if details else payload['duid']

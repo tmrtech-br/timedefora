@@ -181,6 +181,50 @@ def test_ps5_applies_only_opaque_reference_and_effective_quality(ps5, owner_id, 
     assert 'ab' * 32 not in str(result) + str(data) + caplog.text
 
 
+def test_owner_resaves_saved_ps5_without_discovery(ps5, monkeypatch):
+    monkeypatch.setattr(ps5.service.ps5_discovery, 'discover', lambda *a, **kw: pytest.fail('unexpected discovery'))
+    body = owner.ConnectionSettingsIn(ps5_selection_id=SELECTION, keep_awake_minutes=22)
+    result = ps5.service.validate_proposal(object(), CID, ps5.console, body, ACCOUNT, 'owner')
+    assert result['ps5_selection_id'] == str(SELECTION)
+    assert result['keep_awake_minutes'] == 22
+    assert not ps5.calls
+
+
+@pytest.mark.parametrize('change', ['account', 'route', 'reference'])
+def test_owner_saved_ps5_rejects_changed_context(ps5, change):
+    body = owner.ConnectionSettingsIn(ps5_selection_id=SELECTION)
+    account = ACCOUNT
+    if change == 'account': account = UUID(int=99)
+    if change == 'reference': body.ps5_selection_id = UUID(int=99)
+    if change == 'route':
+        body.network_route = 'lan'
+        body.internal_host, body.console_identifier = '192.0.2.1', 'Sala'
+    with pytest.raises(AppError):
+        ps5.service.validate_proposal(object(), CID, ps5.console, body, account, 'owner')
+
+
+@pytest.mark.parametrize('name', ['Sala', None])
+def test_owner_reopens_saved_ps5_including_legacy_without_name(ps5, monkeypatch, name):
+    monkeypatch.setattr(owner, 'tx', ps5.service.tx)
+    monkeypatch.setattr(owner, 'owned_console', lambda *a, **kw: ps5.console.copy())
+    monkeypatch.setattr(owner, 'one', ps5.service.one)
+    monkeypatch.setattr(ps5.service.ps5_selection, 'one', lambda *a: {'id': SELECTION, 'display_name': name})
+    result = owner.get_connection_settings(CID, SimpleNamespace(user_id='owner'))
+    assert result['current']['ps5_selection_id'] == str(SELECTION)
+    assert result['current']['ps5_display_name'] == name
+    assert 'psn_account_id' not in result['current']
+    assert 'device_identity_enc' not in str(result)
+
+
+def test_owner_without_permission_cannot_read_saved_selection(env, monkeypatch):
+    monkeypatch.setattr(owner, 'tx', env.service.tx)
+    monkeypatch.setattr(owner, 'one', lambda *a: None)
+    monkeypatch.setattr(env.service.ps5_selection, 'selection_summary', lambda *a: pytest.fail('unauthorized read'))
+    with pytest.raises(AppError) as error:
+        owner.get_connection_settings(CID, SimpleNamespace(user_id='other-owner'))
+    assert error.value.status == 404
+
+
 @pytest.mark.parametrize('field,value', [('invalidated_at', 'expired'), ('psn_account_id', UUID(int=90)),
     ('console_id', UUID(int=90)), ('physical_device_id', 'other'), ('owner_user_id', 'other')])
 def test_ps5_rejects_stale_or_cross_context_selection_before_http(ps5, field, value):
