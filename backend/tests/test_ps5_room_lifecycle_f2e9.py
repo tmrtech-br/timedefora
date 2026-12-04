@@ -1,4 +1,5 @@
 """Reversão da sala PS5 em PostgreSQL descartável; nenhuma rede externa."""
+import base64
 from datetime import timedelta
 
 import pytest
@@ -17,7 +18,8 @@ def admitted(selected_world, freeze):
     w = selected_world
     n = freeze(at(2, 8))
     with tx() as conn:
-        conn.execute("update psn_accounts set account_id='42' where id=%s", (w['account']['id'],))
+        account_id = base64.b64encode((42).to_bytes(8, 'little')).decode('ascii')
+        conn.execute('update psn_accounts set account_id=%s where id=%s', (account_id, w['account']['id']))
         conn.execute("update console_connection_configs set method='remote_play_native',network_route='internet_psn' where console_id=%s",
                      (w['console']['id'],))
     selection = persist(w)

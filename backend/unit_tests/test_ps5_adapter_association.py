@@ -1,13 +1,22 @@
 """Etapa 6: adapter com serviços e transporte simulados."""
 from types import SimpleNamespace as NS
 from contextlib import contextmanager
+from pathlib import Path
+import json
 
 import httpx
 import pytest
 
 from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
 from app.gamebridge.contract import ConsoleRef, AdapterError
-from app.services import operational_leases, ps5_psn
+from app.services import operational_leases, ps5_psn, psn_oauth
+
+
+def oauth_account(number):
+    """Formato realmente produzido pelo OAuth, somente Sony simulada."""
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, json={'user_id': str(number), 'online_id': 'synthetic'}))) as client:
+        return psn_oauth.account_info(client, 'synthetic')['account_id']
 
 
 def ref():
@@ -56,7 +65,7 @@ def test_missing_capability_or_grant_never_dispatches(monkeypatch, capabilities,
 def private_selection(monkeypatch):
     row = dict(id='selection', console_id='synthetic', psn_account_id='record', physical_device_id='physical',
                owner_user_id=None, agent_id='agent', version=4, method='remote_play_native',
-               network_route='internet_psn', account_id='00042', device_identity_enc='synthetic', revision=2)
+               network_route='internet_psn', account_id=oauth_account(42), device_identity_enc='synthetic', revision=2)
     @contextmanager
     def tx():
         yield object()
@@ -75,6 +84,56 @@ def test_dispatch_resolves_private_applied_selection(private_selection):
     association = ps5_psn.association_for_dispatch(target, {'capabilities': ['ps5_psn_v1']})
     assert association['device_uid'] == 'ab'*32 and association['account_id'] == '42'
     assert association['revision'] == 2 and association['selection_id'] == 'selection'
+
+
+@pytest.mark.parametrize('number', [1, 42, 0x0102030405060708, 2**64 - 1])
+def test_oauth_storage_dispatch_and_agent_contract(monkeypatch, private_selection, caplog, number):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'agent'))
+    from consoleagent.config import AgentConfig
+    from consoleagent.runtime import target_from
+    from consoleagent.identity import account_id
+    target, row = private_selection
+    cid = '00000000-0000-0000-0000-000000000001'
+    pid = '00000000-0000-0000-0000-000000000002'
+    row.update(id=cid, physical_device_id=pid, account_id=oauth_account(number))
+    target.console_id = cid
+    target.settings.update(physical_device_id=pid, psn_account_id='record')
+    target.settings['central_exclusion_context'][0] = pid
+    assert len(row['account_id']) == 12
+    config = AgentConfig('unused', 'synthetic', 'synthetic', ps5_psn_native_enabled=True)
+    monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: {
+        'console_id': cid, 'resources': ['physical:'+pid]})
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: NS(status_code=200,
+        json=lambda: {'capabilities': ['ps5_psn_v1', operational_leases.CAPABILITY]}))
+    accepted = []
+    def post(*args, **kwargs):
+        payload = kwargs['json']
+        parsed = target_from(config, cid, payload)
+        assert parsed.psn_expected_account == str(number)
+        assert parsed.psn_expected_account == account_id(row['account_id'], encoded=True)
+        assert parsed.ps5_psn_authorized
+        accepted.append(parsed)
+        return NS(status_code=200, json=lambda: {'ok': True})
+    monkeypatch.setattr(httpx, 'post', post)
+    result = NativePsnOrLanRemotePlayAdapter()._call(target, 'connect')
+    assert len(accepted) == 1 and result == {'ok': True}
+    assert row['account_id'] not in caplog.text + json.dumps(result)
+    assert str(number) not in caplog.text + json.dumps(result)
+
+
+@pytest.mark.parametrize('account', [None, 42, b'KgAAAAAAAAA=', '', '42', '00042',
+    'not-base64!!', 'KgAAAAAAAAA', 'KgAAAAAAAAA==', 'KgAAAAAAAAA=\n',
+    'K gAAAAAAAAA=', 'KgAAAAAAAAA-', 'AAAAAAAAAAA=', 'AQ==', 'AQAAAAAAAAAA',
+    'KgAAAAAAAAB=', '\uff2bgAAAAAAAAA='])
+def test_malformed_stored_account_rejected(monkeypatch, private_selection, caplog, account):
+    from app.core.errors import AppError
+    target, row = private_selection
+    row['account_id'] = account
+    with pytest.raises(AppError) as error:
+        ps5_psn.association_for_dispatch(target, {'capabilities': ['ps5_psn_v1']})
+    assert error.value.code == 'ps5_selection_invalid'
+    assert error.value.message == 'Associação PS5 indisponível. Consulte novamente.'
+    assert not caplog.text
 
 
 @pytest.mark.parametrize('flag', [False, None, 1, 'true'])
