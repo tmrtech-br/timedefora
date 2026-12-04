@@ -513,3 +513,83 @@ def test_ps5_needs_selection_outline_and_tile_row(monkeypatch, box):
     ImageDraw.Draw(image).rectangle(box, fill=0)
     monkeypatch.setattr(vision, 'read_text', ocr)
     assert not vision.ps5_home_screen(image, 'Boas-vindas', ocr(image))
+
+
+@pytest.mark.parametrize('failed', ['captura', 'ruido', 'foco', 'menu'])
+def test_failed_idle_saves_evidence_and_metrics(monkeypatch, control_logs, caplog, failed):
+    runtime, state = setup(monkeypatch)
+    frames = []
+    original_frame = runtime.link.frame
+    def frame():
+        capture = original_frame()
+        if failed == 'captura' and len(frames) == 1:
+            return Frame(False, 'sem captura', image=None)
+        frames.append(capture.image.copy())
+        return capture
+    runtime.link.frame = frame
+    captures = []
+    def tracked_frame():
+        capture = frame()
+        captures.append(capture.image)
+        return capture
+    runtime.link.frame = tracked_frame
+    monkeypatch.setattr(vision, 'focused_name', lambda image, platform:
+                        'Store' if failed == 'foco' and len(captures) > 1 and image is captures[1] else 'Boas-vindas')
+    monkeypatch.setattr(vision, 'ps5_home_screen', lambda image, *args:
+                        not (failed == 'menu' and len(captures) > 1 and image is captures[1]))
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs:
+                        None if failed == 'captura' else (0.75 if failed == 'ruido' else 0.1))
+    with caplog.at_level('WARNING', logger='consoleagent'):
+        result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert 'a região da seleção não está estável em repouso' in result['message']
+    assert result['data']['control_result'] == 'inconclusive'
+    expected_failed = ['captura', 'ruido'] if failed == 'captura' else [failed]
+    expected_noise = None if failed == 'captura' else (0.75 if failed == 'ruido' else 0.1)
+    assert result['data']['idle_motion'] == expected_noise
+    assert result['data']['idle_failed_conditions'] == expected_failed
+    assert state.calls == []
+    folders = list(control_logs.iterdir())
+    assert len(folders) == 1
+    folder = folders[0]
+    assert re.fullmatch(r'control-\d{8}-\d{6}', folder.name)
+    expected_files = {'antes.png', 'info.json'} if failed == 'captura' else {'antes.png', 'repouso.png', 'info.json'}
+    assert {p.name for p in folder.iterdir()} == expected_files
+    box = tuple(int(value * (1280, 720)[i % 2]) for i, value in enumerate(vision.PS5_CONTROL_REGION))
+    expected_crops = [('antes.png', frames[0])] if failed == 'captura' else [('antes.png', frames[0]), ('repouso.png', frames[1])]
+    for filename, image in expected_crops:
+        expected = image.crop(box)
+        with Image.open(folder / filename) as saved:
+            assert saved.size == expected.size
+            assert saved.tobytes() == expected.tobytes()
+    info = json.loads((folder / 'info.json').read_text(encoding='utf-8'))
+    assert info['idle'] == expected_noise
+    assert info['idle_ok'] is (failed != 'captura')
+    assert info['focus'] == {'before': 'boas vindas',
+                             'idle': '' if failed == 'captura' else ('store' if failed == 'foco' else 'boas vindas')}
+    assert info['failed_conditions'] == expected_failed
+    assert info['region'] == list(vision.PS5_CONTROL_REGION)
+    assert any('inconclusivo em repouso' in rec.message for rec in caplog.records)
+
+
+@pytest.mark.parametrize('stage', ['mkdir', 'png', 'json'])
+def test_failed_idle_disk_errors_do_not_change_result(monkeypatch, control_logs, stage):
+    runtime, state = setup(monkeypatch)
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: 0.75)
+    attempts = []
+    def disk_error(*args, **kwargs):
+        attempts.append(stage)
+        raise OSError('disco indisponivel')
+    if stage == 'mkdir':
+        monkeypatch.setattr(Path, 'mkdir', disk_error)
+    elif stage == 'png':
+        monkeypatch.setattr(Image.Image, 'save', disk_error)
+    else:
+        monkeypatch.setattr(Path, 'write_text', disk_error)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert 'a região da seleção não está estável em repouso' in result['message']
+    assert result['data']['idle_motion'] == 0.75
+    assert result['data']['idle_failed_conditions'] == ['ruido']
+    assert attempts == [stage]
+    assert state.calls == []

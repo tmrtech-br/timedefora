@@ -506,8 +506,33 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 and focus_name(capture.image) == focus
                 and (platform != 'PS5' or home_screen(capture.image, focus)))
 
-    def save_failed_return():
+    def save_evidence(captures_by_filename, info):
         # Evidência auxiliar: nunca altera a medição, os comandos ou a resposta.
+        # Mesmas coordenadas inteiras de media.motion; nunca persistir o quadro inteiro.
+        try:
+            left, top, right, bottom = region
+            crops = {}
+            for filename, capture in captures_by_filename:
+                if capture.image is None:
+                    continue
+                w, h = capture.image.size
+                crops[filename] = capture.image.crop((int(left * w), int(top * h),
+                                                      int(right * w), int(bottom * h)))
+            folder = CONTROL_LOG_ROOT / datetime.now().strftime('control-%Y%m%d-%H%M%S')
+            folder.mkdir(parents=True, exist_ok=False)
+            for filename, crop in crops.items():
+                crop.save(folder / f'{filename}.png', format='PNG')
+            (folder / 'info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
+        except Exception:
+            pass  # Disco/OCR indisponível não pode mudar o diagnóstico.
+
+    def save_failed_idle(idle_failed, idle_focus):
+        info = {'idle': noise, 'idle_ok': bool(idle.ok),
+                'focus': {'before': focus, 'idle': idle_focus if idle_focus is not None else ''},
+                'failed_conditions': idle_failed, 'region': region}
+        save_evidence([('antes', before), ('repouso', idle)], info)
+
+    def save_failed_return():
         try:
             captures = {'idle': idle, 'changed': after, 'returned': restored}
             names = {key: focus_name(capture.image) if capture.image is not None else ''
@@ -520,21 +545,10 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 failed.append('foco')
             if restored.image is None or not home_screen(restored.image, focus):
                 failed.append('menu')
-            # Mesmas coordenadas inteiras de media.motion; nunca persistir o quadro inteiro.
-            crops = {}
-            for key, capture in captures.items():
-                w, h = capture.image.size
-                left, top, right, bottom = region
-                crops[key] = capture.image.crop((int(left * w), int(top * h),
-                                                 int(right * w), int(bottom * h)))
-            folder = CONTROL_LOG_ROOT / datetime.now().strftime('control-%Y%m%d-%H%M%S')
-            folder.mkdir(parents=True, exist_ok=False)
-            for key, filename in [('idle', 'antes'), ('changed', 'depois'), ('returned', 'volta')]:
-                crops[key].save(folder / f'{filename}.png', format='PNG')
             info = {'idle': noise, 'changed': changed, 'returned': returned,
                     'return_motion_method': sample['return_motion_method'],
                     'focus': names, 'failed_conditions': failed, 'region': region}
-            (folder / 'info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
+            save_evidence([('antes', idle), ('depois', after), ('volta', restored)], info)
         except Exception:
             pass  # Disco/OCR indisponível não pode mudar o diagnóstico.
 
@@ -562,8 +576,28 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
         time.sleep(0.9)
         idle = r.link.frame()
         noise = motion(before, idle, region, edges=True)
-        if (not idle.ok or noise is None or noise > 0.5 or focus_name(idle.image) != focus
-                or (platform == 'PS5' and not home_screen(idle.image, focus))):
+        idle_failed = []
+        if not idle.ok:
+            idle_failed.append('captura')
+        if noise is None or noise > 0.5:
+            idle_failed.append('ruido')
+        idle_focus = None
+        if idle.image is not None:
+            try:
+                idle_focus = focus_name(idle.image)
+                if idle_focus != focus:
+                    idle_failed.append('foco')
+                if platform == 'PS5' and not home_screen(idle.image, focus):
+                    idle_failed.append('menu')
+            except Exception:
+                if not idle_failed:
+                    raise
+        if idle_failed:
+            data['idle_motion'] = noise
+            data['idle_failed_conditions'] = idle_failed
+            log.warning('teste de controle inconclusivo em repouso (%s): noise=%s idle_ok=%s condicoes=%s',
+                        platform, noise, bool(idle.ok), ','.join(idle_failed))
+            save_failed_idle(idle_failed, idle_focus)
             return inconclusive('a região da seleção não está estável em repouso.')
         moved_focus = None
         for _ in range(1 if platform == 'PS5' else 2):
