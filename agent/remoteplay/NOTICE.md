@@ -1,5 +1,10 @@
 # Licenças, direitos e fontes
 
+Inventário do código incorporado, dependências e pendências de entrega:
+[`MEL-0068-f2e10-licencas.md`](../../docs/MEL-0068-f2e10-licencas.md).
+Texto integral AGPL e permissão adicional OpenSSL preservados em
+[`COPYING.chiaki-ng`](psn/reference/COPYING.chiaki-ng).
+
 O código em `agent/remoteplay` é fornecido sob **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**, por se tratar de uma implementação baseada no estudo da arquitetura e dos detalhes de protocolo disponibilizados pelo projeto livre Chiaki-ng.
 
 O pedido de IDR em `media/idr.py` segue `lib/src/streamconnection.c:1285–1302` e os pontos de recuperação em `lib/src/videoreceiver.c:100,241` do chiaki-ng (AGPL-3.0).
