@@ -139,7 +139,7 @@ test('vincula 3 jogos no mesmo período, mostra erro inline persistente na recus
 
   for (const game of GAMES.slice(0, 3)) {
     await fillWindowForm(page, game.id);
-    await expect(panel.getByText(game.title)).toBeVisible();
+    await expect(panel.getByRole('table').getByRole('cell', { name: game.title, exact: true })).toBeVisible();
   }
 
   await expect(panel.getByText('3 vínculo(s)')).toBeVisible();

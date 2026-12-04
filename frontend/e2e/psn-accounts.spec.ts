@@ -58,7 +58,8 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   await page.getByLabel('Nome para identificar a conta').fill(account.label);
   await page.getByRole('button', { name: 'Cadastrar conta PSN' }).click();
 
-  await consoleCard.getByRole('button', { name: 'Fazer login Sony' }).click();
+  const accountsCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Contas PSN' }) });
+  await accountsCard.getByRole('button', { name: 'Fazer login Sony' }).click();
   const dialog = page.getByRole('dialog', { name: 'Login na conta Sony' });
   await expect(dialog.getByRole('link', { name: 'Abrir login Sony' })).toHaveAttribute('href', loginUrl);
   const redirectInput = dialog.getByLabel('URL completa de retorno da Sony');

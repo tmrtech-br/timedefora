@@ -77,12 +77,12 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   await page.getByRole('button', { name: 'Novo cadastro' }).click();
   const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
   await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toBeDisabled();
-  await page.getByLabel('Nome', { exact: true }).fill('Console de teste');
+  await page.getByLabel('Nome *', { exact: true }).fill('Console de teste');
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();
   await page.reload();
   await expect(page.getByText('Em rascunho', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
-  await expect(page.getByLabel('Nome', { exact: true })).toHaveValue('Console de teste');
+  await expect(page.getByLabel('Nome *', { exact: true })).toHaveValue('Console de teste');
   await page.getByLabel('Código do console').fill('CONSOLE');
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
   await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toHaveAttribute('aria-current', 'step');
@@ -267,7 +267,12 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
     return reply([]);
   });
   await page.goto('/admin/aprovacoes');
-  await expect(page.getByRole('region', { name: 'Cadastros para aprovação' })).toHaveAttribute('data-scrollable', 'true');
+  const approvalsCard = page.locator('section.card').filter({ has: page.getByRole('heading', { name: 'Cadastros para aprovação' }) });
+  await expect(approvalsCard.getByRole('heading', { name: 'Cadastros para aprovação' })).toBeVisible();
+  await expect(approvalsCard.getByRole('table')).toBeVisible();
+  const approvalsTableWrap = approvalsCard.locator('.table-wrap');
+  await expect(approvalsTableWrap).toHaveAttribute('data-limited', 'true');
+  await expect.poll(() => approvalsTableWrap.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await page.getByLabel('Situação', { exact: true }).selectOption('submitted');
   await expect(page.getByRole('button', { name: /Ver cadastro de Outro console/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Aprovar vínculo', exact: false })).toHaveCount(0);
