@@ -1027,6 +1027,7 @@ def owner_report(date_from: str | None = None, date_to: str | None = None, conso
 class ConnectionSettingsIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     ps5_option_id: str | None = Field(default=None, max_length=8192)
+    ps5_selection_id: UUID | None = None
     expected_version: int | None = Field(default=None, ge=1)
     # LAN é uma proposta sob a chave da etapa 7; nunca permite escolher agente.
     method: Literal['remote_play_native'] = 'remote_play_native'
@@ -1055,9 +1056,20 @@ def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_ow
         row = owned_console(conn, console_id, p.user_id)
         cfg = one(conn, '''select method, network_route, console_identifier, internal_host, public_host, public_port, resolution, fps,
                            bitrate_kbps, standby_after_session, keep_awake_minutes, validated_at, video_validated_at, audio_validated_at,
-                           control_validated_at, heartbeat_validated_at, connection_status, version
+                           control_validated_at, heartbeat_validated_at, connection_status, version, ps5_selection_id,
+                           psn_account_id
                            from console_connection_configs where console_id=%s''', (console_id,))
-        return jsonable({'current': cfg, 'pending': (row['owner_pending'] or {}).get('connection')})
+        pending = (row['owner_pending'] or {}).get('connection')
+        if cfg:
+            account = cfg.pop('psn_account_id', None)
+            ref = cfg.pop('ps5_selection_id', None)
+            cfg.update(connection_config.ps5_selection.selection_summary(conn, console_id, ref, account))
+        if pending:
+            pending = dict(pending)
+            ref = pending.pop('ps5_selection_id', None)
+            pending.update(connection_config.ps5_selection.selection_summary(
+                conn, console_id, ref, row.get('requested_account')))
+        return jsonable({'current': cfg, 'pending': pending})
 
 
 @router.put('/consoles/{console_id}/connection-settings')

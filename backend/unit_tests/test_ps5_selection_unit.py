@@ -52,6 +52,7 @@ def test_persist_encrypted_and_only_return_opaque_reference(store, destination, 
     values = store.rows[0]
     assert security.decrypt(values[4]) == 'ab' * 32
     assert values[5] == security.hmac_hex('ps5-remoteplay-device-v1', 'ab' * 32)
+    assert values[6] == 'Sala'
     assert 'ab' * 32 not in json.dumps(result) + caplog.text + str(values)
     assert store.conn.execute.called
 
@@ -91,3 +92,22 @@ def test_invalid_destination_never_writes(store):
     with pytest.raises(ValueError):
         save(store, option(), destination='untrusted-column')
     store.conn.execute.assert_not_called()
+
+
+@pytest.mark.parametrize('name', [None, 'Sala'])
+def test_saved_selection_summary_exposes_only_reference_and_display_name(monkeypatch, name):
+    monkeypatch.setattr(service, 'one', lambda *a: {'id': 'opaque', 'display_name': name})
+    assert service.selection_summary(object(), 'console', 'opaque', 'account') == {
+        'ps5_selection_id': 'opaque', 'ps5_display_name': name}
+
+
+def test_summary_of_invalidated_selection_is_empty(monkeypatch):
+    monkeypatch.setattr(service, 'one', lambda *a: None)
+    assert service.selection_summary(object(), 'console', 'opaque', 'account') == {}
+
+
+@pytest.mark.parametrize('secret', ['sony-private', 'private-token', 'ab' * 32])
+def test_persisted_name_cannot_echo_private_identifier(store, secret):
+    store.devices[0]['name'] = secret
+    save(store, option())
+    assert store.rows[0][6] == 'PS5'

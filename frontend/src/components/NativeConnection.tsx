@@ -8,18 +8,24 @@ import { post } from '@/lib/api';
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
 
-/** Seleções ficam só em memória: rascunhos exigem nova consulta ao retomar. */
-export function useNativeSelection(context: string) {
-  const [selection, setSelection] = useState<{ context: string; option: string }>();
-  useEffect(() => { setSelection(undefined); }, [context]);
-  return [selection?.context === context ? selection.option : '',
-    (option: string) => setSelection({ context, option })] as const;
+/** Opções expiram em memória; referências salvas só valem no contexto carregado. */
+export function useNativeSelection(context: string, savedId = '', savedContext = context) {
+  const [selection, setSelection] = useState({ context, savedId, savedContext, option: '', invalidated: context !== savedContext });
+  if (selection.savedId !== savedId || selection.savedContext !== savedContext) {
+    setSelection({ context, savedId, savedContext, option: '', invalidated: context !== savedContext });
+  } else if (selection.context !== context) {
+    setSelection({ ...selection, context, option: '', invalidated: true });
+  }
+  const current = selection.context === context && selection.savedId === savedId && selection.savedContext === savedContext;
+  return [current ? selection.option : '',
+    (option: string) => setSelection(previous => ({ ...previous, context, option })),
+    current && !selection.invalidated && context === savedContext ? savedId : ''] as const;
 }
 
 export function nativePayload(platform: string, values: Values, option: string) {
   const ps5 = platform === 'PS5' && values.network_route === 'internet_psn';
-  const { psn_device_uid: _uid, ps5_option_id: _option, ps5_selection_id: _selection, ...safe } = values;
-  return ps5 ? { ...safe, ps5_option_id: option, resolution: '720p', fps: 30, codec: 'h264', bitrate_kbps: 6000 }
+  const { psn_device_uid: _uid, ps5_option_id: _option, ps5_selection_id: selection, ps5_display_name: _name, ...safe } = values;
+  return ps5 ? { ...safe, ...(option ? { ps5_option_id: option } : { ps5_selection_id: selection || undefined }), resolution: '720p', fps: 30, codec: 'h264', bitrate_kbps: 6000 }
     : safe;
 }
 
@@ -69,6 +75,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
     {ps5 && <>
+      {!!value.ps5_selection_id && !optionId && <p role="status">Console PS5 salvo: {String(value.ps5_display_name || 'nome indisponível (registro antigo). O vínculo está preservado; consulte os consoles para conferir o nome.')}</p>}
       <div className="stack" style={{ gap: 6 }}>
         <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>
         <div><button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button></div>

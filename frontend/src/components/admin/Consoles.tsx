@@ -267,7 +267,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   }, [c]);
   const m = String(cfg.method || 'unconfigured');
   const selectionContext = `${c.id}/${c.platform_code}/${m}/${cfg.network_route}/${cfg.psn_account_id}/${cfg.agent_id}`;
-  const [optionId, selectOption] = useNativeSelection(selectionContext);
+  const savedContext = `${c.id}/${c.platform_code}/${c.connection.method}/${c.connection.network_route || 'lan'}/${c.connection.psn_account_id || c.owner_requested_psn_account_id || ''}/${c.connection.agent_id || c.owner_onboarding_agent_id || ''}`;
+  const [optionId, selectOption, savedSelection] = useNativeSelection(selectionContext, String(c.connection.ps5_selection_id || ''), savedContext);
   const needsOption = enabled && c.platform_code === 'PS5' && m === 'remote_play_native' && cfg.network_route === 'internet_psn';
   const savedMethod = c.connection.method;
   const queueDiagnostic = (test_type?: string) => {
@@ -319,7 +320,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     if (!body.psn_account_id) body.psn_account_id = null;
     if (c.platform_code === 'PS4' && body.method === 'remote_play_native') body.psn_device_uid = null;
     for (const k of ['agent_id', 'capture_device_id', 'control_adapter_id', 'internal_host', 'console_identifier', 'video_encoder', 'capture_color_space', 'public_host']) if (!body[k]) body[k] = null;
-    const payload = enabled && m === 'remote_play_native' ? nativePayload(c.platform_code, body, optionId) : body;
+    const payload = enabled && m === 'remote_play_native' ? nativePayload(c.platform_code, { ...body, ps5_selection_id: savedSelection }, optionId) : body;
     if (enabled) payload.expected_version = c.connection.version;
     try {
       await put(`/admin/consoles/${c.id}/connection`, payload);
@@ -412,7 +413,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <input maxLength={120} value={String(cfg.console_identifier)} onChange={(e) => set('console_identifier', e.target.value)} /></Field>
           </>}
           {m === 'remote_play_native' && enabled && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin"
-            value={cfg} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
+            value={{ ...cfg, ps5_selection_id: savedSelection, ps5_display_name: c.connection.ps5_display_name }} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
             accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
             lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
               address={String(cfg.internal_host || '')} label="IP / hostname LAN do console" help="Endereço do console na mesma rede do agente."
@@ -422,7 +423,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <option value="lan">Mesma rede (LAN)</option>
               <option value="internet_psn" disabled={c.platform_code !== 'PS4'}>Outra rede (PSN) — PS4</option>
             </select></Field>
-            <Field label="Identificação do console" help="Identificação local do console. Pela PSN, o acesso é feito ao PS4 principal da conta vinculada.">
+            <Field label="Identificação do console" help={c.platform_code === 'PS5' ? 'Identificação local do console PS5.' : 'Identificação local do console. Pela PSN, o acesso é feito ao PS4 principal da conta vinculada.'}>
               <input maxLength={120} value={String(cfg.console_identifier || '')} onChange={(e) => set('console_identifier', e.target.value)} />
             </Field>
             {cfg.network_route === 'lan' ? <>
@@ -435,13 +436,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
                   (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select></Field>
             </> : <>
-              <Field label="Conta PSN vinculada" help="Conta que possui o PS4 principal para uso remoto via internet."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
+              <Field label="Conta PSN vinculada" help={c.platform_code === 'PS5' ? 'Conta vinculada ao console PS5.' : 'Conta que possui o PS4 principal para uso remoto via internet.'}><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Selecione uma conta</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
                   (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select></Field>
             </>}
-              <ConnectionSwitch label="Hibernar ao terminar (rota PSN do PS4)" help="Coloca o PS4 em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
+              <ConnectionSwitch label="Colocar em repouso ao terminar" help="Coloca o console em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
               checked={!!cfg.standby_after_session} onChange={(checked) => set('standby_after_session', checked)} />
             <Field label="Manter acordado se houver reserva em X minutos" help="Tempo em que o console permanece ligado entre reservas próximas."><input type="number" min={0} max={240} value={Number(cfg.keep_awake_minutes ?? 15)} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field>
           </>}
@@ -465,7 +466,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
-        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
+        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId && !savedSelection || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>
