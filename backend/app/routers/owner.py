@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, owners as owner_program
+from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -140,6 +140,12 @@ def accounts(p: Principal = Depends(enrolled_owner)):
             select id, label, online_id, status, last_check_at, agent_id from psn_accounts
             where owner_user_id=%s order by label
         ''', (p.user_id,)))
+
+
+@router.post('/psn-accounts/{account_id}/app-link/start')
+def start_app_link(account_id: UUID, body: ps_app_link.StartIn,
+                   p: Principal = Depends(enrolled_owner)):
+    return ps_app_link.start(p, account_id, body, owner_scope=True)
 
 
 @router.get('/consoles')
