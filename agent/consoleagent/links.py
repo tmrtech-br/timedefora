@@ -961,6 +961,9 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             self.encoded = EncodedH264Buffer() if passthrough else None
             self.native_ctr = native_ctr
             self.video_format = 'yuv420p'
+            from .media_telemetry import trace_enabled
+            self._observe_video = trace_enabled()
+            self._video_evidence = None
             self.latest_video = None
             self.video_frames = 0
             self.video_access_units = 0
@@ -985,6 +988,8 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             self.latest_video = frame
             self.video_frames += 1
             self.last_video_at = time.monotonic()
+            if self._observe_video:
+                self._video_evidence = (frame, self.video_frames, self.last_video_at)
 
         def handle_audio(self, frame):
             with self._lock:
