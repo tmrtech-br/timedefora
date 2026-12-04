@@ -69,3 +69,15 @@ def test_only_matching_cleanup_receipt_releases(monkeypatch, receipt, confirmed)
             NativePsnOrLanRemotePlayAdapter()._call(ref(False), 'disconnect')
         assert error.value.code == 'operation_cleanup_pending'
     assert released == [(grant, confirmed)]
+
+
+def test_diagnostic_cleanup_refuses_old_agent_before_command(monkeypatch):
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+                        json=lambda: {'capabilities': [leases.CAPABILITY]}))
+    def forbidden(*a, **kw):
+        pytest.fail('Agente antigo pode ignorar diagnostic_only e revogar jogador')
+    monkeypatch.setattr(httpx, 'post', forbidden)
+    monkeypatch.setattr(leases, 'for_dispatch', forbidden)
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter().disconnect(ref(True), diagnostic_only=True)
+    assert error.value.code == 'not_implemented'

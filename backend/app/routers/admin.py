@@ -979,6 +979,9 @@ class PairIn(BaseModel):
 
 
 def _manual_diagnostic(cid, principal, execute):
+    from ..services import operational_leases
+    if not operational_leases.recover_diagnostics(cid):
+        raise conflict('operation_cleanup_pending', 'Aguarde a limpeza confirmada do diagnóstico anterior.')
     with tx() as conn:
         if not one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,)):
             raise not_found()
@@ -1008,6 +1011,7 @@ def _manual_diagnostic(cid, principal, execute):
             conn.execute("""update console_diagnostic_runs set status=case when status='cancelling' then 'cancelled' else %s end,
                             finished_at=%s, pairing_code_enc=null where id=%s and status in ('running','cancelling')""",
                          (status, timeutil.now(), run['id']))
+        operational_leases.cleanup_diagnostic(run['id'])
 
 
 @router.post('/consoles/{cid}/diagnostics/run-all')
@@ -1022,6 +1026,9 @@ def run_diagnostic_batch(cid: uuid.UUID, body: PairIn | None, p: Principal, on_r
     if run_id is None:
         return _manual_diagnostic(cid, p, lambda claimed: run_diagnostic_batch(
             cid, body, p, on_result, test_type=test_type, run_id=claimed))
+    from ..services import operational_leases
+    if not operational_leases.recover_diagnostics(cid):
+        raise conflict('operation_cleanup_pending', 'Aguarde a limpeza confirmada do diagnóstico anterior.')
     with tx() as conn:
         config = one(conn, '''
             select cfg.method, cfg.network_route from consoles c

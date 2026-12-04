@@ -201,3 +201,41 @@ def test_watchdog_actually_requests_periodic_renewal(agent, monkeypatch):
     monkeypatch.setattr(server, 'refresh_once', refresh)
     assert command('stream/status').status_code == 200
     assert called.wait(2)
+
+
+@pytest.mark.parametrize('owner', ['player', 'preparation'])
+def test_expired_diagnostic_cleanup_never_revokes_paid_owner(agent, owner):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    if owner == 'player':
+        r.session_id = 'player'
+    else:
+        r.job = Job('prepare', None, protected=True, reservation_id='paid')
+    link._on = True
+    # O envelope já expirou no backend, mas o watchdog local ainda não venceu.
+    # Assim isolamos o efeito do pedido de recuperação do diagnóstico.
+    expired = {**body, 'diagnostic_only': True, 'operational_lease': {**old, 'expires_at': time.time()-1}}
+    stops = link.stops
+    response = command('disconnect', expired).json()
+    assert not response['ok'] and 'operational_cleanup' not in response['data']
+    assert link.stops == stops and link.running
+    assert 'console' in guard.slots
+    if owner == 'player':
+        assert r.session_id == 'player'
+        r.session_id = None
+    else:
+        assert r.job.is_protected() and not r.job.cancelled.is_set()
+        r.job = None
+
+
+def test_preexisting_expired_diagnostic_can_get_receipt(agent):
+    app, guard, link, old, body, command = agent
+    # Nenhum comando anterior neste processo: simula agente reiniciado.
+    expired = {**body, 'diagnostic_only': True, 'operational_lease': {**old, 'expires_at': time.time()-100}}
+    response = command('disconnect', expired).json()
+    assert response['ok']
+    assert response['data']['operational_cleanup'] == {'generation': old['generation'], 'binding': old['binding']}
+    assert not guard.slots
+    assert command('stream/status', {**body, 'operational_lease': {**old, 'generation': 2}}).status_code == 200

@@ -4,6 +4,8 @@ Expiração exige limpeza, inclusive após queda. Só a geração confirmada pod
 liberar suas chaves. O transporte PS5 continua fechado até a etapa 6.
 """
 import json
+import logging
+import time
 from datetime import timedelta
 
 from ..core import security, timeutil
@@ -17,6 +19,71 @@ TTL_SECONDS = 60
 CAPABILITY = 'operational_lease_v1'
 CLEANUP_ACTIONS = {'disconnect', 'stream/stop'}
 PASSIVE_ACTIONS = {'health', 'discover-lan'}
+log = logging.getLogger('locaplay.operational_leases')
+_next_diagnostic_recovery = 0.0
+
+
+def cleanup_diagnostic(run_id):
+    """Limpa apenas a geração do diagnóstico encerrado, inclusive se expirada.
+
+    A rede fica fora da transação. O adapter continua sendo o único caminho
+    de liberação: exige recibo correspondente e mantém o ledger se offline.
+    """
+    from .consoles import console_ref
+    from ..gamebridge.registry import get_adapter
+    from ..gamebridge.contract import AdapterError
+
+    with tx() as conn:
+        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+            return True
+        lease = one(conn, '''select l.* from operational_leases l
+            join console_diagnostic_runs d on d.id=l.diagnostic_run_id
+            where d.id=%s and d.status in ('completed','failed','cancelled')
+              and l.released_at is null''', (run_id,))
+        if not lease:
+            return True
+        # Mesmo a limpeza de uma concessão expirada não pode revogar jogador.
+        busy = one(conn, '''select 1 from game_sessions where console_id=%s and status in ('ready','active')
+            union all select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+            where p.console_id=%s and p.status in ('pending','ready') and r.status in ('confirmed','active')
+              and r.ends_at>clock_timestamp() and (p.status='ready' or p.attempt_until>clock_timestamp()) limit 1''',
+            (lease['console_id'], lease['console_id']))
+        if busy:
+            return False
+        ref = console_ref(conn, lease['console_id'])
+        # Nunca usar a geração de um sucessor trazida por console_ref.
+        ref.settings['central_exclusion_generation'] = lease['generation']
+    try:
+        return get_adapter(ref.method).disconnect(ref, diagnostic_only=True).ok is True
+    except AdapterError:
+        log.warning('Limpeza de diagnóstico pendente (geração=%s).', lease['generation'])
+        return False
+
+
+def recover_diagnostics(console_id=None):
+    """Retoma recibos perdidos/limpeza após queda, sem liberar por tempo.
+
+    O worker faz varredura periódica; um novo teste também tenta recuperar
+    imediatamente o console solicitado. Diagnóstico em execução não é alvo.
+    """
+    global _next_diagnostic_recovery
+    if console_id is None:
+        if time.monotonic() < _next_diagnostic_recovery:
+            return True
+        _next_diagnostic_recovery = time.monotonic() + 30
+    with tx() as conn:
+        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+            return True
+        pending = conn.execute('''select l.diagnostic_run_id from operational_leases l
+            join console_diagnostic_runs d on d.id=l.diagnostic_run_id
+            where l.released_at is null and d.status in ('completed','failed','cancelled')
+              and (%s::uuid is null or l.console_id=%s) order by l.generation''',
+            (console_id, console_id)).fetchall()
+    recovered = True
+    for lease in pending:
+        if not cleanup_diagnostic(lease['diagnostic_run_id']):
+            recovered = False
+    return recovered
 
 
 def _busy(code='operation_busy'):
