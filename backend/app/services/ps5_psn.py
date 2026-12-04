@@ -7,6 +7,7 @@ from .settings_store import get_settings
 from ..core.db import tx, one
 from ..core import security
 import re
+import base64
 
 # Versão no nome, como strict_pairing_v1 no anúncio GET / do agente.
 # Alterações incompatíveis exigem nova versão; não inferir pelo release do agente.
@@ -85,12 +86,19 @@ def association_for_dispatch(ref, announcement, operation=None):
             duid = security.decrypt(row['device_identity_enc'])
             account = row['account_id']
             if (not isinstance(duid, str) or re.fullmatch('[0-9a-f]{64}', duid) is None
-                    or not isinstance(account, str) or not account.isascii() or not account.isdecimal()
-                    or not 0 < int(account) < 2**64):
+                    or not isinstance(account, str) or len(account) != 12):
+                raise ValueError()
+            # OAuth/cofre persistem base64 de uint64 little-endian; ps5_psn_v1
+            # transporta decimal. Converter somente neste envelope privado.
+            raw = base64.b64decode(account, validate=True)
+            if len(raw) != 8 or base64.b64encode(raw).decode('ascii') != account:
+                raise ValueError()
+            account = int.from_bytes(raw, 'little')
+            if not 0 < account < 2**64:
                 raise ValueError()
         except Exception:
             raise AppError(409, 'ps5_selection_invalid', 'Associação PS5 indisponível. Consulte novamente.') from None
         return {'contract': PS5_PSN_CAPABILITY, 'console_id': ref.console_id,
                 'physical_device_id': str(row['physical_device_id']),
-                'psn_account_id': str(row['psn_account_id']), 'account_id': str(int(account)),
+                'psn_account_id': str(row['psn_account_id']), 'account_id': str(account),
                 'device_uid': duid, 'selection_id': str(row['id']), 'revision': row['revision']}
