@@ -249,6 +249,66 @@ def test_ps4_proposal_does_not_apply_or_touch_new_schema(env):
     assert not env.writes and not env.sql
 
 
+@pytest.mark.parametrize('platform', ['PS4', 'PS5'])
+def test_owner_lan_proposal_is_gated_and_preserves_host(env, monkeypatch, platform):
+    env.console['platform_code'] = platform
+    body = owner.ConnectionSettingsIn(network_route='lan', internal_host='192.0.2.1', console_identifier='Sala')
+    with pytest.raises(AppError):
+        env.service.validate_proposal(object(), CID, env.console, body, None, 'owner')
+    monkeypatch.setattr(env.service, 'get_settings', lambda conn: {'ps5_psn_enabled': True})
+    result = env.service.validate_proposal(object(), CID, env.console, body, None, 'owner')
+    assert result['internal_host'] == '192.0.2.1'
+    assert 'ps5_selection_id' not in result
+    assert not env.writes
+
+
+def test_owner_lan_rejects_invalid_host_and_ps5_option(env, monkeypatch):
+    monkeypatch.setattr(env.service, 'get_settings', lambda conn: {'ps5_psn_enabled': True})
+    for values in ({'internal_host': 'bad/host'}, {'internal_host': '192.0.2.1', 'ps5_option_id': 'opaque'}):
+        with pytest.raises(AppError):
+            env.service.validate_proposal(object(), CID, env.console,
+                owner.ConnectionSettingsIn(network_route='lan', console_identifier='Sala', **values), None, 'owner')
+
+
+def test_owner_lan_requires_local_identifier(env, monkeypatch):
+    monkeypatch.setattr(env.service, 'get_settings', lambda conn: {'ps5_psn_enabled': True})
+    with pytest.raises(AppError):
+        env.service.validate_proposal(object(), CID, env.console,
+            owner.ConnectionSettingsIn(network_route='lan', internal_host='192.0.2.1'), None, 'owner')
+
+
+def test_approved_owner_lan_does_not_require_internet_account(env):
+    env.body.network_route = 'lan'
+    env.body.internal_host = '192.0.2.1'
+    env.body.console_identifier = 'Sala'
+    env.body.psn_account_id = None
+    pending = {'network_route': 'lan', 'internal_host': '192.0.2.1'}
+    env.console['owner_pending'] = {'connection': pending}
+    apply(env, owner_user_id='owner', approved_proposal=pending)
+    assert env.writes[0]['network_route'] == 'lan'
+    assert env.writes[0]['psn_account_id'] is None
+
+
+@pytest.mark.parametrize('flag', [None, False, 'true', 1])
+def test_owner_lan_flag_requires_literal_true(env, monkeypatch, flag):
+    monkeypatch.setattr(env.service, 'get_settings', lambda conn: {'ps5_psn_enabled': flag})
+    with pytest.raises(AppError):
+        env.service.validate_proposal(object(), CID, env.console,
+            owner.ConnectionSettingsIn(network_route='lan', internal_host='192.0.2.1'), None, 'owner')
+
+
+def test_public_features_exposes_only_literal_ps5_flag(monkeypatch):
+    from app.routers import catalog
+    from app.services.settings_store import DEFAULTS
+    @contextmanager
+    def tx():
+        yield object()
+    monkeypatch.setattr(catalog, 'tx', tx)
+    for flag in (True, False, None, 'true', 1):
+        monkeypatch.setattr(catalog, 'get_settings', lambda conn: {**DEFAULTS, 'ps5_psn_enabled': flag})
+        assert catalog.features()['ps5_psn_enabled'] is (flag is True)
+
+
 def test_ps5_proposal_preserves_applied_selection(ps5, monkeypatch):
     # A proposta não pode invalidar a referência aplicada antes da aprovação.
     monkeypatch.setattr(ps5.service.ps5_selection, 'persist_selection',
