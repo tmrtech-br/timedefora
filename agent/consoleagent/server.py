@@ -463,6 +463,11 @@ def _test_video_audio(r: ConsoleRuntime) -> dict:
                    {'video': b.to_dict(), 'motion': mv, 'audio_peak': peak, 'video_ok': video_ok, 'audio_ok': audio_ok})
 
 
+PS4_CONTROL_CHANGE_FLOOR = 3.0
+PS5_CONTROL_CHANGE_FLOOR = 0.5
+CONTROL_RETURN_MAX_RATIO = 0.25
+
+
 def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = None) -> dict:
     if not r.streaming:
         return _result(False, 'Console não conectado: use "Conectar" antes do teste de controles.', 'stopped')
@@ -473,16 +478,17 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
     except GamepadUnavailable as e:
         return _result(False, str(e), 'degraded')
     from .media import motion
-    from .vision import normalize, ps4_home_screen, ps5_home_screen, read_text, focused_name, PS5_CONTROL_REGION
+    from .vision import PS5_CONTROL_REGION, read_text
 
     # PS4: fileira e título. PS5: somente título (ícones animam em repouso).
     # A barra superior (perfil/relógio) e o feed inferior não são prova de controle.
     connected = getattr(r, '_target', None)
     platform = getattr(target or connected, 'platform', 'PS4')
     region = PS5_CONTROL_REGION if platform == 'PS5' else (0.04, 0.20, 0.98, 0.60)
+    change_floor = PS5_CONTROL_CHANGE_FLOOR if platform == 'PS5' else PS4_CONTROL_CHANGE_FLOOR
     data = {'control_result': 'inconclusive', 'observed_profile': None,
             'profile_ocr_error': None, 'region': region, 'samples': []}
-    guidance = (f' Abra o menu inicial do {platform}, deixe uma seleção que possa ir e voltar, '
+    guidance = (f' Deixe o {platform} em uma tela onde a seleção possa ir e voltar, '
                 'não mexa no controle físico e teste novamente.')
 
     def inconclusive(reason):
@@ -491,21 +497,6 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
     if platform not in ('PS4', 'PS5') or (connected and connected.platform != platform):
         return inconclusive('a plataforma conectada não corresponde ao teste.')
 
-    def focus_name(image):
-        return normalize(focused_name(image, platform) if platform == 'PS5' else r._focused_name(image))
-
-    def home_screen(image, name):
-        lines = r._screen_text(image)
-        return ps5_home_screen(image, name, lines) if platform == 'PS5' else ps4_home_screen(name, lines)
-
-    def return_confirmed(capture, returned, changed):
-        # Os mesmos limites valem para a captura inicial e cada recaptura.
-        return (capture.ok and capture.image is not None
-                and returned is not None and changed is not None
-                and returned <= (min(2.5, changed * 0.2) if platform == 'PS5' else 0.5)
-                and focus_name(capture.image) == focus
-                and (platform != 'PS5' or home_screen(capture.image, focus)))
-
     def save_evidence(captures_by_filename, info):
         # Evidência auxiliar: nunca altera a medição, os comandos ou a resposta.
         # Mesmas coordenadas inteiras de media.motion; nunca persistir o quadro inteiro.
@@ -513,7 +504,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             left, top, right, bottom = region
             crops = {}
             for filename, capture in captures_by_filename:
-                if capture.image is None:
+                if capture is None or capture.image is None:
                     continue
                 w, h = capture.image.size
                 crops[filename] = capture.image.crop((int(left * w), int(top * h),
@@ -524,37 +515,29 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                 crop.save(folder / f'{filename}.png', format='PNG')
             (folder / 'info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
         except Exception:
-            pass  # Disco/OCR indisponível não pode mudar o diagnóstico.
-
-    def save_failed_idle(idle_failed, idle_focus):
-        info = {'idle': noise, 'idle_ok': bool(idle.ok),
-                'focus': {'before': focus, 'idle': idle_focus if idle_focus is not None else ''},
-                'failed_conditions': idle_failed, 'region': region}
-        save_evidence([('antes', before), ('repouso', idle)], info)
-
-    def save_failed_return():
-        try:
-            captures = {'idle': idle, 'changed': after, 'returned': restored}
-            names = {key: focus_name(capture.image) if capture.image is not None else ''
-                     for key, capture in captures.items()}
-            failed = []
-            if (not restored.ok or restored.image is None or returned is None or changed is None
-                    or returned > min(2.5, changed * 0.2)):
-                failed.append('residuo')
-            if names['returned'] != focus:
-                failed.append('foco')
-            if restored.image is None or not home_screen(restored.image, focus):
-                failed.append('menu')
-            info = {'idle': noise, 'changed': changed, 'returned': returned,
-                    'return_motion_method': sample['return_motion_method'],
-                    'focus': names, 'failed_conditions': failed, 'region': region}
-            save_evidence([('antes', idle), ('depois', after), ('volta', restored)], info)
-        except Exception:
-            pass  # Disco/OCR indisponível não pode mudar o diagnóstico.
+            pass  # Disco indisponível não pode mudar o diagnóstico.
 
     btn = (cfg.control_test_button or '').strip().lower()
     back = {'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
     data['button'] = btn
+
+    def save_failure_evidence(captures, *, noise=None, changed=None, returned=None,
+                              failed_conditions=(), extra=None):
+        info = {
+            'noise': noise,
+            'changed': changed,
+            'returned': returned,
+            'failed_conditions': list(failed_conditions),
+            'platform': platform,
+            'button': btn,
+            'region': region,
+        }
+        if extra:
+            info.update(extra)
+        save_evidence(captures, info)
+
+    before = idle = after = restored = None
+    noise = changed = returned = None
     try:
         before = r.link.frame()
         if before.image is not None and platform == 'PS4':
@@ -569,62 +552,50 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             return inconclusive('configure "control_test_button" como "dpad_right" ou "dpad_left" '
                                 '(somente deslocamentos horizontais reversíveis).')
         if not before.ok or before.image is None:
-            return inconclusive('não foi possível capturar a seleção.')
-        focus = focus_name(before.image)
-        if not home_screen(before.image, focus):
-            return inconclusive('o menu inicial não foi reconhecido com segurança.')
+            save_failure_evidence([('antes', before)], failed_conditions=['captura'])
+            return inconclusive('não foi possível capturar a imagem inicial da tela.')
+
         time.sleep(0.9)
         idle = r.link.frame()
-        noise = motion(before, idle, region, edges=True)
-        idle_failed = []
-        if not idle.ok:
-            idle_failed.append('captura')
-        if noise is None or noise > 0.5:
-            idle_failed.append('ruido')
-        idle_focus = None
-        if idle.image is not None:
-            try:
-                idle_focus = focus_name(idle.image)
-                if idle_focus != focus:
-                    idle_failed.append('foco')
-                if platform == 'PS5' and not home_screen(idle.image, focus):
-                    idle_failed.append('menu')
-            except Exception:
-                if not idle_failed:
-                    raise
-        if idle_failed:
+        noise = motion(before, idle, region, edges=True) if idle.ok and idle.image is not None else None
+        if not idle.ok or idle.image is None or noise is None:
             data['idle_motion'] = noise
-            data['idle_failed_conditions'] = idle_failed
-            log.warning('teste de controle inconclusivo em repouso (%s): noise=%s idle_ok=%s condicoes=%s',
-                        platform, noise, bool(idle.ok), ','.join(idle_failed))
-            save_failed_idle(idle_failed, idle_focus)
-            return inconclusive('a região da seleção não está estável em repouso.')
-        moved_focus = None
+            log.warning('teste de controle inconclusivo antes do comando (%s): noise=%s idle_ok=%s',
+                        platform, noise, bool(idle.ok))
+            save_failure_evidence([('antes', before), ('repouso', idle)],
+                                  noise=noise, failed_conditions=['captura'])
+            return inconclusive('não foi possível capturar a imagem de repouso.')
+
+        ref = idle
         for _ in range(1 if platform == 'PS5' else 2):
+            after = restored = None
+            changed = returned = None
             try:
-                # Mesmo se captura/OCR falhar, o comando oposto é enviado no finally.
+                # Mesmo se captura falhar, o comando oposto é enviado no finally.
                 pad.press(btn, 0.15)
                 time.sleep(0.9)
                 after = r.link.frame()
-                changed = motion(idle, after, region, edges=True)
-                name = focus_name(after.image) if after.ok and after.image is not None else ''
-                menu = bool(name and home_screen(after.image, name))
+                changed = motion(ref, after, region, edges=True) if after.ok and after.image is not None else None
             finally:
                 pad.press(back, 0.15)
                 time.sleep(0.9)
             restored = r.link.frame()
-            returned = motion(idle, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
-            sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
-                      'focus_before': focus, 'focus_after': name}
+            returned = (motion(ref, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
+                        if restored.ok and restored.image is not None else None)
+            sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned}
             data['samples'].append(sample)
-            return_ok = return_confirmed(restored, returned, changed)
+            moved_ok = (after.ok and after.image is not None
+                        and changed is not None and changed > max(change_floor, noise * 3))
+            return_ok = (restored.ok and restored.image is not None
+                         and returned is not None and changed is not None
+                         and returned <= changed * CONTROL_RETURN_MAX_RATIO)
             if platform == 'PS5':
                 sample['return_motion_method'] = 'light_text_gt_170'
                 sample['return_recaptures'] = 0
                 deadline = time.monotonic() + 3.0
                 # Apenas observar o redesenho da tela; nunca reenviar comandos.
                 for _ in range(6):
-                    if return_ok or not restored.ok or restored.image is None or returned is None:
+                    if return_ok or not restored.ok or restored.image is None or returned is None or changed is None:
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -632,27 +603,44 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                     time.sleep(min(0.5, remaining))
                     sample['return_recaptures'] += 1
                     restored = r.link.frame()
-                    returned = (motion(idle, restored, region, light_text=True)
+                    returned = (motion(ref, restored, region, light_text=True)
                                 if restored.ok and restored.image is not None else None)
                     sample['return_motion'] = returned
-                    return_ok = return_confirmed(restored, returned, changed)
-                if not return_ok:
-                    save_failed_return()
-            # PS5 compara a máscara do texto claro ao voltar; o resíduo deve ser pequeno
-            # tanto em valor absoluto quanto em relação ao deslocamento provado.
-            if (not after.ok or not return_ok or changed is None
-                    or changed <= max(0.5, noise * 3)
-                    or not menu or not name or name == focus
-                    or (moved_focus is not None and name != moved_focus)):
-                return inconclusive('não houve deslocamento repetível da seleção com retorno ao ponto inicial.')
-            moved_focus = name
-            idle = restored
+                    return_ok = (restored.ok and restored.image is not None
+                                 and returned is not None
+                                 and returned <= changed * CONTROL_RETURN_MAX_RATIO)
+
+            if not moved_ok or not return_ok:
+                failed = []
+                if not after.ok or after.image is None or changed is None:
+                    failed.append('captura_depois')
+                elif changed <= max(change_floor, noise * 3):
+                    failed.append('sem_mudanca')
+                if not restored.ok or restored.image is None or returned is None:
+                    failed.append('captura_volta')
+                elif changed is not None and returned > changed * CONTROL_RETURN_MAX_RATIO:
+                    failed.append('nao_voltou')
+                extra = {'return_motion_method': sample['return_motion_method']} if platform == 'PS5' else None
+                save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                                      noise=noise, changed=changed, returned=returned,
+                                      failed_conditions=failed, extra=extra)
+                if 'captura_depois' in failed or 'captura_volta' in failed:
+                    return inconclusive('não foi possível capturar ou medir o movimento na tela.')
+                if 'sem_mudanca' in failed:
+                    return inconclusive('não foi detectada mudança suficiente na imagem após o comando.')
+                return inconclusive('a imagem não retornou ao estado inicial após o comando contrário.')
+
+            ref = restored
         data['control_result'] = 'passed'
         repetitions = 'um ciclo' if platform == 'PS5' else 'duas repetições'
-        return _result(True, f'Controle aprovado: a seleção mudou e voltou ao ponto inicial em {repetitions}. '
+        return _result(True, f'Controle aprovado: a imagem mudou e voltou ao ponto inicial em {repetitions}. '
                        'O perfil observado é apenas informativo; este teste não valida a identidade.', 'streaming', data)
     except Exception:
-        return inconclusive('não foi possível concluir a medição ou confirmar o retorno da seleção.')
+        captures = ([('antes', ref if 'ref' in locals() else before), ('depois', after), ('volta', restored)]
+                    if idle is not None else [('antes', before), ('repouso', idle)])
+        save_failure_evidence(captures, noise=noise, changed=changed, returned=returned,
+                              failed_conditions=['erro'])
+        return inconclusive('não foi possível concluir a medição ou confirmar o retorno na imagem.')
 
 
 def _discover(cfg: AgentConfig, body: dict, t: Target, r: ConsoleRuntime, discover_fn: Callable) -> dict:
