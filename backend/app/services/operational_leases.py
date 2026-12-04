@@ -16,6 +16,7 @@ from ..core.errors import conflict
 from .settings_store import get_settings
 
 TTL_SECONDS = 60
+PREPARATION_EXPIRY_GRACE_SECONDS = 30
 CAPABILITY = 'operational_lease_v1'
 CLEANUP_ACTIONS = {'disconnect', 'stream/stop'}
 PASSIVE_ACTIONS = {'health', 'discover-lan'}
@@ -62,9 +63,11 @@ def _preparation_candidates(conn, console_id=None, generation=None, reservation_
           and (%s::bigint is null or l.generation=%s)
           and (%s::uuid is null or p.reservation_id=%s)
           and (p.status='failed' or r.status not in ('confirmed','active')
-               or r.ends_at<=clock_timestamp() or l.expires_at<=clock_timestamp())
+               or r.ends_at<=clock_timestamp()
+               or l.expires_at<=clock_timestamp()-make_interval(secs=>%s))
         order by l.generation,p.created_at desc''',
-        (PREPARATION_KEY, console_id, console_id, generation, generation, reservation_id, reservation_id)).fetchall()
+        (PREPARATION_KEY, console_id, console_id, generation, generation, reservation_id, reservation_id,
+         PREPARATION_EXPIRY_GRACE_SECONDS)).fetchall()
 
 
 def cleanup_preparation(generation, reservation_id):
@@ -328,13 +331,27 @@ def _authorized_until(conn, lease, operation):
             (operation['session_id'], lease['console_id'], n, n))
         return session['until'] if session else None
     if operation.get('reservation_id'):
-        prep = one(conn, '''select least(r.ends_at, case when p.status='ready' then r.ends_at else p.attempt_until end) until
+        prep = one(conn, '''select r.*, p.status preparation_status, p.attempt_until
             from console_preparations p join reservations r on r.id=p.reservation_id
+            left join global_settings meta on meta.key=%s
             join users u on u.id=r.user_id where p.reservation_id=%s and p.console_id=%s
               and p.status in ('pending','ready') and r.status in ('confirmed','active') and r.ends_at>%s
-              and (p.status='ready' or p.attempt_until>%s) and u.status='active' and u.deleted_at is null''',
-            (operation['reservation_id'], lease['console_id'], n, n))
-        return prep['until'] if prep else None
+              and (meta.key is null or meta.value->>'reservation_id'=r.id::text)
+              and u.status='active' and u.deleted_at is null''',
+            (PREPARATION_KEY + str(lease['generation']), operation['reservation_id'], lease['console_id'], n))
+        if not prep:
+            return None
+        if prep['preparation_status'] == 'ready':
+            return prep['ends_at']
+        from .preparation import deadline
+        until = deadline(conn, prep)
+        # attempt_until é a trava de uma consulta HTTP, não o prazo do job
+        # assíncrono. O agente autenticado pode continuar o job entre polls.
+        if operation.get('job_running') is not True:
+            if not prep['attempt_until'] or prep['attempt_until'] <= n:
+                return None
+            until = min(until, prep['attempt_until'])
+        return until
     # Vincular à execução exata impede que cancelamento caia no caso genérico de job.
     diagnostic = one(conn, '''select id,requested_by,started_at from console_diagnostic_runs
         where console_id=%s and status='running' and started_at>%s

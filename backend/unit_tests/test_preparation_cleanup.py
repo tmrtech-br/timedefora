@@ -171,3 +171,29 @@ def test_ensure_now_bypasses_periodic_recovery_cooldown(monkeypatch, pending):
         assert preparation.ensure_now('reservation') == 'pending'
     assert adapter.stop_preparation.call_count == 4
     assert attempt.call_count == 2
+
+
+@pytest.mark.parametrize('error', [False, True])
+def test_prepare_binding_is_transient_but_generation_is_preserved(monkeypatch, error):
+    from copy import deepcopy
+    from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
+    from app.gamebridge.contract import ConsoleRef
+    adapter = NativePsnOrLanRemotePlayAdapter()
+    ref = ConsoleRef('console', 'PS5', adapter.method, settings={'network_route': 'lan'})
+    canonical = deepcopy(ref)
+    canonical.settings['central_exclusion_generation'] = 7
+
+    def call(target, action, payload):
+        assert target.settings['_preparation_reservation_id'] == 'reservation'
+        target.settings['central_exclusion_generation'] = 7
+        if error:
+            raise AdapterError('agent_unreachable', 'offline')
+        return dict(ok=False, simulated=False, message='Em andamento.', data={'running': True})
+
+    monkeypatch.setattr(adapter, '_call', call)
+    if error:
+        with pytest.raises(AdapterError):
+            adapter.prepare_console(ref, {'reservation_id': 'reservation'})
+    else:
+        assert not adapter.prepare_console(ref, {'reservation_id': 'reservation'}).ok
+    assert ref == canonical, 'Marcador transitório não pode descartar o preparo válido'
