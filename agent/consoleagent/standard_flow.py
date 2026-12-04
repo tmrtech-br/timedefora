@@ -709,11 +709,14 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         text = normalize(' '.join(lines))
         if ps5_screen(image, focus, lines) != 'other':
             return reject('tela_home', image)
+        # A presença já confirmou o título. Menus do próprio jogo usam estes
+        # termos; a lista conservadora da home continua intacta nos demais usos.
+        game_menu_words = {'configuracoes', 'settings', 'confirmar', 'confirm', 'cancelar', 'cancel'}
         if (ps5_remote_connection_notice(focus, lines)
-                or any(word in text for word in PS5_HOME_BLOCKED)
+                or any(word in text for word in PS5_HOME_BLOCKED if word not in game_menu_words)
                 or any(word in text for word in ('licenca', 'license', 'playstation store', 'biblioteca',
                                                  'game library', 'selecionar perfil', 'switch user'))
-                or classify_screen(lines, target) == 'TELA_DE_SISTEMA'):
+                or classify_screen(lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
             return reject('palavra_bloqueada', image)
         # Mesma prova de perfil do preparo protegido, conferida DEPOIS da abertura.
         stage = 'perfil'

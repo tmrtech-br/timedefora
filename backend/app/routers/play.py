@@ -303,7 +303,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
         v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
         v['preparation'] = {'status': 'ready' if ready else ('pending' if prep and prep['status'] == 'ready' else (prep['status'] if prep else 'waiting')),
-                            'message': preparation.public_message(prep['last_message']) if prep and not ready else '',
+                            'message': preparation.public_message(prep['last_message'], retry_at=prep.get('attempt_until')) if prep and not ready else '',
                             'started_at': prep['created_at'].isoformat() if prep else None,
                             'deadline_at': limit.isoformat() if limit else None}
         paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None

@@ -91,12 +91,14 @@ def test_presence_cannot_release_stale_video(runtime_rig, rig, failure):
     r = runtime_rig
     r.runtime.link.last_video_at = time.monotonic() - (10 if failure == 'old' else 0)
     r.runtime.link.frame = lambda: r.frame
-    with pytest.raises(Fail, match='unconfirmed'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'unconfirmed'
     assert len(posts(rig)) == 1
     assert r.runtime.ready_game is None
-    with pytest.raises(Fail, match='pending'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'pending'
     assert len(posts(rig)) == 1
 
 
@@ -113,8 +115,9 @@ def test_changed_generation_or_profile_revokes_cloud(runtime_rig, rig, monkeypat
         return good()
     from consoleagent import presence_app
     monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: type('App', (), {'read': staticmethod(read)})())
-    with pytest.raises(Fail, match='unauthorized'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'unauthorized'
     assert len(posts(rig)) == 1
     assert r.runtime.ready_game is None
 
