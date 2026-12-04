@@ -34,7 +34,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   optionId, onSelect, disabled = false, lanPicker }: {
   platform: string; consoleId: string; scope: 'admin' | 'owner'; value: Values;
   set: (key: string, value: unknown) => void; accountId: string;
-  accounts?: { id: string; label: string }[]; optionId: string; onSelect: (id: string) => void;
+  accounts?: { id: string; label?: string }[]; optionId: string; onSelect: (id: string) => void;
   disabled?: boolean; lanPicker?: React.ReactNode;
 }) {
   const psn = value.network_route === 'internet_psn';
@@ -69,7 +69,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'}>
       <select value={accountId} onChange={e => { onSelect(''); set('psn_account_id', e.target.value); }}>
         <option value="">{psn ? 'Selecione uma conta' : 'Seleção automática (comportamento atual)'}</option>
-        {accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+        {accounts.map(a => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
       </select></Field>}
     {!psn && (lanPicker ?? <Field label="IP / hostname LAN do console"><input maxLength={120} value={String(value.internal_host || '')} onChange={e => set('internal_host', e.target.value)} /></Field>)}
     {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>

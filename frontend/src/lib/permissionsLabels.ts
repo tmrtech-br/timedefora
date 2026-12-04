@@ -42,6 +42,7 @@ const LABELS: Record<string, string> = {
   'POST /admin/psn-accounts/{account_id}/devices/ps4-lan': 'Buscar PS4 na rede local',
   'POST /admin/psn-accounts/{account_id}/diagnose/ps4-psn': 'Diagnosticar PS4 via PSN',
   'POST /admin/psn-accounts/{account_id}/import/chiaki': 'Importar credencial Chiaki',
+  'POST /admin/psn-accounts/{account_id}/app-link/start': 'Autorizar vínculo PS App',
   'GET /admin/psn-accounts/options': 'Consultar opções de contas PSN',
   'POST /admin/agents/{aid}/rotate-credentials': 'Rotacionar credenciais do agente',
   'POST /admin/payments/{pid}/refund': 'Reembolsar pagamento',

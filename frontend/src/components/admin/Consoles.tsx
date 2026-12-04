@@ -34,7 +34,7 @@ export type AdminConsole = { id: string; code: string; name: string; platform_co
   operating_starts_at?: string | null; operating_ends_at?: string | null;
   hours?: { weekday: number; opens_at: string; closes_at: string }[] };
 type Agent = { id: string; name: string; is_simulated: boolean };
-type PsnAccount = { id: string; label: string; agent_id: string; owner_user_id?: string | null; status: string };
+type PsnAccount = { id: string; label?: string; agent_id: string; owner_user_id?: string | null; status: string };
 type Dev = { id: string; agent_id: string; manufacturer: string; model: string; device_identifier?: string; identifier?: string; input_port?: string; used_by_console: string | null; authorized?: boolean };
 type Diagnostic = { id: string; status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed'; test_type?: string; error?: string; results: { test_type: string; result: string; message: string }[] };
 
@@ -433,13 +433,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <Field label="Conta PSN do console" help="A conta escolhida precisa estar logada no console."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Seleção automática (comportamento atual)</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
-                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </> : <>
               <Field label="Conta PSN vinculada" help={c.platform_code === 'PS5' ? 'Conta vinculada ao console PS5.' : 'Conta que possui o PS4 principal para uso remoto via internet.'}><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Selecione uma conta</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
-                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </>}
               <ConnectionSwitch label="Colocar em repouso ao terminar" help="Coloca o console em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
