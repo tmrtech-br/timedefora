@@ -155,10 +155,38 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
+
+    @app.post('/v1/cloud-suspensions/{console_id}/{action}')
+    async def cloud_suspension(console_id: str, action: str, request: Request):
+        # Rota de journal separada dos comandos de transporte/concessão operacional.
+        from .cloud_launch import suspension, CloudLaunchError
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action not in ('status', 'release'):
+            return _error(404, 'not_found', 'Ação desconhecida.')
+        try:
+            body = await request.json()
+            target = body.get('target') or {}
+            ident = target.get('console_identifier') or ''
+            if not isinstance(ident, str):
+                raise ValueError()
+            entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
+            duid = entry.get('ps5_cloud_duid')
+            if not duid or (action == 'release' and not isinstance(body.get('expected'), dict)):
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            return _error(422, 'invalid_target', 'Console sem vínculo cloud local válido.')
+        try:
+            data = await run_in_threadpool(suspension, duid,
+                **({'expected': body['expected'], 'request_id': body.get('request_id')} if action == 'release' else {}))
+        except CloudLaunchError as exc:
+            status = 409 if exc.reason in ('pending', 'suspension_changed') else 502
+            return _error(status, exc.reason, 'Não foi possível reconciliar a suspensão local do console.')
+        return _result(True, 'Journal consultado.' if action == 'status' else 'Suspensão liberada.', data=data)
 
     async def execute_command(console_id: str, action: str, request: Request):
         auth = (request.headers.get('authorization') or '').encode()

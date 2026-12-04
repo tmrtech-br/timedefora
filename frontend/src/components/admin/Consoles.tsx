@@ -803,6 +803,61 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   </div>;
 }
 
+function CloudSuspension({ console: c, onChange }: {
+  console: { id: string; name: string }; onChange: () => void;
+}) {
+  const path = `/admin/consoles/${c.id}/cloud-suspension`;
+  const suspension = useApi<{ active: boolean; blocked_until: string | null }>(path, 20000);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const { run, msg, busy } = useAction();
+  const until = suspension.data?.blocked_until;
+  const active = !suspension.error && suspension.data?.active && !!until && Date.parse(until) > now;
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const validReason = reason.trim().length >= 10 && reason.trim().length <= 500;
+  async function release() {
+    if (!active || !validReason || busy) return;
+    const ok = await run(async () => {
+      await post(`${path}/release`, { reason: reason.trim() });
+      return true;
+    }, 'Suspensão cloud liberada.');
+    if (ok) {
+      setOpen(false);
+      suspension.setData({ active: false, blocked_until: null });
+      onChange();
+    }
+    void suspension.reload();
+  }
+  const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
+  return <div className="stack">
+    {suspension.error && <span className="small muted" role="status">Suspensão cloud: {suspension.error.message}</span>}
+    {active && <>
+      <span className="small">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
+      <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
+    </>}
+    {!open && msg}
+    {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>
+      <div className="stack">
+        <Alert inline kind="warn">Confira o console antes de liberar: o envio pela nuvem pode ter sido executado sem confirmação.</Alert>
+        <p>Abertura pela nuvem suspensa até {localUntil} (horário local). Confirma a liberação?</p>
+        {!active && <Alert inline kind="warn">A suspensão expirou ou não pôde ser confirmada. Consulte novamente.</Alert>}
+        <Field label="Motivo da liberação da suspensão" required>
+          <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <div className="row">
+          <button type="button" className="btn primary" disabled={busy || !active || !validReason} onClick={() => void release()}>Confirmar liberação da suspensão</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
+        </div>
+        {msg}
+      </div>
+    </Modal>}
+  </div>;
+}
+
 export default function Consoles({ registration = false }: { registration?: boolean }) {
   const { me } = useAuth();
   const isSuperadmin = Boolean(me?.roles.includes('superadmin'));
@@ -859,6 +914,7 @@ export default function Consoles({ registration = false }: { registration?: bool
           <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
           <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
           {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
+          {isSuperadmin && r.platform_code === 'PS5' && <CloudSuspension console={{ id: String(r.id), name: String(r.name) }} onChange={() => { void list.reload(); }} />}
           <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
