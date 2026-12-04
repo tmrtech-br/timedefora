@@ -31,6 +31,22 @@ def persist_selection(option_id, console_id, account_id, *, destination='proposa
         with conn.transaction():
             duid = resolve_option(option_id, console_id, account_id,
                                   owner_user_id=owner_user_id, conn=conn)
+            return persist_resolved_selection(duid, console_id, account_id,
+                                              destination=destination, conn=conn)
+    except (IntegrityError, DeadlockDetected, SerializationFailure):
+        raise conflict('ps5_selection_conflict',
+                       'Seleção incompatível com o cadastro físico ou titular. Confira o vínculo do aparelho.') from None
+
+
+def persist_resolved_selection(duid, console_id, account_id, *, destination, conn):
+    """Interno: identidade resolvida/revalidada na mesma transação pelo serviço.
+
+    Não aceita payload de rota; constraints continuam validando físico/titular/conta.
+    """
+    if destination not in ('configuration', 'proposal'):
+        raise ValueError('Destino de seleção inválido.')
+    try:
+        with conn.transaction():
             c = one(conn, 'select physical_device_id, owner_user_id from consoles where id=%s', (console_id,))
             conn.execute('''update ps5_console_selections set invalidated_at=clock_timestamp()
                             where console_id=%s and invalidated_at is null''', (console_id,))

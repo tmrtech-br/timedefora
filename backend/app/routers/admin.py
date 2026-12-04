@@ -21,9 +21,10 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..services import agent_capacity, console_power, game_offerings, maintenance, session_feedback
+from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
+from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -936,35 +937,6 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
     return {'ok': True}
 
 
-class ConnectionIn(BaseModel):
-    method: str
-    agent_id: uuid.UUID | None = None
-    internal_host: str | None = Field(default=None, max_length=120)
-    console_identifier: str | None = None
-    discovery_mode: str = 'manual'
-    network_route: str = 'lan'               # lan | internet_psn | internet_port_forward
-    psn_account_id: uuid.UUID | None = None
-    psn_device_uid: str | None = Field(default=None, max_length=160)
-    standby_after_session: bool = True
-    keep_awake_minutes: int = Field(default=15, ge=0, le=240)
-    public_host: str | None = Field(default=None, max_length=253)
-    public_port: int | None = Field(default=None, ge=1, le=65535)
-    resolution: str = '1080p'
-    fps: int = 60
-    codec: str = 'h264'
-    bitrate_kbps: int = 6000
-    low_latency: bool = True
-    audio_enabled: bool = True
-    capture_device_id: uuid.UUID | None = None
-    capture_color_space: str | None = None
-    video_encoder: str | None = None
-    control_adapter_id: uuid.UUID | None = None
-    reason: str = ''
-
-
-HOST_RE = re.compile(r'^(?:\d{1,3}\.){3}\d{1,3}$|^[A-Za-z0-9.-]{1,120}$')
-
-
 class Ps5DiscoveryIn(BaseModel):
     account_id: uuid.UUID
 
@@ -980,141 +952,9 @@ def discover_ps5_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = De
 
 @router.put('/consoles/{cid}/connection')
 def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(ADMIN)):
-    if body.method not in ('unconfigured', 'remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'native_remote_play', 'hdmi_capture', 'simulated'):
-        raise unprocessable('validation_error', 'Método de conexão inválido.')
-    errors = {}
+    connection_config.apply_connection(cid, body, p)
     with tx() as conn:
-        c = one(conn, 'select c.*, p.code platform_code from consoles c join platforms p on p.id=c.platform_id where c.id=%s for update of c', (cid,))
-        if not c:
-            raise not_found()
-        cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
-        info = method_info(body.method)
-        if body.method != 'unconfigured' and info['platforms'] and c['platform_code'] not in info['platforms']:
-            errors['method'] = f"{info['label']} não é aplicável a {c['platform_code']}."
-        if body.method in ('remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'hdmi_capture', 'native_remote_play') and not body.agent_id:
-            errors['agent_id'] = 'Selecione o agente local.'
-        if body.network_route not in ('lan', 'internet_psn', 'internet_port_forward'):
-            errors['network_route'] = 'Rota de rede inválida.'
-        elif body.method == 'remote_play_direct' and body.network_route != 'lan':
-            errors['network_route'] = 'O Remote Play direto funciona só na rede local: o PC do agente fica no mesmo lugar do console.'
-        elif body.method not in ('remote_play_chiaki', 'remote_play_native') and body.network_route != 'lan':
-            errors['network_route'] = 'Acesso pela internet só se aplica ao Remote Play.'
-        if body.method == 'remote_play_direct':
-            if not (body.internal_host and HOST_RE.match(body.internal_host)):
-                errors['internal_host'] = 'Informe o IP do console na rede local (fixe o IP no roteador).'
-            if not (body.console_identifier or '').strip():
-                errors['console_identifier'] = 'Informe a identificação do console (a mesma usada no config.json do agente, ex.: PS4-118).'
-        if body.method == 'remote_play_native':
-            if body.network_route == 'internet_port_forward':
-                errors['network_route'] = 'Remote Play nativo suporta as rotas LAN e PSN.'
-            elif body.network_route == 'lan':
-                if not (body.internal_host and HOST_RE.match(body.internal_host)):
-                    errors['internal_host'] = 'Informe o IP/hostname do console na rede local.'
-                if not (body.console_identifier or '').strip():
-                    errors['console_identifier'] = 'Informe a identificação local do console.'
-                if body.psn_account_id:
-                    account = one(conn, 'select agent_id, status, owner_user_id from psn_accounts where id=%s', (body.psn_account_id,))
-                    if not account or str(account['agent_id']) != str(body.agent_id) or account['status'] != 'linked':
-                        errors['psn_account_id'] = 'Conta PSN deve estar vinculada e pertencer ao agente selecionado.'
-                    elif account['owner_user_id'] != c['owner_user_id']:
-                        errors['psn_account_id'] = 'A conta PSN e o console precisam ter o mesmo titular.'
-            elif body.network_route == 'internet_psn':
-                if not body.psn_account_id:
-                    errors['psn_account_id'] = 'Selecione uma conta PSN vinculada ao agente.'
-                else:
-                    account = one(conn, 'select agent_id, status, owner_user_id from psn_accounts where id=%s', (body.psn_account_id,))
-                    if not account or str(account['agent_id']) != str(body.agent_id) or account['status'] != 'linked':
-                        errors['psn_account_id'] = 'Conta PSN deve estar vinculada e pertencer ao agente selecionado.'
-                    elif account['owner_user_id'] != c['owner_user_id']:
-                        errors['psn_account_id'] = 'A conta PSN e o console precisam ter o mesmo titular.'
-                    elif c['platform_code'] == 'PS4' and one(conn, '''select 1 from console_connection_configs cc
-                        join consoles cx on cx.id=cc.console_id join platforms pp on pp.id=cx.platform_id
-                        where cc.psn_account_id=%s and cc.network_route='internet_psn'
-                        and cc.method='remote_play_native' and pp.code='PS4' and cc.console_id<>%s
-                        and cx.deleted_at is null''',
-                        (body.psn_account_id, cid)):
-                        errors['psn_account_id'] = 'Esta conta já está associada a outro PS4 pela internet.'
-                if c['platform_code'] == 'PS4':
-                    body.psn_device_uid = None
-                else:
-                    # O agente só negocia PS4 pela PSN: salvar PS5 aqui deixaria um console que nunca conecta.
-                    errors['network_route'] = ('Remote Play nativo pela PSN ainda funciona só com PS4. '
-                                               'Use a rota "Mesma rede" para o PS5.')
-        if body.method == 'remote_play_chiaki':
-            if body.network_route == 'lan':
-                if not (body.internal_host and HOST_RE.match(body.internal_host)) and body.discovery_mode == 'manual':
-                    errors['internal_host'] = 'Informe o IP/hostname interno ou use descoberta na LAN.'
-            elif body.network_route == 'internet_port_forward':
-                if not (body.public_host and HOST_RE.match(body.public_host)):
-                    errors['public_host'] = 'Informe o IP público ou o endereço DDNS do roteador onde o console está.'
-            elif body.network_route == 'internet_psn' and not (body.console_identifier or '').strip():
-                errors['console_identifier'] = 'Informe a identificação do console (nome ou ID exibido no pareamento PSN).'
-        if body.method != 'remote_play_native':
-            body.psn_account_id = None
-            body.psn_device_uid = None
-        if body.network_route != 'lan':
-            body.discovery_mode = 'manual'   # descoberta automática só funciona na rede local
-        if body.network_route != 'internet_port_forward':
-            body.public_host, body.public_port = None, None
-        if body.network_route != 'internet_psn':
-            body.psn_device_uid = None
-            if body.method != 'remote_play_native' or body.network_route != 'lan':
-                body.psn_account_id = None
-        if body.method == 'hdmi_capture':
-            if not body.capture_device_id:
-                errors['capture_device_id'] = 'Selecione a capturadora/entrada HDMI.'
-            if not body.control_adapter_id:
-                errors['control_adapter_id'] = 'HDMI não controla o console: selecione um canal de controle separado.'
-        if body.agent_id:
-            ag = one(conn, 'select * from console_agents where id=%s', (body.agent_id,))
-            if not ag:
-                errors['agent_id'] = 'Agente inexistente.'
-            elif body.method != 'simulated' and ag['is_simulated']:
-                errors['agent_id'] = 'Agente simulado só pode ser usado com o método Simulador.'
-        for fk, table in (('capture_device_id', 'capture_devices'), ('control_adapter_id', 'control_adapters')):
-            v = getattr(body, fk)
-            if v:
-                row = one(conn, f'select * from {table} where id=%s', (v,))
-                if not row or (body.agent_id and str(row['agent_id']) != str(body.agent_id)):
-                    errors[fk] = 'Dispositivo inexistente ou pertencente a outro agente.'
-                used = one(conn, f'select console_id from console_connection_configs where {fk}=%s and console_id<>%s', (v, cid))
-                if used:
-                    errors[fk] = 'Já em uso por outro console (canal físico exclusivo).'
-                if fk == 'control_adapter_id' and row and not row['authorized']:
-                    errors[fk] = 'Adaptador de controle não marcado como autorizado/compatível.'
-        if errors:
-            raise unprocessable('validation_error', 'Verifique a configuração.', fields=errors)
-        data = body.model_dump(exclude={'reason'})
-        connection_fields = ('method', 'agent_id', 'network_route', 'internal_host', 'console_identifier', 'psn_account_id')
-        connection_changed = any(str(cfg.get(k) or '') != str(data.get(k) or '') for k in connection_fields)
-        if connection_changed:
-            active = one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,))
-            if active:
-                raise conflict('active_session', 'Não é possível alterar a conexão durante uma sessão de jogo.')
-        if cfg['method'] != body.method:
-            fut = _future_paid(conn, console_id=cid)
-            if fut:
-                raise conflict('affected_reservations', f'{len(fut)} reserva(s) futura(s) neste console. Coloque em manutenção '
-                               '(com resolução das reservas) antes de trocar o método.',
-                               reservations=[{'code': r['code'], 'starts_at': r['starts_at'].isoformat()} for r in fut])
-            insert(conn, 'console_method_changes', {'console_id': cid, 'from_method': cfg['method'], 'to_method': body.method,
-                                                    'config_snapshot': Jsonb(jsonable(cfg)), 'reason': body.reason, 'changed_by': p.user_id})
-        previous = console_ref(conn, cid) if connection_changed else None
-        data['connection_status'] = 'unconfigured' if body.method == 'unconfigured' else 'offline'
-        # Qualquer alteração exige nova validação completa.
-        data.update({'video_validated_at': None, 'audio_validated_at': None, 'control_validated_at': None,
-                     'heartbeat_validated_at': None, 'validated_at': None, 'validated_by': None, 'version': cfg['version'] + 1})
-        if connection_changed and body.agent_id != cfg['agent_id']:
-            for agent_id in sorted({cfg['agent_id'], body.agent_id} - {None}):
-                agent_capacity.lock_agent(conn, agent_id)
-            if body.agent_id:
-                agent_capacity.validate(conn, body.agent_id, candidate=cid)
-        update(conn, 'console_connection_configs', cfg['id'], data)
-        conn.execute("update consoles set is_published=false, status=%s where id=%s",
-                     ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
-        view = _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
-    _release_agent_connection(previous)
-    return view
+        return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
 
 @router.post('/consoles/{cid}/connection/rollback/{change_id}')
