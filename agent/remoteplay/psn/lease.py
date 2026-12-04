@@ -10,12 +10,13 @@ LOCK_ROOT = Path(tempfile.gettempdir()) / 'locaplay-psn-native-leases'
 
 
 @contextmanager
-def reserve_process_keys(keys):
-    LOCK_ROOT.mkdir(parents=True, exist_ok=True)
+def reserve_process_keys(keys, *, root=None):
+    root = Path(root) if root is not None else LOCK_ROOT
+    root.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         for key in sorted(set(keys)):
             name = hashlib.sha256(key.encode('utf-8')).hexdigest()
-            handle = stack.enter_context((LOCK_ROOT / name).open('a+b'))
+            handle = stack.enter_context((root / name).open('a+b'))
             if handle.tell() == 0:
                 handle.write(b'\0')
                 handle.flush()

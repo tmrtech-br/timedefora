@@ -59,7 +59,7 @@ def database():
     close_pool()
 
 
-BUSINESS_TABLES = ['session_events', 'session_input_tokens', 'session_connections', 'game_sessions', 'refunds', 'payment_events',
+BUSINESS_TABLES = ['operational_leases', 'session_events', 'session_input_tokens', 'session_connections', 'game_sessions', 'refunds', 'payment_events',
                    'payments', 'webhook_events', 'queue_entries', 'reservation_holds', 'coupon_redemptions', 'cancellation_requests',
                    'service_incidents', 'reservations', 'coupons', 'price_packages', 'blackout_windows', 'console_game_assignments',
                    'streaming_channels', 'console_operating_hours', 'console_connection_tests', 'console_health_samples',
