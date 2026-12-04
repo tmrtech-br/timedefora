@@ -280,7 +280,12 @@ class RPStream:
         self.send(msg.bytes(self._cipher, False, advance_by))
 
     def _send_data_ack(self, ack_tsn: int):
-        """Send Data Packet."""
+        """Send Data Ack. A cifra avanca so no loop do transporte, como nos demais envios."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._write_data_ack, ack_tsn)
+        return self._write_data_ack(ack_tsn)
+
+    def _write_data_ack(self, ack_tsn: int):
         msg = Packet(
             Header.Type.CONTROL,
             Chunk.Type.DATA_ACK,
