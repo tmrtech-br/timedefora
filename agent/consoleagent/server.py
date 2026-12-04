@@ -155,7 +155,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY]
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
@@ -424,7 +424,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         """
         r = runtimes.get(console_id)
         if r is None:
-            return
+            await hub.confirm_closed(console_id)
+            return True
         def stop():
             with r._lock:
                 if r.job:
@@ -432,13 +433,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     r.job.cancelled.set()
             r.revoke()
             return r.disconnect_if_idle()
-        await run_in_threadpool(stop)
+        stopped = await run_in_threadpool(stop)
         for alias, current in list(runtimes.items()):
             if current is r:
-                await hub.close(alias)
+                await hub.confirm_closed(alias)
+        return stopped is True
 
     async def watch_lease(console_id):
         next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
+        cleanup_retry_delay = 1
         try:
             while console_id in lease_guard.slots:
                 await asyncio.sleep(0.25)
@@ -453,13 +456,23 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     }
                     await refresh_once(cfg, lease_guard, console_id, operation)
                 if not lease_guard.live(console_id):
+                    retry_cleanup = False
                     async with lease_command_lock(console_id):
                         if console_id in lease_guard.slots and not lease_guard.live(console_id):
                             try:
-                                await expire_operation(console_id)
+                                if await expire_operation(console_id) is True:
+                                    # O fence permanece até recibo ao backend.
+                                    return
                             except Exception:
-                                log.warning('Limpeza de concessão expirada pendente.')
-                    await asyncio.sleep(0.75)
+                                pass
+                            if cleanup_retry_delay == 1:
+                                log.warning('Limpeza de concessão expirada pendente; repetindo com espera crescente (máximo 60s).')
+                            retry_cleanup = True
+                    if retry_cleanup:
+                        # Fora do lock: o backend pode confirmar a limpeza
+                        # enquanto aguardamos a próxima tentativa local.
+                        await asyncio.sleep(cleanup_retry_delay)
+                        cleanup_retry_delay = min(cleanup_retry_delay * 2, 60)
         finally:
             lease_tasks.pop(console_id, None)
 
@@ -502,11 +515,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 lease_guard.accept(grant, cleanup=cleanup)
             except LeaseRejected:
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
-            if console_id not in lease_tasks:
+            diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
+            if console_id not in lease_tasks and not cleanup:
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
                 existing_rt(console_id, body)
-            if cleanup and not lease_guard.live(console_id):
+            if cleanup and not diagnostic_cleanup and not lease_guard.live(console_id):
                 try:
                     await expire_operation(console_id)
                 except Exception:

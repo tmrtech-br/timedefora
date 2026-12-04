@@ -12,7 +12,7 @@ from .core.deps import Principal
 from .core.errors import AppError, forbidden
 from .core.permissions import action_key, effective_permissions_sql, is_allowed
 from .routers.admin import PairIn, run_diagnostic_batch
-from .services import agent_capacity
+from .services import agent_capacity, operational_leases
 
 log = logging.getLogger('locaplay.diagnostics')
 
@@ -31,6 +31,7 @@ def _claim():
               finished_at=%s, error='O prazo de espera na fila do diagnóstico venceu. Inicie um novo diagnóstico.'
             where status='queued' and created_at <= %s
         ''', (now, now - timedelta(minutes=20)))
+    operational_leases.recover_diagnostics()
     while True:
         with tx() as conn:
             job = one(conn, '''
@@ -124,6 +125,7 @@ def process_one() -> bool:
         if finished:
             audit_event(conn, 'console.diagnostics_finished', 'console_diagnostic_runs', job['id'],
                         details={'status': finished['status'], 'console_id': str(job['console_id'])})
+    operational_leases.cleanup_diagnostic(job['id'])
     return True
 
 

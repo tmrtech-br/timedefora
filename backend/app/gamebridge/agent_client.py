@@ -66,7 +66,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             capabilities = None
             needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
                            and action not in operational_leases.PASSIVE_ACTIONS)
-            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission:
+            diagnostic_cleanup = action == 'disconnect' and (payload or {}).get('diagnostic_only') is True
+            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission or diagnostic_cleanup:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
@@ -77,6 +78,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                                  and (not protected or 'strict_pairing_v1' in capabilities)
                                  and (not guard or 'screen_guard' in capabilities)
                                  and (not ps5_admission or 'ps5_psn_v1' in capabilities)
+                                 and (not diagnostic_cleanup or 'diagnostic_cleanup_v1' in capabilities)
                                  and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
@@ -199,7 +201,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps,
                         'input_policy': ref.settings.get('input_policy', {})},
                                     timeout=40.0))
-    def disconnect(self, ref): return self._res(self._call(ref, 'disconnect'))
+    def disconnect(self, ref, *, diagnostic_only=False):
+        return self._res(self._call(ref, 'disconnect', {'diagnostic_only': True} if diagnostic_only else None))
     def health_check(self, ref): return self._res(self._call(ref, 'health'))
     def test_video_audio(self, ref): return self._res(self._call(ref, 'test/video-audio'))
     def test_controls(self, ref):
