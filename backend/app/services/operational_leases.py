@@ -21,6 +21,113 @@ CLEANUP_ACTIONS = {'disconnect', 'stream/stop'}
 PASSIVE_ACTIONS = {'health', 'discover-lan'}
 log = logging.getLogger('locaplay.operational_leases')
 _next_diagnostic_recovery = 0.0
+_next_preparation_recovery = 0.0
+
+# Metadado interno no armazenamento já usado pelo ledger; sem mudar o schema.
+PREPARATION_KEY = '_operational_preparation:'
+
+
+def _bind_preparation(conn, lease, ref):
+    reservation_id = ref.settings.get('_preparation_reservation_id')
+    if not reservation_id:
+        return
+    valid = one(conn, '''select p.attempts from console_preparations p join reservations r on r.id=p.reservation_id
+        where r.id=%s and p.console_id=%s and r.status='confirmed' and p.status='pending'
+          and r.ends_at>clock_timestamp()''', (reservation_id, lease['console_id']))
+    if not valid or lease['diagnostic_run_id'] is not None or lease['job_permission'] is not None:
+        raise _busy()
+    key = PREPARATION_KEY + str(lease['generation'])
+    owner = one(conn, '''insert into global_settings(key,value) values (%s,%s)
+        on conflict(key) do update set value=excluded.value
+        where global_settings.value->>'reservation_id'=excluded.value->>'reservation_id'
+        returning value''', (key, Jsonb({'reservation_id': str(reservation_id), 'attempts': valid['attempts']})))
+    if not owner:
+        raise _busy()
+
+
+def _preparation_candidates(conn, console_id=None, generation=None, reservation_id=None):
+    # Compatibilidade com concessões anteriores ao BUG-0079: só considerar as
+    # expiradas e criadas durante esse preparo. O agente ainda exige a reserva
+    # exata antes de cancelar trabalho; nunca inferir posse apenas pelo console.
+    return conn.execute('''select l.*, p.reservation_id, p.attempts
+        from operational_leases l
+        left join global_settings meta on meta.key=%s || l.generation::text
+        join console_preparations p on p.console_id=l.console_id and (
+          meta.value->>'reservation_id'=p.reservation_id::text or
+          (meta.key is null and l.expires_at<=clock_timestamp()
+            and l.created_at between p.created_at and p.updated_at))
+        join reservations r on r.id=p.reservation_id
+        where l.released_at is null and l.diagnostic_run_id is null and l.job_permission is null
+          and (%s::uuid is null or l.console_id in (select public.physical_console_ids(%s)))
+          and (%s::bigint is null or l.generation=%s)
+          and (%s::uuid is null or p.reservation_id=%s)
+          and (p.status='failed' or r.status not in ('confirmed','active')
+               or r.ends_at<=clock_timestamp() or l.expires_at<=clock_timestamp())
+        order by l.generation,p.created_at desc''',
+        (PREPARATION_KEY, console_id, console_id, generation, generation, reservation_id, reservation_id)).fetchall()
+
+
+def cleanup_preparation(generation, reservation_id):
+    """Limpeza por geração e reserva, fora da transação e somente com recibo."""
+    from .consoles import console_ref
+    from ..gamebridge.registry import get_adapter
+    from ..gamebridge.contract import AdapterError
+
+    with tx() as conn:
+        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+            return True
+        candidates = _preparation_candidates(conn, generation=generation, reservation_id=reservation_id)
+        if not candidates:
+            return True
+        lease = candidates[0]
+        if one(conn, '''select 1 from game_sessions where console_id in
+            (select public.physical_console_ids(%s)) and status in ('ready','active') limit 1''',
+            (lease['console_id'],)):
+            return False
+        ref = console_ref(conn, lease['console_id'])
+        ref.settings['central_exclusion_generation'] = lease['generation']
+        ref.settings['_preparation_cleanup'] = True
+        ref.settings['_preparation_cleanup_snapshot'] = {
+            'reservation_id': str(reservation_id), 'attempts': lease['attempts']}
+    try:
+        confirmed = get_adapter(ref.method).stop_preparation(ref, str(reservation_id), standby=False).ok is True
+    except AdapterError:
+        log.warning('Limpeza de preparo pendente (geração=%s).', generation)
+        return False
+    return confirmed
+
+
+def recover_preparations(console_id=None):
+    """Varredura espaçada; chamadas por console recuperam imediatamente."""
+    global _next_preparation_recovery
+    periodic = console_id is None
+    if periodic:
+        if time.monotonic() < _next_preparation_recovery:
+            return True
+        _next_preparation_recovery = time.monotonic() + 30
+    try:
+        with tx() as conn:
+            if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+                return True
+            pending = _preparation_candidates(conn, console_id)
+        recovered = True
+        for lease in pending:
+            try:
+                if not cleanup_preparation(lease['generation'], lease['reservation_id']):
+                    recovered = False
+            except Exception:
+                # Referência/configuração inválida também é falha local à
+                # concessão. Não registrar mensagem ou traceback do erro.
+                log.warning('Falha isolada na recuperação de preparo (geração=%s).', lease['generation'])
+                recovered = False
+        return recovered
+    except Exception:
+        log.warning('Varredura de recuperação de preparo indisponível.')
+        return False
+    finally:
+        if periodic:
+            # Garantir intervalo mesmo quando a rede consumiu o prazo inicial.
+            _next_preparation_recovery = time.monotonic() + 30
 
 
 def cleanup_diagnostic(run_id):
@@ -135,6 +242,7 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
             if not renew_existing:
                 return _envelope(prior)
             prior = _bind_diagnostic(conn, prior)
+            _bind_preparation(conn, prior, ref)
             if ref.settings.get('central_exclusion_job_permission') and actor_id_var.get():
                 conn.execute('update operational_leases set job_permission=%s,requested_by=%s where generation=%s',
                     (ref.settings['central_exclusion_job_permission'], actor_id_var.get(), prior['generation']))
@@ -149,6 +257,7 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
             (ref.console_id, row['agent_id'], row['owner_user_id'], binding, resources, TTL_SECONDS,
              actor_id_var.get(), ref.settings.get('central_exclusion_job_permission')))
         row = _bind_diagnostic(conn, row)
+        _bind_preparation(conn, row, ref)
         with conn.cursor() as cursor:
             cursor.executemany('insert into operational_lease_resources(resource,generation) values (%s,%s)',
                                [(key, row['generation']) for key in resources])
@@ -168,7 +277,7 @@ def _bind_diagnostic(conn, lease):
     return lease
 
 
-def release(grant, *, confirmed):
+def release(grant, *, confirmed, preparation=None):
     if confirmed is not True or not grant:
         return False
     with tx() as conn:
@@ -180,6 +289,15 @@ def release(grant, *, confirmed):
         if not row:
             return False
         conn.execute('delete from operational_lease_resources where generation=%s', (grant['generation'],))
+        prep = one(conn, 'delete from global_settings where key=%s returning value',
+                   (PREPARATION_KEY + str(grant['generation']),))
+        preparation = prep['value'] if prep else preparation
+        if preparation:
+            # Recibo, liberação de recursos e fence do preparo são atômicos.
+            # Uma tentativa posterior já reivindicada mantém sua própria trava.
+            conn.execute('''update console_preparations set attempt_until=null
+                where reservation_id=%s and console_id=%s and attempts=%s''',
+                (preparation['reservation_id'], grant['console_id'], preparation['attempts']))
         conn.execute("update global_settings set value=value-%s where key='_operational_active_leases'",
                      (grant['console_id'],))
         return True
