@@ -4,6 +4,9 @@ O ConsoleAgent é quem executa Chiaki-NG / captura HDMI / interface de controle.
 Este módulo só fala o protocolo do agente; nenhuma biblioteca de terceiros
 (Chiaki, drivers de captura) é importada pela API central.
 """
+import math
+from datetime import datetime, timezone
+
 import httpx
 from fastapi.encoders import jsonable_encoder
 
@@ -15,6 +18,50 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     simulated = False
     operational = False  # só após validação real com hardware e autorização
     timeout = 5.0
+
+    def cloud_suspension_status(self, ref: ConsoleRef) -> AdapterResult:
+        return self._cloud_suspension(ref, 'status')
+
+    def release_cloud_suspension(self, ref: ConsoleRef, *, expected: dict, request_id: str) -> AdapterResult:
+        return self._cloud_suspension(ref, 'release', {'expected': expected, 'request_id': request_id})
+
+    def _cloud_suspension(self, ref: ConsoleRef, action: str, payload: dict | None = None) -> AdapterResult:
+        """Canal somente de journal, fora do despacho de transporte/operational_leases."""
+        self._check(ref)
+        headers = {'Authorization': f'Bearer {ref.agent_token}'}
+        base = ref.agent_endpoint.rstrip('/')
+        try:
+            probe = httpx.get(base + '/', headers=headers, timeout=self.timeout)
+            capabilities = probe.json().get('capabilities')
+            if probe.status_code != 200:
+                raise AdapterError('agent_unavailable', 'Agente indisponível para consultar a suspensão.')
+            if not isinstance(capabilities, list) or 'cloud_suspension_v1' not in capabilities:
+                raise AdapterError('not_implemented', 'Atualize o agente para reconciliar a suspensão cloud.')
+            response = httpx.post(f'{base}/v1/cloud-suspensions/{ref.console_id}/{action}',
+                headers=headers, timeout=self.timeout, json={'target': {
+                    'console_identifier': (ref.settings or {}).get('console_identifier')}, **(payload or {})})
+            result = response.json()
+            if response.status_code == 409:
+                raise AdapterError('suspension_changed', 'A suspensão mudou ou está ocupada; consulte novamente.')
+            if response.status_code != 200 or result.get('ok') is not True or result.get('simulated') is not False:
+                raise AdapterError('suspension_agent_error', 'O agente não confirmou a operação no journal.')
+            data = result.get('data')
+            if not isinstance(data, dict):
+                raise ValueError()
+            if action == 'status':
+                if type(data.get('active')) is not bool:
+                    raise ValueError()
+                if data['active']:
+                    until = data.get('blocked_until')
+                    if (type(until) not in (int, float) or not math.isfinite(until)
+                            or not isinstance(data.get('operation_id'), str) or not data['operation_id']):
+                        raise ValueError()
+                    datetime.fromtimestamp(until, timezone.utc)
+            return self._res(result)
+        except httpx.HTTPError:
+            raise AdapterError('agent_unavailable', 'Agente indisponível; suspensão preservada.') from None
+        except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+            raise AdapterError('suspension_invalid_receipt', 'Resposta inválida do agente; consulte novamente.') from None
 
     def _check(self, ref: ConsoleRef) -> None:
         s = ref.settings or {}

@@ -249,6 +249,47 @@ def posts(rig):
     return [r for r in rig.calls if r.method == 'POST']
 
 
+@pytest.mark.parametrize('reservation_id', ['reservation-1', 'other-reservation'])
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_explicit_release_allows_exactly_one_new_cloud_submission(rig, monkeypatch, reservation_id, confirmed):
+    from consoleagent import cloud_launch
+    monkeypatch.setattr(cloud_launch, 'JOURNAL_DIR', rig.root)
+    monkeypatch.setattr(cloud_launch, 'time', SimpleNamespace(time=rig.clock))
+    with pytest.raises(CloudLaunchError):
+        run(rig, observe=lambda: None)
+    assert len(posts(rig)) == 1
+    with pytest.raises(CloudLaunchError, match='pending'):
+        rig.launcher().open(TITLE, reservation_id=reservation_id, authorized=lambda: True, observe=good)
+    assert len(posts(rig)) == 1
+    status = cloud_launch.suspension(DUID)
+    assert status['active'] is True
+    assert cloud_launch.suspension(DUID, expected=status, request_id='explicit-release')['released']
+    assert len(posts(rig)) == 1  # a liberação em si não envia nada
+    launcher = rig.launcher()
+    if confirmed:
+        assert launcher.open(TITLE, reservation_id=reservation_id, authorized=lambda: True, observe=good)
+    else:
+        with pytest.raises(CloudLaunchError, match='unconfirmed'):
+            launcher.open(TITLE, reservation_id=reservation_id, authorized=lambda: True, observe=lambda: None)
+    assert len(posts(rig)) == 2
+    # Um retry/restart volta à proteção normal, sem reutilizar a liberação.
+    if confirmed:
+        rig.launcher().open(TITLE, reservation_id=reservation_id, authorized=lambda: True, observe=good)
+    else:
+        with pytest.raises(CloudLaunchError, match='pending'):
+            rig.launcher().open(TITLE, reservation_id=reservation_id, authorized=lambda: True, observe=good)
+    assert len(posts(rig)) == 2
+
+
+def test_real_failed_command_stays_terminal_without_resubmission(rig):
+    rig.settings['command'] = 'failed'
+    with pytest.raises(CloudLaunchError, match='command_failed'):
+        run(rig)
+    with pytest.raises(CloudLaunchError, match='command_failed'):
+        run(rig, launcher=rig.launcher())
+    assert len(posts(rig)) == 1
+
+
 def test_completed_and_two_observations_release(rig):
     assert run(rig).title_id == TITLE
     assert len(posts(rig)) == 1

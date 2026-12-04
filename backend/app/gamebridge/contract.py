@@ -87,6 +87,14 @@ class ConsoleStreamingAdapter(ABC):
     def discover_lan(self, ref: ConsoleRef) -> AdapterResult:
         raise AdapterError('not_implemented', 'Pesquisa na rede local indisponível para este método de conexão.')
 
+    def cloud_suspension_status(self, ref: ConsoleRef) -> AdapterResult:
+        """Consulta somente o journal de abertura cloud, sem comandos ao console."""
+        raise AdapterError('not_implemented', 'Consulta de suspensão cloud indisponível para este método.')
+
+    def release_cloud_suspension(self, ref: ConsoleRef, *, expected: dict, request_id: str) -> AdapterResult:
+        """Liberação explícita com recibo; não conecta nem inicia preparo."""
+        raise AdapterError('not_implemented', 'Liberação de suspensão cloud indisponível para este método.')
+
     @abstractmethod
     def pair_console(self, ref: ConsoleRef, code: str | None) -> AdapterResult: ...
     @abstractmethod

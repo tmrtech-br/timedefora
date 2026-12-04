@@ -945,6 +945,18 @@ class ReleaseConsoleIn(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
 
 
+@router.get('/consoles/{cid}/cloud-suspension')
+def cloud_suspension_status(cid: uuid.UUID, p: Principal = Depends(SUPER)):
+    from ..services import cloud_suspension
+    return cloud_suspension.status(cid)
+
+
+@router.post('/consoles/{cid}/cloud-suspension/release')
+def release_cloud_suspension(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
+    from ..services import cloud_suspension
+    return cloud_suspension.release(cid, body.reason, p)
+
+
 @router.post('/consoles/{cid}/release')
 def release_console(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
     with tx(p.user_id) as conn:
