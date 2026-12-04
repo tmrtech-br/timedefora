@@ -7,13 +7,13 @@ import re
 import time as time_mod
 import uuid
 from datetime import date, datetime, time, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
+from pydantic import BaseModel, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from ..config import settings
 from ..core import security, timeutil
@@ -935,6 +935,39 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
                      ('unconfigured', 'unconfigured', cid))
     _release_agent_connection(previous)
     return {'ok': True}
+
+
+class ReleaseConsoleIn(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
+
+
+@router.post('/consoles/{cid}/release')
+def release_console(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        if not one(conn, 'select id from consoles where id=%s and deleted_at is null', (cid,)):
+            raise not_found('Console não encontrado.')
+        if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,)):
+            raise conflict('active_session', 'Não é possível liberar: há uma sessão de jogo em andamento neste console.')
+        ref = console_ref(conn, cid)
+    try:
+        result = get_adapter(ref.method).disconnect(ref)
+    except AdapterError as error:
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                        details={'actor_user_id': p.user_id, 'result': 'failed',
+                                 'error_code': error.code, 'message': error.message})
+        raise AppError(502, error.code or 'agent_unavailable', error.message or 'Agente indisponível para liberar o console.')
+    if not getattr(result, 'ok', False):
+        msg = getattr(result, 'message', '') or 'O agente não confirmou a liberação do console.'
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                        details={'actor_user_id': p.user_id, 'result': 'failed', 'message': msg})
+        raise AppError(502, 'release_failed', msg)
+    with tx(p.user_id) as conn:
+        audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                    details={'actor_user_id': p.user_id, 'result': 'ok',
+                             'message': result.message, 'simulated': bool(result.simulated)})
+    return {'ok': True, 'message': result.message or 'Console liberado.', 'simulated': bool(result.simulated)}
 
 
 class Ps5DiscoveryIn(BaseModel):
