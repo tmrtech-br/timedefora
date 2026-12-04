@@ -454,7 +454,53 @@ class WebRtcHub:
 
     def _close_peer(self, console_id, entry):
         async def close():
-            await asyncio.wait_for(entry['pc'].close(), 5)
+            peer_task = entry.get('peer_close_task')
+            disposal = entry.get('transport_disposal')
+            if disposal is None:
+                if peer_task is None or peer_task.done():
+                    peer_task = entry['peer_close_task'] = asyncio.create_task(entry['pc'].close())
+                    peer_task.add_done_callback(consume)
+                try:
+                    # Nunca interromper close no meio: aiortc mantém um Future
+                    # compartilhado que uma repetição cancelada pode envenenar.
+                    await asyncio.wait_for(asyncio.shield(peer_task), 5)
+                    return
+                except asyncio.TimeoutError:
+                    disposal = entry['transport_disposal'] = asyncio.create_task(dispose())
+                    disposal.add_done_callback(consume)
+                except asyncio.CancelledError:
+                    if not peer_task.cancelled():
+                        raise
+                    raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
+            # Repetições aguardam a MESMA limpeza, sem cancelar ICE.stop quando
+            # ele já marcou state=closed mas ainda está fechando os sockets.
+            await asyncio.wait_for(asyncio.shield(disposal), 5)
+            peer_task.cancel()
+            await asyncio.wait_for(asyncio.shield(asyncio.gather(peer_task, return_exceptions=True)), 5)
+            log.warning('WebRTC console %s: peer descartado após fechar transportes DTLS/ICE.', console_id[:8])
+
+        async def dispose():
+            pc = entry['pc']
+            transports = set()
+            for transceiver in pc.getTransceivers():
+                transports.update((transceiver.sender.transport, transceiver.receiver.transport))
+            if pc.sctp is not None:
+                transports.add(pc.sctp.transport)
+            if not transports:
+                raise RuntimeError('Sem transportes WebRTC para comprovar descarte.')
+            # ICE deve fechar mesmo se o shutdown DTLS ficar preso no envio.
+            results = await asyncio.gather(
+                *(transport.stop() for transport in transports),
+                *(ice.stop() for ice in {transport.transport for transport in transports}),
+                return_exceptions=True)
+            if any(isinstance(result, BaseException) for result in results):
+                raise RuntimeError('Falha ao descartar transportes WebRTC.')
+            pc.remove_all_listeners()
+
+        def consume(task):
+            if not task.cancelled():
+                task.exception()
+
         task = asyncio.create_task(close())
         def finished(task):
             # Preserva falhas para repetição e consome a exceção do fechamento em segundo plano.
