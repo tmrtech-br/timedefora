@@ -94,3 +94,51 @@ def test_owner_list_also_excludes_unlinked_game_with_saved_script(world):
     assert len(relinked) == 1
     assert relinked[0]['game_id'] == str(gid)
     assert relinked[0]['steps'] == ['ps']
+
+
+def test_delete_assignment_hides_game_from_detection_even_with_expired_link_and_preserves_recognition(world):
+    api, _ = admin_api()
+    cid = world['console']['id']
+    gid = world['game']['id']
+    aid = world['assignment']['id']
+
+    with tx() as conn:
+        insert(conn, 'console_game_assignments', {
+            'console_id': cid,
+            'game_id': gid,
+            'starts_at': at(2, 5),
+            'ends_at': at(2, 6),
+            'status': 'active',
+        })
+
+    save_title = api.put(f'/admin/consoles/{cid}/launch-scripts/{gid}/title', json={
+        'title_id': 'PPSA12345',
+        'title_name': 'GTA VI',
+    })
+    assert save_title.status_code == 200, save_title.text
+
+    deleted = api.delete(f'/admin/assignments/{aid}')
+    assert deleted.status_code == 200, deleted.text
+
+    listed = api.get(f'/admin/consoles/{cid}/launch-scripts')
+    assert listed.status_code == 200, listed.text
+    assert listed.json()['games'] == []
+
+    with tx() as conn:
+        saved = one(conn, 'select title_id from game_launch_scripts where console_id=%s and game_id=%s', (cid, gid))
+        assert saved is not None and saved['title_id'] == 'PPSA12345'
+
+    relinked = api.post('/admin/assignments', json={
+        'console_id': str(cid),
+        'game_id': str(gid),
+        'starts_at': at(2, 8).isoformat(),
+        'ends_at': at(2, 10).isoformat(),
+    })
+    assert relinked.status_code == 201, relinked.text
+
+    after_relink = api.get(f'/admin/consoles/{cid}/launch-scripts')
+    assert after_relink.status_code == 200, after_relink.text
+    games = after_relink.json()['games']
+    assert len(games) == 1
+    assert games[0]['game_id'] == str(gid)
+    assert games[0]['title_id'] == 'PPSA12345'

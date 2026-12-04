@@ -24,8 +24,8 @@ def agent_client(guard):
 
 
 @pytest.mark.parametrize('guard,capabilities', [
-    (False, ['strict_pairing_v1', 'ps5_psn_v1']),
-    (True, ['strict_pairing_v1', 'ps5_psn_v1', 'screen_guard']),
+    (False, ['strict_pairing_v1', 'ps5_psn_v1', 'operational_lease_v1']),
+    (True, ['strict_pairing_v1', 'ps5_psn_v1', 'operational_lease_v1', 'screen_guard']),
 ])
 def test_root_capabilities_follow_local_config(guard, capabilities):
     with agent_client(guard) as client:
