@@ -83,7 +83,7 @@ function Room() {
   const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
   const prepBlocked = r.preparation?.status === 'blocked';
-  const prepLabel = prepBlocked ? 'Abertura inconclusiva. Preparação pausada' : /PSN não encontrou o PS4/i.test(prepMessage)
+  const prepLabel = prepBlocked ? 'Preparando o jogo no console' : /PSN não encontrou o PS4/i.test(prepMessage)
     ? 'A PSN ainda não encontrou o console'
     : /conectando ao console|aguardando a imagem|conexão.*console/i.test(prepMessage)
     ? 'Conectando ao console pelo Remote Play'
@@ -138,8 +138,6 @@ function Room() {
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
         <section className="card waiting-card-countdown" style={{ textAlign: 'center' }}>
-          {prepBlocked && <Alert inline kind="warn">Tentativas automáticas suspensas até {dateTime(r.preparation?.retry_at)}. A equipe deve verificar o console.</Alert>}
-          {!r.console_ready && prepMessage && !prepBlocked && <Alert inline kind="warn">{prepMessage}</Alert>}
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
