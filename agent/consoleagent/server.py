@@ -229,6 +229,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             await hub.close(console_id, sid or None)          # vídeo acompanha o controle
         elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
             await hub.close(console_id)
+        if action in ('stream/stop', 'disconnect') and res['ok']:
+            try:
+                current = existing_rt(console_id, body)
+                for alias, runtime in list(runtimes.items()):
+                    if runtime is current:
+                        await hub.confirm_closed(alias, sid or None)
+            except Exception:
+                res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
         return res
 
     async def _webrtc(console_id: str, sid: str, offer: dict, body: dict):
@@ -510,9 +518,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 confirmed = not r or (not r.session_id and not r.streaming
                                        and not (job and job.thread and job.thread.is_alive()))
                 if confirmed:
-                    for alias, current in list(runtimes.items()):
-                        if current is r:
-                            await hub.close(alias)
+                    try:
+                        for alias, current in list(runtimes.items()):
+                            if current is r:
+                                await hub.confirm_closed(alias)
+                    except Exception:
+                        return _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
                     if lease_guard.finish(grant, confirmed=True):
                         result.setdefault('data', {})['operational_cleanup'] = {
                             'generation': grant['generation'], 'binding': grant['binding']}

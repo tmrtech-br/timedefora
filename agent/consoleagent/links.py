@@ -294,6 +294,7 @@ class DirectLink:
         self.receiver = None
         self.error = ''
         self._connection_error = ''
+        self.ps5_lifecycle_enabled = False
 
     # ------------------------------------------------------------ infraestrutura
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
@@ -496,6 +497,7 @@ class DirectLink:
             identity.expected(t)
         _, _, AVReceiver = _rp()
         self.stop()
+        self.ps5_lifecycle_enabled = getattr(t, 'ps5_lifecycle_enabled', False) is True
         profiles = load_profiles()
         dev = self._device(t.host)
         if not dev.is_on:
@@ -568,6 +570,32 @@ class DirectLink:
             except Exception:
                 pass
             self.receiver = None
+
+    def standby(self) -> bool:
+        """PS5 LAN: exige resposta de repouso do mesmo aparelho, nunca só desconexão."""
+        dev = self.device
+        if (self.ps5_lifecycle_enabled is not True or dev is None
+                or dev.host_type != 'PS5' or dev.session is None):
+            return False
+        expected = str(dev.mac_address or '').replace(':', '').replace('-', '').upper()
+        if not expected:
+            return False
+        async def request_and_observe():
+            async with asyncio.timeout(5):
+                await dev.session.async_standby()
+                for attempt in range(3):
+                    status = await dev.async_get_status()
+                    mac = str(status.get('host-id') or '').replace(':', '').replace('-', '').upper()
+                    if status.get('status-code') == 620 and mac == expected:
+                        return True
+                    if attempt < 2:
+                        await asyncio.sleep(.2)
+                return False
+        try:
+            return bool(self._run(request_and_observe(), 6))
+        except Exception:
+            log.warning('Repouso PS5 LAN não confirmado.')
+            return False
 
     # ------------------------------------------------------------ mídia
     def encoded_video_track(self, fallback_track):

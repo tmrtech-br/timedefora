@@ -252,6 +252,7 @@ class WebRtcHub:
         self.video_h264_limit_bitrate = video_h264_limit_bitrate
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
+        self._closing: dict[str, list[dict]] = {}
         self._negotiating: dict[str, asyncio.Lock] = {}
         self.max_kbps = max_kbps
 
@@ -424,12 +425,40 @@ class WebRtcHub:
                 except Exception:
                     pass
 
-        async def _close(pc):
+        self._closing.setdefault(console_id, []).append(e)
+        e['closing_task'] = self._close_peer(console_id, e)
+
+    def _close_peer(self, console_id, entry):
+        async def close():
+            await asyncio.wait_for(entry['pc'].close(), 5)
+        task = asyncio.create_task(close())
+        def finished(task):
+            # Preserva falhas para repetição e consome a exceção do fechamento em segundo plano.
+            if task.cancelled() or task.exception() is not None:
+                log.warning('WebRTC console %s: fechamento pendente.', console_id[:8])
+            else:
+                pending = self._closing.get(console_id, [])
+                if entry in pending:
+                    pending.remove(entry)
+                if not pending:
+                    self._closing.pop(console_id, None)
+        task.add_done_callback(finished)
+        return task
+
+    async def confirm_closed(self, console_id: str, session_id: str | None = None):
+        """Só confirma limpeza após fechar o transporte; falha conserva referência para repetir."""
+        await self.close(console_id, session_id)
+        for entry in list(self._closing.get(console_id, [])):
+            if session_id and entry['session_id'] != session_id:
+                continue
+            task = entry['closing_task']
             try:
-                await asyncio.wait_for(pc.close(), 5)
-            except Exception as err:  # noqa: BLE001 — só registra; a conexão já foi retirada
-                log.warning('WebRTC console %s: fechamento da conexão anterior não terminou (%s)', console_id[:8], err.__class__.__name__)
-        asyncio.ensure_future(_close(e['pc']))
+                await asyncio.shield(task)
+            except (Exception, asyncio.CancelledError):
+                if task.done():
+                    # A tentativa seguinte reaproveita o mesmo peer, sem perder sockets pendentes.
+                    entry['closing_task'] = self._close_peer(console_id, entry)
+                raise
 
     def fps(self, console_id: str) -> float | None:
         e = self.peers.get(console_id)

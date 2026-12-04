@@ -74,6 +74,7 @@ def test_panel_timeout_and_agent_restart_have_no_stale_remote_state(monkeypatch)
 def test_api_cleanup_requests_release_and_retries_unconfirmed_stop(monkeypatch, next_reservation, stop_ok):
     from contextlib import contextmanager
     from types import SimpleNamespace
+    from app.gamebridge.contract import ConsoleRef
     from app.services import sessions
 
     session = dict(id='s1', console_id='c1', reservation_id='r1', agent_cleanup_attempt_until='lease')
@@ -103,7 +104,8 @@ def test_api_cleanup_requests_release_and_retries_unconfirmed_stop(monkeypatch, 
         return SimpleNamespace(ok=stop_ok)
     adapter = SimpleNamespace(revoke_input=lambda *a: None, stop_stream=stop_stream)
     monkeypatch.setattr(sessions, 'tx', transaction)
-    monkeypatch.setattr(sessions, 'console_ref', lambda *a: SimpleNamespace(method='remote_play_native'))
+    monkeypatch.setattr(sessions, 'console_ref', lambda *a: ConsoleRef(
+        console_id='c1', platform_code='PS5', method='remote_play_native'))
     monkeypatch.setattr(sessions, 'get_adapter', lambda *a: adapter)
     monkeypatch.setattr(sessions.agent_audit, 'record', lambda conn, action, *a, **kw: audit.append(action))
     monkeypatch.setattr(sessions.console_power, '_busy', lambda *a: False)

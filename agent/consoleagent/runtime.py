@@ -62,6 +62,7 @@ class Target:
     ps5_psn_authorized: bool = field(default=False, repr=False)
     psn_expected_account: str = field(default='', repr=False)
     ps5_association_revision: tuple = field(default=(), repr=False)
+    ps5_lifecycle_enabled: bool = False
 
     @property
     def direct(self) -> bool:
@@ -130,6 +131,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  ps5_lifecycle_enabled=t.get('ps5_lifecycle_enabled') is True,
                   psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
                   ps5_psn_authorized=bool(native_duid),
                   psn_expected_account=canonical_account, ps5_association_revision=association_revision,

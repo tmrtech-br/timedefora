@@ -40,6 +40,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 'bitrate_kbps': s.get('bitrate_kbps'), 'psn_account_id': str(s.get('psn_account_id') or ''),
                 'psn_device_uid': s.get('psn_device_uid'), 'local_host': ref.internal_host, 'standby_after_session': s.get('standby_after_session', True),
                 'keep_awake_minutes': s.get('keep_awake_minutes', 15)}
+        if ref.platform_code == 'PS5' and route == 'lan':
+            target['ps5_lifecycle_enabled'] = (s.get('central_exclusion_enabled') is True
+                or type(s.get('central_exclusion_generation')) is int)
         if s.get('protected_identity') is True:
             target.update(protected_identity=True, expected_account_id=s.get('expected_account_id') or '')
         if s.get('screen_guard_enabled') is True:
@@ -82,7 +85,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             try:
                 if ps5_admission:
                     from ..services.ps5_psn import association_for_dispatch
-                    association = association_for_dispatch(ref, {'capabilities': capabilities})
+                    association = association_for_dispatch(ref, {'capabilities': capabilities},
+                        {'action': action, 'session_id': (payload or {}).get('session_id')})
                 if action == 'script/test':
                     from ..core.permissions import action_key
                     operation = 'detect' if (payload or {}).get('game', {}).get('detect') else 'test'
@@ -263,7 +267,8 @@ class NativePsnOrLanRemotePlayAdapter(AgentDelegatingAdapter):
     def _call(self, ref, action, payload=None, timeout=None):
         if (action not in ('health', 'disconnect', 'stream/stop', 'input/revoke') and ref.platform_code != 'PS4'
                 and (ref.settings or {}).get('network_route') == 'internet_psn'):
-            if (ref.settings or {}).get('central_exclusion_enabled') is not True:
+            if ((ref.settings or {}).get('central_exclusion_enabled') is not True
+                    and type((ref.settings or {}).get('central_exclusion_generation')) is not int):
                 raise AdapterError('not_implemented',
                     'O transporte nativo via PSN está disponível para PS4.')
         return super()._call(ref, action, payload, timeout)
