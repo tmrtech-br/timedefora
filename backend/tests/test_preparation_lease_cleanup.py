@@ -49,7 +49,7 @@ def test_terminal_preparation_recovers_receipt_and_allows_next_attempt(diagnosti
         if reason in ('failed', 'legacy'):
             conn.execute("update console_preparations set status='failed' where id=%s", (p['id'],))
         if reason in ('expired', 'legacy'):
-            conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+            conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '31 seconds'")
     if reason == 'ended':
         timeutil.set_now(r['ends_at'])
         assert preparation.ensure_now(r['id']) == 'failed'
@@ -157,3 +157,105 @@ def test_receipt_does_not_clear_a_later_claim_of_same_reservation(diagnostic_tra
     with tx() as conn:
         row = conn.execute('select attempts,attempt_until from console_preparations where id=%s', (p['id'],)).fetchone()
         assert row['attempts'] == 2 and row['attempt_until'] is not None
+
+
+def test_async_preparation_survives_repeated_ensure_and_worker_until_ready(diagnostic_transport, monkeypatch):
+    from types import SimpleNamespace
+    from app import worker
+    from app.services import launch_scripts
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    with tx() as conn:
+        conn.execute('update reservations set ends_at=starts_at+interval \'3 minutes\', blocked_until=starts_at+interval \'3 minutes\' where id=%s', (r['id'],))
+    monkeypatch.setattr(preparation, 'grace', lambda *a: timedelta(minutes=3))
+    monkeypatch.setattr(launch_scripts, 'game_payload', lambda conn, cid, game: game)
+    monkeypatch.setattr(worker, '_console_health', lambda *a: None)
+    actions, generations = [], []
+    ready = False
+
+    def asynchronous_agent(url, **kw):
+        action = url.split('/')[-1]
+        actions.append(action)
+        if action == 'prepare':
+            generations.append(kw['json']['operational_lease']['generation'])
+            return SimpleNamespace(status_code=200, json=lambda: dict(ok=ready, simulated=False,
+                message='Jogo pronto.' if ready else 'Preparo em andamento.',
+                data={'running': not ready}))
+        return post(url, **kw)
+
+    monkeypatch.setattr(httpx, 'post', asynchronous_agent)
+    for seconds in (0, 15, 30, 45, 60, 75):
+        timeutil.set_now(r['starts_at']+timedelta(seconds=seconds))
+        assert preparation.ensure_now(r['id']) == 'pending'
+        assert worker.tick()['sessions_started'] == 0
+        assert 'stop' not in actions, 'Preparo assíncrono foi descartado e recebeu stream/stop'
+        with tx() as conn:
+            p = conn.execute('select * from console_preparations where reservation_id=%s', (r['id'],)).fetchone()
+            assert p['status'] == 'pending' and p['attempt_until'] is None
+    ready = True
+    assert preparation.ensure_now(r['id']) == 'ready'
+    assert len(set(generations)) == 1
+    assert 'stop' not in actions
+
+
+def test_running_job_renews_with_null_attempt_until_but_stops_at_deadline(diagnostic_transport, monkeypatch):
+    from app.core.errors import AppError
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter)
+    with tx() as conn:
+        conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
+    timeutil.set_now(r['starts_at']+timedelta(seconds=10))
+    with pytest.raises(AppError):
+        leases.renew_for_agent(old['agent_id'], leases._envelope(old),
+            dict(reservation_id=str(r['id']), job_running=False))
+    operation = dict(reservation_id=str(r['id']), job_running=True)
+    renewed = leases.renew_for_agent(old['agent_id'], leases._envelope(old), operation)
+    assert renewed['generation'] == old['generation']
+    assert renewed['expires_at'] == r['ends_at'].timestamp()
+    timeutil.set_now(r['ends_at'])
+    with pytest.raises(AppError):
+        leases.renew_for_agent(old['agent_id'], renewed, operation)
+
+
+def test_pending_lease_waits_for_expiry_grace_before_cleanup(diagnostic_transport, monkeypatch):
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter)
+    stops = []
+
+    def observed(url, **kw):
+        if url.endswith('/stream/stop'):
+            stops.append(kw['json']['operational_lease']['generation'])
+        return post(url, **kw)
+
+    monkeypatch.setattr(httpx, 'post', observed)
+    with tx() as conn:
+        conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '29 seconds'")
+    assert leases.recover_preparations(r['console_id'])
+    assert not stops
+    with tx() as conn:
+        assert conn.execute('select released_at from operational_leases').fetchone()['released_at'] is None
+        conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '31 seconds'")
+    assert leases.recover_preparations(r['console_id'])
+    assert stops == [old['generation']]
+
+
+def test_running_job_renewal_is_capped_by_preparation_grace(diagnostic_transport):
+    from app.core.errors import AppError
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    with tx() as conn:
+        conn.execute("update reservations set ends_at=starts_at+interval '10 minutes', blocked_until=starts_at+interval '10 minutes' where id=%s", (r['id'],))
+    p, ref, old = open_preparation(w, r, adapter)
+    with tx() as conn:
+        conn.execute('update console_preparations set attempt_until=null where id=%s', (p['id'],))
+    grant = leases._envelope(old)
+    for seconds in (10, 40, 70):
+        timeutil.set_now(r['starts_at']+timedelta(seconds=seconds))
+        grant = leases.renew_for_agent(old['agent_id'], grant,
+            dict(reservation_id=str(r['id']), job_running=True))
+        assert grant['expires_at'] <= (r['starts_at']+timedelta(seconds=90)).timestamp()
+    timeutil.set_now(r['starts_at']+timedelta(seconds=90))
+    with pytest.raises(AppError):
+        leases.renew_for_agent(old['agent_id'], grant, dict(reservation_id=str(r['id']), job_running=True))

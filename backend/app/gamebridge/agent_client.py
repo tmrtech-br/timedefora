@@ -214,13 +214,24 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'test/controls', timeout=30.0))
 
     def prepare_console(self, ref, game):
-        if game.get('reservation_id'):
-            ref.settings['_preparation_reservation_id'] = str(game['reservation_id'])
         # Repassa tudo que o agente usa para abrir o jogo: sem title_id/title_name ele cairia em "Sem roteiro para abrir".
         keys = ('id', 'slug', 'title', 'launch', 'title_id', 'title_name', 'max_tiles', 'settle_seconds', 'reservation_id',
                 'reconnect_timeout_seconds', 'recovery_session_id', 'profile_generation_floor')
-        return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
-                                                            'settings': ref.settings}))
+        key = '_preparation_reservation_id'
+        missing = object()
+        previous = ref.settings.get(key, missing)
+        if game.get('reservation_id'):
+            ref.settings[key] = str(game['reservation_id'])
+        try:
+            return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
+                                                                'settings': ref.settings}))
+        finally:
+            # O vínculo pertence ao dispatch, não à configuração comparada em
+            # _persist_attempt. Preservar a geração efetivamente adquirida.
+            if previous is missing:
+                ref.settings.pop(key, None)
+            else:
+                ref.settings[key] = previous
 
     # Roteiros de abertura (painel): testar no console, acompanhar e capturar a tela para montar o roteiro.
     def script_test(self, ref, game):
