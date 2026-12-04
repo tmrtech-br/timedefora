@@ -80,7 +80,8 @@ def guard_track(track, allowed):
     return track
 
 
-def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None):
+def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None,
+                     get_receiver=None):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
     import av
@@ -94,7 +95,10 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             self.source_metrics = SourceTelemetry() if trace_enabled() else None
             self._source = None
             self._black = None
+            self._received = (None, 0)
+            self._delivered = None
             self.frame_rate = fps if fps in (30, 60) else 30
+            self._source_frame_rate = self.frame_rate
             self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
 
         async def next_timestamp(self):
@@ -110,9 +114,14 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
                 await asyncio.sleep(max(0, self._start + self._timestamp / 90000 - now))
             return self._timestamp, fractions.Fraction(1, 90000)
 
-        def _grab(self):
-            src = get_frame()
-            if self.source_metrics is not None:
+        def _grab(self, receiver=None):
+            if receiver is not None:
+                sequence = self._received[1] if self._received[0] is receiver else 0
+                src, sequence, arrived = receiver.wait_video(sequence)
+                self._received = (receiver, sequence)
+                self._source = (receiver, sequence, arrived) if src is not None else None
+            else:
+                src = get_frame()
                 self._source = source_info(src) if source_info is not None else None
             if src is None:
                 if self._black is None:
@@ -129,21 +138,44 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
             return av.VideoFrame.from_ndarray(arr, format='rgb24'), True
 
-        def _observed_grab(self):
+        def _observed_grab(self, receiver=None):
             started = time.monotonic()
-            result = self._grab()
+            result = self._grab(receiver)
             return result, started, time.monotonic(), self._source
 
         async def recv(self):
-            pts, time_base = await self.next_timestamp()
-            if self.source_metrics is None:
-                frame, real = await asyncio.get_running_loop().run_in_executor(None, self._grab)
-            else:
+            if not hasattr(self, '_start'):
+                self._start = time.monotonic()
+            while True:
+                if self.readyState != 'live':
+                    raise MediaStreamError
+                receiver = get_receiver() if get_receiver is not None else None
+                if not callable(getattr(receiver, 'wait_video', None)):
+                    receiver = None
+                    pts, time_base = await self.next_timestamp()
+                elif self.frame_rate < self._source_frame_rate:
+                    # Preserva o limite negociado (H.264 720p30); lê o slot após a espera.
+                    delay = getattr(self, '_last_sent_at', 0) + 1 / self.frame_rate - time.monotonic()
+                    await asyncio.sleep(max(0, delay))
                 submitted = time.monotonic()
-                (frame, real), started, finished, source = await asyncio.get_running_loop().run_in_executor(None, self._observed_grab)
+                (frame, real), started, finished, source = await asyncio.get_running_loop().run_in_executor(
+                    None, self._observed_grab, receiver)
+                # A conexão pode trocar de receiver enquanto o executor aguarda a chegada.
+                if receiver is None or get_receiver() is receiver:
+                    break
+            if self.readyState != 'live':
+                raise MediaStreamError
+            if receiver is not None:
+                identity = source[:2] if source is not None else None
+                origin = source[2] if source is not None and identity != self._delivered else time.monotonic()
+                pts = max(getattr(self, '_timestamp', -1) + 1, round((origin - self._start) * 90000))
+                self._timestamp, self._delivered = pts, identity
+                time_base = fractions.Fraction(1, 90000)
+            if self.source_metrics is not None:
                 self.source_metrics.record(source, submitted, started, finished, time.monotonic())
             if real:
                 self.sent.append(time.monotonic())
+            self._last_sent_at = time.monotonic()
             frame.pts, frame.time_base = pts, time_base
             return frame
 
@@ -171,7 +203,8 @@ def make_link_video_track(link, max_width: int = 1280):
         return None
 
     return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
-                            fps=getattr(link, 'video_fps', 30), source_info=source_info)
+                            fps=getattr(link, 'video_fps', 30), source_info=source_info,
+                            get_receiver=lambda: getattr(link, 'receiver', None) if link.running else None)
 
 
 def make_audio_track():

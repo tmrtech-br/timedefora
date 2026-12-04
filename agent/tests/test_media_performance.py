@@ -184,6 +184,7 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent(fps):
             await pc.setLocalDescription(await pc.createOffer())
             offer = {'sdp': pc.localDescription.sdp, 'type': 'offer', 'max_kbps': max_kbps}
             receiver = _make_receiver(object)
+            receiver.handle_video(video_frame())
             frequency = (400, 800)[index]
             signal = (12_000 * np.sin(np.arange(960) * 2 * np.pi * frequency / 48_000)).astype(np.int16)
             for _ in range(50):
