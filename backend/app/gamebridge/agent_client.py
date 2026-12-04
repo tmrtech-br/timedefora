@@ -53,13 +53,17 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         from ..services import operational_leases
         from ..core.errors import AppError
         grant = None
+        ps5_admission = (self.method == 'remote_play_native' and ref.platform_code == 'PS5'
+                         and (ref.settings or {}).get('network_route') == 'internet_psn'
+                         and action not in ('health', 'disconnect', 'stream/stop', 'input/revoke'))
+        association = None
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
             guard = (ref.settings or {}).get('screen_guard_enabled') is True
             capabilities = None
             needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
                            and action not in operational_leases.PASSIVE_ACTIONS)
-            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease:
+            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
@@ -69,18 +73,24 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                     supported = (probe.status_code == 200 and isinstance(capabilities, list)
                                  and (not protected or 'strict_pairing_v1' in capabilities)
                                  and (not guard or 'screen_guard' in capabilities)
+                                 and (not ps5_admission or 'ps5_psn_v1' in capabilities)
                                  and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
                 if not supported:
                     raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
             try:
+                if ps5_admission:
+                    from ..services.ps5_psn import association_for_dispatch
+                    association = association_for_dispatch(ref, {'capabilities': capabilities})
                 if action == 'script/test':
                     from ..core.permissions import action_key
                     operation = 'detect' if (payload or {}).get('game', {}).get('detect') else 'test'
                     ref.settings['central_exclusion_job_permission'] = action_key('POST',
                         '/admin/consoles/{console_id}/launch-scripts/{game_id}/'+operation)
                 grant = operational_leases.for_dispatch(ref, action)
+                if ps5_admission and not grant:
+                    raise AdapterError('operation_lease_required', 'Concessão operacional PS5 obrigatória.')
             except AppError as exc:
                 raise AdapterError(exc.code, exc.message) from None
             if grant and not needs_lease:
@@ -94,6 +104,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 if not isinstance(capabilities, list) or operational_leases.CAPABILITY not in capabilities:
                     raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à concessão operacional exigida.')
             body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **(payload or {})})
+            if association is not None:
+                # Payload de chamada não pode substituir a associação validada.
+                body['target'] = self._target(ref) | {'ps5_association': association}
             if grant:
                 body['operational_lease'] = grant
             r = httpx.post(url, json=body,
@@ -238,9 +251,7 @@ class DirectRemotePlayAdapter(AgentDelegatingAdapter):
 
 
 class NativePsnOrLanRemotePlayAdapter(AgentDelegatingAdapter):
-    """New method; currently reuses the existing real LAN DirectLink.
-    Internet PSN is explicitly refused until the independent transport is validated.
-    """
+    """LAN existente e PSN; PS5 exige chave estrita, associação privada e concessão."""
     method = 'remote_play_native'
     label = 'Remote Play nativo'
 
@@ -250,10 +261,11 @@ class NativePsnOrLanRemotePlayAdapter(AgentDelegatingAdapter):
         super()._check(ref)
 
     def _call(self, ref, action, payload=None, timeout=None):
-        if (action != 'health' and ref.platform_code != 'PS4'
+        if (action not in ('health', 'disconnect', 'stream/stop', 'input/revoke') and ref.platform_code != 'PS4'
                 and (ref.settings or {}).get('network_route') == 'internet_psn'):
-            raise AdapterError('not_implemented',
-                'O transporte nativo via PSN está disponível para PS4.')
+            if (ref.settings or {}).get('central_exclusion_enabled') is not True:
+                raise AdapterError('not_implemented',
+                    'O transporte nativo via PSN está disponível para PS4.')
         return super()._call(ref, action, payload, timeout)
 
 

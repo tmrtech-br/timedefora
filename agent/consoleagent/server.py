@@ -168,20 +168,29 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 UUID(str(target['physical_device_id']))
             except (ValueError, TypeError, AttributeError):
                 return _error(422, 'invalid_target', 'Identidade física inválida.')
-            rt(console_id, body, reuse_existing=True)
         if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
-        if body.get('method') == 'remote_play_native' and (body.get('target') or {}).get('route') == 'internet_psn':
-            target = body['target']
-            if action != 'health' and target.get('platform_code', 'PS4') != 'PS4':
-                if action not in ('disconnect', 'stream/stop'):
-                    if target.get('platform_code') != 'PS5' or cfg.ps5_psn_native_enabled is not True:
+        settings = body.get('settings') or {}
+        if not isinstance(settings, dict):
+            return _error(422, 'invalid_target', 'Configuração de destino inválida.')
+        ident = target.get('console_identifier') or settings.get('console_identifier') or body.get('console_identifier') or ''
+        if not isinstance(ident, str):
+            return _error(422, 'invalid_target', 'Destino inválido.')
+        entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
+        route = target.get('route') or settings.get('network_route') or body.get('route') or 'lan'
+        platform = target.get('platform_code') or body.get('platform_code') or entry.get('platform') or 'PS4'
+        if (body.get('method') == 'remote_play_native' or platform == 'PS5') and route == 'internet_psn':
+            if action != 'health' and platform != 'PS4':
+                if action not in ('disconnect', 'stream/stop', 'input/revoke'):
+                    if platform != 'PS5' or cfg.ps5_psn_native_enabled is not True:
                         return _error(501, 'psn_transport_pending', 'O transporte nativo via PSN está disponível para PS4.')
                     try:
+                        if not target.get('ps5_association'):
+                            raise ValueError('Associação backend obrigatória.')
                         target_from(cfg, console_id, body)
                     except ValueError:
-                        return _error(422, 'ps5_local_authorization_required', 'Destino PS5 PSN sem autorização local válida.')
+                        return _error(422, 'ps5_association_required', 'Destino PS5 PSN sem associação backend válida.')
             if action in ('discover', 'pair', 'connect', 'console/prepare') and not target.get('psn_account_id'):
                 return _error(422, 'psn_account_required', 'Vincule uma conta PSN ao PS4 antes de conectar.')
         if action == 'stream/webrtc':
@@ -268,11 +277,13 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(True, 'Pesquisa na rede local concluída.', data={
                 'devices': [{'address': item.address, 'name': item.host_name or ''} for item in found],
             })
-        stopping_ps5 = (action == 'stream/stop' and (body.get('target') or {}).get('platform_code') == 'PS5'
+        stopping_ps5 = (action in ('stream/stop', 'input/revoke', 'health') and (body.get('target') or {}).get('platform_code') == 'PS5'
                         and (body.get('target') or {}).get('route') == 'internet_psn')
         if stopping_ps5:
             r = runtimes.get(console_id)
             if r is None:
+                if action == 'health':
+                    return _result(True, 'Agente online; transporte PS5 PSN não iniciado.')
                 return _result(True, 'Conexão PS5 PSN já encerrada.', 'stopped')
             t = None  # encerramento usa a posse existente, sem reautorizar novas aberturas
         else:

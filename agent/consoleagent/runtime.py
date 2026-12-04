@@ -60,6 +60,8 @@ class Target:
     ps5_cloud_duid: str = field(default='', repr=False)
     psn_device_uid: str = field(default='', repr=False)
     ps5_psn_authorized: bool = field(default=False, repr=False)
+    psn_expected_account: str = field(default='', repr=False)
+    ps5_association_revision: tuple = field(default=(), repr=False)
 
     @property
     def direct(self) -> bool:
@@ -74,19 +76,26 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     ident = (t.get('console_identifier') or settings.get('console_identifier') or body.get('console_identifier') or '').strip()
     entry = cfg.consoles.get(ident) or cfg.consoles.get(console_id) or {}
     platform = t.get('platform_code') or body.get('platform_code') or entry.get('platform') or 'PS4'
-    native_duid, native_account = '', ''
+    native_duid, native_account, canonical_account, association_revision = '', '', '', ()
     if platform == 'PS5' and route == 'internet_psn':
         from remoteplay.psn.native import normalize_duid
         if cfg.ps5_psn_native_enabled is not True:
             raise ValueError('Protótipo PS5 PSN desabilitado na configuração local.')
-        if entry.get('platform') != 'PS5':
+        association = t.get('ps5_association')
+        if association is not None:
+            from remoteplay.psn.native import validate_backend_association
+            native_duid, native_account, canonical_account, association_revision = validate_backend_association(
+                console_id, t, body.get('operational_lease'))
+        elif entry.get('platform') != 'PS5':
             raise ValueError('Plataforma PS5 exige autorização local explícita.')
-        native_duid = normalize_duid(entry.get('psn_device_uid'))
-        native_account = entry.get('psn_account_id')
+        else:
+            native_duid = normalize_duid(entry.get('psn_device_uid'))
+            native_account = entry.get('psn_account_id')
         if not isinstance(native_account, str) or not native_account.strip():
             raise ValueError('Conta PSN exige vínculo local explícito.')
         for source in (t, settings):
-            if 'psn_device_uid' in source and normalize_duid(source['psn_device_uid']) != native_duid:
+            if ('psn_device_uid' in source and not (association is not None and source['psn_device_uid'] is None)
+                    and normalize_duid(source['psn_device_uid']) != native_duid):
                 raise ValueError('DUID divergente da autorização local.')
             if 'psn_account_id' in source and source['psn_account_id'] != native_account:
                 raise ValueError('Conta PSN divergente da autorização local.')
@@ -108,6 +117,8 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     host = entry.get('host') or t.get('host') or body.get('host')
     if not host and route == 'internet_port_forward':
         host = settings.get('public_host')
+    if native_duid:
+        host = None  # PSN nunca usa endereço LAN antigo como fallback.
     try:
         fps = int(t.get('fps') or settings.get('fps') or 30)
     except (TypeError, ValueError):
@@ -121,6 +132,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
                   psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
                   ps5_psn_authorized=bool(native_duid),
+                  psn_expected_account=canonical_account, ps5_association_revision=association_revision,
                   ps5_cloud_duid=str(entry.get('ps5_cloud_duid') or ''),
                   expected_profile_name=str(t.get('expected_profile_name') or ''),
                   profile_version=t.get('profile_version', 0),
@@ -136,7 +148,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
                   psn_account_id=native_account or str(t.get('psn_account_id') or settings.get('psn_account_id') or ''),
                   mac=str(entry.get('mac') or ''), resolution=str(t.get('resolution') or settings.get('resolution') or '720p'),
                   fps=fps, codec=str(t.get('codec') or settings.get('codec') or 'h264'), bitrate_kbps=max(0, bitrate),
-                  local_host=str(entry.get('host') or t.get('local_host') or (host if route in DIRECT_ROUTES else '') or '').strip())
+                  local_host='' if native_duid else str(entry.get('host') or t.get('local_host') or (host if route in DIRECT_ROUTES else '') or '').strip())
 
 
 @dataclass
@@ -416,7 +428,8 @@ class ConsoleRuntime:
 
     @staticmethod
     def _connection_identity(t: Target) -> tuple:
-        native = (t.psn_device_uid, t.ps5_psn_authorized) if t.platform == 'PS5' and t.route == 'internet_psn' else ()
+        native = (t.psn_device_uid, t.ps5_psn_authorized, t.psn_expected_account,
+                  t.ps5_association_revision) if t.platform == 'PS5' and t.route == 'internet_psn' else ()
         return (t.console_id, t.route, t.host, t.platform, t.identifier,
                 t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
                 t.resolution, t.fps, t.codec, t.bitrate_kbps,
