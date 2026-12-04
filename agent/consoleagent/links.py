@@ -911,7 +911,13 @@ async def _shutdown_device(dev) -> None:
 
 def _log_psn_end_safe(task):
     if not task.cancelled() and task.exception() is not None:
-        log.warning('Protótipo PS5 PSN: conexão encerrada (%s).', type(task.exception()).__name__)
+        # Só rótulos fechados e nomes de classe: a mensagem pode carregar dados da conta ou da rede.
+        from remoteplay.psn.negotiation import STAGE_LABELS
+        error = task.exception()
+        stage = getattr(error, 'stage', None)
+        cause = error.__cause__
+        log.warning('Protótipo PS5 PSN: conexão encerrada (%s) etapa=%s causa=%s.', type(error).__name__,
+                    stage if stage in STAGE_LABELS else '-', type(cause).__name__ if cause else '-')
 
 
 _REFUSALS = {
