@@ -77,7 +77,18 @@ def test_disabled_rejects_expired_ended_or_unleased_session(monkeypatch, private
 
 
 @pytest.mark.parametrize('code', ['not_implemented', 'not_configured', 'invalid_session', 'agent_unreachable'])
-def test_cleanup_error_never_declares_console_free(monkeypatch, code):
+@pytest.mark.parametrize('platform,method,enabled,generation,requires_confirmation', [
+    ('PS4', 'remote_play_native', False, None, False),
+    ('PS4', 'remote_play_native', True, None, False),
+    ('PS5', 'remote_play_native', False, None, False),
+    ('PS5', 'remote_play_native', True, None, True),
+    ('PS5', 'remote_play_native', False, 7, True),
+    ('PS4', 'unconfigured', False, None, False),
+    ('PS5', 'unconfigured', False, None, False),
+    ('PS5', 'unconfigured', False, 7, True),
+])
+def test_cleanup_error_preserves_legacy_unless_confirmation_required(
+        monkeypatch, code, platform, method, enabled, generation, requires_confirmation):
     session = dict(id='s', console_id='c', reservation_id='r', agent_cleanup_attempt_until='attempt')
     finished = []
     class Connection:
@@ -92,10 +103,14 @@ def test_cleanup_error_never_declares_console_free(monkeypatch, code):
     def stop(*a, **kw):
         raise AdapterError(code, 'falha simulada')
     monkeypatch.setattr(sessions, 'tx', tx)
-    monkeypatch.setattr(sessions, 'console_ref', lambda *a: NS(method='remote_play_native'))
+    ref = NS(platform_code=platform, method=method, settings={
+        'central_exclusion_enabled': enabled, 'central_exclusion_generation': generation})
+    monkeypatch.setattr(sessions, 'console_ref', lambda *a: ref)
     monkeypatch.setattr(sessions, 'get_adapter', lambda *a: NS(revoke_input=lambda *a: None, stop_stream=stop))
     monkeypatch.setattr(sessions.agent_audit, 'record', lambda *a, **kw: None)
     monkeypatch.setattr(sessions.console_power, '_busy', lambda *a: False)
     monkeypatch.setattr(sessions, 'should_standby', lambda *a: False)
     sessions._cleanup_agent('s')
-    assert not finished
+    expected_finished = not requires_confirmation and (
+        method == 'unconfigured' or code in ('not_implemented', 'not_configured', 'invalid_session'))
+    assert bool(finished) is expected_finished

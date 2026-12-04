@@ -366,6 +366,12 @@ def _cleanup_agent(session_id):
         # Reserva futura pode evitar repouso, mas não precisa reter o Uso remoto.
         # O agente preserva uma sessão/preparo pago que já assumiu o hardware.
         keep_connected = bool(successor)
+    settings = ref.settings or {}
+    requires_confirmation = (
+        type(settings.get('central_exclusion_generation')) is int
+        or (ref.platform_code == 'PS5' and settings.get('central_exclusion_enabled') is True))
+    if ref.method == 'unconfigured' and requires_confirmation:
+        return  # Desconfigurar o console não confirma o fechamento da concessão anterior.
     if ref.method != 'unconfigured':
         try:
             adapter = get_adapter(ref.method)
@@ -378,7 +384,8 @@ def _cleanup_agent(session_id):
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
                                    console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
-            return  # erro de contrato/configuração também não comprova limpeza
+            if requires_confirmation or error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
+                return
     with tx() as conn:
         agent_audit.record(conn, 'agent.stop.finished', 'game_sessions', session_id,
                            console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
