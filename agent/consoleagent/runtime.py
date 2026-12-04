@@ -1140,6 +1140,14 @@ class ConsoleRuntime:
         j.data['cloud_launch'] = error.reason
         if error.blocked_until is not None:
             j.data['cloud_blocked_until'] = error.blocked_until
+            from datetime import datetime, timezone
+            until = datetime.fromtimestamp(error.blocked_until, timezone.utc).astimezone()
+            raise Fail(
+                'Não foi possível confirmar se o jogo abriu no PS5. '
+                'A equipe deve verificar a tela do console. '
+                f'As tentativas automáticas estão suspensas até {until:%d/%m/%Y às %H:%M} '
+                '(horário local). Aguarde esse horário antes de tentar novamente.'
+            ) from None
         raise Fail(str(error)) from None
 
     def _save_cloud_diagnostic(self, reason, image):

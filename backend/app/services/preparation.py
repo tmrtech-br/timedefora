@@ -65,11 +65,21 @@ def deadline(conn, r: dict):
     return min(r['ends_at'], r['starts_at'] + grace(conn, r['console_id']))
 
 
-def public_message(message: str | None) -> str:
+def _cloud_pause_message(until: datetime | None = None) -> str:
+    pause = (f'As tentativas automáticas estão suspensas até {timeutil.fmt(until)} (horário local). '
+             'Aguarde esse horário antes de tentar novamente.' if until is not None
+             else 'As tentativas automáticas estão suspensas. Aguarde a verificação da equipe.')
+    return ('Não foi possível confirmar se o jogo abriu no PS5. '
+            f'A equipe deve verificar a tela do console. {pause}')
+
+
+def public_message(message: str | None, *, retry_at: datetime | None = None) -> str:
     """Vocabulário fixo: nunca devolver OCR, endereço, identidade ou erro bruto."""
     text = (message or '').casefold()
     if not text:
         return ''
+    if CLOUD_PAUSED.casefold() in text:
+        return _cloud_pause_message(retry_at)
     if 'tela não reconhecida' in text or 'tela inicial não reconhecida' in text:
         return 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.'
     if 'perfil' in text:
@@ -253,7 +263,7 @@ def _finish(conn, r, p, adapter, res, error, n):
         except (ValueError, OverflowError, OSError):
             until = None
         if until is not None and until > n:
-            msg = f'{CLOUD_PAUSED} até {until.isoformat()}. A equipe deve verificar o console.'
+            msg = f'{CLOUD_PAUSED}. {_cloud_pause_message(until)}'
             conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
                          (msg, until, p['id']))
             notify_staff(conn, 'staff_incident', {'incidente': 'Abertura cloud inconclusiva', 'detalhe': msg},

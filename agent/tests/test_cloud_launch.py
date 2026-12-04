@@ -84,6 +84,68 @@ def good():
     return Presence(True, TITLE, 'Jogo fictício', 'psn_app')
 
 
+@pytest.mark.parametrize('detect', [False, True])
+@pytest.mark.parametrize('lines', [
+    ['Configurações de exibição',
+     'Vamos fazer alguns ajustes com base na sua televisão e na luz ambiente.',
+     'Fique em frente à televisão...', 'Iniciar', 'Selecionar'],
+    ['Configurações', 'Settings', 'Confirmar', 'Confirm', 'Cancelar', 'Cancel'],
+])
+def test_cloud_accepts_game_setup_after_matching_presence(runtime_rig, rig, monkeypatch, detect, lines):
+    r = runtime_rig
+    if detect:
+        r.job.reservation_id = ''
+        r.game.update(detect=True, force=True)
+    monkeypatch.setattr(r.vision, 'read_text', lambda *a: lines)
+    r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['title_id'] == TITLE
+    assert len(posts(rig)) == 1
+
+
+@pytest.mark.parametrize('lines', [
+    'Erro', 'Error', 'Aviso', 'Warning', 'Atenção', 'Attention', 'PlayStation Store',
+    'Licença', 'License', 'Biblioteca', 'Game library', 'Selecionar perfil',
+    'Switch user', 'Quem está usando este controle?', 'Desligar', 'Turn off',
+    'Modo de repouso', 'Centro de controle', 'Central de controle', 'Control center',
+    'Jogador se conectou pelo uso remoto.', 'Menu do PS5',
+    ['Troféus', 'Configurações', 'Energia'],
+])
+def test_cloud_still_rejects_system_signals(runtime_rig, monkeypatch, lines):
+    from consoleagent.standard_flow import ps5_cloud_observation
+    r = runtime_rig
+    lines = [lines] if isinstance(lines, str) else lines
+    monkeypatch.setattr(r.vision, 'read_text', lambda *a: [*lines, 'Confirmar', 'Cancelar'])
+    assert ps5_cloud_observation(SimpleNamespace(read=good), TITLE, 'Jogo fictício',
+                                 lambda: r.frame.image, lambda: True) is None
+
+
+def test_cloud_filter_preserves_home_policy_and_ps4_classification():
+    from consoleagent.vision import PS5_HOME_BLOCKED
+    from consoleagent.screen_guard import classify_screen
+    lines = ['Configurações de exibição', 'Iniciar', 'Selecionar']
+    assert {'configuracoes', 'settings', 'confirmar', 'confirm', 'cancelar', 'cancel'} <= set(PS5_HOME_BLOCKED)
+    assert classify_screen(lines, 'Jogo fictício') == 'TELA_DE_SISTEMA'
+    assert classify_screen(lines, 'Jogo fictício', platform='PS5') == 'DESCONHECIDA'
+
+
+def test_cloud_failure_is_plain_portuguese_with_local_deadline(runtime_rig):
+    from datetime import datetime, timezone
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    until = datetime(2026, 12, 5, 1, 10, tzinfo=timezone.utc)
+    error = CloudLaunchError('unconfirmed', sent=True, blocked_until=until.timestamp())
+    with pytest.raises(Fail) as failure:
+        r.runtime._cloud_failure(r.job, error)
+    message = str(failure.value)
+    assert 'Não foi possível confirmar se o jogo abriu' in message
+    assert 'A equipe deve verificar a tela do console' in message
+    assert until.astimezone().strftime('%d/%m/%Y às %H:%M') in message
+    assert 'horário local' in message
+    assert 'unconfirmed' not in message and until.isoformat() not in message
+    assert r.job.data['cloud_launch'] == 'unconfirmed'
+    assert r.job.data['cloud_blocked_until'] == until.timestamp()
+
+
 @pytest.mark.parametrize('reason', ['presenca', 'offline', 'titulo_divergente', 'sem_nome',
                                   'frame', 'tela_home', 'palavra_bloqueada', 'perfil'])
 def test_observation_reports_only_fixed_reason(runtime_rig, monkeypatch, reason, caplog):
@@ -129,7 +191,7 @@ def test_runtime_quarantine_exports_deadline_and_saves_diagnostic(runtime_rig, r
     r = runtime_rig
     monkeypatch.setattr(r.vision, 'read_text', lambda *a: ['licença SEGREDO-OCR'])
     monkeypatch.setattr(r.runtime, '_save_cloud_diagnostic', lambda reason, image: image.save(tmp_path / f'{reason}.png'))
-    with pytest.raises(Fail, match='tentativas automáticas suspensas'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
     assert r.job.data['cloud_blocked_until'] == 660
     assert (tmp_path / 'palavra_bloqueada.png').is_file()
@@ -511,13 +573,14 @@ def test_runtime_never_calls_ocr_after_uncertain_post(rig, runtime_rig, monkeypa
     monkeypatch.setattr(r.flow, 'open_game', lambda *a, **k: pytest.fail('fallback depois de POST'))
     with pytest.raises(Fail):
         r.runtime._open_game(r.target, r.job, r.game)
-    with pytest.raises(Fail, match='pending'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'pending'
     assert len(posts(rig)) == 1
 
 
 @pytest.mark.parametrize('kind,lines,video', [
-    ('home', [], True), ('control', [], True), ('other', ['Configurações'], True),
+    ('home', [], True), ('control', [], True), ('other', ['Configurações', 'Troféus', 'Energia'], True),
     ('other', ['Quem está usando este controle?'], True), ('other', [], False)])
 def test_presence_without_safe_video_cannot_release(rig, runtime_rig, monkeypatch, kind, lines, video):
     from consoleagent.runtime import Fail
@@ -694,8 +757,9 @@ def test_recognition_requires_name_from_presence(rig, runtime_rig, monkeypatch):
     r.game.update(detect=True, force=True)
     monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: SimpleNamespace(
         read=lambda: Presence(True, TITLE)))
-    with pytest.raises(Fail, match='unconfirmed'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'unconfirmed'
     assert len(posts(rig)) == 1
 
 
@@ -755,8 +819,9 @@ def test_runtime_reports_wrong_title_only_at_deadline(rig, runtime_rig, monkeypa
     r = runtime_rig
     monkeypatch.setattr(presence_app, 'AppPresence', lambda *a: SimpleNamespace(
         read=lambda: Presence(True, 'PPSA99999')))
-    with pytest.raises(Fail, match='wrong_title'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'wrong_title'
     assert rig.clock.now == 60 and len(posts(rig)) == 1
 
 
@@ -855,6 +920,7 @@ def test_pending_command_blocks_even_when_cloud_path_is_ineligible(rig, runtime_
         r.game['launch'] = {'steps': ['cross']}
     monkeypatch.setattr(r.runtime, '_standard_open', lambda *a: pytest.fail('Pendência impede navegação'))
     monkeypatch.setattr(runtime_module, 'run_pad_steps', lambda *a, **k: pytest.fail('Pendência impede roteiro'))
-    with pytest.raises(Fail, match='pending'):
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
         r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'pending'
     assert len(rig.calls) == calls_before
