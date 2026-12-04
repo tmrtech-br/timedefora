@@ -2,7 +2,7 @@
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { CONSOLE_TESTS as TESTS, ProgressModal } from '@/components/admin/ProgressModal';
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, CalendarClock, Check, Eraser, FlaskConical, Gamepad2, History, Link2, LockKeyhole, Radio, Rocket, ScanSearch, Trash2, Wrench,
   type LucideIcon,
@@ -131,7 +131,6 @@ function formatAssignmentError(error: unknown): string {
 
 function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string; onChange: () => void }) {
   const { me } = useAuth();
-  const activeTab = useContext(ActiveTab);
   const [confirm, confirmDialog] = useConfirm();
   const [window, setWindow] = useState(EMPTY_WINDOW);
   // Remonta o formulário após salvar: zera o estado "tocado" dos campos obrigatórios.
@@ -141,20 +140,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   const [now] = useState(() => new Date().toISOString());
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
   const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
-  const launchScripts = useApi<{ games: { game_id: string; title: string; title_id: string | null }[] }>(`/admin/consoles/${c.id}/launch-scripts`);
   const { run, msg, busy } = useAction();
-  const wasActive = useRef(activeTab === 'Vínculo de jogos');
-  const reloadLaunchScripts = launchScripts.reload;
   useEffect(() => { setLinkError(null); }, [c.id]);
-  useEffect(() => {
-    const isActive = activeTab === 'Vínculo de jogos';
-    if (isActive && !wasActive.current) void reloadLaunchScripts();
-    wasActive.current = isActive;
-  }, [activeTab, reloadLaunchScripts]);
-  const activeGameIds = new Set((assignments.data ?? []).map((a) => a.game_id));
-  const unlinkedRecognized = assignments.data && launchScripts.data
-    ? launchScripts.data.games.filter((g) => Boolean(g.title_id) && !activeGameIds.has(g.game_id))
-    : [];
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
@@ -191,11 +178,6 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       <div><button className="btn primary" disabled={busy || linking || !window.game_id || !validWindow}>Vincular jogo</button></div>
       {linkError && <Alert inline kind="error">{linkError}</Alert>}
     </form>
-    {unlinkedRecognized.length > 0 && <Alert inline kind="info">
-      <span><b>Jogos reconhecidos sem vínculo ativo/futuro:</b>{' '}
-        {unlinkedRecognized.map((g) => `${g.title} (${g.title_id})`).join(', ')}.{' '}
-        Reconhecer o jogo em “Detectar jogo no console” não cria vínculo na agenda — use o formulário acima para vincular um período.</span>
-    </Alert>}
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => r.game_title ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
         ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy || linking}
