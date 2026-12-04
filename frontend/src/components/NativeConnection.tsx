@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field } from '@/components/ui';
 import { post } from '@/lib/api';
 
@@ -55,7 +56,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       if (generation.current === request) setLoading(false);
     }
   }
-  return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, gridColumn: '1 / -1' }}>
+  return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
     <Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); set('network_route', e.target.value); }}>
       <option value="lan">Mesma rede (LAN)</option><option value="internet_psn">Outra rede (PSN)</option>
     </select></Field>
@@ -68,8 +69,10 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
     {ps5 && <>
-      <p className="small muted">Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>
-      <div><button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button></div>
+      <div className="stack" style={{ gap: 6 }}>
+        <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>
+        <div><button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button></div>
+      </div>
       {error && <Alert inline kind="error">{error}</Alert>}
       {result?.context === context && !options.length && <p role="status">Nenhum console PS5 disponível nesta conta.</p>}
       {!!options.length && <Field label="Console PS5 da conta"><select value={optionId} onChange={e => onSelect(e.target.value)}>
@@ -90,6 +93,11 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       <Field label="Taxa de vídeo (kbps)"><input type="number" min={1500} max={15000} value={Number(value.bitrate_kbps || 6000)} onChange={e => set('bitrate_kbps', Number(e.target.value))} /></Field>
     </div>}
     <Field label="Manter ligado se houver reserva em (min)"><input type="number" min={0} max={240} value={Number(value.keep_awake_minutes ?? 15)} onChange={e => set('keep_awake_minutes', Number(e.target.value))} /></Field>
-    <label><input type="checkbox" role="switch" className="switch" checked={value.standby_after_session !== false} onChange={e => set('standby_after_session', e.target.checked)} /> Colocar o console em repouso quando ninguém for usar</label>
+    <div className="console-toggle">
+      <label className={switchStyles.switchRow}>
+        <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={value.standby_after_session !== false} onChange={e => set('standby_after_session', e.target.checked)} />
+        Colocar o console em repouso quando ninguém for usar
+      </label>
+    </div>
   </fieldset>;
 }
