@@ -93,6 +93,17 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn
 
+    def existing_rt(console_id: str, body: dict) -> ConsoleRuntime | None:
+        """Resolve a posse fisica existente sem criar transporte ou reautorizar abertura."""
+        with runtime_lock:
+            physical_id = (body.get('target') or {}).get('physical_device_id')
+            physical_id = str(UUID(str(physical_id))) if physical_id else None
+            r = physical_runtimes.get(physical_id) if physical_id else None
+            r = r or runtimes.get(console_id)
+            if r is not None:
+                runtimes[console_id] = r
+            return r
+
     def rt(console_id: str, body: dict, *, reuse_existing: bool = False) -> ConsoleRuntime:
         method = body.get('method')
         route = (body.get('target') or {}).get('route')
@@ -199,7 +210,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         peer = hub.peers.get(console_id) if action == 'disconnect' else None
         stop_context = None
         if action in ('stream/stop', 'disconnect'):
-            current = runtimes.get(console_id)
+            current = existing_rt(console_id, body)
             job = current.job if current else None
             stop_context = dict(console_id=console_id, slug=job.game_slug if job else '',
                                 reservation_id=body.get('reservation_id') or (job.reservation_id if job else ''),
@@ -261,7 +272,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
 
     def handle(console_id: str, action: str, body: dict):
         if action == 'disconnect':
-            current = runtimes.get(console_id)
+            current = existing_rt(console_id, body)
             if current is not None and not current.disconnect_if_idle():
                 return _result(False, 'Há uma sessão de jogo em andamento neste console.', 'streaming')
             return _result(True, 'Conexão com o console encerrada e controle removido.', 'stopped')
@@ -279,12 +290,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             })
         stopping_ps5 = (action in ('stream/stop', 'input/revoke', 'health') and (body.get('target') or {}).get('platform_code') == 'PS5'
                         and (body.get('target') or {}).get('route') == 'internet_psn')
-        if stopping_ps5:
-            r = runtimes.get(console_id)
+        if stopping_ps5 or action in ('stream/stop', 'input/revoke'):
+            r = existing_rt(console_id, body)
             if r is None:
                 if action == 'health':
                     return _result(True, 'Agente online; transporte PS5 PSN não iniciado.')
-                return _result(True, 'Conexão PS5 PSN já encerrada.', 'stopped')
+                return _result(True, 'Conexão já encerrada.', 'stopped')
             t = None  # encerramento usa a posse existente, sem reautorizar novas aberturas
         else:
             t = target_from(cfg, console_id, body)
@@ -485,6 +496,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
             if console_id not in lease_tasks:
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
+            if cleanup:
+                existing_rt(console_id, body)
             if cleanup and not lease_guard.live(console_id):
                 try:
                     await expire_operation(console_id)
@@ -492,7 +505,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return _result(False, 'Limpeza da concessão pendente.', 'error')
             result = await execute_command(console_id, action, request)
             if cleanup and isinstance(result, dict) and result.get('ok') is True:
-                r = runtimes.get(console_id)
+                r = existing_rt(console_id, body)
                 job = r.job if r else None
                 confirmed = not r or (not r.session_id and not r.streaming
                                        and not (job and job.thread and job.thread.is_alive()))

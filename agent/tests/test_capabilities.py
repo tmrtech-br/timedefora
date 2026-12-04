@@ -52,7 +52,7 @@ def test_ps5_psn_contract_is_announced_independently_of_bench(bench_enabled):
     # O anúncio não autoriza destinos nem altera as guardas do protótipo.
     assert response.status_code == (422 if bench_enabled else 501)
     assert response.json()['code'] == (
-        'ps5_local_authorization_required' if bench_enabled else 'psn_transport_pending')
+        'ps5_association_required' if bench_enabled else 'psn_transport_pending')
 
 
 @pytest.mark.parametrize('explicit_backend', [False, True])
