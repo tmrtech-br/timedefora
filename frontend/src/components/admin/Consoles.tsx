@@ -804,6 +804,8 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
 }
 
 export default function Consoles({ registration = false }: { registration?: boolean }) {
+  const { me } = useAuth();
+  const isSuperadmin = Boolean(me?.roles.includes('superadmin'));
   const list = useApi<AdminConsole[]>('/admin/consoles', 20000);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminConsole | null>(null);
@@ -822,12 +824,32 @@ export default function Consoles({ registration = false }: { registration?: bool
     if (ok) { if (sel === delC.id) { setSel(null); setDetail(null); } setDelC(null); list.reload(); }
   }
   const askDelete = (x: { id: string; code: string; name: string }) => { setDelTyped(''); setDeleteReason(''); setDelC(x); };
+  const [releaseC, setReleaseC] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [releaseReason, setReleaseReason] = useState('');
+  const release_ = useAction();
+  async function confirmRelease() {
+    if (!releaseC || releaseReason.trim().length < 10) return;
+    const ok = await release_.run(
+      async () => {
+        await post(`/admin/consoles/${releaseC.id}/release`, { reason: releaseReason.trim() });
+        return true;
+      },
+      `Console ${releaseC.name} liberado.`,
+    );
+    if (ok) {
+      if (detail && detail.id === releaseC.id) void load(releaseC.id);
+      setReleaseC(null);
+      list.reload();
+    }
+  }
+  const askRelease = (x: { id: string; code: string; name: string }) => { setReleaseReason(''); setReleaseC(x); };
   useEffect(() => { if (sel) load(sel); }, [sel]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
       {msg}
       {!delC && del_.msg}
+      {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
       <section className="card"><h2>Consoles cadastrados</h2><DataTable rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
@@ -836,6 +858,7 @@ export default function Consoles({ registration = false }: { registration?: bool
         ['Ações', (r) => <div className="row">
           <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
           <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
+          {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
           <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
@@ -856,6 +879,20 @@ export default function Consoles({ registration = false }: { registration?: bool
             <div className="row"><button className="btn danger" disabled={del_.busy || delTyped !== delC.code || deleteReason.trim().length < 3} onClick={confirmDelete}>Excluir console</button>
               <button className="btn" onClick={() => setDelC(null)}>Cancelar</button></div>
             {del_.msg}
+          </div>
+        </Modal>)}
+      {releaseC && (
+        <Modal title="Liberar console" onClose={() => setReleaseC(null)}>
+          <div className="stack">
+            <p style={{ margin: 0 }}>Confirmar liberação de conexão e trava operacional de <b>{releaseC.name}</b> ({releaseC.code})? Só prossegue se não houver sessão de jogo em andamento e se o agente confirmar o encerramento.</p>
+            <Field label="Motivo da liberação (10 a 500 caracteres)" required>
+              <textarea minLength={10} maxLength={500} value={releaseReason} onChange={(e) => setReleaseReason(e.target.value)} />
+            </Field>
+            <div className="row">
+              <button type="button" className="btn primary" disabled={release_.busy || releaseReason.trim().length < 10} onClick={confirmRelease}>Confirmar liberação</button>
+              <button type="button" className="btn" disabled={release_.busy} onClick={() => setReleaseC(null)}>Cancelar</button>
+            </div>
+            {release_.msg}
           </div>
         </Modal>)}
     </div>
