@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.db import one, tx
+from app.core import timeutil
+from app.core.db import insert, one, tx
 from app.gamebridge.contract import AdapterError, AdapterResult
 from app.gamebridge.registry import _ADAPTERS
 from app.services import sessions
@@ -22,7 +23,46 @@ def _audit_for_release(console_id):
         )
 
 
-def test_release_console_success(world, monkeypatch):
+def _console_for_platform(world, platform_code: str):
+    if platform_code == 'PS5':
+        return world['console']
+    now = timeutil.now()
+    with tx() as conn:
+        plat = one(conn, 'select id from platforms where code=%s', (platform_code,))
+        assert plat is not None
+        console = insert(
+            conn,
+            'consoles',
+            {
+                'code': f'{platform_code}-01',
+                'name': f'{platform_code} nº 01',
+                'platform_id': plat['id'],
+                'status': 'online',
+                'agent_id': world['agent']['id'],
+            },
+        )
+        insert(
+            conn,
+            'console_connection_configs',
+            {
+                'console_id': console['id'],
+                'method': 'simulated',
+                'agent_id': world['agent']['id'],
+                'connection_status': 'online',
+                'video_validated_at': now,
+                'audio_validated_at': now,
+                'control_validated_at': now,
+                'heartbeat_validated_at': now,
+                'validated_at': now,
+            },
+        )
+        conn.execute('update consoles set is_published=true where id=%s', (console['id'],))
+        return console
+
+
+@pytest.mark.parametrize('platform_code', ['PS4', 'PS5'])
+def test_release_console_success(world, monkeypatch, platform_code):
+    console = _console_for_platform(world, platform_code)
     api, chefe = admin_api('super_release', role='superadmin')
     called = []
     adapter = _ADAPTERS['simulated']
@@ -33,13 +73,13 @@ def test_release_console_success(world, monkeypatch):
         return orig_disconnect(ref)
 
     monkeypatch.setattr(adapter, 'disconnect', spy_disconnect)
-    reason = 'Console travado após queda de energia'
-    res = api.post(f"/admin/consoles/{world['console']['id']}/release", json={'reason': reason})
+    reason = f'Console {platform_code} travado após queda de energia'
+    res = api.post(f"/admin/consoles/{console['id']}/release", json={'reason': reason})
     assert res.status_code == 200, res.text
     assert res.json()['ok'] is True
-    assert called == [str(world['console']['id'])]
+    assert called == [str(console['id'])]
 
-    audit = _audit_for_release(world['console']['id'])
+    audit = _audit_for_release(console['id'])
     assert audit is not None
     assert str(audit['actor_user_id']) == str(chefe['id'])
     assert audit['reason'] == reason
