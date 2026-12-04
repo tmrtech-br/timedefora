@@ -67,7 +67,14 @@ class ControlChannel:
     completos renovam o lease de 350 ms e reparam perda/reordenação UDP.
     Clientes legados mantêm transições de botão na fila limitada.
     """
-    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64):
+    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None):
+        self.control_trace = control_trace
+        self.trace_export_error = False
+        if control_trace is not None:
+            import os
+            from pathlib import Path
+            self.trace_directory = os.environ.get('CONTROL_TRACE_DIR') or str(
+                Path(__file__).resolve().parents[3] / 'output' / 'control-traces')
         self.callback = callback
         self.queue = asyncio.Queue(maxsize=max(1, min(max_queue, 64)))
         self.max_rate = max(1, min(max_rate, 120))
@@ -114,6 +121,8 @@ class ControlChannel:
             if seq <= self.last_seq.get(key, 0):
                 return False
             self.last_seq[key] = seq
+        if self.control_trace is not None:
+            self.control_trace.receive(command, seq)
         self.last_received = now
         command['_received_at'] = now
         if command['type'] == 'state':
@@ -207,9 +216,21 @@ class ControlChannel:
                 self.queue.get_nowait()
                 self.queue.task_done()
             self.pending.clear()
+            await self._finish_trace()
 
     async def stop(self):
         self.closed = True
+        if self.control_trace is not None:
+            self.control_trace.close()
         if self.worker:
             await asyncio.shield(self.worker)
             self.worker = None
+
+        await self._finish_trace()
+
+    async def _finish_trace(self):
+        if self.control_trace is not None:
+            try:
+                await asyncio.to_thread(self.control_trace.export, self.trace_directory)
+            except OSError:
+                self.trace_export_error = True

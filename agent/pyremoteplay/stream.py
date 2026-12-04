@@ -121,11 +121,19 @@ class RPStream:
             if self._failed or self.transport is None or self.transport.is_closing():
                 self._fail()
                 raise ConnectionError('Queda de conexão Remote Play: transporte fechado.')
+            trace = getattr(data, 'control_trace', None)
+            if trace is not None:
+                trace.sent(data.control_metadata, 2)
             try:
                 self.transport.sendto(data, addr)
             except Exception as error:
+                if trace is not None:
+                    trace.sent(data.control_metadata, 4)
                 self._fail()
                 raise ConnectionError('Queda de conexão Remote Play: falha no envio de dados.') from error
+
+            if trace is not None:
+                trace.sent(data.control_metadata, 3)
 
         def close(self):
             """Close Protocol"""
@@ -151,6 +159,7 @@ class RPStream:
         is_test=False,
         cb_stop=None,
     ):
+        self.control_trace = None
         self._host = session.host
         self._port = STREAM_PORT if not is_test else TEST_STREAM_PORT
         self._session = session
@@ -298,7 +307,11 @@ class RPStream:
             state=state,
             host_type=self._session.type,
         )
-        self.send(msg.bytes(self._cipher, True))
+        trace = getattr(self, "control_trace", None)
+        if trace is None:
+            self.send(msg.bytes(self._cipher, True))
+        else:
+            self.send(msg.bytes(self._cipher, True, control_trace=trace))
 
     def send_congestion(self, received: int, lost: int):
         """Send congestion packet."""
@@ -490,6 +503,9 @@ class RPStream:
         if getattr(self, "_stopped", False):
             return
         self._stopped = True
+        trace = getattr(self, "control_trace", None)
+        if trace is not None:
+            trace.close()
         _LOGGER.debug("Stopping Stream")
         self._stop_event.set()
         if self._protocol:
