@@ -973,6 +973,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             self._audio = deque(maxlen=50)
             self._monitor_audio = deque(maxlen=50)
             self._lock = threading.Lock()
+            self._video_ready = threading.Condition()
 
         def handle_video_data(self, buf):
             self.video_access_units += 1
@@ -985,11 +986,19 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
                 self.encoded.discontinuity()
 
         def handle_video(self, frame):
-            self.latest_video = frame
-            self.video_frames += 1
-            self.last_video_at = time.monotonic()
-            if self._observe_video:
-                self._video_evidence = (frame, self.video_frames, self.last_video_at)
+            with self._video_ready:
+                self.latest_video = frame
+                self.video_frames += 1
+                self.last_video_at = time.monotonic()
+                if self._observe_video:
+                    self._video_evidence = (frame, self.video_frames, self.last_video_at)
+                self._video_ready.notify_all()
+
+        def wait_video(self, sequence, timeout=0.1):
+            """Um único slot: acorda na chegada; consumidor lento descarta o antigo."""
+            with self._video_ready:
+                self._video_ready.wait_for(lambda: self.video_frames != sequence, timeout)
+                return self.latest_video, self.video_frames, self.last_video_at
 
         def handle_audio(self, frame):
             with self._lock:

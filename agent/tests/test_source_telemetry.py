@@ -61,7 +61,7 @@ def test_unknown_sample_prevents_claiming_exact_omissions():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [False, True])
-async def test_track_preserves_source_calls_pixels_and_pts(monkeypatch, enabled):
+async def test_track_preserves_pixels_telemetry_and_monotonic_pts(monkeypatch, enabled):
     import av
     from fractions import Fraction
     from consoleagent.links import _make_receiver
@@ -76,15 +76,15 @@ async def test_track_preserves_source_calls_pixels_and_pts(monkeypatch, enabled)
     link = NS(receiver=receiver, running=True, video_fps=30,
               video_frame=Mock(return_value=frame))
     track = make_link_video_track(link)
-    async def timestamp():
-        return 123, Fraction(1, 90000)
-    track.next_timestamp = timestamp
+    track.next_timestamp = Mock(side_effect=AssertionError('arrival must drive decoded video'))
+    previous = -1
     for _ in range(3):
         result = await track.recv()
         assert result is frame
-        assert result.pts == 123 and result.time_base == Fraction(1, 90000)
+        assert result.pts > previous and result.time_base == Fraction(1, 90000)
+        previous = result.pts
         assert [bytes(plane) for plane in result.planes] == before
-    assert link.video_frame.call_count == 3
+    link.video_frame.assert_not_called()
     assert len(track.sent) == 3
     if enabled:
         row = track.source_metrics.snapshot(10)
