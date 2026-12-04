@@ -277,7 +277,8 @@ def _check_application_context(c, cfg, body, owner_user_id, approved_proposal, s
         account = c.get('owner_requested_psn_account_id') or cfg.get('psn_account_id')
         if (not c.get('owner_approved_at') or c.get('owner_review_status') != 'approved'
                 or not agent or str(body.agent_id) != str(agent)
-                or str(body.psn_account_id) != str(account)
+                or (body.network_route == 'internet_psn' and str(body.psn_account_id) != str(account))
+                or (body.network_route != 'internet_psn' and body.psn_account_id is not None)
                 or (c.get('owner_pending') or {}).get('connection') != approved_proposal):
             raise conflict('configuration_pending_review', 'A configuração precisa de aprovação atualizada.')
         if approved_proposal and any(str(getattr(body, k, None)) != str(v)
@@ -395,6 +396,18 @@ def _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_
 def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
     """Valida e persiste apenas a proposta; não aplica nem permite escolher agente."""
     data = body.model_dump(exclude={'expected_version', 'ps5_option_id'})
+    if body.network_route == 'lan':
+        if get_settings(conn).get('ps5_psn_enabled') is not True:
+            raise unprocessable('validation_error', 'A configuração LAN do proprietário ainda não está disponível.')
+        if (row['platform_code'] not in ('PS4', 'PS5') or body.ps5_option_id
+                or not body.internal_host or not HOST_RE.fullmatch(body.internal_host)
+                or not (body.console_identifier or '').strip()):
+            raise unprocessable('validation_error', 'Informe o endereço e a identificação LAN, sem seleção PS5 PSN.')
+        if body.expected_version is not None:
+            cfg = one(conn, 'select version from console_connection_configs where console_id=%s for update', (cid,))
+            if not cfg or cfg['version'] != body.expected_version:
+                raise conflict('connection_version_conflict', 'A configuração mudou. Recarregue antes de salvar.')
+        return data
     cfg = None
     if body.expected_version is not None or row['platform_code'] == 'PS5':
         if row['platform_code'] == 'PS5':

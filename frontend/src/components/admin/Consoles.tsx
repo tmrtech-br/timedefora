@@ -1,4 +1,6 @@
 'use client';
+import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
+import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { CONSOLE_TESTS as TESTS, ProgressModal } from '@/components/admin/ProgressModal';
@@ -198,6 +200,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   c: AdminConsole; onChange: () => void; onDelete?: () => void; onboarding?: boolean; publication?: boolean;
 }) {
   const { me } = useAuth();
+  const enabled = useFeatures()?.ps5_psn_enabled === true;
   const methods = useApi<Method[]>(`/admin/connection-methods?platform=${c.platform_code}`).data;
   const agents = useApi<Agent[]>('/admin/agents').data;
   const psnAccounts = useApi<PsnAccount[]>('/admin/psn-accounts').data;
@@ -263,6 +266,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       standby_after_session: x.standby_after_session ?? true, keep_awake_minutes: x.keep_awake_minutes ?? 15, reason: '' });
   }, [c]);
   const m = String(cfg.method || 'unconfigured');
+  const selectionContext = `${c.id}/${c.platform_code}/${m}/${cfg.network_route}/${cfg.psn_account_id}/${cfg.agent_id}`;
+  const [optionId, selectOption] = useNativeSelection(selectionContext);
+  const needsOption = enabled && c.platform_code === 'PS5' && m === 'remote_play_native' && cfg.network_route === 'internet_psn';
   const savedMethod = c.connection.method;
   const queueDiagnostic = (test_type?: string) => {
     if (c.active_session) {
@@ -313,7 +319,15 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     if (!body.psn_account_id) body.psn_account_id = null;
     if (c.platform_code === 'PS4' && body.method === 'remote_play_native') body.psn_device_uid = null;
     for (const k of ['agent_id', 'capture_device_id', 'control_adapter_id', 'internal_host', 'console_identifier', 'video_encoder', 'capture_color_space', 'public_host']) if (!body[k]) body[k] = null;
-    await put(`/admin/consoles/${c.id}/connection`, body); onChange();
+    const payload = enabled && m === 'remote_play_native' ? nativePayload(c.platform_code, body, optionId) : body;
+    if (enabled) payload.expected_version = c.connection.version;
+    try {
+      await put(`/admin/consoles/${c.id}/connection`, payload);
+    } catch (error) {
+      if (needsOption) selectOption('');
+      throw error;
+    }
+    onChange();
   }, 'Configuração salva. Execute os testes para validar novamente.');
   const unlinkPsn = async () => {
     const confirmed = await sure({
@@ -397,7 +411,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             <Field label="Identificação do console" help="Nome ou identificador usado pelo agente para localizar o console." required hint='Mesmo nome usado em "consoles" no config.json do agente (ex.: PS4-118).'>
               <input maxLength={120} value={String(cfg.console_identifier)} onChange={(e) => set('console_identifier', e.target.value)} /></Field>
           </>}
-          {m === 'remote_play_native' && <>
+          {m === 'remote_play_native' && enabled && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin"
+            value={cfg} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
+            accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
+            lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
+              address={String(cfg.internal_host || '')} label="IP / hostname LAN do console" help="Endereço do console na mesma rede do agente."
+              onSelect={address => setCfg({ ...cfg, internal_host: address, discovery_mode: 'manual' })} />} />}
+          {m === 'remote_play_native' && !enabled && <>
             <Field label="Rota de rede" help="Escolhe o acesso direto pela LAN ou via conta PSN."><select value={String(cfg.network_route || 'lan')} onChange={(e) => set('network_route', e.target.value)}>
               <option value="lan">Mesma rede (LAN)</option>
               <option value="internet_psn" disabled={c.platform_code !== 'PS4'}>Outra rede (PSN) — PS4</option>
@@ -432,10 +452,12 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               {ctls?.filter((d) => d.agent_id === cfg.agent_id).map((d) => <option key={d.id} value={d.id} disabled={!d.authorized || (!!d.used_by_console && d.used_by_console !== c.id)}>{d.identifier}{!d.authorized ? ' (não autorizado)' : ''}</option>)}</select></Field>
             <Field label="Encoder de vídeo" help="Codificador de vídeo a ser usado no agente."><input value={String(cfg.video_encoder)} onChange={(e) => set('video_encoder', e.target.value)} placeholder="ex.: NVENC / x264" /></Field>
           </>}
+          {!(enabled && m === 'remote_play_native') && <>
           <Field label="Resolução" help="Dimensões da imagem transmitida."><select value={String(cfg.resolution)} onChange={(e) => set('resolution', e.target.value)}><option>720p</option><option>1080p</option></select></Field>
           <Field label="FPS" help="Aplicado na próxima conexão. Até 60 FPS quando console e codec suportarem; captura via chiaki-ng limitada a 30 FPS."><select value={String(cfg.fps)} onChange={(e) => set('fps', e.target.value)}><option>30</option><option value="60">Até 60</option></select></Field>
           <Field label="Codec" help="Formato de compressão do vídeo."><select value={String(cfg.codec)} onChange={(e) => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>
           <Field label="Bitrate (kbps)" help="Taxa alvo de transmissão. Em novos consoles o padrão é 6000 kbps."><input type="number" value={String(cfg.bitrate_kbps)} onChange={(e) => set('bitrate_kbps', e.target.value)} /></Field>
+          </>}
           <ConnectionSwitch label="Perfil de baixa latência" help="Prioriza resposta rápida aos comandos durante o jogo."
             checked={!!cfg.low_latency} onChange={(checked) => set('low_latency', checked)} />
           <ConnectionSwitch label="Áudio" help="Ativa o canal de som do console na transmissão."
@@ -443,7 +465,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
-        <div className="row"><button className="btn primary" disabled={busy || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
+        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>

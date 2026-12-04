@@ -1028,9 +1028,9 @@ class ConnectionSettingsIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     ps5_option_id: str | None = Field(default=None, max_length=8192)
     expected_version: int | None = Field(default=None, ge=1)
-    # Proprietário: somente Remote Play pela internet (PSN) — o console fica na casa dele, longe do agente.
+    # LAN é uma proposta sob a chave da etapa 7; nunca permite escolher agente.
     method: Literal['remote_play_native'] = 'remote_play_native'
-    network_route: Literal['internet_psn'] = 'internet_psn'
+    network_route: Literal['lan', 'internet_psn'] = 'internet_psn'
     console_identifier: str | None = Field(default=None, max_length=80)
     internal_host: str | None = Field(default=None, max_length=120)
     public_host: str | None = Field(default=None, max_length=253)
@@ -1055,7 +1055,7 @@ def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_ow
         row = owned_console(conn, console_id, p.user_id)
         cfg = one(conn, '''select method, network_route, console_identifier, internal_host, public_host, public_port, resolution, fps,
                            bitrate_kbps, standby_after_session, keep_awake_minutes, validated_at, video_validated_at, audio_validated_at,
-                           control_validated_at, heartbeat_validated_at, connection_status
+                           control_validated_at, heartbeat_validated_at, connection_status, version
                            from console_connection_configs where console_id=%s''', (console_id,))
         return jsonable({'current': cfg, 'pending': (row['owner_pending'] or {}).get('connection')})
 
@@ -1063,7 +1063,9 @@ def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_ow
 @router.put('/consoles/{console_id}/connection-settings')
 def put_connection_settings(console_id: UUID, body: ConnectionSettingsIn, p: Principal = Depends(enrolled_owner)):
     """Proposta do proprietário: aplicada (com o agente) depois que a equipe aprovar, no botão "Aplicar e testar"."""
-    body.internal_host, body.public_host, body.public_port = None, None, None
+    if body.network_route != 'lan':
+        body.internal_host = None
+    body.public_host, body.public_port = None, None
     with tx(p.user_id) as conn:
         row = owned_console(conn, console_id, p.user_id, edit=True)
         data = connection_config.validate_proposal(conn, console_id, row, body,
@@ -1127,6 +1129,10 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
         # opções aplicadas pela equipe, inclusive quando apenas a conta PSN mudou.
         data = {k: cfg[k] for k in connection_config.ConnectionIn.model_fields if cfg and k in cfg and k != 'reason'}
         data.update(pending or {})
+        if data.get('network_route') == 'lan':
+            # Uma proposta LAN não reutiliza a associação privada da rota PSN.
+            data.pop('ps5_selection_id', None)
+            data.pop('psn_device_uid', None)
         data.update(agent_id=row['agent_id'], psn_account_id=target_psn,
                     reason='Configuração enviada pelo proprietário e aprovada pela equipe.')
         data['expected_version'] = cfg['version']
