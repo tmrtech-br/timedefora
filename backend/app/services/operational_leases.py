@@ -312,7 +312,11 @@ def for_dispatch(ref, action):
         return None
     if ref.settings.get('central_exclusion_enabled') is not True and not ref.settings.get('central_exclusion_generation'):
         return None
-    grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS, existing_only=action == 'health',
+    # Métrica de sessão é consulta da tela e continua depois do fim: usa a
+    # concessão existente, nunca cria uma que ninguém liberaria (BUG-0083).
+    session_metrics = action == 'metrics' and ref.settings.get('_session_metrics') is True
+    grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS,
+                    existing_only=action == 'health' or session_metrics,
                     renew_existing=action != 'health')
     if grant:
         ref.settings['central_exclusion_generation'] = grant['generation']
