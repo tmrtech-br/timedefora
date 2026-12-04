@@ -67,7 +67,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
                            and action not in operational_leases.PASSIVE_ACTIONS)
             diagnostic_cleanup = action == 'disconnect' and (payload or {}).get('diagnostic_only') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission or diagnostic_cleanup:
+            preparation_cleanup = (ref.settings or {}).get('_preparation_cleanup') is True
+            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission or diagnostic_cleanup or preparation_cleanup:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
@@ -79,6 +80,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                                  and (not guard or 'screen_guard' in capabilities)
                                  and (not ps5_admission or 'ps5_psn_v1' in capabilities)
                                  and (not diagnostic_cleanup or 'diagnostic_cleanup_v1' in capabilities)
+                                 and (not preparation_cleanup or 'preparation_cleanup_v1' in capabilities)
                                  and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
@@ -140,7 +142,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         if grant and action in operational_leases.CLEANUP_ACTIONS and result.get('ok') is True:
             confirmed = (isinstance(receipt, dict) and receipt.get('generation') == grant['generation']
                          and receipt.get('binding') == grant['binding'])
-            released = operational_leases.release(grant, confirmed=confirmed)
+            snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+            released = operational_leases.release(grant, confirmed=confirmed,
+                **({'preparation': snapshot} if snapshot else {}))
             if released:
                 ref.settings.pop('central_exclusion_generation', None)
             if not confirmed:
@@ -210,6 +214,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         return self._res(self._call(ref, 'test/controls', timeout=30.0))
 
     def prepare_console(self, ref, game):
+        if game.get('reservation_id'):
+            ref.settings['_preparation_reservation_id'] = str(game['reservation_id'])
         # Repassa tudo que o agente usa para abrir o jogo: sem title_id/title_name ele cairia em "Sem roteiro para abrir".
         keys = ('id', 'slug', 'title', 'launch', 'title_id', 'title_name', 'max_tiles', 'settle_seconds', 'reservation_id',
                 'reconnect_timeout_seconds', 'recovery_session_id', 'profile_generation_floor')

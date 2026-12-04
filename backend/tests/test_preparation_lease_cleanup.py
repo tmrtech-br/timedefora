@@ -1,0 +1,159 @@
+"""BUG-0079: PostgreSQL descartável → adapter → agente com transporte falso."""
+from datetime import timedelta
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.core import timeutil
+from app.core.db import insert, tx
+from app.gamebridge.contract import AdapterResult
+from app.services import operational_leases as leases, preparation
+from app.services.consoles import console_ref
+from conftest import login, make_user
+from test_diagnostic_lease_cleanup import diagnostic_transport, selected_world
+
+
+def reservation(w, start=None):
+    n = start or timeutil.now()
+    user = make_user('prep_' + uuid4().hex[:8])
+    with tx() as conn:
+        return insert(conn, 'reservations', dict(code='PREP-' + uuid4().hex[:8], user_id=user['id'],
+            game_id=w['game']['id'], console_id=w['console']['id'], assignment_id=w['assignment']['id'],
+            mode='scheduled', minutes=1, starts_at=n, ends_at=n+timedelta(minutes=1),
+            blocked_until=n+timedelta(minutes=1), status='confirmed', confirmed_at=n,
+            price_cents=100, discount_cents=0, total_cents=100))
+
+
+def open_preparation(w, r, adapter, *, legacy=False):
+    with tx() as conn:
+        p = insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+            created_at=timeutil.now(), attempt_until=timeutil.now()+timedelta(seconds=30), attempts=1))
+        ref = console_ref(conn, r['console_id'])
+    # Usa o transporte de status para evitar drivers; a associação é a mesma
+    # que prepare_console persiste atomicamente antes do POST.
+    if not legacy:
+        ref.settings['_preparation_reservation_id'] = str(r['id'])
+    adapter.get_stream_status(ref, '')
+    with tx() as conn:
+        lease = conn.execute('select * from operational_leases where released_at is null').fetchone()
+    return p, ref, lease
+
+
+@pytest.mark.parametrize('reason', ['failed', 'ended', 'expired', 'legacy'])
+def test_terminal_preparation_recovers_receipt_and_allows_next_attempt(diagnostic_transport, reason):
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter, legacy=reason == 'legacy')
+    with tx() as conn:
+        if reason in ('failed', 'legacy'):
+            conn.execute("update console_preparations set status='failed' where id=%s", (p['id'],))
+        if reason in ('expired', 'legacy'):
+            conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+    if reason == 'ended':
+        timeutil.set_now(r['ends_at'])
+        assert preparation.ensure_now(r['id']) == 'failed'
+        with tx() as conn:
+            assert conn.execute('select status from console_preparations where id=%s', (p['id'],)).fetchone()['status'] == 'failed'
+    assert leases.recover_preparations(r['console_id'])
+    with tx() as conn:
+        assert conn.execute('select released_at from operational_leases where generation=%s', (old['generation'],)).fetchone()['released_at']
+        assert not conn.execute('select 1 from operational_lease_resources').fetchone()
+        assert not conn.execute('select 1 from global_settings where key=%s', (leases.PREPARATION_KEY+str(old['generation']),)).fetchone()
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+    successor = reservation(w, max(timeutil.now(), r['ends_at']))
+    _, _, new = open_preparation(w, successor, adapter)
+    assert new['generation'] > old['generation']
+    assert leases.cleanup_preparation(old['generation'], r['id'])
+    with tx() as conn:
+        assert conn.execute('select released_at from operational_leases where generation=%s', (new['generation'],)).fetchone()['released_at'] is None
+
+
+@pytest.mark.parametrize('failure', ['offline', 'lost_receipt'])
+def test_cleanup_retries_without_releasing_until_receipt(diagnostic_transport, monkeypatch, failure):
+    from types import SimpleNamespace
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter)
+    with tx() as conn:
+        conn.execute("update console_preparations set status='failed' where id=%s", (p['id'],))
+
+    def failed(url, **kw):
+        if failure == 'offline':
+            raise httpx.ConnectError('offline')
+        response = post(url, **kw)
+        body = response.json()
+        body['data'].pop('operational_cleanup', None)
+        return SimpleNamespace(status_code=response.status_code, json=lambda: body)
+
+    monkeypatch.setattr(httpx, 'post', failed)
+    for _ in range(2):
+        assert not leases.recover_preparations(r['console_id'])
+        with tx() as conn:
+            assert conn.execute('select 1 from operational_lease_resources').fetchone()
+            assert conn.execute('select released_at from operational_leases').fetchone()['released_at'] is None
+    monkeypatch.setattr(httpx, 'post', post)
+    assert leases.recover_preparations(r['console_id'])
+
+
+def test_active_session_of_another_reservation_blocks_cleanup(diagnostic_transport):
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter)
+    other = reservation(w, r['ends_at'])
+    with tx() as conn:
+        conn.execute("update console_preparations set status='failed',attempt_until=null where id=%s", (p['id'],))
+        session = insert(conn, 'game_sessions', dict(reservation_id=other['id'], user_id=other['user_id'],
+            console_id=other['console_id'], status='active', adapter_method='remote_play_native',
+            contract_starts_at=other['starts_at'], contract_ends_at=other['ends_at']))
+    assert not leases.recover_preparations(r['console_id'])
+    with tx() as conn:
+        assert conn.execute('select status from game_sessions where id=%s', (session['id'],)).fetchone()['status'] == 'active'
+        assert conn.execute('select released_at from operational_leases').fetchone()['released_at'] is None
+
+
+def test_repeated_failure_stops_at_reservation_end(diagnostic_transport, monkeypatch):
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter)
+    # A falha OCR é não permanente: repetir até o limite, sem estender a reserva.
+    monkeypatch.setattr(preparation, 'grace', lambda *a: timedelta(minutes=3))
+    for seconds in (0, 10, 20, 40, 60):
+        timeutil.set_now(r['starts_at']+timedelta(seconds=seconds))
+        with tx() as conn:
+            current = conn.execute('select * from console_preparations where id=%s', (p['id'],)).fetchone()
+            result = preparation._finish(conn, r, current, adapter,
+                AdapterResult(False, False, message='PS5: tela não reconhecida (jogo/outra tela)'), None, timeutil.now())
+        assert result == ('failed' if seconds == 60 else 'pending')
+    assert leases.recover_preparations(r['console_id'])
+    with tx() as conn:
+        assert conn.execute('select status from reservations where id=%s', (r['id'],)).fetchone()['status'] == 'needs_resolution'
+        assert conn.execute('select released_at from operational_leases').fetchone()['released_at']
+
+
+def test_waiting_room_returns_safe_reason_instead_of_agent_details(diagnostic_transport):
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    with tx() as conn:
+        insert(conn, 'console_preparations', dict(reservation_id=r['id'], console_id=r['console_id'],
+            status='failed', last_message='PS5: tela não reconhecida; token=segredo https://interno.invalid'))
+        conn.execute("update reservations set status='needs_resolution' where id=%s", (r['id'],))
+        user = conn.execute('select * from users where id=%s', (r['user_id'],)).fetchone()
+    room = login({**user, 'password': 'SenhaForte123'}).get(f"/reservations/{r['id']}/waiting-room")
+    assert room.status_code == 200, room.text
+    assert room.json()['preparation']['status'] == 'failed'
+    assert 'tela inicial' in room.json()['preparation']['message']
+    assert 'segredo' not in room.text and 'interno.invalid' not in room.text
+
+
+def test_receipt_does_not_clear_a_later_claim_of_same_reservation(diagnostic_transport):
+    w, adapter, post = diagnostic_transport
+    r = reservation(w)
+    p, ref, old = open_preparation(w, r, adapter)
+    with tx() as conn:
+        conn.execute('update console_preparations set attempts=attempts+1 where id=%s', (p['id'],))
+    # Entre snapshot e recibo, outro claim pode ter incrementado attempts.
+    adapter.stop_preparation(ref, str(r['id']), standby=False)
+    with tx() as conn:
+        row = conn.execute('select attempts,attempt_until from console_preparations where id=%s', (p['id'],)).fetchone()
+        assert row['attempts'] == 2 and row['attempt_until'] is not None

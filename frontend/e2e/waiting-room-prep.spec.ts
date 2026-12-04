@@ -156,6 +156,38 @@ async function setupMocks(page: Page, mode: 'high_latency' | 'poor') {
   });
 }
 
+for (const status of ['pending', 'failed']) {
+  test(`BUG-0079: sala mostra motivo seguro do preparo ${status}`, async ({ page }) => {
+    await setupMocks(page, 'high_latency');
+    const message = 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.';
+    await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+      ...makeWaitingRoom(),
+      status: status === 'failed' ? 'needs_resolution' : 'confirmed',
+      starts_at: NOW,
+      preparation: { status, message, deadline_at: '2026-12-01T15:03:00Z' },
+    } }));
+    await page.goto(`/sessoes/${RES_ID}`);
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Começar a jogar', exact: true })).toHaveCount(0);
+  });
+}
+
+test('BUG-0079: falha recebida pelo polling mantém o motivo visível', async ({ page }) => {
+  await setupMocks(page, 'high_latency');
+  let failed = false;
+  const message = 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.';
+  await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+    ...makeWaitingRoom(), starts_at: NOW, status: failed ? 'needs_resolution' : 'confirmed',
+    preparation: { status: failed ? 'failed' : 'pending', message: failed ? message : '',
+      deadline_at: '2026-12-01T15:03:00Z' },
+  } }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByRole('status')).toContainText('Preparando o jogo no console');
+  failed = true;
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}$`));
+});
+
 for (const beforeStart of [true, false]) {
   test(`BUG-0069: bloqueio cloud mostra prazo sem repetir preparo (antes do início=${beforeStart})`, async ({ page }) => {
     await setupMocks(page, 'high_latency');

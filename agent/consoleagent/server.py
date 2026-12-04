@@ -155,7 +155,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
@@ -516,11 +516,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             except LeaseRejected:
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
             diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
+            preparation_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
+                                   and bool(body.get('reservation_id')) and not body.get('standby')
+                                   and not body.get('session_id'))
             if console_id not in lease_tasks and not cleanup:
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
                 existing_rt(console_id, body)
-            if cleanup and not diagnostic_cleanup and not lease_guard.live(console_id):
+            if cleanup and not diagnostic_cleanup and not preparation_cleanup and not lease_guard.live(console_id):
                 try:
                     await expire_operation(console_id)
                 except Exception:
