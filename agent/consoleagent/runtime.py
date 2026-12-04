@@ -233,7 +233,8 @@ class ConsoleRuntime:
     def media_allowed(self, session_id, generation):
         """Cada track fica preso à sessão e geração que negociou, inclusive repasse."""
         with self._lock:
-            return (session_id == self.session_id and self.link.running and
+            lease_valid = getattr(self, 'operational_lease_valid', None)
+            return ((lease_valid is None or lease_valid()) and session_id == self.session_id and self.link.running and
                     (not self.cfg.screen_guard_enabled or (
                         self._profile_confirmed and not self._screen_interrupted and
                         generation == self.video_generation)))
@@ -1484,6 +1485,9 @@ class ConsoleRuntime:
         try:
             with self._lock:
                 waited_ms = (time.monotonic() - waiting_at) * 1000
+                lease_valid = getattr(self, 'operational_lease_valid', None)
+                if lease_valid is not None and not lease_valid():
+                    raise PermissionError('Concessão operacional expirada; controle revogado.')
                 if not session_id or session_id != self.session_id:
                     raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
                 if connection is not None and connection is not self._input_connection:

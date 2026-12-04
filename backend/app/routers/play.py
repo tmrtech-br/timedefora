@@ -613,6 +613,33 @@ def reply(tid: uuid.UUID, body: SupportMessageIn, p: Principal = Depends(current
 
 
 # ----------------------------------------------------------------- ConsoleAgent
+class LeaseOperationIn(BaseModel):
+    session_id: uuid.UUID | None = None
+    reservation_id: uuid.UUID | None = None
+    job_running: bool = False
+
+
+class LeaseRenewalIn(BaseModel):
+    generation: int = Field(gt=0)
+    console_id: uuid.UUID
+    binding: str = Field(pattern=r'^[0-9a-f]{64}$')
+    operation: LeaseOperationIn
+
+
+@router.post('/agents/operational-leases/renew')
+def renew_operational_lease(body: LeaseRenewalIn, authorization: str = Header(default='')):
+    from ..services import operational_leases
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    with tx() as conn:
+        agent = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+    if not agent:
+        raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+    grant = operational_leases.renew_for_agent(agent['id'], body.model_dump(), body.operation.model_dump())
+    return {'operational_lease': grant}
+
+
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
     consoles: list[dict] = []

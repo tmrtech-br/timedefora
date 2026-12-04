@@ -7,6 +7,7 @@ O corpo traz "target": {route, host, platform_code, console_identifier} enviado 
 from __future__ import annotations
 
 import hmac
+import asyncio
 import threading
 from .telemetry import event
 import importlib.util
@@ -30,6 +31,8 @@ from .runtime import ConsoleRuntime, Deps, Target, target_from
 from .identity import CAPABILITY, IdentityError
 from .psn_routes import create_psn_router
 from .webrtc import WebRtcHub, WebRtcUnavailable
+from .operational_lease import LeaseGuard, LeaseRejected, CAPABILITY as LEASE_CAPABILITY
+from .lease_renewal import refresh_once, RENEW_INTERVAL_SECONDS
 
 log = logging.getLogger('consoleagent')
 CONTROL_LOG_ROOT = Path(__file__).resolve().parents[1] / 'logs'
@@ -69,6 +72,17 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     physical_runtimes: dict[str, ConsoleRuntime] = {}
     kinds: dict[str, str] = {}
     runtime_lock = threading.RLock()
+    lease_guard = LeaseGuard()
+    lease_commands = {}
+    def lease_command_lock(console_id):
+        return lease_commands.setdefault(console_id, asyncio.Lock())
+    lease_tasks = {}
+    app.state.operational_leases = lease_guard
+    def detach_lease(grant):
+        r = runtimes.get(grant['console_id'])
+        if r is not None:
+            r.operational_lease_valid = None
+    lease_guard.on_finish = detach_lease
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
@@ -96,6 +110,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if physical_id:
                     physical_runtimes[physical_id] = r
             if r is not None and (reuse_existing or deps is not None or kinds.get(console_id) == kind or not method):
+                r.operational_lease_valid = lease_guard.validator(console_id)
                 return r
             if r is not None:                                     # método do console mudou no painel: troca o link
                 game = body.get('game') or {}
@@ -113,6 +128,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
+            runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
             if physical_id:
                 physical_runtimes[physical_id] = runtimes[console_id]
             if r is not None:
@@ -128,13 +144,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY]
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY]
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
-    @app.post('/v1/consoles/{console_id}/{action:path}')
-    async def command(console_id: str, action: str, request: Request):
+    async def execute_command(console_id: str, action: str, request: Request):
         auth = (request.headers.get('authorization') or '').encode()
         if not hmac.compare_digest(auth, expected):
             log.warning('comando recusado: credencial inválida (ação %s)', action)
@@ -213,6 +228,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             offer['max_kbps'] = int(mk)
         try:
             options = {}
+            generation = r.video_generation
+            if getattr(r, 'operational_lease_valid', None):
+                lease_valid = r.operational_lease_valid
+                options['media_allowed'] = lambda: lease_valid() and r.session_id == sid
             if r.cfg.screen_guard_enabled:
                 generation = r.video_generation
                 if not r.media_allowed(sid, generation):
@@ -368,6 +387,112 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return _result(False, 'Falha ao encerrar a conexão após o teste.', 'error')
                 return result
         return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
+
+    async def expire_operation(console_id):
+        """Falha fechada: cancela trabalho, revoga entrada e fecha mídia/transportes.
+        Mesmo com sucesso, mantém a concessão local até recibo ao backend.
+        """
+        r = runtimes.get(console_id)
+        if r is None:
+            return
+        def stop():
+            with r._lock:
+                if r.job:
+                    r.job.protected = False
+                    r.job.cancelled.set()
+            r.revoke()
+            return r.disconnect_if_idle()
+        await run_in_threadpool(stop)
+        for alias, current in list(runtimes.items()):
+            if current is r:
+                await hub.close(alias)
+
+    async def watch_lease(console_id):
+        next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
+        try:
+            while console_id in lease_guard.slots:
+                await asyncio.sleep(0.25)
+                if time.monotonic() >= next_renewal and lease_guard.live(console_id):
+                    next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
+                    r = runtimes.get(console_id)
+                    job = r.job if r else None
+                    operation = {
+                        'session_id': (r.session_id if r else None) or (job.activation_session or job.reconnect_session if job else None),
+                        'reservation_id': job.reservation_id if job and job.reservation_id else None,
+                        'job_running': bool(job and job.state == 'running' and not job.cancelled.is_set()),
+                    }
+                    await refresh_once(cfg, lease_guard, console_id, operation)
+                if not lease_guard.live(console_id):
+                    async with lease_command_lock(console_id):
+                        if console_id in lease_guard.slots and not lease_guard.live(console_id):
+                            try:
+                                await expire_operation(console_id)
+                            except Exception:
+                                log.warning('Limpeza de concessão expirada pendente.')
+                    await asyncio.sleep(0.75)
+        finally:
+            lease_tasks.pop(console_id, None)
+
+    @app.on_event('shutdown')
+    async def stop_lease_watchers():
+        tasks = list(lease_tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
+
+    @app.post('/v1/consoles/{console_id}/{action:path}')
+    async def command(console_id: str, action: str, request: Request):
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            log.warning('comando recusado: credencial inválida (ação %s)', action)
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        target = body.get('target') or {}
+        if not isinstance(target, dict):
+            return _error(422, 'invalid_target', 'Destino inválido.')
+        grant = body.get('operational_lease')
+        if grant is None:
+            if lease_guard.conflicts(console_id, target.get('physical_device_id')):
+                return _error(409, 'operation_busy', 'Concessão operacional obrigatória para esta operação.')
+            return await execute_command(console_id, action, request)
+        async with lease_command_lock(console_id):
+            cleanup = action in ('disconnect', 'stream/stop')
+            try:
+                lease_guard._validate(grant)
+                if grant['console_id'] != console_id or 'physical:'+str(target.get('physical_device_id')) not in grant['resources']:
+                    raise LeaseRejected('Destino divergente da concessão.')
+                if cleanup and lease_guard.completed(grant):
+                    return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
+                        'generation': grant['generation'], 'binding': grant['binding']}})
+                lease_guard.accept(grant, cleanup=cleanup)
+            except LeaseRejected:
+                return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
+            if console_id not in lease_tasks:
+                lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
+            if cleanup and not lease_guard.live(console_id):
+                try:
+                    await expire_operation(console_id)
+                except Exception:
+                    return _result(False, 'Limpeza da concessão pendente.', 'error')
+            result = await execute_command(console_id, action, request)
+            if cleanup and isinstance(result, dict) and result.get('ok') is True:
+                r = runtimes.get(console_id)
+                job = r.job if r else None
+                confirmed = not r or (not r.session_id and not r.streaming
+                                       and not (job and job.thread and job.thread.is_alive()))
+                if confirmed:
+                    for alias, current in list(runtimes.items()):
+                        if current is r:
+                            await hub.close(alias)
+                    if lease_guard.finish(grant, confirmed=True):
+                        result.setdefault('data', {})['operational_cleanup'] = {
+                            'generation': grant['generation'], 'binding': grant['binding']}
+            return result
 
     app.include_router(create_psn_router(cfg.api_to_agent_token, discover=discover))
     return app

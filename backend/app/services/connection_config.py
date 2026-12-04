@@ -286,7 +286,13 @@ def _check_application_context(c, cfg, body, owner_user_id, approved_proposal, s
 
 
 def _ensure_idle(conn, cid):
-    # Não muda os locks operacionais (etapa 5). Respeita o agrupamento físico já existente.
+    # Mesma ordem da aquisição: configuração e concessão não podem se ultrapassar.
+    ledger = one(conn, "select to_regclass('public.operational_leases') ledger", ())
+    if ledger and ledger.get('ledger'):
+        conn.execute('select pg_advisory_xact_lock(680205)')
+        if one(conn, '''select 1 from operational_lease_resources r join consoles c
+                on r.resource='physical:'||c.physical_device_id::text where c.id=%s''', (cid,)):
+            raise conflict('operation_busy', 'Confirme a limpeza da operação antes de alterar a conexão.')
     if one(conn, "select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) "
                  "and status in ('ready','active')", (cid,)):
         raise conflict('active_session', 'Não é possível alterar a conexão durante uma sessão de jogo.')

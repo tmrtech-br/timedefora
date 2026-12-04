@@ -50,22 +50,52 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
 
     def _call(self, ref: ConsoleRef, action: str, payload: dict | None = None, timeout: float | None = None) -> dict:
         self._check(ref)
+        from ..services import operational_leases
+        from ..core.errors import AppError
+        grant = None
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
             guard = (ref.settings or {}).get('screen_guard_enabled') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard:
+            capabilities = None
+            needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
+                           and action not in operational_leases.PASSIVE_ACTIONS)
+            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                 try:
                     capabilities = probe.json().get('capabilities', [])
+                    protected = (ref.settings or {}).get('protected_identity') is True or guard
                     supported = (probe.status_code == 200 and isinstance(capabilities, list)
-                                 and 'strict_pairing_v1' in capabilities and (not guard or 'screen_guard' in capabilities))
+                                 and (not protected or 'strict_pairing_v1' in capabilities)
+                                 and (not guard or 'screen_guard' in capabilities)
+                                 and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
                 if not supported:
                     raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
+            try:
+                if action == 'script/test':
+                    from ..core.permissions import action_key
+                    operation = 'detect' if (payload or {}).get('game', {}).get('detect') else 'test'
+                    ref.settings['central_exclusion_job_permission'] = action_key('POST',
+                        '/admin/consoles/{console_id}/launch-scripts/{game_id}/'+operation)
+                grant = operational_leases.for_dispatch(ref, action)
+            except AppError as exc:
+                raise AdapterError(exc.code, exc.message) from None
+            if grant and not needs_lease:
+                if capabilities is None:
+                    probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
+                                      headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
+                    try:
+                        capabilities = probe.json().get('capabilities', []) if probe.status_code == 200 else []
+                    except (ValueError, TypeError, AttributeError):
+                        capabilities = []
+                if not isinstance(capabilities, list) or operational_leases.CAPABILITY not in capabilities:
+                    raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à concessão operacional exigida.')
             body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **(payload or {})})
+            if grant:
+                body['operational_lease'] = grant
             r = httpx.post(url, json=body,
                            headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=timeout or self.timeout)
         except httpx.TimeoutException:
@@ -85,7 +115,18 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             if r.status_code == 401 or body.get('code') == 'unauthorized':
                 raise AdapterError('agent_error', 'ConsoleAgent recusou a credencial (token API→agente). Rotacione os tokens e atualize o agente.')
             raise AdapterError('agent_error', msg)
-        return r.json()
+        result = r.json()
+        # Consumir recibo privado; não repassar concessões ao navegador/logs.
+        receipt = (result.get('data') or {}).pop('operational_cleanup', None)
+        if grant and action in operational_leases.CLEANUP_ACTIONS and result.get('ok') is True:
+            confirmed = (isinstance(receipt, dict) and receipt.get('generation') == grant['generation']
+                         and receipt.get('binding') == grant['binding'])
+            released = operational_leases.release(grant, confirmed=confirmed)
+            if released:
+                ref.settings.pop('central_exclusion_generation', None)
+            if not confirmed:
+                raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza da concessão operacional.')
+        return result
 
     def _res(self, data: dict) -> AdapterResult:
         state = data.get('state')

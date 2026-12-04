@@ -1,0 +1,235 @@
+"""Exclusão operacional central. Nunca manter transação durante chamada ao agente.
+
+Expiração exige limpeza, inclusive após queda. Só a geração confirmada pode
+liberar suas chaves. O transporte PS5 continua fechado até a etapa 6.
+"""
+import json
+from datetime import timedelta
+
+from ..core import security, timeutil
+from ..core.context import actor_id_var
+from psycopg.types.json import Jsonb
+from ..core.db import one, tx
+from ..core.errors import conflict
+from .settings_store import get_settings
+
+TTL_SECONDS = 60
+CAPABILITY = 'operational_lease_v1'
+CLEANUP_ACTIONS = {'disconnect', 'stream/stop'}
+PASSIVE_ACTIONS = {'health', 'discover-lan'}
+
+
+def _busy(code='operation_busy'):
+    return conflict(code, 'Console ou conta ocupado; aguarde a limpeza confirmada da operação anterior.')
+
+
+def _envelope(row):
+    return {k: str(row[k]) if k in ('console_id', 'agent_id') else row[k]
+            for k in ('generation', 'console_id', 'agent_id', 'binding', 'resources')} | {
+                'expires_at': row['expires_at'].timestamp()}
+
+
+def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
+    """Reserva/renova tudo atomicamente. Cleanup usa snapshot anterior, sem renovar.
+
+    Identidades vêm do banco; campos do navegador/ref não elegem recursos.
+    A serialização curta também cobre aliases em agentes/rotas diferentes.
+    """
+    with tx() as conn:
+        enabled = get_settings(conn).get('ps5_psn_enabled') is True
+        ledger = one(conn, "select to_regclass('public.operational_leases') ledger")
+        if not ledger['ledger']:
+            if enabled:
+                raise _busy('operation_storage_unavailable')
+            return None
+        conn.execute('select pg_advisory_xact_lock(680205)')
+        expected = ref.settings.get('central_exclusion_generation')
+        if cleanup and expected is not None:
+            prior = one(conn, '''select * from operational_leases
+                where console_id=%s and generation=%s''', (ref.console_id, expected))
+            return _envelope(prior) if prior else None
+        prior = one(conn, '''select *, expires_at>clock_timestamp() live from operational_leases
+                            where console_id=%s and released_at is null for update''', (ref.console_id,))
+        if cleanup:
+            return _envelope(prior) if prior else None
+        if existing_only and not prior:
+            return None
+        if not prior:
+            if not enabled:
+                return None
+            if ref.settings.get('central_exclusion_enabled') is not True:
+                raise _busy()
+        row, resources, binding = _context(conn, ref)
+        if prior:
+            if prior['binding'] != binding:
+                raise _busy()
+            if not prior['live']:
+                raise _busy('operation_cleanup_pending')
+            if not renew_existing:
+                return _envelope(prior)
+            prior = _bind_diagnostic(conn, prior)
+            if ref.settings.get('central_exclusion_job_permission') and actor_id_var.get():
+                conn.execute('update operational_leases set job_permission=%s,requested_by=%s where generation=%s',
+                    (ref.settings['central_exclusion_job_permission'], actor_id_var.get(), prior['generation']))
+            row = one(conn, '''update operational_leases set expires_at=clock_timestamp()+make_interval(secs=>%s)
+                             where generation=%s returning *''', (TTL_SECONDS, prior['generation']))
+            return _envelope(row)
+        if conn.execute('select 1 from operational_lease_resources where resource=any(%s)', (resources,)).fetchone():
+            raise _busy()
+        row = one(conn, '''insert into operational_leases
+            (console_id,agent_id,owner_user_id,binding,resources,expires_at,requested_by,job_permission)
+            values (%s,%s,%s,%s,%s,clock_timestamp()+make_interval(secs=>%s),%s,%s) returning *''',
+            (ref.console_id, row['agent_id'], row['owner_user_id'], binding, resources, TTL_SECONDS,
+             actor_id_var.get(), ref.settings.get('central_exclusion_job_permission')))
+        row = _bind_diagnostic(conn, row)
+        with conn.cursor() as cursor:
+            cursor.executemany('insert into operational_lease_resources(resource,generation) values (%s,%s)',
+                               [(key, row['generation']) for key in resources])
+        conn.execute('''insert into global_settings(key,value) values ('_operational_active_leases',%s)
+            on conflict(key) do update set value=global_settings.value || excluded.value''',
+            (Jsonb({ref.console_id: row['generation']}),))
+        return _envelope(row)
+
+
+def _bind_diagnostic(conn, lease):
+    if lease['diagnostic_run_id'] is None:
+        diagnostic = one(conn, "select id from console_diagnostic_runs where console_id=%s and status='running'",
+                         (lease['console_id'],))
+        if diagnostic:
+            return one(conn, 'update operational_leases set diagnostic_run_id=%s where generation=%s returning *',
+                       (diagnostic['id'], lease['generation']))
+    return lease
+
+
+def release(grant, *, confirmed):
+    if confirmed is not True or not grant:
+        return False
+    with tx() as conn:
+        conn.execute('select pg_advisory_xact_lock(680205)')
+        row = one(conn, '''update operational_leases set released_at=clock_timestamp()
+            where generation=%s and console_id=%s and agent_id=%s and binding=%s
+              and released_at is null returning generation''',
+            (grant['generation'], grant['console_id'], grant['agent_id'], grant['binding']))
+        if not row:
+            return False
+        conn.execute('delete from operational_lease_resources where generation=%s', (grant['generation'],))
+        conn.execute("update global_settings set value=value-%s where key='_operational_active_leases'",
+                     (grant['console_id'],))
+        return True
+
+
+def for_dispatch(ref, action):
+    # Ausência do marcador = contrato anterior; nenhuma consulta/efeito novo.
+    if 'central_exclusion_enabled' not in (ref.settings or {}) or action == 'discover-lan':
+        return None
+    if ref.settings.get('central_exclusion_enabled') is not True and not ref.settings.get('central_exclusion_generation'):
+        return None
+    grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS, existing_only=action == 'health',
+                    renew_existing=action != 'health')
+    if grant:
+        ref.settings['central_exclusion_generation'] = grant['generation']
+    return grant
+
+
+def _authorized_until(conn, lease, operation):
+    """Banco decide prazo/posse. Estado do agente não substitui contrato nem permissão."""
+    n = timeutil.now()
+    if operation.get('session_id'):
+        session = one(conn, '''select least(s.contract_ends_at,r.ends_at) until from game_sessions s
+            join reservations r on r.id=s.reservation_id join users u on u.id=s.user_id
+            where s.id=%s and s.console_id=%s and s.status in ('ready','active')
+              and r.status in ('confirmed','active') and s.contract_ends_at>%s and r.ends_at>%s
+              and u.status='active' and u.deleted_at is null''',
+            (operation['session_id'], lease['console_id'], n, n))
+        return session['until'] if session else None
+    if operation.get('reservation_id'):
+        prep = one(conn, '''select least(r.ends_at, case when p.status='ready' then r.ends_at else p.attempt_until end) until
+            from console_preparations p join reservations r on r.id=p.reservation_id
+            join users u on u.id=r.user_id where p.reservation_id=%s and p.console_id=%s
+              and p.status in ('pending','ready') and r.status in ('confirmed','active') and r.ends_at>%s
+              and (p.status='ready' or p.attempt_until>%s) and u.status='active' and u.deleted_at is null''',
+            (operation['reservation_id'], lease['console_id'], n, n))
+        return prep['until'] if prep else None
+    # Vincular à execução exata impede que cancelamento caia no caso genérico de job.
+    diagnostic = one(conn, '''select id,requested_by,started_at from console_diagnostic_runs
+        where console_id=%s and status='running' and started_at>%s
+          and (%s::uuid is null or id=%s)''',
+        (lease['console_id'], n-timedelta(minutes=20), lease['diagnostic_run_id'], lease['diagnostic_run_id']))
+    from ..diagnostic_worker import _principal
+    if diagnostic:
+        _principal(conn, diagnostic['requested_by'], lease['console_id'])
+        if lease['diagnostic_run_id'] is None:
+            conn.execute('update operational_leases set diagnostic_run_id=%s where generation=%s',
+                         (diagnostic['id'], lease['generation']))
+        return diagnostic['started_at']+timedelta(minutes=20)
+    if lease['diagnostic_run_id'] is not None:
+        return None
+    if operation.get('job_running') is True and lease['requested_by'] and lease['created_at']+timedelta(minutes=20)>n:
+        if lease['job_permission']:
+            _principal(conn, lease['requested_by'], lease['console_id'], staff_level='operator', permission=lease['job_permission'])
+        else:
+            _principal(conn, lease['requested_by'], lease['console_id'])
+        return lease['created_at']+timedelta(minutes=20)
+    return None
+
+
+def renew_for_agent(agent_id, grant, operation):
+    """Chamado a cada 10 s pelo watchdog autenticado; sem transação durante rede.
+
+    Mantém a geração, revalida configuração/titular/conta e limita o TTL ao fim
+    contratado. Ausência de autoridade ou concessão expirada nunca reabre posse.
+    A chave desligada impede novas concessões; as autorizadas podem drenar.
+    """
+    from .consoles import console_ref
+    with tx() as conn:
+        lease = one(conn, '''select * from operational_leases where generation=%s and console_id=%s
+            and agent_id=%s and binding=%s and released_at is null and expires_at>clock_timestamp()
+            for update''', (grant['generation'], grant['console_id'], agent_id, grant['binding']))
+        if not lease:
+            raise _busy('operation_lease_rejected')
+        ref = console_ref(conn, lease['console_id'])
+        _, _, binding = _context(conn, ref)
+        if binding != lease['binding']:
+            raise _busy('operation_lease_rejected')
+        until = _authorized_until(conn, lease, operation)
+        if until is None or until <= timeutil.now():
+            raise _busy('operation_not_authorized')
+        renewed = one(conn, '''update operational_leases
+            set expires_at=least(clock_timestamp()+make_interval(secs=>%s),%s) where generation=%s returning *''',
+            (TTL_SECONDS, until, lease['generation']))
+        return _envelope(renewed)
+
+
+def _context(conn, ref):
+    row = one(conn, '''select c.physical_device_id, c.owner_user_id, c.deleted_at,
+                     cfg.agent_id, cfg.version, cfg.method, cfg.network_route, cfg.psn_account_id,
+                     a.account_id, a.status account_status, a.owner_user_id account_owner,
+                     a.agent_id account_agent, a.agent_action
+                     from consoles c join console_connection_configs cfg on cfg.console_id=c.id
+                     left join psn_accounts a on a.id=cfg.psn_account_id where c.id=%s''', (ref.console_id,))
+    if not row or not row['agent_id'] or row['deleted_at']:
+        raise _busy()
+    context = [str(row[k]) for k in ('physical_device_id', 'agent_id', 'version', 'method',
+                                    'network_route', 'psn_account_id')]
+    if ref.settings.get('central_exclusion_context') != context:
+        raise _busy()
+    resources = ['physical:' + str(row['physical_device_id'])]
+    accounts = conn.execute('''select distinct a.account_id from consoles c
+        join console_connection_configs cfg on cfg.console_id=c.id
+        join psn_accounts a on a.id=cfg.psn_account_id
+        where c.physical_device_id=%s and c.deleted_at is null and a.account_id is not null''',
+        (row['physical_device_id'],)).fetchall()
+    for account in accounts:
+        value = account['account_id']
+        # Sony fornece decimal; normalizar zeros impede aliases textuais.
+        canonical = str(int(value)) if value.isascii() and value.isdecimal() else value
+        resources.append('sony:' + security.hmac_hex('sony-operational-account-v1', canonical))
+    resources = sorted(set(resources))
+    binding = security.hmac_hex('operational-binding-v1', json.dumps(
+        [str(row[k]) for k in ('physical_device_id', 'owner_user_id', 'agent_id', 'version',
+                              'method', 'network_route', 'psn_account_id')] + resources))
+    if row['network_route'] == 'internet_psn' and (not row['account_id'] or row['account_status'] != 'linked'
+            or row['account_owner'] != row['owner_user_id'] or row['account_agent'] != row['agent_id']
+            or row['agent_action'] is not None):
+        raise _busy()
+    return row, resources, binding
