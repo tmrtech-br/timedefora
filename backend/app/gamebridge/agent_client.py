@@ -233,6 +233,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def get_stream_status(self, ref, session_id): return self._res(self._call(ref, 'stream/status', {'session_id': session_id}))
 
     def get_metrics(self, ref, session_id=None):
+        if ref.settings is not None:
+            ref.settings['_session_metrics'] = session_id is not None
         d = self._call(ref, 'metrics', {'session_id': session_id}).get('metrics', {})
         allowed = StreamMetrics.__dataclass_fields__.keys()
         return StreamMetrics(**{k: v for k, v in d.items() if k in allowed})
