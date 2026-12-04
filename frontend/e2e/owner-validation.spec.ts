@@ -90,7 +90,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toBeDisabled();
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
   await expect(tabs.getByRole('button', { name: 'Configurações de uso' })).toHaveAttribute('aria-current', 'step');
-  await page.getByRole('button', { name: 'Avançar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
   await expect(page.getByText('Vincule a conta PSN e conclua o login Sony para continuar.')).toBeVisible();
   await page.getByRole('button', { name: 'Suporte', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Suporte do proprietário' })).toBeVisible();
@@ -177,7 +177,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await page.reload();
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
   await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
-  await expect(review.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
+  await expect(page.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
   await expect(review.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
   await review.getByRole('button', { name: 'Publicar para aluguel' }).click();
   await expect(page.getByRole('heading', { name: 'Meus cadastros' })).toBeVisible();
@@ -260,6 +260,9 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
       if (request.method() === 'PATCH') game.status = request.postDataJSON().status;
       return reply(game);
     }
+    if (path === '/api/admin/owner-reviews/console/agent-capacity') {
+      return reply([{ id: 'agent', name: 'Agente', max_simultaneous_consoles: 2, peak: 0, projected_peak: 1, suggestions: [], conflicts: [] }]);
+    }
     if (path === '/api/admin/owner-reviews/console/approve') { approved = true; return reply({ ok: true }); }
     return reply([]);
   });
@@ -272,14 +275,17 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await expect(page.getByText('Nenhum cadastro corresponde aos filtros.')).toBeVisible();
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
   await page.getByRole('button', { name: 'Ver cadastro de Console para revisão' }).click();
+  await page.getByRole('tab', { name: 'Decisão' }).click();
   const approve = page.getByRole('button', { name: 'Aprovar vínculo', exact: false });
   await expect(approve).toBeDisabled();
-  await page.getByRole('button', { name: game.title }).click();
+  await page.getByRole('tab', { name: /Jogos/ }).click();
+  await page.getByRole('button', { name: `Ver cadastro de ${game.title}` }).click();
   const details = page.getByRole('dialog', { name: `Cadastro de ${game.title}` });
   await expect(details.getByText('Plataformas', { exact: true })).toBeVisible();
   await details.getByRole('button', { name: 'Publicar jogo' }).click();
   await expect(details.getByText('publicado', { exact: true })).toBeVisible();
   await details.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await page.getByRole('tab', { name: 'Decisão' }).click();
   await expect(approve).toBeEnabled();
   await approve.click();
   await expect(page.getByRole('button', { name: 'Ver cadastro de Console para revisão' })).toHaveCount(0);

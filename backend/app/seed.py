@@ -193,7 +193,9 @@ def demo(conn) -> None:
                           (gn.lower().replace(' ', '-'), gn))['id']
                 conn.execute('insert into game_genres(game_id, genre_id) values (%s,%s) on conflict do nothing', (g['id'], gid))
         elif g['is_coming_soon']:
-            conn.execute("update games set is_coming_soon=false, status='published', is_demo=true where id=%s", (g['id'],))
+            conn.execute("update games set is_coming_soon=false, status='published', is_demo=true, "
+                         "featured_manual=%s, featured_rank=%s, banner_url=%s where id=%s",
+                         (slug == 'gta-vi', rank, '/assets/hero-characters.webp' if slug == 'gta-vi' else img, g['id']))
             pl = one(conn, 'select id from platforms where code=%s', (plat,))
             if not one(conn, 'select 1 from game_platforms where game_id=%s and platform_id=%s', (g['id'], pl['id'])):
                 insert(conn, 'game_platforms', {'game_id': g['id'], 'platform_id': pl['id']})

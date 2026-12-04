@@ -106,9 +106,9 @@ test('painel administrativo exige MFA e permite configurar console', async ({ pa
   await expect(page.getByLabel('Método (obrigatório)')).toBeVisible();
   await page.getByLabel('Método (obrigatório)').selectOption('hdmi_capture');
   await expect(page.getByText('canal de controle separado').first()).toBeVisible();
+  await expect(page.getByText('Selecione o agente local para habilitar os campos de conexão.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar configuração' })).toBeDisabled();
   await page.screenshot({ path: `${SHOTS}/12-admin-config-console.png`, fullPage: true });
-  await page.getByRole('button', { name: 'Salvar configuração' }).click();
-  await expect(page.locator('.alert.error')).toContainText(/agent_id|Agente|Selecione/);
   await page.getByRole('button', { name: /Publicação/ }).first().click();
   await page.getByRole('button', { name: 'Publicar', exact: true }).click();
   await expect(page.locator('.alert.error')).toContainText('Publicação bloqueada');

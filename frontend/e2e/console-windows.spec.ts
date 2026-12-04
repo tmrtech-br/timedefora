@@ -111,9 +111,9 @@ async function setupRoutes(page: Page) {
 async function fillWindowForm(page: Page, gameId: string) {
   const panel = page.getByRole('tabpanel', { name: 'Vínculo de jogos' });
   await panel.getByLabel(/Jogo/).selectOption(gameId);
-  await panel.getByLabel('Data inicial').fill('01/12/2026');
+  await panel.getByRole('textbox', { name: 'Data inicial', exact: true }).fill('01/12/2026');
   await panel.getByLabel(/Hora inicial/).fill('10:00');
-  await panel.getByLabel('Data final').fill('01/12/2026');
+  await panel.getByRole('textbox', { name: 'Data final', exact: true }).fill('01/12/2026');
   await panel.getByLabel(/Hora final/).fill('12:00');
   await panel.getByRole('button', { name: 'Vincular jogo' }).click();
 }

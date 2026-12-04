@@ -471,6 +471,7 @@ async function setupOwnerGuideMocks(page: Page) {
 
 test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', () => {
   test('PS5 exibe guia com “Boas-vindas”, abas Jogos/Mídia e sem “Novidades”; PS4 permanece idêntico', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');
 
@@ -543,6 +544,7 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
   });
 
   test('mobile: guia PS5 funciona em 375x812 sem overflow horizontal', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 375, height: 812 });
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');
