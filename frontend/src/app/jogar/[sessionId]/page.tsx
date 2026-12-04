@@ -23,6 +23,7 @@ import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
 import { toast } from '@/components/Toaster';
 import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
+import { currentTuning, lockPointer } from '@/lib/tuning';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
@@ -238,7 +239,7 @@ function Player() {
       if (!document.pointerLockElement && (e.target as HTMLElement)?.closest('button, a, input, textarea, select')) return;
       const playing = (screen.current?.querySelector('video')?.videoWidth || 0) > 0;
       if (bindings.mouse_look && !document.pointerLockElement) {          // 1º clique só "prende" o mouse — e só com o jogo na tela
-        if (playing) screen.current?.requestPointerLock?.();
+        if (playing) lockPointer(screen.current, currentTuning().rawMouse);
         return;
       }
       const a = codeToAction[`Mouse${e.button}`]; if (a) { e.preventDefault(); press(a, true); }
