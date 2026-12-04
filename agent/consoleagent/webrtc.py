@@ -286,7 +286,8 @@ class WebRtcHub:
         if on_input is not None:
             import json
             from remoteplay.media.webrtc_control import ControlChannel
-            entry['control'] = ControlChannel(on_input).start()
+            trace = _control_trace_for_link(link)
+            entry['control'] = ControlChannel(on_input, control_trace=trace).start()
             @pc.on('datachannel')
             def _datachannel(channel):
                 if channel.label != 'locaplay-controls':
@@ -463,3 +464,24 @@ class WebRtcHub:
     def fps(self, console_id: str) -> float | None:
         e = self.peers.get(console_id)
         return e['video'].fps() if e and e['video'] is not None else None
+
+
+def _control_trace_for_link(link):
+    """Opt-in only; bind evidence to this concrete Remote Play stream."""
+    import os
+    if os.environ.get('CONTROL_TRACE_ENABLED', 'false').lower() != 'true':
+        return None
+    controller = getattr(link, '_controller', None)
+    if controller is None:
+        controller = getattr(getattr(link, 'device', None), 'controller', None)
+    stream = getattr(getattr(controller, '_session', None), 'stream', None)
+    if stream is None:
+        return None
+    from pyremoteplay.control_trace import ControlTrace
+    trace = ControlTrace.from_environment()
+    if trace is not None:
+        previous = getattr(stream, 'control_trace', None)
+        if previous is not None:
+            previous.close()
+        stream.control_trace = trace
+    return trace
