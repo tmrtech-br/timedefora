@@ -28,10 +28,38 @@ def require_ps5_psn(conn, agent_announcement: object) -> None:
                        'O agente não é compatível com o contrato PS5 PSN exigido.')
 
 
-def association_for_dispatch(ref, announcement):
+def require_room_admission(conn, ref, session_id=None):
+    """Reversão fecha novas entradas; somente sessão já admitida pode drenar."""
+    if ref.platform_code != 'PS5' or ref.method != 'remote_play_native' or ref.settings.get('network_route') != 'internet_psn':
+        return
+    if get_settings(conn).get('ps5_psn_enabled') is True:
+        return
+    generation = ref.settings.get('central_exclusion_generation')
+    if session_id and type(generation) is int and one(conn, '''select s.id from game_sessions s
+        join reservations r on r.id=s.reservation_id join users u on u.id=s.user_id
+        join operational_leases l on l.console_id=s.console_id and l.generation=%s
+        where s.id=%s and s.console_id=%s and s.status='active' and s.first_connected_at is not null
+          and s.profile_interrupted_at is null and s.contract_ends_at>clock_timestamp()
+          and r.status='active' and r.ends_at>clock_timestamp()
+          and u.status='active' and u.deleted_at is null
+          and l.released_at is null and l.expires_at>clock_timestamp()''',
+        (generation, session_id, ref.console_id)):
+        return
+    raise AppError(409, 'ps5_psn_disabled', 'O uso de PS5 pela PSN está desativado.')
+
+
+def association_for_dispatch(ref, announcement, operation=None):
     """Resolve somente seleção aplicada, com conta/titular/físico atuais. Sem rede na transação."""
     with tx() as conn:
-        require_ps5_psn(conn, announcement)
+        if get_settings(conn).get('ps5_psn_enabled') is not True:
+            if not operation or operation.get('action') not in ('stream/start', 'stream/webrtc', 'stream/status', 'input', 'metrics'):
+                require_ps5_psn(conn, announcement)
+            require_room_admission(conn, ref, (operation or {}).get('session_id'))
+        else:
+            require_ps5_psn(conn, announcement)
+        capabilities = announcement.get('capabilities') if isinstance(announcement, dict) else None
+        if not isinstance(capabilities, list) or PS5_PSN_CAPABILITY not in capabilities:
+            raise AppError(409, 'ps5_psn_agent_incompatible', 'O agente não é compatível com o contrato PS5 PSN exigido.')
         row = one(conn, '''select s.*, a.account_id, cfg.version, cfg.agent_id, cfg.method,
             cfg.network_route from consoles c
             join platforms p on p.id=c.platform_id

@@ -34,16 +34,17 @@ def prepare_session(conn, r: dict) -> dict:
     # Serializa a liberação do console com a troca da configuração de conexão.
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
+    from .ps5_psn import require_room_admission
+    ref = console_ref(conn, r['console_id'])
+    require_room_admission(conn, ref, s['id'] if s else None)
     if s:
         if s.get('profile_guard_enabled'):
             if s.get('profile_interrupted_at') or s.get('console_down_since'):
                 raise conflict('profile_interrupted', 'Sessão interrompida pela proteção de perfil. Aguarde a equipe.')
-            ref = console_ref(conn, r['console_id'])
             check = profile_guard.preparation_proof(conn, r['id'], ref, active=s['status'] == 'active')
             if check['generation'] != s['profile_generation'] or check['profile_version'] != s['profile_version']:
                 raise conflict('profile_unconfirmed', 'O preparo pertence a outra geração da sessão.')
         return s
-    ref = console_ref(conn, r['console_id'])
     proof = profile_guard.preparation_proof(conn, r['id'], ref) if profile_guard.enabled(ref) else None
     # Relê a reserva: a preparação pode ter empurrado o fim (o tempo só conta com o console pronto).
     r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
@@ -252,6 +253,11 @@ def _continue_with_next(conn, s: dict, n):
     """
     if s.get('profile_guard_enabled'):
         return None  # outra reserva exige preparo próprio; prova não é transferível entre sessões
+    if s.get('adapter_method') == 'remote_play_native':
+        ref = console_ref(conn, s['console_id'])
+        if (ref.platform_code == 'PS5' and ref.settings.get('network_route') == 'internet_psn'
+                and get_settings(conn).get('ps5_psn_enabled') is not True):
+            return None  # reversão drena a reserva atual sem admitir a sucessora
     r1 = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
     r2 = conn.execute('''select * from reservations where user_id=%s and console_id=%s and game_id=%s and id<>%s
                          and status='confirmed' and starts_at >= %s and starts_at <= %s
@@ -372,8 +378,7 @@ def _cleanup_agent(session_id):
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
                                    console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
-            if error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
-                return
+            return  # erro de contrato/configuração também não comprova limpeza
     with tx() as conn:
         agent_audit.record(conn, 'agent.stop.finished', 'game_sessions', session_id,
                            console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
