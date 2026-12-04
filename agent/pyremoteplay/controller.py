@@ -157,7 +157,7 @@ class Controller:
             # Commit only a successful send; a failed write must remain retryable.
             self._last_state = state
             self._last_state_at = now
-            self._sequence_state += 1
+            self._sequence_state = (self._sequence_state + 1) & 0xFFFF
             if self.on_state_sent is not None:
                 self.on_state_sent(time.monotonic())
 
@@ -169,7 +169,7 @@ class Controller:
         self._session.stream.send_feedback(
             FeedbackHeader.Type.EVENT, self._sequence_event, data=data
         )
-        self._sequence_event += 1
+        self._sequence_event = (self._sequence_event + 1) & 0xFFFF
 
     def _add_event_buffer(self, event: FeedbackEvent):
         """Append event to beginning of byte buffer.

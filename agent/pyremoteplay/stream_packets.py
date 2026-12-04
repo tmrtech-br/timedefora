@@ -946,7 +946,7 @@ class FeedbackState(PacketSection):
             pack_into(
                 "!hB",
                 buf,
-                FeedbackState.LENGTH - 3,
+                FeedbackHeader.LENGTH + FeedbackState.LENGTH - 3,  # fim do corpo, nao sobre a orientacao
                 0,
                 1,  # 1 DS4; 0 DualSense
             )
