@@ -108,3 +108,30 @@ async def test_media_channel_keeps_requested_ps5_quality(monkeypatch, quality, b
                                         None, platform='PS5', resolution='720p', quality=quality):
             pytest.fail('não abre')
     assert (seen['resolution'], seen['quality']) == ('720p', bitrate_name)
+
+
+@pytest.mark.asyncio
+async def test_retry_discards_audio_from_refused_attempt(monkeypatch):
+    from consoleagent.links import _make_receiver
+
+    class Base:
+        pass
+
+    receiver = _make_receiver(Base)
+    audio = av.AudioFrame(format='s16', layout='stereo', samples=480)
+    audio.sample_rate = 48000
+    seen = []
+
+    @asynccontextmanager
+    async def connection(*args, **kw):
+        seen.append(len(receiver.audio_snapshot()))
+        if kw['quality'] == 'high':
+            receiver.handle_audio(audio)
+            raise MediaNegotiationError('recusa sintética')
+        yield NS()
+
+    monkeypatch.setattr('remoteplay.psn.connection.open_psn_connection', connection)
+    async with open_authorized_connection(None, Store(), TARGET, receiver, None, enabled=True,
+                                          ps5_720p_high=True):
+        pass
+    assert seen == [0, 0]

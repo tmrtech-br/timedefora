@@ -92,7 +92,9 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
                                 options['resolution'], options['quality'])
                     # O contexto anterior já fechou seus canais. A tentativa conservadora
                     # negocia canais novos, mantendo a reserva de identidade existente.
-                    if receiver is not None:
+                    if hasattr(receiver, 'discard_media'):
+                        receiver.discard_media()
+                    elif receiver is not None:
                         receiver.latest_video = None
             frame = getattr(receiver, 'latest_video', None)
             log.info('ps5_psn_video pedida=%s recebida=%sx%s', options['resolution'],

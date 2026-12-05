@@ -1071,6 +1071,16 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             with self._lock:
                 self._video_listeners = tuple(c for c in self._video_listeners if c is not listener)
 
+        def discard_media(self):
+            """Esquece o que a tentativa de abertura recusada decodificou."""
+            self.latest_video = None
+            with self._lock:
+                self._audio.clear()
+                self._monitor_audio.clear()
+                self._audio_seconds = 0.0
+                self._audio_partial_seconds = 0.0
+                self._audio_excess_since = None
+
         def handle_audio(self, frame):
             with self._lock:
                 self._monitor_audio.append(frame)
