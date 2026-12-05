@@ -202,6 +202,9 @@ def test_main_sender_logs_active_then_encodes_fallback(caplog):
             track.recent_bytes.clear()
             track.recent_bytes.append((time.monotonic() - 1.1, 1_000_000))
             track.apply_bandwidth(1_000_000)
+            assert not track.fallback
+            await asyncio.sleep(.51)
+            track.apply_bandwidth(1_000_000)
             assert track.fallback
             result = await sender._next_encoded_frame(main_codec(), track)
             assert result.payloads

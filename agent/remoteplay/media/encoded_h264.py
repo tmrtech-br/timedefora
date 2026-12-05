@@ -8,6 +8,7 @@ import logging
 import re
 import threading
 import time
+import weakref
 from collections import deque
 
 START_CODE = re.compile(b'\x00\x00(?:\x00)?\x01')
@@ -44,6 +45,7 @@ class EncodedH264Buffer:
         self.valid_frames = 0
         self.received_frames = 0
         self.idr_frames = 0
+        self.idr_tracks = weakref.WeakSet()
 
     @staticmethod
     def nal_units(data):
@@ -79,6 +81,10 @@ class EncodedH264Buffer:
                 return False
             self.received_frames += 1
             self.idr_frames += int(5 in types)
+            if 5 in types:
+                now = time.monotonic()
+                for track in tuple(self.idr_tracks):
+                    track.idr_arrived(now)
             if len(self._frames) >= self._limit:
                 self._invalidate()
             if self._needs_idr and (5 not in types or self._parameters.keys() != {7, 8}):
@@ -123,6 +129,12 @@ class EncodedH264Buffer:
                 self.fallback = False
                 self.sent = deque(maxlen=90)
                 self.recent_bytes = deque(maxlen=120)
+                self.bandwidth_low_since = None
+                self.bandwidth_samples = deque(maxlen=64)
+                self.bandwidth_low_count = 0
+                self.idr_requested_at = None
+                self.first_packet = False
+                self.idr_arrival = None
                 with buffer._lock:
                     self.initial_received = buffer.received_frames
                     self.initial_dropped = buffer.dropped
@@ -132,7 +144,41 @@ class EncodedH264Buffer:
                 now = time.monotonic()
                 if now - self.last_request >= 1:
                     self.last_request = now
-                    request_idr()
+                    try:
+                        result = request_idr()
+                    except Exception:
+                        self.record_idr_request('erro')
+                    else:
+                        if result != 'agendado':
+                            self.record_idr_request(result if result in ('enviado', 'ignorado') else 'ignorado')
+
+            def record_idr_request(self, result):
+                now = time.monotonic()
+                if result == 'enviado':
+                    self.idr_requested_at = now
+                log.info('h264_repasse causa=idr_pedido resultado=%s desde_inicio_ms=%.1f',
+                         result, (now - self.start) * 1000)
+
+            def first_packet_sent(self):
+                if self.first_packet:
+                    return
+                self.first_packet = True
+                now = time.monotonic()
+                arrival = self.idr_arrival
+                log_repasse(self, 'ativo',
+                            'primeiro_pacote_enviado=true pedido_pacote_ms=%s idr_pacote_ms=%s',
+                            self._elapsed(self.idr_requested_at, now), self._elapsed(arrival, now))
+
+            def idr_arrived(self, now):
+                if self.readyState != 'live':
+                    return
+                self.idr_arrival = now
+                log.info('h264_repasse causa=idr_chegada nal=5 desde_inicio_ms=%.1f pedido_idr_ms=%s',
+                         (now - self.start) * 1000, self._elapsed(self.idr_requested_at, now))
+
+            @staticmethod
+            def _elapsed(start, end):
+                return 'ausente' if start is None else f'{(end - start) * 1000:.1f}'
 
             def configure_codec(self, codec):
                 self.negotiated_profile = codec.parameters.get('profile-level-id')
@@ -163,13 +209,45 @@ class EncodedH264Buffer:
                 return True
 
             def apply_bandwidth(self, bitrate):
+                if self.fallback:
+                    return
                 now = time.monotonic()
                 recent = [(t, size) for t, size in self.recent_bytes if now - t <= 2]
                 if recent and now - recent[0][0] >= 1:
                     actual = sum(size for _, size in recent) * 8 / (now - recent[0][0])
-                    if actual > bitrate * 1.15:
-                        log_repasse(self, 'banda', 'origem_bps=%.0f remb_bps=%s acao=recodificar', actual, bitrate)
-                        self.use_fallback()
+                    low = actual > bitrate * 1.15
+                    # A lone stale REMB cannot confirm a new congestion episode.
+                    if self.bandwidth_samples and now - self.bandwidth_samples[-1][0] > 1:
+                        self.bandwidth_low_since = None
+                        self.bandwidth_low_count = 0
+                    self.bandwidth_samples.append((now, actual, bitrate))
+                    while self.bandwidth_samples and now - self.bandwidth_samples[0][0] > 1:
+                        self.bandwidth_samples.popleft()
+                    log.info('h264_repasse causa=remb desde_inicio_ms=%.1f origem_bps=%.0f '
+                             'remb_bps=%s insuficiente=%s', (now - self.start) * 1000,
+                             actual, bitrate, str(low).lower())
+                    if low:
+                        if self.bandwidth_low_since is None:
+                            self.bandwidth_low_since = now
+                        self.bandwidth_low_count += 1
+                    else:
+                        self.bandwidth_low_since = None
+                        self.bandwidth_low_count = 0
+                    self._check_bandwidth(now, confirm=True)
+
+            def _check_bandwidth(self, now, *, confirm=False):
+                if self.bandwidth_low_since is None or self.bandwidth_low_count < 2:
+                    return
+                elapsed = now - self.bandwidth_low_since
+                if elapsed >= (0.5 if confirm else 1.0):
+                    _, actual, bitrate = self.bandwidth_samples[-1]
+                    log_repasse(self, 'banda',
+                                'origem_bps=%.0f remb_bps=%s janela_ms=%.1f amostras=%s '
+                                'serie=%s acao=recodificar', actual, bitrate, elapsed * 1000,
+                                self.bandwidth_low_count,
+                                [(round((t - self.start) * 1000), round(src), remb)
+                                 for t, src, remb in self.bandwidth_samples])
+                    self.use_fallback()
 
             def use_fallback(self):
                 self.fallback = True
@@ -183,6 +261,7 @@ class EncodedH264Buffer:
             async def recv(self):
                 deadline = time.monotonic() + 2
                 while self.readyState == 'live':
+                    self._check_bandwidth(time.monotonic())
                     if self.fallback or time.monotonic() >= deadline:
                         if not self.fallback:
                             with buffer._lock:
@@ -217,4 +296,7 @@ class EncodedH264Buffer:
                 fallback_track.stop()
                 super().stop()
 
-        return H264Track()
+        track = H264Track()
+        with buffer._lock:
+            buffer.idr_tracks.add(track)
+        return track

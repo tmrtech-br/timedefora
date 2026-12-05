@@ -619,12 +619,22 @@ class DirectLink:
                 if (self.receiver is receiver and session.stream and not session.is_stopped
                         and now - receiver.last_idr_request >= 1):
                     receiver.last_idr_request = now
-                    send_idr_request(session.stream)
+                    try:
+                        send_idr_request(session.stream)
+                    except Exception:
+                        track.record_idr_request('erro')
+                    else:
+                        track.record_idr_request('enviado')
+                else:
+                    track.record_idr_request('ignorado')
 
             if self._loop and self._loop.is_running():
                 self._loop.call_soon_threadsafe(send)
+                return 'agendado'
+            return 'ignorado'
 
-        return receiver.encoded.make_track(request_idr, fallback_track)
+        track = receiver.encoded.make_track(request_idr, fallback_track)
+        return track
 
     def video_frame(self):
         return self.receiver.latest_video if self.receiver else None

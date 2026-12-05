@@ -402,7 +402,7 @@ def connect_passthrough_feedback(sender, track):
                     if (passthrough and len(data) >= 12 and data[0] >> 6 == 2
                             and not 192 <= data[1] <= 223
                             and int.from_bytes(data[8:12], 'big') == sender._ssrc):
-                        log_repasse(track, 'ativo', 'primeiro_pacote_enviado=true')
+                        track.first_packet_sent()
 
                 transport._send_rtp = sent_rtp
                 installed = True
