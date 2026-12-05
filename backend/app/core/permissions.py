@@ -24,6 +24,7 @@ ADMIN_MENUS = {
     'owner-reviews': ('aprovacoes', 'Aprovação de consoles', 'admin'),
     'owner-payouts': ('repasses', 'Repasses a proprietários', 'admin'),
     'payment-lab': ('simulador-pagamentos', 'Simulador de pagamentos', 'admin'),
+    'ai': ('ia', 'Assistente de IA', 'superadmin'),
 }
 RESOURCE_MENUS = {
     resource: section for resources, (section, _, _) in ADMIN_MENUS.items()
