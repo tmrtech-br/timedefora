@@ -706,6 +706,10 @@ class PsnLink(DirectLink):
         self._controller = None
         self._opening = None
         self._opening_future = None
+        self._attempt: int | None = None
+
+    def set_attempt(self, attempt: int | None) -> None:
+        self._attempt = attempt if type(attempt) is int and attempt > 0 else None
 
     @property
     def video_max_width(self):
@@ -759,6 +763,7 @@ class PsnLink(DirectLink):
                               else str(exc) or 'A conexão com o PS4 pela PSN expirou.')
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
             error.retryable = not isinstance(exc, ValueError)
+            _copy_psn_diagnostics(exc, error)
             raise error from exc
 
     async def _open_owned(self, target):
@@ -838,8 +843,11 @@ class PsnLink(DirectLink):
                     self._controller.stop()
                 self._controller = self._session = None
 
+        attempt = self._attempt
         self._connection = asyncio.create_task(run())
-        self._connection.add_done_callback(_log_psn_end_safe if ps5 else _log_psn_end)
+        self._connection.add_done_callback(
+            (lambda task, attempt=attempt: _log_psn_end_safe(task, attempt=attempt)) if ps5 else _log_psn_end
+        )
         waiting = asyncio.create_task(ready.wait())
         try:
             async with asyncio.timeout(70):
@@ -928,15 +936,44 @@ async def _shutdown_device(dev) -> None:
         await asyncio.sleep(0.3)
 
 
-def _log_psn_end_safe(task):
+def _safe_int(value) -> int:
+    return value if type(value) is int and value >= 0 else 0
+
+
+def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
+    from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
+    stage = getattr(src, 'stage', None)
+    reason = getattr(src, 'reason', None)
+    dst.stage = stage if stage in STAGE_LABELS else None
+    dst.reason = reason if reason in REASONS else None
+    dst.http_status = _safe_int(getattr(src, 'http_status', 0))
+    dst.members = _safe_int(getattr(src, 'members', 0))
+    dst.ignored_platform = _safe_int(getattr(src, 'ignored_platform', 0))
+    dst.ignored_duid = _safe_int(getattr(src, 'ignored_duid', 0))
+
+
+def _log_psn_end_safe(task, *, attempt=None):
     if not task.cancelled() and task.exception() is not None:
         # Só rótulos fechados e nomes de classe: a mensagem pode carregar dados da conta ou da rede.
-        from remoteplay.psn.negotiation import STAGE_LABELS
+        from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
         error = task.exception()
         stage = getattr(error, 'stage', None)
+        reason = getattr(error, 'reason', None)
+        attempt_value = attempt if type(attempt) is int and attempt > 0 else getattr(error, 'attempt', None)
         cause = error.__cause__
-        log.warning('Protótipo PS5 PSN: conexão encerrada (%s) etapa=%s causa=%s.', type(error).__name__,
-                    stage if stage in STAGE_LABELS else '-', type(cause).__name__ if cause else '-')
+        log.warning(
+            'Protótipo PS5 PSN: conexão encerrada (%s) tentativa=%s etapa=%s motivo=%s '
+            'http_status=%s members=%s ignored_platform=%s ignored_duid=%s causa=%s.',
+            type(error).__name__,
+            attempt_value if type(attempt_value) is int and attempt_value > 0 else '-',
+            stage if stage in STAGE_LABELS else '-',
+            reason if reason in REASONS else '-',
+            _safe_int(getattr(error, 'http_status', 0)),
+            _safe_int(getattr(error, 'members', 0)),
+            _safe_int(getattr(error, 'ignored_platform', 0)),
+            _safe_int(getattr(error, 'ignored_duid', 0)),
+            type(cause).__name__ if cause else '-',
+        )
 
 
 _BUSY_REASONS = (
