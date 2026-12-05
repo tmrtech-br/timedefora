@@ -100,8 +100,7 @@ def test_upgrade_074_and_idempotence_in_disposable_database(monkeypatch):
                                    (platform,)).fetchone()[0]
                 conn.execute("insert into console_connection_configs(console_id,method,network_route) values (%s,'remote_play_native','lan')", (cid,))
                 before = conn.execute('select physical_device_id from consoles where id=%s', (cid,)).fetchone()
-            assert migrate.migrate(dsn, verbose=False) == [MIGRATION.name, '076_operational_leases.sql', '077_ps5_selection_display_name.sql',
-                                                           '078_ps_app_link_authorizations.sql']
+            assert migrate.migrate(dsn, verbose=False) == [p.name for p in files if p.name >= MIGRATION.name]
             with psycopg.connect(dsn) as conn:
                 conn.execute(MIGRATION.read_text(encoding='utf-8'))
                 assert conn.execute('select physical_device_id from consoles where id=%s', (cid,)).fetchone() == before
