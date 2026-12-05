@@ -137,9 +137,13 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           v.srcObject = new MediaStream(tracks);
           v.play().catch(() => {});
           // Uma conexão ICE ou uma trilha recebida ainda não comprovam imagem.
-          // Navegadores sem este callback usam o teto de 20 s do servidor.
+          // Navegadores sem este callback confirmam quando o <video> passa a ter imagem com dimensões.
           if (e.track.kind === 'video' && typeof v.requestVideoFrameCallback === 'function') {
             frameCallback = v.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
+          } else if (e.track.kind === 'video' && typeof v.addEventListener === 'function') {
+            const withImage = () => { if (v.videoWidth > 0) void confirmFrame(); };
+            v.addEventListener('loadeddata', withImage);
+            v.addEventListener('resize', withImage);
           }
         };
         conn.onconnectionstatechange = () => {

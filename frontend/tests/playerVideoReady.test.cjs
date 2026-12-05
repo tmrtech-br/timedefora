@@ -98,3 +98,19 @@ test('durante queda do agente o vídeo continua pausado', async (t) => {
   assert.equal(m.calls.length, 0);
   assert.equal(m.peer, undefined);
 });
+
+test('navegador sem callback de quadro confirma só quando o vídeo tem dimensões', async (t) => {
+  const m = await mount({ legacy: true });
+  t.after(m.cleanup);
+  const listeners = {};
+  m.video.addEventListener = (name, fn) => { listeners[name] = fn; };
+  m.video.videoWidth = 0;
+  m.peer.ontrack({ track: { kind: 'video' }, receiver: {} });
+  listeners.loadeddata();
+  await new Promise(setImmediate);
+  assert.equal(m.calls.filter((c) => c.url.endsWith('/video-ready')).length, 0);
+  m.video.videoWidth = 1280;
+  listeners.resize();
+  await new Promise(setImmediate);
+  assert.equal(m.calls.filter((c) => c.url.endsWith('/video-ready')).length, 1);
+});
