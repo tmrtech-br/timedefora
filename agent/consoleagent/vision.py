@@ -107,14 +107,11 @@ def ps5_mask_narrative_words(lines: list[str]) -> list[str]:
 
 
 def asks_ps_button_text(text: str) -> bool:
-    """Detecta frase normalizada pedindo para pressionar o botão PS para assumir o controle."""
+    """Só a frase do aviso: pedir o botão PS E dizer que é para o controle. Palavras soltas não valem."""
     if not text:
         return False
-    has_ps_button = 'botao ps' in text or 'ps button' in text
-    has_prompt = any(word in text for word in (
-        'pressione', 'aperte', 'press', 'usar', 'assumir', 'use', 'controle', 'controller'
-    ))
-    return has_ps_button and has_prompt
+    asks = re.search(r'\b(pressione|aperte|press)( o| no| the)? (botao ps|ps button)\b', text)
+    return bool(asks and re.search(r'\b(controle|controller|assumir)\b', text))
 
 
 def asks_ps_button_lines(lines: list[str]) -> bool:

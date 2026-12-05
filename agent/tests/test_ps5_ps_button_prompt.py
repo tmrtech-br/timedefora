@@ -177,7 +177,7 @@ def test_controls_ps5_psn_aviso_durante_ciclo_envia_no_maximo_um_ps_e_retesta(mo
         _frame('a0', 'a'),           # before
         _frame('a1', 'a'),           # idle
         _frame('prompt', 'prompt'),  # after dpad_right -> aviso apareceu
-        _frame('a2', 'a'),           # restored
+        _frame('prompt', 'a'),       # restored: aviso ainda na tela
         _frame('a3', 'a'),           # recheck after PS tap -> limpo
         _frame('a4', 'a'),           # idle do reteste
         _frame('b1', 'b'),           # after dpad_right do reteste
@@ -356,3 +356,22 @@ def test_runtime_standard_open_bloqueia_ps_em_sessao_ativa_ou_ps4(monkeypatch):
     assert seen_flags[-1] is False
     rt._standard_open(_ps5_psn_target(platform='PS4'), j_prepare, {'title_id': 'CUSA00001', 'title': 'Jogo Certo'}, 'Jogo Certo')
     assert seen_flags[-1] is False
+
+
+def test_toque_ps_negado_com_jogador_no_trabalho_e_repeticao():
+    rt = ConsoleRuntime(_cfg(), Deps(link=FakeLink([_frame('a', 'a')], FakePad())))
+    for field in ('activation_session', 'reconnect_session'):
+        rt.job = Job('connect', 'jogo-certo', **{field: 'sess-1'})
+        assert rt.claim_ps_prompt() is False
+    rt.job = None
+    assert rt.claim_ps_prompt() is True
+    assert rt.claim_ps_prompt() is False
+
+
+def test_aviso_exige_frase_completa():
+    assert vision.asks_ps_button_lines([PS_PROMPT_PT])
+    assert vision.asks_ps_button_lines([PS_PROMPT_EN])
+    assert vision.asks_ps_button_lines(['Press the PS button to use this controller.'])
+    assert not vision.asks_ps_button_lines(['Pause', 'PS button'])
+    assert not vision.asks_ps_button_lines(['Press the PS button to open the control center'])
+    assert not vision.asks_ps_button_lines(['Botão PS', 'Usar controle'])
