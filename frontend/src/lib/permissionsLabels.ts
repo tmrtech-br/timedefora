@@ -61,6 +61,7 @@ const LABELS: Record<string, string> = {
   'PUT /admin/console-onboardings/{cid}/owner-agent': 'Autorizar agente do proprietário',
   'GET /admin/support/tickets': 'Listar chamados de suporte',
   'GET /admin/feedback': 'Consultar avaliações das partidas',
+  'PATCH /admin/feedback/{fid}': 'Moderar avaliação de partida',
   'PATCH /admin/support/tickets/{tid}': 'Atualizar chamado de suporte',
   'GET /admin/ai/config': 'Consultar configuração do assistente de IA',
   'PUT /admin/ai/config': 'Alterar configuração do assistente de IA',

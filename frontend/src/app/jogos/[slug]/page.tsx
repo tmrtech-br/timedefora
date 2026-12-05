@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CalendarClock, Gamepad2, Heart, ListOrdered, UserRound } from 'lucide-react';
 import PolicyConsent from '@/components/PolicyConsent';
+import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
 import QueueList from '@/components/QueueList';
@@ -167,6 +168,12 @@ export default function GamePage() {
             {g.platforms.map((p) => <span key={p.code} className="pill"><Gamepad2 size={13} />{p.name}</span>)}
             {g.genres.map((x) => <span key={x} className="pill purple">{x}</span>)}
             {g.age_rating && <span className="pill amber">Classificação {g.age_rating}</span>}
+            {!g.coming_soon && g.rating != null && features?.catalog_ratings_enabled !== false && (
+              <span className="pill amber" aria-label={`Avaliação: ${g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} de 5 estrelas`}>
+                <Stars value={g.rating} size={13} />
+                <span>{g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
+              </span>
+            )}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
           {g.description && <p style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}

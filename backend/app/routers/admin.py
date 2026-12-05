@@ -2730,10 +2730,21 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
 
 
 @router.get('/feedback')
-def feedback_report(rating: int | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
+def feedback_report(rating: float | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
                     p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         return jsonable(session_feedback.report(conn, rating, with_comment))
+
+
+class ModerateFeedbackIn(BaseModel):
+    hidden: bool
+    reason: str = Field(default='', max_length=500)
+
+
+@router.patch('/feedback/{fid}')
+def moderate_feedback(fid: uuid.UUID, body: ModerateFeedbackIn, p: Principal = Depends(OPERATOR)):
+    with tx(p.user_id) as conn:
+        return jsonable(session_feedback.moderate(conn, fid, body.hidden, p.user_id, body.reason))
 
 
 @router.get('/data-requests')

@@ -449,8 +449,15 @@ def sessions_history(p: Principal = Depends(current_user)):
 
 
 class FeedbackIn(BaseModel):
-    rating: int = Field(ge=1, le=5)
+    rating: float = Field(ge=1, le=5)
     comment: str = Field(default='', max_length=1000)
+
+    @field_validator('rating')
+    @classmethod
+    def _half_step(cls, v: float) -> float:
+        if not math.isfinite(v) or round(v * 2) != v * 2:
+            raise ValueError('A nota deve ser de 1 a 5 em passos de 0,5.')
+        return round(v, 1)
 
 
 @router.get('/sessions/{sid}/feedback')
