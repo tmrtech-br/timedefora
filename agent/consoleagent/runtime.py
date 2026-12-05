@@ -816,7 +816,25 @@ class ConsoleRuntime:
                 if not psn or attempt >= attempts or not getattr(e, 'retryable', True):
                     raise
                 why = str(e)
-                log.info('rota PSN: tentativa %s falhou (%s); tentando de novo', attempt, why)
+                from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
+                stage = getattr(e, 'stage', None)
+                reason = getattr(e, 'reason', None)
+                http_status = getattr(e, 'http_status', 0)
+                members = getattr(e, 'members', 0)
+                ignored_platform = getattr(e, 'ignored_platform', 0)
+                ignored_duid = getattr(e, 'ignored_duid', 0)
+                log.info(
+                    'rota PSN: tentativa=%s falhou (%s) etapa=%s motivo=%s '
+                    'http_status=%s members=%s ignored_platform=%s ignored_duid=%s; tentando de novo',
+                    attempt,
+                    why,
+                    stage if stage in STAGE_LABELS else '-',
+                    reason if reason in REASONS else '-',
+                    http_status if type(http_status) is int and http_status >= 0 else 0,
+                    members if type(members) is int and members >= 0 else 0,
+                    ignored_platform if type(ignored_platform) is int and ignored_platform >= 0 else 0,
+                    ignored_duid if type(ignored_duid) is int and ignored_duid >= 0 else 0,
+                )
                 link.stop()
                 self._sleep(PSN_RETRY_GAP_SECONDS)
                 continue
@@ -866,6 +884,8 @@ class ConsoleRuntime:
                 or 'não liberou a sessão de Uso Remoto anterior' in msg)
 
     def _start_link(self, t: Target, j: Job, psn: bool, attempt: int, attempts: int):
+        if psn and hasattr(self.link, 'set_attempt'):
+            self.link.set_attempt(attempt)
         try:
             return self.link.start(t, self._sleep)
         except LinkError as first_error:
