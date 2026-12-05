@@ -677,7 +677,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                           verify_profile=None, require_name=False, diagnostic=None):
     """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
     from .vision import (focused_name, read_text, ps5_screen, normalize,
-                         PS5_HOME_BLOCKED, ps5_remote_connection_notice)
+                         PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice)
     from .screen_guard import classify_screen
 
     def reject(reason, image=None):
@@ -706,15 +706,20 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         if image is None or not frame_ok():
             return reject('frame', image)
         focus, lines = focused_name(image, 'PS5'), read_text(image)
-        text = normalize(' '.join(lines))
-        if ps5_screen(image, focus, lines) != 'other':
+        observation_lines = ps5_cloud_without_connection_notice(lines)
+        has_notice = observation_lines != lines
+        text = normalize(' '.join(observation_lines))
+        if (ps5_screen(image, focus, lines) != 'other'
+                or (has_notice and ps5_screen(image, focus, observation_lines) != 'other')):
             return reject('tela_home', image)
         # A presença já confirmou o título. Menus e legendas do jogo usam estes
         # termos; a lista conservadora da home continua intacta nos demais usos.
         game_menu_words = {'configuracoes', 'settings', 'confirmar', 'confirm', 'cancelar', 'cancel',
                            'aviso', 'warning', 'erro', 'error', 'atencao', 'attention'}
-        if (ps5_remote_connection_notice(focus, lines)
-                or any(word in text for word in PS5_HOME_BLOCKED if word not in game_menu_words)
+        # Com toast, qualquer outro aviso/erro continua impedindo confirmação.
+        # A exceção remove apenas a frase de conexão, nunca a lista de bloqueios.
+        if (any(word in text for word in PS5_HOME_BLOCKED
+                if has_notice or word not in game_menu_words)
                 or any(word in text for word in ('licenca', 'license', 'playstation store', 'biblioteca',
                                                  'game library', 'selecionar perfil', 'switch user'))
                 or classify_screen(lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):

@@ -53,6 +53,9 @@ def test_cloud_preserves_each_remaining_blocked_word(observe, text):
     *SYSTEM_PHRASES,
 ])
 def test_cloud_preserves_explicit_and_system_blocks(observe, text):
+    # BUG-0090: o toast exato sozinho é aceito, mas outro aviso o mantém bloqueado.
+    if text == 'Jogador se conectou pelo uso remoto.':
+        assert observe([text]) is not None
     assert observe(['Aviso', text]) is None
 
 
