@@ -1120,6 +1120,7 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
             raise conflict('not_approved', 'Os testes ficam liberados depois que a equipe aprovar e vincular o agente.')
         if row['owner_review_status'] != 'approved':
             raise conflict('configuration_pending_review', 'Aguarde a aprovação das alterações antes de testar o console.')
+        admin.require_no_active_session(conn, console_id)
         pending = (row['owner_pending'] or {}).get('connection')
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s', (console_id,))
         acc = _psn_for(conn, console_id)
@@ -1171,6 +1172,7 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
                 or str(current['agent_id']) != str(row['agent_id']) or latest['version'] != expected
                 or (current['owner_pending'] or {}).get('connection')):
             raise conflict('configuration_pending_review', 'A configuração mudou. Recarregue antes de testar.')
+        admin.require_no_active_session(conn, console_id)
         active = one(conn, "select id, status from console_diagnostic_runs where console_id=%s and status in ('queued','running','cancelling')",
                      (console_id,))
         if active:

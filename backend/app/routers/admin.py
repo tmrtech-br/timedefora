@@ -1122,6 +1122,11 @@ class DiagnosticIn(PairIn):
     test_type: str | None = None
 
 
+def require_no_active_session(conn, cid: uuid.UUID, message: str = 'Há uma sessão em andamento neste console.') -> None:
+    if one(conn, "select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')", (cid,)):
+        raise conflict('active_session', message)
+
+
 @router.post('/consoles/{cid}/diagnostic-runs', status_code=202)
 def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: Principal = Depends(ADMIN)):
     if not is_allowed(p.permissions, action_key('POST', '/admin/consoles/{cid}/tests/{test_type}')):
@@ -1137,6 +1142,7 @@ def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: 
             raise not_found()
         if configuration['method'] == 'unconfigured':
             raise conflict('not_configured', 'Configure o método de conexão antes de testar.')
+        require_no_active_session(conn, cid)
         active = one(conn, '''
             select id, status from console_diagnostic_runs
             where console_id=%s and status in ('queued','running','cancelling')

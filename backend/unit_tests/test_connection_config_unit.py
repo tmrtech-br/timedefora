@@ -394,6 +394,7 @@ def test_owner_diagnostics_rechecks_account_after_external_window(monkeypatch, a
         reads.append(True)
         return account | {'id': UUID(int=99) if account_changed and len(reads) > 1 else ACCOUNT}
     def one(conn, sql, args):
+        if 'game_sessions' in sql: return None
         if 'console_connection_configs' in sql: return cfg
         if 'console_diagnostic_runs' in sql: return {'id': 'existing', 'status': 'running'}
         raise AssertionError(sql)
@@ -401,6 +402,7 @@ def test_owner_diagnostics_rechecks_account_after_external_window(monkeypatch, a
     monkeypatch.setattr(owner, 'owned_console', lambda *a, **kw: row)
     monkeypatch.setattr(owner, '_psn_for', psn_for)
     monkeypatch.setattr(owner, 'one', one)
+    monkeypatch.setattr(owner.admin, 'one', one)
     if account_changed:
         with pytest.raises(AppError):
             owner.owner_run_diagnostics(CID, SimpleNamespace(user_id='owner'))
