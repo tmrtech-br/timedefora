@@ -108,7 +108,8 @@ function Player() {
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
   const takenOver = !!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection;
-  const reconnecting = s?.console_connection?.state === 'reconnecting';
+  const playerConnecting = s?.console_connection?.state === 'player_connecting';
+  const reconnecting = s?.console_connection?.state === 'reconnecting' || playerConnecting;
   const profilePaused = s?.profile_state === 'interrompida';
   const [restoringProfile, setRestoringProfile] = useState(false);
   const [profileRestoreFailed, setProfileRestoreFailed] = useState(false);
@@ -142,10 +143,10 @@ function Player() {
   const profileRestorePending = useRef(false);
   useEffect(() => {
     if (!s?.profile_guard_enabled || s.status !== 'active' || takenOver) return;
-    if (reconnecting || profilePaused) { profileOutage.current = true; return; }
+    if ((reconnecting && !playerConnecting) || profilePaused) { profileOutage.current = true; return; }
     const changed = previousProfileGeneration.current !== undefined && previousProfileGeneration.current !== s.profile_generation;
     previousProfileGeneration.current = s.profile_generation;
-    if ((!profileOutage.current && !changed) || !s.reservation_id || profileRestorePending.current) return;
+    if ((!profileOutage.current && !changed && !playerConnecting) || !s.reservation_id || profileRestorePending.current) return;
     profileOutage.current = false;
     profileRestorePending.current = true;
     setRestoringProfile(true);
@@ -157,7 +158,7 @@ function Player() {
       })
       .catch(() => setProfileRestoreFailed(true))
       .finally(() => { profileRestorePending.current = false; setRestoringProfile(false); });
-  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, profilePaused, takenOver, reload]);
+  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, playerConnecting, profilePaused, takenOver, reload]);
   // Celular/tablet: controle na tela (liga sozinho em telas de toque) e "tela cheia" própria (o iPhone não deixa um
   // <div> entrar em tela cheia de verdade).
   const [touchMode, setTouchMode] = useState(false);
@@ -391,7 +392,8 @@ function Player() {
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={reconnecting || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={(reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
+                    awaitingVideo={playerConnecting} onVideoReady={reload}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
                     diagVideo={diagVideo} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>

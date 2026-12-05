@@ -100,7 +100,7 @@ def test_expiration_does_not_stop_sibling(world, freeze, monkeypatch, state):
 
 
 def test_extension_cannot_cross_sibling(world, freeze):
-    from test_console_reconnect import active, observe, row
+    from test_console_reconnect import active, confirm_video, observe, row
     other = sibling(world)
     api, rid, sid = active(world, freeze)
     next_api = login(make_user('nextplayer'))
@@ -110,6 +110,7 @@ def test_extension_cannot_cross_sibling(world, freeze):
     n = freeze(at(2, 8, 5))
     observe(sid, n, seconds=10)
     observe(sid, freeze(n + timedelta(seconds=80)), streaming=True)
+    confirm_video(api, sid)
     assert row(sid)['contract_ends_at'] == at(2, 8, 31)
     with tx() as conn:
         with pytest.raises(psycopg.errors.ExclusionViolation), conn.transaction():

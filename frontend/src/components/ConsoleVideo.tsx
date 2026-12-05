@@ -33,10 +33,11 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag }: {
+export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
   onVideoDiag?: (d: VideoDiagnostic | null) => void;
   paused?: boolean; videoGeneration?: number; reconnectSeconds?: number; diagVideo?: boolean;
+  awaitingVideo?: boolean; onVideoReady?: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -48,6 +49,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const [attempt, setAttempt] = useState(0);
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
   const lastDiag = useRef<InboundVideoSample | null>(null);
+  const readyCallback = useRef(onVideoReady);
+  readyCallback.current = onVideoReady;
+  const awaitingVideoRef = useRef(awaitingVideo);
+  awaitingVideoRef.current = awaitingVideo;
 
   const call = useCallback(async (path: string, init?: RequestInit) => {
     const res = await fetch(`/api/sessions/${sessionId}/${path}`, { ...init, headers: { 'Content-Type': 'application/json', 'X-Input-Token': token, 'X-CSRF-Token': csrfToken(), ...(init?.headers || {}) } });
@@ -75,6 +80,21 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let closed = false;
     const pc = { current: null as RTCPeerConnection | null };
     let unregisterControl: (() => void) | null = null;
+    let frameCallback: number | null = null;
+    let readyTimer: ReturnType<typeof setTimeout> | null = null;
+    let confirming = false;
+    let confirmed = false;
+    const confirmFrame = async () => {
+      if (closed || confirmed || confirming || !awaitingVideoRef.current) return;
+      confirming = true;
+      try {
+        await call('video-ready', { method: 'POST', signal: abort.signal,
+          body: JSON.stringify({ video_generation: videoGeneration }) });
+        if (!closed) { confirmed = true; readyCallback.current?.(); }
+      } catch {
+        if (!closed) readyTimer = setTimeout(confirmFrame, 1500);
+      } finally { confirming = false; }
+    };
     if (paused) { setPhase('retrying'); return; }
     const abort = new AbortController();
     (async () => {
@@ -116,6 +136,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           if (!v) return;
           v.srcObject = new MediaStream(tracks);
           v.play().catch(() => {});
+          // Uma conexão ICE ou uma trilha recebida ainda não comprovam imagem.
+          // Navegadores sem este callback usam o teto de 20 s do servidor.
+          if (e.track.kind === 'video' && typeof v.requestVideoFrameCallback === 'function') {
+            frameCallback = v.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
+          }
         };
         conn.onconnectionstatechange = () => {
           if (closed) return;
@@ -146,6 +171,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     })();
     return () => {
       abort.abort();
+      if (readyTimer) clearTimeout(readyTimer);
+      if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
       closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
       if (video.current) video.current.srcObject = null;

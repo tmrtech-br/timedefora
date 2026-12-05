@@ -381,6 +381,15 @@ class InputIn(BaseModel):
     command: dict
 
 
+class VideoReadyIn(BaseModel):
+    video_generation: int = Field(ge=0, le=2**63-1, strict=True)
+
+
+@router.post('/sessions/{sid}/video-ready')
+def session_video_ready(sid: uuid.UUID, body: VideoReadyIn, x_input_token: str = Header(default='')):
+    return sessions.video_ready(sid, x_input_token, body.video_generation)
+
+
 @router.post('/sessions/{sid}/input')
 def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(default='')):
     """Autorização exclusivamente pelo token efêmero da sessão (verificado no servidor a cada comando)."""
@@ -391,7 +400,7 @@ def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(def
 def session_webrtc_config(sid: uuid.UUID, x_input_token: str = Header(default='')):
     """Servidores STUN/TURN para o navegador do jogador (exige o token de controle da sessão)."""
     with tx() as conn:
-        sessions._token_session(conn, sid, x_input_token)
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
     return {'ice_servers': settings.webrtc_ice_servers}
 
 
