@@ -753,9 +753,7 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
             raise conflict('not_approved', 'Aguarde a aprovação das alterações antes de publicar o console.')
         require_connection_tested(conn, console_id)
         net = one(conn, 'select network_download_mbps, network_upload_mbps, network_tested_at from consoles where id=%s', (console_id,))
-        if not network_ok(net):
-            raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
-                           f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
+        require_network_test(net)
         return admin._publish_console(console_id, conn=conn)
 
 
@@ -774,6 +772,12 @@ class NetworkTestIn(BaseModel):
 def network_ok(row) -> bool:
     return bool(row and row.get('network_tested_at') and float(row['network_download_mbps'] or 0) >= NETWORK_MIN_DOWNLOAD_MBPS
                 and float(row['network_upload_mbps'] or 0) >= NETWORK_MIN_UPLOAD_MBPS)
+
+
+def require_network_test(row) -> None:
+    if not network_ok(row):
+        raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
+                       f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
 
 
 @router.post('/consoles/{console_id}/network-test')
