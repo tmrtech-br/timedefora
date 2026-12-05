@@ -92,3 +92,38 @@ async def test_track_preserves_source_calls_pixels_and_pts(monkeypatch, enabled)
     else:
         assert track.source_metrics is None and receiver._video_evidence is None
     track.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('rgb', [False, True])
+async def test_quality_diagnostic_measures_source_before_scaling(monkeypatch, enabled, rgb):
+    import av
+    from fractions import Fraction
+    from consoleagent.webrtc import make_video_track
+
+    monkeypatch.setenv('CONTROL_TRACE_ENABLED', str(enabled).lower())
+    frame = av.VideoFrame(1920, 1080, 'yuv420p')
+    for plane in frame.planes:
+        plane.update(bytes([128]) * plane.buffer_size)
+    source = frame.to_ndarray(format='rgb24') if rgb else frame
+    track = make_video_track(lambda: source, max_width=1280)
+
+    async def timestamp():
+        return 123, Fraction(1, 90000)
+
+    track.next_timestamp = timestamp
+    try:
+        result = await track.recv()
+        # Preserve both existing resize paths; the diagnostic must not alter pixels or timing.
+        assert (result.width, result.height) == ((960, 540) if rgb else (1280, 720))
+        assert result.pts == 123 and result.time_base == Fraction(1, 90000)
+        if enabled:
+            assert track.source_metrics.snapshot(10)['origem_resolucao'] == [1920, 1080]
+            source = None
+            await track.recv()
+            assert track.source_metrics.snapshot(10)['origem_resolucao'] is None
+        else:
+            assert track.source_metrics is None
+    finally:
+        track.stop()
