@@ -690,7 +690,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
     except GamepadUnavailable as e:
         return _result(False, str(e), 'degraded')
     from .media import motion
-    from .vision import PS5_CONTROL_REGION, read_text
+    from .vision import PS5_CONTROL_REGION, normalize, read_text
 
     # PS4: fileira e título. PS5: somente título (ícones animam em repouso).
     # A barra superior (perfil/relógio) e o feed inferior não são prova de controle.
@@ -705,6 +705,19 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
 
     def inconclusive(reason):
         return _result(False, 'Controle inconclusivo: ' + reason + guidance, 'streaming', data)
+
+    def asks_ps_button(capture) -> bool:
+        if capture is None or capture.image is None:
+            return False
+        try:
+            text = normalize(' '.join(read_text(capture.image)))
+        except Exception:
+            return False
+        has_ps_button = 'botao ps' in text or 'ps button' in text
+        has_prompt = any(word in text for word in (
+            'pressione', 'aperte', 'press', 'usar', 'assumir', 'use', 'controle', 'controller'
+        ))
+        return has_ps_button and has_prompt
 
     if platform not in ('PS4', 'PS5') or (connected and connected.platform != platform):
         return inconclusive('a plataforma conectada não corresponde ao teste.')
@@ -766,6 +779,9 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
         if not before.ok or before.image is None:
             save_failure_evidence([('antes', before)], failed_conditions=['captura'])
             return inconclusive('não foi possível capturar a imagem inicial da tela.')
+        if asks_ps_button(before):
+            save_failure_evidence([('antes', before)], failed_conditions=['botao_ps'])
+            return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
 
         time.sleep(0.9)
         idle = r.link.frame()
@@ -821,6 +837,12 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                     return_ok = (restored.ok and restored.image is not None
                                  and returned is not None
                                  and returned <= changed * CONTROL_RETURN_MAX_RATIO)
+
+            if asks_ps_button(after) or asks_ps_button(restored):
+                save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                                      noise=noise, changed=changed, returned=returned,
+                                      failed_conditions=['botao_ps'])
+                return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
 
             if not moved_ok or not return_ok:
                 failed = []
