@@ -2,7 +2,7 @@
 import json
 import math
 import uuid
-from datetime import datetime
+from datetime import date as DateType, datetime
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
@@ -41,6 +41,7 @@ class ReservationIn(BaseModel):
     coupon_code: str | None = Field(default=None, max_length=30)
     accept_policy: bool = False
     console_id: uuid.UUID | None = None
+    date: DateType | None = None
 
 
 def _reservation_view(conn, r: dict) -> dict:
@@ -64,7 +65,7 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
     security.rate_limit(f'reserve:{p.user_id}', 20, 600)
     with tx() as conn:
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
-                                          body.accept_policy, body.console_id, client_ip(request), conn)
+                                          body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date)
         out = _reservation_view(conn, r)
     return out
 
