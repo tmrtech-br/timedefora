@@ -13,7 +13,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
                  *, rate_cents_per_minute: int = 10):
     source = Path(__file__).parents[1] / 'app/services/scheduling.py'
     names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening',
-             '_first_free_start', 'earliest_in_window', 'find_slots', '_longest_free',
+             '_first_free_start', 'earliest_in_window', '_today_bounds', 'find_slots', '_longest_free',
              'availability_summary'}
     tree = ast.parse(source.read_text(encoding='utf-8'))
     nodes = [node for node in tree.body
