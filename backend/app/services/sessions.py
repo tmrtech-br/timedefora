@@ -18,8 +18,8 @@ from ..gamebridge.contract import validate_command
 from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
-from .console_reconnect import (apply_console_status, resolve_console_outages, lock_session,
-                                close_on_end, used_seconds, incident, PLAYER_VIDEO_GRACE)
+from .console_reconnect import (player_video_deadline, apply_console_status, resolve_console_outages, lock_session,
+                                close_on_end, used_seconds, incident)
 
 log = logging.getLogger('locaplay.sessions')
 
@@ -124,8 +124,17 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                                               'console_id': r['console_id'], 'token_hash': security.sha256(token),
                                               'expires_at': r['ends_at']})
         connection = insert(conn, 'session_connections', {'session_id': s['id'], 'ip': ip, 'user_agent': (ua or '')[:300]})
-        conn.execute("""update game_sessions set status='active', input_device=%s, first_connected_at=coalesce(first_connected_at,%s),
-                        last_connected_at=%s where id=%s""", (input_device, n, n, s['id']))
+        first_video_wait = s['first_connected_at'] is None and not get_adapter(s['adapter_method']).simulated
+        if first_video_wait:
+            deadline = n + timedelta(seconds=int(get_settings(conn)['console_reconnect_timeout_seconds']))
+            conn.execute('insert into session_console_outages(session_id, started_at) values (%s,%s)', (s['id'], n))
+            conn.execute("""update game_sessions set status='active', input_device=%s, first_connected_at=coalesce(first_connected_at,%s),
+                            last_connected_at=%s, console_down_since=%s, console_reconnect_deadline=%s,
+                            console_agent_video_at=%s, console_video_generation=console_video_generation+1
+                            where id=%s""", (input_device, n, n, n, deadline, n, s['id']))
+        else:
+            conn.execute("""update game_sessions set status='active', input_device=%s, first_connected_at=coalesce(first_connected_at,%s),
+                            last_connected_at=%s where id=%s""", (input_device, n, n, s['id']))
         _event(conn, s['id'], 'joined', {'input_device': input_device})
         ref = profile_guard.bind_session(console_ref(conn, r['console_id']), s)
     adapter = get_adapter(ref.method)
@@ -140,8 +149,10 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
                                 last_message='Entrada bloqueada: refaça o preparo seguro do perfil.'
                                 where reservation_id=%s''', (s['reservation_id'],))
                 if s['status'] == 'ready':
-                    conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null
+                    conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null,
+                                    console_down_since=null,console_reconnect_deadline=null,console_agent_video_at=null
                                     where id=%s and profile_interrupted_at is null""", (s['id'],))
+                    conn.execute("delete from session_console_outages where session_id=%s and ended_at is null", (s['id'],))
                 conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='profile_unconfirmed'
                                 where id=%s""", (timeutil.now(), connection['id']))
             _event(conn, s['id'], 'stream_error', {'code': e.code})
@@ -161,7 +172,7 @@ def _token_session(conn, session_id, token: str, *, recovery=False) -> dict:
         raise forbidden('Token de controle inválido.', code='invalid_input_token')
     s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
     media_recovery = (recovery and s.get('console_down_since') and s.get('console_agent_video_at')
-                      and n <= s['console_agent_video_at'] + PLAYER_VIDEO_GRACE)
+                      and n <= player_video_deadline(s))
     if t['revoked_at'] or t['s_status'] != 'active' or (
             not media_recovery and (t['expires_at'] <= n or t['contract_ends_at'] <= n)):
         raise forbidden('Controle revogado: sessão encerrada ou token expirado.', code='input_revoked')
@@ -486,7 +497,7 @@ def session_state(user, session_id) -> dict:
             'console_connection': {'state': ('player_connecting' if s.get('console_agent_video_at') else 'reconnecting') if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
                 'reopening_game': reopening,
                 'since': s['console_down_since'].isoformat() if s['console_down_since'] else None,
-                'deadline': ((s['console_agent_video_at'] + PLAYER_VIDEO_GRACE).isoformat() if s.get('console_agent_video_at')
+                'deadline': (player_video_deadline(s).isoformat() if s.get('console_agent_video_at')
                              else s['console_reconnect_deadline'].isoformat() if s['console_reconnect_deadline'] else None),
                 'video_generation': s['console_video_generation'], 'uncredited_seconds': s['uncredited_seconds'],
                 'last_reconnect': ({'since': last_outage['started_at'].isoformat(), 'until': last_outage['ended_at'].isoformat(),

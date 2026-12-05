@@ -7,8 +7,9 @@ from threading import Barrier
 import pytest
 
 from app.core.db import tx, one
-from app.services import sessions
-from conftest import at, reserve, pay
+from app.gamebridge.contract import StreamMetrics
+from app.services import recovery, sessions
+from conftest import at, login, make_user, pay, reserve
 from test_console_reconnect import active, observe, row
 
 
@@ -58,14 +59,23 @@ def test_ack_requires_token_and_current_agent_video(world, freeze):
 
 
 @pytest.mark.parametrize('late', [20, 37])
-def test_old_browser_falls_back_at_twenty_seconds(world, freeze, late):
-    api, _, sid = active(world, freeze)
+def test_unconfirmed_video_after_drop_ends_without_deducting_time(world, freeze, late):
+    api, rid, sid = active(world, freeze)
     n = freeze(at(2, 8, 5))
     observe(sid, n)
     observe(sid, freeze(n + timedelta(seconds=20)), streaming=True)
     sessions.resolve_console_outages(freeze(n + timedelta(seconds=20 + late)))
-    assert row(sid)['console_down_since'] is None
-    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=50)
+    assert row(sid)['status'] == 'active'  # relógio parado, sem encerrar aos 20 s
+    sessions.resolve_console_outages(freeze(n + timedelta(seconds=300 + late)))
+    s = row(sid)
+    assert s['status'] == 'ended'
+    assert s['end_reason'] == 'failure'
+    assert s['console_down_since'] is None
+    assert s['contract_ends_at'] == at(2, 8, 30)
+    assert s['seconds_used'] == 290
+    with tx() as conn:
+        r = one(conn, 'select * from reservations where id=%s', (rid,))
+        assert recovery.eligibility(conn, r)['minutes'] == 26
 
 
 def test_browser_grace_can_cross_agent_deadline(world, freeze):
@@ -78,8 +88,12 @@ def test_browser_grace_can_cross_agent_deadline(world, freeze):
     assert row(sid)['status'] == 'active'
     assert row(sid)['console_down_since'] is not None
     sessions.resolve_console_outages(freeze(deadline + timedelta(seconds=20)))
-    assert row(sid)['console_down_since'] is None
-    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=140)
+    s = row(sid)
+    assert s['status'] == 'ended'
+    assert s['end_reason'] == 'failure'
+    assert s['console_down_since'] is None
+    assert s['contract_ends_at'] == at(2, 8, 30)
+    assert s['seconds_used'] == 290
 
 
 @pytest.mark.parametrize('finish', ['worker', 'ack'])
@@ -136,9 +150,14 @@ def test_concurrent_ack_and_fallback_only_credit_once(world, freeze):
         a, b = pool.submit(ack), pool.submit(fallback)
         a.result(8)
         b.result(8)
-    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=40)
+    s = row(sid)
+    assert (
+        (s['status'] == 'active' and s['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=40))
+        or (s['end_reason'] == 'failure' and s['contract_ends_at'] == at(2, 8, 30))
+    )
     with tx() as conn:
-        assert one(conn, "select count(*) n from session_events where session_id=%s and event_type='console_reconnected'", (sid,))['n'] == 1
+        expected = 1 if s['status'] == 'active' else 0
+        assert one(conn, "select count(*) n from session_events where session_id=%s and event_type='console_reconnected'", (sid,))['n'] == expected
 
 
 def test_previous_generation_and_revoked_token_cannot_credit_new_outage(world, freeze):
@@ -182,9 +201,110 @@ def test_expired_token_only_receives_media_during_bounded_grace(world, freeze):
     observe(sid, freeze(at(2, 8, 30) + timedelta(seconds=10)), streaming=True)
     headers = {'X-Input-Token': api.input_token}
     assert api.get(f'/sessions/{sid}/webrtc-config', headers=headers).status_code == 200
-    freeze(at(2, 8, 30) + timedelta(seconds=31))
+    freeze(at(2, 8, 34) + timedelta(seconds=51))
     assert api.get(f'/sessions/{sid}/webrtc-config', headers=headers).status_code == 403
     assert ready(api, sid).status_code == 403
-    sessions.resolve_console_outages(at(2, 8, 30) + timedelta(seconds=31))
-    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=50)
-    assert api.get(f'/sessions/{sid}/webrtc-config', headers=headers).status_code == 200
+    sessions.resolve_console_outages(at(2, 8, 34) + timedelta(seconds=51))
+    assert row(sid)['end_reason'] == 'failure'
+    assert row(sid)['contract_ends_at'] == at(2, 8, 30)
+    assert api.get(f'/sessions/{sid}/webrtc-config', headers=headers).status_code == 403
+
+
+def _real_console(world, monkeypatch):
+    class RealStub:
+        simulated = False
+        def start_stream(self, ref, session_id):
+            return type('Stream', (), {'to_dict': lambda self: {'mode': 'webrtc'}})()
+        def get_metrics(self, ref, session_id):
+            return StreamMetrics()
+        def revoke_input(self, ref, session_id):
+            pass
+        def stop_stream(self, ref, session_id, **kw):
+            return type('Res', (), {'ok': True})()
+
+    orig = sessions.get_adapter
+    monkeypatch.setattr(sessions, 'get_adapter',
+                        lambda method: RealStub() if method == 'remote_play_native' else orig(method))
+
+
+def _as_real_session(rid):
+    # A reserva é feita com o console simulado; só a sessão passa a ser de console real.
+    with tx() as conn:
+        conn.execute("""update console_connection_configs set method='remote_play_native'
+                        where console_id=(select console_id from reservations where id=%s)""", (rid,))
+        conn.execute("update game_sessions set adapter_method='remote_play_native' where reservation_id=%s", (rid,))
+
+
+def test_initial_connection_waits_for_video_ready_and_credits_wait(world, freeze, monkeypatch):
+    _real_console(world, monkeypatch)
+    freeze(at(2, 8))
+    api = login(make_user('init_ok'))
+    rid = reserve(api, world, 30).json()['id']
+    assert pay(api, rid).status_code == 200
+    _as_real_session(rid)
+    joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    sid = joined.json()['session_id']
+    api.input_token = joined.json()['input_token']
+    s = row(sid)
+    assert s['console_down_since'] == at(2, 8)
+    assert s['console_agent_video_at'] == at(2, 8)
+    assert s['console_video_generation'] == 1
+    assert api.get(f'/sessions/{sid}').json()['console_connection']['state'] == 'player_connecting'
+    assert api.post(f'/sessions/{sid}/input', json={'command': {'name': 'cross'}},
+                    headers={'X-Input-Token': api.input_token}).status_code == 403
+    assert api.get(f'/sessions/{sid}/webrtc-config',
+                   headers={'X-Input-Token': api.input_token}).status_code == 200
+    freeze(at(2, 8) + timedelta(seconds=5))
+    assert ready(api, sid).status_code == 200
+    s = row(sid)
+    assert s['console_down_since'] is None
+    assert s['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=5)
+    assert api.get(f'/sessions/{sid}').json()['console_connection']['state'] == 'connected'
+
+
+def test_initial_connection_never_confirming_video_ends_without_deducting_time(world, freeze, monkeypatch):
+    _real_console(world, monkeypatch)
+    freeze(at(2, 8))
+    api = login(make_user('init_fail'))
+    rid = reserve(api, world, 30).json()['id']
+    assert pay(api, rid).status_code == 200
+    _as_real_session(rid)
+    joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    sid = joined.json()['session_id']
+    sessions.resolve_console_outages(freeze(at(2, 8) + timedelta(seconds=119)))
+    assert row(sid)['status'] == 'active'
+    assert row(sid)['console_down_since'] == at(2, 8)
+    sessions.resolve_console_outages(freeze(at(2, 8) + timedelta(seconds=120)))
+    s = row(sid)
+    assert s['status'] == 'ended'
+    assert s['end_reason'] == 'failure'
+    assert s['seconds_used'] == 0
+    assert s['uncredited_seconds'] == 120
+    assert s['contract_ends_at'] == at(2, 8, 30)
+    with tx() as conn:
+        r = one(conn, 'select * from reservations where id=%s', (rid,))
+        assert recovery.eligibility(conn, r)['minutes'] == 30
+
+
+def test_initial_connection_never_invades_next_booking(world, freeze, monkeypatch):
+    _real_console(world, monkeypatch)
+    freeze(at(2, 8))
+    api = login(make_user('init_next'))
+    rid = reserve(api, world, 30).json()['id']
+    assert pay(api, rid).status_code == 200
+    nxt = reserve(api, world, 10, mode='scheduled', start_at=at(2, 8, 30))
+    assert nxt.status_code == 201, nxt.text
+    assert pay(api, nxt.json()['id']).status_code == 200
+    freeze(at(2, 8, 29) + timedelta(seconds=50))
+    _as_real_session(rid)
+    joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    sid = joined.json()['session_id']
+    sessions.resolve_console_outages(freeze(at(2, 8, 30)))
+    s = row(sid)
+    assert s['status'] == 'ended'
+    assert s['end_reason'] == 'failure'
+    assert s['seconds_used'] == 0
+    assert s['contract_ends_at'] == at(2, 8, 30)
