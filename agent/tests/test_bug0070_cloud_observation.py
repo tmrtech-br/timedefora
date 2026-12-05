@@ -104,3 +104,14 @@ def test_cloud_blocks_system_lists_found_in_review(monkeypatch, lines):
 def test_cloud_does_not_discount_title_inside_system_phrase(monkeypatch):
     assert _observe(monkeypatch, ['Control Center', 'Sound', 'Power'],
                     psn_name='Control', target='Control') is None
+
+
+@pytest.mark.parametrize('lines', [
+    ['Não é possível usar o conteúdo.', 'OK'],
+    ['Deseja fazer logout?', 'OK', 'Cancelar'],
+    ['Trocar de usuário', 'Adicionar usuário'],
+    ['Confirmar compra', 'Saldo da carteira', 'Comprar', 'Cancelar'],
+    ['Sistema', 'Software do sistema', 'Economia de energia', 'Data e hora'],
+])
+def test_cloud_blocks_screens_found_in_second_review(monkeypatch, lines):
+    assert _observe(monkeypatch, lines, psn_name='Jogo Teste', target='Jogo Teste') is None

@@ -750,6 +750,12 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                 'dados salvos', 'dados guardados', 'saved data', 'excluir tudo', 'delete all',
                 'excluindo', 'deleting', 'data deleted', 'application closed', 'aplicativo foi fechado',
                 'sair da party', 'sair do grupo', 'leave party',
+                'nao e possivel usar o conteudo', 'logout', 'fazer logout',
+                'trocar de usuario', 'adicionar usuario', 'add user',
+                'confirmar compra', 'confirm purchase', 'finalizar compra', 'saldo da carteira',
+                'wallet balance', 'adicionar fundos', 'add funds',
+                'software do sistema', 'system software', 'data e hora', 'date and time',
+                'economia de energia', 'power saving',
             )
             system_elements = (
                 set(SYSTEM_PHRASES) | set(PS5_HOME_BLOCKED) | set(system_phrases)
