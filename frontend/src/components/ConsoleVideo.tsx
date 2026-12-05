@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
-import { applyJitterTarget, currentTuning } from '@/lib/tuning';
+import { applyJitterTarget, currentTuning, separateAudioMsid } from '@/lib/tuning';
 
 export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_ms: number | null; jitter_ms: number | null; packet_loss_pct: number | null };
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
@@ -97,7 +97,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         conn.addTransceiver('video', { direction: 'recvonly' });
         conn.addTransceiver('audio', { direction: 'recvonly' });
         const tracks: MediaStreamTrack[] = [];
-        const { jitterMs } = currentTuning();
+        const { jitterMs, separateAudio } = currentTuning();
         conn.ontrack = (e) => {
           applyJitterTarget(e.receiver, jitterMs);
           tracks.push(e.track);
@@ -125,7 +125,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
         if (closed) return;
         setFpsWarning(typeof res.message === 'string' && res.message.startsWith('Limitado a 30 FPS:') ? res.message : '');
-        await conn.setRemoteDescription(res.answer);
+        const answer = separateAudio && typeof res.answer?.sdp === 'string'
+          ? { ...res.answer, sdp: separateAudioMsid(res.answer.sdp, true) }
+          : res.answer;
+        await conn.setRemoteDescription(answer);
       } catch (e) {
         if (closed) return;
         const err = e as Error & { status?: number; code?: string };

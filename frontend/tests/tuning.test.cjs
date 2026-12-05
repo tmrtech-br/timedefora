@@ -19,10 +19,10 @@ const plain = value => ({ ...value });
 
 test('MEL-0062: ajustes vêm desligados, ligam pela URL, persistem e desligam', () => {
   const s = store();
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: false });
-  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true });
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true });
-  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: false, separateAudio: false });
+  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: false });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: false });
+  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: false });
   assert.equal(readTuning('?atraso=abc', s).jitterMs, null);
   assert.equal(readTuning('?atraso=9999', s).jitterMs, null);
 });
