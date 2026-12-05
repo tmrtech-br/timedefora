@@ -61,6 +61,8 @@ def running(w):
 def open_lease(w, adapter):
     with tx() as conn:
         ref = console_ref(conn, w['console']['id'])
+    # Establish ownership explicitly; status is now a read-only operation.
+    leases.for_dispatch(ref, 'console/prepare')
     adapter.get_stream_status(ref, '')
 
 

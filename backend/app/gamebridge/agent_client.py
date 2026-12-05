@@ -109,6 +109,15 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         association = None
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
+            if ps5_admission and action in operational_leases.PASSIVE_ACTIONS:
+                try:
+                    grant = operational_leases.for_dispatch(ref, action)
+                except AppError as exc:
+                    raise AdapterError(exc.code, exc.message) from None
+                if not grant:
+                    # No observation exists: let callers handle unavailability.
+                    raise AdapterError('operation_lease_required',
+                        'Leitura indisponível sem concessão operacional PS5 vigente.')
             guard = (ref.settings or {}).get('screen_guard_enabled') is True
             capabilities = None
             needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
@@ -143,7 +152,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                     operation = 'detect' if (payload or {}).get('game', {}).get('detect') else 'test'
                     ref.settings['central_exclusion_job_permission'] = action_key('POST',
                         '/admin/consoles/{console_id}/launch-scripts/{game_id}/'+operation)
-                grant = operational_leases.for_dispatch(ref, action)
+                if grant is None:
+                    grant = operational_leases.for_dispatch(ref, action)
                 if ps5_admission and not grant:
                     raise AdapterError('operation_lease_required', 'Concessão operacional PS5 obrigatória.')
             except AppError as exc:

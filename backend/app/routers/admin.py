@@ -1251,6 +1251,16 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
     reported_simulated = in_progress = False
     try:
         if test_type == 'discover':
+            # Explicit diagnostics own their operation; status polling never does.
+            # _manual_diagnostic/worker always clean the run's grant on completion.
+            from ..services import operational_leases
+            _require_running_diagnostic(run_id)
+            try:
+                grant = operational_leases.acquire(ref)
+            except AppError as exc:
+                raise AdapterError(exc.code, exc.message) from None
+            if grant:
+                ref.settings['central_exclusion_generation'] = grant['generation']
             r = adapter.discover_console(ref)
         elif test_type == 'pair':
             r = adapter.pair_console(ref, body.code if body else None)
@@ -1297,7 +1307,7 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
             in_progress, result = True, 'not_available'
             message = f'{message} Clique em "Testar" de novo em alguns segundos para ver o resultado.'
     except AdapterError as e:
-        result = 'not_available' if e.code == 'not_implemented' else 'failed'
+        result = 'not_available' if e.code in ('not_implemented', 'operation_lease_required') else 'failed'
         message = e.message
     except AppError as e:
         if test_type != 'psn_auth':

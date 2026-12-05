@@ -34,6 +34,8 @@ def open_preparation(w, r, adapter, *, legacy=False):
     # que prepare_console persiste atomicamente antes do POST.
     if not legacy:
         ref.settings['_preparation_reservation_id'] = str(r['id'])
+    # Establish ownership explicitly; status is now a read-only operation.
+    leases.for_dispatch(ref, 'console/prepare')
     adapter.get_stream_status(ref, '')
     with tx() as conn:
         lease = conn.execute('select * from operational_leases where released_at is null').fetchone()

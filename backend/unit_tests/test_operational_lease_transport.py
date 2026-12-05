@@ -95,3 +95,46 @@ def test_preparation_cleanup_refuses_agent_without_scoped_cleanup(monkeypatch):
         NativePsnOrLanRemotePlayAdapter().stop_preparation(target, 'reservation', standby=False)
     assert error.value.code == 'not_implemented'
     post.assert_not_called()
+
+
+@pytest.mark.parametrize('action', ['metrics', 'stream/status', 'script/status', 'discover'])
+@pytest.mark.parametrize('live', [False, True])
+def test_ps5_read_without_lease_raises_and_live_read_keeps_envelope(monkeypatch, action, live):
+    from app.services import ps5_psn
+    target = ref(True)
+    target.settings['network_route'] = 'internet_psn'
+    grant = {'generation': 9, 'binding': 'opaque'} if live else None
+    monkeypatch.setattr(leases, 'for_dispatch', lambda r, a: grant)
+    association = Mock(return_value={'contract': 'ps5_psn_v1'})
+    monkeypatch.setattr(ps5_psn, 'association_for_dispatch', association)
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'ps5_psn_v1']}))
+    post = Mock(return_value=SimpleNamespace(status_code=200, json=lambda: {'ok': True}))
+    monkeypatch.setattr(httpx, 'post', post)
+    if live:
+        NativePsnOrLanRemotePlayAdapter()._call(target, action)
+        assert post.call_args.kwargs['json']['operational_lease'] == grant
+        assert post.call_args.kwargs['json']['target']['ps5_association']['contract'] == 'ps5_psn_v1'
+    else:
+        post.assert_not_called()
+        association.assert_not_called()
+        with pytest.raises(AdapterError) as error:
+            NativePsnOrLanRemotePlayAdapter()._call(target, action)
+        assert error.value.code == 'operation_lease_required'
+
+
+@pytest.mark.parametrize('action', ['connect', 'console/prepare', 'screen/snapshot', 'stream/start', 'input'])
+def test_ps5_operational_action_still_requires_lease(monkeypatch, action):
+    from app.services import ps5_psn
+    target = ref(True)
+    target.settings['network_route'] = 'internet_psn'
+    monkeypatch.setattr(leases, 'for_dispatch', lambda *a: None)
+    monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'})
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'ps5_psn_v1']}))
+    post = Mock()
+    monkeypatch.setattr(httpx, 'post', post)
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter()._call(target, action)
+    assert error.value.code == 'operation_lease_required'
+    post.assert_not_called()

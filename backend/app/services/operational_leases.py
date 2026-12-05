@@ -19,7 +19,7 @@ TTL_SECONDS = 60
 PREPARATION_EXPIRY_GRACE_SECONDS = 30
 CAPABILITY = 'operational_lease_v1'
 CLEANUP_ACTIONS = {'disconnect', 'stream/stop'}
-PASSIVE_ACTIONS = {'health', 'discover-lan'}
+PASSIVE_ACTIONS = {'health', 'discover-lan', 'metrics', 'stream/status', 'script/status', 'discover'}
 log = logging.getLogger('locaplay.operational_leases')
 _next_diagnostic_recovery = 0.0
 _next_preparation_recovery = 0.0
@@ -229,7 +229,7 @@ def acquire(ref, *, cleanup=False, existing_only=False, renew_existing=True):
                             where console_id=%s and released_at is null for update''', (ref.console_id,))
         if cleanup:
             return _envelope(prior) if prior else None
-        if existing_only and not prior:
+        if existing_only and (not prior or not prior['live']):
             return None
         if not prior:
             if not enabled:
@@ -312,12 +312,10 @@ def for_dispatch(ref, action):
         return None
     if ref.settings.get('central_exclusion_enabled') is not True and not ref.settings.get('central_exclusion_generation'):
         return None
-    # Métrica de sessão é consulta da tela e continua depois do fim: usa a
-    # concessão existente, nunca cria uma que ninguém liberaria (BUG-0083).
-    session_metrics = action == 'metrics' and ref.settings.get('_session_metrics') is True
+    # Read-only dispatch never creates or renews operational ownership.
+    passive = action in PASSIVE_ACTIONS
     grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS,
-                    existing_only=action == 'health' or session_metrics,
-                    renew_existing=action != 'health')
+                    existing_only=passive, renew_existing=not passive)
     if grant:
         ref.settings['central_exclusion_generation'] = grant['generation']
     return grant
