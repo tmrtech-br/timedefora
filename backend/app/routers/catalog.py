@@ -79,10 +79,10 @@ def home(p: Principal | None = Depends(optional_user)):
 
 
 @router.get('/catalog/games')
-def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', max_price_cents: int | None = None,
+def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', owner: str = '', max_price_cents: int | None = None,
           sort: str = Query('popularity', pattern='^(popularity|price|title|release)$')):
     with tx() as conn:
-        cards = [catalog.card(conn, g) for g in catalog.published_games(conn)]
+        cards = [catalog.card(conn, g) for g in catalog.published_games(conn, owner=owner)]
         pop = catalog.popularity(conn, 30, 'minutes_played')
     ql = q.strip().lower()
     if ql:
@@ -139,7 +139,8 @@ def filters():
         off = disabled_platforms(conn)
         return {'platforms': jsonable(all_(conn, 'select code, name, family from platforms where not (code = any(%s)) order by name', (off,))),
                 'genres': [r['name'] for r in all_(conn, 'select name from genres order by name')],
-                'statuses': catalog.STATUS_LABEL}
+                'statuses': catalog.STATUS_LABEL,
+                'owners': catalog.registered_owners(conn)}
 
 
 @router.get('/catalog/games/{slug}')

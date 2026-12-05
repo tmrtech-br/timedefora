@@ -110,10 +110,57 @@ def visible_sql() -> str:
                              and {game_offerings.recognized_sql()}))"""
 
 
-def published_games(conn) -> list[dict]:
+def registered_owners(conn) -> list[str]:
+    """Nomes públicos de todos os proprietários cadastrados (sem e-mail, documento ou ID interno)."""
+    rows = conn.execute(
+        """select btrim(u.username) as username
+           from users u
+           join role_assignments ra on ra.user_id = u.id and ra.revoked_at is null
+           join roles r on r.id = ra.role_id and r.code = 'owner'
+           where u.deleted_at is null
+             and u.status = 'active'
+             and nullif(btrim(u.username), '') is not null
+           group by btrim(u.username)
+           order by lower(btrim(u.username)), btrim(u.username)"""
+    ).fetchall()
+    return [r['username'] for r in rows]
+
+
+def published_games(conn, owner: str = '') -> list[dict]:
     """Jogos publicados, exceto os que só existem em plataformas desligadas nos Parâmetros."""
-    return conn.execute(f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} and {visible_sql()} "
-                        "order by is_coming_soon, featured_rank nulls last, title", (disabled_platforms(conn),)).fetchall()
+    off = disabled_platforms(conn)
+    owner_q = owner.strip()
+    owner_sql = ''
+    params: list = [off]
+    if owner_q:
+        owner_sql = f""" and not coalesce(is_coming_soon, false)
+            and exists (
+                select 1
+                from console_game_assignments a
+                join consoles c on c.id = a.console_id
+                join users u on u.id = c.owner_user_id
+                where a.game_id = games.id
+                  and a.status = 'active'
+                  and a.ends_at > %s
+                  and {game_offerings.recognized_sql()}
+                  and c.deleted_at is null
+                  and c.is_published
+                  and not exists (select 1 from platforms pl where pl.id = c.platform_id and pl.code = any(%s))
+                  and u.deleted_at is null
+                  and u.status = 'active'
+                  and lower(btrim(u.username)) = lower(%s)
+                  and exists (
+                      select 1 from role_assignments ra
+                      join roles r on r.id = ra.role_id
+                      where ra.user_id = u.id and ra.revoked_at is null and r.code = 'owner'
+                  )
+            )"""
+        params.extend([timeutil.now(), off, owner_q])
+    return conn.execute(
+        f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} and {visible_sql()}{owner_sql} "
+        "order by is_coming_soon, featured_rank nulls last, title",
+        params,
+    ).fetchall()
 
 
 def featured(conn, games: list[dict]) -> tuple[dict | None, str]:
