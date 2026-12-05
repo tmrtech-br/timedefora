@@ -225,11 +225,20 @@ def finish_player_recovery(conn, s, n, *, confirmed=False):
         from . import sessions
         sessions.end_session(conn, s, 'failure')
         return False
-    ceiling = s['console_agent_video_at'] + PLAYER_VIDEO_GRACE
-    if confirmed or n >= ceiling:
-        _credit_outage(conn, s, min(n, ceiling))
+    # Sem video-ready o relógio continua parado; nada de crédito automático.
+    deadline = player_video_deadline(s)
+    if confirmed and n <= deadline:
+        _credit_outage(conn, s, n)
         return True
+    if n >= deadline:
+        from . import sessions
+        sessions.end_session(conn, s, 'failure')
     return False
+
+
+def player_video_deadline(s):
+    """Prazo de reconexão já existente; a imagem que volta no fim dele ainda tem a folga do navegador."""
+    return max(s['console_reconnect_deadline'], s['console_agent_video_at'] + PLAYER_VIDEO_GRACE)
 
 
 def _credit_outage(conn, s, observed_at, *, outage_id=None):
