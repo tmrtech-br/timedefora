@@ -37,6 +37,9 @@ class SessionVP8(SessionBitrate, vpx.Vp8Encoder):
 
 
 class PresetH264(SessionH264):
+    profile = 'Baseline'
+    level = '31'
+
     def __init__(self, max_kbps, preset, limit_bitrate=False):
         super().__init__(max_kbps)
         self.preset = preset
@@ -49,8 +52,10 @@ class PresetH264(SessionH264):
         context.pix_fmt = 'yuv420p'
         context.framerate = Fraction(h264.MAX_FRAME_RATE)
         context.time_base = 1 / context.framerate
-        context.profile = 'Baseline'
-        context.options = {'level': '31', 'tune': 'zerolatency', 'preset': self.preset}
+        context.profile = self.profile
+        context.options = {'level': self.level, 'tune': 'zerolatency', 'preset': self.preset}
+        if self.profile == 'Main':
+            context.options['x264-params'] = 'cabac=1'  # Main real inclusive com preset ultrafast.
         if self.limit_bitrate:
             context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
@@ -132,9 +137,18 @@ class HardwareH264(PresetH264):
             yield from super()._encode_frame(frame, True)
 
 
-def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False):
+class MainH264(PresetH264):
+    profile = 'Main'
+    level = '40'
+
+
+def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
+            if experimental_main and codec.parameters.get('profile-level-id') == '4d4028':
+                # Fallback Main validado em software; não herdar Baseline do
+                # encoder padrão nem de um encoder de hardware não auditado.
+                return MainH264(max_kbps, preset or 'medium', limit_bitrate)
             encode_frame = getattr(h264.H264Encoder, '_encode_frame', None)
             if encode_frame and tuple(signature(encode_frame).parameters) == ('self', 'frame', 'force_keyframe'):
                 if hardware in ('nvenc', 'qsv'):
