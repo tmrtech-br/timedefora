@@ -721,6 +721,9 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
             'licenca', 'licencas', 'license', 'licenses',
             'playstation store', 'biblioteca', 'game library',
             'selecionar perfil', 'switch user',
+            # Falha de aplicativo do PS5 (BUG-0095): vale também com o aviso na tela.
+            'erro no seguinte aplicativo', 'algo deu errado com este jogo',
+            'something went wrong with this game',
         )
         # BUG-0095: erro do próprio jogo não bloqueia; código de erro do PS5 sim.
         ps_error = re.search(r'(?<!\w)(?:ce|ws|np|su) \d{5,}', text)
