@@ -240,7 +240,8 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   const game = { id: 'game', title: 'Jogo para revisão', slug: 'jogo-para-revisao', status: 'draft',
     commercial_license_status: 'pending', platform_codes: ['PS4'], genres: [] };
   let approved = false;
-  const others = Array.from({ length: 5 }, (_, i) => ({
+  // O grid limita a altura em oito registros; nove exercitam a rolagem.
+  const others = Array.from({ length: 8 }, (_, i) => ({
     id: `outro-${i}`, code: `PS4-0${i + 2}`, name: `Outro console ${i + 1}`, status: 'changes_pending',
     pending: {}, hours: [], windows: [],
   }));
@@ -272,8 +273,11 @@ test('admin confere e publica o jogo antes de aprovar o console', async ({ page 
   await expect(approvalsCard.getByRole('table')).toBeVisible();
   const approvalsTableWrap = approvalsCard.locator('.table-wrap');
   await expect(approvalsTableWrap).toHaveAttribute('data-limited', 'true');
+  await expect(approvalsTableWrap.locator('tbody').getByRole('row')).toHaveCount(9);
   await expect.poll(() => approvalsTableWrap.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await page.getByLabel('Situação', { exact: true }).selectOption('submitted');
+  await expect(approvalsTableWrap).toHaveAttribute('data-limited', 'false');
+  await expect(approvalsTableWrap.locator('tbody').getByRole('row')).toHaveCount(1);
   await expect(page.getByRole('button', { name: /Ver cadastro de Outro console/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Aprovar vínculo', exact: false })).toHaveCount(0);
   await page.getByLabel('Buscar cadastro').fill('sem resultado');

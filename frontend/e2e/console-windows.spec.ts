@@ -144,7 +144,7 @@ test('vincula 3 jogos no mesmo período, mostra erro inline persistente na recus
 
   await expect(panel.getByText('3 vínculo(s)')).toBeVisible();
   for (const game of GAMES.slice(0, 3)) {
-    await expect(panel.getByRole('cell', { name: game.title }).or(panel.getByText(game.title))).toBeVisible();
+    await expect(panel.getByRole('table').getByRole('cell', { name: game.title, exact: true })).toBeVisible();
   }
 
   // 4º vínculo recusado: erro inline junto ao botão "Vincular jogo", sem depender de toast flutuante
