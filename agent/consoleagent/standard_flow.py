@@ -14,6 +14,7 @@ espera a imagem assentar antes de liberar o jogador.
 """
 from __future__ import annotations
 
+import re
 import time
 import logging
 from collections.abc import Callable
@@ -678,7 +679,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
     """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
     from .vision import (focused_name, read_text, ps5_screen, normalize,
                          PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice)
-    from .screen_guard import classify_screen
+    from .screen_guard import SYSTEM_PHRASES, classify_screen
 
     def reject(reason, image=None):
         log.info('ps5_cloud_observacao motivo=%s', reason)
@@ -712,18 +713,78 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         if (ps5_screen(image, focus, lines) != 'other'
                 or (has_notice and ps5_screen(image, focus, observation_lines) != 'other')):
             return reject('tela_home', image)
-        # A presença já confirmou o título. Menus e legendas do jogo usam estes
-        # termos; a lista conservadora da home continua intacta nos demais usos.
-        game_menu_words = {'configuracoes', 'settings', 'confirmar', 'confirm', 'cancelar', 'cancel',
-                           'aviso', 'warning', 'erro', 'error', 'atencao', 'attention'}
-        # Com toast, qualquer outro aviso/erro continua impedindo confirmação.
-        # A exceção remove apenas a frase de conexão, nunca a lista de bloqueios.
-        if (any(word in text for word in PS5_HOME_BLOCKED
-                if has_notice or word not in game_menu_words)
-                or any(word in text for word in ('licenca', 'license', 'playstation store', 'biblioteca',
-                                                 'game library', 'selecionar perfil', 'switch user'))
-                or classify_screen(lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
-            return reject('palavra_bloqueada', image)
+        explicit_blocks = (
+            'licenca', 'licencas', 'license', 'licenses',
+            'playstation store', 'biblioteca', 'game library',
+            'selecionar perfil', 'switch user',
+        )
+        if has_notice:
+            if (any(word in text for word in (*PS5_HOME_BLOCKED, *explicit_blocks))
+                    or classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
+                return reject('palavra_bloqueada', image)
+        else:
+            # Com o título confirmado pela PSN, bloqueia telas/diálogos de sistema
+            # por frase inteira ou conjunto (verbo + jogo/botões, erro + botões, licença),
+            # não palavras comuns isoladas de menu do jogo.
+            system_phrases = (
+                'selecionar usuario', 'selecao de usuario', 'selecione um usuario',
+                'quem esta usando este controle', 'switch user', 'selecionar perfil', 'log out',
+                'seja bem vindo', 'welcome', 'sera fechado', 'will be closed',
+                'conecte um controle', 'controle sem fio', 'connect a wireless controller',
+                'nao e possivel usar esse recurso', 'uso remoto',
+                'centro de controle', 'central de controle', 'control center',
+                'desligar', 'turn off', 'modo de repouso',
+                'licenca', 'licencas', 'license', 'licenses',
+                'verificar a licenca', 'restaurar licencas', 'restore licenses',
+                'nao foi possivel usar o conteudo', 'cannot use the content',
+                'playstation store', 'biblioteca', 'game library',
+                'ocorreu um erro', 'an error has occurred', 'an error occurred',
+                'something went wrong', 'algo deu errado',
+                'codigo de erro', 'error code',
+                'fechar jogo', 'fechar o jogo', 'fechar aplicativo', 'fechar o aplicativo',
+                'close game', 'close the game', 'close application', 'close the application',
+                'sair do jogo', 'sair deste jogo', 'exit game', 'exit the game',
+                'quit game', 'quit the game',
+                'excluir jogo', 'excluir o jogo', 'delete game', 'delete the game',
+            )
+            system_elements = (
+                set(SYSTEM_PHRASES) | set(PS5_HOME_BLOCKED) | set(system_phrases)
+                | {'ok', 'energia', 'menu inicial', 'menu do ps4', 'menu do ps5',
+                   'menu rapido', 'trofeus', 'jogos', 'midia',
+                   'games', 'media', 'uso remoto conectado'}
+            )
+            raw_text = text
+            psn_title = normalize(p.title_name)
+            discounted_title = False
+            if psn_title and psn_title not in system_elements:
+                new_text, count = re.subn(
+                    r'(?<!\w)' + re.escape(psn_title) + r'(?!\w)', ' ', text, count=1)
+                if count:
+                    discounted_title = True
+                    text = ' '.join(new_text.split())
+            if not discounted_title:
+                target_norm = normalize(target)
+                if target_norm and target_norm not in system_elements:
+                    discounted_title = bool(re.search(
+                        r'(?<!\w)' + re.escape(target_norm) + r'(?!\w)', raw_text))
+
+            def has_phrase(phrase: str) -> bool:
+                return bool(re.search(r'(?<!\w)' + re.escape(phrase) + r'(?!\w)', text))
+
+            dialog_verbs = ('fechar', 'close', 'excluir', 'delete', 'sair', 'exit', 'quit')
+            dialog_buttons = ('ok', 'cancelar', 'cancel', 'confirmar', 'confirm', 'sim', 'yes', 'nao', 'no')
+            error_words = ('erro', 'error')
+            error_context = (*dialog_buttons, 'tente novamente', 'try again', 'fechar', 'close', 'relatar', 'report')
+            has_dialog = any(has_phrase(v) for v in dialog_verbs) and (
+                discounted_title or any(has_phrase(b) for b in dialog_buttons))
+            has_error_dialog = any(has_phrase(w) for w in error_words) and any(
+                has_phrase(c) for c in error_context)
+
+            if (any(has_phrase(phrase) for phrase in system_phrases)
+                    or has_dialog
+                    or has_error_dialog
+                    or classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
+                return reject('palavra_bloqueada', image)
         # Mesma prova de perfil do preparo protegido, conferida DEPOIS da abertura.
         stage = 'perfil'
         if safe_screen and (verify_profile is None or not verify_profile()):
