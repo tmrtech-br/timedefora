@@ -285,7 +285,9 @@ class DirectLink:
     path = 'Remote Play direto (pyremoteplay incorporada)'
     SESSION_TIMEOUT = 30.0
 
-    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False):
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, video_diagnostics_enabled=False):
+        from .media_telemetry import VideoDiagnostics
+        self.video_diagnostics = VideoDiagnostics() if video_diagnostics_enabled else None
         self._passthrough = experimental_h264_passthrough
         self._native_ctr = native_ctr
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -505,7 +507,7 @@ class DirectLink:
         user = self._user_for(dev, t, profiles)
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics)
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -692,8 +694,9 @@ class PsnLink(DirectLink):
     path = 'Remote Play do PS4 pela PSN'
 
     def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False,
-                 ps5_psn_1080p_enabled=False):
-        super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr)
+                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False):
+        super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr,
+                         video_diagnostics_enabled=video_diagnostics_enabled)
         self._ps5_enabled = ps5_psn_native_enabled is True
         self._ps5_1080p = ps5_psn_1080p_enabled is True
         self._video_platform = None
@@ -725,7 +728,7 @@ class PsnLink(DirectLink):
         if t.platform not in ('PS4', 'PS5') or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics)
         self.error = ''
         self._connection_error = ''
         try:
@@ -995,7 +998,7 @@ def _slice_audio(frame, start, stop):
     return result
 
 
-def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
+def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
 
@@ -1004,9 +1007,10 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             from remoteplay.media.encoded_h264 import EncodedH264Buffer
             self.encoded = EncodedH264Buffer() if passthrough else None
             self.native_ctr = native_ctr
+            self.video_diagnostics = diagnostics
             self.video_format = 'yuv420p'
             from .media_telemetry import trace_enabled
-            self._observe_video = trace_enabled()
+            self._observe_video = trace_enabled() or diagnostics is not None
             self._video_evidence = None
             self.latest_video = None
             self.video_frames = 0
@@ -1029,11 +1033,22 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
                 self.encoded.push(buf)
             super().handle_video_data(buf)
 
+        if diagnostics is not None:
+            def decode_video_frame(self, buf):
+                start = time.perf_counter()
+                try:
+                    return super().decode_video_frame(buf)
+                finally:
+                    diagnostics.timing('decode', time.perf_counter() - start)
+
         def video_discontinuity(self):
             if self.encoded is not None:
                 self.encoded.discontinuity()
 
         def handle_video(self, frame):
+            if diagnostics is not None:
+                diagnostics.produced((self, self.video_frames + 1))
+                diagnostics.format(getattr(self, 'video_decoder', None), frame)
             self.latest_video = frame
             self.video_frames += 1
             self.last_video_at = time.monotonic()

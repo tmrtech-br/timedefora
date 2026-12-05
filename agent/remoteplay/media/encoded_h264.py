@@ -17,6 +17,9 @@ log = logging.getLogger(__name__)
 
 def log_repasse(track, cause, details, *values):
     """Uma mensagem por causa e trilha; somente metadados técnicos permitidos."""
+    diagnostics = getattr(track, 'video_diagnostics', None)
+    if diagnostics is not None and cause != 'ativo':
+        diagnostics.fallback(cause)
     logged = getattr(track, '_h264_repasse_logged', None)
     if logged is None:
         logged = track._h264_repasse_logged = set()

@@ -80,7 +80,7 @@ def guard_track(track, allowed):
     return track
 
 
-def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None):
+def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None, diagnostics=None):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
     import av
@@ -92,6 +92,7 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
         def __init__(self):
             super().__init__()
             self.source_metrics = SourceTelemetry() if trace_enabled() else None
+            self.video_diagnostics = diagnostics
             self._source = None
             self._black = None
             self.frame_rate = fps if fps in (30, 60) else 30
@@ -112,6 +113,9 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
 
         def _grab(self):
             src = get_frame()
+            if diagnostics is not None:
+                source = source_info(src) if source_info is not None else None
+                diagnostics.consume(source)
             if self.source_metrics is not None:
                 self._source = source_info(src) if source_info is not None else None
                 # Only dimensions, before resizing; no frame copy or extra source read.
@@ -124,14 +128,21 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
                 return self._black, False
             if isinstance(src, av.VideoFrame):      # quadro decodificado do console: sem conversão extra
                 if src.width > max_width:
+                    started = time.perf_counter() if diagnostics is not None else None
                     src = src.reformat(width=max_width, height=round(src.height * max_width / src.width) // 2 * 2)
+                    if diagnostics is not None:
+                        diagnostics.timing('scale', time.perf_counter() - started)
                 return src, True
+            started = time.perf_counter() if diagnostics is not None else None
             arr = src
             if arr.shape[1] > max_width:            # reduz por amostragem (barato) até caber na largura máxima
                 step = -(-arr.shape[1] // max_width)
                 arr = arr[::step, ::step]
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
-            return av.VideoFrame.from_ndarray(arr, format='rgb24'), True
+            result = av.VideoFrame.from_ndarray(arr, format='rgb24')
+            if diagnostics is not None:
+                diagnostics.timing('scale', time.perf_counter() - started)
+            return result, True
 
         def _observed_grab(self):
             started = time.monotonic()
@@ -164,7 +175,7 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
     return ConsoleVideoTrack()
 
 
-def make_link_video_track(link, max_width: int = 1280):
+def make_link_video_track(link, max_width: int = 1280, *, diagnostics=None):
     """A trilha decodificada acompanha a troca de receiver na mesma conexão do navegador."""
     def source_info(frame):
         receiver = getattr(link, 'receiver', None)
@@ -176,7 +187,7 @@ def make_link_video_track(link, max_width: int = 1280):
 
     max_width = max(max_width, getattr(link, 'video_max_width', 0))
     return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
-                            fps=getattr(link, 'video_fps', 30), source_info=source_info)
+                            fps=getattr(link, 'video_fps', 30), source_info=source_info, diagnostics=diagnostics)
 
 
 class _AudioClock:
@@ -332,7 +343,9 @@ class WebRtcHub:
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
-                 video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False):
+                 video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
+                 video_diagnostics_enabled: bool = False):
+        self.video_diagnostics_enabled = video_diagnostics_enabled
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
@@ -430,7 +443,15 @@ class WebRtcHub:
         # pelo navegador e deixe o encoder gerar os quadros-chave da sessão.
         # O método consulta o receiver atual; nunca retransmitir o último quadro de um link morto.
         # Repasse H.264 prende o receiver: o cliente refaz a oferta ao mudar video_generation.
-        decoded = make_link_video_track(link, self.max_width)
+        diagnostics = None
+        if self.video_diagnostics_enabled:
+            from .media_telemetry import VideoDiagnostics, report_video_diagnostics
+            diagnostics = getattr(link, 'video_diagnostics', None)
+            if diagnostics is None:
+                diagnostics = VideoDiagnostics()
+            diagnostics.snapshot()  # Start one common window at attachment, before fallback decisions.
+            entry['video_diagnostics_task'] = asyncio.create_task(report_video_diagnostics(diagnostics))
+        decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
         encoded = None
         if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
@@ -440,12 +461,14 @@ class WebRtcHub:
             log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
         if encoded is not None:
+            encoded.video_diagnostics = diagnostics
             guard_track(encoded, media_allowed)
         entry['video'] = encoded or decoded
         video_sender = pc.addTrack(entry['video'])
         guard_transport(video_sender.transport, media_allowed)
         metrics = VideoTelemetry()
         metrics.source = decoded.source_metrics
+        metrics.diagnostics = diagnostics
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
         observed = observe_sender(video_sender, metrics,
@@ -515,6 +538,8 @@ class WebRtcHub:
         e = self.peers.get(console_id)
         if not e or (session_id and e['session_id'] != session_id):
             return
+        if e.get('video_diagnostics_task') is not None:
+            e['video_diagnostics_task'].cancel()
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
         if e.get('control') is not None:
