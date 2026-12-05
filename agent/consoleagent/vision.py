@@ -88,6 +88,28 @@ def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
     return False
 
 
+def ps5_cloud_without_connection_notice(lines: list[str]) -> list[str]:
+    """Remove só frases completas do aviso, para observação passiva pós-abertura.
+
+    Não usar na navegação: o toast nunca constitui autorização de entrada.
+    Aceita uma quebra de linha do OCR e não apaga contexto na mesma linha.
+    """
+    remaining = []
+    index = 0
+    while index < len(lines):
+        for count in (1, 2):
+            notice = ' '.join(lines[index:index + count]).strip()
+            if re.fullmatch(
+                    r'(?:Uso remoto conectado|[\w-]{1,32}\s+se conectou pelo uso\s+remoto)\.?',
+                    notice, re.IGNORECASE):
+                index += count
+                break
+        else:
+            remaining.append(lines[index])
+            index += 1
+    return remaining
+
+
 def crop_region(image, region):
     w, h = image.size
     return image.crop(tuple(int(v * size) for v, size in zip(region, (w, h, w, h))))
