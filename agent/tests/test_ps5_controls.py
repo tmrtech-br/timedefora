@@ -559,6 +559,55 @@ def test_failed_idle_capture_saves_evidence_and_metrics(monkeypatch, control_log
     assert any('inconclusivo antes do comando' in rec.message for rec in caplog.records)
 
 
+@pytest.mark.parametrize('lines', [
+    ['Pressione o botão PS', 'para assumir o controle.'],
+    ['Quem está usando este controle?', 'Pressione o botão PS para usar este controle.'],
+    ['Press the PS button to use this controller.'],
+])
+def test_ps5_ps_button_prompt_before_commands_is_inconclusive(monkeypatch, lines):
+    runtime, state = setup(monkeypatch)
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: 15.0)
+    monkeypatch.setattr(vision, 'read_text', lambda image: lines)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['state'] == 'streaming'
+    assert result['data']['control_result'] == 'inconclusive'
+    assert 'botão PS' in result['message']
+    assert state.calls == []
+
+
+@pytest.mark.parametrize('prompt_at', ['after', 'restored'])
+def test_ps5_ps_button_prompt_after_commands_is_inconclusive(monkeypatch, prompt_at):
+    runtime, state = setup(monkeypatch)
+    measurements = iter([0.02, 15.1, 0.0])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    calls = {'n': 0}
+
+    def read(image):
+        calls['n'] += 1
+        target_call = 2 if prompt_at == 'after' else 3
+        if calls['n'] == target_call:
+            return ['Pressione o botão PS para usar este controle.']
+        return ['Jogos', 'Mídia', 'Boas-vindas']
+
+    monkeypatch.setattr(vision, 'read_text', read)
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert not result['ok']
+    assert result['state'] == 'streaming'
+    assert result['data']['control_result'] == 'inconclusive'
+    assert 'botão PS' in result['message']
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
+def test_ps5_ocr_unexpected_error_keeps_current_behavior(monkeypatch):
+    runtime, state = setup(monkeypatch)
+    monkeypatch.setattr(vision, 'read_text', lambda image: (_ for _ in ()).throw(RuntimeError('falha OCR')))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), runtime)
+    assert result['ok'], result
+    assert result['data']['control_result'] == 'passed'
+    assert state.calls == ['dpad_right', 'dpad_left']
+
+
 @pytest.mark.parametrize('stage', ['mkdir', 'png', 'json'])
 def test_failed_idle_disk_errors_do_not_change_result(monkeypatch, control_logs, stage):
     runtime, state = setup(monkeypatch)
