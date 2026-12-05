@@ -215,6 +215,7 @@ class ConsoleRuntime:
     REOPEN_ANCHOR_INTERVAL = 2.0
 
     def __init__(self, cfg: AgentConfig, deps: Deps):
+        self._ps_prompt_at: float | None = None
         self.cfg, self.d = cfg, deps
         self.pad = None
         self.session_id: str | None = None
@@ -1440,7 +1441,8 @@ class ConsoleRuntime:
                         return (t.platform == 'PS5' and t.route == 'internet_psn'
                                 and j.kind == 'prepare' and not self.session_id
                                 and not j.reconnect_session and not j.activation_session
-                                and getattr(self.link, 'kind', '') != 'chiaki')
+                                and getattr(self.link, 'kind', '') != 'chiaki'
+                                and self.claim_ps_prompt())
 
                 r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
                           woke=self.woke, detect=by_name, sleep=self._sleep, progress=progress,
@@ -1536,6 +1538,17 @@ class ConsoleRuntime:
             return png_base64(img)
         except Exception:
             return None
+
+    def claim_ps_prompt(self) -> bool:
+        """Reserva o toque no PS: nunca com jogador, e no máximo um a cada 10 min (preparo e teste somados)."""
+        with self._lock:
+            j, now = self.job, time.monotonic()
+            if self.session_id or (j and (j.activation_session or j.reconnect_session)):
+                return False
+            if self._ps_prompt_at is not None and now - self._ps_prompt_at < 600:
+                return False
+            self._ps_prompt_at = now
+            return True
 
     # ------------------------------------------------------------ sessão do jogador
     def start_stream(self, target: Target, session_id: str) -> tuple[bool, str]:

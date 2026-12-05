@@ -727,7 +727,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
 
     def try_dismiss_ps_prompt() -> bool:
         nonlocal ps_prompt_sent
-        if ps_prompt_sent or not can_dismiss_ps_prompt or r.session_id:
+        if ps_prompt_sent or not can_dismiss_ps_prompt or not r.claim_ps_prompt():
             return False
         ps_prompt_sent = True
         pad.press('ps', 0.15)
@@ -862,7 +862,7 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
                                      and returned <= changed * CONTROL_RETURN_MAX_RATIO)
 
                 if asks_ps_button(after) or asks_ps_button(restored):
-                    if try_dismiss_ps_prompt():
+                    if asks_ps_button(restored) and try_dismiss_ps_prompt():
                         recheck = r.link.frame()
                         if not recheck.ok or recheck.image is None:
                             save_failure_evidence([('antes', ref), ('depois', after), ('volta', recheck)],
