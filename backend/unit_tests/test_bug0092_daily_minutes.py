@@ -70,7 +70,7 @@ def test_queue_refuses_duration_above_today_remaining():
     busy = [(now + timedelta(minutes=30), now + timedelta(hours=1))]
     ns, console = _load_engine(now, hours, busy)
 
-    slots = ns['_today_bounds', 'find_slots'](_conn(window, console), 'game', 31, 'queue', consoles=[console], daily=True)
+    slots = ns['find_slots'](_conn(window, console), 'game', 31, 'queue', consoles=[console], daily=True)
     assert not slots, (
         'Duração acima dos 30 minutos restantes de hoje foi transferida para '
         f'{slots[0].start.isoformat()}; cumprir o aceite exige restringir a fila.'
@@ -86,7 +86,7 @@ def test_queue_accepts_duration_within_today_remaining():
     busy = [(now + timedelta(minutes=30), now + timedelta(hours=1))]
     ns, console = _load_engine(now, hours, busy)
 
-    slots = ns['_today_bounds', 'find_slots'](_conn(window, console), 'game', 30, 'queue', consoles=[console], daily=True)
+    slots = ns['find_slots'](_conn(window, console), 'game', 30, 'queue', consoles=[console], daily=True)
     assert len(slots) == 1
     assert slots[0].start == now
     assert slots[0].end == now + timedelta(minutes=30)
@@ -105,13 +105,13 @@ def test_closed_day_returns_zero_minutes_and_no_slots():
 
     summary = ns['availability_summary'](conn, game, offers=[])
     assert summary['consoles'][0]['queue_max_minutes'] == 0
-    assert not ns['_today_bounds', 'find_slots'](conn, 'game', 15, 'queue', consoles=[console], daily=True)
+    assert not ns['find_slots'](conn, 'game', 15, 'queue', consoles=[console], daily=True)
 
     # Amanhã (quinta-feira, aberta 18:00-22:00) tem 240 minutos ao escolher a data.
     tomorrow = date(2026, 12, 3)
     summary_tomorrow = ns['availability_summary'](conn, game, offers=[], target_date=tomorrow)
     assert summary_tomorrow['consoles'][0]['queue_max_minutes'] == 240
-    slots_tomorrow = ns['_today_bounds', 'find_slots'](conn, 'game', 240, 'queue', consoles=[console], target_date=tomorrow)
+    slots_tomorrow = ns['find_slots'](conn, 'game', 240, 'queue', consoles=[console], target_date=tomorrow)
     assert len(slots_tomorrow) == 1
     assert slots_tomorrow[0].start == datetime(2026, 12, 3, 18, tzinfo=TZ)
 
@@ -139,6 +139,6 @@ def test_horizon_search_still_finds_next_day_when_today_closed():
              for day in range(7) if day != 3]
     ns, console = _load_engine(now, hours, [])
 
-    slots = ns['_today_bounds', 'find_slots'](_conn(window, console), 'game', 30, 'queue', consoles=[console])
+    slots = ns['find_slots'](_conn(window, console), 'game', 30, 'queue', consoles=[console])
     assert len(slots) == 1
     assert slots[0].start == datetime(2026, 12, 3, 18, tzinfo=TZ)
