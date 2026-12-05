@@ -604,3 +604,53 @@ def test_lista_reconhecimentos_pendentes_para_aprovacao(world, freeze):
     with tx() as conn:
         conn.execute('update consoles set deleted_at=%s where id=%s', (timeutil.now(), cid))
     assert admin.get('/admin/owner-reviews/detections').json() == []
+
+
+def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
+    from app import worker
+    from conftest import at, pay, reserve
+
+    admin, _ = admin_api()
+    owner_api, owner = _owner('dono_diag_sessao')
+    cid = str(world['console']['id'])
+    with tx() as conn:
+        conn.execute(
+            "update consoles set owner_user_id=%s, owner_approved_at=%s, owner_review_status='approved' where id=%s",
+            (owner['id'], at(2, 7, 0), cid),
+        )
+
+    player = login(make_user('jogador_diag_sessao'))
+    booking = reserve(player, world, 30)
+    assert booking.status_code == 201, booking.text
+    rid = booking.json()['id']
+    pay(player, rid)
+
+    freeze(at(2, 8, 0))
+    worker.tick()
+
+    with tx() as conn:
+        sess = conn.execute('select id, status from game_sessions where reservation_id=%s', (rid,)).fetchone()
+        assert sess and sess['status'] in ('ready', 'active')
+
+    r_admin = admin.post(f'/admin/consoles/{cid}/diagnostic-runs')
+    assert r_admin.status_code == 409, r_admin.text
+    assert r_admin.json()['code'] == 'active_session'
+    assert r_admin.json()['detail'] == 'Há uma sessão em andamento neste console.'
+
+    r_owner = owner_api.post(f'/owner/consoles/{cid}/diagnostics')
+    assert r_owner.status_code == 409, r_owner.text
+    assert r_owner.json()['code'] == 'active_session'
+    assert r_owner.json()['detail'] == 'Há uma sessão em andamento neste console.'
+
+    with tx() as conn:
+        sess_after = conn.execute('select status from game_sessions where id=%s', (sess['id'],)).fetchone()
+        assert sess_after['status'] == sess['status']
+        assert conn.execute('select count(*) n from console_diagnostic_runs where console_id=%s', (cid,)).fetchone()['n'] == 0
+        conn.execute("update game_sessions set status='ended', ended_at=%s where id=%s", (at(2, 8, 30), sess['id']))
+
+    ok_admin = admin.post(f'/admin/consoles/{cid}/diagnostic-runs')
+    assert ok_admin.status_code == 202, ok_admin.text
+    assert admin.post(f"/admin/consoles/{cid}/diagnostic-runs/{ok_admin.json()['id']}/cancel").status_code == 200
+
+    ok_owner = owner_api.post(f'/owner/consoles/{cid}/diagnostics')
+    assert ok_owner.status_code == 202, ok_owner.text
