@@ -207,6 +207,8 @@ def test_backend_agent_cleanup_receipt_roundtrip(selected_world, monkeypatch, tm
         monkeypatch.setattr(httpx, 'get', lambda url, **kw: client.get('/', headers=kw['headers']))
         monkeypatch.setattr(httpx, 'post', lambda url, **kw: client.post(url.removeprefix('https://agent.invalid'),
                                                                       json=kw['json'], headers=kw['headers']))
+        # The roundtrip tests cleanup of an existing operational grant.
+        leases.for_dispatch(ref, 'connect')
         adapter.get_stream_status(ref, 'synthetic-session')
         with tx() as conn:
             assert conn.execute('select count(*) n from operational_lease_resources').fetchone()['n'] == 2
@@ -236,3 +238,25 @@ def test_session_metrics_never_creates_lease(selected_world, monkeypatch):
     old = leases.for_dispatch(ref, 'connect')
     adapter.get_metrics(ref, 'sessao-ativa')
     assert seen[-1]['generation'] == old['generation']
+
+
+@pytest.mark.parametrize('action', ['health', 'metrics', 'stream/status', 'script/status', 'discover'])
+@pytest.mark.parametrize('session_metrics', [False, True])
+def test_read_dispatch_never_creates_or_renews(selected_world, action, session_metrics):
+    from datetime import timedelta
+    from app.core import timeutil
+    with tx() as conn:
+        ref = console_ref(conn, selected_world['console']['id'])
+    ref.settings['_session_metrics'] = session_metrics
+    assert leases.for_dispatch(ref, action) is None
+    old = leases.for_dispatch(ref, 'screen/snapshot')
+    with tx() as conn:
+        conn.execute('update operational_leases set expires_at=%s where generation=%s',
+                     (timeutil.now() + timedelta(seconds=15), old['generation']))
+        before = conn.execute('select * from operational_leases').fetchall()
+    grant = leases.for_dispatch(ref, action)
+    assert grant['generation'] == old['generation']
+    with tx() as conn:
+        assert conn.execute('select * from operational_leases').fetchall() == before
+        conn.execute('update operational_leases set expires_at=clock_timestamp() where generation=%s', (old['generation'],))
+    assert leases.for_dispatch(ref, action) is None
