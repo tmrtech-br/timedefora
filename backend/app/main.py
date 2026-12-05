@@ -17,6 +17,7 @@ from .core.context import actor_id_var, actor_ip_var, request_id_var
 from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
 from .core.errors import AppError
+from .core.security import consteq
 from .gamebridge import CONTRACT_VERSION
 from .routers import admin, ai_admin, auth, catalog, console_profiles, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
 from .routers.me import MEDIA_DIR
@@ -77,7 +78,7 @@ async def security_middleware(request: Request, call_next):
             return JSONResponse({'detail': 'Origem não permitida.', 'code': 'bad_origin'}, status_code=403)
         if token:
             header, cookie = request.headers.get('x-csrf-token'), request.cookies.get(CSRF_COOKIE)
-            if not header or not cookie or header != cookie:
+            if not header or not cookie or not consteq(header, cookie):
                 return JSONResponse({'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403)
     if token and not is_net_ping:
         p = load_principal(token)

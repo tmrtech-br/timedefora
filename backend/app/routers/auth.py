@@ -4,6 +4,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from ..config import settings
+from ..core import security
 from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import AppError, forbidden
 from ..core.db import tx
@@ -91,7 +92,8 @@ def forgot(body: ForgotIn, request: Request):
 
 
 @router.post('/password/reset')
-def reset(body: ResetIn):
+def reset(body: ResetIn, request: Request):
+    security.rate_limit(f'reset:{client_ip(request)}', 10, 3600)
     auth.reset_password(body.token, body.password, body.password_confirm)
     return {'message': 'Senha alterada. Todas as sessões foram encerradas; entre novamente.'}
 
