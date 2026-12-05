@@ -56,6 +56,7 @@ class AVHandler:
                 self._receiver.handle_video_data,
                 self._send_video_corrupt,
                 diagnostics=getattr(self._receiver, 'video_diagnostics', None),
+                fec_enabled=getattr(self._receiver, 'fec_enabled', True),
             )
             self._a_stream = AVStream(
                 "audio",
@@ -172,7 +173,7 @@ class AVStream:
         header: bytes,
         callback_done: Callable[[bytes], None],
         callback_corrupt: Callable[[int, int], None],
-        *, diagnostics=None,
+        *, diagnostics=None, fec_enabled=True,
     ):
         self._diagnostics = diagnostics if av_type == self.TYPE_VIDEO else None
         self._type = av_type
@@ -190,6 +191,18 @@ class AVStream:
         self._missing = []
         self._pending_frames = {}
         self._flushed_frame = None
+        self._fec_enabled = fec_enabled is True
+        self._fec_decode = None
+        self._fec_counters = dict(attempts=0, recovered=0, failed=0, insufficient_parity=0)
+        if av_type == self.TYPE_VIDEO:
+            if self._fec_enabled:
+                try:
+                    from .fec import decode
+                    self._fec_decode = decode
+                except ImportError:
+                    _LOGGER.warning("FEC unavailable; video recovery disabled")
+            else:
+                _LOGGER.warning("FEC disabled by configuration")
 
         if self._type not in [AVStream.TYPE_VIDEO, AVStream.TYPE_AUDIO]:
             raise ValueError("Invalid Type")
@@ -252,69 +265,103 @@ class AVStream:
                     )
                 )
 
-    def _handle_fec_packet(self, packet: AVPacket):
+    @property
+    def fec_counters(self):
+        """Per-stream totals, including when optional diagnostics are disabled."""
+        return dict(self._fec_counters)
+
+    def _count_fec(self, reason):
+        self._fec_counters[reason] += 1
+        if self._diagnostics is not None:
+            if reason == 'insufficient_parity':
+                self._diagnostics.increment('fec_insufficient_parity')
+            else:
+                self._diagnostics.fec(reason)
+
+    def _handle_fec_packet(self, packet: AVPacket, units=None):
+        # Keep the optional legacy audio path separate from video framing.
+        if self._type == self.TYPE_AUDIO:
+            return self._handle_audio_fec_packet(packet)
+        if units is None:
+            return None
+        k, m = packet.frame_length_src, packet.frame_length_fec
+        if len(units) < k:
+            self._count_fec('insufficient_parity')
+            return None
+        if self._fec_decode is None:
+            return None
+        self._count_fec('attempts')
         try:
-            import pyjerasure  # pylint: disable=import-outside-toplevel
+            if not 1 <= m or k + m > 256:
+                raise ValueError('FEC dimensions exceed GF(256)')
+            # Source prefix is the difference between coding size and wire size.
+            # Parity has no prefix and is always the complete coding size.
+            sizes = {len(p.data) + (int.from_bytes(p.data[:2], 'big') if i < k else 0)
+                     for i, p in units.items()}
+            if len(sizes) != 1:
+                raise ValueError('Inconsistent FEC coding sizes')
+            size = sizes.pop()
+            if not 2 <= size <= 65537 or any(i < k and len(p.data) < 2 for i, p in units.items()):
+                raise ValueError('Invalid FEC video size')
+            blocks = [units[i].data.ljust(size, b'\0') if i in units else None
+                      for i in range(k + m)]
+            restored = self._fec_decode(blocks, k, m, size)
+            if len(restored) != k or any(len(block) != size for block in restored):
+                raise ValueError('Invalid FEC decoder output')
+            payloads = []
+            for block in restored:
+                padding = int.from_bytes(block[:2], 'big')
+                if padding > size - 2:
+                    raise ValueError('Invalid recovered video padding')
+                payloads.append(block[2:size - padding])
+        except (ValueError, ArithmeticError) as err:
+            self._count_fec('failed')
+            _LOGGER.warning('FEC decode failed: %s', err)
+            return None
+        self._count_fec('recovered')
+        return b''.join(payloads)
+
+    def _handle_audio_fec_packet(self, packet):
+        """Preserve the pre-existing optional pyjerasure audio behavior."""
+        if not self._frame_bad_order and not self._missing:
+            return
+        if not packet.is_last or len(self._missing) > packet.frame_length_fec:
+            return
+        try:
+            import pyjerasure
         except ModuleNotFoundError:
             return
-        if not self._frame_bad_order and not self._missing:
-            # Ignore FEC packets if all src packets received.
+        matrix = pyjerasure.Matrix('cauchy', packet.frame_length_src, packet.frame_length_fec, 8)
+        size = pyjerasure.align_size(matrix, max(map(len, self._packets)))
+        missing = tuple(self._missing)
+        buf = b''.join(p.ljust(size, b'\0') for p in self._packets)
+        try:
+            restored = pyjerasure.decode_from_bytes(matrix, buf, missing, size)
+        except Exception as err:  # Existing optional library can raise native wrapper errors.
+            _LOGGER.error(err)
             return
-        if packet.is_last:
-            if len(self._missing) <= packet.frame_length_fec:
-                if self._diagnostics is not None:
-                    self._diagnostics.fec('attempts')
-                matrix = pyjerasure.Matrix(
-                    "cauchy", packet.frame_length_src, packet.frame_length_fec, 8
-                )
-                restored = b""
-                packets = self._packets
-                max_size = max([len(packet) for packet in packets])
-                size = pyjerasure.align_size(matrix, max_size)
-                missing = tuple(self._missing)
-                buf = b"".join([packet.ljust(size, b"\x00") for packet in packets])
-                _LOGGER.debug("Attempting FEC Decode")
-                try:
-                    restored = pyjerasure.decode_from_bytes(
-                        matrix,
-                        buf,
-                        missing,
-                        size,
-                    )
-                except Exception as err:  # pylint: disable=broad-except
-                    _LOGGER.error(err)
-                    if self._diagnostics is not None:
-                        self._diagnostics.fec('failed')
-                    return
-                if restored:
-                    if self._diagnostics is not None:
-                        self._diagnostics.fec('recovered')
-                        self._diagnostic_au_complete = True
-                    self._last_complete = packet.frame_index
-                    _LOGGER.debug("FEC Successful")
-                    for index in missing:
-                        packets[index] = restored[
-                            size * index : size * (index + 1)
-                        ].rstrip(b"\x00")
+        if restored:
+            for index in missing:
+                self._packets[index] = restored[size * index:size * (index + 1)].rstrip(b'\0')
+            self._last_complete = packet.frame_index
+            self._callback_done(b''.join(self._packets[:packet.frame_length_src]))
 
-                    if self._type == AVStream.TYPE_AUDIO:
-                        self._callback_done(
-                            b"".join(packets[: packet.frame_length_src])
-                        )
-                    else:
-                        self._callback_done(
-                            self._header
-                            + b"".join(
-                                [
-                                    packet[2:]
-                                    for packet in packets[: packet.frame_length_src]
-                                ]
-                            )
-                        )
-                else:
-                    _LOGGER.warning("FEC Failed")
-                    if self._diagnostics is not None:
-                        self._diagnostics.fec('failed')
+    def _flush_video(self, units, sample, complete):
+        self._received = (self._received + len(units)) & 0xffff
+        self._lost = (self._lost + sample.frame_length - len(units)) & 0xffff
+        next_expected = (self._last_complete + 1) & 0xffff
+        if next_expected != sample.frame_index:
+            self._callback_corrupt(next_expected, sample.frame_index)
+        self._frame = sample.frame_index
+        if complete:
+            payload = b''.join(units[i].data[2:] for i in range(sample.frame_length_src))
+        else:
+            payload = self._handle_fec_packet(sample, units)
+        if payload is not None:
+            self._last_complete = sample.frame_index
+            self._callback_done(self._header + payload)
+        if self._diagnostics is not None:
+            self._diagnostics.au(payload is not None)
 
     def handle(self, packet: AVPacket):
         """Assemble out-of-order UDP units before feeding the frame decoder."""
@@ -325,6 +372,17 @@ class AVStream:
                 return
         if not 0 <= packet.unit_index < packet.frame_length <= 2048:
             return
+        if self._type == self.TYPE_VIDEO:
+            if not (0 < packet.frame_length_src <= packet.frame_length
+                    and packet.frame_length_fec == packet.frame_length - packet.frame_length_src):
+                return
+            if len(packet.data) < 2 or len(packet.data) > 65537:
+                return
+        existing = self._pending_frames.get(index)
+        if existing and self._type == self.TYPE_VIDEO:
+            first = next(iter(existing.values()))
+            if (first.frame_length, first.frame_length_src) != (packet.frame_length, packet.frame_length_src):
+                return
         self._pending_frames.setdefault(index, {}).setdefault(packet.unit_index, packet)
         while self._pending_frames:
             oldest = min(self._pending_frames, key=lambda frame: (frame - index + 0x8000) & 0xffff)
@@ -333,10 +391,15 @@ class AVStream:
             source = sample.frame_length_src
             complete = 0 < source <= sample.frame_length and all(unit in units for unit in range(source))
             newest_delta = max((frame - oldest) & 0xffff for frame in self._pending_frames)
-            if not complete and newest_delta < 2 and len(units) < sample.frame_length:
+            recoverable = (self._type == self.TYPE_VIDEO and self._fec_decode is not None
+                           and len(units) >= source)
+            if not complete and not recoverable and newest_delta < 2 and len(units) < sample.frame_length:
                 break
             self._pending_frames.pop(oldest)
             self._flushed_frame = oldest
+            if self._type == self.TYPE_VIDEO:
+                self._flush_video(units, sample, complete)
+                continue
             if self._diagnostics is not None:
                 self._diagnostic_au_complete = False
             for unit, fragment in sorted(units.items()):

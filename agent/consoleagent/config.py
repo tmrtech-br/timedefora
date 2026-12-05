@@ -47,6 +47,7 @@ class AgentConfig:
     video_diagnostics_enabled: bool = False   # MEL-0081: video only, independent of control trace
     video_frame_driven_enabled: bool = False  # MEL-0082: envia o quadro quando chega do console
     experimental_h264_passthrough: bool = False
+    remoteplay_fec_enabled: bool = True      # recuperacao FEC de video; false desliga
     remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
     video_h264_preset: str | None = None       # null preserva o caminho original
     video_h264_hardware: str | None = None    # nvenc ou qsv, somente em sessões H.264
@@ -86,6 +87,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if type(cfg.remoteplay_fec_enabled) is not bool:
+        raise ConfigError('remoteplay_fec_enabled deve ser booleano.')
     if type(cfg.video_diagnostics_enabled) is not bool:
         raise ConfigError('video_diagnostics_enabled deve ser booleano.')
     if type(cfg.video_frame_driven_enabled) is not bool:

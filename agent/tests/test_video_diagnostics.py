@@ -158,7 +158,6 @@ def test_atomic_window_under_threads():
 
 @pytest.mark.parametrize('enabled', [False, True])
 def test_reassembly_and_fec_paths_preserve_output(monkeypatch, enabled):
-    import sys
     from pyremoteplay.av import AVStream
     d = VideoDiagnostics() if enabled else None
     out = []
@@ -171,16 +170,15 @@ def test_reassembly_and_fec_paths_preserve_output(monkeypatch, enabled):
     stream.handle(unit(1, 1)); stream.handle(unit(1, 0))
     stream.handle(unit(1, 0))  # duplicate, no double count
     assert len(out) == 1 and out[0].endswith(b'datadata')
-    fake = NS(Matrix=lambda *args: None, align_size=lambda *args: 6,
-              decode_from_bytes=lambda *args: b'\0\0data' * 3)
-    monkeypatch.setitem(sys.modules, 'pyjerasure', fake)
+    fake = NS(decode=lambda *args: [b'\0\0data'] * 2)
+    monkeypatch.setattr(stream, '_fec_decode', lambda *args: fake.decode(*args))
     stream.handle(unit(2, 0)); stream.handle(unit(2, 2, True))
-    stream.handle(unit(4, 0))  # existing two-frame wait before attempting FEC
+    stream.handle(unit(4, 0))  # recovery already happened at source+parity == k
     assert len(out) == 2 and out[1].endswith(b'datadata')
-    fake.decode_from_bytes = lambda *args: b''
+    fake.decode = lambda *args: b''
     stream.handle(unit(4, 2, True)); stream.handle(unit(6, 0))
     def fail(*args): raise ValueError('synthetic')
-    fake.decode_from_bytes = fail
+    fake.decode = fail
     stream.handle(unit(6, 2, True)); stream.handle(unit(8, 0))
     assert len(out) == 2
     if enabled:

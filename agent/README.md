@@ -201,3 +201,15 @@ Integração real API ⇄ agente: `backend/tests/test_console_agent_integracao.p
 ## Licença e uso
 O agente **executa** o chiaki-ng (AGPL-3.0) como programa separado, sem incorporar o código. Antes de uso comercial:
 análise da licença e dos termos da PlayStation sobre Remote Play.
+
+### Recuperação FEC de vídeo (PS4/PS5)
+
+`remoteplay_fec_enabled` está ligada por padrão em `config.example.json`. Use
+`"remoteplay_fec_enabled": false` para desligar a recuperação na recepção direta
+ou PSN. A opção exige um booleano e vale para novas sessões. O decodificador
+é Python puro, sem pyjerasure ou dependência adicional; não altera o caminho
+de áudio. Os totais de `AVStream.fec_counters` distinguem `attempts`, `recovered`,
+`failed` e `insufficient_parity`; o diagnóstico opcional também publica esses
+resultados (com prefixo `fec_`). A ausência do decodificador ou a chave desligada
+gera um aviso por stream. Quadros incompletos só são contabilizados quando
+fechados pela política de montagem.

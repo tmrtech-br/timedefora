@@ -285,11 +285,12 @@ class DirectLink:
     path = 'Remote Play direto (pyremoteplay incorporada)'
     SESSION_TIMEOUT = 30.0
 
-    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, video_diagnostics_enabled=False):
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, video_diagnostics_enabled=False, fec_enabled=True):
         from .media_telemetry import VideoDiagnostics
         self.video_diagnostics = VideoDiagnostics() if video_diagnostics_enabled else None
         self._passthrough = experimental_h264_passthrough
         self._native_ctr = native_ctr
+        self._fec_enabled = fec_enabled
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self.device = None
@@ -507,7 +508,7 @@ class DirectLink:
         user = self._user_for(dev, t, profiles)
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled)
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -704,9 +705,9 @@ class PsnLink(DirectLink):
     path = 'Remote Play do PS4 pela PSN'
 
     def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False,
-                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False, ps5_psn_720p_high_enabled=False):
+                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False, ps5_psn_720p_high_enabled=False, fec_enabled=True):
         super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr,
-                         video_diagnostics_enabled=video_diagnostics_enabled)
+                         video_diagnostics_enabled=video_diagnostics_enabled, fec_enabled=fec_enabled)
         self._ps5_enabled = ps5_psn_native_enabled is True
         self._ps5_1080p = ps5_psn_1080p_enabled is True
         self._ps5_720p_high = ps5_psn_720p_high_enabled is True
@@ -743,7 +744,7 @@ class PsnLink(DirectLink):
         if t.platform not in ('PS4', 'PS5') or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled)
         self.error = ''
         self._connection_error = ''
         try:
@@ -1047,7 +1048,7 @@ def _slice_audio(frame, start, stop):
     return result
 
 
-def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None):
+def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None, fec_enabled=True):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
 
@@ -1056,6 +1057,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             from remoteplay.media.encoded_h264 import EncodedH264Buffer
             self.encoded = EncodedH264Buffer() if passthrough else None
             self.native_ctr = native_ctr
+            self.fec_enabled = fec_enabled
             self.video_diagnostics = diagnostics
             self.video_format = 'yuv420p'
             from .media_telemetry import trace_enabled
