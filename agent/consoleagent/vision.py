@@ -88,6 +88,31 @@ def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
     return False
 
 
+def asks_ps_button_text(text: str) -> bool:
+    """Só a frase do aviso: pedir o botão PS E dizer que é para o controle. Palavras soltas não valem."""
+    if not text:
+        return False
+    asks = re.search(r'\b(pressione|aperte|press)( o| no| the)? (botao ps|ps button)\b', text)
+    return bool(asks and re.search(r'\b(controle|controller|assumir)\b', text))
+
+
+def asks_ps_button_lines(lines: list[str]) -> bool:
+    """Mesma detecção de `asks_ps_button` sobre linhas já lidas por OCR."""
+    if not lines:
+        return False
+    return asks_ps_button_text(normalize(' '.join(lines)))
+
+
+def asks_ps_button(image) -> bool:
+    """Detecta em imagem o aviso pedindo o botão PS para assumir o controle."""
+    if image is None:
+        return False
+    try:
+        return asks_ps_button_lines(read_text(image))
+    except Exception:
+        return False
+
+
 def ps5_cloud_without_connection_notice(lines: list[str]) -> list[str]:
     """Remove só frases completas do aviso, para observação passiva pós-abertura.
 
