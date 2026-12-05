@@ -93,7 +93,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             sample.rtt = sample.receivedAt - sample.sentAt;
           } catch { /* mensagem que não é uma resposta de latência */ }
         };
-        unregisterControl = registerWebRtcControls(sessionId, control);
+        unregisterControl = registerWebRtcControls(sessionId, control, currentTuning().fastMouse);
         conn.addTransceiver('video', { direction: 'recvonly' });
         conn.addTransceiver('audio', { direction: 'recvonly' });
         const tracks: MediaStreamTrack[] = [];
