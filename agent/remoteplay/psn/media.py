@@ -23,12 +23,13 @@ class MediaNegotiationError(RemotePlaySessionError):
     """Falha de abertura da mídia; permite repetir com perfil conservador."""
 
 
-def stream_options(resolution: str | None, fps, bitrate_kbps, *, platform='PS4', ps5_1080p=False) -> dict:
+def stream_options(resolution: str | None, fps, bitrate_kbps, *, platform='PS4', ps5_1080p=False,
+                   ps5_720p_high=False) -> dict:
     """Converte o cadastro do console nos parâmetros aceitos pelo PS4 (720p no máximo no PS4 comum)."""
     if platform == 'PS5':
         if ps5_1080p is True:
             return {'resolution': '1080p', 'fps': 30, 'quality': 'very_high'}
-        return {'resolution': '720p', 'fps': 30, 'quality': 'medium'}
+        return {'resolution': '720p', 'fps': 30, 'quality': 'high' if ps5_720p_high is True else 'medium'}
     if platform != 'PS4':
         raise ValueError('Plataforma de mídia inválida.')
     res = str(resolution or '720p').lower()
@@ -78,8 +79,9 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
     if platform not in ('PS4', 'PS5'):
         raise ValueError('Plataforma de mídia inválida.')
     if platform == 'PS5':
-        # Apenas a entrada 1080p explícita selecionada pela chave local é aceita.
-        options = stream_options(None, None, None, platform='PS5', ps5_1080p=resolution == '1080p')
+        # Apenas as entradas explícitas das chaves locais (1080p ou 720p alta) são aceitas.
+        options = stream_options(None, None, None, platform='PS5', ps5_1080p=resolution == '1080p',
+                                 ps5_720p_high=quality == 'high')
         resolution, fps, quality = options['resolution'], options['fps'], options['quality']
     # PS4 e PS5 usam o mesmo substituto quando o controle não fornece um ID válido.
     if not identifier:

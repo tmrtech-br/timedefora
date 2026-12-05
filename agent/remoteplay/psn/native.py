@@ -48,7 +48,8 @@ def require_device(devices, duid):
 
 
 @asynccontextmanager
-async def open_authorized_connection(client, store, target, receiver, progress, *, enabled=False, ps5_1080p=False):
+async def open_authorized_connection(client, store, target, receiver, progress, *, enabled=False, ps5_1080p=False,
+                                     ps5_720p_high=False):
     if enabled is not True:
         raise ValueError('Protótipo PS5 PSN desabilitado na configuração local.')
     duid = validate_target(target)
@@ -69,8 +70,13 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
                                          lambda refresh: request_token(client, refresh_token=refresh))
         log = logging.getLogger('consoleagent.psn_video')
         async with AsyncExitStack() as stack:
-            for high in ((True, False) if ps5_1080p is True else (False,)):
-                options = stream_options(None, None, None, platform='PS5', ps5_1080p=high)
+            # Do perfil pedido ao conservador; só recusa de mídia passa ao seguinte.
+            profiles = [dict(ps5_1080p=True)] if ps5_1080p is True else []
+            if ps5_720p_high is True:
+                profiles.append(dict(ps5_720p_high=True))
+            profiles.append({})
+            for index, profile in enumerate(profiles):
+                options = stream_options(None, None, None, platform='PS5', **profile)
                 log.info('ps5_psn_video pedida=%s fps=%s quality=%s',
                          options['resolution'], options['fps'], options['quality'])
                 try:
@@ -80,9 +86,10 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
                         identity_target=target if identity.enabled(target) else None))
                     break
                 except MediaNegotiationError:
-                    if not high:
+                    if index == len(profiles) - 1:
                         raise
-                    log.warning('ps5_psn_video pedida=1080p recebida=indisponivel acao=retentar_720p')
+                    log.warning('ps5_psn_video pedida=%s quality=%s recebida=indisponivel acao=retentar_720p',
+                                options['resolution'], options['quality'])
                     # O contexto anterior já fechou seus canais. A tentativa conservadora
                     # negocia canais novos, mantendo a reserva de identidade existente.
                     if receiver is not None:
