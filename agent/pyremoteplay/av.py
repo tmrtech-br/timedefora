@@ -57,6 +57,7 @@ class AVHandler:
                 self._send_video_corrupt,
                 diagnostics=getattr(self._receiver, 'video_diagnostics', None),
                 fec_enabled=getattr(self._receiver, 'fec_enabled', True),
+                callback_loss=getattr(self._receiver, 'video_loss', None),
             )
             self._a_stream = AVStream(
                 "audio",
@@ -173,11 +174,12 @@ class AVStream:
         header: bytes,
         callback_done: Callable[[bytes], None],
         callback_corrupt: Callable[[int, int], None],
-        *, diagnostics=None, fec_enabled=True,
+        *, diagnostics=None, fec_enabled=True, callback_loss=None,
     ):
         self._diagnostics = diagnostics if av_type == self.TYPE_VIDEO else None
         self._type = av_type
         self._callback_done = callback_done
+        self._callback_loss = callback_loss
         self._callback_corrupt = callback_corrupt
         self._header = header
         self._packets = []
@@ -352,6 +354,9 @@ class AVStream:
         next_expected = (self._last_complete + 1) & 0xffff
         if next_expected != sample.frame_index:
             self._callback_corrupt(next_expected, sample.frame_index)
+        # Observe only after the existing assembly/FEC deadline. Never infer loss
+        # from missing parity when all source units were delivered.
+        missing_frame = self._frame >= 0 and ((sample.frame_index - self._frame) & 0xffff) > 1
         self._frame = sample.frame_index
         if complete:
             payload = b''.join(units[i].data[2:] for i in range(sample.frame_length_src))
@@ -360,6 +365,8 @@ class AVStream:
         if payload is not None:
             self._last_complete = sample.frame_index
             self._callback_done(self._header + payload)
+        if (missing_frame or payload is None) and self._callback_loss is not None:
+            self._callback_loss()
         if self._diagnostics is not None:
             self._diagnostics.au(payload is not None)
 

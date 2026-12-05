@@ -135,6 +135,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
                                fec_enabled=cfg.remoteplay_fec_enabled,
+                               idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
                                ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled,
@@ -142,6 +143,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
                                   fec_enabled=cfg.remoteplay_fec_enabled,
+                               idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                   video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                   native_ctr=cfg.remoteplay_native_ctr)
             else:
