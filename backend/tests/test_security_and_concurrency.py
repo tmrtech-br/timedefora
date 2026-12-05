@@ -195,8 +195,7 @@ def test_webhook_assinatura_invalida_retorna_401():
         rows = conn.execute(
             "select signature_valid, processing_status from webhook_events where provider='mercadopago'"
         ).fetchall()
-    assert len(rows) == 3
-    assert all(not row['signature_valid'] and row['processing_status'] == 'rejected' for row in rows)
+    assert rows == []  # Assinaturas inválidas não podem persistir o payload recebido.
 
 
 def test_limite_tentativas_login_e_mfa(freeze):
