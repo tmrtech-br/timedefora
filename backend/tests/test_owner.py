@@ -613,11 +613,6 @@ def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
     admin, _ = admin_api()
     owner_api, owner = _owner('dono_diag_sessao')
     cid = str(world['console']['id'])
-    with tx() as conn:
-        conn.execute(
-            "update consoles set owner_user_id=%s, owner_approved_at=%s, owner_review_status='approved' where id=%s",
-            (owner['id'], at(2, 7, 0), cid),
-        )
 
     player = login(make_user('jogador_diag_sessao'))
     booking = reserve(player, world, 30)
@@ -629,6 +624,10 @@ def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
     worker.tick()
 
     with tx() as conn:
+        conn.execute(
+            "update consoles set owner_user_id=%s, owner_approved_at=%s, owner_review_status='approved' where id=%s",
+            (owner['id'], at(2, 7, 0), cid),
+        )
         sess = conn.execute('select id, status from game_sessions where reservation_id=%s', (rid,)).fetchone()
         assert sess and sess['status'] in ('ready', 'active')
 
