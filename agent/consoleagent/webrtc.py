@@ -273,6 +273,7 @@ def make_audio_track():
 
 def connect_passthrough_feedback(sender, track):
     from aiortc.rtp import RTCP_PSFB_APP, RtcpPsfbPacket, unpack_remb_fci
+    from remoteplay.media.encoded_h264 import log_repasse
 
     handle_feedback = sender._handle_rtcp_packet
     send_keyframe = sender._send_keyframe
@@ -295,6 +296,33 @@ def connect_passthrough_feedback(sender, track):
 
     sender._send_keyframe = keyframe
     sender._handle_rtcp_packet = feedback
+
+    next_frame = getattr(sender, '_next_encoded_frame', None)
+    if next_frame is not None:
+        installed = False
+
+        async def observed_frame(codec, source_track):
+            nonlocal installed
+            result = await next_frame(codec, source_track)
+            if not installed and not track.fallback and result and result.payloads:
+                # BUNDLE pode trocar o transporte durante a negociação da oferta.
+                transport = sender.transport
+                send_rtp = transport._send_rtp
+
+                async def sent_rtp(data):
+                    passthrough = not track.fallback
+                    await send_rtp(data)
+                    # O transporte pode ser compartilhado com áudio e também envia RTCP.
+                    if (passthrough and len(data) >= 12 and data[0] >> 6 == 2
+                            and not 192 <= data[1] <= 223
+                            and int.from_bytes(data[8:12], 'big') == sender._ssrc):
+                        log_repasse(track, 'ativo', 'primeiro_pacote_enviado=true')
+
+                transport._send_rtp = sent_rtp
+                installed = True
+            return result
+
+        sender._next_encoded_frame = observed_frame
 
 
 class WebRtcHub:
@@ -405,6 +433,9 @@ class WebRtcHub:
         encoded = None
         if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
+        elif self.experimental_h264_passthrough:
+            from remoteplay.media.encoded_h264 import log_repasse
+            log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
         if encoded is not None:
             guard_track(encoded, media_allowed)
@@ -422,6 +453,8 @@ class WebRtcHub:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)
             else:
+                from remoteplay.media.encoded_h264 import log_repasse
+                log_repasse(encoded, 'observador_indisponivel', 'acao=recodificar')
                 encoded.use_fallback()
         if encoded is not None or self.prefer_h264 or decoded.frame_rate == 60:
             from aiortc import RTCRtpSender
