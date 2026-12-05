@@ -84,3 +84,23 @@ def test_cloud_accepts_exact_bug0090_notice(monkeypatch):
         monkeypatch, ['Jogo Teste', 'Uso remoto conectado.'],
         psn_name='Jogo Teste', target='Jogo Teste'
     ) is not None
+
+
+@pytest.mark.parametrize('lines', [
+    ['Saved Data', 'Delete'],
+    ['Dados salvos', 'Excluir'],
+    ['Notifications', 'Delete All'],
+    ['Notificações', 'Excluir tudo'],
+    ['Party', 'Sair da party'],
+    ['YouTube', 'Fechar'],
+    ['Deleting'],
+    ['Saved data deleted'],
+    ['The application closed'],
+])
+def test_cloud_blocks_system_lists_found_in_review(monkeypatch, lines):
+    assert _observe(monkeypatch, lines, psn_name='Jogo Teste', target='Jogo Teste') is None
+
+
+def test_cloud_does_not_discount_title_inside_system_phrase(monkeypatch):
+    assert _observe(monkeypatch, ['Control Center', 'Sound', 'Power'],
+                    psn_name='Control', target='Control') is None

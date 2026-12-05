@@ -746,6 +746,10 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                 'sair do jogo', 'sair deste jogo', 'exit game', 'exit the game',
                 'quit game', 'quit the game',
                 'excluir jogo', 'excluir o jogo', 'delete game', 'delete the game',
+                # Telas de sistema apontadas na revisão: dados salvos, listas e grupos.
+                'dados salvos', 'dados guardados', 'saved data', 'excluir tudo', 'delete all',
+                'excluindo', 'deleting', 'data deleted', 'application closed', 'aplicativo foi fechado',
+                'sair da party', 'sair do grupo', 'leave party',
             )
             system_elements = (
                 set(SYSTEM_PHRASES) | set(PS5_HOME_BLOCKED) | set(system_phrases)
@@ -756,7 +760,14 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
             raw_text = text
             psn_title = normalize(p.title_name)
             discounted_title = False
-            if psn_title and psn_title not in system_elements:
+            # Não desconta quando o nome é parte de uma frase de sistema presente na tela
+            # (ex.: jogo "Control" e "Control Center").
+            part_of_system = any(
+                phrase != psn_title
+                and re.search(r'(?<!\w)' + re.escape(psn_title) + r'(?!\w)', phrase)
+                and re.search(r'(?<!\w)' + re.escape(phrase) + r'(?!\w)', text)
+                for phrase in system_phrases)
+            if psn_title and psn_title not in system_elements and not part_of_system:
                 new_text, count = re.subn(
                     r'(?<!\w)' + re.escape(psn_title) + r'(?!\w)', ' ', text, count=1)
                 if count:
@@ -780,7 +791,12 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
             has_error_dialog = any(has_phrase(w) for w in error_words) and any(
                 has_phrase(c) for c in error_context)
 
+            # Aplicativo ou lista do console junto de verbo de saída/exclusão.
+            has_system_list = any(has_phrase(v) for v in dialog_verbs) and any(
+                has_phrase(a) for a in ('notificacoes', 'notifications', 'youtube', 'netflix', 'party'))
+
             if (any(has_phrase(phrase) for phrase in system_phrases)
+                    or has_system_list
                     or has_dialog
                     or has_error_dialog
                     or classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
