@@ -31,3 +31,7 @@ A validação com PS4/PS5 reais está pendente.
   o contrato FEC estudado no chiaki-ng e no Jerasure, sem copiar código dessas bibliotecas.
 - `av.py`: integração da recuperação FEC de vídeo, incluindo padding e prefixo de unidade,
   fechamento com unidades suficientes, configuração e contadores. Caminho de áudio preservado.
+- MEL-0092 etapa 2: `av.py` notifica perda confirmada apenas apos montagem/FEC,
+  incluindo lacunas entre quadros. Nao altera matriz, recuperacao nem prazo FEC.
+  O pedido IDR e seu limitador ficam no adaptador consoleagent, sem codigo copiado
+  de videoreceiver.c do chiaki-ng (consultado como referencia de comportamento).
