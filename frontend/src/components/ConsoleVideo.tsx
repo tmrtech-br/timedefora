@@ -4,6 +4,12 @@ import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, separateAudioMsid } from '@/lib/tuning';
+import {
+  computeVideoDiagnostic,
+  type InboundVideoSample,
+  type VideoDiagnostic,
+  type VideoDisplaySample,
+} from '@/lib/video-diagnostics';
 
 export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_ms: number | null; jitter_ms: number | null; packet_loss_pct: number | null };
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
@@ -27,9 +33,10 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, onToggleSound, onStats }: {
+export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
-  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number;
+  onVideoDiag?: (d: VideoDiagnostic | null) => void;
+  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number; diagVideo?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -40,6 +47,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
+  const lastDiag = useRef<InboundVideoSample | null>(null);
 
   const call = useCallback(async (path: string, init?: RequestInit) => {
     const res = await fetch(`/api/sessions/${sessionId}/${path}`, { ...init, headers: { 'Content-Type': 'application/json', 'X-Input-Token': token, 'X-CSRF-Token': csrfToken(), ...(init?.headers || {}) } });
@@ -139,7 +147,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     return () => {
       abort.abort();
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
-      closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null;
+      closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
       if (video.current) video.current.srcObject = null;
       controlRef.current = null;
       probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
@@ -149,7 +157,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   // Métricas reais do navegador, a cada 2 s.
   useEffect(() => {
     if (!onStats) return;
-    if (phase !== 'live') { onStats(null); return; }
+    if (phase !== 'live') {
+      onStats(null);
+      if (diagVideo) { lastDiag.current = null; onVideoDiag?.(null); }
+      return;
+    }
     const t = setInterval(async () => {
       const conn = pcRef.current;
       if (!conn) return;
@@ -167,6 +179,31 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         sample.stamp += 1;
         sample.sentAt = now;
         try { channel.send(`ping:${sample.stamp}`); } catch { /* canal fechou durante a coleta */ }
+      }
+      if (diagVideo) {
+        const raw = inbound as (RTCInboundRtpStreamStats & InboundVideoSample) | undefined;
+        const currSample: InboundVideoSample | null = raw ? {
+          id: raw.id,
+          ssrc: raw.ssrc,
+          codecId: raw.codecId,
+          jitterBufferDelay: raw.jitterBufferDelay,
+          jitterBufferEmittedCount: raw.jitterBufferEmittedCount,
+          totalDecodeTime: raw.totalDecodeTime,
+          framesDecoded: raw.framesDecoded,
+          framesDropped: raw.framesDropped,
+          freezeCount: raw.freezeCount,
+          totalFreezesDuration: raw.totalFreezesDuration,
+          frameWidth: raw.frameWidth,
+          frameHeight: raw.frameHeight,
+        } : null;
+        const rect = video.current?.getBoundingClientRect();
+        const display: VideoDisplaySample = {
+          devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
+          displayWidth: rect ? rect.width : null,
+          displayHeight: rect ? rect.height : null,
+        };
+        onVideoDiag?.(computeVideoDiagnostic(lastDiag.current, currSample, display));
+        lastDiag.current = currSample;
       }
       if (!inbound) {
         onStats({ fps: null, rtt_ms: rtt === null ? null : Math.round(rtt), bitrate_kbps: null, jitter_ms: null, packet_loss_pct: null });
@@ -186,7 +223,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       });
     }, 2000);
     return () => clearInterval(t);
-  }, [phase, onStats]);
+  }, [phase, onStats, diagVideo, onVideoDiag]);
 
   return (
     <div className="console-video">
