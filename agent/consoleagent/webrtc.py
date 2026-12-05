@@ -549,7 +549,8 @@ class WebRtcHub:
         max_kbps = offer.get('max_kbps', self.max_kbps)
         observed = observe_sender(video_sender, metrics,
                                   lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
-                                                            hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate))
+                                                            hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
+                                                            experimental_main=self.experimental_h264_passthrough))
         if encoded is not None:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)
@@ -571,6 +572,13 @@ class WebRtcHub:
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
             else:
                 transceiver.setCodecPreferences(h264 + [c for c in capabilities if c not in h264])
+        if encoded is not None and observed:
+            from .h264_negotiation import enable_main_for_connection
+            from remoteplay.media.encoded_h264 import log_repasse
+            cause = enable_main_for_connection(pc, offer['sdp'])
+            if cause:
+                log_repasse(encoded, cause, 'acao=recodificar')
+                encoded.use_fallback()
         await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         note = 'vídeo'
         if self.audio:
