@@ -2,13 +2,15 @@
  *  Ligar: ?atraso=40 (buffer de vídeo em ms) e ?mousedireto=1. Desligar: ?atraso=off e ?mousedireto=off.
  *  Separação A/V ligada por padrão; ?semsinc=off desliga e grava a escolha;
  *  ?semsinc=1 volta a separar os stream ids de áudio/vídeo no SDP.
- *  A escolha fica gravada neste navegador. */
-export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean };
+ *  Mouse a cada 16 ms ligado por padrão; ?mouserapido=off restaura 32 ms,
+ *  ?mouserapido=1 religa. A escolha fica gravada neste navegador. */
+export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean; fastMouse: boolean };
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const JITTER = 'lp_tuning_atraso';
 const RAW = 'lp_tuning_mousedireto';
 const SEPARATE_AUDIO = 'lp_tuning_semsinc';
+const FAST_MOUSE = 'lp_tuning_mouserapido';
 
 export function readTuning(search: string, store: Store | null): Tuning {
   const query = new URLSearchParams(search);
@@ -24,15 +26,17 @@ export function readTuning(search: string, store: Store | null): Tuning {
   const ms = jitter === null || jitter.trim() === '' ? NaN : Number(jitter);
   const separateAudio = read('semsinc', SEPARATE_AUDIO, true);
   const rawMouse = read('mousedireto', RAW, true);
+  const fastMouse = read('mouserapido', FAST_MOUSE, true);
   return {
     jitterMs: ms >= 0 && ms <= 1000 ? ms : null,
     rawMouse: rawMouse === null || rawMouse === '1',
     separateAudio: separateAudio === null || separateAudio === '1',
+    fastMouse: fastMouse === null || fastMouse === '1',
   };
 }
 
 export function currentTuning(): Tuning {
-  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false };
+  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false };
   let store: Store | null = null;
   try { store = window.localStorage; } catch { /* navegação privada */ }
   return readTuning(window.location.search, store);

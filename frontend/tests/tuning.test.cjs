@@ -17,12 +17,27 @@ function store() {
 }
 const plain = value => ({ ...value });
 
+test('MEL-0062: mouse rápido padrão, off persistido e armazenamento indisponível', () => {
+  const s = store();
+  assert.equal(readTuning('', s).fastMouse, true);
+  assert.equal(readTuning('?mouserapido=off', s).fastMouse, false);
+  assert.equal(readTuning('', s).fastMouse, false);
+  assert.equal(readTuning('?mouserapido=1', s).fastMouse, true);
+  assert.equal(readTuning('', s).fastMouse, true);
+  const unavailable = { getItem() { throw Error(); }, setItem() { throw Error(); } };
+  for (const storage of [null, unavailable]) {
+    assert.equal(readTuning('', storage).fastMouse, true);
+    assert.equal(readTuning('?mouserapido=off', storage).fastMouse, false);
+    assert.equal(readTuning('?mouserapido=1', storage).fastMouse, true);
+  }
+});
+
 test('MEL-0062: atraso e mouse mantêm seus padrões e persistência', () => {
   const s = store();
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true });
-  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true });
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true });
-  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true, fastMouse: true });
+  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true });
+  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true, fastMouse: true });
   assert.equal(readTuning('?atraso=abc', s).jitterMs, null);
   assert.equal(readTuning('?atraso=9999', s).jitterMs, null);
 });
@@ -78,7 +93,7 @@ test('MEL-0062: sem armazenamento mantém padrão e respeita URL', () => {
 });
 
 test('MEL-0062: currentTuning seguro em SSR e navegação privada', () => {
-  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false });
+  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false });
   context.window = {
     location: { search: '' },
     get localStorage() { throw new Error('blocked'); },

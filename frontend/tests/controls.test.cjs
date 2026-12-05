@@ -46,18 +46,113 @@ test('mouse respeita cada sensibilidade, velocidades baixas/altas e amostragem',
   assert.equal(mouseAxis(0, 1, 16), 0);
 });
 
-function transport() {
+function transport(fastMouse = false) {
   const window = new EventTarget();
-  let tick, now = 0;
+  let tick, intervalMs, now = 0;
   const api = load('lib/webrtc-controls.ts', {
-    window, Event, performance: { now: () => now }, setInterval: callback => { tick = callback; return 1; }, clearInterval: () => {},
+    window, Event, performance: { now: () => now }, setInterval: (callback, ms) => { tick = callback; intervalMs = ms; return 1; }, clearInterval: () => {},
   }, { './input-state': stateModule });
   const channel = new EventTarget();
   channel.readyState = 'open'; channel.bufferedAmount = 0; channel.packets = [];
   channel.send = data => channel.packets.push(JSON.parse(data));
-  const dispose = api.registerWebRtcControls('s', channel);
-  return { api, channel, dispose, window, advance: ms => { now += ms; }, tick: (ms = 32) => { now += ms; tick(); } };
+  const dispose = api.registerWebRtcControls('s', channel, fastMouse);
+  return { api, channel, dispose, window, intervalMs, advance: ms => { now += ms; }, tick: (ms = intervalMs) => { now += ms; tick(); } };
 }
+
+test('MEL-0062: varredura de fase mede espera média de 16 para 8 ms; off restaura 32 ms', () => {
+  const waits = [[], []];
+  for (const fast of [false, true]) {
+    for (let phase = .5; phase < 32; phase++) {
+      const t = transport(fast);
+      assert.equal(t.intervalMs, fast ? 16 : 32);
+      if (fast && phase >= 16) t.tick();
+      t.advance(phase % t.intervalMs);
+      const count = t.channel.packets.length;
+      t.api.addWebRtcMouse('s', 8, 0, 1);
+      assert.equal(t.channel.packets.length, count); // apenas acumula; nenhuma fila por evento
+      const wait = t.intervalMs - phase % t.intervalMs;
+      t.tick(wait);
+      assert(t.channel.packets.at(-1).axes.right_x > 0);
+      waits[Number(fast)].push(wait);
+      t.dispose();
+    }
+  }
+  assert.deepEqual(waits.map(values => values.reduce((a, b) => a + b, 0) / values.length), [16, 8]);
+  assert.deepEqual(waits.map(values => Math.max(...values)), [31.5, 15.5]);
+});
+
+test('MEL-0062: mouse em 16 ms sem antecipar eixos de teclado/gamepad nem consumir pulsos', () => {
+  const t = transport(true);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .5 });
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: 0 });
+  t.api.addWebRtcMouse('s', 8, -4, 1);
+  t.tick(16);
+  assert.equal(t.channel.packets.at(-1).axes.right_x, stateModule.mouseAxis(8, 1, 16));
+  assert.equal(t.channel.packets.at(-1).axes.right_y, stateModule.mouseAxis(-4, 1, 16));
+  assert.equal(t.channel.packets.at(-1).axes.left_x, 0);
+  t.tick(16);
+  assert.equal(t.channel.packets.at(-1).axes.left_x, .5);
+  assert.equal(t.channel.packets.at(-1).axes.right_x, 0);
+  t.tick(16); // sem mouse: nenhum pacote adicional
+  assert.equal(t.channel.packets.length, 3);
+  t.tick(16);
+  assert.equal(t.channel.packets.at(-1).axes.left_x, 0);
+  t.dispose();
+});
+
+test('MEL-0062: modo rápido mantém velocidade, botões imediatos e centro em 16 ms', () => {
+  const t = transport(true);
+  for (let i = 0; i < 6; i++) {
+    t.api.addWebRtcMouse('s', 16, 0, 1);
+    t.api.sendWebRtcControl('s', { type: 'button', name: 'r2', pressed: true });
+    t.tick(16);
+    assert.equal(t.channel.packets.at(-1).axes.right_x, stateModule.mouseAxis(32, 1, 32));
+    assert.deepEqual(t.channel.packets.at(-1).buttons, ['r2']);
+  }
+  t.tick(16);
+  assert.equal(t.channel.packets.at(-1).axes.right_x, 0);
+  t.dispose();
+});
+
+test('MEL-0062: reset e congestionamento não ressuscitam mouse rápido', () => {
+  const t = transport(true);
+  t.api.addWebRtcMouse('s', 8, 0, 1);
+  t.tick(16);
+  t.api.addWebRtcMouse('s', 8, 0, 1);
+  t.api.resetWebRtcControls('s');
+  t.tick(16);
+  assert.equal(t.channel.packets.at(-1).axes.right_x, 0);
+  t.api.addWebRtcMouse('s', 8, 0, 1);
+  t.channel.bufferedAmount = 1025;
+  t.tick(16);
+  t.channel.bufferedAmount = 0;
+  t.tick(16);
+  assert.equal(t.channel.packets.at(-1).axes.right_x, 0);
+  t.dispose();
+});
+
+test('MEL-0062: amostra intermediária restaura só o stick já publicado e preserva soltura', () => {
+  const t = transport(true);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'right_x', value: -.5 });
+  t.tick(); // sem mouse, não antecipa gamepad
+  assert.equal(t.channel.packets.length, 1);
+  t.tick();
+  t.api.addWebRtcMouse('s', 8, 0, 1);
+  t.tick();
+  assert(t.channel.packets.at(-1).axes.right_x > 0);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'right_x', value: 0 });
+  t.api.sendWebRtcControl('s', { type: 'button', name: 'r2', pressed: true });
+  t.api.sendWebRtcControl('s', { type: 'button', name: 'r2', pressed: false });
+  assert.deepEqual(t.channel.packets.at(-1).buttons, []);
+  t.tick(); // sem mouse, volta ao estado de gamepad, agora solto
+  assert.equal(t.channel.packets.at(-1).axes.right_x, 0);
+  t.api.addWebRtcMouse('s', 2, 0, 1);
+  t.tick(1); // janela < 8 ms não descarta pixels
+  assert.equal(t.channel.packets.at(-1).axes.right_x, 0);
+  t.tick(15);
+  assert.equal(t.channel.packets.at(-1).axes.right_x, stateModule.mouseAxis(2, 1, 16));
+  t.dispose();
+});
 
 test('dois sticks + gatilho + botão: um estado por tick, último valor e soltura repetida', () => {
   const { api, channel, tick, dispose } = transport();
