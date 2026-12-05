@@ -203,6 +203,8 @@ class Job:
 
 class ConsoleRuntime:
     PANEL_CONNECTION_SECONDS = 15.0
+    BUSY_SESSION_WAIT_SECONDS = 20.0
+    BUSY_SESSION_RETRY_INTERVAL = 3.0
     MONITOR_INTERVAL = 1.0
     RECONNECT_INTERVAL = 5.0
     RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
@@ -643,6 +645,8 @@ class ConsoleRuntime:
                 j.message = self._bringup(t, j)
                 self._check_cancelled()
                 if j.kind == 'prepare':
+                    with self._lock:
+                        self.ready_game = self.ready_identity = None
                     j.message += ' ' + self._open_game(t, j, game or {})
                 elif j.reconnect_session:
                     j.message += ' ' + self._resume_game(t, j)
@@ -800,7 +804,7 @@ class ConsoleRuntime:
                 self._job_event('connection.requested', j)
                 if identity.enabled(t):
                     self._paired_identity = None
-                started = link.start(t, self._sleep)
+                started = self._start_link(t, j, psn, attempt, attempts)
                 # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
                 link.video_fps = t.fps if link.kind != 'chiaki' else 30
                 link.requested_fps = t.fps
@@ -850,6 +854,40 @@ class ConsoleRuntime:
                 # deleted on PSN server" / "Failed to create session".
                 self._sleep(PSN_RETRY_GAP_SECONDS)
         raise Fail(why)
+
+    @staticmethod
+    def _is_busy_session_error(exc: Exception) -> bool:
+        if getattr(exc, 'busy_session', False):
+            return True
+        msg = str(exc)
+        return ('Another Remote Play session is connected to host' in msg
+                or 'Remote Play busy on host' in msg
+                or 'outra sessão de Uso Remoto aberta' in msg
+                or 'não liberou a sessão de Uso Remoto anterior' in msg)
+
+    def _start_link(self, t: Target, j: Job, psn: bool, attempt: int, attempts: int):
+        try:
+            return self.link.start(t, self._sleep)
+        except LinkError as first_error:
+            if psn or not self._is_busy_session_error(first_error):
+                raise
+            last_error = first_error
+            deadline = time.monotonic() + self.BUSY_SESSION_WAIT_SECONDS
+            max_retries = max(1, int(self.BUSY_SESSION_WAIT_SECONDS / self.BUSY_SESSION_RETRY_INTERVAL))
+            for _ in range(max_retries):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise last_error
+                j.step = 'aguardando liberação da sessão anterior no console'
+                self._sleep(min(self.BUSY_SESSION_RETRY_INTERVAL, remaining))
+                j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
+                try:
+                    return self.link.start(t, self._sleep)
+                except LinkError as retry_error:
+                    if not self._is_busy_session_error(retry_error):
+                        raise
+                    last_error = retry_error
+            raise last_error
 
     def _wake(self, t: Target, j: Job) -> str:
         j.step = 'procurando o console'
