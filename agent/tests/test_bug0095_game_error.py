@@ -34,3 +34,11 @@ def test_log_informa_a_regra_que_bloqueou(observe, caplog):
     with caplog.at_level(logging.INFO):
         assert observe(['Selecionar usuário']) is None
     assert 'regra=selecionar usuario' in caplog.text
+
+
+@pytest.mark.parametrize('line', [
+    'NW-102216-2', 'WV-109186-0',
+    'Algo deu errado com este aplicativo', 'Ocorreu um erro no software do sistema',
+])
+def test_demais_erros_do_console_bloqueiam(observe, line):
+    assert observe([line]) is None

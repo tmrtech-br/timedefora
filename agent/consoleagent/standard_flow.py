@@ -727,10 +727,10 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
             'selecionar perfil', 'switch user',
             # Falha de aplicativo do PS5 (BUG-0095): vale também com o aviso na tela.
             'erro no seguinte aplicativo', 'algo deu errado com este jogo',
-            'something went wrong with this game',
+            'something went wrong with this game', 'algo deu errado com este aplicativo', 'erro no software do sistema',
         )
         # BUG-0095: erro do próprio jogo não bloqueia; código de erro do PS5 sim.
-        ps_error = re.search(r'(?<!\w)(?:ce|ws|np|su) \d{5,}', text)
+        ps_error = re.search(r'(?<!\w)(?:ce|ws|np|su|nw|wv) \d{5,}', text)
         if ps_error:
             return reject('palavra_bloqueada', image, 'codigo de erro do console')
         if has_notice:
@@ -758,7 +758,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                 'nao foi possivel usar o conteudo', 'cannot use the content',
                 'playstation store', 'biblioteca', 'game library',
                 'erro no seguinte aplicativo', 'algo deu errado com este jogo',
-                'something went wrong with this game',
+                'something went wrong with this game', 'algo deu errado com este aplicativo', 'erro no software do sistema',
                 'fechar jogo', 'fechar o jogo', 'fechar aplicativo', 'fechar o aplicativo',
                 'close game', 'close the game', 'close application', 'close the application',
                 'sair do jogo', 'sair deste jogo', 'exit game', 'exit the game',
