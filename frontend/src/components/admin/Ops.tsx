@@ -126,6 +126,7 @@ export function Sessions() {
   const s = useApi<R[]>('/admin/sessions', 5000);
   const inc = useApi<R[]>('/admin/incidents');
   const all = useApi<R[]>('/admin/incidents?open_only=false');
+  const cloudInc = useApi<R[]>('/admin/incidents/cloud');
   const resolved = all.data ? all.data.filter((r) => r.resolved_at) : null;
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
@@ -171,6 +172,18 @@ export function Sessions() {
           ['Duração', (r) => minutesLabel(Math.max(1, Math.round((new Date(String(r.resolved_at)).getTime() - new Date(String(r.started_at)).getTime()) / 60000)))],
           ['Compensação', (r) => <span className={`pill ${r.compensation === 'refund' ? 'amber' : r.compensation && r.compensation !== 'none' ? 'purple' : ''}`}>{COMPENSATION[String(r.compensation || 'none')]?.label || String(r.compensation)}</span>],
           ['Observações', (r) => <span className="small muted" style={{ display: 'block', maxWidth: 280 }}>{String(r.compensation_notes || '—')}</span>]]} />
+      </section>
+      <section className="card stack"><h2>Incidentes de abertura cloud (PS5)</h2>
+        <DataTable limit={5} rows={cloudInc.data} error={cloudInc.error?.message} empty="Nenhum incidente de abertura cloud." cols={[
+          ['Data', (r) => dateTime(String(r.created_at))],
+          ['Reserva', (r) => String(r.reservation_code || '—')],
+          ['Console', (r) => String(r.console_name || '—')],
+          ['Jogo', (r) => String(r.game_title || '—')],
+          ['Motivo', (r) => String(r.reason || '—')],
+          ['Regra', (r) => String(r.rule || '—')],
+          ['Tentativa', (r) => String(r.attempt ?? '—')],
+          ['Desfecho', (r) => <StatusPill status={String(r.outcome)} map={{ paused: 'Pausado', failed: 'Falhou' }} tone={r.outcome === 'failed' ? 'red' : 'amber'} />],
+        ]} />
       </section>
       {res && (
         <Modal title="Resolver incidente" onClose={() => setRes(null)}>

@@ -38,8 +38,9 @@ def test_cloud_accepts_generic_words_after_matching_presence(observe, text):
 
 
 def test_cloud_generic_ps5_error_dialog_is_rejected(observe):
-    # Aviso de erro do sistema continua reprovado (BUG-0070).
-    assert observe(['Ocorreu um erro.', 'Tente novamente.', 'OK']) is None
+    # BUG-0095 (decisão do dono, 05/12): erro genérico pode ser do jogo e passa;
+    # o aviso do PS5, reconhecido pela frase completa, continua reprovado.
+    assert observe(['Algo deu errado com este jogo ou aplicativo.', 'OK']) is None
 
 
 @pytest.mark.parametrize('lines', [
@@ -50,7 +51,6 @@ def test_cloud_generic_ps5_error_dialog_is_rejected(observe):
     ['Sair do jogo', 'Cancelar', 'OK'],
     ['Fechar', 'Cancelar'],
     ['Excluir', 'OK'],
-    ['Erro', 'OK'],
     ['Não foi possível verificar a licença de Rainbow Six.', 'OK'],
 ])
 def test_cloud_rejects_system_dialogs_even_with_game_name_discounted(observe, lines):

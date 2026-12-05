@@ -57,6 +57,7 @@ const LABELS: Record<string, string> = {
   'POST /admin/notification-deliveries/{did}/retry': 'Reenviar notificação',
   'POST /admin/games/{gid}/license': 'Registrar licença comercial do jogo',
   'POST /admin/incidents/{iid}/resolve': 'Resolver incidente',
+  'GET /admin/incidents/cloud': 'Listar incidentes de abertura cloud',
   'POST /admin/console-onboardings/{cid}/publish': 'Publicar cadastro de console',
   'PUT /admin/console-onboardings/{cid}/owner-agent': 'Autorizar agente do proprietário',
   'GET /admin/support/tickets': 'Listar chamados de suporte',
