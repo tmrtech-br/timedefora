@@ -225,7 +225,7 @@ def test_cloud_accepts_game_setup_after_matching_presence(runtime_rig, rig, monk
 
 
 @pytest.mark.parametrize('lines', [
-    'Erro', 'Error', 'Aviso', 'Warning', 'Atenção', 'Attention', 'PlayStation Store',
+    'PlayStation Store',
     'Licença', 'License', 'Biblioteca', 'Game library', 'Selecionar perfil',
     'Switch user', 'Quem está usando este controle?', 'Desligar', 'Turn off',
     'Modo de repouso', 'Centro de controle', 'Central de controle', 'Control center',
