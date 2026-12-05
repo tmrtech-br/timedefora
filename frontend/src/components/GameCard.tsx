@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { openWithCover } from '@/lib/coverTransition';
-import { Gamepad2, Heart, ListOrdered } from 'lucide-react';
+import { Gamepad2, Heart, ListOrdered, UserRound } from 'lucide-react';
 import type { GameCard as G } from '@/lib/types';
 import { rememberGamePreview } from '@/lib/gamePreview';
 
@@ -12,6 +12,7 @@ export function platformLabel(g: G) {
 
 export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void }) {
   const router = useRouter();
+  const ownerLabel = !g.coming_soon && g.owner_label?.trim() ? g.owner_label.trim() : null;
   return (
     <article className={`game-card${g.coming_soon ? ' coming-soon' : ''}`}>
       {g.coming_soon && <span className="soon-ribbon">Em breve</span>}
@@ -29,6 +30,13 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
           <span className="game-platform" title={platformLabel(g)}><Gamepad2 aria-hidden /><span>{platformLabel(g)}</span></span>
           {g.coming_soon ? <span className="soon-label">Em breve</span> : <span title={g.status_label}><ListOrdered aria-hidden />Fila: {g.queue_size}</span>}
         </div>
+        {ownerLabel && (
+          <div className="game-owner" title={`Proprietário: ${ownerLabel}`}>
+            <UserRound aria-hidden />
+            <span className="game-owner-label">Proprietário:</span>{' '}
+            <span className="game-owner-name">{ownerLabel}</span>
+          </div>
+        )}
         <Link className="btn-card" href={`/jogos/${g.slug}`} onClick={(event) => { rememberGamePreview(g); openWithCover(event, `/jogos/${g.slug}`, (href) => router.push(href)); }} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
       </div>
     </article>
