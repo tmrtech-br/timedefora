@@ -51,6 +51,13 @@ const DEFAULT_BUCKET_MS = 250;
 const MIN_COMPLETE_WINDOWS = 3;
 const MIN_USEFUL_DURATION_MS = 1500;
 const MAX_WINDOW_RATIO = 3;
+const MIN_UPLOAD_SAMPLES = 2;
+
+/** Arredonda para baixo até 1 casa decimal (nunca arredonda para cima). */
+export function floorTenths(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.floor(value * 10) / 10;
+}
 
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -70,6 +77,7 @@ export function windowedMbps(
   warmupMs: number = DEFAULT_WARMUP_MS,
   bucketMs: number = DEFAULT_BUCKET_MS,
   capReached: boolean = false,
+  roundDown: boolean = false,
 ): WindowedMbpsResult {
   const reachedCap = Boolean(capReached);
   if (
@@ -121,7 +129,7 @@ export function windowedMbps(
 
   const med = median(windowMbps);
   return {
-    mbps: Math.round(med * 10) / 10,
+    mbps: roundDown ? floorTenths(med) : Math.round(med * 10) / 10,
     windowCount: windowMbps.length,
     usefulDurationMs,
     windowMbps,
@@ -177,4 +185,133 @@ export function classifyDownload(
   }
 
   return result.mbps >= minDownload ? 'good' : 'poor';
+}
+
+export type UploadSample = {
+  /** Instante de início do POST em milissegundos (ex.: performance.now()). */
+  start: number;
+  /** Instante de conclusão do POST em milissegundos (ex.: performance.now()). */
+  t: number;
+  /** Quantidade de bytes enviados neste POST. */
+  bytes: number;
+  /** Indica se a resposta HTTP teve response.ok === true. */
+  ok: boolean;
+};
+
+export type UploadMbpsResult = {
+  /** Taxa em Mbps após o aquecimento (arredondada para baixo a 0,1), ou null se sem amostra útil. */
+  mbps: number | null;
+  /** Quantidade de POSTs com response.ok === true após o aquecimento. */
+  sampleCount: number;
+  /** Duração útil observada após o término do aquecimento, em ms. */
+  usefulDurationMs: number;
+  /** Total de bytes válidos enviados após o aquecimento. */
+  usefulBytes: number;
+  /** Indica se o limite de bytes foi atingido antes de completar a janela útil alvo. */
+  capReached: boolean;
+};
+
+/**
+ * Calcula a taxa de upload em Mbps ignorando o aquecimento inicial (`warmupMs`),
+ * considerando apenas POSTs com `ok === true` e nunca arredondando para cima.
+ */
+export function calculateUploadMbps(
+  samples: UploadSample[],
+  startedAt: number | null,
+  warmupMs: number = 1000,
+  capReached: boolean = false,
+): UploadMbpsResult {
+  const reachedCap = Boolean(capReached);
+  if (
+    startedAt === null ||
+    !Number.isFinite(startedAt) ||
+    !Number.isFinite(warmupMs) ||
+    warmupMs < 0 ||
+    samples.length === 0
+  ) {
+    return { mbps: null, sampleCount: 0, usefulDurationMs: 0, usefulBytes: 0, capReached: reachedCap };
+  }
+
+  const warmupEnd = startedAt + warmupMs;
+  let usefulBytes = 0;
+  let sampleCount = 0;
+  let maxT = warmupEnd;
+
+  for (const sample of samples) {
+    if (
+      !sample.ok ||
+      !Number.isFinite(sample.start) ||
+      !Number.isFinite(sample.t) ||
+      !Number.isFinite(sample.bytes) ||
+      sample.bytes <= 0
+    ) {
+      continue;
+    }
+    const duration = sample.t - sample.start;
+    if (duration <= 0 || sample.t <= warmupEnd) {
+      continue;
+    }
+    const overlapStart = Math.max(sample.start, warmupEnd);
+    const overlap = sample.t - overlapStart;
+    if (overlap <= 0) {
+      continue;
+    }
+    sampleCount += 1;
+    usefulBytes += sample.bytes * (overlap / duration);
+    if (sample.t > maxT) maxT = sample.t;
+  }
+
+  const usefulDurationMs = Math.max(0, maxT - warmupEnd);
+  if (sampleCount === 0 || usefulBytes <= 0 || usefulDurationMs <= 0) {
+    return { mbps: null, sampleCount, usefulDurationMs, usefulBytes, capReached: reachedCap };
+  }
+
+  const rawMbps = (usefulBytes * 8) / (usefulDurationMs / 1000) / 1e6;
+  return {
+    mbps: floorTenths(rawMbps),
+    sampleCount,
+    usefulDurationMs,
+    usefulBytes,
+    capReached: reachedCap,
+  };
+}
+
+/**
+ * Classifica o upload como 'good', 'poor' ou 'inconclusive'.
+ * Exige amostra útil mínima (>= 2 POSTs ok e >= 1500 ms úteis), salvo quando `capReached` e >= minUpload.
+ */
+export function classifyUpload(
+  result: UploadMbpsResult,
+  minUpload: number,
+): DownloadClassification {
+  if (
+    result.mbps === null ||
+    !Number.isFinite(result.mbps) ||
+    result.mbps <= 0 ||
+    result.sampleCount < 1
+  ) {
+    return 'inconclusive';
+  }
+
+  if (result.capReached && result.mbps >= minUpload) {
+    return 'good';
+  }
+
+  if (result.sampleCount < MIN_UPLOAD_SAMPLES || result.usefulDurationMs < MIN_USEFUL_DURATION_MS) {
+    return 'inconclusive';
+  }
+
+  return result.mbps >= minUpload ? 'good' : 'poor';
+}
+
+/**
+ * Calcula a média das amostras de latência após descartar a primeira (handshake),
+ * nunca arredondando para cima. Retorna null se não houver amostras suficientes.
+ */
+export function averageLatencyAfterFirst(samples: number[]): number | null {
+  if (samples.length < 2) return null;
+  const postFirst = samples.slice(1);
+  if (postFirst.some((v) => !Number.isFinite(v) || v < 0)) return null;
+  const avg = postFirst.reduce((sum, v) => sum + v, 0) / postFirst.length;
+  return Math.floor(avg);
 }

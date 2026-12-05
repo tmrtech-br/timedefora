@@ -8,6 +8,16 @@ import { dateTime, duration, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, useAction } from '@/components/admin/common';
 import { ConnectionPendingNotice, type ConnectionSettings } from '@/components/owner/OwnerConnection';
+import {
+  averageLatencyAfterFirst,
+  calculateUploadMbps,
+  classifyDownload,
+  classifyUpload,
+  type DownloadChunk,
+  floorTenths,
+  type UploadSample,
+  windowedMbps,
+} from '@/lib/networkMeasure';
 
 type Network = { download_mbps: number | null; upload_mbps: number | null; latency_ms: number | null; tested_at: string | null;
   min_download_mbps: number; min_upload_mbps: number; passed: boolean };
@@ -36,39 +46,171 @@ const RESULT_LABEL: Record<string, string> = { passed: '✓ Aprovado', failed: '
 
 /* ------------------------------------------------------------------ teste de internet */
 const SPEED = 'https://speed.cloudflare.com';
-const mbps = (bytes: number, ms: number) => (bytes * 8) / (ms / 1000) / 1e6;
+const NET_WARMUP_MS = 1000;
+const NET_BUCKET_MS = 250;
+const NET_USEFUL_WINDOW_MS = 5000;
+const NET_MAX_TOTAL_BYTES = 80_000_000;
+const NET_MAX_DURATION_MS = 12_000;
+const NET_STREAMS = 4;
+const UPLOAD_BLOCK_BYTES = 1_000_000;
+const RANDOM_CHUNK_MAX_BYTES = 65_536;
 
-async function measureLatency() {
-  const samples: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const t = performance.now();
-    await fetch(`${SPEED}/__down?bytes=0&r=${Math.random()}`, { cache: 'no-store' });
-    samples.push(performance.now() - t);
+function createRandomUploadBlock(size: number = UPLOAD_BLOCK_BYTES): Uint8Array<ArrayBuffer> {
+  const buffer = new ArrayBuffer(size);
+  const block = new Uint8Array(buffer);
+  for (let offset = 0; offset < size; offset += RANDOM_CHUNK_MAX_BYTES) {
+    const len = Math.min(RANDOM_CHUNK_MAX_BYTES, size - offset);
+    crypto.getRandomValues(block.subarray(offset, offset + len));
   }
-  return Math.round(Math.min(...samples.slice(1)));   // a primeira inclui o handshake
+  return block;
 }
-async function measureDownload(onProgress: (value: number) => void) {
-  const size = 12_500_000;
-  const start = performance.now();
-  let total = 0;
-  await Promise.all(Array.from({ length: 4 }, async () => {
-    const response = await fetch(`${SPEED}/__down?bytes=${size}&r=${Math.random()}`, { cache: 'no-store' });
-    const reader = response.body?.getReader();
-    if (!reader) { total += (await response.arrayBuffer()).byteLength; return; }
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      onProgress(mbps(total, performance.now() - start));
+
+async function measureLatency(): Promise<number | null> {
+  const samples: number[] = [];
+  try {
+    for (let i = 0; i < 6; i++) {
+      const t = performance.now();
+      const response = await fetch(`${SPEED}/__down?bytes=0&r=${Math.random()}`, { cache: 'no-store' });
+      if (!response.ok) return null;
+      samples.push(performance.now() - t);
     }
-  }));
-  return mbps(total, performance.now() - start);
+  } catch {
+    return null;
+  }
+  return averageLatencyAfterFirst(samples);
 }
-async function measureUpload() {
-  const chunk = new Uint8Array(4_000_000);
-  const start = performance.now();
-  await Promise.all(Array.from({ length: 4 }, () => fetch(`${SPEED}/__up?r=${Math.random()}`, { method: 'POST', body: chunk, cache: 'no-store' })));
-  return mbps(chunk.byteLength * 4, performance.now() - start);
+
+async function measureDownload(minDownload: number, onProgress: (value: number) => void): Promise<number | null> {
+  const streamBytes = NET_MAX_TOTAL_BYTES / NET_STREAMS;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), NET_MAX_DURATION_MS);
+  const chunks: DownloadChunk[] = [];
+  let firstByteAt: number | null = null;
+  let totalBytes = 0;
+  let capReached = false;
+
+  const recordChunk = (len: number): boolean => {
+    if (len <= 0) return false;
+    const now = performance.now();
+    if (firstByteAt === null) firstByteAt = now;
+    totalBytes += len;
+    chunks.push({ t: now, bytes: len });
+    const usefulElapsed = now - (firstByteAt + NET_WARMUP_MS);
+    if (usefulElapsed > 0) {
+      const partial = windowedMbps(chunks, firstByteAt, NET_WARMUP_MS, NET_BUCKET_MS, false, true);
+      if (partial.mbps !== null) onProgress(partial.mbps);
+    }
+    if (totalBytes >= NET_MAX_TOTAL_BYTES) {
+      capReached = usefulElapsed < NET_USEFUL_WINDOW_MS;
+      controller.abort();
+      return true;
+    }
+    if (usefulElapsed >= NET_USEFUL_WINDOW_MS) {
+      controller.abort();
+      return true;
+    }
+    return false;
+  };
+
+  try {
+    await Promise.all(
+      Array.from({ length: NET_STREAMS }, async () => {
+        const response = await fetch(`${SPEED}/__down?bytes=${streamBytes}&r=${Math.random()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('download_status');
+        const reader = response.body?.getReader();
+        if (!reader) {
+          const buf = await response.arrayBuffer();
+          recordChunk(buf.byteLength);
+          return;
+        }
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (recordChunk(value.byteLength)) break;
+          }
+        } catch (err) {
+          if ((err as Error)?.name !== 'AbortError') throw err;
+        }
+      }),
+    );
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError' || totalBytes === 0) return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+
+  const res = windowedMbps(chunks, firstByteAt, NET_WARMUP_MS, NET_BUCKET_MS, capReached, true);
+  if (classifyDownload(res, minDownload) === 'inconclusive' || res.mbps === null) {
+    return null;
+  }
+  return floorTenths(res.mbps);
+}
+
+async function measureUpload(minUpload: number, onProgress?: (value: number) => void): Promise<number | null> {
+  const block = createRandomUploadBlock(UPLOAD_BLOCK_BYTES);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), NET_MAX_DURATION_MS);
+  const startedAt = performance.now();
+  const warmupEnd = startedAt + NET_WARMUP_MS;
+  const stopAt = warmupEnd + NET_USEFUL_WINDOW_MS;
+  const samples: UploadSample[] = [];
+  let totalOkBytes = 0;
+  let capReached = false;
+
+  try {
+    await Promise.all(
+      Array.from({ length: NET_STREAMS }, async () => {
+        while (!controller.signal.aborted) {
+          const before = performance.now();
+          if (before >= stopAt || totalOkBytes >= NET_MAX_TOTAL_BYTES) {
+            controller.abort();
+            break;
+          }
+          try {
+            const response = await fetch(`${SPEED}/__up?r=${Math.random()}`, {
+              method: 'POST',
+              body: block,
+              cache: 'no-store',
+              signal: controller.signal,
+            });
+            const now = performance.now();
+            samples.push({ start: before, t: now, bytes: UPLOAD_BLOCK_BYTES, ok: response.ok });
+            if (!response.ok) {
+              break;
+            }
+            totalOkBytes += UPLOAD_BLOCK_BYTES;
+            if (now > warmupEnd && onProgress) {
+              const partial = calculateUploadMbps(samples, startedAt, NET_WARMUP_MS, false);
+              if (partial.mbps !== null) onProgress(partial.mbps);
+            }
+            if (totalOkBytes >= NET_MAX_TOTAL_BYTES) {
+              capReached = now - warmupEnd < NET_USEFUL_WINDOW_MS;
+              controller.abort();
+              break;
+            }
+            if (now >= stopAt) {
+              controller.abort();
+              break;
+            }
+          } catch {
+            break;
+          }
+        }
+      }),
+    );
+  } finally {
+    window.clearTimeout(timer);
+  }
+
+  const res = calculateUploadMbps(samples, startedAt, NET_WARMUP_MS, capReached);
+  if (classifyUpload(res, minUpload) === 'inconclusive' || res.mbps === null) {
+    return null;
+  }
+  return floorTenths(res.mbps);
 }
 
 function Meter({ icon, label, value, unit, min, lowerIsBetter = false }: {
@@ -88,6 +230,7 @@ function Meter({ icon, label, value, unit, min, lowerIsBetter = false }: {
 function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; network?: Network; onSaved: () => void }) {
   const [phase, setPhase] = useState<'' | 'latency' | 'download' | 'upload' | 'saving'>('');
   const [live, setLive] = useState<{ download: number | null; upload: number | null; latency: number | null } | null>(null);
+  const [inconclusive, setInconclusive] = useState(false);
   const [error, setError] = useState('');
   const shown = live ?? { download: network?.download_mbps ?? null, upload: network?.upload_mbps ?? null, latency: network?.latency_ms ?? null };
   const minDown = network?.min_download_mbps ?? 50;
@@ -96,17 +239,30 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
   const tested = !!live || !!network?.tested_at;
   async function start() {
     setError('');
+    setInconclusive(false);
     const result = { download: null as number | null, upload: null as number | null, latency: null as number | null };
     setLive({ ...result });
     try {
-      setPhase('latency'); result.latency = await measureLatency(); setLive({ ...result });
-      setPhase('download'); result.download = await measureDownload((v) => setLive({ ...result, download: v })); setLive({ ...result });
-      setPhase('upload'); result.upload = await measureUpload(); setLive({ ...result });
+      setPhase('latency');
+      result.latency = await measureLatency();
+      if (result.latency === null) { setInconclusive(true); setLive(null); return; }
+      setLive({ ...result });
+
+      setPhase('download');
+      result.download = await measureDownload(minDown, (v) => setLive({ ...result, download: v }));
+      if (result.download === null) { setInconclusive(true); setLive(null); return; }
+      setLive({ ...result });
+
+      setPhase('upload');
+      result.upload = await measureUpload(minUp, (v) => setLive({ ...result, upload: v }));
+      if (result.upload === null) { setInconclusive(true); setLive(null); return; }
+      setLive({ ...result });
+
       setPhase('saving');
       await post(`/owner/consoles/${consoleId}/network-test`, { download_mbps: result.download, upload_mbps: result.upload, latency_ms: result.latency });
       onSaved();
     } catch (e) {
-      setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Não foi possível medir a internet. Verifique a conexão e tente de novo.');
+      setError(e instanceof Error && e.message !== 'Failed to fetch' ? e.message : 'Não foi possível salvar o teste de internet. Tente de novo.');
     } finally { setPhase(''); }
   }
   const PHASE: Record<string, string> = { latency: 'Medindo a resposta da rede…', download: 'Medindo o download…', upload: 'Medindo o upload…', saving: 'Salvando o resultado…' };
@@ -116,16 +272,19 @@ function NetworkTest({ consoleId, network, onSaved }: { consoleId: string; netwo
       <div><h3>Internet do local do console</h3>
         <p>Faça o teste <b>conectado na mesma internet do console</b> (de preferência pelo cabo ou perto do roteador). Mínimo de {minDown} Mbps de
           download e {minUp} Mbps de upload: é o upload que leva a imagem do jogo até o jogador.</p></div>
-      {tested && !phase && <span className={`pill ${passed ? 'green' : 'red'}`}>{passed ? 'Internet aprovada' : 'Internet abaixo do mínimo'}</span>}
+      {!phase && (inconclusive
+        ? <span className="pill amber">Resultado inconclusivo</span>
+        : tested && <span className={`pill ${passed ? 'green' : 'red'}`}>{passed ? 'Internet aprovada' : 'Internet abaixo do mínimo'}</span>)}
     </header>
     <div className="net-meters">
       <Meter icon={<Download size={17} aria-hidden />} label="Download" value={shown.download} unit="Mbps" min={minDown} />
       <Meter icon={<Upload size={17} aria-hidden />} label="Upload" value={shown.upload} unit="Mbps" min={minUp} />
-      <Meter icon={<Gauge size={17} aria-hidden />} label="Resposta (ping)" value={shown.latency} unit="ms" min={60} lowerIsBetter />
+      <Meter icon={<Gauge size={17} aria-hidden />} label="Resposta HTTP" value={shown.latency} unit="ms" min={60} lowerIsBetter />
     </div>
     {phase && <p className="small net-phase" role="status"><span className="net-dot" />{PHASE[phase]}</p>}
     {error && <Alert inline kind="error">{error}</Alert>}
-    {tested && !passed && !phase && <Alert inline kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
+    {!phase && inconclusive && <Alert inline kind="warn">Resultado inconclusivo: não foi possível concluir a medição com segurança (falha de rede ou amostra insuficiente). Nenhum valor foi salvo — teste novamente.</Alert>}
+    {tested && !passed && !phase && !inconclusive && <Alert inline kind="warn">Com essa internet o jogador teria travamentos. Melhore a conexão (cabo de rede, plano com mais upload)
       e teste de novo: a publicação só é liberada com a internet aprovada.</Alert>}
     <div className="row">
       <button className="btn primary" disabled={!!phase} onClick={() => void start()}>
