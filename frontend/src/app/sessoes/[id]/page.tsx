@@ -21,7 +21,7 @@ import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesL
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
-  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string };
+  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 function Room() {
@@ -83,7 +83,16 @@ function Room() {
   const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
   const prepBlocked = r.preparation?.status === 'blocked';
-  const prepLabel = prepBlocked ? 'Preparando o jogo no console' : /PSN não encontrou o PS4/i.test(prepMessage)
+  const retryAtMs = r.preparation?.retry_at ? Date.parse(r.preparation.retry_at) : NaN;
+  const deadlineAtMs = r.preparation?.deadline_at ? Date.parse(r.preparation.deadline_at) : NaN;
+  const hasAutoRetry = prepBlocked && Number.isFinite(retryAtMs) && Number.isFinite(deadlineAtMs) && retryAtMs < deadlineAtMs;
+  const retrySeconds = hasAutoRetry ? Math.max(0, Math.ceil((retryAtMs - now()) / 1000)) : null;
+  const retryText = retrySeconds === null
+    ? null
+    : retrySeconds > 0
+      ? `Nova tentativa automática em ${retrySeconds} s`
+      : 'Tentando novamente...';
+  const prepLabel = prepBlocked ? (retryText ?? 'Preparação pausada') : /PSN não encontrou o PS4/i.test(prepMessage)
     ? 'A PSN ainda não encontrou o console'
     : /conectando ao console|aguardando a imagem|conexão.*console/i.test(prepMessage)
     ? 'Conectando ao console pelo Remote Play'
@@ -160,7 +169,7 @@ function Room() {
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
             <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
-              {prepBlocked ? 'Preparação pausada' : preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
+              {prepBlocked ? (retryText ?? 'Preparação pausada') : preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
           {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
             <div className="waiting-queue">
