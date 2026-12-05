@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fractions
+import logging
 import re
 import threading
 import time
@@ -11,6 +12,21 @@ from collections import deque
 
 START_CODE = re.compile(b'\x00\x00(?:\x00)?\x01')
 VIDEO_CLOCK = fractions.Fraction(1, 90000)
+log = logging.getLogger(__name__)
+
+
+def log_repasse(track, cause, details, *values):
+    """Uma mensagem por causa e trilha; somente metadados técnicos permitidos."""
+    logged = getattr(track, '_h264_repasse_logged', None)
+    if logged is None:
+        logged = track._h264_repasse_logged = set()
+    if cause not in logged:
+        logged.add(cause)
+        log.info('h264_repasse causa=%s ' + details, cause, *values)
+
+
+def _profile_hex(value):
+    return value.lower() if isinstance(value, str) and re.fullmatch('[0-9a-fA-F]{6}', value) else 'invalido'
 
 
 class EncodedH264Buffer:
@@ -23,6 +39,8 @@ class EncodedH264Buffer:
         self._needs_idr = True
         self.dropped = 0
         self.valid_frames = 0
+        self.received_frames = 0
+        self.idr_frames = 0
 
     @staticmethod
     def nal_units(data):
@@ -56,6 +74,8 @@ class EncodedH264Buffer:
                     self._parameters[kind] = unit.rstrip(b'\x00')
             if not types.intersection((1, 5)):
                 return False
+            self.received_frames += 1
+            self.idr_frames += int(5 in types)
             if len(self._frames) >= self._limit:
                 self._invalidate()
             if self._needs_idr and (5 not in types or self._parameters.keys() != {7, 8}):
@@ -100,6 +120,10 @@ class EncodedH264Buffer:
                 self.fallback = False
                 self.sent = deque(maxlen=90)
                 self.recent_bytes = deque(maxlen=120)
+                with buffer._lock:
+                    self.initial_received = buffer.received_frames
+                    self.initial_dropped = buffer.dropped
+                    self.initial_idr = buffer.idr_frames
 
             def request_keyframe(self):
                 now = time.monotonic()
@@ -110,6 +134,8 @@ class EncodedH264Buffer:
             def configure_codec(self, codec):
                 self.negotiated_profile = codec.parameters.get('profile-level-id')
                 if codec.mimeType.lower() != 'video/h264' or not self.negotiated_profile:
+                    log_repasse(self, 'sem_profile' if not self.negotiated_profile else 'codec_negociado',
+                                'acao=recodificar')
                     self.use_fallback()
 
             def _compatible(self, data):
@@ -119,12 +145,17 @@ class EncodedH264Buffer:
                     if kind != 7:
                         continue
                     header = START_CODE.match(unit).end() + 1
+                    source_profile = unit[header:header + 3].hex()
                     try:
-                        src, level = parse_h264_profile_level_id(unit[header:header + 3].hex())
+                        src, level = parse_h264_profile_level_id(source_profile)
                         dst, limit = parse_h264_profile_level_id(self.negotiated_profile)
                         if src != dst or level.value > limit.value:
+                            log_repasse(self, 'perfil_nivel', 'origem=%s negociado=%s acao=recodificar',
+                                        source_profile, _profile_hex(self.negotiated_profile))
                             return False
                     except (TypeError, ValueError):
+                        log_repasse(self, 'perfil_nivel', 'origem=%s negociado=%s acao=recodificar',
+                                    source_profile, _profile_hex(self.negotiated_profile))
                         return False
                 return True
 
@@ -134,6 +165,7 @@ class EncodedH264Buffer:
                 if recent and now - recent[0][0] >= 1:
                     actual = sum(size for _, size in recent) * 8 / (now - recent[0][0])
                     if actual > bitrate * 1.15:
+                        log_repasse(self, 'banda', 'origem_bps=%.0f remb_bps=%s acao=recodificar', actual, bitrate)
                         self.use_fallback()
 
             def use_fallback(self):
@@ -149,6 +181,16 @@ class EncodedH264Buffer:
                 deadline = time.monotonic() + 2
                 while self.readyState == 'live':
                     if self.fallback or time.monotonic() >= deadline:
+                        if not self.fallback:
+                            with buffer._lock:
+                                diagnostic = (buffer.idr_frames == self.initial_idr,
+                                              7 not in buffer._parameters, 8 not in buffer._parameters,
+                                              buffer.received_frames - self.initial_received,
+                                              buffer.dropped - self.initial_dropped)
+                            log_repasse(self, 'prazo',
+                                        'prazo_s=2 falta_idr=%s falta_sps=%s falta_pps=%s '
+                                        'entraram=%s descartados=%s acao=recodificar',
+                                        *(str(v).lower() for v in diagnostic))
                         self.use_fallback()
                         return self._stamp(await fallback_track.recv(), time.monotonic())
                     item = buffer._pop(self.seq)

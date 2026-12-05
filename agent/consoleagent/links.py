@@ -602,6 +602,11 @@ class DirectLink:
         receiver = self.receiver
         session = getattr(receiver, '_session', None)
         if receiver is None or receiver.encoded is None or getattr(session, 'codec', None) != 'h264':
+            from remoteplay.media.encoded_h264 import log_repasse
+            cause = 'sem_buffer' if receiver is None or receiver.encoded is None else 'codec_origem'
+            codec = getattr(session, 'codec', None)
+            codec_label = codec if codec in ('h264', 'hevc', 'h265') else 'ausente' if codec is None else 'outro'
+            log_repasse(fallback_track, cause, 'codec_origem=%s acao=trilha_nao_criada', codec_label)
             return None
 
         def request_idr():
