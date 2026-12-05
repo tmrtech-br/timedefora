@@ -1406,9 +1406,14 @@ def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=N
 
 
 def _publish_console_in_transaction(conn, cid, require_assignment=False):
-    console = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null for update', (cid,))
+    console = one(conn, '''select owner_user_id, network_download_mbps, network_upload_mbps, network_tested_at
+                           from consoles where id=%s and deleted_at is null for update''', (cid,))
     if not console:
         raise not_found()
+    if console['owner_user_id']:
+        # Importação local: owner usa os contratos de admin durante a inicialização.
+        from .owner import require_network_test
+        require_network_test(console)
     if console['owner_user_id'] and not one(conn, 'select 1 from owner_console_rates where console_id=%s', (cid,)):
         raise conflict('rate_required', 'Configure a tarifa e a duração das sessões antes de publicar.')
     if (require_assignment or console['owner_user_id']) and not one(conn, '''

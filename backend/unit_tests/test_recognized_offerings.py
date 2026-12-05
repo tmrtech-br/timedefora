@@ -54,6 +54,9 @@ class Database:
             insert into game_launch_scripts values ('c','approved','CUSA00001','ok',null,null);
             alter table consoles add column agent_capacity_released bool;
             alter table console_connection_configs add column agent_id text;
+            alter table consoles add column network_tested_at text;
+            alter table consoles add column network_download_mbps real;
+            alter table consoles add column network_upload_mbps real;
         ''')
 
     def execute(self, sql, params=()):
@@ -142,10 +145,60 @@ def publishers(inventory):
     functions('routers/admin.py', ['_publish_console', '_publish_console_in_transaction'], ns)
     owner_ns = {**ns, 'admin': SimpleNamespace(_publish_console=ns['_publish_console']),
                 'owned_console': lambda conn, cid, uid, **kw: {'owner_approved_at': NOW, 'owner_review_status': 'approved'},
-                'require_connection_tested': lambda *a: None, 'network_ok': lambda row: True}
+                'require_connection_tested': lambda *a: None, 'require_network_test': lambda row: None}
     owner_ns['one'] = lambda *a: {}
     functions('routers/owner.py', ['owner_publish'], owner_ns)
     return ns, owner_ns
+
+
+@pytest.mark.parametrize('entry', ['publish_console', 'publish_onboarding', '_publish_console_in_transaction'])
+@pytest.mark.parametrize('download,upload,tested,allowed', [
+    (None, None, None, False),
+    (100, 50, None, False),
+    (49.9, 15, 'tested', False),
+    (50, 14.9, 'tested', False),
+    (50, 15, 'tested', True),
+])
+def test_owner_network_required_at_every_staff_entry(inventory, monkeypatch, entry, download, upload, tested, allowed):
+    import sys
+    from types import ModuleType
+
+    db, _ = inventory
+    ns, _ = publishers(inventory)
+    # Carrega a política real sem importar a aplicação nem abrir conexões externas.
+    policy = ModuleType('app.routers.owner')
+    policy.__dict__.update(NETWORK_MIN_DOWNLOAD_MBPS=50, NETWORK_MIN_UPLOAD_MBPS=15,
+                           conflict=ns['conflict'])
+    functions('routers/owner.py', ['network_ok', 'require_network_test'], policy.__dict__)
+    monkeypatch.setitem(sys.modules, 'app.routers.owner', policy)
+    ns.update(__package__='app.routers', is_allowed=lambda *a: True, action_key=lambda *a: '')
+    functions('routers/admin.py', ['publish_console', 'publish_onboarding'], ns)
+    db.execute('''update consoles set owner_user_id='owner', is_published=false,
+                  network_download_mbps=%s, network_upload_mbps=%s, network_tested_at=%s''',
+               (download, upload, tested))
+    db.execute("insert into owner_console_rates values ('c',false)")
+    if entry == '_publish_console_in_transaction':
+        publish = lambda: ns[entry](db, 'c')
+        ns['_console_view'] = lambda conn, row: row
+    else:
+        principal = SimpleNamespace(permissions={})
+        publish = lambda: ns[entry]('c', principal)
+    if allowed:
+        assert publish()['is_published']
+    else:
+        with pytest.raises(ns['AppError']) as error:
+            publish()
+        assert error.value.status == 409
+        assert error.value.code == 'network_too_slow'
+        assert '50 Mbps' in error.value.message and '15 Mbps' in error.value.message
+    assert bool(db.execute('select is_published from consoles').fetchone()['is_published']) == allowed
+
+
+def test_house_console_does_not_require_network_test(inventory):
+    db, _ = inventory
+    ns, _ = publishers(inventory)
+    db.execute('update consoles set is_published=false')
+    assert ns['_publish_console']('c')['is_published']
 
 
 @pytest.mark.parametrize('role', ['admin', 'owner'])
