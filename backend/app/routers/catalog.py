@@ -20,8 +20,10 @@ def home(p: Principal | None = Depends(optional_user)):
     with tx() as conn:
         games = catalog.published_games(conn)
         feat, label = catalog.featured(conn, games)
-        cards = [catalog.card(conn, g) for g in games]
         st = get_settings(conn)
+        ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games]) if ratings_enabled else {}
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled) for g in games]
         out = {'server_time': timeutil.now().isoformat(), 'demo_mode': any(g['is_demo'] for g in games),
                'sales_paused': bool(st['sales_paused']), 'support_hours_text': st['support_hours_text'],
                'featured': None, 'featured_games': cards[:6], 'live_queue': None, 'sections': {}}
@@ -82,7 +84,10 @@ def home(p: Principal | None = Depends(optional_user)):
 def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', owner: str = '', max_price_cents: int | None = None,
           sort: str = Query('popularity', pattern='^(popularity|price|title|release)$')):
     with tx() as conn:
-        cards = [catalog.card(conn, g) for g in catalog.published_games(conn, owner=owner)]
+        games_list = catalog.published_games(conn, owner=owner)
+        ratings_enabled = bool(get_settings(conn).get('catalog_ratings_enabled', True))
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games_list]) if ratings_enabled else {}
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner) for g in games_list]
         pop = catalog.popularity(conn, 30, 'minutes_played')
     ql = q.strip().lower()
     if ql:
@@ -150,7 +155,10 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
                 (slug, disabled_platforms(conn)))
         if not g:
             raise not_found('Jogo não encontrado.')
-        out = catalog.card(conn, g)
+        st = get_settings(conn)
+        ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
+        out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled)
         out.update({'description': g['description'], 'age_rating': g['age_rating'], 'requirements': g['requirements'],
                     'trailer_url': g['trailer_url'] if g['trailer_licensed'] or not get_settings(conn).get('game_image_rights_enabled') else None,
                     'min_minutes': g['min_minutes'], 'max_minutes': g['max_minutes'],

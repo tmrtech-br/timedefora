@@ -140,6 +140,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .game-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e2ddf0; }
 .game-meta span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .game-meta svg { width: 13px; height: 13px; }
+.game-rating { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #f6e7bd; line-height: 1.2; }
+.game-rating-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .btn-card { margin-top: 6px; height: 26px; border: 1px solid #8c4fe0; border-radius: 4px; background: rgba(50, 20, 90, .35); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
 .btn-card:hover { background: rgba(120, 50, 200, .45); }
 

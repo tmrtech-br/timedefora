@@ -3,13 +3,16 @@ import { useEffect, useRef, useState } from 'react';
 import Stars from '@/components/Stars';
 import { Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import { ApiError, patch } from '@/lib/api';
+import { toast } from '@/components/Toaster';
 import { useApi } from '@/lib/hooks';
 import { dateTime, duration } from '@/lib/format';
 import { DataTable } from './common';
 import styles from './feedback.module.css';
 
 type Item = {
-  id: string; rating: number; comment: string; created_at: string; username: string; game: string; console: string;
+  id: string; rating: number; comment: string; created_at: string; hidden_at: string | null; hidden_reason: string;
+  username: string; game: string; console: string;
   reservation_code: string; end_reason: string | null; seconds_used: number; input_device: string;
 };
 type Report = {
@@ -27,7 +30,21 @@ const matchInfo = (r: Item) => `${END[r.end_reason ?? ''] ?? 'Encerrada'} · ${d
 export default function Feedback() {
   const [rating, setRating] = useState('');
   const [withComment, setWithComment] = useState(false);
-  const { data, error } = useApi<Report>(`/admin/feedback?${new URLSearchParams({ ...(rating && { rating }), ...(withComment && { with_comment: 'true' }) })}`, 30000);
+  const { data, error, reload } = useApi<Report>(`/admin/feedback?${new URLSearchParams({ ...(rating && { rating }), ...(withComment && { with_comment: 'true' }) })}`, 30000);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  async function toggleHidden(item: Item) {
+    if (busyId) return;
+    setBusyId(item.id);
+    try {
+      await patch(`/admin/feedback/${item.id}`, { hidden: !item.hidden_at });
+      toast('ok', item.hidden_at ? 'Avaliação reexibida.' : 'Avaliação ocultada pela moderação.');
+      reload();
+    } catch (e) {
+      toast('error', e instanceof ApiError ? e.message : 'Não foi possível moderar a avaliação.');
+    } finally {
+      setBusyId(null);
+    }
+  }
   const summary = data?.summary;
   const items = data?.items ?? null;
   const cardsScrollable = (items?.length ?? 0) > VISIBLE_LIMIT;
@@ -92,6 +109,12 @@ export default function Feedback() {
               {r.comment && <p>{r.comment}</p>}
               <span className="small">{r.game} · {r.console} · {r.username}</span>
               <span className="small muted">{r.reservation_code} · {matchInfo(r)}</span>
+              <div className="spread" style={{ marginTop: 6 }}>
+                {r.hidden_at ? <span className="pill amber">Ocultada</span> : <span className="small dim">Visível</span>}
+                <button type="button" className="btn sm" disabled={busyId === r.id} onClick={() => void toggleHidden(r)}>
+                  {r.hidden_at ? 'Reexibir' : 'Ocultar'}
+                </button>
+              </div>
             </li>
           ))}
           {data && !data.items.length && <li className="muted">Nenhuma avaliação encontrada.</li>}
@@ -104,6 +127,7 @@ export default function Feedback() {
           ['Jogo', (r) => <div>{r.game}<div className="small muted">{r.console}</div></div>],
           ['Jogador', (r) => r.username],
           ['Partida', (r) => <div>{r.reservation_code}<div className="small muted">{matchInfo(r)}</div></div>],
+          ['Moderação', (r) => <div className="row" style={{ gap: 6 }}>{r.hidden_at && <span className="pill amber">Ocultada</span>}<button type="button" className="btn sm" disabled={busyId === r.id} onClick={() => void toggleHidden(r)}>{r.hidden_at ? 'Reexibir' : 'Ocultar'}</button></div>],
         ]} /></div>
         <p className="small muted">A lista mostra as 200 avaliações mais recentes do filtro. O resumo considera todas.</p>
       </section>
