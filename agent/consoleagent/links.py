@@ -991,6 +991,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             self._audio = deque(maxlen=50)
             self._audio_seconds = 0.0
             self._audio_partial_seconds = 0.0
+            self._audio_excess_since = None
             from .media_telemetry import AudioTelemetry
             self._audio_metrics = AudioTelemetry()
             self._monitor_audio = deque(maxlen=50)
@@ -1018,28 +1019,50 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
                 self._monitor_audio.append(frame)
                 duration = _audio_duration(frame)
                 discarded = 0.0
-                # Reserva até 20 ms para a montagem do bloco na trilha.
-                if duration > .040:
-                    keep = max(1, int(frame.sample_rate * .040))
-                    frame = _slice_audio(frame, frame.samples - keep, frame.samples)
-                    discarded += duration - _audio_duration(frame)
-                    duration = _audio_duration(frame)
                 if len(self._audio) == self._audio.maxlen:
                     removed = _audio_duration(self._audio.popleft())
                     self._audio_seconds -= removed
                     discarded += removed
                 self._audio.append(frame)
                 self._audio_seconds += duration
-                while self._audio_seconds > .040 + 1e-9:
-                    removed = _audio_duration(self._audio.popleft())
-                    self._audio_seconds -= removed
-                    discarded += removed
+                # Teto total, incluindo PCM parcial da trilha. Nao e prebuffer:
+                # 60 ms de rajada + 20 ms de consumo + um tick de 15,625 ms
+                # + <20 ms parcial cabem em 120 ms (seis blocos WebRTC).
+                discarded += self._trim_audio(max(0.0, .120 - self._audio_partial_seconds))
                 self._audio_metrics.record(discarded=discarded,
                                            pending=self._audio_seconds + self._audio_partial_seconds)
+
+        def _trim_audio(self, limit):
+            """Sob _lock: corta so o excesso mais antigo, com precisao de amostra."""
+            import math
+
+            discarded = 0.0
+            while self._audio and self._audio_seconds > limit + 1e-9:
+                frame = self._audio.popleft()
+                excess = self._audio_seconds - limit
+                remove = min(frame.samples, max(1, math.ceil(excess * frame.sample_rate - 1e-9)))
+                if remove < frame.samples:
+                    self._audio.appendleft(_slice_audio(frame, remove, frame.samples))
+                duration = remove / frame.sample_rate
+                self._audio_seconds = max(0.0, self._audio_seconds - duration)
+                discarded += duration
+            return discarded
 
         def record_audio_playback(self, partial, *, discarded=0, skipped=0):
             with self._lock:
                 self._audio_partial_seconds = partial
+                discarded += self._trim_audio(max(0.0, .120 - partial))
+                # Mede o vale DEPOIS do consumo: uma rajada isolada pode drenar
+                # sem cortes. Excesso continuo por 200 ms volta ao alvo de 20 ms.
+                if self._audio_seconds + partial > .040 + 1e-9:
+                    now = time.monotonic()
+                    if self._audio_excess_since is None:
+                        self._audio_excess_since = now
+                    elif now - self._audio_excess_since >= .200 - 1e-9:
+                        discarded += self._trim_audio(max(0.0, .020 - partial))
+                        self._audio_excess_since = None
+                else:
+                    self._audio_excess_since = None
                 self._audio_metrics.record(discarded=discarded, skipped=skipped,
                                            pending=self._audio_seconds + partial)
 
@@ -1047,7 +1070,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
             with self._lock:
                 return list(self._monitor_audio)
 
-        def pop_audio(self, max_samples=None):
+        def pop_audio(self, max_samples=None, *, playback=False):
             with self._lock:
                 if not self._audio:
                     return None
@@ -1056,6 +1079,10 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False):
                     self._audio.appendleft(_slice_audio(frame, max_samples, frame.samples))
                     frame = _slice_audio(frame, 0, max_samples)
                 self._audio_seconds = max(0.0, self._audio_seconds - _audio_duration(frame))
+                if playback:
+                    # Transfere a reserva sob o mesmo lock: o produtor pode
+                    # entregar uma rajada enquanto a trilha monta os 20 ms.
+                    self._audio_partial_seconds += _audio_duration(frame)
                 return frame
 
     return FrameReceiver()
@@ -1096,7 +1123,7 @@ def make_receiver_audio_track(link: DirectLink):
                 discarded = 0.0
             self._receiver = rec
             while rec is not None and len(self._buf) < BLOCK:
-                fr = rec.pop_audio(BLOCK - len(self._buf))
+                fr = rec.pop_audio(BLOCK - len(self._buf), playback=True)
                 if fr is None:
                     break
                 arr = fr.to_ndarray().reshape(-1, 2) if fr.layout.name == 'stereo' else np.repeat(fr.to_ndarray().reshape(-1, 1), 2, axis=1)
