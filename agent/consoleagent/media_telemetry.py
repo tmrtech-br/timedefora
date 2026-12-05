@@ -359,6 +359,9 @@ class VideoDiagnostics:
         self._reset()
 
     def _reset(self):
+        self._source_started = time.monotonic()
+        self._source_bytes = self._source_frames = 0
+        self._source_key_bytes = self._source_keys = 0
         self._values = dict.fromkeys(self._counts)
         self._times = {name: deque(maxlen=900) for name in ('decode', 'scale', 'encode')}
         self._metadata = dict.fromkeys(('fallback', 'source_codec', 'source_size',
@@ -373,6 +376,26 @@ class VideoDiagnostics:
         with self._lock:
             self._group(self._counts[:5])
             self._values['au_complete' if complete else 'au_incomplete'] += 1
+
+    def received(self, size):
+        """Delivered compressed AU bytes, excluding transport/FEC/padding overhead.
+
+        Counts arrivals even when decoding fails; no payload is retained or scanned.
+        Rates use the reporting window, including idle time, not the output clock.
+        """
+        if type(size) is not int or size <= 0:
+            return
+        with self._lock:
+            self._source_bytes += size
+            self._source_frames += 1
+
+    def source_keyframe(self, size):
+        """Compressed size of an AU identified as a keyframe by the decoder."""
+        if type(size) is not int or size <= 0:
+            return
+        with self._lock:
+            self._source_key_bytes += size
+            self._source_keys += 1
 
     def fec(self, outcome):
         if outcome not in ('attempts', 'recovered', 'failed'):
@@ -435,6 +458,13 @@ class VideoDiagnostics:
     def snapshot(self):
         with self._lock:
             row = dict(self._values, **self._metadata)
+            elapsed = time.monotonic() - self._source_started
+            measured = self._source_frames > 0 and elapsed > 0
+            row.update(
+                source_bitrate_bps=round(self._source_bytes * 8 / elapsed) if measured else None,
+                source_fps=round(self._source_frames / elapsed, 2) if measured else None,
+                source_keyframe_mean_bytes=(round(self._source_key_bytes / self._source_keys, 2)
+                                           if self._source_keys else None))
             samples = self._times
             self._reset()
         for stage, values in samples.items():
