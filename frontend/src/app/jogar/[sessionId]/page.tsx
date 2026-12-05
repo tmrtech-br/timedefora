@@ -24,6 +24,7 @@ import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keyma
 import { toast } from '@/components/Toaster';
 import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
 import { currentTuning, lockPointer } from '@/lib/tuning';
+import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from '@/lib/video-diagnostics';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
@@ -65,6 +66,11 @@ function Player() {
   const prev = useRef<boolean[]>([]);
   const axes = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
+  const [diagVideo, setDiagVideo] = useState(false);
+  const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
+  useEffect(() => {
+    try { setDiagVideo(isVideoDiagEnabled(window.location.search)); } catch { setDiagVideo(false); }
+  }, []);
   const [side, setSide] = useState<'support' | 'controls' | null>(null);
   const [unread, setUnread] = useState(0);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -387,7 +393,7 @@ function Player() {
               {!s.simulated && token
                 ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={reconnecting || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
-                    onToggleSound={toggleSound} onStats={setVstats} />
+                    diagVideo={diagVideo} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
@@ -427,6 +433,7 @@ function Player() {
                     inputStatus,
                     hasAudioTrack: audioTracks ? audioTracks.length > 0 : null,
                     audioTrackEnabled: audioTracks && audioTracks.length > 0 ? audioTracks.some((t) => t.enabled && t.readyState === 'live') : null,
+                    ...(diagVideo ? { videoDiagnostic: videoDiag ?? computeVideoDiagnostic(null, null, null) } : {}),
                   }}
                 />
               );

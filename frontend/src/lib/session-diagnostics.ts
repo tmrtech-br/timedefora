@@ -1,4 +1,9 @@
 import type { VideoStats } from '@/components/ConsoleVideo';
+import {
+  formatVideoDiagnosticItems,
+  type VideoDiagnostic,
+  type VideoDiagnosticItem,
+} from '@/lib/video-diagnostics';
 
 export type AxisKey = 'rede' | 'video' | 'audio' | 'controles' | 'console';
 export type AxisStatus = 'ok' | 'warn' | 'error' | 'unavailable';
@@ -24,6 +29,7 @@ export type SessionDiagnosticInput = {
   inputStatus: string;
   hasAudioTrack: boolean | null;
   audioTrackEnabled: boolean | null;
+  videoDiagnostic?: VideoDiagnostic | null;
 };
 
 export type SessionDiagnosticResult = {
@@ -32,6 +38,7 @@ export type SessionDiagnosticResult = {
   action: string;
   technicalContext: Record<string, unknown>;
   summaryLines: string[];
+  videoDiagnosticItems?: VideoDiagnosticItem[];
 };
 
 function browserFamily(): string {
@@ -222,5 +229,16 @@ export function buildSessionDiagnostic(
     `Navegador/SO: ${browserFamily()} / ${osFamily()}`,
   ];
 
-  return { axes, cause, action, technicalContext, summaryLines };
+  const videoDiagnosticItems = input.videoDiagnostic
+    ? formatVideoDiagnosticItems(input.videoDiagnostic)
+    : undefined;
+
+  return {
+    axes,
+    cause,
+    action,
+    technicalContext,
+    summaryLines,
+    ...(videoDiagnosticItems ? { videoDiagnosticItems } : {}),
+  };
 }
