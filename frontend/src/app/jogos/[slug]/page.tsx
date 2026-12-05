@@ -3,7 +3,7 @@ import Link from 'next/link';
 import DateFilter from '@/components/DateFilter';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, Gamepad2, Heart, ListOrdered } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Gamepad2, Heart, ListOrdered, UserRound } from 'lucide-react';
 import PolicyConsent from '@/components/PolicyConsent';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
@@ -17,7 +17,7 @@ import type { GameCard as G, QueueItem, Reservation } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import { getGamePreview } from '@/lib/gamePreview';
 
-type ConsoleAvail = { console_id: string; console_name: string; messages: string[]; queue_size: number; playing_now: string | null;
+type ConsoleAvail = { console_id: string; console_name: string; owner_label?: string | null; messages: string[]; queue_size: number; playing_now: string | null;
   current_window: { starts_at: string; ends_at: string; remaining_minutes: number } | null; next_window: { starts_at: string } | null;
   scheduled_windows?: { starts_at: string; ends_at: string }[];
   last_free_minutes?: number; queue_max_minutes?: number; packages: { minutes: number; price_cents: number; fits: boolean; estimated_start_at: string | null; estimated_end_at: string | null }[];
@@ -162,18 +162,28 @@ export default function GamePage() {
       {!g.coming_soon && <section className="card game-availability" aria-labelledby="t-disp">
         <h2 id="t-disp"><CalendarClock size={18} aria-hidden /> Disponibilidade e fila</h2>
         <p className="small muted">{g.availability.notice}</p>
-        {g.availability.consoles.map((c) => (
-          <div key={c.console_id} className="card game-availability-console">
-            <div className="spread"><h3 style={{ margin: 0 }}><Gamepad2 size={16} aria-hidden /> {c.console_name}</h3>
-              <span className="pill"><ListOrdered size={13} />{c.queue_size} na fila</span></div>
-            {c.messages.length > 0 && <ul className="game-availability-notes small">
-              {c.messages.map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
-            </ul>}
-            {c.queue.length > 0 && <details className="game-queue-details"><summary>Ver fila</summary>
-              <QueueList items={c.queue} maxVisible={5} />
-            </details>}
-          </div>
-        ))}
+        {g.availability.consoles.map((c) => {
+          const consoleOwner = c.owner_label?.trim() || null;
+          return (
+            <div key={c.console_id} className="card game-availability-console">
+              <div className="spread"><h3 style={{ margin: 0 }}><Gamepad2 size={16} aria-hidden /> {c.console_name}</h3>
+                <span className="pill"><ListOrdered size={13} />{c.queue_size} na fila</span></div>
+              {consoleOwner && (
+                <div className="console-owner" title={`Proprietário: ${consoleOwner}`}>
+                  <UserRound aria-hidden />
+                  <span className="game-owner-label">Proprietário:</span>{' '}
+                  <span className="game-owner-name">{consoleOwner}</span>
+                </div>
+              )}
+              {c.messages.length > 0 && <ul className="game-availability-notes small">
+                {c.messages.map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
+              </ul>}
+              {c.queue.length > 0 && <details className="game-queue-details"><summary>Ver fila</summary>
+                <QueueList items={c.queue} maxVisible={5} />
+              </details>}
+            </div>
+          );
+        })}
       </section>}
       </div>
 
