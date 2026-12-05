@@ -1,4 +1,5 @@
 """Dependências FastAPI: usuário autenticado, papéis (RBAC), MFA administrativo, CSRF."""
+import ipaddress
 from dataclasses import dataclass, field
 
 from fastapi import Depends, Request
@@ -109,6 +110,60 @@ def require_role(minimum: str):
     return dep
 
 
+def _trusted_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for raw in settings.trusted_proxy_ips:
+        token = str(raw).strip()
+        if not token or '*' in token:
+            continue
+        try:
+            net = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            continue
+        if net.prefixlen == 0:
+            continue
+        nets.append(net)
+    return nets
+
+
+def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return None
+
+
+def _in_networks(addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
+                 networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network]) -> bool:
+    return any(addr in net for net in networks)
+
+
 def client_ip(request: Request) -> str:
-    # Atrás de proxy confiável, configure o servidor (uvicorn --proxy-headers) para preencher client.host.
-    return request.client.host if request.client else 'unknown'
+    """Resolve o IP do cliente usando X-Forwarded-For da direita para a esquerda apenas se o par for confiável."""
+    if not request.client or not request.client.host:
+        return 'unknown'
+    peer = request.client.host.strip()
+    if not peer:
+        return 'unknown'
+    networks = _trusted_networks()
+    if not networks:
+        return peer
+    peer_addr = _parse_ip(peer)
+    if peer_addr is None or not _in_networks(peer_addr, networks):
+        return peer
+    if hasattr(request.headers, 'getlist'):
+        xff = ','.join(request.headers.getlist('x-forwarded-for'))
+    else:
+        xff = request.headers.get('x-forwarded-for') or ''
+    if not xff.strip():
+        return peer
+    for raw_hop in reversed(xff.split(',')):
+        hop = raw_hop.strip()
+        if not hop:
+            continue
+        addr = _parse_ip(hop)
+        if addr is None:
+            return peer
+        if not _in_networks(addr, networks):
+            return str(addr)
+    return peer
