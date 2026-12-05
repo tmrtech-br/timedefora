@@ -298,7 +298,7 @@ def test_new_reservation_refuses_unrecognized_and_rechecks_after_lock(inventory,
               maintenance=SimpleNamespace(require_booking_open=lambda conn: {'state': 'open'}),
               lock_consoles_for_capacity=lock, expire_stale_holds=lambda conn: 0,
               explain_unavailable=lambda *a, **kw: 'Nenhum jogo aprovado disponível.')
-    functions('services/scheduling.py', ['game_sellable', 'join_bonus', 'find_slots', 'create_reservation'], ns)
+    functions('services/scheduling.py', ['game_sellable', 'join_bonus', '_today_bounds', 'find_slots', 'create_reservation'], ns)
     gid = 'approved' if revoke_after_first_read else 'hidden'
     with pytest.raises(ns['AppError']) as error:
         ns['create_reservation'](SimpleNamespace(user_id='client'), gid, 10, 'queue', None, None, True, conn=db)
