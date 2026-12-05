@@ -44,7 +44,8 @@ def test_receiver_bounds_duration_and_preserves_monitor(samples, rate):
     queued = []
     while (frame := receiver.pop_audio()) is not None:
         queued.append(frame)
-    assert sum(f.samples / f.sample_rate for f in queued) <= .040001
+    # Teto de rajada; o alvo baixo e exercitado apos consumo em test_audio_bursts.
+    assert sum(f.samples / f.sample_rate for f in queued) == pytest.approx(.120)
     assert queued[-1].to_ndarray()[0, -1] == 49
     assert receiver.audio_snapshot() == frames
 
@@ -150,8 +151,9 @@ def test_audio_metrics_trace(monkeypatch, clock, caplog):
     rows = [r.message for r in caplog.records if r.name == 'consoleagent.media_telemetry']
     assert len(rows) == 1
     row = json.loads(rows[0].split(' ', 1)[1])
-    assert row['audio_descartado_ms'] >= 160
-    assert 40 <= row['audio_pendente_max_ms'] <= 60.001
+    # 80 ms no teto inicial + 60 ms de excesso sustentado apos a pausa.
+    assert row['audio_descartado_ms'] == pytest.approx(140)
+    assert row['audio_pendente_max_ms'] == pytest.approx(120)
     assert row['audio_intervalos_pulados'] >= 499
 
 
