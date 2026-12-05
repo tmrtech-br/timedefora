@@ -85,22 +85,36 @@ def test_incomplete_frame_at_wrap(kind):
 
 
 def test_fec_recovery_at_wrap_with_simulated_decoder(kind, monkeypatch):
+    calls = []
+
     def decode(matrix, data, missing, size):
+        calls.append('audio')
         assert matrix == ("cauchy", 2, 1, 8)
         assert missing == (0,)
         assert data == bytes(size) + unit(65536, 1).data + unit(65536, 2).data
         return unit(65536, 0).data.ljust(size, b"\0") + data[size:]
 
-    monkeypatch.setitem(sys.modules, "pyjerasure", SimpleNamespace(
-        Matrix=lambda *args: args, align_size=lambda matrix, size: size,
-        decode_from_bytes=decode,
-    ))
+    def decode_video(units, k, m, size):
+        calls.append('video')
+        assert (k, m, size) == (2, 1, len(unit(65536, 1).data))
+        assert units == [None, unit(65536, 1).data, unit(65536, 2).data]
+        return [unit(65536, 0).data, units[1]]
+
+    if kind == AVStream.TYPE_VIDEO:
+        # Parity here is synthetic; intercept the current video decoder seam.
+        monkeypatch.setattr('pyremoteplay.fec.decode', decode_video)
+    else:
+        monkeypatch.setitem(sys.modules, "pyjerasure", SimpleNamespace(
+            Matrix=lambda *args: args, align_size=lambda matrix, size: size,
+            decode_from_bytes=decode,
+        ))
     packets = [unit(65535, 0), unit(65535, 1), unit(65536, 1, fec=1),
                unit(65536, 2, fec=1), unit(65537, 0), unit(65537, 1),
                unit(65538, 0), unit(65538, 1)]
     completed, notices = run(kind, packets, 65535)
     assert completed == [expected_payload(kind, frame, 2) for frame in range(65535, 65539)]
     assert notices == []
+    assert calls == [kind]
 
 
 def test_continuous_stream_over_three_wraps(kind):

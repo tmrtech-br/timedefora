@@ -19,6 +19,7 @@
   "video_h264_hardware": null,
   "video_h264_limit_bitrate": false,
   "remoteplay_native_ctr": false,
+  "remoteplay_fec_enabled": true,
   "prefer_h264": false,
   "video_frame_driven_enabled": false,
   "ps5_psn_720p_high_enabled": false,
