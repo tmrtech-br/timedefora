@@ -17,6 +17,7 @@ import logging
 import math
 import time
 from datetime import datetime, timedelta, timezone
+from numbers import Real
 
 from psycopg.errors import ExclusionViolation, LockNotAvailable
 from psycopg.types.json import Jsonb
@@ -230,7 +231,11 @@ def _claim(conn, reservation_id, n):
     # HTTPX has separate connect/read/write/pool timeouts. Budget both the
     # capability probe and prepare request, plus persistence. Keep at least
     # 90s for the agent observation; this is not the reservation deadline.
-    attempt_seconds = max(90.0, 8 * float(getattr(adapter, 'timeout', 5.0)) + 10)
+    timeout = getattr(adapter, 'timeout', 5.0)
+    if (not isinstance(timeout, Real) or isinstance(timeout, bool)
+            or not math.isfinite(timeout) or timeout <= 0):
+        timeout = 5.0
+    attempt_seconds = max(90.0, 8 * float(timeout) + 10)
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
             last_message=case when last_message like %s then '' else last_message end,

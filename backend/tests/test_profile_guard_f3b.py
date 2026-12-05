@@ -190,3 +190,21 @@ def test_expired_ready_preparation_returns_to_pending(guarded, freeze, monkeypat
     with tx() as conn:
         assert one(conn, 'select status from console_preparations where reservation_id=%s',
                    (guarded['reservation']['id'],))['status'] == 'pending'
+
+
+@pytest.mark.parametrize(('timeout', 'expected_seconds'), [
+    (None, 90), (Mock(), 90), ('30', 90), (30j, 90),
+    (float('nan'), 90), (float('inf'), 90), (-float('inf'), 90),
+    (0, 90), (-30, 90), (True, 90), (False, 90),
+    (5, 90), (30, 250), (12.5, 110),
+])
+def test_claim_validates_adapter_timeout(guarded, monkeypatch, timeout, expected_seconds):
+    from types import SimpleNamespace
+    monkeypatch.setattr(preparation, 'get_adapter', lambda *a: SimpleNamespace(timeout=timeout))
+    now = timeutil.now()
+    with tx() as conn:
+        claim = preparation._claim(conn, guarded['reservation']['id'], now)
+        assert isinstance(claim, tuple)
+        row = one(conn, 'select attempt_until from console_preparations where reservation_id=%s',
+                  (guarded['reservation']['id'],))
+        assert row['attempt_until'] == now + timedelta(seconds=expected_seconds)
