@@ -155,10 +155,38 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY]
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
+
+    @app.post('/v1/cloud-suspensions/{console_id}/{action}')
+    async def cloud_suspension(console_id: str, action: str, request: Request):
+        # Rota de journal separada dos comandos de transporte/concessão operacional.
+        from .cloud_launch import suspension, CloudLaunchError
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action not in ('status', 'release'):
+            return _error(404, 'not_found', 'Ação desconhecida.')
+        try:
+            body = await request.json()
+            target = body.get('target') or {}
+            ident = target.get('console_identifier') or ''
+            if not isinstance(ident, str):
+                raise ValueError()
+            entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
+            duid = entry.get('ps5_cloud_duid')
+            if not duid or (action == 'release' and not isinstance(body.get('expected'), dict)):
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            return _error(422, 'invalid_target', 'Console sem vínculo cloud local válido.')
+        try:
+            data = await run_in_threadpool(suspension, duid,
+                **({'expected': body['expected'], 'request_id': body.get('request_id')} if action == 'release' else {}))
+        except CloudLaunchError as exc:
+            status = 409 if exc.reason in ('pending', 'suspension_changed') else 502
+            return _error(status, exc.reason, 'Não foi possível reconciliar a suspensão local do console.')
+        return _result(True, 'Journal consultado.' if action == 'status' else 'Suspensão liberada.', data=data)
 
     async def execute_command(console_id: str, action: str, request: Request):
         auth = (request.headers.get('authorization') or '').encode()
@@ -229,6 +257,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             await hub.close(console_id, sid or None)          # vídeo acompanha o controle
         elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
             await hub.close(console_id)
+        if action in ('stream/stop', 'disconnect') and res['ok']:
+            try:
+                current = existing_rt(console_id, body)
+                for alias, runtime in list(runtimes.items()):
+                    if runtime is current:
+                        await hub.confirm_closed(alias, sid or None)
+            except Exception:
+                res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
         return res
 
     async def _webrtc(console_id: str, sid: str, offer: dict, body: dict):
@@ -416,7 +452,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         """
         r = runtimes.get(console_id)
         if r is None:
-            return
+            await hub.confirm_closed(console_id)
+            return True
         def stop():
             with r._lock:
                 if r.job:
@@ -424,13 +461,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     r.job.cancelled.set()
             r.revoke()
             return r.disconnect_if_idle()
-        await run_in_threadpool(stop)
+        stopped = await run_in_threadpool(stop)
         for alias, current in list(runtimes.items()):
             if current is r:
-                await hub.close(alias)
+                await hub.confirm_closed(alias)
+        return stopped is True
 
     async def watch_lease(console_id):
         next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
+        cleanup_retry_delay = 1
         try:
             while console_id in lease_guard.slots:
                 await asyncio.sleep(0.25)
@@ -445,13 +484,23 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     }
                     await refresh_once(cfg, lease_guard, console_id, operation)
                 if not lease_guard.live(console_id):
+                    retry_cleanup = False
                     async with lease_command_lock(console_id):
                         if console_id in lease_guard.slots and not lease_guard.live(console_id):
                             try:
-                                await expire_operation(console_id)
+                                if await expire_operation(console_id) is True:
+                                    # O fence permanece até recibo ao backend.
+                                    return
                             except Exception:
-                                log.warning('Limpeza de concessão expirada pendente.')
-                    await asyncio.sleep(0.75)
+                                pass
+                            if cleanup_retry_delay == 1:
+                                log.warning('Limpeza de concessão expirada pendente; repetindo com espera crescente (máximo 60s).')
+                            retry_cleanup = True
+                    if retry_cleanup:
+                        # Fora do lock: o backend pode confirmar a limpeza
+                        # enquanto aguardamos a próxima tentativa local.
+                        await asyncio.sleep(cleanup_retry_delay)
+                        cleanup_retry_delay = min(cleanup_retry_delay * 2, 60)
         finally:
             lease_tasks.pop(console_id, None)
 
@@ -494,11 +543,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 lease_guard.accept(grant, cleanup=cleanup)
             except LeaseRejected:
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
-            if console_id not in lease_tasks:
+            diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
+            preparation_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
+                                   and bool(body.get('reservation_id')) and not body.get('standby')
+                                   and not body.get('session_id'))
+            if console_id not in lease_tasks and not cleanup:
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
                 existing_rt(console_id, body)
-            if cleanup and not lease_guard.live(console_id):
+            if cleanup and not diagnostic_cleanup and not preparation_cleanup and not lease_guard.live(console_id):
                 try:
                     await expire_operation(console_id)
                 except Exception:
@@ -510,9 +563,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 confirmed = not r or (not r.session_id and not r.streaming
                                        and not (job and job.thread and job.thread.is_alive()))
                 if confirmed:
-                    for alias, current in list(runtimes.items()):
-                        if current is r:
-                            await hub.close(alias)
+                    try:
+                        for alias, current in list(runtimes.items()):
+                            if current is r:
+                                await hub.confirm_closed(alias)
+                    except Exception:
+                        return _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
                     if lease_guard.finish(grant, confirmed=True):
                         result.setdefault('data', {})['operational_cleanup'] = {
                             'generation': grant['generation'], 'binding': grant['binding']}

@@ -67,12 +67,20 @@ class ControlChannel:
     completos renovam o lease de 350 ms e reparam perda/reordenação UDP.
     Clientes legados mantêm transições de botão na fila limitada.
     """
-    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64):
+    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None):
+        self.control_trace = control_trace
+        self.trace_export_error = False
+        if control_trace is not None:
+            import os
+            from pathlib import Path
+            self.trace_directory = os.environ.get('CONTROL_TRACE_DIR') or str(
+                Path(__file__).resolve().parents[3] / 'output' / 'control-traces')
         self.callback = callback
         self.queue = asyncio.Queue(maxsize=max(1, min(max_queue, 64)))
         self.max_rate = max(1, min(max_rate, 120))
         self.closed = False
         self.accepted = self.rejected = 0
+        self.trace_reporter = None
         self.worker: asyncio.Task | None = None
         self.last_error = ''
         self.last_seq = {}
@@ -88,6 +96,9 @@ class ControlChannel:
     def start(self):
         if not self.worker:
             self.worker = asyncio.create_task(self._consume())
+            if self.control_trace is not None:
+                from consoleagent.media_telemetry import report_control
+                self.trace_reporter = asyncio.create_task(report_control(self.control_trace))
         return self
 
     def submit(self, raw: str | bytes) -> bool:
@@ -114,6 +125,9 @@ class ControlChannel:
             if seq <= self.last_seq.get(key, 0):
                 return False
             self.last_seq[key] = seq
+        if self.control_trace is not None:
+            self.control_trace.receive(command, seq)
+            command['_trace_seq'] = seq
         self.last_received = now
         command['_received_at'] = now
         if command['type'] == 'state':
@@ -142,7 +156,13 @@ class ControlChannel:
         # Guardar também a tentativa: um driver pode falhar após escrever.
         self.applied[key] = value
         try:
-            self.callback(command)
+            if self.control_trace is not None:
+                self.control_trace.context.origin = getattr(self, '_trace_origin', None)
+            try:
+                self.callback(command)
+            finally:
+                if self.control_trace is not None:
+                    self.control_trace.context.origin = None
             self.dirty.discard(key)
         except Exception as exc:
             self.dirty.add(key)
@@ -151,6 +171,10 @@ class ControlChannel:
     def _apply_batch(self, commands):
         for command in commands:
             command = dict(command)
+            if self.control_trace is not None:
+                sequence = command.pop('_trace_seq', None)
+                self._trace_origin = sequence
+                self.control_trace.applied(command, sequence)
             received_at = command.pop('_received_at', time.monotonic())
             if command['type'] == 'state':
                 buttons = set(command['buttons'])
@@ -164,6 +188,8 @@ class ControlChannel:
             else:
                 self.control_received[(command['type'], command['name'])] = received_at
                 self._write(command)
+        if self.control_trace is not None:
+            self._trace_origin = None
         self._expire()
 
     def _expire(self):
@@ -207,9 +233,25 @@ class ControlChannel:
                 self.queue.get_nowait()
                 self.queue.task_done()
             self.pending.clear()
+            await self._finish_trace()
 
     async def stop(self):
         self.closed = True
+        if self.control_trace is not None:
+            self.control_trace.close()
         if self.worker:
             await asyncio.shield(self.worker)
             self.worker = None
+
+        await self._finish_trace()
+
+    async def _finish_trace(self):
+        if self.trace_reporter is not None:
+            self.trace_reporter.cancel()
+            await asyncio.gather(self.trace_reporter, return_exceptions=True)
+            self.trace_reporter = None
+        if self.control_trace is not None:
+            try:
+                await asyncio.to_thread(self.control_trace.export, self.trace_directory)
+            except OSError:
+                self.trace_export_error = True

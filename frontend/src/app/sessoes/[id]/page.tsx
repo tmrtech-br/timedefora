@@ -49,13 +49,14 @@ function Room() {
   );
   const publicStream = publicStreamsEnabled ? (game?.public_stream ?? null) : null;
   const [liveReservationId, setLiveReservationId] = useState<string | null>(null);
-  const endedWhileOpen = ended && r.id === liveReservationId;
+  const endedWhileOpen = ended && r.id === liveReservationId && r.preparation?.status !== 'failed';
   useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
   useEffect(() => { if (endedWhileOpen && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [endedWhileOpen, r, router]);
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   if (ended && !endedWhileOpen) return <div className="stack">
     <PageHeader title="Detalhes da reserva" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
+    {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
     {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}>
       <p>{r.resolution_notes || r.cancel_reason}</p>
     </StatusPanel>}
@@ -82,7 +83,7 @@ function Room() {
   const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
   const prepBlocked = r.preparation?.status === 'blocked';
-  const prepLabel = prepBlocked ? 'Abertura inconclusiva. Preparação pausada' : /PSN não encontrou o PS4/i.test(prepMessage)
+  const prepLabel = prepBlocked ? 'Preparando o jogo no console' : /PSN não encontrou o PS4/i.test(prepMessage)
     ? 'A PSN ainda não encontrou o console'
     : /conectando ao console|aguardando a imagem|conexão.*console/i.test(prepMessage)
     ? 'Conectando ao console pelo Remote Play'
@@ -137,7 +138,6 @@ function Room() {
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
         <section className="card waiting-card-countdown" style={{ textAlign: 'center' }}>
-          {prepBlocked && <Alert inline kind="warn">Tentativas automáticas suspensas até {dateTime(r.preparation?.retry_at)}. A equipe deve verificar o console.</Alert>}
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>

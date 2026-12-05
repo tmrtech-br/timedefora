@@ -93,7 +93,11 @@ class RPStream:
                 current = asyncio.get_running_loop()
             except RuntimeError:
                 current = None
+            trace = getattr(self.stream, "control_trace", None)
+
             if current is loop:
+                if trace is not None:
+                    self._trace_loop_start(trace, callback, args)
                 return callback(*args)
             result = Future()
 
@@ -101,6 +105,8 @@ class RPStream:
                 if not result.set_running_or_notify_cancel():
                     return
                 try:
+                    if trace is not None:
+                        self._trace_loop_start(trace, callback, args)
                     result.set_result(callback(*args))
                 except Exception as error:
                     result.set_exception(error)
@@ -113,6 +119,10 @@ class RPStream:
                 loop.call_soon_threadsafe(self._fail)
                 raise ConnectionError('Queda de conexão Remote Play: envio expirou.') from None
 
+        def _trace_loop_start(self, trace, callback, args):
+            if callback == self.stream._send_feedback and args[3] is not None:
+                trace.loop_started(args[1], args[3])
+
         def sendto(self, data, addr):
             """Send data."""
             return self.on_loop(self._sendto, data, addr)
@@ -121,11 +131,19 @@ class RPStream:
             if self._failed or self.transport is None or self.transport.is_closing():
                 self._fail()
                 raise ConnectionError('Queda de conexão Remote Play: transporte fechado.')
+            trace = getattr(data, 'control_trace', None)
+            if trace is not None:
+                trace.sent(data.control_metadata, 2)
             try:
                 self.transport.sendto(data, addr)
             except Exception as error:
+                if trace is not None:
+                    trace.sent(data.control_metadata, 4)
                 self._fail()
                 raise ConnectionError('Queda de conexão Remote Play: falha no envio de dados.') from error
+
+            if trace is not None:
+                trace.sent(data.control_metadata, 3)
 
         def close(self):
             """Close Protocol"""
@@ -151,6 +169,7 @@ class RPStream:
         is_test=False,
         cb_stop=None,
     ):
+        self.control_trace = None
         self._host = session.host
         self._port = STREAM_PORT if not is_test else TEST_STREAM_PORT
         self._session = session
@@ -271,7 +290,12 @@ class RPStream:
         self.send(msg.bytes(self._cipher, False, advance_by))
 
     def _send_data_ack(self, ack_tsn: int):
-        """Send Data Packet."""
+        """Send Data Ack. A cifra avanca so no loop do transporte, como nos demais envios."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._write_data_ack, ack_tsn)
+        return self._write_data_ack(ack_tsn)
+
+    def _write_data_ack(self, ack_tsn: int):
         msg = Packet(
             Header.Type.CONTROL,
             Chunk.Type.DATA_ACK,
@@ -298,7 +322,11 @@ class RPStream:
             state=state,
             host_type=self._session.type,
         )
-        self.send(msg.bytes(self._cipher, True))
+        trace = getattr(self, "control_trace", None)
+        if trace is None:
+            self.send(msg.bytes(self._cipher, True))
+        else:
+            self.send(msg.bytes(self._cipher, True, control_trace=trace))
 
     def send_congestion(self, received: int, lost: int):
         """Send congestion packet."""
@@ -490,6 +518,9 @@ class RPStream:
         if getattr(self, "_stopped", False):
             return
         self._stopped = True
+        trace = getattr(self, "control_trace", None)
+        if trace is not None:
+            trace.close()
         _LOGGER.debug("Stopping Stream")
         self._stop_event.set()
         if self._protocol:

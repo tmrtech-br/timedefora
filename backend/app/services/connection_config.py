@@ -245,6 +245,7 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
             if (body.ps5_option_id or str(cfg.get('psn_account_id')) != str(body.psn_account_id)
                     or str(cfg.get('agent_id')) != str(body.agent_id)):
                 ps5_selection.persist_resolved_selection(selection['duid'], cid, body.psn_account_id,
+                                                        display_name=selection.get('display_name'),
                                                         destination='configuration', conn=conn)
             else:
                 conn.execute('update console_connection_configs set ps5_selection_id=%s where console_id=%s',
@@ -389,17 +390,18 @@ def _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_
             duid = ps5_discovery.resolve_option(option['option_id'], cid, body.psn_account_id,
                                                owner_user_id=owner_user_id, conn=conn)
             if duid == selection['duid']:
+                selection['display_name'] = option.get('name')
                 return
     raise conflict('ps5_selection_invalid', 'Console indisponível ou Uso Remoto desabilitado. Consulte novamente.')
 
 
 def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
     """Valida e persiste apenas a proposta; não aplica nem permite escolher agente."""
-    data = body.model_dump(exclude={'expected_version', 'ps5_option_id'})
+    data = body.model_dump(exclude={'expected_version', 'ps5_option_id', 'ps5_selection_id'})
     if body.network_route == 'lan':
         if get_settings(conn).get('ps5_psn_enabled') is not True:
             raise unprocessable('validation_error', 'A configuração LAN do proprietário ainda não está disponível.')
-        if (row['platform_code'] not in ('PS4', 'PS5') or body.ps5_option_id
+        if (row['platform_code'] not in ('PS4', 'PS5') or body.ps5_option_id or body.ps5_selection_id
                 or not body.internal_host or not HOST_RE.fullmatch(body.internal_host)
                 or not (body.console_identifier or '').strip()):
             raise unprocessable('validation_error', 'Informe o endereço e a identificação LAN, sem seleção PS5 PSN.')
@@ -412,13 +414,21 @@ def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
     if body.expected_version is not None or row['platform_code'] == 'PS5':
         if row['platform_code'] == 'PS5':
             require_ps5_psn(conn, ps5_discovery._CONTRACT)
-            if not account_id or not body.ps5_option_id:
+            if not account_id or bool(body.ps5_option_id) == bool(body.ps5_selection_id):
                 raise unprocessable('ps5_selection_required', 'Vincule a conta e escolha o console PS5.')
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
         if body.expected_version is not None and cfg['version'] != body.expected_version:
             raise conflict('connection_version_conflict', 'A configuração mudou. Recarregue antes de salvar.')
     if row['platform_code'] == 'PS5':
-        if cfg.get('ps5_selection_id'):
+        if body.ps5_selection_id:
+            context, account = ps5_discovery._context(conn, cid, account_id, owner_user_id, lock=True)
+            proposed = ((row.get('owner_pending') or {}).get('connection') or {}).get('ps5_selection_id')
+            if str(body.ps5_selection_id) not in {str(cfg.get('ps5_selection_id')), str(proposed)}:
+                raise conflict('ps5_selection_invalid', 'Seleção inválida. Consulte os consoles novamente.')
+            ref = ConnectionIn(method='remote_play_native', psn_account_id=account_id,
+                               ps5_selection_id=body.ps5_selection_id)
+            selection_id = _selection_row(conn, cid, ref, context)['id']
+        elif cfg.get('ps5_selection_id'):
             # A 075 admite uma associação ativa por cadastro. Reutilizar a mesma
             # identidade preserva o aplicado; uma divergência exige conferir o físico.
             duid = ps5_discovery.resolve_option(body.ps5_option_id, cid, account_id,
@@ -443,6 +453,6 @@ def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
         data.update(resolution='720p', fps=30, bitrate_kbps=6000)
     elif row['platform_code'] != 'PS4':
         raise unprocessable('validation_error', 'Selecione um console PlayStation compatível.')
-    elif body.ps5_option_id:
+    elif body.ps5_option_id or body.ps5_selection_id:
         raise unprocessable('ps5_selection_invalid', 'O PS4 utiliza o console principal da conta.')
     return data

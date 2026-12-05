@@ -23,7 +23,8 @@ def game_live(conn, game: dict) -> dict:
     """Status, fila e estimativa calculados a partir de dados reais."""
     n = timeutil.now()
     if game['status'] != 'published' or game['deleted_at']:
-        return {'status': 'closed', 'status_label': STATUS_LABEL['closed'], 'queue_size': 0, 'estimated_wait_minutes': None}
+        return {'status': 'closed', 'status_label': STATUS_LABEL['closed'], 'queue_size': 0, 'estimated_wait_minutes': None,
+                'owner_label': None}
     consoles = scheduling.eligible_consoles(conn, game['id'])
     queue_size = 0
     playing = False
@@ -61,7 +62,8 @@ def game_live(conn, game: dict) -> dict:
         key = 'queue_open'
     return {'status': key, 'status_label': STATUS_LABEL[key], 'queue_size': queue_size, 'estimated_wait_minutes': wait,
             'next_start_at': start.isoformat() if start else None,
-            'starting_price_cents': min((o['price_cents'] for o in offers), default=None)}
+            'starting_price_cents': min((o['price_cents'] for o in offers), default=None),
+            'owner_label': scheduling.game_owner_label(consoles)}
 
 
 def popularity(conn, days: int, metric: str) -> dict:
@@ -87,7 +89,7 @@ def card(conn, g: dict) -> dict:
             'genres': genre_labels(conn, g['id']), 'release_date': g['release_date'].isoformat() if g['release_date'] else None,
             'is_demo': g['is_demo'], **live,
             **({'status': 'coming_soon', 'status_label': 'Em breve', 'queue_size': 0, 'estimated_wait_minutes': None,
-                'next_start_at': None} if g.get('is_coming_soon') else {}),
+                'next_start_at': None, 'owner_label': None} if g.get('is_coming_soon') else {}),
             'coming_soon': bool(g.get('is_coming_soon'))}
 
 

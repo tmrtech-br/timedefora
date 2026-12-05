@@ -162,6 +162,7 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent(fps):
         hub.ice = []
         clients = [RTCPeerConnection(RTCConfiguration(iceServers=[])) for _ in range(2)]
         applied = [[], []]
+        captures = []
 
         async def connect(index, pc):
             console_id = f'console-{index}'
@@ -186,11 +187,16 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent(fps):
             receiver = _make_receiver(object)
             frequency = (400, 800)[index]
             signal = (12_000 * np.sin(np.arange(960) * 2 * np.pi * frequency / 48_000)).astype(np.int16)
-            for _ in range(50):
-                samples = np.repeat(signal, 2).reshape(1, -1)
-                audio = av.AudioFrame.from_ndarray(samples, format='s16', layout='stereo')
-                audio.sample_rate = 48_000
-                receiver.handle_audio(audio)
+            async def capture_audio():
+                # Fonte contínua: o player agora descarta backlog acima de 40 ms.
+                while True:
+                    samples = np.repeat(signal, 2).reshape(1, -1)
+                    audio = av.AudioFrame.from_ndarray(samples, format='s16', layout='stereo')
+                    audio.sample_rate = 48_000
+                    receiver.handle_audio(audio)
+                    await asyncio.sleep(.020)
+
+            captures.append(asyncio.create_task(capture_audio()))
             link = SimpleNamespace(running=True, video_frame=video_frame, receiver=receiver, video_fps=fps)
             link.audio_track = lambda: make_receiver_audio_track(link)
             answer, _ = await hub.answer(console_id, f'session-{index}', offer, link, applied[index].append)
@@ -227,6 +233,9 @@ def test_two_loopback_offers_keep_video_control_and_feedback_independent(fps):
             next_frame = await asyncio.wait_for(tracks[1].recv(), 5)
             assert next_frame is not None and 'console-1' in hub.peers
         finally:
+            for task in captures:
+                task.cancel()
+            await asyncio.gather(*captures, return_exceptions=True)
             await asyncio.gather(*(pc.close() for pc in clients))
             await asyncio.gather(*(hub.close(f'console-{n}') for n in range(2)))
 

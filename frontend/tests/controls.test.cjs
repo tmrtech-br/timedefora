@@ -225,7 +225,7 @@ test('fechar somente o DataChannel agenda a reconexão do ConsoleVideo', async (
   }, {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
     'lucide-react': { Loader2: 'i', RefreshCw: 'i', Volume2: 'i', VolumeX: 'i' },
-    '@/lib/api': { csrfToken: () => '' }, '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
+    '@/lib/api': { csrfToken: () => '' }, '@/lib/tuning': { currentTuning: () => ({ jitterMs: null }), applyJitterTarget: () => {} }, '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
   });
   module.default({ sessionId: 's', token: 't', muted: true, onToggleSound() {} });
   const cleanups = effects.map(effect => effect());
@@ -303,7 +303,7 @@ test('FPS60: indicador usa getStats e quadros decodificados; limite recebido do 
     },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'lucide-react': { Loader2: 'i', RefreshCw: 'i', Volume2: 'i', VolumeX: 'i' },
-    '@/lib/api': { csrfToken: () => '' }, '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
+    '@/lib/api': { csrfToken: () => '' }, '@/lib/tuning': { currentTuning: () => ({ jitterMs: null }), applyJitterTarget: () => {} }, '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
   });
   module.default({ sessionId: 's', token: 't', muted: true, onToggleSound() {}, onStats: s => stats.push(s) });
   const cleanups = effects.map(effect => effect());

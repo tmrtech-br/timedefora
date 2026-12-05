@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
-from .media_telemetry import VideoTelemetry, observe_sender, report_video
+from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
@@ -80,7 +80,7 @@ def guard_track(track, allowed):
     return track
 
 
-def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30):
+def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
     import av
@@ -91,6 +91,8 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
     class ConsoleVideoTrack(VideoStreamTrack):
         def __init__(self):
             super().__init__()
+            self.source_metrics = SourceTelemetry() if trace_enabled() else None
+            self._source = None
             self._black = None
             self.frame_rate = fps if fps in (30, 60) else 30
             self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
@@ -110,6 +112,8 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
 
         def _grab(self):
             src = get_frame()
+            if self.source_metrics is not None:
+                self._source = source_info(src) if source_info is not None else None
             if src is None:
                 if self._black is None:
                     self._black = av.VideoFrame.from_ndarray(np.zeros((720, 1280, 3), dtype=np.uint8), format='rgb24')
@@ -125,9 +129,19 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
             return av.VideoFrame.from_ndarray(arr, format='rgb24'), True
 
+        def _observed_grab(self):
+            started = time.monotonic()
+            result = self._grab()
+            return result, started, time.monotonic(), self._source
+
         async def recv(self):
             pts, time_base = await self.next_timestamp()
-            frame, real = await asyncio.get_running_loop().run_in_executor(None, self._grab)
+            if self.source_metrics is None:
+                frame, real = await asyncio.get_running_loop().run_in_executor(None, self._grab)
+            else:
+                submitted = time.monotonic()
+                (frame, real), started, finished, source = await asyncio.get_running_loop().run_in_executor(None, self._observed_grab)
+                self.source_metrics.record(source, submitted, started, finished, time.monotonic())
             if real:
                 self.sent.append(time.monotonic())
             frame.pts, frame.time_base = pts, time_base
@@ -148,8 +162,40 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
 
 def make_link_video_track(link, max_width: int = 1280):
     """A trilha decodificada acompanha a troca de receiver na mesma conexão do navegador."""
+    def source_info(frame):
+        receiver = getattr(link, 'receiver', None)
+        evidence = getattr(receiver, '_video_evidence', None)
+        # Replacement during sampling is unknown, never a false attribution.
+        if frame is not None and evidence is not None and evidence[0] is frame:
+            return receiver, evidence[1], evidence[2]
+        return None
+
     return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
-                            fps=getattr(link, 'video_fps', 30))
+                            fps=getattr(link, 'video_fps', 30), source_info=source_info)
+
+
+class _AudioClock:
+    """Mantém a cadência de 20 ms e salta também o PTS quando perde prazos."""
+
+    def __init__(self):
+        self.deadline = None
+        self.pts = 0
+
+    def catch_up(self):
+        skipped = max(0, int((time.monotonic() - self.deadline + 1e-9) / .020))
+        self.deadline += skipped * .020
+        self.pts += skipped * 960
+        return skipped
+
+    async def wait(self):
+        if self.deadline is None:
+            self.deadline = time.monotonic()
+        self.deadline += .020
+        delay = self.deadline - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+        # O próprio sleep pode retornar tarde se o event loop ficar bloqueado.
+        return self.catch_up()
 
 
 def make_audio_track():
@@ -169,9 +215,10 @@ def make_audio_track():
 
         def __init__(self):
             super().__init__()
-            self._q: queue.Queue = queue.Queue(maxsize=50)
+            self._q: queue.Queue = queue.Queue(maxsize=2)  # 40 ms de PCM pendente
             self._run = True
-            self._pts = 0
+            self._clock = _AudioClock()
+            self._audio_metrics = AudioTelemetry()
             threading.Thread(target=self._reader, daemon=True, name='audio-loopback').start()
 
         def _reader(self):
@@ -187,21 +234,30 @@ def make_audio_track():
                         try:
                             self._q.put_nowait(data)
                         except queue.Full:
-                            self._q.get_nowait()          # descarta o mais antigo (atraso menor)
+                            try:
+                                self._q.get_nowait()      # consumidor pode ter retirado antes
+                            except queue.Empty:
+                                pass
+                            else:
+                                self._audio_metrics.record(discarded=BLOCK / RATE)
                             self._q.put_nowait(data)
+                        self._audio_metrics.record(pending=self._q.qsize() * BLOCK / RATE)
             except Exception as e:
                 log.warning('captura de áudio parou: %s', e)
 
         async def recv(self):
+            skipped = await self._clock.wait()
             loop = asyncio.get_running_loop()
             try:
                 data = await loop.run_in_executor(None, lambda: self._q.get(timeout=0.1))
             except queue.Empty:
                 data = np.zeros((BLOCK, 2), dtype=np.float32)       # silêncio se a captura atrasar
+            skipped += self._clock.catch_up()
+            self._audio_metrics.record(skipped=skipped, pending=self._q.qsize() * BLOCK / RATE)
             pcm = (np.clip(data[:BLOCK], -1, 1) * 32767).astype(np.int16).reshape(1, -1)
             frame = av.AudioFrame.from_ndarray(pcm, format='s16', layout='stereo')
-            frame.sample_rate, frame.pts, frame.time_base = RATE, self._pts, fractions.Fraction(1, RATE)
-            self._pts += BLOCK
+            frame.sample_rate, frame.pts, frame.time_base = RATE, self._clock.pts, fractions.Fraction(1, RATE)
+            self._clock.pts += BLOCK
             return frame
 
         def stop(self):
@@ -252,6 +308,7 @@ class WebRtcHub:
         self.video_h264_limit_bitrate = video_h264_limit_bitrate
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
+        self._closing: dict[str, list[dict]] = {}
         self._negotiating: dict[str, asyncio.Lock] = {}
         self.max_kbps = max_kbps
 
@@ -285,7 +342,8 @@ class WebRtcHub:
         if on_input is not None:
             import json
             from remoteplay.media.webrtc_control import ControlChannel
-            entry['control'] = ControlChannel(on_input).start()
+            trace = _control_trace_for_link(link)
+            entry['control'] = ControlChannel(on_input, control_trace=trace).start()
             @pc.on('datachannel')
             def _datachannel(channel):
                 if channel.label != 'locaplay-controls':
@@ -350,6 +408,7 @@ class WebRtcHub:
         video_sender = pc.addTrack(entry['video'])
         guard_transport(video_sender.transport, media_allowed)
         metrics = VideoTelemetry()
+        metrics.source = decoded.source_metrics
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
         observed = observe_sender(video_sender, metrics,
@@ -424,13 +483,108 @@ class WebRtcHub:
                 except Exception:
                     pass
 
-        async def _close(pc):
+        self._closing.setdefault(console_id, []).append(e)
+        e['closing_task'] = self._close_peer(console_id, e)
+
+    def _close_peer(self, console_id, entry):
+        async def close():
+            peer_task = entry.get('peer_close_task')
+            disposal = entry.get('transport_disposal')
+            if disposal is None:
+                if peer_task is None or peer_task.done():
+                    peer_task = entry['peer_close_task'] = asyncio.create_task(entry['pc'].close())
+                    peer_task.add_done_callback(consume)
+                try:
+                    # Nunca interromper close no meio: aiortc mantém um Future
+                    # compartilhado que uma repetição cancelada pode envenenar.
+                    await asyncio.wait_for(asyncio.shield(peer_task), 5)
+                    return
+                except asyncio.TimeoutError:
+                    disposal = entry['transport_disposal'] = asyncio.create_task(dispose())
+                    disposal.add_done_callback(consume)
+                except asyncio.CancelledError:
+                    if not peer_task.cancelled():
+                        raise
+                    raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
+            # Repetições aguardam a MESMA limpeza, sem cancelar ICE.stop quando
+            # ele já marcou state=closed mas ainda está fechando os sockets.
+            await asyncio.wait_for(asyncio.shield(disposal), 5)
+            peer_task.cancel()
+            await asyncio.wait_for(asyncio.shield(asyncio.gather(peer_task, return_exceptions=True)), 5)
+            log.warning('WebRTC console %s: peer descartado após fechar transportes DTLS/ICE.', console_id[:8])
+
+        async def dispose():
+            pc = entry['pc']
+            transports = set()
+            for transceiver in pc.getTransceivers():
+                transports.update((transceiver.sender.transport, transceiver.receiver.transport))
+            if pc.sctp is not None:
+                transports.add(pc.sctp.transport)
+            if not transports:
+                raise RuntimeError('Sem transportes WebRTC para comprovar descarte.')
+            # ICE deve fechar mesmo se o shutdown DTLS ficar preso no envio.
+            results = await asyncio.gather(
+                *(transport.stop() for transport in transports),
+                *(ice.stop() for ice in {transport.transport for transport in transports}),
+                return_exceptions=True)
+            if any(isinstance(result, BaseException) for result in results):
+                raise RuntimeError('Falha ao descartar transportes WebRTC.')
+            pc.remove_all_listeners()
+
+        def consume(task):
+            if not task.cancelled():
+                task.exception()
+
+        task = asyncio.create_task(close())
+        def finished(task):
+            # Preserva falhas para repetição e consome a exceção do fechamento em segundo plano.
+            if task.cancelled() or task.exception() is not None:
+                log.warning('WebRTC console %s: fechamento pendente.', console_id[:8])
+            else:
+                pending = self._closing.get(console_id, [])
+                if entry in pending:
+                    pending.remove(entry)
+                if not pending:
+                    self._closing.pop(console_id, None)
+        task.add_done_callback(finished)
+        return task
+
+    async def confirm_closed(self, console_id: str, session_id: str | None = None):
+        """Só confirma limpeza após fechar o transporte; falha conserva referência para repetir."""
+        await self.close(console_id, session_id)
+        for entry in list(self._closing.get(console_id, [])):
+            if session_id and entry['session_id'] != session_id:
+                continue
+            task = entry['closing_task']
             try:
-                await asyncio.wait_for(pc.close(), 5)
-            except Exception as err:  # noqa: BLE001 — só registra; a conexão já foi retirada
-                log.warning('WebRTC console %s: fechamento da conexão anterior não terminou (%s)', console_id[:8], err.__class__.__name__)
-        asyncio.ensure_future(_close(e['pc']))
+                await asyncio.shield(task)
+            except (Exception, asyncio.CancelledError):
+                if task.done():
+                    # A tentativa seguinte reaproveita o mesmo peer, sem perder sockets pendentes.
+                    entry['closing_task'] = self._close_peer(console_id, entry)
+                raise
 
     def fps(self, console_id: str) -> float | None:
         e = self.peers.get(console_id)
         return e['video'].fps() if e and e['video'] is not None else None
+
+
+def _control_trace_for_link(link):
+    """Opt-in only; bind evidence to this concrete Remote Play stream."""
+    import os
+    if os.environ.get('CONTROL_TRACE_ENABLED', 'false').lower() != 'true':
+        return None
+    controller = getattr(link, '_controller', None)
+    if controller is None:
+        controller = getattr(getattr(link, 'device', None), 'controller', None)
+    stream = getattr(getattr(controller, '_session', None), 'stream', None)
+    if stream is None:
+        return None
+    from pyremoteplay.control_trace import ControlTrace
+    trace = ControlTrace.from_environment()
+    if trace is not None:
+        previous = getattr(stream, 'control_trace', None)
+        if previous is not None:
+            previous.close()
+        stream.control_trace = trace
+    return trace

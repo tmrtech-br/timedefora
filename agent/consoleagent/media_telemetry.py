@@ -4,7 +4,9 @@ import inspect
 import json
 import logging
 import math
+import os
 import time
+import threading
 import uuid
 from collections import deque
 
@@ -97,8 +99,96 @@ def observe_network(sender, metrics):
     sender._handle_rtcp_packet = handle
 
 
+def trace_enabled():
+    return os.environ.get('CONTROL_TRACE_ENABLED', 'false').lower() == 'true'
+
+
+class AudioTelemetry:
+    """Uma janela por origem, compartilhada entre captura e consumo."""
+
+    def __init__(self):
+        self.enabled = trace_enabled()
+        self._lock = threading.Lock()
+        self._last = time.monotonic()
+        self._discarded = self._pending = self._skipped = 0
+
+    def record(self, *, discarded=0, pending=0, skipped=0):
+        if not self.enabled:
+            return
+        with self._lock:
+            self._discarded += discarded
+            self._pending = max(self._pending, pending)
+            self._skipped += skipped
+            now = time.monotonic()
+            if now - self._last < 10:
+                return
+            row = {'audio_descartado_ms': round(self._discarded * 1000, 3),
+                   'audio_pendente_max_ms': round(self._pending * 1000, 3),
+                   'audio_intervalos_pulados': self._skipped}
+            self._last = now
+            self._discarded = self._pending = self._skipped = 0
+        log.info('audio_metrics %s', json.dumps(row, separators=(',', ':')))
+
+
+async def report_control(trace):
+    while True:
+        await asyncio.sleep(10)
+        row = await asyncio.to_thread(trace.summary)
+        log.info('control_metrics %s', json.dumps(row, separators=(',', ':')))
+        if row['expirado']:
+            return
+
+
+class SourceTelemetry:
+    """Decoded source identity, never frame contents or rewritten PTS."""
+    def __init__(self):
+        self.previous = None
+        self.gap_unknown = False
+        self.new = self.repeated = self.omitted = self.unknown = 0
+        self.samples = deque(maxlen=900)
+
+    def record(self, source, submitted, started, finished, returned):
+        age = None
+        if source is None:
+            self.unknown += 1
+            self.gap_unknown = True
+        else:
+            receiver, sequence, received = source
+            if self.previous is not None and receiver is self.previous[0]:
+                delta = sequence - self.previous[1]
+                if delta == 0:
+                    self.repeated += 1
+                elif delta > 0:
+                    self.new += 1
+                    if not self.gap_unknown:
+                        self.omitted += delta - 1
+                else:
+                    self.unknown += 1
+            else:
+                self.new += 1
+            self.previous = (receiver, sequence)
+            self.gap_unknown = False
+            age = max(0, finished - received) * 1000
+        self.samples.append((age, (started - submitted) * 1000,
+                             (finished - started) * 1000, (returned - finished) * 1000))
+
+    def snapshot(self, seconds):
+        row = dict(quadros_novos=self.new, quadros_repetidos=self.repeated,
+                   quadros_omitidos=self.omitted, quadros_origem_desconhecida=self.unknown,
+                   fps_novos=round(self.new / seconds, 2),
+                   origem_seq=None if self.previous is None else self.previous[1])
+        for i, name in enumerate(('origem_idade', 'executor_espera', 'captura', 'retorno_loop')):
+            values = sorted(sample[i] for sample in self.samples if sample[i] is not None)
+            row[name + '_media_ms'] = round(sum(values) / len(values), 2) if values else None
+            row[name + '_max_ms'] = round(values[-1], 2) if values else None
+        self.new = self.repeated = self.omitted = self.unknown = 0
+        self.samples.clear()
+        return row
+
+
 class VideoTelemetry:
     def __init__(self):
+        self.source = None
         self.network = None
         self.rtt_source = lambda: None
         self.encode_ms = deque(maxlen=900)
@@ -134,6 +224,8 @@ class VideoTelemetry:
             'quadros_sem_payload': self.empty, 'resolucao': self.size, 'limite_taxa': self.limit_bitrate,
         }
         self.frames = self.bytes = self.empty = 0
+        if self.source is not None:
+            row.update(self.source.snapshot(seconds))
         if self.network is not None:
             row.update(self.network.snapshot(self.rtt_source()))
         return row

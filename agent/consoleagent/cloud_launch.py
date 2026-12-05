@@ -72,17 +72,17 @@ class _Journal:
                 else:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
-    def read(self):
+    def read(self, *, allow_blocked=False):
         try:
             if not self.path.exists():
                 return None
             row = json.loads(self.path.read_text(encoding='utf-8'))
-            if (not isinstance(row, dict) or row.get('state') not in {'pending', 'inconclusive', 'confirmed', 'failed'}
+            if (not isinstance(row, dict) or row.get('state') not in {'pending', 'inconclusive', 'confirmed', 'failed', 'released'}
                     or type(row.get('blocked_until')) not in (int, float)
                     or not math.isfinite(row['blocked_until']) or not isinstance(row.get('operation_id'), str)
                     or not isinstance(row.get('reservation_id'), str) or not isinstance(row.get('title_id'), str)):
                 raise ValueError()
-            if row['state'] in {'pending', 'inconclusive'} and self.wall_clock() < row['blocked_until']:
+            if not allow_blocked and row['state'] in {'pending', 'inconclusive'} and self.wall_clock() < row['blocked_until']:
                 log.warning('ps5_cloud_recusado motivo=pending blocked_until=%.3f', row['blocked_until'])
                 raise CloudLaunchError('pending', sent=True, blocked_until=row['blocked_until'])
             return row
@@ -103,6 +103,30 @@ class _Journal:
             raise CloudLaunchError('journal_unavailable', sent=True) from None
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def suspension(duid, *, expected=None, request_id=None):
+    """Reconciliação local explícita: nunca instancia cliente nem envia ao console."""
+    if not isinstance(duid, str) or not _ID.fullmatch(duid):
+        raise CloudLaunchError('invalid_target')
+    journal = _Journal(JOURNAL_DIR, duid, time.time)
+    with journal.locked():
+        row = journal.read(allow_blocked=True)
+        active = bool(row and row['state'] in {'pending', 'inconclusive'}
+                      and row['blocked_until'] > journal.wall_clock())
+        status = dict(active=active, blocked_until=row['blocked_until'] if active else None,
+                      operation_id=row['operation_id'] if active else None)
+        if expected is None:
+            return status
+        if not active or expected != status:
+            raise CloudLaunchError('suspension_changed')
+        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 100:
+            raise CloudLaunchError('invalid_request')
+        # Liberação explícita não é falha terminal: o próximo open pode enviar uma vez.
+        # O envio substitui este registro por pending antes de qualquer I/O.
+        row.update(state='released', blocked_until=0)
+        journal.save(row)
+        return dict(released=True, request_id=request_id)
 
 
 def _command_state(body, command_id):

@@ -62,6 +62,7 @@ class Target:
     ps5_psn_authorized: bool = field(default=False, repr=False)
     psn_expected_account: str = field(default='', repr=False)
     ps5_association_revision: tuple = field(default=(), repr=False)
+    ps5_lifecycle_enabled: bool = False
 
     @property
     def direct(self) -> bool:
@@ -130,6 +131,7 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  ps5_lifecycle_enabled=t.get('ps5_lifecycle_enabled') is True,
                   psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
                   ps5_psn_authorized=bool(native_duid),
                   psn_expected_account=canonical_account, ps5_association_revision=association_revision,
@@ -258,6 +260,10 @@ class ConsoleRuntime:
                 'profile_version': t.profile_version if t else 0}
 
     def _verify_menu_profile(self, t):
+        if t.platform == 'PS5':
+            # O recorte abaixo é exclusivo do menu PS4, nunca prova um perfil PS5.
+            self._profile_verdict = 'inconclusivo'
+            return False
         from .screen_guard import profile_verdict
         from .vision import read_text, ps4_home_screen
         from .telemetry import profile_observed
@@ -1083,7 +1089,21 @@ class ConsoleRuntime:
             return 'Reabertura interrompida; vídeo e controle devolvidos ao jogador.'
 
     def _cloud_enabled(self, t):
-        return t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False)
+        return t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False) is True
+
+    def ps5_launch_readiness(self, t):
+        """Configuração independente; 'configured' não atesta login, jogo ou perfil.
+
+        Não consulta Sony nem deduz a identidade cloud da associação Remote Play.
+        """
+        if t.platform != 'PS5':
+            return dict(presence='unsupported', cloud='unsupported', profile_proof='unsupported')
+        return dict(
+            presence=('disabled' if getattr(self.cfg, 'ps5_app_presence_enabled', False) is not True
+                      else 'configured' if t.psn_account_id else 'unavailable'),
+            cloud=('disabled' if not self._cloud_enabled(t)
+                   else 'configured' if t.psn_account_id and t.ps5_cloud_duid else 'unavailable'),
+            profile_proof='unavailable' if self.cfg.screen_guard_enabled else 'disabled')
 
     def _cloud_authorized(self, j, game):
         with self._lock:
@@ -1110,11 +1130,24 @@ class ConsoleRuntime:
             self._cloud_launcher(t).check_pending()
         except CloudLaunchError as error:
             self._cloud_failure(j, error)
+        j.data['ps5_readiness'] = self.ps5_launch_readiness(t)
+        if self.cfg.screen_guard_enabled:
+            # Sem prova PS5 dentro do jogo: não substituir cloud por navegação
+            # protegida apenas pelo OCR PS4, nem desligar a guarda para prosseguir.
+            self._cloud_failure(j, CloudLaunchError('profile_proof_unavailable'))
 
     def _cloud_failure(self, j, error):
         j.data['cloud_launch'] = error.reason
         if error.blocked_until is not None:
             j.data['cloud_blocked_until'] = error.blocked_until
+            from datetime import datetime, timezone
+            until = datetime.fromtimestamp(error.blocked_until, timezone.utc).astimezone()
+            raise Fail(
+                'Não foi possível confirmar se o jogo abriu no PS5. '
+                'A equipe deve verificar a tela do console. '
+                f'As tentativas automáticas estão suspensas até {until:%d/%m/%Y às %H:%M} '
+                '(horário local). Aguarde esse horário antes de tentar novamente.'
+            ) from None
         raise Fail(str(error)) from None
 
     def _save_cloud_diagnostic(self, reason, image):
@@ -1229,14 +1262,13 @@ class ConsoleRuntime:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
         from .standard_flow import FlowError, PS5FlowError, open_game
-        # A prova existente de perfil não confirma PS5 dentro do jogo. Manter o
-        # preparo protegido atual, sem POST, até existir uma prova compatível.
-        cloud_enabled = (t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False)
+        # O preflight recusa explicitamente a combinação com guarda sem prova PS5.
+        cloud_enabled = (t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False) is True
                          and not self.cfg.screen_guard_enabled
                          and bool(game.get('title_id') or game.get('detect')))
         lan = System(t, self.d.discover) if (t.local_host or t.direct) else None
         state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None, lan)
-        app_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_app_presence_enabled', False)
+        app_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_app_presence_enabled', False) is True
         app = None
         references = []
         if app_enabled:
@@ -1296,6 +1328,27 @@ class ConsoleRuntime:
                 app = app or AppPresence(t.psn_account_id)
                 launcher = self._cloud_launcher(t, app)
                 last_rejection = [None, None]
+                generation = self.video_generation
+                identity = self._connection_identity(t)
+                cloud_duid = t.ps5_cloud_duid
+                last_frame = [None]
+
+                def authorized():
+                    with self._lock:
+                        lease_valid = getattr(self, 'operational_lease_valid', None)
+                        return (self._cloud_enabled(t) and not self.cfg.screen_guard_enabled
+                                and self.video_generation == generation
+                                and self._connection_identity(t) == identity
+                                and t.ps5_cloud_duid == cloud_duid
+                                and (lease_valid is None or lease_valid())
+                                and self._cloud_authorized(j, game))
+
+                def frame_ok():
+                    # frame.ok sozinho também aceita um último quadro congelado.
+                    stamp = getattr(self.link, 'last_video_at', 0.0)
+                    fresh = self._fresh_screen() and (last_frame[0] is None or stamp > last_frame[0])
+                    last_frame[0] = stamp
+                    return fresh and authorized()
 
                 def diagnostic(reason, image):
                     last_rejection[:] = [reason, image]
@@ -1303,9 +1356,9 @@ class ConsoleRuntime:
                 try:
                     p = launcher.open(str(game.get('title_id') or ''),
                         reservation_id=j.reservation_id or f'recognize-{j.started}',
-                        authorized=lambda: self._cloud_authorized(j, game),
+                        authorized=authorized,
                         observe=lambda: ps5_cloud_observation(app, normalize_title(game.get('title_id') or ''), title,
-                            screen, lambda: self.link.frame().ok, safe_screen=self.cfg.screen_guard_enabled,
+                            screen, frame_ok, safe_screen=self.cfg.screen_guard_enabled,
                             verify_profile=lambda: self._verify_menu_profile(t),
                             require_name=game.get('detect') is True, diagnostic=diagnostic), progress=progress)
                 except CloudLaunchError as error:
@@ -1314,6 +1367,8 @@ class ConsoleRuntime:
                         self._save_cloud_diagnostic(reason or 'inconclusivo', image)
                     self._cloud_failure(j, error)
                 if p is not None:
+                    if not authorized():
+                        self._cloud_failure(j, CloudLaunchError('unauthorized', sent=True))
                     r = FlowResult(p.title_id, p.title_name or title, 'cloud PS5', 0,
                                    'PS5 aberto pelo código; presença e tela confirmadas.',
                                    [{'title_id': p.title_id, 'title_name': p.title_name}], 'psn+tela', '')
@@ -1359,6 +1414,8 @@ class ConsoleRuntime:
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
         if app_enabled or (cloud_enabled and r.path == 'cloud PS5'):
             j.data.update(confirmation_source=r.confirmation_source, fallback_reason=r.fallback_reason)
+        if cloud_enabled:
+            j.data['ps5_readiness'] = self.ps5_launch_readiness(t)
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
             self._sleep(8)                      # o jogo sai da tela preta de carregamento

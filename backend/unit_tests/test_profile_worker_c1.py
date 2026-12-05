@@ -7,7 +7,8 @@ from app import worker
 
 
 @pytest.mark.parametrize('raise_error', [True, False])
-def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypatch, raise_error):
+@pytest.mark.parametrize('cleanup_error', [True, False])
+def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypatch, raise_error, cleanup_error, caplog):
     connection = Mock()
     connection.execute.return_value.fetchall.return_value = []
     @contextmanager
@@ -18,6 +19,8 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
         yield True
     monkeypatch.setattr(worker, 'tx', transaction)
     monkeypatch.setattr(worker, '_tick_lock', tick_lock)
+    monkeypatch.setattr(worker.operational_leases, 'recover_preparations',
+                        Mock(side_effect=RuntimeError('token=segredo') if cleanup_error else None))
     def failed(*args):
         if raise_error:
             raise RuntimeError('Falha sintética no levantamento dos prazos')
@@ -47,5 +50,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
         assert out['profile_deadlines_failed'] == 2
     assert out['consoles_prepared'] == out['sessions_started'] == 1
     assert out['refunds_dispatched'] == out['reconciled'] == 0
+    assert out.get('preparation_cleanup_error', False) is cleanup_error
+    assert 'segredo' not in caplog.text
     prepare.assert_called_once()
     start.assert_called_once()

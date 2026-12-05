@@ -34,12 +34,14 @@ class Database:
     def __init__(self):
         self.db = sqlite3.connect(':memory:')
         self.db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
+        self.db.create_function('btrim', 1, lambda value: None if value is None else str(value).strip())
         self.queries = []
         self.db.executescript('''
             create table consoles (id text, code text, name text, platform_id text, owner_user_id text,
                 operating_starts_at text, operating_ends_at text, deleted_at text, is_published bool, status text);
             create table console_connection_configs (console_id text, method text, validated_at text);
             create table owner_console_rates (console_id text, paused bool);
+            create table users (id text, username text, deleted_at text);
             create table console_game_assignments (id text, console_id text, game_id text, status text, ends_at text);
             create table game_launch_scripts (console_id text, game_id text, title_id text,
                 detection_approved_at text, detection_submitted_at text, detection_notes text);

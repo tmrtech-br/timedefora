@@ -45,9 +45,9 @@ def platform_world(selected_world):
     return {**selected_world, 'owner': {'id': None}}
 
 
-def token(conn, w, duid=DUID, *, expires=None):
+def token(conn, w, duid=DUID, *, expires=None, display_name=None):
     c, a = discovery._context(conn, w['console']['id'], w['account']['id'], w['owner']['id'])
-    return security.encrypt(json.dumps({'purpose': 'ps5-discovery-v1', 'binding': discovery._binding(c, a),
+    return security.encrypt(json.dumps({'display_name': display_name, 'purpose': 'ps5-discovery-v1', 'binding': discovery._binding(c, a),
                                        'expires': expires or int(time.time()) + 300, 'duid': duid}))
 
 
@@ -55,6 +55,19 @@ def persist(w, destination='configuration', **kwargs):
     with tx() as conn:
         return service.persist_selection(token(conn, w, **kwargs), w['console']['id'], w['account']['id'],
                                          owner_user_id=w['owner']['id'], destination=destination, conn=conn)
+
+
+@pytest.mark.parametrize('name', ['Sala', None])
+def test_saved_display_name_roundtrip_without_private_fields(selected_world, name):
+    w = selected_world
+    result = persist(w, display_name=name)
+    with tx() as conn:
+        row = one(conn, 'select display_name from ps5_console_selections where id=%s', (result['selection_id'],))
+        assert row['display_name'] == name
+        summary = service.selection_summary(conn, w['console']['id'], result['selection_id'], w['account']['id'])
+    assert summary == {'ps5_selection_id': result['selection_id'], 'ps5_display_name': name}
+    assert DUID not in str(summary)
+    assert set(summary) == {'ps5_selection_id', 'ps5_display_name'}
 
 
 def sibling(w, *, same_physical=True, owner=None):
@@ -87,7 +100,8 @@ def test_upgrade_074_and_idempotence_in_disposable_database(monkeypatch):
                                    (platform,)).fetchone()[0]
                 conn.execute("insert into console_connection_configs(console_id,method,network_route) values (%s,'remote_play_native','lan')", (cid,))
                 before = conn.execute('select physical_device_id from consoles where id=%s', (cid,)).fetchone()
-            assert migrate.migrate(dsn, verbose=False) == [MIGRATION.name, '076_operational_leases.sql']
+            assert migrate.migrate(dsn, verbose=False) == [MIGRATION.name, '076_operational_leases.sql', '077_ps5_selection_display_name.sql',
+                                                           '078_ps_app_link_authorizations.sql']
             with psycopg.connect(dsn) as conn:
                 conn.execute(MIGRATION.read_text(encoding='utf-8'))
                 assert conn.execute('select physical_device_id from consoles where id=%s', (cid,)).fetchone() == before

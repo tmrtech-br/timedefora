@@ -1,0 +1,103 @@
+/** MEL-0062: atraso em teste, desligado por padrão; mouse direto ligado por padrão.
+ *  Ligar: ?atraso=40 (buffer de vídeo em ms) e ?mousedireto=1. Desligar: ?atraso=off e ?mousedireto=off.
+ *  Separação A/V ligada por padrão; ?semsinc=off desliga e grava a escolha;
+ *  ?semsinc=1 volta a separar os stream ids de áudio/vídeo no SDP.
+ *  A escolha fica gravada neste navegador. */
+export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean };
+
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+const JITTER = 'lp_tuning_atraso';
+const RAW = 'lp_tuning_mousedireto';
+const SEPARATE_AUDIO = 'lp_tuning_semsinc';
+
+export function readTuning(search: string, store: Store | null): Tuning {
+  const query = new URLSearchParams(search);
+  const read = (param: string, key: string, persistOff = false) => {
+    const value = query.get(param);
+    try {
+      if (value === 'off' && !persistOff) store?.removeItem(key);
+      else if (value !== null) store?.setItem(key, value);
+      return value === 'off' && !persistOff ? null : value ?? store?.getItem(key) ?? null;
+    } catch { return value === 'off' && !persistOff ? null : value; }   // armazenamento indisponível
+  };
+  const jitter = read('atraso', JITTER);
+  const ms = jitter === null || jitter.trim() === '' ? NaN : Number(jitter);
+  const separateAudio = read('semsinc', SEPARATE_AUDIO, true);
+  const rawMouse = read('mousedireto', RAW, true);
+  return {
+    jitterMs: ms >= 0 && ms <= 1000 ? ms : null,
+    rawMouse: rawMouse === null || rawMouse === '1',
+    separateAudio: separateAudio === null || separateAudio === '1',
+  };
+}
+
+export function currentTuning(): Tuning {
+  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false };
+  let store: Store | null = null;
+  try { store = window.localStorage; } catch { /* navegação privada */ }
+  return readTuning(window.location.search, store);
+}
+
+/** Experimento de sincronismo: separa apenas stream ids compartilhados com vídeo.
+ * Preserva track ids, SSRCs, cname, BUNDLE e os separadores de linha originais. */
+export function separateAudioMsid(sdp: string, enabled: boolean): string {
+  if (!enabled) return sdp;
+  const lines = sdp.split(/(\r\n|\n|\r)/);
+  const msid = /^(a=(?:ssrc:\d+[ \t]+)?msid:)([^ \t\r\n]+)/;
+  const used = new Set<string>();
+  const videoIds = new Set<string>();
+  let media = '';
+  for (const line of lines) {
+    if (line.startsWith('m=')) media = line.slice(2).split(/[ \t]/)[0];
+    const id = line.match(msid)?.[2];
+    if (id) {
+      used.add(id);
+      if (media === 'video') videoIds.add(id);
+    }
+    if (/^a=msid-semantic:[ \t]*WMS(?:[ \t]|$)/.test(line)) {
+      line.trim().split(/[ \t]+/).slice(1).forEach(token => used.add(token));
+    }
+  }
+  const replacements = new Map<string, string>();
+  media = '';
+  const rewritten = lines.map(line => {
+    if (line.startsWith('m=')) media = line.slice(2).split(/[ \t]/)[0];
+    if (media !== 'audio') return line;
+    return line.replace(msid, (match, prefix: string, id: string) => {
+      if (id === '-' || !videoIds.has(id)) return match;
+      let replacement = replacements.get(id);
+      if (!replacement) {
+        replacement = 'lp-semsinc-audio';
+        let suffix = 1;
+        while (used.has(replacement)) replacement = `lp-semsinc-audio-${suffix++}`;
+        used.add(replacement);
+        replacements.set(id, replacement);
+      }
+      return prefix + replacement;
+    });
+  });
+  if (!replacements.size) return sdp;
+  // WMS explícito precisa anunciar também os novos streams; WMS * já os inclui.
+  return rewritten.map(line => {
+    if (!/^a=msid-semantic:[ \t]*WMS(?:[ \t]|$)/.test(line)) return line;
+    if (line.trim().split(/[ \t]+/).includes('*')) return line;
+    return line + ' ' + [...replacements.values()].join(' ');
+  }).join('');
+}
+
+/** Alvo menor para a fila de vídeo/áudio do navegador; sem suporte, não faz nada. */
+export function applyJitterTarget(receiver: unknown, ms: number | null): void {
+  if (ms === null || !receiver || typeof receiver !== 'object' || !('jitterBufferTarget' in receiver)) return;
+  try { (receiver as { jitterBufferTarget: number }).jitterBufferTarget = ms; } catch { /* valor recusado */ }
+}
+
+/** Prende o ponteiro; com `raw`, sem a aceleração do sistema, voltando ao modo comum se não houver suporte. */
+export function lockPointer(element: Element | null, raw: boolean): void {
+  if (!element?.requestPointerLock) return;
+  if (!raw) { element.requestPointerLock(); return; }
+  const request = element.requestPointerLock.bind(element) as (options?: { unadjustedMovement: boolean }) => unknown;
+  try {
+    const result = request({ unadjustedMovement: true });
+    if (result instanceof Promise) result.catch((error: Error) => { if (error.name === 'NotSupportedError') request(); });
+  } catch { request(); }
+}

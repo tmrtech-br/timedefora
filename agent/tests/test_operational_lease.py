@@ -201,3 +201,88 @@ def test_watchdog_actually_requests_periodic_renewal(agent, monkeypatch):
     monkeypatch.setattr(server, 'refresh_once', refresh)
     assert command('stream/status').status_code == 200
     assert called.wait(2)
+
+
+@pytest.mark.parametrize('owner', ['player', 'preparation'])
+def test_expired_diagnostic_cleanup_never_revokes_paid_owner(agent, owner):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    if owner == 'player':
+        r.session_id = 'player'
+    else:
+        r.job = Job('prepare', None, protected=True, reservation_id='paid')
+    link._on = True
+    # O envelope já expirou no backend, mas o watchdog local ainda não venceu.
+    # Assim isolamos o efeito do pedido de recuperação do diagnóstico.
+    expired = {**body, 'diagnostic_only': True, 'operational_lease': {**old, 'expires_at': time.time()-1}}
+    stops = link.stops
+    response = command('disconnect', expired).json()
+    assert not response['ok'] and 'operational_cleanup' not in response['data']
+    assert link.stops == stops and link.running
+    assert 'console' in guard.slots
+    if owner == 'player':
+        assert r.session_id == 'player'
+        r.session_id = None
+    else:
+        assert r.job.is_protected() and not r.job.cancelled.is_set()
+        r.job = None
+
+
+def test_preexisting_expired_diagnostic_can_get_receipt(agent):
+    app, guard, link, old, body, command = agent
+    # Nenhum comando anterior neste processo: simula agente reiniciado.
+    expired = {**body, 'diagnostic_only': True, 'operational_lease': {**old, 'expires_at': time.time()-100}}
+    response = command('disconnect', expired).json()
+    assert response['ok']
+    assert response['data']['operational_cleanup'] == {'generation': old['generation'], 'binding': old['binding']}
+    assert not guard.slots
+    assert command('stream/status', {**body, 'operational_lease': {**old, 'generation': 2}}).status_code == 200
+
+
+@pytest.mark.parametrize('owner', ['player', 'other_preparation', 'same_preparation'])
+def test_expired_preparation_cleanup_is_scoped_before_expiry_handling(agent, owner):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    if owner == 'player':
+        r.session_id = 'player'
+    else:
+        r.job = Job('prepare', None, protected=True,
+                    reservation_id='target' if owner == 'same_preparation' else 'other')
+    link._on = True
+    stops = link.stops
+    expired = {**body, 'preparation_only': True, 'reservation_id': 'target', 'session_id': '',
+               'standby': False, 'operational_lease': {**old, 'expires_at': time.time()-1}}
+    guard.slots['console']['deadline'] = time.monotonic()-1
+    response = command('stream/stop', expired).json()
+    if owner == 'same_preparation':
+        assert response['ok'] and response['data']['operational_cleanup']['generation'] == old['generation']
+        assert not link.running and not guard.slots
+        # Uma tentativa posterior consegue adquirir a próxima geração.
+        assert command('stream/status', {**body, 'operational_lease': {**old, 'generation': 2}}).status_code == 200
+    else:
+        assert not response['ok'] and 'operational_cleanup' not in response['data']
+        assert link.stops == stops and link.running
+        if owner == 'player':
+            assert r.session_id == 'player'
+        else:
+            assert not r.job.cancelled.is_set()
+        r.session_id, r.job = None, None
+
+
+def test_old_preparation_cleanup_preserves_successor_generation(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    assert command('disconnect').json()['ok']
+    new = {**body, 'operational_lease': {**old, 'generation': 2}}
+    assert command('stream/status', new).status_code == 200
+    r = app.state.runtimes['console']
+    r.session_id, link._on = 'successor', True
+    response = command('stream/stop', {**body, 'preparation_only': True,
+                                      'reservation_id': 'old', 'standby': False}).json()
+    assert r.session_id == 'successor' and link.running
+    assert guard.slots['console']['grant']['generation'] == 2
+    r.session_id = None

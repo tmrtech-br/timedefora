@@ -1,0 +1,150 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+const source = fs.readFileSync(path.join(__dirname, '../src/lib/tuning.ts'), 'utf8');
+const context = { exports: {}, URLSearchParams, Promise };
+vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, context);
+const { readTuning, currentTuning, applyJitterTarget, lockPointer } = context.exports;
+
+function store() {
+  const data = new Map();
+  return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+}
+const plain = value => ({ ...value });
+
+test('MEL-0062: atraso e mouse mantêm seus padrões e persistência', () => {
+  const s = store();
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true });
+  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true });
+  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true });
+  assert.equal(readTuning('?atraso=abc', s).jitterMs, null);
+  assert.equal(readTuning('?atraso=9999', s).jitterMs, null);
+});
+
+test('MEL-0062: alvo do buffer só é aplicado quando ligado e suportado', () => {
+  const receiver = { jitterBufferTarget: null };
+  applyJitterTarget(receiver, null);
+  assert.equal(receiver.jitterBufferTarget, null);
+  applyJitterTarget(receiver, 40);
+  assert.equal(receiver.jitterBufferTarget, 40);
+  const old = {};
+  applyJitterTarget(old, 40);
+  assert.deepEqual(Object.keys(old), []);
+});
+
+test('MEL-0062: mouse direto volta ao modo comum sem suporte', async () => {
+  const calls = [];
+  const element = { requestPointerLock: options => {
+    calls.push(options ? 'direto' : 'comum');
+    if (options) { const e = new context.Promise((_, no) => no({ name: 'NotSupportedError' })); return e; }
+  } };
+  vm.runInContext('0', context);
+  lockPointer(element, false);
+  lockPointer(element, true);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(calls, ['comum', 'direto', 'comum']);
+});
+
+test('MEL-0062: separação A/V padrão, off persistido e reativação', () => {
+  const s = store();
+  assert.equal(readTuning('', s).separateAudio, true);
+  s.setItem('lp_tuning_semsinc', '1');
+  assert.equal(readTuning('', s).separateAudio, true);
+  assert.equal(readTuning('?semsinc=off', s).separateAudio, false);
+  assert.equal(s.getItem('lp_tuning_semsinc'), 'off');
+  assert.equal(readTuning('', s).separateAudio, false);
+  assert.equal(readTuning('?semsinc=1', s).separateAudio, true);
+  assert.equal(s.getItem('lp_tuning_semsinc'), '1');
+  assert.equal(readTuning('', s).separateAudio, true);
+});
+
+test('MEL-0062: sem armazenamento mantém padrão e respeita URL', () => {
+  const blocked = {
+    getItem() { throw new Error('blocked'); },
+    setItem() { throw new Error('blocked'); },
+    removeItem() { throw new Error('blocked'); },
+  };
+  for (const s of [null, blocked]) {
+    assert.equal(readTuning('', s).separateAudio, true);
+    assert.equal(readTuning('?semsinc=off', s).separateAudio, false);
+    assert.equal(readTuning('?semsinc=1', s).separateAudio, true);
+  }
+});
+
+test('MEL-0062: currentTuning seguro em SSR e navegação privada', () => {
+  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false });
+  context.window = {
+    location: { search: '' },
+    get localStorage() { throw new Error('blocked'); },
+  };
+  try {
+    assert.equal(currentTuning().separateAudio, true);
+    context.window.location.search = '?semsinc=off';
+    assert.equal(currentTuning().separateAudio, false);
+    context.window.location.search = '?semsinc=1';
+    assert.equal(currentTuning().separateAudio, true);
+  } finally {
+    delete context.window;
+  }
+});
+
+
+test('MEL-0062: mouse direto padrão, off persistido e reativação', () => {
+  const s = store();
+  assert.equal(readTuning('', s).rawMouse, true);
+  assert.equal(readTuning('?mousedireto=off', s).rawMouse, false);
+  assert.equal(s.getItem('lp_tuning_mousedireto'), 'off');
+  assert.equal(readTuning('', s).rawMouse, false);
+  assert.equal(readTuning('?mousedireto=1', s).rawMouse, true);
+  assert.equal(s.getItem('lp_tuning_mousedireto'), '1');
+  assert.equal(readTuning('', s).rawMouse, true);
+  for (const value of ['0', 'true', '', '2']) {
+    assert.equal(readTuning(`?mousedireto=${value}`, s).rawMouse, false);
+    assert.equal(readTuning('', s).rawMouse, false);
+  }
+});
+
+test('MEL-0062: mouse direto sem armazenamento respeita URL e padrão', () => {
+  const blocked = {
+    getItem() { throw Error('blocked'); },
+    setItem() { throw Error('blocked'); },
+    removeItem() { throw Error('blocked'); },
+  };
+  for (const s of [null, blocked]) {
+    assert.equal(readTuning('', s).rawMouse, true);
+    assert.equal(readTuning('?mousedireto=off', s).rawMouse, false);
+    assert.equal(readTuning('?mousedireto=1', s).rawMouse, true);
+  }
+  context.window = {
+    location: { search: '' },
+    get localStorage() { throw Error('blocked'); },
+  };
+  try {
+    assert.equal(currentTuning().rawMouse, true);
+    context.window.location.search = '?mousedireto=off';
+    assert.equal(currentTuning().rawMouse, false);
+    context.window.location.search = '?mousedireto=1';
+    assert.equal(currentTuning().rawMouse, true);
+  } finally { delete context.window; }
+});
+
+test('MEL-0062: mouse direto aceita API antiga e fallback síncrono', () => {
+  for (const throws of [false, true]) {
+    const calls = [];
+    const element = { requestPointerLock(options) {
+      assert.equal(this, element);
+      calls.push(options ? 'direto' : 'comum');
+      if (options && throws) throw new TypeError('options unsupported');
+    } };
+    lockPointer(element, true);
+    assert.deepEqual(calls, throws ? ['direto', 'comum'] : ['direto']);
+  }
+  assert.doesNotThrow(() => lockPointer(null, true));
+  assert.doesNotThrow(() => lockPointer({}, true));
+});

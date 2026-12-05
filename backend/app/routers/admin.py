@@ -7,13 +7,13 @@ import re
 import time as time_mod
 import uuid
 from datetime import date, datetime, time, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
+from pydantic import BaseModel, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from ..config import settings
 from ..core import security, timeutil
@@ -702,6 +702,10 @@ def _console_view(conn, c: dict) -> dict:
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
     out['connection'] = jsonable(cfg)
     if cfg:
+        if cfg.get('ps5_selection_id'):
+            out['connection'].pop('ps5_selection_id', None)
+            out['connection'].update(jsonable(connection_config.ps5_selection.selection_summary(
+                conn, c['id'], cfg['ps5_selection_id'], cfg.get('psn_account_id'))))
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
     out['tests'] = jsonable(all_(conn, '''
@@ -937,6 +941,51 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
     return {'ok': True}
 
 
+class ReleaseConsoleIn(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
+
+
+@router.get('/consoles/{cid}/cloud-suspension')
+def cloud_suspension_status(cid: uuid.UUID, p: Principal = Depends(SUPER)):
+    from ..services import cloud_suspension
+    return cloud_suspension.status(cid)
+
+
+@router.post('/consoles/{cid}/cloud-suspension/release')
+def release_cloud_suspension(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
+    from ..services import cloud_suspension
+    return cloud_suspension.release(cid, body.reason, p)
+
+
+@router.post('/consoles/{cid}/release')
+def release_console(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        if not one(conn, 'select id from consoles where id=%s and deleted_at is null', (cid,)):
+            raise not_found('Console não encontrado.')
+        if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,)):
+            raise conflict('active_session', 'Não é possível liberar: há uma sessão de jogo em andamento neste console.')
+        ref = console_ref(conn, cid)
+    try:
+        result = get_adapter(ref.method).disconnect(ref)
+    except AdapterError as error:
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                        details={'actor_user_id': p.user_id, 'result': 'failed',
+                                 'error_code': error.code, 'message': error.message})
+        raise AppError(502, error.code or 'agent_unavailable', error.message or 'Agente indisponível para liberar o console.')
+    if not getattr(result, 'ok', False):
+        msg = getattr(result, 'message', '') or 'O agente não confirmou a liberação do console.'
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                        details={'actor_user_id': p.user_id, 'result': 'failed', 'message': msg})
+        raise AppError(502, 'release_failed', msg)
+    with tx(p.user_id) as conn:
+        audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                    details={'actor_user_id': p.user_id, 'result': 'ok',
+                             'message': result.message, 'simulated': bool(result.simulated)})
+    return {'ok': True, 'message': result.message or 'Console liberado.', 'simulated': bool(result.simulated)}
+
+
 class Ps5DiscoveryIn(BaseModel):
     account_id: uuid.UUID
 
@@ -979,6 +1028,9 @@ class PairIn(BaseModel):
 
 
 def _manual_diagnostic(cid, principal, execute):
+    from ..services import operational_leases
+    if not operational_leases.recover_diagnostics(cid):
+        raise conflict('operation_cleanup_pending', 'Aguarde a limpeza confirmada do diagnóstico anterior.')
     with tx() as conn:
         if not one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,)):
             raise not_found()
@@ -1008,6 +1060,7 @@ def _manual_diagnostic(cid, principal, execute):
             conn.execute("""update console_diagnostic_runs set status=case when status='cancelling' then 'cancelled' else %s end,
                             finished_at=%s, pairing_code_enc=null where id=%s and status in ('running','cancelling')""",
                          (status, timeutil.now(), run['id']))
+        operational_leases.cleanup_diagnostic(run['id'])
 
 
 @router.post('/consoles/{cid}/diagnostics/run-all')
@@ -1022,6 +1075,9 @@ def run_diagnostic_batch(cid: uuid.UUID, body: PairIn | None, p: Principal, on_r
     if run_id is None:
         return _manual_diagnostic(cid, p, lambda claimed: run_diagnostic_batch(
             cid, body, p, on_result, test_type=test_type, run_id=claimed))
+    from ..services import operational_leases
+    if not operational_leases.recover_diagnostics(cid):
+        raise conflict('operation_cleanup_pending', 'Aguarde a limpeza confirmada do diagnóstico anterior.')
     with tx() as conn:
         config = one(conn, '''
             select cfg.method, cfg.network_route from consoles c

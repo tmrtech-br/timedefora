@@ -4,7 +4,7 @@ from threading import Barrier
 
 import pytest
 
-from app.core.db import tx, insert
+from app.core.db import tx, insert, one
 from app.core.errors import AppError
 from app.services import operational_leases as leases
 from app.services.consoles import console_ref
@@ -215,3 +215,24 @@ def test_backend_agent_cleanup_receipt_roundtrip(selected_world, monkeypatch, tm
         with tx() as conn:
             assert conn.execute('select count(*) n from operational_lease_resources').fetchone()['n'] == 0
             assert conn.execute('select released_at from operational_leases').fetchone()['released_at']
+
+
+def test_session_metrics_never_creates_lease(selected_world, monkeypatch):
+    """BUG-0083: a tela consulta métricas depois do fim; isso não pode prender o console."""
+    from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
+    seen = []
+    adapter = NativePsnOrLanRemotePlayAdapter()
+    def fake_call(ref, action, payload=None, **kwargs):
+        seen.append(leases.for_dispatch(ref, action))
+        return {'metrics': {}}
+    monkeypatch.setattr(adapter, '_call', fake_call)
+    with tx() as conn:
+        ref = console_ref(conn, selected_world['console']['id'])
+    adapter.get_metrics(ref, 'sessao-encerrada')
+    assert seen == [None]
+    with tx() as conn:
+        assert not one(conn, 'select 1 from operational_leases where released_at is null')
+    # Com trava existente, a consulta da sessão segue usando a mesma geração.
+    old = leases.for_dispatch(ref, 'connect')
+    adapter.get_metrics(ref, 'sessao-ativa')
+    assert seen[-1]['generation'] == old['generation']

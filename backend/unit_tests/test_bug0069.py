@@ -51,7 +51,8 @@ def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypat
     assert preparation._finish(Conn(), r, p, SimpleNamespace(simulated=False), res, None, now) == ('failed' if deadline_expired else 'pending')
     assert p['attempt_until'] == until
     assert 'tentativas automáticas suspensas' in p['last_message']
-    assert until.isoformat() in p['last_message']
+    assert '03/12/2026 às 15:10' in p['last_message']
+    assert until.isoformat() not in p['last_message']
     if deadline_expired:
         assert failures == [{'completed_attempt': False}]
     else:
@@ -64,7 +65,7 @@ def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypat
         r.update(id='r2', game_id='g2')
         assert preparation._claim(Conn(), 'r2', now) == 'pending'
         assert writes[-1] == (p['last_message'], until, 'p2')
-    assert len(notices) == 1 and until.isoformat() in notices[0]['detalhe']
+    assert len(notices) == 1 and '03/12/2026 às 15:10' in notices[0]['detalhe']
 
 
 def test_pause_expires_and_does_not_confuse_running_attempt():
@@ -106,4 +107,23 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
     result = play.waiting_room('r', background, SimpleNamespace(user_id='u'))
     assert result['preparation']['status'] == 'blocked'
     assert result['preparation']['retry_at'] == until.isoformat()
+    message = result['preparation']['message']
+    assert 'Não foi possível confirmar se o jogo abriu' in message
+    assert 'A equipe deve verificar a tela do console' in message
+    assert '03/12/2026 às 15:10' in message and 'horário local' in message
+    assert 'unconfirmed' not in message and until.isoformat() not in message
     assert not result['can_join'] and background.tasks == []
+
+
+def test_public_cloud_pause_never_exposes_old_raw_message():
+    raw = f'{preparation.CLOUD_PAUSED} até 2026-12-03T18:10:00+00:00 token=segredo'
+    message = preparation.public_message(raw)
+    assert 'Não foi possível confirmar se o jogo abriu' in message
+    assert 'A equipe deve verificar' in message
+    assert 'segredo' not in message and '2026-12-03T' not in message
+
+
+def test_public_cloud_pause_uses_local_date_across_midnight():
+    until = datetime(2026, 12, 5, 1, 10, tzinfo=timezone.utc)
+    message = preparation.public_message(preparation.CLOUD_PAUSED, retry_at=until)
+    assert '04/12/2026 às 22:10 (horário local)' in message

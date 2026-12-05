@@ -34,7 +34,7 @@ export type AdminConsole = { id: string; code: string; name: string; platform_co
   operating_starts_at?: string | null; operating_ends_at?: string | null;
   hours?: { weekday: number; opens_at: string; closes_at: string }[] };
 type Agent = { id: string; name: string; is_simulated: boolean };
-type PsnAccount = { id: string; label: string; agent_id: string; owner_user_id?: string | null; status: string };
+type PsnAccount = { id: string; label?: string; agent_id: string; owner_user_id?: string | null; status: string };
 type Dev = { id: string; agent_id: string; manufacturer: string; model: string; device_identifier?: string; identifier?: string; input_port?: string; used_by_console: string | null; authorized?: boolean };
 type Diagnostic = { id: string; status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed'; test_type?: string; error?: string; results: { test_type: string; result: string; message: string }[] };
 
@@ -267,7 +267,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   }, [c]);
   const m = String(cfg.method || 'unconfigured');
   const selectionContext = `${c.id}/${c.platform_code}/${m}/${cfg.network_route}/${cfg.psn_account_id}/${cfg.agent_id}`;
-  const [optionId, selectOption] = useNativeSelection(selectionContext);
+  const savedContext = `${c.id}/${c.platform_code}/${c.connection.method}/${c.connection.network_route || 'lan'}/${c.connection.psn_account_id || c.owner_requested_psn_account_id || ''}/${c.connection.agent_id || c.owner_onboarding_agent_id || ''}`;
+  const [optionId, selectOption, savedSelection] = useNativeSelection(selectionContext, String(c.connection.ps5_selection_id || ''), savedContext);
   const needsOption = enabled && c.platform_code === 'PS5' && m === 'remote_play_native' && cfg.network_route === 'internet_psn';
   const savedMethod = c.connection.method;
   const queueDiagnostic = (test_type?: string) => {
@@ -319,7 +320,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     if (!body.psn_account_id) body.psn_account_id = null;
     if (c.platform_code === 'PS4' && body.method === 'remote_play_native') body.psn_device_uid = null;
     for (const k of ['agent_id', 'capture_device_id', 'control_adapter_id', 'internal_host', 'console_identifier', 'video_encoder', 'capture_color_space', 'public_host']) if (!body[k]) body[k] = null;
-    const payload = enabled && m === 'remote_play_native' ? nativePayload(c.platform_code, body, optionId) : body;
+    const payload = enabled && m === 'remote_play_native' ? nativePayload(c.platform_code, { ...body, ps5_selection_id: savedSelection }, optionId) : body;
     if (enabled) payload.expected_version = c.connection.version;
     try {
       await put(`/admin/consoles/${c.id}/connection`, payload);
@@ -412,7 +413,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <input maxLength={120} value={String(cfg.console_identifier)} onChange={(e) => set('console_identifier', e.target.value)} /></Field>
           </>}
           {m === 'remote_play_native' && enabled && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin"
-            value={cfg} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
+            value={{ ...cfg, ps5_selection_id: savedSelection, ps5_display_name: c.connection.ps5_display_name }} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
             accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
             lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
               address={String(cfg.internal_host || '')} label="IP / hostname LAN do console" help="Endereço do console na mesma rede do agente."
@@ -422,7 +423,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <option value="lan">Mesma rede (LAN)</option>
               <option value="internet_psn" disabled={c.platform_code !== 'PS4'}>Outra rede (PSN) — PS4</option>
             </select></Field>
-            <Field label="Identificação do console" help="Identificação local do console. Pela PSN, o acesso é feito ao PS4 principal da conta vinculada.">
+            <Field label="Identificação do console" help={c.platform_code === 'PS5' ? 'Identificação local do console PS5.' : 'Identificação local do console. Pela PSN, o acesso é feito ao PS4 principal da conta vinculada.'}>
               <input maxLength={120} value={String(cfg.console_identifier || '')} onChange={(e) => set('console_identifier', e.target.value)} />
             </Field>
             {cfg.network_route === 'lan' ? <>
@@ -432,16 +433,16 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <Field label="Conta PSN do console" help="A conta escolhida precisa estar logada no console."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Seleção automática (comportamento atual)</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
-                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </> : <>
-              <Field label="Conta PSN vinculada" help="Conta que possui o PS4 principal para uso remoto via internet."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
+              <Field label="Conta PSN vinculada" help={c.platform_code === 'PS5' ? 'Conta vinculada ao console PS5.' : 'Conta que possui o PS4 principal para uso remoto via internet.'}><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Selecione uma conta</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
-                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </>}
-              <ConnectionSwitch label="Hibernar ao terminar (rota PSN do PS4)" help="Coloca o PS4 em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
+              <ConnectionSwitch label="Colocar em repouso ao terminar" help="Coloca o console em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
               checked={!!cfg.standby_after_session} onChange={(checked) => set('standby_after_session', checked)} />
             <Field label="Manter acordado se houver reserva em X minutos" help="Tempo em que o console permanece ligado entre reservas próximas."><input type="number" min={0} max={240} value={Number(cfg.keep_awake_minutes ?? 15)} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field>
           </>}
@@ -465,7 +466,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
-        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
+        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId && !savedSelection || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>
@@ -802,7 +803,64 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   </div>;
 }
 
+function CloudSuspension({ console: c, onChange }: {
+  console: { id: string; name: string }; onChange: () => void;
+}) {
+  const path = `/admin/consoles/${c.id}/cloud-suspension`;
+  const suspension = useApi<{ active: boolean; blocked_until: string | null }>(path, 20000);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const { run, msg, busy } = useAction();
+  const until = suspension.data?.blocked_until;
+  const active = !suspension.error && suspension.data?.active && !!until && Date.parse(until) > now;
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const validReason = reason.trim().length >= 10 && reason.trim().length <= 500;
+  async function release() {
+    if (!active || !validReason || busy) return;
+    const ok = await run(async () => {
+      await post(`${path}/release`, { reason: reason.trim() });
+      return true;
+    }, 'Suspensão cloud liberada.');
+    if (ok) {
+      setOpen(false);
+      suspension.setData({ active: false, blocked_until: null });
+      onChange();
+    }
+    void suspension.reload();
+  }
+  const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
+  return <div className="stack">
+    {suspension.error && <span className="small muted" role="status">Suspensão cloud: {suspension.error.message}</span>}
+    {active && <>
+      <span className="small">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
+      <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
+    </>}
+    {!open && msg}
+    {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>
+      <div className="stack">
+        <Alert inline kind="warn">Confira o console antes de liberar: o envio pela nuvem pode ter sido executado sem confirmação.</Alert>
+        <p>Abertura pela nuvem suspensa até {localUntil} (horário local). Confirma a liberação?</p>
+        {!active && <Alert inline kind="warn">A suspensão expirou ou não pôde ser confirmada. Consulte novamente.</Alert>}
+        <Field label="Motivo da liberação da suspensão" required>
+          <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <div className="row">
+          <button type="button" className="btn primary" disabled={busy || !active || !validReason} onClick={() => void release()}>Confirmar liberação da suspensão</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
+        </div>
+        {msg}
+      </div>
+    </Modal>}
+  </div>;
+}
+
 export default function Consoles({ registration = false }: { registration?: boolean }) {
+  const { me } = useAuth();
+  const isSuperadmin = Boolean(me?.roles.includes('superadmin'));
   const list = useApi<AdminConsole[]>('/admin/consoles', 20000);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminConsole | null>(null);
@@ -821,12 +879,32 @@ export default function Consoles({ registration = false }: { registration?: bool
     if (ok) { if (sel === delC.id) { setSel(null); setDetail(null); } setDelC(null); list.reload(); }
   }
   const askDelete = (x: { id: string; code: string; name: string }) => { setDelTyped(''); setDeleteReason(''); setDelC(x); };
+  const [releaseC, setReleaseC] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [releaseReason, setReleaseReason] = useState('');
+  const release_ = useAction();
+  async function confirmRelease() {
+    if (!releaseC || releaseReason.trim().length < 10) return;
+    const ok = await release_.run(
+      async () => {
+        await post(`/admin/consoles/${releaseC.id}/release`, { reason: releaseReason.trim() });
+        return true;
+      },
+      `Console ${releaseC.name} liberado.`,
+    );
+    if (ok) {
+      if (detail && detail.id === releaseC.id) void load(releaseC.id);
+      setReleaseC(null);
+      list.reload();
+    }
+  }
+  const askRelease = (x: { id: string; code: string; name: string }) => { setReleaseReason(''); setReleaseC(x); };
   useEffect(() => { if (sel) load(sel); }, [sel]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
       {msg}
       {!delC && del_.msg}
+      {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
       <section className="card"><h2>Consoles cadastrados</h2><DataTable rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
@@ -835,6 +913,8 @@ export default function Consoles({ registration = false }: { registration?: bool
         ['Ações', (r) => <div className="row">
           <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
           <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
+          {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
+          {isSuperadmin && r.platform_code === 'PS5' && <CloudSuspension console={{ id: String(r.id), name: String(r.name) }} onChange={() => { void list.reload(); }} />}
           <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
@@ -855,6 +935,20 @@ export default function Consoles({ registration = false }: { registration?: bool
             <div className="row"><button className="btn danger" disabled={del_.busy || delTyped !== delC.code || deleteReason.trim().length < 3} onClick={confirmDelete}>Excluir console</button>
               <button className="btn" onClick={() => setDelC(null)}>Cancelar</button></div>
             {del_.msg}
+          </div>
+        </Modal>)}
+      {releaseC && (
+        <Modal title="Liberar console" onClose={() => setReleaseC(null)}>
+          <div className="stack">
+            <p style={{ margin: 0 }}>Confirmar liberação de conexão e trava operacional de <b>{releaseC.name}</b> ({releaseC.code})? Só prossegue se não houver sessão de jogo em andamento e se o agente confirmar o encerramento.</p>
+            <Field label="Motivo da liberação (10 a 500 caracteres)" required>
+              <textarea minLength={10} maxLength={500} value={releaseReason} onChange={(e) => setReleaseReason(e.target.value)} />
+            </Field>
+            <div className="row">
+              <button type="button" className="btn primary" disabled={release_.busy || releaseReason.trim().length < 10} onClick={confirmRelease}>Confirmar liberação</button>
+              <button type="button" className="btn" disabled={release_.busy} onClick={() => setReleaseC(null)}>Cancelar</button>
+            </div>
+            {release_.msg}
           </div>
         </Modal>)}
     </div>

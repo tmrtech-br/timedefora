@@ -16,7 +16,7 @@ SYSTEM_PHRASES = (
 )
 
 
-def classify_screen(lines: list[str], expected_title: str) -> str:
+def classify_screen(lines: list[str], expected_title: str, *, platform: str = 'PS4') -> str:
     """Assinaturas completas têm precedência sobre o título atrás de um aviso.
 
     Ausência de título não prova tela de sistema: cutscene/loading são desconhecidos.
@@ -35,7 +35,9 @@ def classify_screen(lines: list[str], expected_title: str) -> str:
     if ('menu rapido' in normalized and normalized & {'energia', 'fechar aplicativo'}) or (
             {'trofeus', 'configuracoes', 'energia'} <= normalized):
         return 'TELA_DE_SISTEMA'
-    if any(ps4_home_screen(line, lines) for line in lines):
+    # PS5 tem prova espacial própria da home em ps5_screen. A ação "Iniciar"
+    # isolada da heurística PS4 também aparece na configuração de um jogo PS5.
+    if platform == 'PS4' and any(ps4_home_screen(line, lines) for line in lines):
         return 'TELA_DE_SISTEMA'
     title = normalize(expected_title)
     if title and re.search(r'(?<!\w)' + re.escape(title) + r'(?!\w|\s+\d)', text):

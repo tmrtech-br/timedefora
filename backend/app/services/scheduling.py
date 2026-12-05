@@ -77,10 +77,35 @@ def game_sellable(conn, game: dict) -> None:
         raise AppError(409, 'not_licensed', 'Este jogo ainda não está liberado para exploração comercial.')
 
 
+PLATFORM_OWNER_LABEL = 'Time de Fora'
+MULTIPLE_OWNERS_LABEL = 'Vários proprietários'
+
+
+def console_owner_label(console: dict) -> str | None:
+    """Nome público do proprietário de um console; nunca expõe IDs nem dados pessoais."""
+    if console.get('owner_user_id') is None:
+        return PLATFORM_OWNER_LABEL
+    username = (console.get('owner_username') or '').strip()
+    return username or None
+
+
+def game_owner_label(consoles: list[dict]) -> str | None:
+    """Resumo público de proprietário para o card do jogo a partir dos consoles elegíveis."""
+    if not consoles:
+        return None
+    distinct_owners = {str(c['owner_user_id']) if c.get('owner_user_id') is not None else None for c in consoles}
+    if len(distinct_owners) > 1:
+        return MULTIPLE_OWNERS_LABEL
+    return console_owner_label(consoles[0])
+
+
 def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> list[dict]:
     """Consoles publicados, validados e online que possuem vínculo ativo do jogo ainda não encerrado."""
-    q = f"""select c.id, c.code, c.name, c.platform_id, c.owner_user_id, c.operating_starts_at, c.operating_ends_at from consoles c
+    q = f"""select c.id, c.code, c.name, c.platform_id, c.owner_user_id, c.operating_starts_at, c.operating_ends_at,
+                   nullif(btrim(u.username), '') owner_username
+           from consoles c
            join console_connection_configs cfg on cfg.console_id=c.id
+           left join users u on u.id=c.owner_user_id and u.deleted_at is null
            where c.deleted_at is null and c.is_published and c.status='online' and cfg.validated_at is not null
              and cfg.method <> 'unconfigured'
              and (c.owner_user_id is null or exists (
@@ -824,7 +849,8 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None) -> di
         nxt = next((w for w in windows if w['starts_at'] > n), None)
         platform_rate = st['booking_rate_cents_per_minute'] and c['owner_user_id'] is None
         maximum = MAX_PRICE_CENTS // platform_rate if platform_rate else game['max_minutes']
-        info = {'console_id': str(c['id']), 'console_name': c['name'], 'console_code': c['code'], 'messages': [],
+        info = {'console_id': str(c['id']), 'console_name': c['name'], 'console_code': c['code'],
+                'owner_label': console_owner_label(c), 'messages': [],
                 'current_window': None, 'next_window': None, 'packages': []}
         info['scheduled_windows'] = []
         scheduled_lead = _ceil_minute(n + timedelta(minutes=int(st['scheduled_lead_minutes'])))

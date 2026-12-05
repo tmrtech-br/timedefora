@@ -156,6 +156,67 @@ async function setupMocks(page: Page, mode: 'high_latency' | 'poor') {
   });
 }
 
+test('BUG-0082: preparando com mensagem não exibe aviso intermediário na sala', async ({ page }) => {
+  await setupMocks(page, 'high_latency');
+  const message = 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.';
+  await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+    ...makeWaitingRoom(),
+    status: 'confirmed',
+    starts_at: NOW,
+    preparation: { status: 'pending', message, deadline_at: '2026-12-01T15:03:00Z' },
+  } }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByRole('status')).toHaveText('Preparando o jogo no console');
+  await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Começar a jogar', exact: true })).toHaveCount(0);
+});
+
+test('BUG-0079: falha final exibe motivo seguro fora da sala de espera', async ({ page }) => {
+  await setupMocks(page, 'high_latency');
+  const message = 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.';
+  await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+    ...makeWaitingRoom(),
+    status: 'needs_resolution',
+    starts_at: NOW,
+    preparation: { status: 'failed', message, deadline_at: '2026-12-01T15:03:00Z' },
+  } }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Começar a jogar', exact: true })).toHaveCount(0);
+});
+
+test('BUG-0082: prazo vencido exibe aviso final e botões de sair e suporte', async ({ page }) => {
+  await setupMocks(page, 'high_latency');
+  const message = 'Conectando ao console pelo Remote Play.';
+  await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+    ...makeWaitingRoom(),
+    status: 'confirmed',
+    starts_at: NOW,
+    preparation: { status: 'pending', message, deadline_at: '2026-12-01T14:59:00Z' },
+  } }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByText('O prazo para preparar o console terminou. Seus minutos de jogo não começaram. Você já pode sair da sala.')).toBeVisible();
+  await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Voltar para sessões', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Abrir suporte', exact: true })).toBeVisible();
+});
+
+test('BUG-0079: falha recebida pelo polling mantém o motivo visível', async ({ page }) => {
+  await setupMocks(page, 'high_latency');
+  let failed = false;
+  const message = 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.';
+  await page.route(`**/api/reservations/${RES_ID}/waiting-room`, (route) => route.fulfill({ json: {
+    ...makeWaitingRoom(), starts_at: NOW, status: failed ? 'needs_resolution' : 'confirmed',
+    preparation: { status: failed ? 'failed' : 'pending', message: failed ? message : '',
+      deadline_at: '2026-12-01T15:03:00Z' },
+  } }));
+  await page.goto(`/sessoes/${RES_ID}`);
+  await expect(page.getByRole('status')).toContainText('Preparando o jogo no console');
+  failed = true;
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}$`));
+});
+
 for (const beforeStart of [true, false]) {
   test(`BUG-0069: bloqueio cloud mostra prazo sem repetir preparo (antes do início=${beforeStart})`, async ({ page }) => {
     await setupMocks(page, 'high_latency');
@@ -175,15 +236,15 @@ for (const beforeStart of [true, false]) {
       },
     } }));
     await page.goto(`/sessoes/${RES_ID}`);
-    const warning = page.getByText(/Tentativas automáticas suspensas até/);
-    await expect(warning).toContainText('01/12/2026, 12:10');
+    await expect(page.getByText(/Tentativas automáticas suspensas/)).toHaveCount(0);
+    await expect(page.getByText(/Abertura inconclusiva/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Preparação pausada', exact: true })).toBeDisabled();
-    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText('Abertura inconclusiva. Preparação pausada');
+    if (!beforeStart) await expect(page.locator('p[role="status"]')).toHaveText('Preparando o jogo no console');
     await expect(page.locator('.waiting-card-countdown > div[aria-hidden="true"]')).toHaveCount(0);
     // Avança além de dois ciclos de polling: consultar estado não deve disparar POST.
     await page.clock.install();
     await page.clock.fastForward(7000);
-    await expect(warning).toBeVisible();
+    await expect(page.getByText(/Tentativas automáticas suspensas/)).toHaveCount(0);
     expect(writes).toEqual([]);
   });
 }

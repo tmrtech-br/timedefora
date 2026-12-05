@@ -34,16 +34,17 @@ def prepare_session(conn, r: dict) -> dict:
     # Serializa a liberação do console com a troca da configuração de conexão.
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
+    from .ps5_psn import require_room_admission
+    ref = console_ref(conn, r['console_id'])
+    require_room_admission(conn, ref, s['id'] if s else None)
     if s:
         if s.get('profile_guard_enabled'):
             if s.get('profile_interrupted_at') or s.get('console_down_since'):
                 raise conflict('profile_interrupted', 'Sessão interrompida pela proteção de perfil. Aguarde a equipe.')
-            ref = console_ref(conn, r['console_id'])
             check = profile_guard.preparation_proof(conn, r['id'], ref, active=s['status'] == 'active')
             if check['generation'] != s['profile_generation'] or check['profile_version'] != s['profile_version']:
                 raise conflict('profile_unconfirmed', 'O preparo pertence a outra geração da sessão.')
         return s
-    ref = console_ref(conn, r['console_id'])
     proof = profile_guard.preparation_proof(conn, r['id'], ref) if profile_guard.enabled(ref) else None
     # Relê a reserva: a preparação pode ter empurrado o fim (o tempo só conta com o console pronto).
     r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
@@ -252,6 +253,11 @@ def _continue_with_next(conn, s: dict, n):
     """
     if s.get('profile_guard_enabled'):
         return None  # outra reserva exige preparo próprio; prova não é transferível entre sessões
+    if s.get('adapter_method') == 'remote_play_native':
+        ref = console_ref(conn, s['console_id'])
+        if (ref.platform_code == 'PS5' and ref.settings.get('network_route') == 'internet_psn'
+                and get_settings(conn).get('ps5_psn_enabled') is not True):
+            return None  # reversão drena a reserva atual sem admitir a sucessora
     r1 = conn.execute('select * from reservations where id=%s', (s['reservation_id'],)).fetchone()
     r2 = conn.execute('''select * from reservations where user_id=%s and console_id=%s and game_id=%s and id<>%s
                          and status='confirmed' and starts_at >= %s and starts_at <= %s
@@ -356,15 +362,26 @@ def _cleanup_agent(session_id):
             where p.console_id in (select public.physical_console_ids(%s)) and p.console_id<>%s
               and (p.attempt_until>clock_timestamp() or (p.status='ready' and r.status='confirmed')) limit 1""",
             (s['console_id'], s['console_id'], s['console_id'], s['console_id'])).fetchone()
+        # BUG-0085: na sessão contínua o console segue com o jogo aberto; só o controle da anterior é revogado.
+        continued = conn.execute("""select 1 from session_events e
+            join game_sessions n on n.id=(e.details->>'session_id')::uuid
+            where e.session_id=%s and e.event_type='continued' and n.status in ('ready','active') limit 1""",
+            (session_id,)).fetchone()
         standby = not successor and should_standby(conn, ref, s)
         # Reserva futura pode evitar repouso, mas não precisa reter o Uso remoto.
         # O agente preserva uma sessão/preparo pago que já assumiu o hardware.
         keep_connected = bool(successor)
+    settings = ref.settings or {}
+    requires_confirmation = (
+        type(settings.get('central_exclusion_generation')) is int
+        or (ref.platform_code == 'PS5' and settings.get('central_exclusion_enabled') is True))
+    if ref.method == 'unconfigured' and requires_confirmation:
+        return  # Desconfigurar o console não confirma o fechamento da concessão anterior.
     if ref.method != 'unconfigured':
         try:
             adapter = get_adapter(ref.method)
             adapter.revoke_input(ref, str(session_id))
-            if not sibling_busy:
+            if not sibling_busy and not continued:
                 result = adapter.stop_stream(ref, str(session_id), standby=standby, keep_connected=keep_connected)
                 if not result.ok:
                     raise AdapterError('agent_stop_failed', 'O agente não confirmou o encerramento da conexão.')
@@ -372,7 +389,7 @@ def _cleanup_agent(session_id):
             with tx() as conn:
                 agent_audit.record(conn, 'agent.stop.failed', 'game_sessions', session_id,
                                    console_id=s['console_id'], reservation_id=s['reservation_id'], session_id=session_id, once=True)
-            if error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
+            if requires_confirmation or error.code not in ('not_implemented', 'not_configured', 'invalid_session'):
                 return
     with tx() as conn:
         agent_audit.record(conn, 'agent.stop.finished', 'game_sessions', session_id,

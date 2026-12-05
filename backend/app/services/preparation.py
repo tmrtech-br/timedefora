@@ -62,7 +62,37 @@ def grace(conn, console_id) -> timedelta:
 
 
 def deadline(conn, r: dict):
-    return r['starts_at'] + grace(conn, r['console_id'])
+    return min(r['ends_at'], r['starts_at'] + grace(conn, r['console_id']))
+
+
+def _cloud_pause_message(until: datetime | None = None) -> str:
+    pause = (f'As tentativas automáticas estão suspensas até {timeutil.fmt(until)} (horário local). '
+             'Aguarde esse horário antes de tentar novamente.' if until is not None
+             else 'As tentativas automáticas estão suspensas. Aguarde a verificação da equipe.')
+    return ('Não foi possível confirmar se o jogo abriu no PS5. '
+            f'A equipe deve verificar a tela do console. {pause}')
+
+
+def public_message(message: str | None, *, retry_at: datetime | None = None) -> str:
+    """Vocabulário fixo: nunca devolver OCR, endereço, identidade ou erro bruto."""
+    text = (message or '').casefold()
+    if not text:
+        return ''
+    if CLOUD_PAUSED.casefold() in text:
+        return _cloud_pause_message(retry_at)
+    if 'tela não reconhecida' in text or 'tela inicial não reconhecida' in text:
+        return 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.'
+    if 'perfil' in text:
+        return 'Não foi possível confirmar o perfil do console. A equipe precisa verificar.'
+    if 'psn não encontrou' in text:
+        return 'A PSN ainda não encontrou o console. A equipe precisa verificar a conexão.'
+    if 'prazo' in text or 'esgotado' in text:
+        return 'O prazo para preparar o console terminou. A equipe foi avisada.'
+    if 'ocupado' in text or 'limpeza confirmada' in text:
+        return 'Aguardando a limpeza segura da tentativa anterior no console.'
+    if 'conectando' in text or 'aguardando a imagem' in text:
+        return 'Conectando ao console pelo Remote Play e aguardando a imagem.'
+    return 'O console ainda não ficou pronto. A equipe foi avisada.'
 
 
 def _timeout_message(p: dict) -> str:
@@ -122,6 +152,10 @@ def _claim(conn, reservation_id, n):
         return 'ready'
     if r['status'] != 'confirmed':
         return 'failed'
+    p = _row(conn, r, n)
+    if p['status'] == 'pending' and n >= deadline(conn, r):
+        _fail(conn, r, p, _timeout_message(p))
+        return 'failed'
     if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and agent_cleanup_pending
                        union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
                        and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():
@@ -129,7 +163,6 @@ def _claim(conn, reservation_id, n):
     if blocked_by_maintenance(conn, r):
         defer_for_maintenance(conn, r, n)
         return 'failed'
-    p = _row(conn, r, n)
     ref = console_ref(conn, r['console_id'])
     if p['status'] == 'ready' and profile_guard.enabled(ref):
         check = p.get('profile_check')
@@ -230,7 +263,7 @@ def _finish(conn, r, p, adapter, res, error, n):
         except (ValueError, OverflowError, OSError):
             until = None
         if until is not None and until > n:
-            msg = f'{CLOUD_PAUSED} até {until.isoformat()}. A equipe deve verificar o console.'
+            msg = f'{CLOUD_PAUSED}. {_cloud_pause_message(until)}'
             conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
                          (msg, until, p['id']))
             notify_staff(conn, 'staff_incident', {'incidente': 'Abertura cloud inconclusiva', 'detalhe': msg},
@@ -247,6 +280,26 @@ def _finish(conn, r, p, adapter, res, error, n):
 
 
 def ensure_now(reservation_id) -> str:
+    from . import operational_leases
+    with tx() as conn:
+        hint = conn.execute('select console_id from reservations where id=%s', (reservation_id,)).fetchone()
+    if not hint:
+        return 'failed'
+
+    def recover():
+        try:
+            operational_leases.recover_preparations(hint['console_id'])
+        except Exception:
+            log.exception('Falha ao recuperar limpeza de preparo')
+
+    recover()
+    try:
+        return _ensure_now(reservation_id)
+    finally:
+        recover()
+
+
+def _ensure_now(reservation_id) -> str:
     """Prepara o console sem manter uma transação aberta durante a chamada ao agente."""
     try:
         with tx() as conn:
