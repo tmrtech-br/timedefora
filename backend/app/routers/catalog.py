@@ -1,4 +1,5 @@
 """Rotas públicas: home/dashboard, catálogo, página do jogo, filas públicas, políticas."""
+from datetime import date, datetime
 import os
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -142,7 +143,7 @@ def filters():
 
 
 @router.get('/catalog/games/{slug}')
-def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
+def game_detail(slug: str, date: date | None = None, p: Principal | None = Depends(optional_user)):
     with tx() as conn:
         g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
                 (slug, disabled_platforms(conn)))
@@ -156,7 +157,7 @@ def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
         offers = scheduling.offered_minutes(conn, g)
         out['packages'] = [{'minutes': x['minutes'], 'price_cents': x['price_cents'], 'promotion': x['promo']} for x in offers]
         out['rate_cents_per_minute'] = get_settings(conn)['booking_rate_cents_per_minute']
-        out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None)
+        out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None, target_date=date)
         ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
                           where status<>'disabled' and (game_id=%s or console_id in
                           (select console_id from console_game_assignments where game_id=%s and status='active'
@@ -173,9 +174,8 @@ def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
 
 
 @router.get('/catalog/games/{slug}/quote')
-def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MINUTES), mode: str = 'queue', start_at: str | None = None, duration_limit: bool = False):
+def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MINUTES), mode: str = 'queue', start_at: str | None = None, duration_limit: bool = False, date: date | None = None):
     """Cotação servidor: início estimado/confirmável e preço para o pacote escolhido."""
-    from datetime import datetime
     with tx() as conn:
         g = one(conn, "select * from games where slug=%s and deleted_at is null and status='published'", (slug,))
         if not g:
@@ -192,9 +192,9 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
         if duration_limit and mode == 'scheduled':
             # A duração é contínua até a primeira reserva, bloqueio ou fechamento (cálculo direto: era lento).
             return {'start_at': start_at, 'max_minutes': scheduling.max_scheduled_minutes(conn, g['id'], s), 'timezone': str(timeutil.TZ)}
-        slots = scheduling.find_slots(conn, g['id'], minutes, mode, s)
+        slots = scheduling.find_slots(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue'))
         if not slots:
-            return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s), 'timezone': str(timeutil.TZ)}
+            return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue')), 'timezone': str(timeutil.TZ)}
         for sl in slots:
             plat = one(conn, 'select platform_id from consoles where id=%s', (sl.console_id,))['platform_id']
             pkg = scheduling.resolve_package(conn, g, sl.console_id, plat, minutes, sl.start)

@@ -32,7 +32,11 @@ export default function GamePage() {
   const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
   const { me } = useAuth();
-  const { data: g, error, reload } = useApi<Detail>(`/catalog/games/${slug}`, 10000);
+  const [queueDate, setQueueDate] = useState('');
+  const { data: g, error, reload } = useApi<Detail>(
+    queueDate ? `/catalog/games/${slug}?date=${queueDate}` : `/catalog/games/${slug}`,
+    10000
+  );
   const [preview, setPreview] = useState<G>();
   useEffect(() => { setPreview(getGamePreview(slug)); }, [slug]);
   const [minutes, setMinutes] = useState('');
@@ -81,15 +85,24 @@ export default function GamePage() {
   const scheduledValid = !!latestEnd && endLocal >= earliestEndInput && endLocal <= latestEndInput;
   const scheduledMinutes = startLocal && endLocal
     ? (Date.parse(endLocal + ':00-03:00') - Date.parse(startLocal + ':00-03:00')) / 60000 : 0;
+  const todayDate = g?.availability.server_time ? localInput(Date.parse(g.availability.server_time)).slice(0, 10) : '';
+  const activeQueueDate = queueDate || todayDate;
   const maximum = Math.max(0, ...(g?.availability.consoles.map((c) => c.queue_max_minutes || 0) ?? []));
   const packageMinutes = [...new Set(g?.availability.consoles.flatMap((c) => c.packages.filter((p) => p.fits).map((p) => p.minutes)) ?? [])].sort((a, b) => a - b);
-  const byMinute = Boolean(g?.rate_cents_per_minute && maximum);
+  const hasQueueMax = Boolean(g?.availability.consoles.some((c) => c.queue_max_minutes !== undefined));
+  const byMinute = Boolean(g?.rate_cents_per_minute && hasQueueMax);
   const enteredMinutes = Number(minutes);
   const queueMinutesValid = Number.isSafeInteger(enteredMinutes) && enteredMinutes > 0
     && (byMinute ? enteredMinutes <= maximum : packageMinutes.includes(enteredMinutes));
   const selectedMinutes = mode === 'queue' ? (queueMinutesValid ? enteredMinutes : 0) : mode === 'scheduled' && scheduledValid ? scheduledMinutes : 0;
   const quoteKey = mode && Number.isSafeInteger(selectedMinutes) && selectedMinutes > 0
-    ? new URLSearchParams({ minutes: String(selectedMinutes), mode, ...(mode === 'scheduled' ? { start_at: startLocal + ':00-03:00' } : {}) }).toString() : '';
+    ? new URLSearchParams({
+        minutes: String(selectedMinutes),
+        mode,
+        ...(mode === 'scheduled' ? { start_at: startLocal + ':00-03:00' } : {}),
+        ...(mode === 'queue' && queueDate ? { date: queueDate } : {}),
+      }).toString()
+    : '';
   useEffect(() => {
     if (!quoteKey) return;
     const controller = new AbortController();
@@ -115,6 +128,7 @@ export default function GamePage() {
     try {
       const body: Record<string, unknown> = { game_id: g!.id, minutes: selectedMinutes, mode, accept_policy: true, coupon_code: coupon || null };
       if (mode === 'scheduled') body.start_at = new Date(startLocal + ':00-03:00').toISOString();
+      if (mode === 'queue' && queueDate) body.date = queueDate;
       const r = await post<Reservation>('/reservations', body);
       router.push(`/checkout/${r.id}`);
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao reservar.'); reload(); }
@@ -202,10 +216,13 @@ export default function GamePage() {
             {queueEnabled && <div className="booking-option">
               <label className="check"><input type="radio" name="booking-mode" checked={mode === 'queue'} onChange={() => setMode('queue')} /><span><b>Informar minutos</b><small>Próximo horário disponível (Horário de Brasília)</small></span></label>
               <fieldset className="stack booking-fields" disabled={mode !== 'queue'} aria-label="Informar minutos">
+                <DateFilter label="Data" min={todayDate || undefined}
+                  value={activeQueueDate}
+                  onChange={(date) => { setQueueDate(!date || date === todayDate ? '' : date); setMinutes(''); }} />
                 <Field label="Quantidade de minutos"
-                  hint={byMinute ? `De 1 a ${maximum.toLocaleString('pt-BR')} minutos.` : undefined}
+                  hint={byMinute ? (maximum > 0 ? `De 1 a ${maximum.toLocaleString('pt-BR')} minutos.` : '0 minutos disponíveis neste dia.') : undefined}
                   error={mode === 'queue' && minutes && !queueMinutesValid ? 'Informe uma quantidade inteira de minutos disponível.' : undefined}>
-                  {byMinute ? <input type="number" inputMode="numeric" min={1} max={maximum} step={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+                  {byMinute ? <input type="number" inputMode="numeric" min={1} max={maximum} step={1} disabled={!maximum} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
                     : <select disabled={!packageMinutes.length} value={minutes} onChange={(e) => setMinutes(e.target.value)}>
                       <option value="">Escolha uma duração</option>
                       {packageMinutes.map((value) => <option key={value} value={value}>{minutesLabel(value)}</option>)}

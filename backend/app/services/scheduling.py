@@ -9,7 +9,7 @@ os guards do aparelho físico no PostgreSQL são a garantia final contra overboo
 """
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -278,7 +278,8 @@ def _first_free_start(t, end, minutes, setup, extra, hours, busy):
 
 
 def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None = None, console_id=None,
-               lock: bool = False, exclude_reservation=None, consoles=None) -> list[Slot]:
+               lock: bool = False, exclude_reservation=None, consoles=None, target_date: date | None = None,
+               daily: bool = False) -> list[Slot]:
     """Retorna opções viáveis ordenadas (menor início, depois código do console) — regra transparente."""
     st = get_settings(conn)
     n = timeutil.now()
@@ -286,6 +287,13 @@ def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None
     bonus = join_bonus(st)
     block = timedelta(minutes=minutes + setup) + bonus        # jogo + tempo extra + preparação do próximo
     horizon = n + timedelta(days=int(st['booking_horizon_days']))
+    restrict_day = daily or target_date is not None
+    if restrict_day:
+        local_n = timeutil.local(n)
+        day_start = (local_n.replace(hour=0, minute=0, second=0, microsecond=0) if target_date is None else
+                     local_n.replace(year=target_date.year, month=target_date.month, day=target_date.day,
+                                     hour=0, minute=0, second=0, microsecond=0))
+        day_end = min(day_start + timedelta(days=1), horizon)
     if consoles is None:
         consoles = eligible_consoles(conn, game_id, console_id, lock=lock)
     if lock:
@@ -313,8 +321,19 @@ def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None
                 if not _within_hours(_hours(conn, c['id']), s, s + timedelta(minutes=minutes)):
                     continue
             else:
-                s = earliest_in_window(conn, c['id'], w['starts_at'], w['ends_at'], minutes, setup,
-                                       n + timedelta(minutes=int(st['queue_lead_minutes'])), exclude_reservation, bonus)
+                if restrict_day:
+                    if day_end <= day_start:
+                        continue
+                    win_start = max(w['starts_at'], day_start)
+                    win_end = min(w['ends_at'], day_end)
+                    if win_end <= win_start:
+                        continue
+                    not_before = max(n + timedelta(minutes=int(st['queue_lead_minutes'])), day_start)
+                else:
+                    win_start, win_end = w['starts_at'], w['ends_at']
+                    not_before = n + timedelta(minutes=int(st['queue_lead_minutes']))
+                s = earliest_in_window(conn, c['id'], win_start, win_end, minutes, setup,
+                                       not_before, exclude_reservation, bonus)
                 if s is None:
                     continue
             out.append(Slot(str(c['id']), c['code'], c['name'], str(w['id']), w['starts_at'], w['ends_at'], s,
@@ -363,7 +382,8 @@ def _hm(dt: datetime) -> str:
     return loc.strftime('%H:%M') if loc.date() == today else loc.strftime('%d/%m às %H:%M')
 
 
-def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: datetime | None) -> str:
+def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: datetime | None,
+                        target_date: date | None = None, daily: bool = False) -> str:
     """Motivo claro (e sugestão) quando o pacote não cabe — em vez de uma frase genérica."""
     st = get_settings(conn)
     n = timeutil.now()
@@ -371,9 +391,11 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
     consoles = eligible_consoles(conn, game_id)
     if not consoles:
         return 'Nenhum console está oferecendo este jogo no momento.'
-    queue = find_slots(conn, game_id, minutes, 'queue')
+    queue = find_slots(conn, game_id, minutes, 'queue', target_date=target_date, daily=daily)
     first = f' Primeiro horário livre para {minutes} min: {_hm(queue[0].start)}.' if queue else ''
     if mode != 'scheduled' or start_at is None:
+        if daily or target_date is not None:
+            return 'Não há período livre suficiente para este pacote na data escolhida.' + (first or ' Tente uma duração menor ou outra data.')
         return ('Não há período livre suficiente para este pacote nas janelas em que o jogo está disponível.'
                 + (first or ' Tente um pacote menor.'))
     lead = int(st['scheduled_lead_minutes'])
@@ -501,7 +523,8 @@ def _code() -> str:
 
 
 def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetime | None, coupon_code: str | None,
-                       accept_policy: bool, console_id=None, ip: str | None = None, conn=None) -> dict:
+                       accept_policy: bool, console_id=None, ip: str | None = None, conn=None,
+                       target_date: date | None = None) -> dict:
     if mode not in ('queue', 'scheduled'):
         raise unprocessable('validation_error', 'Modo de reserva inválido.')
     if mode == 'scheduled':
@@ -553,7 +576,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
         raise unprocessable('invalid_package', 'Pacote de tempo indisponível para este jogo.')
     # Expira holds vencidos e trava os consoles candidatos (serializa reservas concorrentes por console).
     expire_stale_holds(conn)
-    slots = find_slots(conn, game['id'], minutes, mode, start_at, console_id, consoles=candidates)
+    slots = find_slots(conn, game['id'], minutes, mode, start_at, console_id, consoles=candidates,
+                       target_date=target_date, daily=(mode == 'queue'))
     chosen, pkg, inventory = None, None, None
     for s in slots:
         inventory = conn.execute('select platform_id, owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
@@ -563,7 +587,8 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
             break
     if not chosen:
         raise conflict('slot_unavailable' if mode == 'scheduled' else 'no_availability',
-                       explain_unavailable(conn, game['id'], minutes, mode, start_at))
+                       explain_unavailable(conn, game['id'], minutes, mode, start_at,
+                                           target_date=target_date, daily=(mode == 'queue')))
     coupon, discount = apply_coupon(conn, coupon_code, user.user_id, game['id'], minutes, pkg['price_cents'])
     try:
         with conn.transaction():
@@ -819,19 +844,20 @@ def public_queue(conn, console_id, viewer_id=None, *, game_id=None) -> list[dict
     return list(queue_snapshot(conn, console_id, viewer_id, game_id=game_id).values())
 
 
-def _longest_free(conn, console_id, window, setup: int, lead: datetime, maximum: int, minimum: int = 0) -> int:
+def _longest_free(conn, console_id, window, setup: int, lead: datetime, maximum: int, minimum: int = 0,
+                  extra: timedelta = timedelta(0)) -> int:
     start = max(window['starts_at'], _ceil_minute(lead))
     upper = min(maximum, int((window['ends_at'] - start).total_seconds() // 60))
     while minimum < upper:
         duration = (minimum + upper + 1) // 2
-        if earliest_in_window(conn, console_id, start, window['ends_at'], duration, setup, lead) is not None:
+        if earliest_in_window(conn, console_id, start, window['ends_at'], duration, setup, lead, extra=extra) is not None:
             minimum = duration
         else:
             upper = duration - 1
     return minimum
 
 
-def availability_summary(conn, game: dict, *, offers=None, viewer_id=None) -> dict:
+def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, target_date: date | None = None) -> dict:
     """Informações explícitas de disponibilidade por console para a página do jogo."""
     n = timeutil.now()
     st = get_settings(conn)
@@ -839,9 +865,15 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None) -> di
     setup = int(st['setup_minutes'])
     offers = offered_minutes(conn, game) if offers is None else offers
     bonus = join_bonus(st)
+    local_n = timeutil.local(n)
+    day_start = (local_n.replace(hour=0, minute=0, second=0, microsecond=0) if target_date is None else
+                 local_n.replace(year=target_date.year, month=target_date.month, day=target_date.day,
+                                 hour=0, minute=0, second=0, microsecond=0))
+    day_lead = max(lead, day_start)
     consoles_out = []
     for c in eligible_consoles(conn, game['id']):
         horizon = n + timedelta(days=st['booking_horizon_days'])
+        day_end = min(day_start + timedelta(days=1), horizon)
         windows = conn.execute('''
             select starts_at, ends_at from console_game_assignments
             where console_id=%s and game_id=%s and status='active' and ends_at>%s
@@ -888,24 +920,31 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None) -> di
                 info['messages'].append(f"Próxima disponibilidade: {timeutil.fmt(nxt['starts_at'])}.")
         if platform_rate:
             longest = 0
-            for window in windows:
-                if window['starts_at'] >= horizon:
-                    break
-                longest = _longest_free(conn, c['id'], window, setup, lead, maximum, longest)
-                if longest == maximum:
-                    break
+            if day_end > day_start:
+                for window in windows:
+                    if window['starts_at'] >= day_end:
+                        break
+                    if window['ends_at'] <= day_start:
+                        continue
+                    day_window = {'starts_at': max(window['starts_at'], day_start),
+                                  'ends_at': min(window['ends_at'], day_end)}
+                    longest = _longest_free(conn, c['id'], day_window, setup, day_lead, maximum, longest, bonus)
+                    if longest == maximum:
+                        break
             info['queue_max_minutes'] = longest
         # A disponibilidade usa os mesmos intervalos para todas as durações.
         queue_windows = []
         window_busy = {}
         hours = _hours(conn, c['id']) if offers else []
-        for window in windows if offers else []:
-            if window['starts_at'] >= horizon:
+        for window in windows if offers and day_end > day_start else []:
+            if window['starts_at'] >= day_end:
                 break
-            start, end = window['starts_at'], window['ends_at']
+            if window['ends_at'] <= day_start:
+                continue
+            start, end = max(window['starts_at'], day_start), min(window['ends_at'], day_end)
             if c['operating_starts_at']:
                 start, end = max(start, c['operating_starts_at']), min(end, c['operating_ends_at'])
-            start = _ceil_minute(max(start, lead))
+            start = _ceil_minute(max(start, day_lead))
             if start < end:
                 queue_windows.append((start, end))
         owner_rate = _console_rate(conn, c['id']) if offers and c['owner_user_id'] is not None else None

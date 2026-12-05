@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import sqlite3
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -72,7 +73,8 @@ class Database:
 @pytest.fixture
 def inventory():
     db = Database()
-    ns = {'timeutil': SimpleNamespace(now=lambda: NOW), 'disabled_platforms': lambda conn: []}
+    ns = {'timeutil': SimpleNamespace(now=lambda: NOW, local=lambda dt: dt.astimezone(ZoneInfo('America/Fortaleza'))),
+          'disabled_platforms': lambda conn: []}
     offerings = ROOT / 'services' / 'game_offerings.py'
     if offerings.exists():
         errors = {}
@@ -295,7 +297,7 @@ def test_new_reservation_refuses_unrecognized_and_rechecks_after_lock(inventory,
     ns.update(get_settings=lambda conn: settings, datetime=datetime, timedelta=timedelta,
               maintenance=SimpleNamespace(require_booking_open=lambda conn: {'state': 'open'}),
               lock_consoles_for_capacity=lock, expire_stale_holds=lambda conn: 0,
-              explain_unavailable=lambda *a: 'Nenhum jogo aprovado disponível.')
+              explain_unavailable=lambda *a, **kw: 'Nenhum jogo aprovado disponível.')
     functions('services/scheduling.py', ['game_sellable', 'join_bonus', 'find_slots', 'create_reservation'], ns)
     gid = 'approved' if revoke_after_first_read else 'hidden'
     with pytest.raises(ns['AppError']) as error:
