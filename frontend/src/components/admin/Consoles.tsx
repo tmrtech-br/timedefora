@@ -833,22 +833,23 @@ function CloudSuspension({ console: c, onChange }: {
     void suspension.reload();
   }
   const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
-  return <div className="stack">
-    {suspension.error && <span className="small muted" role="status">Suspensão cloud: {suspension.error.message}</span>}
+  if (!suspension.error && !active && !open && !msg) return null;
+  return <div className="console-cloud-suspension">
+    {suspension.error && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {suspension.error.message}</span>}
     {active && <>
-      <span className="small">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
+      <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
       <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
     </>}
     {!open && msg}
     {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>
       <div className="stack">
         <Alert inline kind="warn">Confira o console antes de liberar: o envio pela nuvem pode ter sido executado sem confirmação.</Alert>
-        <p>Abertura pela nuvem suspensa até {localUntil} (horário local). Confirma a liberação?</p>
+        <p style={{ margin: 0 }}>Abertura pela nuvem suspensa até {localUntil} (horário local). Confirma a liberação?</p>
         {!active && <Alert inline kind="warn">A suspensão expirou ou não pôde ser confirmada. Consulte novamente.</Alert>}
         <Field label="Motivo da liberação da suspensão" required>
           <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
         </Field>
-        <div className="row">
+        <div className="row console-cloud-modal-actions">
           <button type="button" className="btn primary" disabled={busy || !active || !validReason} onClick={() => void release()}>Confirmar liberação da suspensão</button>
           <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
         </div>
@@ -910,12 +911,14 @@ export default function Consoles({ registration = false }: { registration?: bool
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
         ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
-        ['Ações', (r) => <div className="row">
-          <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
-          <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
-          {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
+        ['Ações', (r) => <div className="console-actions">
+          <div className="row console-actions-buttons">
+            <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
+            <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
+            {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
+            <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
+          </div>
           {isSuperadmin && r.platform_code === 'PS5' && <CloudSuspension console={{ id: String(r.id), name: String(r.name) }} onChange={() => { void list.reload(); }} />}
-          <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />
