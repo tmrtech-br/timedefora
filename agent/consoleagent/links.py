@@ -1079,6 +1079,8 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
 
         def handle_video_data(self, buf):
             self.video_access_units += 1
+            if diagnostics is not None:
+                diagnostics.received(len(buf))
             if self.encoded is not None and getattr(self._session, 'codec', '') == 'h264':
                 self.encoded.push(buf)
             super().handle_video_data(buf)
@@ -1087,7 +1089,10 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             def decode_video_frame(self, buf):
                 start = time.perf_counter()
                 try:
-                    return super().decode_video_frame(buf)
+                    frame = super().decode_video_frame(buf)
+                    if frame is not None and getattr(frame, 'key_frame', False):
+                        diagnostics.source_keyframe(len(buf))
+                    return frame
                 finally:
                     diagnostics.timing('decode', time.perf_counter() - start)
 

@@ -6,6 +6,104 @@ from consoleagent.config import AgentConfig, ConfigError, load
 from consoleagent.media_telemetry import VideoDiagnostics
 
 
+def test_received_source_window_before_decode_and_output(monkeypatch):
+    from consoleagent import media_telemetry
+    from consoleagent.links import _make_receiver
+    now = [100.0]
+    monkeypatch.setattr(media_telemetry.time, 'monotonic', lambda: now[0])
+    d = VideoDiagnostics()
+    frame = NS(width=1280, height=720, key_frame=True)
+    class Base:
+        def handle_video_data(self, buf):
+            result = self.decode_video_frame(buf)
+            if result is not None:
+                self.handle_video(result)
+        def decode_video_frame(self, buf):
+            return frame if buf else None
+    receiver = _make_receiver(Base, diagnostics=d)
+    receiver.handle_video_data(b'a' * 1000)
+    frame.key_frame = False
+    receiver.handle_video_data(b'b' * 500)
+    receiver.handle_video_data(b'')  # no delivered AU or decoded frame
+    now[0] += 2
+    row = d.snapshot()
+    assert row['source_bitrate_bps'] == 6000
+    assert row['source_fps'] == 1
+    assert row['source_keyframe_mean_bytes'] == 1000
+    assert row['source_size'] == [1280, 720]
+    assert all(v is None for v in d.snapshot().values())
+    now[0] += 2
+    receiver.handle_video_data(b'c' * 500)
+    row = d.snapshot()
+    assert row['source_bitrate_bps'] == 2000
+    assert row['source_fps'] == .5
+    assert row['source_keyframe_mean_bytes'] is None
+
+
+@pytest.mark.asyncio
+async def test_bt709_limited_yuv_reaches_libx264_without_conversion(monkeypatch):
+    import av
+    from consoleagent.links import _make_receiver
+    from pyremoteplay.receiver import AVReceiver
+    from consoleagent.webrtc import make_link_video_track
+    from consoleagent.video_encoder import PresetH264
+    frame = av.VideoFrame(128, 72, 'yuv420p')
+    frame.colorspace = frame.color_primaries = frame.color_trc = 1
+    frame.color_range = 1
+    for plane in frame.planes:
+        plane.update(bytes([128]) * plane.buffer_size)
+    class Decoder:
+        def decode(self, packet):
+            return [frame]
+    # Real receiver conversion decision; the synthetic decoder supplies BT.709 YUV.
+    decoded = AVReceiver.video_frame(b'synthetic', Decoder(), 'yuv420p')
+    assert decoded is frame
+    receiver = _make_receiver(AVReceiver)
+    receiver.handle_video(decoded)
+    link = NS(receiver=receiver, running=True, video_fps=30,
+              video_frame=lambda: receiver.latest_video)
+    track = make_link_video_track(link, 128)
+    try:
+        forwarded, real = track._grab()
+        assert real and forwarded is frame
+        encoder = PresetH264(4000, 'veryfast')
+        context = encoder._open(forwarded, 2_500_000)
+        class Spy:
+            pix_fmt = context.pix_fmt
+            width, height, bit_rate = context.width, context.height, context.bit_rate
+            def encode(self, incoming):
+                assert incoming is frame
+                assert incoming.colorspace == incoming.color_range == 1
+                assert incoming.color_primaries == incoming.color_trc == 1
+                return context.encode(incoming)
+        encoder.codec = Spy()
+        assert list(encoder._encode_frame(forwarded, True))
+    finally:
+        track.stop()
+
+
+def test_source_bytes_survive_decode_failure(monkeypatch):
+    from consoleagent import media_telemetry
+    from consoleagent.links import _make_receiver
+    now = [0.0]
+    monkeypatch.setattr(media_telemetry.time, 'monotonic', lambda: now[0])
+    d = VideoDiagnostics()
+    class Base:
+        def handle_video_data(self, buf):
+            self.decode_video_frame(buf)
+        def decode_video_frame(self, buf):
+            raise ValueError('synthetic decode failure')
+    receiver = _make_receiver(Base, diagnostics=d)
+    with pytest.raises(ValueError, match='synthetic decode failure'):
+        receiver.handle_video_data(b'not-decodable')
+    now[0] = 2
+    row = d.snapshot()
+    assert row['source_bitrate_bps'] == len(b'not-decodable') * 4
+    assert row['source_fps'] == .5
+    assert row['source_keyframe_mean_bytes'] is None
+    assert row['source_size'] is None
+
+
 def test_default_and_strict_config(tmp_path):
     assert AgentConfig('x', 'x', 'x').video_diagnostics_enabled is False
     path = tmp_path / 'test.json'
