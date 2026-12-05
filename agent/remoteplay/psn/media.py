@@ -19,9 +19,15 @@ PS4_RESOLUTIONS = ('360p', '540p', '720p')
 DEFAULT_PSN_KBPS = int(Quality.MEDIUM)          # 6 Mbps: equilíbrio para a subida doméstica da casa do console
 
 
-def stream_options(resolution: str | None, fps, bitrate_kbps, *, platform='PS4') -> dict:
+class MediaNegotiationError(RemotePlaySessionError):
+    """Falha de abertura da mídia; permite repetir com perfil conservador."""
+
+
+def stream_options(resolution: str | None, fps, bitrate_kbps, *, platform='PS4', ps5_1080p=False) -> dict:
     """Converte o cadastro do console nos parâmetros aceitos pelo PS4 (720p no máximo no PS4 comum)."""
     if platform == 'PS5':
+        if ps5_1080p is True:
+            return {'resolution': '1080p', 'fps': 30, 'quality': 'very_high'}
         return {'resolution': '720p', 'fps': 30, 'quality': 'medium'}
     if platform != 'PS4':
         raise ValueError('Plataforma de mídia inválida.')
@@ -72,7 +78,9 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
     if platform not in ('PS4', 'PS5'):
         raise ValueError('Plataforma de mídia inválida.')
     if platform == 'PS5':
-        resolution, fps, quality = '720p', 30, 'medium'
+        # Apenas a entrada 1080p explícita selecionada pela chave local é aceita.
+        options = stream_options(None, None, None, platform='PS5', ps5_1080p=resolution == '1080p')
+        resolution, fps, quality = options['resolution'], options['fps'], options['quality']
     # PS4 e PS5 usam o mesmo substituto quando o controle não fornece um ID válido.
     if not identifier:
         identifier = str(int(time.monotonic())).encode() + base64.b64encode(secrets.token_bytes(48))
@@ -115,14 +123,14 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
         async with asyncio.timeout(timeout):
             while receiver.latest_video is None:
                 if session.is_stopped or reader.done():
-                    raise RemotePlaySessionError(session.error or 'O canal de mídia foi encerrado.')
+                    raise MediaNegotiationError(session.error or 'O canal de mídia foi encerrado.')
                 await asyncio.sleep(0.05)
             if platform == 'PS5':
                 if progress:
                     progress('media_video', 'Vídeo H.264 decodificado.')
                 while not receiver.audio_snapshot():
                     if session.is_stopped or reader.done():
-                        raise RemotePlaySessionError('Canal encerrado antes do áudio.')
+                        raise MediaNegotiationError('Canal encerrado antes do áudio.')
                     await asyncio.sleep(0.05)
                 if progress:
                     progress('media_audio', 'Áudio decodificado recebido.')
@@ -130,7 +138,7 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
     except TimeoutError as exc:
         message = ('Vídeo e áudio não foram decodificados dentro do prazo.' if platform == 'PS5'
                    else 'Nenhum quadro foi decodificado pelo canal de mídia dentro do prazo.')
-        raise RemotePlaySessionError(message) from exc
+        raise MediaNegotiationError(message) from exc
     finally:
         if reader:
             reader.cancel()

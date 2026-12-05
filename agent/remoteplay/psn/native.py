@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Guardas do protótipo PS5: identidade explícita, sem fallback."""
 import re
-from contextlib import asynccontextmanager
+import logging
+from contextlib import AsyncExitStack, asynccontextmanager
 from uuid import UUID
 
 
@@ -47,13 +48,14 @@ def require_device(devices, duid):
 
 
 @asynccontextmanager
-async def open_authorized_connection(client, store, target, receiver, progress, *, enabled=False):
+async def open_authorized_connection(client, store, target, receiver, progress, *, enabled=False, ps5_1080p=False):
     if enabled is not True:
         raise ValueError('Protótipo PS5 PSN desabilitado na configuração local.')
     duid = validate_target(target)
     from consoleagent import identity
     from .connection import open_psn_connection, reserve_psn_identity
     from .oauth import request_token
+    from .media import MediaNegotiationError, stream_options
     record = store.get(target.psn_account_id)
     if record is None or record.get('status') != 'linked':
         raise ValueError('Conta PSN local indisponível para a bancada.')
@@ -65,7 +67,27 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
     with reserve_psn_identity(account, duid, record_id=target.psn_account_id):
         token = await store.access_token(target.psn_account_id,
                                          lambda refresh: request_token(client, refresh_token=refresh))
-        async with open_psn_connection(client, token, receiver, progress, platform='PS5', duid=duid,
-                                       enabled=True, expected_account=account, resolution='720p', fps=30,
-                                       quality='medium', identity_target=target if identity.enabled(target) else None) as session:
+        log = logging.getLogger('consoleagent.psn_video')
+        async with AsyncExitStack() as stack:
+            for high in ((True, False) if ps5_1080p is True else (False,)):
+                options = stream_options(None, None, None, platform='PS5', ps5_1080p=high)
+                log.info('ps5_psn_video pedida=%s fps=%s quality=%s',
+                         options['resolution'], options['fps'], options['quality'])
+                try:
+                    session = await stack.enter_async_context(open_psn_connection(
+                        client, token, receiver, progress, platform='PS5', duid=duid,
+                        enabled=True, expected_account=account, **options,
+                        identity_target=target if identity.enabled(target) else None))
+                    break
+                except MediaNegotiationError:
+                    if not high:
+                        raise
+                    log.warning('ps5_psn_video pedida=1080p recebida=indisponivel acao=retentar_720p')
+                    # O contexto anterior já fechou seus canais. A tentativa conservadora
+                    # negocia canais novos, mantendo a reserva de identidade existente.
+                    if receiver is not None:
+                        receiver.latest_video = None
+            frame = getattr(receiver, 'latest_video', None)
+            log.info('ps5_psn_video pedida=%s recebida=%sx%s', options['resolution'],
+                     getattr(frame, 'width', 0), getattr(frame, 'height', 0))
             yield session
