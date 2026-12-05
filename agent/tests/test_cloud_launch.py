@@ -1,6 +1,7 @@
 """Etapa 1: HTTP em memória, relógio e disco temporários; nenhum console/Sony."""
 import base64
 import json
+import logging
 import socket
 import time
 from types import SimpleNamespace
@@ -82,6 +83,127 @@ def rig(tmp_path):
 
 def good():
     return Presence(True, TITLE, 'Jogo fictício', 'psn_app')
+
+
+def tempo_events(caplog):
+    records = [r for r in caplog.records if r.getMessage().startswith('ps5_cloud_tempo ')]
+    assert all(r.levelno == logging.INFO and '\n' not in r.getMessage() for r in records)
+    return [dict(field.split('=', 1) for field in r.getMessage().split()[1:]) for r in records]
+
+
+def test_tempo_success_measures_send_states_and_first_presence(rig, caplog):
+    caplog.set_level(logging.INFO, logger='consoleagent.cloud_launch')
+    rig.clock.now = 100
+    original = rig.client._transport.handler
+    states = iter(['pending', 'pending', 'running', 'completed'])
+
+    def handler(request):
+        if request.method == 'POST':
+            rig.clock.sleep(3)
+        elif request.url.path.endswith('/commands'):
+            rig.settings['command'] = next(states)
+        return original(request)
+
+    rig.client._transport = httpx.MockTransport(handler)
+    assert run(rig, observe=lambda: good() if rig.clock.now >= 113 else None).title_id == TITLE
+    events = tempo_events(caplog)
+    assert [e['evento'] for e in events] == ['envio', 'estado', 'estado', 'estado', 'presenca', 'fim']
+    assert [float(e['decorrido_s']) for e in events] == [3, 3, 7, 9, 13, 15]
+    assert [e['estado'] for e in events if e['evento'] == 'estado'] == ['pending', 'running', 'completed']
+    assert all(e['http'] == '200' for e in events if e['evento'] in {'envio', 'estado'})
+    assert events[-1]['resultado'] == 'confirmado' and events[-1]['motivo'] == 'confirmed'
+    row = json.loads(next(rig.root.glob('*.json')).read_text())
+    assert {e['operation_id'] for e in events} == {row['operation_id']}
+    assert len(posts(rig)) == 1
+    assert len([r for r in rig.calls if r.url.path.endswith('/commands')]) == 5
+
+
+@pytest.mark.parametrize('completed', [False, True])
+def test_tempo_cancellation_keeps_last_known_state(rig, caplog, completed):
+    caplog.set_level(logging.INFO, logger='consoleagent.cloud_launch')
+    rig.settings['command'] = 'completed' if completed else 'running'
+
+    def observe():
+        if rig.clock.now >= 2:
+            raise KeyboardInterrupt('fake-access private-account-title')
+        return None
+
+    with pytest.raises(KeyboardInterrupt):
+        run(rig, observe=observe)
+    events = tempo_events(caplog)
+    assert [e['evento'] for e in events] == ['envio', 'estado', 'fim']
+    assert events[-1]['estado'] == rig.settings['command']
+    assert events[-1]['resultado'] == 'cancelado' and events[-1]['motivo'] == 'cancelled'
+    assert float(events[-1]['decorrido_s']) == 2
+    assert json.loads(next(rig.root.glob('*.json')).read_text())['state'] == 'inconclusive'
+
+
+def test_tempo_command_failure(rig, caplog):
+    caplog.set_level(logging.INFO, logger='consoleagent.cloud_launch')
+    rig.settings.update(command='failed', result='failure')
+    with pytest.raises(CloudLaunchError, match='command_failed'):
+        run(rig)
+    events = tempo_events(caplog)
+    assert [e['evento'] for e in events] == ['envio', 'estado', 'fim']
+    assert events[-1]['resultado'] == 'falhou' and events[-1]['motivo'] == 'command_failed'
+    assert events[-1]['estado'] == 'failed' and events[1]['http'] == '200'
+
+
+def test_tempo_cancellation_after_unavailable_status_keeps_known_state(rig, caplog):
+    caplog.set_level(logging.INFO, logger='consoleagent.cloud_launch')
+    rig.settings['command'] = 'running'
+
+    def observe():
+        if rig.clock.now >= 2:
+            raise KeyboardInterrupt()
+        rig.settings['get'] = 503
+        return None
+
+    with pytest.raises(KeyboardInterrupt):
+        run(rig, observe=observe)
+    events = tempo_events(caplog)
+    assert [e['estado'] for e in events if e['evento'] == 'estado'] == ['running', 'unknown']
+    assert events[-2]['http'] == '503'
+    assert events[-1]['estado'] == 'running' and events[-1]['resultado'] == 'cancelado'
+
+
+def test_tempo_presence_before_completed_is_logged_only_once(rig, caplog):
+    caplog.set_level(logging.INFO, logger='consoleagent.cloud_launch')
+    rig.settings['command'] = 'running'
+
+    def observe():
+        if rig.clock.now >= 2:
+            rig.settings['command'] = 'completed'
+        return good()
+
+    run(rig, observe=observe)
+    events = tempo_events(caplog)
+    assert [float(e['decorrido_s']) for e in events if e['evento'] == 'presenca'] == [0]
+    assert [float(e['decorrido_s']) for e in events if e['evento'] == 'estado'] == [0, 4]
+    assert float(events[-1]['decorrido_s']) == 6
+
+
+@pytest.mark.parametrize('scenario', ['success', 'unknown', 'timeout', 'refused'])
+def test_tempo_never_logs_account_or_network_data(rig, caplog, scenario):
+    caplog.set_level(logging.INFO, logger='consoleagent.cloud_launch')
+    if scenario == 'unknown':
+        rig.settings['command'] = 'private-account-title\nfake-access'
+    elif scenario == 'timeout':
+        rig.settings['post'] = 'timeout'
+    elif scenario == 'refused':
+        rig.settings['post'] = 503
+    if scenario == 'success':
+        run(rig)
+    else:
+        with pytest.raises(CloudLaunchError):
+            run(rig)
+    events = tempo_events(caplog)
+    assert events and events[-1]['evento'] == 'fim'
+    if scenario in {'timeout', 'refused'}:
+        assert events[-1]['motivo'] == 'submission_unknown'
+    assert all(secret not in caplog.text for secret in (
+        DUID, TITLE, 'Jogo fictício', 'fake-access', 'fake-refresh', 'command-12345',
+        'commandId', 'private-account-title'))
 
 
 @pytest.mark.parametrize('detect', [False, True])
