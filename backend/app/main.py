@@ -2,6 +2,7 @@
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from time import monotonic
 
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +23,7 @@ from .routers.me import MEDIA_DIR
 from .services import maintenance
 
 log = logging.getLogger('locaplay')
+SLOW_REQUEST_SECONDS = 1.0
 CSRF_EXEMPT_PREFIXES = ('/webhooks/', '/agents/')
 
 MAINTENANCE_OPEN = {
@@ -115,6 +117,24 @@ async def security_middleware(request: Request, call_next):
     if settings.cookie_secure:
         response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     return response
+
+
+# Registrado depois do security_middleware para ficar por fora e medir a requisição inteira.
+# Só registra método, modelo da rota, status e duração: nada de URL real, IP ou cabeçalhos.
+@app.middleware('http')
+async def slow_request_middleware(request: Request, call_next):
+    started = monotonic()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        elapsed = monotonic() - started
+        if elapsed >= SLOW_REQUEST_SECONDS:
+            route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
+            log.warning('Requisição lenta: method=%s route=%s status=%d duration_ms=%d',
+                        request.method, route, status, round(elapsed * 1000))
 
 
 def _record_capacity_rejection(path, error):
