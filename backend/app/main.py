@@ -17,7 +17,7 @@ from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
 from .core.errors import AppError
 from .gamebridge import CONTRACT_VERSION
-from .routers import admin, auth, catalog, console_profiles, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
+from .routers import admin, ai_admin, auth, catalog, console_profiles, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
 from .routers.me import MEDIA_DIR
 from .services import maintenance
 
@@ -177,7 +177,7 @@ def health():
             'real_consoles_validated': False}
 
 
-for r in (auth.router, me.router, catalog.router, play.router, admin.router, psn_accounts.router, owner.router,
+for r in (auth.router, me.router, catalog.router, play.router, admin.router, ai_admin.router, psn_accounts.router, owner.router,
           launch_scripts.owner_router, launch_scripts.admin_router, console_profiles.owner_router,
           console_profiles.admin_router, maintenance_routes.router):
     app.include_router(r)

@@ -11,6 +11,7 @@ const RESOURCES: Record<string, [string, string]> = {
   settings: ['parâmetros', 'parâmetro'], refunds: ['estornos', 'estorno'], webhooks: ['webhooks', 'webhook'],
   'permission-profiles': ['perfis de permissão', 'perfil de permissão'],
   queues: ['filas', 'fila'], 'cancellation-requests': ['solicitações de cancelamento', 'solicitação de cancelamento'],
+  ai: ['assistente de IA', 'assistente de IA'],
 };
 const LABELS: Record<string, string> = {
   'GET /admin/overview': 'Consultar visão geral',
@@ -61,6 +62,8 @@ const LABELS: Record<string, string> = {
   'GET /admin/support/tickets': 'Listar chamados de suporte',
   'GET /admin/feedback': 'Consultar avaliações das partidas',
   'PATCH /admin/support/tickets/{tid}': 'Atualizar chamado de suporte',
+  'GET /admin/ai/config': 'Consultar configuração do assistente de IA',
+  'PUT /admin/ai/config': 'Alterar configuração do assistente de IA',
 };
 
 export function permissionLabel(route: string): string {

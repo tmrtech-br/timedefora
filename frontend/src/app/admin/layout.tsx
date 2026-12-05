@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
-  Bell, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
+  Bell, Bot, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
   ChevronDown, LayoutDashboard, ListOrdered, Menu, Monitor, Network,
   ListChecks, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
@@ -25,6 +25,7 @@ const SECTIONS: [string, string, string][] = [
   ['auditoria', 'Auditoria', 'admin'], ['parametros', 'Parâmetros', 'admin'], ['configuracoes', 'Políticas', 'admin'],
   ['aprovacoes', 'Aprovação de consoles', 'admin'], ['repasses', 'Repasses a proprietários', 'admin'],
   ['roteiros', 'Roteiros de abertura', 'operator'], ['simulador-pagamentos', 'Simulador de pagamentos', 'admin'],
+  ['ia', 'Assistente de IA', 'superadmin'],
 ];
 // Ficam soltas no topo do menu; as demais entram no grupo do seu assunto.
 const PINNED = ['', 'consoles'];
@@ -34,7 +35,7 @@ const GROUPS: [string, string[]][] = [
   ['Catálogo', ['jogos', 'precos']],
   ['Financeiro', ['financeiro', 'repasses', 'simulador-pagamentos']],
   ['Atendimento', ['suporte', 'avaliacoes', 'lgpd']],
-  ['Sistema', ['usuarios', 'parametros', 'configuracoes', 'notificacoes', 'auditoria']],
+  ['Sistema', ['usuarios', 'parametros', 'configuracoes', 'notificacoes', 'auditoria', 'ia']],
 ];
 const groupOf = (section: string) => GROUPS.find(([, keys]) => keys.includes(section))?.[0];
 const RANK: Record<string, number> = { client: 0, operator: 1, admin: 2, superadmin: 3 };
@@ -44,7 +45,7 @@ const NAV_ICONS: Record<string, LucideIcon> = {
   jogos: Gamepad2, agenda: CalendarDays, agentes: Server, precos: Tags, filas: ListOrdered,
   reservas: ClipboardList, sessoes: Monitor, transmissoes: Radio, financeiro: CreditCard,
   usuarios: Users, notificacoes: Bell, suporte: Headphones, avaliacoes: Star, lgpd: Shield,
-  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical,
+  auditoria: FileCheck, parametros: SlidersHorizontal, configuracoes: Settings2, aprovacoes: UserCheck, repasses: CreditCard, roteiros: ListChecks, 'simulador-pagamentos': FlaskConical, ia: Bot,
 };
 
 function Guard({ children }: { children: React.ReactNode }) {
