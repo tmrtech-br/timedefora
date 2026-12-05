@@ -34,10 +34,10 @@ test('MEL-0062: mouse rápido padrão, off persistido e armazenamento indisponí
 
 test('MEL-0062: atraso e mouse mantêm seus padrões e persistência', () => {
   const s = store();
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true, fastMouse: true });
-  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true });
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true });
-  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true, fastMouse: true });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false });
+  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false });
+  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true, fastMouse: true, nativeVideo: false });
   assert.equal(readTuning('?atraso=abc', s).jitterMs, null);
   assert.equal(readTuning('?atraso=9999', s).jitterMs, null);
 });
@@ -93,7 +93,7 @@ test('MEL-0062: sem armazenamento mantém padrão e respeita URL', () => {
 });
 
 test('MEL-0062: currentTuning seguro em SSR e navegação privada', () => {
-  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false });
+  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false, nativeVideo: false });
   context.window = {
     location: { search: '' },
     get localStorage() { throw new Error('blocked'); },
@@ -162,4 +162,31 @@ test('MEL-0062: mouse direto aceita API antiga e fallback síncrono', () => {
   }
   assert.doesNotThrow(() => lockPointer(null, true));
   assert.doesNotThrow(() => lockPointer({}, true));
+});
+
+
+test('MEL-0078: tamanho nativo desligado, URL, persistencia e storage bloqueado', () => {
+  const s = store();
+  assert.equal(readTuning('', s).nativeVideo, false);
+  assert.equal(readTuning('?videonativo=1', s).nativeVideo, true);
+  assert.equal(readTuning('', s).nativeVideo, true);
+  assert.equal(readTuning('?videonativo=off', s).nativeVideo, false);
+  assert.equal(readTuning('', s).nativeVideo, false);
+  assert.equal(readTuning('?videonativo=invalido', s).nativeVideo, false);
+  for (const storage of [null, { getItem() { throw Error(); }, setItem() { throw Error(); } }]) {
+    assert.equal(readTuning('', storage).nativeVideo, false);
+    assert.equal(readTuning('?videonativo=1', storage).nativeVideo, true);
+    assert.equal(readTuning('?videonativo=off', storage).nativeVideo, false);
+  }
+});
+
+test('MEL-0078: limite em pixels fisicos, inclusive resolucao adaptativa e DPR invalido', () => {
+  const size = context.exports.nativeVideoSize;
+  assert.deepEqual(plain(size(1920, 1080, 1)), { maxWidth: '1920px', maxHeight: '1080px' });
+  assert.deepEqual(plain(size(1920, 1080, 2)), { maxWidth: '960px', maxHeight: '540px' });
+  assert.deepEqual(plain(size(1280, 720, 3)), { maxWidth: (1280/3)+'px', maxHeight: '240px' });
+  for (const dpr of [0, -1, NaN, Infinity]) {
+    assert.equal(size(640, 360, dpr).maxWidth, '640px');
+  }
+  assert.deepEqual(plain(size(0, 0, 2)), { maxWidth: '0px', maxHeight: '0px' });
 });

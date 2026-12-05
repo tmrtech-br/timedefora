@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
-import { applyJitterTarget, currentTuning, separateAudioMsid } from '@/lib/tuning';
+import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import {
   computeVideoDiagnostic,
   type InboundVideoSample,
@@ -40,6 +40,38 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   awaitingVideo?: boolean; onVideoReady?: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !currentTuning().nativeVideo) return;
+    const update = () => {
+      const size = nativeVideoSize(element.videoWidth, element.videoHeight, window.devicePixelRatio);
+      element.style.setProperty('--native-video-width', size.maxWidth);
+      element.style.setProperty('--native-video-height', size.maxHeight);
+    };
+    element.classList.add('cv-native-video');
+    update();
+    element.addEventListener('loadedmetadata', update);
+    element.addEventListener('resize', update); // resolução adaptativa/reconexão
+    window.addEventListener('resize', update); // rotacao, fullscreen e mudanca de DPR
+    // DPR pode mudar sem resize ao mover a janela entre monitores.
+    let density: MediaQueryList;
+    const watchDensity = () => {
+      density?.removeEventListener('change', watchDensity);
+      update();
+      density = window.matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)');
+      density.addEventListener('change', watchDensity);
+    };
+    watchDensity();
+    return () => {
+      element.removeEventListener('loadedmetadata', update);
+      element.removeEventListener('resize', update);
+      window.removeEventListener('resize', update);
+      density.removeEventListener('change', watchDensity);
+      element.classList.remove('cv-native-video');
+      element.style.removeProperty('--native-video-width');
+      element.style.removeProperty('--native-video-height');
+    };
+  }, []);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const controlRef = useRef<RTCDataChannel | null>(null);
   const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
