@@ -261,7 +261,8 @@ class TrustedPolicy(unittest.IsolatedAsyncioTestCase):
             if token == 'revoked':
                 raise AppError(403, 'input_revoked', 'revoked')
             return {'console_id': 'console'}
-        ns = dict(tx=lambda: nullcontext(object()), _token_session=token_session,
+        ns = dict(tx=lambda: nullcontext(SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {'console_down_since': None}))),
+                  _token_session=token_session,
                   get_settings=lambda conn: {'share_button_enabled': False},
                   security=SimpleNamespace(rate_limit=Mock()), AdapterError=AdapterError,
                   AppError=AppError, validate_command=validate_command)
@@ -288,8 +289,8 @@ class TrustedPolicy(unittest.IsolatedAsyncioTestCase):
             def forward(ref, sid, payload, *args):
                 sent.append((dict(ref.settings['input_policy']), payload))
                 return result
-            conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {}))
-            ns = dict(tx=lambda: nullcontext(conn), _token_session=lambda *args: {'console_id': 'console'},
+            conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {'console_down_since': None}))
+            ns = dict(tx=lambda: nullcontext(conn), _token_session=lambda *args, **kwargs: {'console_id': 'console'},
                       profile_guard=SimpleNamespace(bind_session=lambda ref, s: ref), console_ref=lambda *args: ref,
                       get_settings=lambda conn: {'share_button_enabled': enabled},
                       security=SimpleNamespace(rate_limit=Mock()), AdapterError=AdapterError,
