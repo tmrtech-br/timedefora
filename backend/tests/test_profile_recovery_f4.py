@@ -28,6 +28,14 @@ def state(w):
         return one(conn, 'select * from game_sessions where id=%s', (w['session']['id'],))
 
 
+def confirm_video(w):
+    with tx() as conn:
+        s = reconnect.lock_session(conn, w['session']['id'])
+        assert s['console_down_since'] is not None
+        assert s['profile_interrupted_at'] is None
+        assert reconnect.finish_player_recovery(conn, s, timeutil.now(), confirmed=True)
+
+
 def status(w, n, *, confirmed=False, generation=None, streaming=None, seconds=0, **extra):
     generation = generation if generation is not None else (9 if confirmed else 8)
     data = dict(session_id=str(w['session']['id']), session_active=True,
@@ -47,6 +55,7 @@ def test_profile_wait_is_measured_then_credited_once(playing, freeze):
     end = freeze(start + timedelta(minutes=8))
     status(w, end, confirmed=True, streaming=True)
     status(w, end, confirmed=True, streaming=True)
+    confirm_video(w)
     s = state(w)
     assert s['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(minutes=8)
     assert s['profile_interrupted_at'] is None
@@ -72,6 +81,7 @@ def test_video_overlap_is_one_union_and_profile_alone_cannot_restore(playing, fr
     status(w, freeze(n + timedelta(seconds=20)), confirmed=True, streaming=False, seconds=30)
     assert state(w)['console_down_since'] is not None
     status(w, freeze(n + timedelta(seconds=30)), confirmed=True, streaming=True)
+    confirm_video(w)
     assert state(w)['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(seconds=40)
 
 
@@ -113,6 +123,7 @@ def test_next_physical_reservation_caps_credit(playing, freeze, gap, tail, credi
     n = freeze(timeutil.now() + timedelta(minutes=5))
     status(w, n)
     status(w, freeze(n + timedelta(minutes=8)), confirmed=True, streaming=True)
+    confirm_video(w)
     result = state(w)
     assert (result['contract_ends_at'] - s['contract_ends_at']).total_seconds() == credit
     assert result['uncredited_seconds'] == 480-credit
@@ -160,6 +171,7 @@ def test_two_workers_credit_one_return(playing, freeze):
         status(w, n, confirmed=True, streaming=True)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda _: recovered(), range(2)))
+    confirm_video(w)
     assert state(w)['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(seconds=30)
 
 
@@ -171,6 +183,7 @@ def test_missing_proof_after_agent_restart_requires_new_generation(playing, free
     status(w, freeze(n + timedelta(seconds=10)), confirmed=True, generation=1, streaming=True)
     assert state(w)['console_down_since'] == n
     status(w, freeze(n + timedelta(seconds=20)), confirmed=True, generation=9, streaming=True)
+    confirm_video(w)
     assert state(w)['console_down_since'] is None
 
 
@@ -182,6 +195,7 @@ def test_old_video_outage_and_current_profile_wait_are_both_recovered(playing, f
     history = [{'sequence': 101, 'started_seconds_ago': 60, 'ended_seconds_ago': 50},
                {'sequence': 102, 'started_seconds_ago': 20, 'ended_seconds_ago': 0}]
     status(w, n, confirmed=True, streaming=True, outages=history)
+    confirm_video(w)
     assert state(w)['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(seconds=30)
 
 
@@ -193,6 +207,7 @@ def test_pending_reconfirmation_can_finish_in_its_own_new_generation(playing, fr
     status(w, n, generation=9, screen_state='inconclusiva',
            profile_check=check(w, generation=9, status='inconclusivo'))
     status(w, freeze(n + timedelta(seconds=5)), confirmed=True, generation=9, streaming=True)
+    confirm_video(w)
     assert state(w)['console_down_since'] is None
     assert state(w)['profile_generation'] == 9
 
@@ -210,3 +225,21 @@ def test_touching_history_is_one_union_even_when_sequences_repeat(playing, freez
     assert state(w)['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(seconds=30)
     with tx() as conn:
         assert one(conn, 'select count(*) n from session_console_outages where session_id=%s', (w['session']['id'],))['n'] == 1
+
+
+def test_same_valid_profile_proof_keeps_browser_grace_and_generation(playing, freeze):
+    w = playing
+    n = freeze(timeutil.now() + timedelta(minutes=5))
+    status(w, n)
+    end = freeze(n + timedelta(seconds=10))
+    proof = check(w, generation=9, at=end.isoformat())
+    status(w, end, confirmed=True, streaming=True, profile_check=proof)
+    generation = state(w)['console_video_generation']
+    status(w, freeze(end + timedelta(seconds=19)), confirmed=True, streaming=True, profile_check=proof)
+    assert state(w)['console_agent_video_at'] == end
+    assert state(w)['console_video_generation'] == generation
+    assert state(w)['console_down_since'] is not None
+    status(w, freeze(end + timedelta(seconds=20)), confirmed=True, streaming=True, profile_check=proof)
+    assert state(w)['console_down_since'] is None
+    assert state(w)['console_video_generation'] == generation
+    assert state(w)['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(seconds=30)

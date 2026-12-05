@@ -19,7 +19,7 @@ from . import agent_audit, console_power, notifications, owner_settlements, prep
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
 from .console_reconnect import (apply_console_status, resolve_console_outages, lock_session,
-                                close_on_end, used_seconds, incident)
+                                close_on_end, used_seconds, incident, PLAYER_VIDEO_GRACE)
 
 log = logging.getLogger('locaplay.sessions')
 
@@ -39,7 +39,7 @@ def prepare_session(conn, r: dict) -> dict:
     require_room_admission(conn, ref, s['id'] if s else None)
     if s:
         if s.get('profile_guard_enabled'):
-            if s.get('profile_interrupted_at') or s.get('console_down_since'):
+            if s.get('profile_interrupted_at') or (s.get('console_down_since') and not s.get('console_agent_video_at')):
                 raise conflict('profile_interrupted', 'Sessão interrompida pela proteção de perfil. Aguarde a equipe.')
             check = profile_guard.preparation_proof(conn, r['id'], ref, active=s['status'] == 'active')
             if check['generation'] != s['profile_generation'] or check['profile_version'] != s['profile_version']:
@@ -153,16 +153,19 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             'server_time': n.isoformat(), 'simulated': adapter.simulated, 'stream': stream.to_dict()}
 
 
-def _token_session(conn, session_id, token: str) -> dict:
+def _token_session(conn, session_id, token: str, *, recovery=False) -> dict:
     n = timeutil.now()
     t = conn.execute("""select t.*, s.status s_status, s.contract_ends_at from session_input_tokens t
                         join game_sessions s on s.id=t.session_id where t.token_hash=%s""", (security.sha256(token or ''),)).fetchone()
     if not t or str(t['session_id']) != str(session_id):
         raise forbidden('Token de controle inválido.', code='invalid_input_token')
-    if t['revoked_at'] or t['expires_at'] <= n or t['s_status'] != 'active' or t['contract_ends_at'] <= n:
-        raise forbidden('Controle revogado: sessão encerrada ou token expirado.', code='input_revoked')
     s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
-    if s.get('profile_interrupted_at') or (s.get('profile_guard_enabled') and s.get('console_down_since')):
+    media_recovery = (recovery and s.get('console_down_since') and s.get('console_agent_video_at')
+                      and n <= s['console_agent_video_at'] + PLAYER_VIDEO_GRACE)
+    if t['revoked_at'] or t['s_status'] != 'active' or (
+            not media_recovery and (t['expires_at'] <= n or t['contract_ends_at'] <= n)):
+        raise forbidden('Controle revogado: sessão encerrada ou token expirado.', code='input_revoked')
+    if s.get('profile_interrupted_at') or (s.get('profile_guard_enabled') and s.get('console_down_since') and not media_recovery):
         raise forbidden('Controle bloqueado pela proteção de perfil.', code='input_revoked')
     if s.get('profile_guard_enabled'):
         ref = console_ref(conn, t['console_id'])
@@ -171,13 +174,26 @@ def _token_session(conn, session_id, token: str) -> dict:
     return t
 
 
+def video_ready(session_id, token: str, generation: int) -> dict:
+    from . import console_reconnect
+    security.rate_limit(f'video-ready:{session_id}', 20, 60)
+    with tx() as conn:
+        s = console_reconnect.lock_session(conn, session_id)
+        _token_session(conn, session_id, token, recovery=True)
+        n = timeutil.now()
+        credited = False
+        if s and s['status'] == 'active' and s['console_video_generation'] == generation:
+            credited = console_reconnect.finish_player_recovery(conn, s, n, confirmed=True)
+    return {'credited': credited, 'server_time': n.isoformat()}
+
+
 def webrtc_offer(session_id, token: str, offer: dict) -> dict:
     """Vídeo do console no navegador: só quem tem o token de controle válido da sessão recebe a transmissão."""
     if not isinstance(offer, dict) or offer.get('type') != 'offer' or not isinstance(offer.get('sdp'), str) or len(offer['sdp']) > 20000:
         raise AppError(400, 'invalid_offer', 'Oferta de vídeo inválida.')
     security.rate_limit(f'webrtc:{session_id}', 20, 60)
     with tx() as conn:
-        t = _token_session(conn, session_id, token)
+        t = _token_session(conn, session_id, token, recovery=True)
         s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()
         ref = profile_guard.bind_session(console_ref(conn, t['console_id']), s)
         policy = get_settings(conn)
@@ -210,6 +226,8 @@ def send_input(session_id, token: str, command: dict) -> dict:
     security.rate_limit(f'input:{session_id}', 3600, 60)  # ~60 comandos/s (botões + analógicos)
     with tx() as conn:
         t = _token_session(conn, session_id, token)
+        if conn.execute('select console_down_since from game_sessions where id=%s', (session_id,)).fetchone()['console_down_since']:
+            raise forbidden('Controle pausado durante a reconexão.', code='console_reconnecting')
         try:
             command = validate_command(command)
         except AdapterError as e:
@@ -464,11 +482,12 @@ def session_state(user, session_id) -> dict:
                if s.get('profile_guard_enabled') else {}),
             'reservation_code': s['code'], 'reservation_id': str(s['reservation_id']), 'contract_starts_at': s['contract_starts_at'].isoformat(),
             'contract_ends_at': s['contract_ends_at'].isoformat(), 'server_time': n.isoformat(),
-            'remaining_seconds': max(0, int((s['contract_ends_at'] - (s['console_down_since'] if s.get('profile_guard_enabled') and s['console_down_since'] else n)).total_seconds())) if s['status'] in ('ready', 'active') else 0,
-            'console_connection': {'state': 'reconnecting' if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
+            'remaining_seconds': max(0, int((s['contract_ends_at'] - (s['console_down_since'] or n)).total_seconds())) if s['status'] in ('ready', 'active') else 0,
+            'console_connection': {'state': ('player_connecting' if s.get('console_agent_video_at') else 'reconnecting') if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
                 'reopening_game': reopening,
                 'since': s['console_down_since'].isoformat() if s['console_down_since'] else None,
-                'deadline': s['console_reconnect_deadline'].isoformat() if s['console_reconnect_deadline'] else None,
+                'deadline': ((s['console_agent_video_at'] + PLAYER_VIDEO_GRACE).isoformat() if s.get('console_agent_video_at')
+                             else s['console_reconnect_deadline'].isoformat() if s['console_reconnect_deadline'] else None),
                 'video_generation': s['console_video_generation'], 'uncredited_seconds': s['uncredited_seconds'],
                 'last_reconnect': ({'since': last_outage['started_at'].isoformat(), 'until': last_outage['ended_at'].isoformat(),
                                     'credited_seconds': last_outage['credited_seconds']} if last_outage else None),

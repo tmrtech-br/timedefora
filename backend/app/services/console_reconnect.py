@@ -25,6 +25,7 @@ MAX_PENDING = 4
 POLL_INTERVAL = 2.0
 STATUS_QUERY_TIMEOUT = 5.0
 FINAL_OBSERVATION_GRACE = STATUS_QUERY_TIMEOUT + POLL_INTERVAL
+PLAYER_VIDEO_GRACE = timedelta(seconds=20)
 
 
 def lock_session(conn, session_id, *, skip_locked=False):
@@ -70,7 +71,7 @@ def close_on_end(conn, s, n):
         return s
     lost = math.ceil(max(0, (min(n, s['contract_ends_at']) - s['console_down_since']).total_seconds()))
     conn.execute('update session_console_outages set ended_at=%s where session_id=%s and ended_at is null', (n, s['id']))
-    return conn.execute("""update game_sessions set console_down_since=null, console_reconnect_deadline=null,
+    return conn.execute("""update game_sessions set console_down_since=null, console_reconnect_deadline=null, console_agent_video_at=null,
         uncredited_seconds=uncredited_seconds+%s where id=%s returning *""", (lost, s['id'])).fetchone()
 
 
@@ -121,15 +122,23 @@ def apply_console_status(session_id, data, observed_at):
             # O intervalo já recuperado é aplicado inteiro sob os mesmos locks: outro worker
             # não pode enxergá-lo aberto e encerrar a sessão entre registrar e compensar.
             with tx() as conn:
-                if not _apply_status(session_id, closed, completed_at, sequence=seq, historical=True, existing_conn=conn):
+                current = lock_session(conn, session_id, skip_locked=True)
+                if not current:
+                    return
+                # Histórico já encerrado continua com a contabilidade original. Só a
+                # queda que o jogador está aguardando ganha a espera do navegador.
+                player_wait = bool(current['console_down_since'] and
+                                   completed_at >= current['console_down_since'])
+                if not current.get('console_agent_video_at') and not _apply_status(
+                        session_id, closed, completed_at, sequence=seq, historical=True, existing_conn=conn):
                     return
                 if not _apply_status(session_id, {**closed, 'streaming': True}, completed_at,
-                                     sequence=seq, historical=True, existing_conn=conn):
+                                     sequence=seq, historical=True, existing_conn=conn, player_wait=player_wait):
                     return
     _apply_status(session_id, data, observed_at, sequence=sequence)
 
 
-def _apply_status(session_id, data, observed_at, *, sequence=None, historical=False, existing_conn=None):
+def _apply_status(session_id, data, observed_at, *, sequence=None, historical=False, existing_conn=None, player_wait=True):
     """Somente uma resposta de mídia válida pode iniciar a queda; erros de rede são desconhecidos."""
     from . import sessions
     if not isinstance(data, dict) or data.get('session_active') is not True or type(data.get('streaming')) is not bool:
@@ -187,15 +196,40 @@ def _apply_status(session_id, data, observed_at, *, sequence=None, historical=Fa
                     and event_type='console_game_reopening' and details->>'since'=%s''', (session_id, since)).fetchone():
                 sessions._event(conn, session_id, 'console_game_reopening', {'since': since})
         if s['console_down_since']:
-            if (observed_at > s['console_reconnect_deadline'] or
-                    (not data['streaming'] and observed_at == s['console_reconnect_deadline']) or
+            if not data['streaming'] and s.get('console_agent_video_at'):
+                s = conn.execute('update game_sessions set console_agent_video_at=null where id=%s returning *',
+                                 (s['id'],)).fetchone()
+            if ((not s.get('console_agent_video_at') and (observed_at > s['console_reconnect_deadline'] or
+                    (not data['streaming'] and observed_at == s['console_reconnect_deadline']))) or
                     (not historical and must_release(conn, s, observed_at))):
                 _log_end(s, 'agent_down' if not data['streaming'] else 'late_recovery', observed_at)
                 sessions.end_session(conn, s, 'failure')
                 return True
             if data['streaming']:
-                _credit_outage(conn, s, observed_at)
+                if not player_wait:
+                    _credit_outage(conn, s, observed_at)
+                else:
+                    if not s.get('console_agent_video_at'):
+                        s = conn.execute('''update game_sessions set console_agent_video_at=%s,
+                            console_video_generation=console_video_generation+1 where id=%s returning *''',
+                            (observed_at, s['id'])).fetchone()
+                    finish_player_recovery(conn, s, observed_at)
         return True
+
+
+def finish_player_recovery(conn, s, n, *, confirmed=False):
+    """Chamador detém locks de reserva/console/sessão; crédito único por queda."""
+    if not s['console_down_since'] or not s.get('console_agent_video_at'):
+        return False
+    if must_release(conn, s, n):
+        from . import sessions
+        sessions.end_session(conn, s, 'failure')
+        return False
+    ceiling = s['console_agent_video_at'] + PLAYER_VIDEO_GRACE
+    if confirmed or n >= ceiling:
+        _credit_outage(conn, s, min(n, ceiling))
+        return True
+    return False
 
 
 def _credit_outage(conn, s, observed_at, *, outage_id=None):
@@ -227,10 +261,11 @@ def _credit_outage(conn, s, observed_at, *, outage_id=None):
     conn.execute('update session_console_outages set ended_at=%s, credited_seconds=%s where ' +
                  ('id=%s' if outage_id is not None else 'session_id=%s and ended_at is null'),
                  (observed_at, credit, outage_id if outage_id is not None else s['id']))
-    clear = '' if outage_id is not None else 'console_down_since=null, console_reconnect_deadline=null,'
+    clear = '' if outage_id is not None else 'console_down_since=null, console_reconnect_deadline=null, console_agent_video_at=null,'
+    generation = 0 if s.get('console_agent_video_at') and outage_id is None else 1
     s = conn.execute('update game_sessions set contract_ends_at=contract_ends_at+%s, ' + clear +
-        'uncredited_seconds=uncredited_seconds+%s, console_video_generation=console_video_generation+1 '
-        'where id=%s returning *', (delta, uncredited, s['id'])).fetchone()
+        'uncredited_seconds=uncredited_seconds+%s, console_video_generation=console_video_generation+%s '
+        'where id=%s returning *', (delta, uncredited, generation, s['id'])).fetchone()
     sessions._event(conn, s['id'], 'console_reconnected', {'lost_seconds': duration, 'credited_seconds': credit,
         'uncredited_seconds': uncredited})
     if uncredited:
@@ -270,6 +305,7 @@ def apply_guarded_history(conn, s, history, observed_at):
                                (s['id'],)).fetchone()['ended_at']
         if covered and end <= covered:
             continue
+        player_wait = bool(current['console_down_since'] and end >= current['console_down_since'])
         if current['console_down_since']:
             if end < current['console_down_since']:
                 # Histórico anterior e separado da espera atual. Credita seu próprio
@@ -300,9 +336,11 @@ def apply_guarded_history(conn, s, history, observed_at):
                              (start, deadline, s['id']))
         closed = {'session_id': str(s['id']), 'session_active': True,
                   'streaming': False, 'seconds_without_video': (end-start).total_seconds()}
-        if not _apply_status(s['id'], closed, end, sequence=seq, historical=True, existing_conn=conn):
+        if not current.get('console_agent_video_at') and not _apply_status(
+                s['id'], closed, end, sequence=seq, historical=True, existing_conn=conn):
             return
-        if not _apply_status(s['id'], {**closed, 'streaming': True}, end, sequence=seq, historical=True, existing_conn=conn):
+        if not _apply_status(s['id'], {**closed, 'streaming': True}, end, sequence=seq,
+                             historical=True, existing_conn=conn, player_wait=player_wait):
             return
 
 
@@ -313,6 +351,9 @@ def resolve_console_outages(n):
     for row in rows:
         with tx() as conn:
             s = lock_session(conn, row['id'], skip_locked=True)
+            if s and s['status'] == 'active' and s.get('console_agent_video_at'):
+                finish_player_recovery(conn, s, n)
+                continue
             if s and s['status'] == 'active' and s['console_down_since'] and (
                     n >= s['console_reconnect_deadline'] or must_release(conn, s, n)):
                 boundary = failure_boundary(conn, s)
