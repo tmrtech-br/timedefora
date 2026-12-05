@@ -1,4 +1,6 @@
 """Renovador independente do tráfego WebRTC e dos comandos longos do agente."""
+import asyncio
+
 import httpx
 
 from .operational_lease import LeaseRejected
@@ -21,7 +23,10 @@ async def refresh_once(cfg, guard, console_id, operation, *, client=None):
     try:
         if client is not None:
             return await request(client)
-        async with httpx.AsyncClient(timeout=3) as owned:
+        # TLS/proxy setup can block for hundreds of ms on Windows.
+        # Keep HTTPX's verification and environment defaults, off the session loop.
+        owned = await asyncio.to_thread(httpx.AsyncClient, timeout=3)
+        async with owned:
             return await request(owned)
     except (httpx.HTTPError, ValueError, KeyError, TypeError, LeaseRejected):
         # Não antecipar revogação por falha transitória; o TTL confirmado continua valendo.
