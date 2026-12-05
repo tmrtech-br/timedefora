@@ -83,7 +83,7 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
     from app.services import consoles
     now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
     until = now + timedelta(minutes=10)
-    r = dict(id='r', user_id='u', console_id='c', status='confirmed', starts_at=now,
+    r = dict(id='r', user_id='u', console_id='c', game_id='g', status='confirmed', starts_at=now,
              ends_at=now + timedelta(minutes=30))
     prep = dict(status='pending', last_message=preparation.CLOUD_PAUSED, created_at=now, attempt_until=until)
     @contextmanager
@@ -99,7 +99,10 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
     monkeypatch.setattr(play, 'one', one)
     monkeypatch.setattr(play.timeutil, 'now', lambda: now)
     monkeypatch.setattr(play, '_reservation_view', lambda *a: {})
-    monkeypatch.setattr(play.scheduling, 'public_queue', lambda *a: [])
+    def public_queue(conn, console_id, viewer_id, *, game_id):
+        assert (console_id, viewer_id, game_id) == ('c', 'u', 'g')
+        return []
+    monkeypatch.setattr(play.scheduling, 'public_queue', public_queue)
     monkeypatch.setattr(play.recovery, 'eligibility', lambda *a: None)
     monkeypatch.setattr(consoles, 'console_ref', lambda *a: SimpleNamespace(settings={}))
     monkeypatch.setattr(preparation, 'deadline', lambda *a: now + timedelta(minutes=3))
