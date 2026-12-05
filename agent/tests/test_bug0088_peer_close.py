@@ -160,3 +160,106 @@ async def test_disposal_closes_real_loopback_udp_socket(short_close_timeout):
         assert ice._connection._closed and not hub._closing
     finally:
         transport.close()
+
+
+@pytest.mark.asyncio
+async def test_disposal_never_cancels_original_peer_close(short_close_timeout):
+    hub = WebRtcHub()
+    pc, transceiver, ice, protocol = stalled_peer()
+    released = asyncio.Event()
+    transceiver.stop.side_effect = released.wait
+    entry = dict(session_id='old', pc=pc, video=None, audio=None)
+    hub.peers['c'] = entry
+    try:
+        await hub.confirm_closed('c')
+        assert ice._connection._closed
+        assert not entry['peer_close_task'].done()
+        assert not pc._RTCPeerConnection__isClosed.done()
+    finally:
+        released.set()
+        await asyncio.gather(entry['peer_close_task'], return_exceptions=True)
+    assert pc._RTCPeerConnection__isClosed.result() is True
+
+
+@pytest.mark.asyncio
+async def test_blocked_control_stop_has_deadline_and_retry_reuses_task(short_close_timeout):
+    hub = WebRtcHub()
+    released = asyncio.Event()
+    control = Mock(stop=AsyncMock(side_effect=released.wait))
+    pc = Mock(close=AsyncMock())
+    entry = dict(session_id='old', pc=pc, video=None, audio=None, control=control)
+    hub.peers['c'] = entry
+    try:
+        # A guarda externa apenas impede que a regressão paralise a suíte.
+        for _ in range(2):
+            confirmation = asyncio.create_task(hub.confirm_closed('c'))
+            done, _ = await asyncio.wait([confirmation], timeout=.2)
+            if not done:
+                confirmation.cancel()
+                await asyncio.gather(confirmation, return_exceptions=True)
+            assert done, 'fechamento do controle sem prazo'
+            with pytest.raises(TimeoutError):
+                await confirmation
+            assert hub.peers.get('c') is entry or entry in hub._closing.get('c', [])
+            assert not entry['control_stop_task'].done()
+        control.stop.assert_awaited_once()
+        pc.close.assert_not_called()
+    finally:
+        released.set()
+        await hub.confirm_closed('c')
+    assert not hub._closing
+    control.stop.assert_awaited_once()
+    pc.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_control_cleanup_closes_peer_only_once():
+    hub = WebRtcHub()
+    entered, released = asyncio.Event(), asyncio.Event()
+
+    async def stop_control():
+        entered.set()
+        await released.wait()
+
+    control = Mock(stop=AsyncMock(side_effect=stop_control))
+    pc, video = Mock(close=AsyncMock()), Mock()
+    hub.peers['c'] = dict(session_id='old', pc=pc, video=video, audio=None, control=control)
+    first = asyncio.create_task(hub.confirm_closed('c'))
+    await entered.wait()
+    second = asyncio.create_task(hub.confirm_closed('c'))
+    await asyncio.sleep(0)
+    released.set()
+    await asyncio.gather(first, second)
+    control.stop.assert_awaited_once()
+    pc.close.assert_awaited_once()
+    video.stop.assert_called_once()
+    assert not hub._closing
+
+
+@pytest.mark.asyncio
+async def test_confirmation_deadline_preserves_same_pending_close(monkeypatch):
+    wait_for = asyncio.wait_for
+
+    async def shortened(awaitable, timeout):
+        return await wait_for(awaitable, .02 if timeout == 20 else timeout)
+
+    monkeypatch.setattr(asyncio, 'wait_for', shortened)
+    hub = WebRtcHub()
+    released = asyncio.Event()
+    pc = Mock(close=AsyncMock(side_effect=released.wait))
+    entry = dict(session_id='old', pc=pc, video=None, audio=None)
+    hub.peers['c'] = entry
+    try:
+        with pytest.raises(TimeoutError):
+            await hub.confirm_closed('c')
+        closing_task, peer_task = entry['closing_task'], entry['peer_close_task']
+        with pytest.raises(TimeoutError):
+            await hub.confirm_closed('c')
+        assert entry['closing_task'] is closing_task and not closing_task.done()
+        assert entry['peer_close_task'] is peer_task and not peer_task.done()
+        assert entry in hub._closing['c']
+    finally:
+        released.set()
+        await hub.confirm_closed('c')
+    pc.close.assert_awaited_once()
+    assert not hub._closing

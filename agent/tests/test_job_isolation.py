@@ -27,6 +27,45 @@ def runtime(monkeypatch, link=None):
     return rt, link
 
 
+@pytest.mark.parametrize('action', ['disconnect_if_idle', 'standby'])
+def test_cleanup_deadline_preserves_running_job_until_retry(monkeypatch, action):
+    from consoleagent import runtime as module
+    from consoleagent.runtime import Job
+
+    monkeypatch.setattr(module, 'JOB_STOP_TIMEOUT_SECONDS', .02, raising=False)
+    rt, link = runtime(monkeypatch)
+    monkeypatch.setattr(link, 'standby', lambda: True, raising=False)
+    released, finished = threading.Event(), threading.Event()
+    job = Job('connect', None)
+    job.thread = threading.Thread(target=released.wait)
+    rt.job, link._on = job, True
+    job.thread.start()
+    errors = []
+
+    def cleanup():
+        try:
+            getattr(rt, action)()
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    caller = threading.Thread(target=cleanup)
+    caller.start()
+    try:
+        assert finished.wait(.2), 'join do trabalho sem prazo'
+        assert len(errors) == 1 and isinstance(errors[0], TimeoutError)
+        assert rt.job is job and link.running and job.thread.is_alive()
+        assert job.cancelled.is_set()
+    finally:
+        released.set()
+        job.thread.join(2)
+        caller.join(2)
+    result = getattr(rt, action)()
+    assert result if action == 'disconnect_if_idle' else result[0]
+    assert rt.job is None and not link.running
+
+
 @pytest.mark.parametrize('change', ['game', 'profile', 'route', 'kind'])
 def test_different_request_waits_for_old_thread_and_confirmed_stop(monkeypatch, change):
     rt, link = runtime(monkeypatch)
