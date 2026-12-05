@@ -4,9 +4,11 @@ import os
 import re
 import uuid
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 from ..config import settings
@@ -91,6 +93,7 @@ def update_me(body: ProfileIn, p: Principal = Depends(current_user)):
 
 
 _MAGIC = {b'\x89PNG\r\n\x1a\n': 'png', b'\xff\xd8\xff': 'jpg', b'RIFF': 'webp'}
+_PIL_FORMAT = {'png': 'PNG', 'jpg': 'JPEG', 'webp': 'WEBP'}
 
 
 @router.post('/avatar')
@@ -103,11 +106,33 @@ async def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(cur
         ext = None
     if not ext:
         raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
-    (MEDIA_DIR / 'avatars').mkdir(parents=True, exist_ok=True)
+    try:
+        with Image.open(BytesIO(data)) as src:
+            img = ImageOps.exif_transpose(src)
+            img.load()
+            if ext == 'jpg' and img.mode not in ('RGB', 'L'):
+                img = img.convert('RGB')
+            elif ext == 'webp' and img.mode == 'P':
+                img = img.convert('RGBA')
+            img.info.pop('exif', None)
+            out = BytesIO()
+            img.save(out, format=_PIL_FORMAT[ext])
+            clean_data = out.getvalue()
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
+    avatars_dir = (MEDIA_DIR / 'avatars').resolve()
+    avatars_dir.mkdir(parents=True, exist_ok=True)
     name = f'{uuid.uuid4()}.{ext}'
-    (MEDIA_DIR / 'avatars' / name).write_bytes(data)
+    (avatars_dir / name).write_bytes(clean_data)
     with tx() as conn:
+        row = one(conn, 'select avatar_url from users where id=%s', (p.user_id,))
+        old_url = row['avatar_url'] if row else None
         conn.execute('update users set avatar_url=%s where id=%s', (f'/api/media/avatars/{name}', p.user_id))
+    prefix = '/api/media/avatars/'
+    if old_url and old_url.startswith(prefix):
+        old_path = (avatars_dir / old_url[len(prefix):]).resolve()
+        if old_path != avatars_dir and old_path.is_relative_to(avatars_dir) and old_path.is_file():
+            old_path.unlink(missing_ok=True)
     return {'avatar_url': f'/api/media/avatars/{name}'}
 
 
