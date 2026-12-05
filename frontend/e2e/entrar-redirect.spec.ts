@@ -2,6 +2,18 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function mockAuth(page: Page, options: { mfaRequired: boolean; roles?: string[] }) {
   let loggedIn = false;
+  // Isole também as páginas de destino e a disponibilidade do serviço.
+  const responses: Record<string, unknown> = {
+    '/maintenance': { state: 'off' },
+    '/features': { google_login_enabled: false },
+    '/health': { payments_simulated: true },
+    '/auth/google/status': { configured: false },
+    '/catalog/home': { featured: null, featured_games: [], live_queue: null, demo_mode: true, sales_paused: false },
+    '/me/queues': [],
+  };
+  for (const [path, json] of Object.entries(responses)) {
+    await page.route(`**/api${path}`, (route) => route.fulfill({ json }));
+  }
   await page.route('**/api/me/session', async (route) => {
     if (!loggedIn) {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: false }) });
@@ -45,7 +57,14 @@ async function submitLogin(page: Page, proximo: string) {
   await page.goto(`/entrar?proximo=${encodeURIComponent(proximo)}`);
   await page.getByLabel('E-mail').fill('teste@locaplay.local');
   await page.getByLabel(/^Senha/).first().fill('SenhaForte123!');
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  const origin = new URL(page.url()).origin;
+  // Aguarde a navegação (incluindo compilação inicial no Next dev) antes de
+  // conferir o destino exato; nenhuma navegação é realizada pelo teste.
+  await Promise.all([
+    page.waitForURL((url) => url.pathname !== '/entrar'),
+    page.getByRole('button', { name: 'Entrar', exact: true }).click(),
+  ]);
+  expect(new URL(page.url()).origin).toBe(origin);
 }
 
 for (const external of ['https://exemplo.externo.invalid/phish', '//exemplo.externo.invalid', '/\\exemplo.externo.invalid', '/\t/exemplo.externo.invalid']) {

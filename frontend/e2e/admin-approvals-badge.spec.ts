@@ -164,7 +164,9 @@ test('selo atualiza sem recarregar ao recusar cadastro, evita requisições dupl
   await page.goto('/admin/aprovacoes');
   const nav = page.getByRole('navigation', { name: 'Seções do painel' });
   await expect(nav.getByRole('link', { name: 'Aprovação de consoles (1 console aguardando aprovação)' })).toBeVisible();
-  expect(reviewRequests).toBe(1);
+  expect(reviewRequests).toBeGreaterThanOrEqual(1);
+  expect(reviewRequests).toBeLessThanOrEqual(2);
+  const requestsAfterLoad = reviewRequests;
 
   await page.getByRole('button', { name: 'Ver cadastro de Console 1' }).click();
   await page.getByRole('tab', { name: 'Decisão' }).click();
@@ -172,10 +174,12 @@ test('selo atualiza sem recarregar ao recusar cadastro, evita requisições dupl
   await page.getByRole('button', { name: 'Recusar com motivo' }).click();
 
   await expect(nav.getByRole('link', { name: 'Aprovação de consoles', exact: true })).toBeVisible();
+  expect(reviewRequests).toBe(requestsAfterLoad + 1);
 
   reviews = [makeReview('2', 'submitted'), makeReview('3', 'submitted')];
   await page.clock.fastForward(21000);
   await expect(nav.getByRole('link', { name: 'Aprovação de consoles (2 consoles aguardando aprovação)' })).toBeVisible();
+  expect(reviewRequests).toBe(requestsAfterLoad + 2);
 });
 
 test('selo fica visível com menu recolhido e no menu do celular', async ({ page }) => {

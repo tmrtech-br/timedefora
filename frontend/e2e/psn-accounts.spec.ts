@@ -19,7 +19,7 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
     if (path === '/api/me/session') return route.fulfill({ json: {
       authenticated: true, user: { id: 'owner', username: 'dono', roles: ['owner'], email_verified: true },
     } });
-    if (path === '/api/owner/terms') return route.fulfill({ json: { accepted_at: '2026-11-01T12:00:00Z' } });
+    if (path === '/api/owner/program-terms') return route.fulfill({ json: { accepted_at: '2026-11-01T12:00:00Z', is_owner: true } });
     if (path === '/api/owner/consoles') return route.fulfill({ json: [consoleRow] });
     if (path === '/api/owner/consoles/console/review') return route.fulfill({ json: { status: 'draft',
       setup: { connection: true, psn: account.status === 'linked', games: true, price, availability: false },
@@ -58,7 +58,8 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   await page.getByLabel('Nome para identificar a conta').fill(account.label);
   await page.getByRole('button', { name: 'Cadastrar conta PSN' }).click();
 
-  await consoleCard.getByRole('button', { name: 'Fazer login Sony' }).click();
+  const accountsCard = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Contas PSN' }) });
+  await accountsCard.getByRole('button', { name: 'Fazer login Sony' }).click();
   const dialog = page.getByRole('dialog', { name: 'Login na conta Sony' });
   await expect(dialog.getByRole('link', { name: 'Abrir login Sony' })).toHaveAttribute('href', loginUrl);
   const redirectInput = dialog.getByLabel('URL completa de retorno da Sony');
@@ -72,16 +73,16 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   await dialog.getByRole('button', { name: 'Concluir vínculo' }).click();
   await expect(consoleCard.getByText('Conectada', { exact: true })).toBeVisible();
   expect(submittedRedirect).toEqual({ redirect_url: redirectUrl });
-  await page.getByRole('button', { name: 'Avançar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Jogos vinculados' })).toHaveAttribute('aria-current', 'step');
   await expect(page.getByLabel('Preço (R$)')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Avançar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
   const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
   await expect(tabs.getByRole('button', { name: 'Preço' })).toHaveAttribute('aria-current', 'step');
   await expect(tabs.getByRole('button', { name: 'Disponibilidade' })).toBeDisabled();
   await page.getByLabel('Preço (R$)').fill('2,00');
   await page.getByRole('button', { name: 'Salvar preço' }).click();
-  await page.getByRole('button', { name: 'Avançar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
   await expect(tabs.getByRole('button', { name: 'Disponibilidade' })).toHaveAttribute('aria-current', 'step');
 });
 

@@ -56,6 +56,7 @@ async function setupRoutes(page: Page) {
           user: {
             id: 'u-admin',
             email: 'admin@test.local',
+            username: 'admin',
             full_name: 'Admin Teste',
             roles: ['admin'],
             admin_mfa_required: false,
@@ -110,9 +111,9 @@ async function setupRoutes(page: Page) {
 async function fillWindowForm(page: Page, gameId: string) {
   const panel = page.getByRole('tabpanel', { name: 'Vínculo de jogos' });
   await panel.getByLabel(/Jogo/).selectOption(gameId);
-  await panel.getByLabel('Data inicial').fill('01/12/2026');
+  await panel.getByRole('textbox', { name: 'Data inicial', exact: true }).fill('01/12/2026');
   await panel.getByLabel(/Hora inicial/).fill('10:00');
-  await panel.getByLabel('Data final').fill('01/12/2026');
+  await panel.getByRole('textbox', { name: 'Data final', exact: true }).fill('01/12/2026');
   await panel.getByLabel(/Hora final/).fill('12:00');
   await panel.getByRole('button', { name: 'Vincular jogo' }).click();
 }
@@ -138,12 +139,12 @@ test('vincula 3 jogos no mesmo período, mostra erro inline persistente na recus
 
   for (const game of GAMES.slice(0, 3)) {
     await fillWindowForm(page, game.id);
-    await expect(panel.getByText(game.title)).toBeVisible();
+    await expect(panel.getByRole('table').getByRole('cell', { name: game.title, exact: true })).toBeVisible();
   }
 
   await expect(panel.getByText('3 vínculo(s)')).toBeVisible();
   for (const game of GAMES.slice(0, 3)) {
-    await expect(panel.getByRole('cell', { name: game.title }).or(panel.getByText(game.title))).toBeVisible();
+    await expect(panel.getByRole('table').getByRole('cell', { name: game.title, exact: true })).toBeVisible();
   }
 
   // 4º vínculo recusado: erro inline junto ao botão "Vincular jogo", sem depender de toast flutuante
