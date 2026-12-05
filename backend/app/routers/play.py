@@ -203,19 +203,32 @@ def simulated_notify(pid: uuid.UUID, body: SimOutcomeIn, p: Principal = Depends(
 
 @router.post('/webhooks/mercadopago')
 async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_request_id: str = Header(default='')):
-    raw = await request.body()
     try:
-        payload = json.loads(raw or b'{}')
-    except ValueError:
-        raise bad_request('invalid_json', 'Payload inválido.')
-    data_id = request.query_params.get('data.id') or str((payload.get('data') or {}).get('id') or '')
-    topic = request.query_params.get('type') or payload.get('type') or payload.get('topic')
-    valid, ts = verify_mp_signature(x_signature, x_request_id, data_id, settings.mp_webhook_secret)
+        # Conte os bytes efetivos, inclusive sem Content-Length ou com valor falso.
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 64 * 1024:
+                raise AppError(413, 'payload_too_large', 'Payload excede o limite de 64 KiB.')
+            raw.extend(chunk)
+        try:
+            payload = json.loads(raw or b'{}')
+        except (ValueError, RecursionError):
+            raise bad_request('invalid_json', 'Payload inválido.')
+        if not isinstance(payload, dict) or (payload.get('data') is not None and not isinstance(payload['data'], dict)):
+            raise bad_request('invalid_json', 'Payload inválido.')
+        data_id = request.query_params.get('data.id') or str((payload.get('data') or {}).get('id') or '')
+        topic = request.query_params.get('type') or payload.get('type') or payload.get('topic')
+        valid, ts = verify_mp_signature(x_signature, x_request_id, data_id, settings.mp_webhook_secret)
+        if not valid:
+            raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
+    except AppError:
+        # Só entradas rejeitadas consomem a cota: o IP pode ser de um proxy
+        # compartilhado (BUG-0043); notificações válidas não podem ser bloqueadas.
+        await run_in_threadpool(security.rate_limit, f'mp-webhook:{client_ip(request)}', 60, 60)
+        raise
     with tx() as conn:
         ev = payments.record_webhook(conn, 'mercadopago', f"{x_request_id or ''}:{data_id}:{payload.get('action', '')}",
                                      payload, valid, topic, data_id, ts)
-    if not valid:
-        raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
     if ev is None:
         return {'status': 'duplicate'}
     if topic != 'payment' or not data_id:
