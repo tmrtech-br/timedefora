@@ -1,6 +1,7 @@
-/** MEL-0062: ajustes de atraso em teste, desligados por padrão e por aparelho.
+/** MEL-0062: atraso e mouse direto em teste, desligados por padrão e por aparelho.
  *  Ligar: ?atraso=40 (buffer de vídeo em ms) e ?mousedireto=1. Desligar: ?atraso=off e ?mousedireto=off.
- *  ?semsinc=1 separa os stream ids de áudio/vídeo no SDP; ?semsinc=off desliga.
+ *  Separação A/V ligada por padrão; ?semsinc=off desliga e grava a escolha;
+ *  ?semsinc=1 volta a separar os stream ids de áudio/vídeo no SDP.
  *  A escolha fica gravada neste navegador. */
 export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean };
 
@@ -11,20 +12,21 @@ const SEPARATE_AUDIO = 'lp_tuning_semsinc';
 
 export function readTuning(search: string, store: Store | null): Tuning {
   const query = new URLSearchParams(search);
-  const read = (param: string, key: string) => {
+  const read = (param: string, key: string, persistOff = false) => {
     const value = query.get(param);
     try {
-      if (value === 'off') store?.removeItem(key);
+      if (value === 'off' && !persistOff) store?.removeItem(key);
       else if (value !== null) store?.setItem(key, value);
-      return value === 'off' ? null : value ?? store?.getItem(key) ?? null;
-    } catch { return value === 'off' ? null : value; }   // armazenamento indisponível
+      return value === 'off' && !persistOff ? null : value ?? store?.getItem(key) ?? null;
+    } catch { return value === 'off' && !persistOff ? null : value; }   // armazenamento indisponível
   };
   const jitter = read('atraso', JITTER);
   const ms = jitter === null || jitter.trim() === '' ? NaN : Number(jitter);
+  const separateAudio = read('semsinc', SEPARATE_AUDIO, true);
   return {
     jitterMs: ms >= 0 && ms <= 1000 ? ms : null,
     rawMouse: read('mousedireto', RAW) === '1',
-    separateAudio: read('semsinc', SEPARATE_AUDIO) === '1',
+    separateAudio: separateAudio === null || separateAudio === '1',
   };
 }
 

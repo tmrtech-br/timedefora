@@ -27,15 +27,15 @@ const lines = [
 ];
 const sdp = lines.join('\r\n');
 
-test('semsinc: desligado por padrão, persistência por navegador e off remove a escolha', () => {
+test('semsinc: ligado por padrão, persistência por navegador e off gravado', () => {
   const data = new Map();
   const store = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
-  assert.equal(tuning.readTuning('', store).separateAudio, false);
+  assert.equal(tuning.readTuning('', store).separateAudio, true);
   assert.equal(tuning.readTuning('?semsinc=1', store).separateAudio, true);
   assert.equal(tuning.readTuning('', store).separateAudio, true);
-  assert.equal(tuning.readTuning('', null).separateAudio, false);
+  assert.equal(tuning.readTuning('', null).separateAudio, true);
   assert.equal(tuning.readTuning('?semsinc=off', store).separateAudio, false);
-  assert.equal(data.has('lp_tuning_semsinc'), false);
+  assert.equal(data.get('lp_tuning_semsinc'), 'off');
   assert.equal(tuning.readTuning('', store).separateAudio, false);
   for (const value of ['0', 'true', '', '2']) assert.equal(tuning.readTuning(`?semsinc=${value}`, store).separateAudio, false);
   const denied = { getItem() { throw Error(); }, setItem() { throw Error(); }, removeItem() { throw Error(); } };
@@ -95,7 +95,7 @@ for (const enabled of [false, true]) for (const audioFirst of [false, true]) {
       'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
       '@/lib/api': { csrfToken: () => '' },
       '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
-      '@/lib/tuning': { ...tuning, currentTuning: () => tuning.readTuning(enabled ? '?semsinc=1' : '', null) },
+      '@/lib/tuning': { ...tuning, currentTuning: () => tuning.readTuning(enabled ? '?semsinc=1' : '?semsinc=off', null) },
     }, { RTCPeerConnection: Connection, MediaStream: Stream, AbortController,
       fetch: async () => ({ ok: true, json: async () => ({ ice_servers: [], answer }) }),
       setTimeout() { throw Error('retry inesperado'); }, clearTimeout() {},
