@@ -23,8 +23,18 @@ export default function HomePage() {
   const { data, error, reload } = useApi<Home>('/catalog/home', 15000);
   const features = useFeatures();
   const idle = !!data?.live_queue && !data.live_queue.playing && !data.live_queue.next && !data.live_queue.my_position;
+  const websiteJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'timedefora',
+    url: 'https://timedefora.com.br',
+  };
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+      />
       <ErrorBox error={error} onRetry={reload} />
       {data?.sales_paused && <Alert kind="warn">Vendas temporariamente pausadas pela operação.</Alert>}
       {!data && !error && <div className="home-loading" role="status"><span className="sr-only">Carregando a página inicial</span><Skeleton h={410} /></div>}
