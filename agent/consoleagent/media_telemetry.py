@@ -143,6 +143,7 @@ class SourceTelemetry:
     """Decoded source identity, never frame contents or rewritten PTS."""
     def __init__(self):
         self.previous = None
+        self.resolution = None
         self.gap_unknown = False
         self.new = self.repeated = self.omitted = self.unknown = 0
         self.samples = deque(maxlen=900)
@@ -175,6 +176,7 @@ class SourceTelemetry:
     def snapshot(self, seconds):
         row = dict(quadros_novos=self.new, quadros_repetidos=self.repeated,
                    quadros_omitidos=self.omitted, quadros_origem_desconhecida=self.unknown,
+                   origem_resolucao=self.resolution,
                    fps_novos=round(self.new / seconds, 2),
                    origem_seq=None if self.previous is None else self.previous[1])
         for i, name in enumerate(('origem_idade', 'executor_espera', 'captura', 'retorno_loop')):

@@ -114,6 +114,10 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             src = get_frame()
             if self.source_metrics is not None:
                 self._source = source_info(src) if source_info is not None else None
+                # Only dimensions, before resizing; no frame copy or extra source read.
+                self.source_metrics.resolution = (None if src is None else
+                    [src.width, src.height] if isinstance(src, av.VideoFrame) else
+                    [int(src.shape[1]), int(src.shape[0])])
             if src is None:
                 if self._black is None:
                     self._black = av.VideoFrame.from_ndarray(np.zeros((720, 1280, 3), dtype=np.uint8), format='rgb24')
