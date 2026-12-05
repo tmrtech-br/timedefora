@@ -681,8 +681,12 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                          PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice)
     from .screen_guard import SYSTEM_PHRASES, classify_screen
 
-    def reject(reason, image=None):
-        log.info('ps5_cloud_observacao motivo=%s', reason)
+    def reject(reason, image=None, rule=None):
+        # `rule` é um termo das nossas listas, nunca o texto lido na tela.
+        if rule:
+            log.info('ps5_cloud_observacao motivo=%s regra=%s', reason, rule)
+        else:
+            log.info('ps5_cloud_observacao motivo=%s', reason)
         if diagnostic is not None:
             diagnostic(reason, image)
         return None
@@ -717,11 +721,22 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
             'licenca', 'licencas', 'license', 'licenses',
             'playstation store', 'biblioteca', 'game library',
             'selecionar perfil', 'switch user',
+            # Falha de aplicativo do PS5 (BUG-0095): vale também com o aviso na tela.
+            'erro no seguinte aplicativo', 'algo deu errado com este jogo',
+            'something went wrong with this game', 'algo deu errado com este aplicativo', 'erro no software do sistema',
         )
+        # BUG-0095: erro do próprio jogo não bloqueia; código de erro do PS5 sim.
+        ps_error = re.search(r'(?<!\w)(?:ce|ws|np|su|nw|wv) \d{5,}', text)
+        if ps_error:
+            return reject('palavra_bloqueada', image, 'codigo de erro do console')
         if has_notice:
-            if (any(word in text for word in (*PS5_HOME_BLOCKED, *explicit_blocks))
-                    or classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
-                return reject('palavra_bloqueada', image)
+            game_words = {'erro', 'error'}
+            rule = next((word for word in (*PS5_HOME_BLOCKED, *explicit_blocks)
+                         if word not in game_words and word in text), None)
+            if rule is None and classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA':
+                rule = 'tela de sistema'
+            if rule:
+                return reject('palavra_bloqueada', image, rule)
         else:
             # Com o título confirmado pela PSN, bloqueia telas/diálogos de sistema
             # por frase inteira ou conjunto (verbo + jogo/botões, erro + botões, licença),
@@ -738,9 +753,8 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                 'verificar a licenca', 'restaurar licencas', 'restore licenses',
                 'nao foi possivel usar o conteudo', 'cannot use the content',
                 'playstation store', 'biblioteca', 'game library',
-                'ocorreu um erro', 'an error has occurred', 'an error occurred',
-                'something went wrong', 'algo deu errado',
-                'codigo de erro', 'error code',
+                'erro no seguinte aplicativo', 'algo deu errado com este jogo',
+                'something went wrong with this game', 'algo deu errado com este aplicativo', 'erro no software do sistema',
                 'fechar jogo', 'fechar o jogo', 'fechar aplicativo', 'fechar o aplicativo',
                 'close game', 'close the game', 'close application', 'close the application',
                 'sair do jogo', 'sair deste jogo', 'exit game', 'exit the game',
@@ -790,23 +804,22 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
 
             dialog_verbs = ('fechar', 'close', 'excluir', 'delete', 'sair', 'exit', 'quit')
             dialog_buttons = ('ok', 'cancelar', 'cancel', 'confirmar', 'confirm', 'sim', 'yes', 'nao', 'no')
-            error_words = ('erro', 'error')
-            error_context = (*dialog_buttons, 'tente novamente', 'try again', 'fechar', 'close', 'relatar', 'report')
             has_dialog = any(has_phrase(v) for v in dialog_verbs) and (
                 discounted_title or any(has_phrase(b) for b in dialog_buttons))
-            has_error_dialog = any(has_phrase(w) for w in error_words) and any(
-                has_phrase(c) for c in error_context)
 
             # Aplicativo ou lista do console junto de verbo de saída/exclusão.
             has_system_list = any(has_phrase(v) for v in dialog_verbs) and any(
                 has_phrase(a) for a in ('notificacoes', 'notifications', 'youtube', 'netflix', 'party'))
 
-            if (any(has_phrase(phrase) for phrase in system_phrases)
-                    or has_system_list
-                    or has_dialog
-                    or has_error_dialog
-                    or classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
-                return reject('palavra_bloqueada', image)
+            rule = next((phrase for phrase in system_phrases if has_phrase(phrase)), None)
+            if rule is None and has_system_list:
+                rule = 'lista do console'
+            if rule is None and has_dialog:
+                rule = 'dialogo de fechar, excluir ou sair'
+            if rule is None and classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA':
+                rule = 'tela de sistema'
+            if rule:
+                return reject('palavra_bloqueada', image, rule)
         # Mesma prova de perfil do preparo protegido, conferida DEPOIS da abertura.
         stage = 'perfil'
         if safe_screen and (verify_profile is None or not verify_profile()):
