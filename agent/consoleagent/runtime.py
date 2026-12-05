@@ -1195,10 +1195,12 @@ class ConsoleRuntime:
             # protegida apenas pelo OCR PS4, nem desligar a guarda para prosseguir.
             self._cloud_failure(j, CloudLaunchError('profile_proof_unavailable'))
 
-    def _cloud_failure(self, j, error):
+    def _cloud_failure(self, j, error, cloud_rule=None):
         j.data['cloud_launch'] = error.reason
         if error.blocked_until is not None:
             j.data['cloud_blocked_until'] = error.blocked_until
+            if cloud_rule is not None:
+                j.data['cloud_rule'] = cloud_rule
             from datetime import datetime, timezone
             until = datetime.fromtimestamp(error.blocked_until, timezone.utc).astimezone()
             raise Fail(
@@ -1386,7 +1388,7 @@ class ConsoleRuntime:
                 from .standard_flow import FlowResult, ps5_cloud_observation
                 app = app or AppPresence(t.psn_account_id)
                 launcher = self._cloud_launcher(t, app)
-                last_rejection = [None, None]
+                last_rejection = [None, None, None]
                 generation = self.video_generation
                 identity = self._connection_identity(t)
                 cloud_duid = t.ps5_cloud_duid
@@ -1409,8 +1411,8 @@ class ConsoleRuntime:
                     last_frame[0] = stamp
                     return fresh and authorized()
 
-                def diagnostic(reason, image):
-                    last_rejection[:] = [reason, image]
+                def diagnostic(reason, image, rule=None):
+                    last_rejection[:] = [reason, image, rule]
 
                 try:
                     p = launcher.open(str(game.get('title_id') or ''),
@@ -1421,10 +1423,11 @@ class ConsoleRuntime:
                             verify_profile=lambda: self._verify_menu_profile(t),
                             require_name=game.get('detect') is True, diagnostic=diagnostic), progress=progress)
                 except CloudLaunchError as error:
+                    reason, image, rule = last_rejection
                     if error.sent and error.reason != 'pending':
-                        reason, image = last_rejection
                         self._save_cloud_diagnostic(reason or 'inconclusivo', image)
-                    self._cloud_failure(j, error)
+                    cloud_rule = {'reason': reason, 'rule': rule} if reason else None
+                    self._cloud_failure(j, error, cloud_rule=cloud_rule)
                 if p is not None:
                     if not authorized():
                         self._cloud_failure(j, CloudLaunchError('unauthorized', sent=True))
