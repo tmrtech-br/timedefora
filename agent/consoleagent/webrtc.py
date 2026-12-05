@@ -81,12 +81,14 @@ def guard_track(track, allowed):
 
 
 def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps: int = 30, *, source_info=None, diagnostics=None,
-                     wait_frame=None):
+                     wait_frame=None, release_frame=None):
     """get_frame(): quadro atual do link — av.VideoFrame (Remote Play direto, já decodificado) ou matriz RGB
     (captura da janela do chiaki-ng) — ou None enquanto não há imagem (envia tela preta)."""
     import av
     import numpy as np
     from aiortc import VideoStreamTrack
+
+    source_rate = fps if fps in (30, 60) else 30
     from aiortc.mediastreams import MediaStreamError
 
     class ConsoleVideoTrack(VideoStreamTrack):
@@ -96,7 +98,7 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             self.video_diagnostics = diagnostics
             self._source = None
             self._black = None
-            self.frame_rate = fps if fps in (30, 60) else 30
+            self.frame_rate = source_rate
             self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
 
         async def arrival_timestamp(self):
@@ -104,15 +106,16 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             if self.readyState != 'live':
                 raise MediaStreamError
             # Prazo de dois intervalos: sem imagem nova, repete o último quadro e mantém o fluxo.
-            await asyncio.get_running_loop().run_in_executor(None, wait_frame, 2 / self.frame_rate)
+            await wait_frame(2 / self.frame_rate)
             if self.readyState != 'live':
                 raise MediaStreamError
             now = time.monotonic()
             if not hasattr(self, '_timestamp'):
                 self._timestamp, self._start = 0, now
             else:
-                # Passo mínimo de 10 ms mantém o PTS crescente em rajadas.
-                self._timestamp = max(self._timestamp + 900, int((now - self._start) * 90000))
+                # Passos inteiros de quadro: o H.264 usa base 1/30 e não aceita PTS repetido.
+                step = 90000 // self.frame_rate
+                self._timestamp = max(self._timestamp + step, round((now - self._start) * self.frame_rate) * step)
             return self._timestamp, fractions.Fraction(1, 90000)
 
         async def next_timestamp(self):
@@ -167,7 +170,9 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             return result, started, time.monotonic(), self._source
 
         async def recv(self):
-            clock = self.next_timestamp if wait_frame is None else self.arrival_timestamp
+            # Taxa limitada pelo codec (menor que a da origem) volta ao relógio fixo.
+            driven = wait_frame is not None and self.frame_rate == source_rate
+            clock = self.arrival_timestamp if driven else self.next_timestamp
             pts, time_base = await clock()
             if self.source_metrics is None:
                 frame, real = await asyncio.get_running_loop().run_in_executor(None, self._grab)
@@ -179,6 +184,11 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
                 self.sent.append(time.monotonic())
             frame.pts, frame.time_base = pts, time_base
             return frame
+
+        def stop(self):
+            super().stop()
+            if release_frame is not None:
+                release_frame()
 
         def fps(self) -> float | None:
             now = time.monotonic()
@@ -203,23 +213,55 @@ def make_link_video_track(link, max_width: int = 1280, *, diagnostics=None, fram
             return receiver, evidence[1], evidence[2]
         return None
 
-    seen = [None, 0]                                # receiver observado e último contador enviado
+    sent = [None]                                   # último quadro lido do link
+    subscribed = [None, None]                       # receptor observado e seu aviso
+    arrived = [None]
 
-    def wait_frame(timeout):
+    def release_frame():
+        receiver, listener = subscribed
+        subscribed[0] = subscribed[1] = None
+        if receiver is not None:
+            receiver.remove_video_listener(listener)
+
+    async def wait_frame(timeout):
         receiver = getattr(link, 'receiver', None) if link.running else None
-        wait = getattr(receiver, 'wait_new_frame', None)
-        if wait is None:                            # sem receptor: ritmo fixo, sem laço ocupado
-            time.sleep(timeout / 2)
+        if not hasattr(receiver, 'add_video_listener'):   # sem receptor: ritmo fixo, sem laço ocupado
+            release_frame()
+            await asyncio.sleep(timeout / 2)
             return
-        if receiver is not seen[0]:
-            seen[0], seen[1] = receiver, 0
-        seen[1] = wait(seen[1], timeout)
+        loop = asyncio.get_running_loop()
+        if arrived[0] is None:
+            arrived[0] = asyncio.Event()
+        if receiver is not subscribed[0]:
+            release_frame()
+            event = arrived[0]
+            listener = lambda: loop.call_soon_threadsafe(event.set)
+            receiver.add_video_listener(listener)
+            subscribed[0], subscribed[1] = receiver, listener
+        deadline = loop.time() + timeout
+        while True:
+            arrived[0].clear()
+            if receiver.latest_video is not sent[0]:     # já há quadro ainda não enviado
+                return
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return
+            try:
+                await asyncio.wait_for(arrived[0].wait(), remaining)
+            except asyncio.TimeoutError:
+                return
+
+    def get_frame():
+        sent[0] = link.video_frame() if link.running else None
+        return sent[0]
 
     max_width = max(max_width, getattr(link, 'video_max_width', 0))
     # Só links com receptor avisam a chegada; captura de janela continua no relógio fixo.
-    return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
+    driven = frame_driven and hasattr(link, 'receiver')
+    return make_video_track(get_frame, max_width,
                             fps=getattr(link, 'video_fps', 30), source_info=source_info, diagnostics=diagnostics,
-                            wait_frame=wait_frame if frame_driven and hasattr(link, 'receiver') else None)
+                            wait_frame=wait_frame if driven else None,
+                            release_frame=release_frame if driven else None)
 
 
 class _AudioClock:

@@ -2,6 +2,7 @@
 import asyncio
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as NS
 
 import av
@@ -49,15 +50,28 @@ def test_config_requires_boolean(tmp_path, value):
         load(path)
 
 
-def test_receiver_wakes_waiter_when_frame_arrives():
+def test_receiver_notifies_listeners_until_removed():
     receiver = _make_receiver(Base)
-    timer = _later(.05, receiver, _frame(10))
-    started = time.monotonic()
-    assert receiver.wait_new_frame(0, 2.0) == 1
-    assert time.monotonic() - started < 1.0
-    timer.join()
-    assert receiver.wait_new_frame(0, 0) == 1      # já havia quadro novo
-    assert receiver.wait_new_frame(1, .01) == 1    # nada novo: vence o prazo
+    calls = []
+    listener = lambda: calls.append(receiver.latest_video)
+    first = _frame(10)
+    receiver.add_video_listener(listener)
+    receiver.handle_video(first)
+    receiver.remove_video_listener(listener)
+    receiver.remove_video_listener(listener)       # remover de novo não falha
+    receiver.handle_video(_frame(20))
+    assert calls == [first]
+
+
+def test_closed_loop_listener_does_not_break_receiver():
+    receiver = _make_receiver(Base)
+
+    def closed():
+        raise RuntimeError('Event loop is closed')
+
+    receiver.add_video_listener(closed)
+    receiver.handle_video(_frame(10))
+    assert receiver.video_frames == 1
 
 
 @pytest.mark.asyncio
@@ -75,7 +89,8 @@ async def test_track_waits_for_each_new_frame():
         for timer in timers:
             timer.join()
     assert [value for value, _ in sent] == [20, 60, 100]
-    assert sent[0][1] + 900 <= sent[1][1] < sent[2][1]
+    assert sent[0][1] < sent[1][1] < sent[2][1]
+    assert all(pts % 3000 == 0 for _, pts in sent)      # H.264 usa base 1/30
 
 
 @pytest.mark.asyncio
@@ -127,5 +142,73 @@ async def test_disabled_keeps_fixed_clock():
         first_pts = (await track.recv()).pts
         second_pts = (await track.recv()).pts
         assert second_pts - first_pts >= 3000 and (second_pts - first_pts) % 3000 == 0
+    finally:
+        track.stop()
+
+
+@pytest.mark.asyncio
+async def test_burst_never_repeats_pts_in_h264_timebase():
+    receiver, track = _setup(frame_driven=True)
+    pts = []
+    try:
+        for value in range(20, 80, 10):
+            receiver.handle_video(_frame(value))
+            pts.append((await track.recv()).pts)
+    finally:
+        track.stop()
+    ticks = [value // 3000 for value in pts]
+    assert ticks == sorted(set(ticks))
+
+
+@pytest.mark.asyncio
+async def test_frame_published_between_wake_and_read_is_not_sent_twice():
+    receiver = _make_receiver(Base)
+    newer = _frame(60)
+    reads = []
+
+    def read():
+        if not reads:
+            receiver.handle_video(newer)           # chega depois do aviso, antes da leitura
+        reads.append(1)
+        return receiver.latest_video
+
+    link = NS(receiver=receiver, running=True, video_fps=30, video_frame=read)
+    track = make_link_video_track(link, 64, frame_driven=True)
+    try:
+        receiver.handle_video(_frame(20))
+        assert await track.recv() is newer
+        started = time.monotonic()
+        await track.recv()
+        assert time.monotonic() - started >= .05  # nada novo: espera o prazo, não repete na hora
+    finally:
+        track.stop()
+
+
+@pytest.mark.asyncio
+async def test_waiting_does_not_hold_an_executor_thread():
+    loop = asyncio.get_running_loop()
+    pool = ThreadPoolExecutor(max_workers=1)
+    loop.set_default_executor(pool)
+    receiver, track = _setup(frame_driven=True)
+    try:
+        pending = asyncio.create_task(track.recv())
+        await asyncio.sleep(.01)
+        await asyncio.wait_for(loop.run_in_executor(None, lambda: None), .03)
+        receiver.handle_video(_frame(20))
+        await pending
+    finally:
+        track.stop()
+    assert not receiver._video_listeners
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_track_keeps_fixed_clock():
+    receiver, track = _setup(frame_driven=True)
+    track.frame_rate = 15                          # limite imposto pelo codec negociado
+    try:
+        receiver.handle_video(_frame(20))
+        first_pts = (await track.recv()).pts
+        receiver.handle_video(_frame(60))
+        assert (await track.recv()).pts - first_pts >= 6000
     finally:
         track.stop()
