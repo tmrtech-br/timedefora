@@ -21,6 +21,25 @@ _ID = re.compile(r'[A-Za-z0-9_-]{1,256}\Z')
 _FAILURES = {'failed', 'failure', 'rejected', 'cancelled', 'canceled', 'error'}
 
 
+def _tempo_state(body, command_id, state):
+    """Somente estados conhecidos; nunca inclui texto livre da resposta Sony."""
+    if state == 'failed':
+        return 'failed'
+    if not isinstance(body, dict):
+        return 'unknown'
+    rows = body.get('commands', [body.get('command', body)])
+    if not isinstance(rows, list):
+        return 'unknown'
+    matches = [r for r in rows if isinstance(r, dict) and r.get('commandId') == command_id]
+    if len(matches) != 1:
+        return 'unknown'
+    value = matches[0].get('commandStatus')
+    if isinstance(value, str) and value in {
+            'pending', 'queued', 'accepted', 'running', 'processing', 'inProgress', 'completed'}:
+        return value
+    return 'unknown'
+
+
 class CloudLaunchError(Exception):
     """Código local fixo, sem conteúdo de rede nem identificadores Sony."""
     def __init__(self, reason, *, sent=False, blocked_until=None):
@@ -168,6 +187,14 @@ class CloudLauncher:
         self.observation_seconds, self.inconclusive_seconds = observation_seconds, inconclusive_seconds
         self.journal = _Journal(journal_dir or JOURNAL_DIR, duid, wall_clock)
 
+    def _tempo(self, row, timing, event, *, status=None, result='-', reason='-'):
+        if timing is not None:
+            log.info('ps5_cloud_tempo operation_id=%s decorrido_s=%.3f evento=%s '
+                     'estado=%s http=%s resultado=%s motivo=%s',
+                     row['operation_id'], self.clock() - timing['sent_at'], event,
+                     timing['last_known_state'] if event == 'fim' else timing['state'],
+                     status if type(status) is int else '-', result, reason)
+
     def check_pending(self):
         """Antes de qualquer fallback/navegação, inclusive após reinício."""
         if not self.duid:
@@ -244,14 +271,17 @@ class CloudLauncher:
                        title_id=expected, state='pending', command_id='',
                        blocked_until=self.wall_clock() + self.observation_seconds + self.inconclusive_seconds)
             intent, sent, revoked = False, False, False
+            timing = None
 
             def before_send():
-                nonlocal intent, sent, revoked
+                nonlocal intent, sent, revoked, timing
                 if not authorized():
                     revoked = True
                     raise CloudLaunchError('unauthorized')
                 intent = True
                 self.journal.save(row)  # flush + fsync + replace ANTES do I/O.
+                timing = dict(sent_at=self.clock(), state='unknown', last_known_state='unknown',
+                              presence_seen=False)
                 sent = True
 
             try:
@@ -263,23 +293,25 @@ class CloudLauncher:
                     raise CloudLaunchError('unauthorized') from None
                 if not intent:
                     return None  # autenticação recusada antes do callback/envio
-                self._inconclusive(row)
+                self._inconclusive(row, timing, reason='submission_unknown')
                 raise CloudLaunchError('submission_unknown', sent=sent, blocked_until=row['blocked_until']) from None
+            self._tempo(row, timing, 'envio', status=status)
             if (status not in (200, 201, 202) or not isinstance(body, dict)
                     or not isinstance(body.get('commandId'), str) or not _ID.fullmatch(body['commandId'])):
-                self._inconclusive(row)
+                self._inconclusive(row, timing, reason='submission_unknown')
                 raise CloudLaunchError('submission_unknown', sent=True, blocked_until=row['blocked_until'])
             row['command_id'] = body['commandId']
             self.journal.save(row)
-            return self._observe(row, expected, authorized, observe, progress)
+            return self._observe(row, expected, authorized, observe, progress, timing=timing)
 
-    def _inconclusive(self, row):
+    def _inconclusive(self, row, timing=None, *, reason='unconfirmed', result='inconclusivo'):
         row.update(state='inconclusive', blocked_until=self.wall_clock() + self.inconclusive_seconds)
         self.journal.save(row)
         log.warning('ps5_cloud_inconclusive: console bloqueado blocked_until=%.3f; equipe deve reconciliar', row['blocked_until'])
+        self._tempo(row, timing, 'fim', result=result, reason=reason)
 
     def _observe(self, row, expected, authorized, observe, progress, completed=False,
-                 quarantine_on_failure=True):
+                 quarantine_on_failure=True, timing=None):
         deadline = self.clock() + self.observation_seconds
         consecutive = 0
         wrong_title_seen = False
@@ -298,6 +330,14 @@ class CloudLauncher:
                         state = _command_state(body, row['command_id']) if status == 200 else 'unknown'
                     except Exception:
                         state = 'unknown'
+                        body = None
+                    if timing is not None:
+                        observed_state = _tempo_state(body, row['command_id'], state) if status == 200 else 'unknown'
+                        if observed_state != timing['state'] or not timing.get('status_seen'):
+                            timing.update(state=observed_state, status_seen=True)
+                            if observed_state != 'unknown':
+                                timing['last_known_state'] = observed_state
+                            self._tempo(row, timing, 'estado', status=status)
                     if status in (401, 403, 429):
                         raise CloudLaunchError('status_unavailable', sent=True)
                     if state == 'failed':
@@ -308,6 +348,9 @@ class CloudLauncher:
                         completed, poll_status = True, False
                 p = observe()
                 valid = (isinstance(p, Presence) and p.online is True and p.title_id == expected)
+                if valid and timing is not None and not timing['presence_seen']:
+                    timing['presence_seen'] = True
+                    self._tempo(row, timing, 'presenca')
                 if isinstance(p, Presence) and p.title_id and p.title_id != expected:
                     # A presença pode refletir o jogo anterior durante a troca.
                     # Não confirma, mas conserva o prazo para a atualização chegar.
@@ -316,13 +359,27 @@ class CloudLauncher:
                 if consecutive >= 2 and authorized():
                     row.update(state='confirmed', blocked_until=0)
                     self.journal.save(row)
+                    self._tempo(row, timing, 'fim', result='confirmado', reason='confirmed')
                     return p
                 self.sleep(min(2, max(0, deadline - self.clock())))
             raise CloudLaunchError('wrong_title' if wrong_title_seen else 'unconfirmed', sent=True)
         except BaseException as error:
+            reason = 'observation_error'
+            result = 'inconclusivo'
+            if not isinstance(error, Exception):
+                reason, result = 'cancelled', 'cancelado'
+            elif isinstance(error, CloudLaunchError) and error.reason in (
+                    'unauthorized', 'status_unavailable', 'command_failed', 'wrong_title',
+                    'unconfirmed', 'journal_unavailable'):
+                reason = error.reason
+                if reason == 'unauthorized':
+                    result = 'cancelado'
+            if row['state'] == 'failed':
+                result = 'falhou'
+                self._tempo(row, timing, 'fim', result=result, reason=reason)
             # Cancelamento/erro de observação também deixa evidência persistente.
             if quarantine_on_failure and row['state'] != 'failed':
-                self._inconclusive(row)
+                self._inconclusive(row, timing, reason=reason, result=result)
                 if isinstance(error, CloudLaunchError):
                     error.blocked_until = row['blocked_until']
             raise
