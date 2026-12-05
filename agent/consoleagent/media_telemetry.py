@@ -245,6 +245,7 @@ def ice_route(ice):
 class ObservedEncoder:
     def __init__(self, encoder, metrics):
         self.encoder, self.metrics = encoder, metrics
+        self.diagnostics = getattr(metrics, 'diagnostics', None)
 
     def __getattr__(self, name):
         return getattr(self.encoder, name)
@@ -260,9 +261,14 @@ class ObservedEncoder:
     def encode(self, frame, force_keyframe=False):
         start = time.perf_counter()
         answer = self.encoder.encode(frame, force_keyframe)
-        self.metrics.record_encode(time.perf_counter() - start, frame.width, frame.height)
+        elapsed = time.perf_counter() - start
+        self.metrics.record_encode(elapsed, frame.width, frame.height)
+        if self.diagnostics is not None:
+            self.diagnostics.timing('encode', elapsed)
         context = getattr(self.encoder, 'codec', None)
         self.metrics.encoder = context.name if context else type(self.encoder).__name__
+        if self.diagnostics is not None:
+            self.diagnostics.encoder(self.metrics.encoder)
         self.metrics.target = getattr(self.encoder, 'target_bitrate', None)
         if self.metrics.encoder == 'libx264':
             self.metrics.preset = getattr(self.encoder, 'preset', 'medium')
@@ -270,6 +276,8 @@ class ObservedEncoder:
         return answer
 
     def pack(self, packet):
+        if self.diagnostics is not None:
+            self.diagnostics.encoder('passthrough')
         self.metrics.encoder = 'passthrough'
         return self.encoder.pack(packet)
 
@@ -326,3 +334,119 @@ async def report_video(metrics, sender, link, family):
         )
         previous_receiver, previous_frames = receiver, frames
         log.info('video_metrics %s', json.dumps(row, separators=(',', ':')))
+
+
+class VideoDiagnostics:
+    """Opt-in video-only window. Fixed storage; no source identifiers in output.
+
+    Percentiles use the latest 900 calls, nearest rank. None means no observation
+    in this window. Frame discards count latest-frame overwrites before consumption.
+    AU complete includes successful FEC; incomplete means flushed without delivery.
+    FEC counters count decode attempts, not recovered fragments. Pending incomplete
+    AUs and wholly absent AUs cannot be inferred before the existing flush policy.
+    Decode includes the receiver's existing format conversion. Scale covers output
+    resize (or RGB preparation); encode covers the existing encoder call.
+    """
+    _counts = ('au_complete', 'au_incomplete', 'fec_attempts', 'fec_recovered',
+               'fec_failed', 'frames_new', 'frames_repeated', 'frames_discarded')
+    _fallbacks = frozenset(('sem_buffer', 'codec_origem', 'observador_indisponivel',
+                           'sem_profile', 'codec_negociado', 'perfil_nivel', 'banda', 'prazo'))
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pending = False
+        self._previous = None
+        self._reset()
+
+    def _reset(self):
+        self._values = dict.fromkeys(self._counts)
+        self._times = {name: deque(maxlen=900) for name in ('decode', 'scale', 'encode')}
+        self._metadata = dict.fromkeys(('fallback', 'source_codec', 'source_size',
+                                        'source_profile', 'source_level', 'source_color', 'encoder'))
+
+    def _group(self, names):
+        for name in names:
+            if self._values[name] is None:
+                self._values[name] = 0
+
+    def au(self, complete):
+        with self._lock:
+            self._group(self._counts[:5])
+            self._values['au_complete' if complete else 'au_incomplete'] += 1
+
+    def fec(self, outcome):
+        if outcome not in ('attempts', 'recovered', 'failed'):
+            return
+        with self._lock:
+            self._group(self._counts[2:5])
+            self._values['fec_' + outcome] += 1
+
+    def produced(self, source):
+        with self._lock:
+            self._group(('frames_discarded',))
+            self._values['frames_discarded'] += int(bool(self._pending))
+            self._pending = source
+
+    def consume(self, source):
+        if source is None:
+            return
+        current = source[:2]
+        with self._lock:
+            self._group(('frames_new', 'frames_repeated'))
+            self._values['frames_repeated' if current == self._previous else 'frames_new'] += 1
+            self._previous = current
+            if current == self._pending:
+                self._pending = False
+
+    def timing(self, stage, seconds):
+        if stage not in self._times or not math.isfinite(seconds) or seconds < 0:
+            return
+        with self._lock:
+            self._times[stage].append(seconds * 1000)
+
+    def fallback(self, cause):
+        with self._lock:
+            self._metadata['fallback'] = cause if cause in self._fallbacks else 'unavailable'
+
+    def encoder(self, name):
+        with self._lock:
+            self._metadata['encoder'] = name if name in (
+                'libx264', 'libvpx', 'h264_nvenc', 'h264_qsv', 'passthrough') else None
+
+    def format(self, decoder, frame):
+        # Only known codec/profile labels and numeric declared metadata cross this boundary.
+        codec = getattr(decoder, 'name', None)
+        profile = getattr(decoder, 'profile', None)
+        level = getattr(decoder, 'level', None)
+        color = {}
+        for field, unspecified in (('colorspace', 2), ('color_range', 0),
+                                   ('color_primaries', 2), ('color_trc', 2)):
+            value = getattr(frame, field, None)
+            if isinstance(value, int) and value != unspecified and 0 <= value <= 255:
+                color[field] = int(value)
+        with self._lock:
+            self._metadata.update(source_codec=codec if codec in ('h264', 'hevc', 'vp8') else None,
+                source_size=[int(frame.width), int(frame.height)],
+                source_profile=profile if profile in ('Baseline', 'Constrained Baseline', 'Main',
+                    'High', 'High 10', 'Main 10', 'Main Still Picture') else None,
+                source_level=level if type(level) is int and 0 <= level <= 255 else None,
+                source_color=color or None)
+
+    def snapshot(self):
+        with self._lock:
+            row = dict(self._values, **self._metadata)
+            samples = self._times
+            self._reset()
+        for stage, values in samples.items():
+            ordered = sorted(values)
+            for percentile in (50, 95):
+                row[f'{stage}_p{percentile}_ms'] = (
+                    round(ordered[math.ceil(len(ordered) * percentile / 100) - 1], 3)
+                    if ordered else None)
+        return row
+
+
+async def report_video_diagnostics(metrics):
+    while True:
+        await asyncio.sleep(10)
+        log.info('video_diagnostics %s', json.dumps(metrics.snapshot(), separators=(',', ':')))

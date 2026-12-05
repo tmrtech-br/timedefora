@@ -55,6 +55,7 @@ class AVHandler:
                 v_header,
                 self._receiver.handle_video_data,
                 self._send_video_corrupt,
+                diagnostics=getattr(self._receiver, 'video_diagnostics', None),
             )
             self._a_stream = AVStream(
                 "audio",
@@ -171,7 +172,9 @@ class AVStream:
         header: bytes,
         callback_done: Callable[[bytes], None],
         callback_corrupt: Callable[[int, int], None],
+        *, diagnostics=None,
     ):
+        self._diagnostics = diagnostics if av_type == self.TYPE_VIDEO else None
         self._type = av_type
         self._callback_done = callback_done
         self._callback_corrupt = callback_corrupt
@@ -232,6 +235,8 @@ class AVStream:
                 _LOGGER.error("Frame buffer missing packets")
                 return
             self._last_complete = packet.frame_index
+            if self._diagnostics is not None:
+                self._diagnostic_au_complete = True
 
             if self._type == AVStream.TYPE_AUDIO:
                 self._callback_done(b"".join(self._packets[: packet.frame_length_src]))
@@ -257,6 +262,8 @@ class AVStream:
             return
         if packet.is_last:
             if len(self._missing) <= packet.frame_length_fec:
+                if self._diagnostics is not None:
+                    self._diagnostics.fec('attempts')
                 matrix = pyjerasure.Matrix(
                     "cauchy", packet.frame_length_src, packet.frame_length_fec, 8
                 )
@@ -276,8 +283,13 @@ class AVStream:
                     )
                 except Exception as err:  # pylint: disable=broad-except
                     _LOGGER.error(err)
+                    if self._diagnostics is not None:
+                        self._diagnostics.fec('failed')
                     return
                 if restored:
+                    if self._diagnostics is not None:
+                        self._diagnostics.fec('recovered')
+                        self._diagnostic_au_complete = True
                     self._last_complete = packet.frame_index
                     _LOGGER.debug("FEC Successful")
                     for index in missing:
@@ -301,6 +313,8 @@ class AVStream:
                         )
                 else:
                     _LOGGER.warning("FEC Failed")
+                    if self._diagnostics is not None:
+                        self._diagnostics.fec('failed')
 
     def handle(self, packet: AVPacket):
         """Assemble out-of-order UDP units before feeding the frame decoder."""
@@ -323,9 +337,13 @@ class AVStream:
                 break
             self._pending_frames.pop(oldest)
             self._flushed_frame = oldest
+            if self._diagnostics is not None:
+                self._diagnostic_au_complete = False
             for unit, fragment in sorted(units.items()):
                 if not complete or unit < source:
                     self._handle_ordered(fragment)
+            if self._diagnostics is not None:
+                self._diagnostics.au(self._diagnostic_au_complete)
 
     def _handle_ordered(self, packet: AVPacket):
         if self._received > 65535:

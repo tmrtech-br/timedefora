@@ -89,6 +89,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
         video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
+        video_diagnostics_enabled=cfg.video_diagnostics_enabled,
     )
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn
@@ -132,10 +133,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva a sessao ativa; start_job recusa a troca
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                               video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
                                ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                                  video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                   native_ctr=cfg.remoteplay_native_ctr)
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
