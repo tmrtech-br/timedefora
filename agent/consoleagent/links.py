@@ -694,11 +694,12 @@ class PsnLink(DirectLink):
     path = 'Remote Play do PS4 pela PSN'
 
     def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False,
-                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False):
+                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False, ps5_psn_720p_high_enabled=False):
         super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr,
                          video_diagnostics_enabled=video_diagnostics_enabled)
         self._ps5_enabled = ps5_psn_native_enabled is True
         self._ps5_1080p = ps5_psn_1080p_enabled is True
+        self._ps5_720p_high = ps5_psn_720p_high_enabled is True
         self._video_platform = None
         self._connection = None
         self._session = None
@@ -803,7 +804,8 @@ class PsnLink(DirectLink):
                     async with httpx.AsyncClient(follow_redirects=False) as client:
                         async with open_authorized_connection(client, shared_store(DEFAULT_PATH), target,
                                                                self.receiver, progress, enabled=self._ps5_enabled,
-                                                               ps5_1080p=self._ps5_1080p) as session:
+                                                               ps5_1080p=self._ps5_1080p,
+                                                               ps5_720p_high=self._ps5_720p_high) as session:
                             self._session = session
                             self._controller = Controller(session)
                             self._controller.start()
@@ -1068,6 +1070,16 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
         def remove_video_listener(self, listener):
             with self._lock:
                 self._video_listeners = tuple(c for c in self._video_listeners if c is not listener)
+
+        def discard_media(self):
+            """Esquece o que a tentativa de abertura recusada decodificou."""
+            self.latest_video = None
+            with self._lock:
+                self._audio.clear()
+                self._monitor_audio.clear()
+                self._audio_seconds = 0.0
+                self._audio_partial_seconds = 0.0
+                self._audio_excess_since = None
 
         def handle_audio(self, frame):
             with self._lock:
