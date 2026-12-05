@@ -691,14 +691,21 @@ class PsnLink(DirectLink):
 
     path = 'Remote Play do PS4 pela PSN'
 
-    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False):
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False,
+                 ps5_psn_1080p_enabled=False):
         super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr)
         self._ps5_enabled = ps5_psn_native_enabled is True
+        self._ps5_1080p = ps5_psn_1080p_enabled is True
+        self._video_platform = None
         self._connection = None
         self._session = None
         self._controller = None
         self._opening = None
         self._opening_future = None
+
+    @property
+    def video_max_width(self):
+        return 1920 if self._ps5_1080p and self._video_platform == 'PS5' else 0
 
     @identity.guarded
     def start(self, t, sleep=time.sleep):
@@ -767,6 +774,7 @@ class PsnLink(DirectLink):
         from remoteplay.psn.oauth import request_token
 
         ps5 = target.platform == 'PS5'
+        self._video_platform = target.platform
         if ps5:
             from remoteplay.psn.native import validate_target
             if not self._ps5_enabled:
@@ -791,7 +799,8 @@ class PsnLink(DirectLink):
                     from remoteplay.psn.native import open_authorized_connection
                     async with httpx.AsyncClient(follow_redirects=False) as client:
                         async with open_authorized_connection(client, shared_store(DEFAULT_PATH), target,
-                                                               self.receiver, progress, enabled=self._ps5_enabled) as session:
+                                                               self.receiver, progress, enabled=self._ps5_enabled,
+                                                               ps5_1080p=self._ps5_1080p) as session:
                             self._session = session
                             self._controller = Controller(session)
                             self._controller.start()

@@ -132,7 +132,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva a sessao ativa; start_job recusa a troca
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
-                               native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled)
+                               native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
+                               ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
                                   native_ctr=cfg.remoteplay_native_ctr)

@@ -174,6 +174,7 @@ def make_link_video_track(link, max_width: int = 1280):
             return receiver, evidence[1], evidence[2]
         return None
 
+    max_width = max(max_width, getattr(link, 'video_max_width', 0))
     return make_video_track(lambda: link.video_frame() if link.running else None, max_width,
                             fps=getattr(link, 'video_fps', 30), source_info=source_info)
 
@@ -430,6 +431,7 @@ class WebRtcHub:
         # O método consulta o receiver atual; nunca retransmitir o último quadro de um link morto.
         # Repasse H.264 prende o receiver: o cliente refaz a oferta ao mudar video_generation.
         decoded = make_link_video_track(link, self.max_width)
+        ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
         encoded = None
         if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
@@ -456,16 +458,16 @@ class WebRtcHub:
                 from remoteplay.media.encoded_h264 import log_repasse
                 log_repasse(encoded, 'observador_indisponivel', 'acao=recodificar')
                 encoded.use_fallback()
-        if encoded is not None or self.prefer_h264 or decoded.frame_rate == 60:
+        if encoded is not None or self.prefer_h264 or decoded.frame_rate == 60 or ps5_1080p:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
             capabilities = RTCRtpSender.getCapabilities('video').codecs
             h264 = [c for c in capabilities if c.mimeType.lower() == 'video/h264']
             if not h264 and encoded is not None:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
-            # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 720p60 sem
+            # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 1080p30/720p60 sem
             # prometer um nível H.264 que o navegador não negociou.
-            if decoded.frame_rate == 60 and encoded is None:
+            if ps5_1080p or (decoded.frame_rate == 60 and encoded is None):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
             else:
@@ -485,6 +487,12 @@ class WebRtcHub:
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
+        if ps5_1080p:
+            codec = video.rtp.codecs[0]
+            log.info('ps5_psn_video navegador_codec=%s profile_level_id=%s largura_max=1920',
+                     codec.mimeType, codec.parameters.get('profile-level-id', 'na'))
+            if codec.mimeType.lower() == 'video/h264':
+                log.warning('ps5_psn_video limite_h264=720p30 acao=1080p_sem_garantia_no_navegador')
         warning = ''
         if decoded.frame_rate == 60 and video.rtp.codecs[0].mimeType.lower() == 'video/h264' and encoded is None:
             decoded.frame_rate = 30
