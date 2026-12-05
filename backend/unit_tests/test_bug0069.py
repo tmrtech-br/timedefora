@@ -109,7 +109,7 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
     assert result['preparation']['retry_at'] == until.isoformat()
     message = result['preparation']['message']
     assert 'Não foi possível confirmar se o jogo abriu' in message
-    assert 'A equipe deve verificar a tela do console' in message
+    assert 'A equipe foi avisada' in message
     assert '03/12/2026 às 15:10' in message and 'horário local' in message
     assert 'unconfirmed' not in message and until.isoformat() not in message
     assert not result['can_join'] and background.tasks == []
@@ -119,8 +119,16 @@ def test_public_cloud_pause_never_exposes_old_raw_message():
     raw = f'{preparation.CLOUD_PAUSED} até 2026-12-03T18:10:00+00:00 token=segredo'
     message = preparation.public_message(raw)
     assert 'Não foi possível confirmar se o jogo abriu' in message
-    assert 'A equipe deve verificar' in message
+    assert 'A equipe foi avisada' in message
     assert 'segredo' not in message and '2026-12-03T' not in message
+
+
+def test_cloud_pause_staff_message_keeps_verification_instruction():
+    until = datetime(2026, 12, 3, 18, 10, tzinfo=timezone.utc)
+    staff_msg = preparation._cloud_pause_message(until)
+    assert 'Não foi possível confirmar se o jogo abriu no PS5.' in staff_msg
+    assert 'A equipe deve verificar a tela do console.' in staff_msg
+    assert '03/12/2026 às 15:10' in staff_msg
 
 
 def test_public_cloud_pause_uses_local_date_across_midnight():
