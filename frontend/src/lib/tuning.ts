@@ -1,4 +1,4 @@
-/** MEL-0062: atraso e mouse direto em teste, desligados por padrão e por aparelho.
+/** MEL-0062: atraso em teste, desligado por padrão; mouse direto ligado por padrão.
  *  Ligar: ?atraso=40 (buffer de vídeo em ms) e ?mousedireto=1. Desligar: ?atraso=off e ?mousedireto=off.
  *  Separação A/V ligada por padrão; ?semsinc=off desliga e grava a escolha;
  *  ?semsinc=1 volta a separar os stream ids de áudio/vídeo no SDP.
@@ -23,9 +23,10 @@ export function readTuning(search: string, store: Store | null): Tuning {
   const jitter = read('atraso', JITTER);
   const ms = jitter === null || jitter.trim() === '' ? NaN : Number(jitter);
   const separateAudio = read('semsinc', SEPARATE_AUDIO, true);
+  const rawMouse = read('mousedireto', RAW, true);
   return {
     jitterMs: ms >= 0 && ms <= 1000 ? ms : null,
-    rawMouse: read('mousedireto', RAW) === '1',
+    rawMouse: rawMouse === null || rawMouse === '1',
     separateAudio: separateAudio === null || separateAudio === '1',
   };
 }

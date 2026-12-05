@@ -19,7 +19,7 @@ const plain = value => ({ ...value });
 
 test('MEL-0062: atraso e mouse mantêm seus padrões e persistência', () => {
   const s = store();
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: false, separateAudio: true });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true });
   assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true });
   assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true });
   assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true });
@@ -92,4 +92,59 @@ test('MEL-0062: currentTuning seguro em SSR e navegação privada', () => {
   } finally {
     delete context.window;
   }
+});
+
+
+test('MEL-0062: mouse direto padrão, off persistido e reativação', () => {
+  const s = store();
+  assert.equal(readTuning('', s).rawMouse, true);
+  assert.equal(readTuning('?mousedireto=off', s).rawMouse, false);
+  assert.equal(s.getItem('lp_tuning_mousedireto'), 'off');
+  assert.equal(readTuning('', s).rawMouse, false);
+  assert.equal(readTuning('?mousedireto=1', s).rawMouse, true);
+  assert.equal(s.getItem('lp_tuning_mousedireto'), '1');
+  assert.equal(readTuning('', s).rawMouse, true);
+  for (const value of ['0', 'true', '', '2']) {
+    assert.equal(readTuning(`?mousedireto=${value}`, s).rawMouse, false);
+    assert.equal(readTuning('', s).rawMouse, false);
+  }
+});
+
+test('MEL-0062: mouse direto sem armazenamento respeita URL e padrão', () => {
+  const blocked = {
+    getItem() { throw Error('blocked'); },
+    setItem() { throw Error('blocked'); },
+    removeItem() { throw Error('blocked'); },
+  };
+  for (const s of [null, blocked]) {
+    assert.equal(readTuning('', s).rawMouse, true);
+    assert.equal(readTuning('?mousedireto=off', s).rawMouse, false);
+    assert.equal(readTuning('?mousedireto=1', s).rawMouse, true);
+  }
+  context.window = {
+    location: { search: '' },
+    get localStorage() { throw Error('blocked'); },
+  };
+  try {
+    assert.equal(currentTuning().rawMouse, true);
+    context.window.location.search = '?mousedireto=off';
+    assert.equal(currentTuning().rawMouse, false);
+    context.window.location.search = '?mousedireto=1';
+    assert.equal(currentTuning().rawMouse, true);
+  } finally { delete context.window; }
+});
+
+test('MEL-0062: mouse direto aceita API antiga e fallback síncrono', () => {
+  for (const throws of [false, true]) {
+    const calls = [];
+    const element = { requestPointerLock(options) {
+      assert.equal(this, element);
+      calls.push(options ? 'direto' : 'comum');
+      if (options && throws) throw new TypeError('options unsupported');
+    } };
+    lockPointer(element, true);
+    assert.deepEqual(calls, throws ? ['direto', 'comum'] : ['direto']);
+  }
+  assert.doesNotThrow(() => lockPointer(null, true));
+  assert.doesNotThrow(() => lockPointer({}, true));
 });
