@@ -163,7 +163,7 @@ async def test_high_resolution_prefers_vp8_and_encodes():
               video_frame=lambda: av.VideoFrame(1920, 1080, 'yuv420p'))
     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     peer.addTransceiver('video', direction='recvonly')
-    hub = WebRtcHub(ice_servers=[], audio=False, prefer_h264=True)
+    hub = WebRtcHub(ice_servers=[], audio=False, prefer_h264=False)
     try:
         offer = await peer.createOffer()
         answer = await hub.answer('synthetic', 'synthetic', dict(type=offer.type, sdp=offer.sdp), link)

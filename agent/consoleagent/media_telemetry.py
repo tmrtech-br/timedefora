@@ -13,6 +13,66 @@ from collections import deque
 log = logging.getLogger(__name__)
 
 
+def observe_encoder_context(encoder, diagnostics, frame):
+    """Observe actual context assignments, including resets inside hardware fallback."""
+    if not getattr(encoder, '_diagnostic_context_observer', False):
+        base = type(encoder)
+
+        class ContextObserver(base):
+            def __setattr__(self, name, value):
+                try:
+                    self._observe_assignment(name, value)
+                except Exception:
+                    log.debug('Context observation unavailable.', exc_info=True)
+                super().__setattr__(name, value)
+
+            def _observe_assignment(self, name, value):
+                if name == 'hardware' and value is None and getattr(self, 'hardware', None):
+                    self._diagnostic_reason = 'hardware_fallback'
+                if name == 'codec' and value is not None:
+                    diagnostics.increment('encoder_created_' + self._diagnostic_reason)
+                    if getattr(self, '_diagnostic_created', False):
+                        diagnostics.increment('encoder_recreated_' + self._diagnostic_reason)
+                    self._diagnostic_created = True
+
+        encoder.__class__ = ContextObserver
+        encoder._diagnostic_context_observer = True
+    context = getattr(encoder, 'codec', None)
+    dimensions = (getattr(context, 'width', None), getattr(context, 'height', None))
+    bitrate = getattr(context, 'bit_rate', None)
+    target = getattr(encoder, 'target_bitrate', None)
+    reason = 'initial' if context is None else 'other'
+    if all(isinstance(v, int) for v in dimensions) and dimensions != (
+            getattr(frame, 'width', None), getattr(frame, 'height', None)):
+        reason = 'resolution'
+    elif (isinstance(bitrate, (int, float)) and bitrate > 0
+            and isinstance(target, (int, float)) and abs(target - bitrate) > bitrate / 10):
+        reason = 'bitrate'
+    encoder._diagnostic_reason = reason
+
+
+def observe_video_transport(sender, diagnostics):
+    """Transport may be shared with audio: filter RTP by this video's SSRCs."""
+    transport = sender.transport
+    original = transport._send_rtp
+    ssrcs = (sender._ssrc, getattr(sender, '_rtx_ssrc', None))
+
+    async def send(data):
+        from aiortc.rtp import is_rtcp
+        video = (len(data) >= 12 and not is_rtcp(data)
+                 and int.from_bytes(data[8:12], 'big') in ssrcs)
+        try:
+            await original(data)
+        except Exception:
+            if video:
+                diagnostics.discard('send_packet')
+            raise
+        if video:
+            diagnostics.rtp_sent(len(data))
+
+    transport._send_rtp = send
+
+
 class NetworkTelemetry:
     """Rede vista pelo aparelho do jogador, a partir dos relatórios RTCP do navegador. Só números agregados."""
 
@@ -90,6 +150,16 @@ def observe_network(sender, metrics):
     metrics.rtt_source = lambda: getattr(sender, '_RTCRtpSender__rtt', None)
 
     async def handle(packet):
+        diagnostics = getattr(metrics, 'diagnostics', None)
+        if diagnostics is not None:
+            from aiortc import rtp
+            if isinstance(packet, (rtp.RtcpRrPacket, rtp.RtcpSrPacket)):
+                for report in packet.reports:
+                    if (report.ssrc == ssrc and report.dlsr
+                            and getattr(sender, '_RTCRtpSender__lsr', None) == report.lsr):
+                        sent = getattr(sender, '_RTCRtpSender__lsr_time', None)
+                        if sent is not None:
+                            diagnostics.raw_rtt(time.monotonic() - sent - report.dlsr / 65536)
         await original(packet)
         try:
             metrics.network.record(packet)
@@ -259,26 +329,38 @@ class ObservedEncoder:
         self.encoder.target_bitrate = value
 
     def encode(self, frame, force_keyframe=False):
+        if self.diagnostics is not None:
+            try:
+                observe_encoder_context(self.encoder, self.diagnostics, frame)
+            except Exception:
+                log.debug('Context observation unavailable.', exc_info=True)
         start = time.perf_counter()
         answer = self.encoder.encode(frame, force_keyframe)
         elapsed = time.perf_counter() - start
-        self.metrics.record_encode(elapsed, frame.width, frame.height)
-        if self.diagnostics is not None:
-            self.diagnostics.timing('encode', elapsed)
-        context = getattr(self.encoder, 'codec', None)
-        self.metrics.encoder = context.name if context else type(self.encoder).__name__
-        if self.diagnostics is not None:
-            self.diagnostics.encoder(self.metrics.encoder)
-        self.metrics.target = getattr(self.encoder, 'target_bitrate', None)
-        if self.metrics.encoder == 'libx264':
-            self.metrics.preset = getattr(self.encoder, 'preset', 'medium')
-        self.metrics.limit_bitrate = bool(self.metrics.encoder == 'libx264' and getattr(self.encoder, 'limit_bitrate', False))
+        try:
+            self.metrics.record_encode(elapsed, frame.width, frame.height)
+            if self.diagnostics is not None:
+                self.diagnostics.timing('encode', elapsed)
+                self.diagnostics.generated_keyframe(answer[0], self.metrics.codec)
+            context = getattr(self.encoder, 'codec', None)
+            self.metrics.encoder = context.name if context else type(self.encoder).__name__
+            if self.diagnostics is not None:
+                self.diagnostics.encoder(self.metrics.encoder)
+            self.metrics.target = getattr(self.encoder, 'target_bitrate', None)
+            if self.metrics.encoder == 'libx264':
+                self.metrics.preset = getattr(self.encoder, 'preset', 'medium')
+            self.metrics.limit_bitrate = bool(self.metrics.encoder == 'libx264' and getattr(self.encoder, 'limit_bitrate', False))
+        except Exception:
+            log.debug('Encoder measurement unavailable.', exc_info=True)
         return answer
 
     def pack(self, packet):
-        if self.diagnostics is not None:
-            self.diagnostics.encoder('passthrough')
-        self.metrics.encoder = 'passthrough'
+        try:
+            if self.diagnostics is not None:
+                self.diagnostics.encoder('passthrough')
+            self.metrics.encoder = 'passthrough'
+        except Exception:
+            log.debug('Packet measurement unavailable.', exc_info=True)
         return self.encoder.pack(packet)
 
 
@@ -304,11 +386,15 @@ def observe_sender(sender, metrics, encoder_factory=None):
             encoder = (encoder_factory or get_encoder)(codec)
             setattr(sender, slot, ObservedEncoder(encoder, metrics))
         result = await original(codec, track)
+        if getattr(metrics, 'diagnostics', None) is not None and result is None:
+            metrics.diagnostics.discard('send')
         metrics.record_output(result.payloads if result else ())
         return result
 
     sender._next_encoded_frame = next_frame
     observe_network(sender, metrics)
+    if getattr(metrics, 'diagnostics', None) is not None:
+        observe_video_transport(sender, metrics.diagnostics)
     return True
 
 
@@ -356,12 +442,16 @@ class VideoDiagnostics:
         self._lock = threading.Lock()
         self._pending = False
         self._previous = None
+        self._bursts = [deque(), deque(), deque()]
+        self._burst_sums = [0, 0, 0]
         self._reset()
 
     def _reset(self):
         self._source_started = time.monotonic()
         self._source_bytes = self._source_frames = 0
         self._source_key_bytes = self._source_keys = 0
+        self._extra = {}
+        self._burst_max = [0, 0, 0]
         self._values = dict.fromkeys(self._counts)
         self._times = {name: deque(maxlen=900) for name in ('decode', 'scale', 'encode')}
         self._metadata = dict.fromkeys(('fallback', 'source_codec', 'source_size',
@@ -408,7 +498,60 @@ class VideoDiagnostics:
         with self._lock:
             self._group(('frames_discarded',))
             self._values['frames_discarded'] += int(bool(self._pending))
+            if self._pending:
+                self._extra['discard_relay'] = self._extra.get('discard_relay', 0) + 1
             self._pending = source
+
+    def increment(self, name):
+        with self._lock:
+            self._extra[name] = self._extra.get(name, 0) + 1
+
+    def discard(self, stage):
+        self.increment('discard_' + stage)
+
+    def raw_rtt(self, seconds):
+        with self._lock:
+            self._extra['rtt_raw_last_ms'] = seconds * 1000
+            if seconds < 0:
+                self._extra['rtt_invalid_raw_last_ms'] = seconds * 1000
+                self._extra['rtt_invalid_negative'] = self._extra.get('rtt_invalid_negative', 0) + 1
+
+    def rtp_sent(self, size):
+        # Exact sliding windows; retain timestamps and byte counts for at most 100 ms.
+        now = time.monotonic_ns()
+        with self._lock:
+            for i, window in enumerate((5_000_000, 20_000_000, 100_000_000)):
+                queue = self._bursts[i]
+                while queue and queue[0][0] <= now - window:
+                    self._burst_sums[i] -= queue.popleft()[1]
+                queue.append((now, size))
+                self._burst_sums[i] += size
+                self._burst_max[i] = max(self._burst_max[i], self._burst_sums[i])
+
+    def generated_keyframe(self, payloads, codec):
+        key = False
+        if payloads and codec and codec.lower() == 'video/vp8':
+            from aiortc.codecs.vpx import VpxPayloadDescriptor
+            _, data = VpxPayloadDescriptor.parse(payloads[0])
+            key = bool(data) and not data[0] & 1
+        elif codec and codec.lower() == 'video/h264':
+            for payload in payloads:
+                if not payload:
+                    continue
+                kind = payload[0] & 31
+                if kind == 5 or (kind == 28 and len(payload) > 1 and payload[1] & 31 == 5):
+                    key = True
+                    break
+                if kind == 24:
+                    pos = 1
+                    while pos + 2 < len(payload):
+                        size = int.from_bytes(payload[pos:pos + 2], 'big')
+                        pos += 2
+                        if size and payload[pos] & 31 == 5:
+                            key = True
+                        pos += max(size, 1)
+        if key:
+            self.increment('encoder_keyframes_generated')
 
     def consume(self, source):
         if source is None:
@@ -458,6 +601,10 @@ class VideoDiagnostics:
     def snapshot(self):
         with self._lock:
             row = dict(self._values, **self._metadata)
+            row.update(self._extra)
+            if any(self._burst_max):
+                row.update({f'rtp_burst_max_bytes_{ms}ms': self._burst_max[i]
+                            for i, ms in enumerate((5, 20, 100))})
             elapsed = time.monotonic() - self._source_started
             measured = self._source_frames > 0 and elapsed > 0
             row.update(

@@ -1090,9 +1090,14 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                 start = time.perf_counter()
                 try:
                     frame = super().decode_video_frame(buf)
+                    if frame is None:
+                        diagnostics.discard('decode')
                     if frame is not None and getattr(frame, 'key_frame', False):
                         diagnostics.source_keyframe(len(buf))
                     return frame
+                except Exception:
+                    diagnostics.discard('decode')
+                    raise
                 finally:
                     diagnostics.timing('decode', time.perf_counter() - start)
 

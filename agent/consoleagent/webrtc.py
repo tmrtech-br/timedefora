@@ -99,6 +99,7 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             self._source = None
             self._black = None
             self.frame_rate = source_rate
+            self.max_width = max_width
             self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
 
         async def arrival_timestamp(self):
@@ -147,16 +148,16 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
                     self._black = av.VideoFrame.from_ndarray(np.zeros((720, 1280, 3), dtype=np.uint8), format='rgb24')
                 return self._black, False
             if isinstance(src, av.VideoFrame):      # quadro decodificado do console: sem conversão extra
-                if src.width > max_width:
+                if src.width > self.max_width:
                     started = time.perf_counter() if diagnostics is not None else None
-                    src = src.reformat(width=max_width, height=round(src.height * max_width / src.width) // 2 * 2)
+                    src = src.reformat(width=self.max_width, height=round(src.height * self.max_width / src.width) // 2 * 2)
                     if diagnostics is not None:
                         diagnostics.timing('scale', time.perf_counter() - started)
                 return src, True
             started = time.perf_counter() if diagnostics is not None else None
             arr = src
-            if arr.shape[1] > max_width:            # reduz por amostragem (barato) até caber na largura máxima
-                step = -(-arr.shape[1] // max_width)
+            if arr.shape[1] > self.max_width:            # reduz por amostragem (barato) até caber na largura máxima
+                step = -(-arr.shape[1] // self.max_width)
                 arr = arr[::step, ::step]
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
             result = av.VideoFrame.from_ndarray(arr, format='rgb24')
@@ -529,10 +530,13 @@ class WebRtcHub:
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
+        ps5_h264 = ps5_1080p and self.prefer_h264
+        if ps5_h264:
+            decoded.frame_rate = 30
         encoded = None
-        if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
+        if self.experimental_h264_passthrough and not ps5_h264 and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
-        elif self.experimental_h264_passthrough:
+        elif self.experimental_h264_passthrough and not ps5_h264:
             from remoteplay.media.encoded_h264 import log_repasse
             log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
@@ -547,10 +551,16 @@ class WebRtcHub:
         metrics.diagnostics = diagnostics
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
+        if ps5_h264:
+            try:
+                max_kbps = min(int(max_kbps), self.max_kbps)
+            except (ValueError, TypeError, OverflowError):
+                max_kbps = self.max_kbps
+            max_kbps = max(1, max_kbps)
         observed = observe_sender(video_sender, metrics,
                                   lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
                                                             hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
-                                                            experimental_main=self.experimental_h264_passthrough))
+                                                            experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264))
         if encoded is not None:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)
@@ -567,12 +577,23 @@ class WebRtcHub:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
             # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 1080p30/720p60 sem
             # prometer um nível H.264 que o navegador não negociou.
-            if ps5_1080p or (decoded.frame_rate == 60 and encoded is None):
+            if not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None)):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
             else:
-                transceiver.setCodecPreferences(h264 + [c for c in capabilities if c not in h264])
-        if encoded is not None and observed:
+                transceiver.setCodecPreferences(h264 if ps5_h264 else h264 + [c for c in capabilities if c not in h264])
+        if ps5_h264:
+            if not observed:
+                raise WebRtcUnavailable('Observador necessario para H.264 PS5 seguro.')
+            from .h264_negotiation import enable_main_for_connection
+            cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True)
+            if cause == 'negociacao_indisponivel':
+                raise WebRtcUnavailable('Negociacao H.264 PS5 indisponivel nesta versao.')
+            if cause:
+                decoded.max_width = min(decoded.max_width, 1280)
+                if encoded is not None:
+                    encoded.use_fallback()
+        elif encoded is not None and observed:
             from .h264_negotiation import enable_main_for_connection
             from remoteplay.media.encoded_h264 import log_repasse
             cause = enable_main_for_connection(pc, offer['sdp'])
@@ -594,11 +615,14 @@ class WebRtcHub:
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
+        if ps5_h264 and (video.port == 0 or not video.rtp.codecs
+                         or video.rtp.codecs[0].mimeType.lower() != 'video/h264'):
+            raise WebRtcUnavailable('A oferta nao permite H.264 720p30 ou 1080p30 seguro.')
         if ps5_1080p:
             codec = video.rtp.codecs[0]
-            log.info('ps5_psn_video navegador_codec=%s profile_level_id=%s largura_max=1920',
-                     codec.mimeType, codec.parameters.get('profile-level-id', 'na'))
-            if codec.mimeType.lower() == 'video/h264':
+            log.info('ps5_psn_video navegador_codec=%s profile_level_id=%s largura_max=%s',
+                     codec.mimeType, codec.parameters.get('profile-level-id', 'na'), decoded.max_width)
+            if codec.mimeType.lower() == 'video/h264' and not ps5_h264:
                 log.warning('ps5_psn_video limite_h264=720p30 acao=1080p_sem_garantia_no_navegador')
         warning = ''
         if decoded.frame_rate == 60 and video.rtp.codecs[0].mimeType.lower() == 'video/h264' and encoded is None:
