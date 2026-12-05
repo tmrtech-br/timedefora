@@ -75,14 +75,17 @@ def test_incompatible_source_logs_hex_once(profile, caplog):
 
 def test_remb_insufficient_logs_values_once(monkeypatch, caplog):
     _, t = track()
-    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: 10.))
+    clock = [10.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
     t.recent_bytes.append((9., 250_000))
-    for _ in range(2):
-        t.apply_bandwidth(1_000_000)
+    t.apply_bandwidth(1_000_000)
+    assert not t.fallback
+    clock[0] += .5
+    t.apply_bandwidth(1_000_000)
     assert t.fallback
     rows = messages(caplog, 'banda')
     assert len(rows) == 1
-    assert 'origem_bps=2000000' in rows[0] and 'remb_bps=1000000' in rows[0]
+    assert 'origem_bps=1333333' in rows[0] and 'remb_bps=1000000' in rows[0]
 
 
 @pytest.mark.parametrize('data,missing', [
@@ -195,7 +198,8 @@ def test_compatible_packet_preserves_bytes_and_does_not_log_fallback(caplog):
     assert isinstance(packet, av.Packet)
     assert bytes(packet) == SPS + PPS + IDR
     assert not t.fallback
-    assert not [r for r in caplog.records if r.getMessage().startswith('h264_repasse')]
+    assert len(messages(caplog, 'idr_chegada')) == 1
+    assert not messages(caplog, 'banda')
 
 
 def test_explicit_fallback_does_not_report_timeout(caplog):
@@ -212,3 +216,123 @@ def test_remb_sufficient_keeps_passthrough(monkeypatch, caplog):
     t.apply_bandwidth(1_000_000)
     assert not t.fallback
     assert not messages(caplog, 'banda')
+
+
+def test_remb_transient_and_confirmation(monkeypatch, caplog):
+    _, t = track()
+    clock = [10.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    t.recent_bytes.append((9., 250_000))
+    t.apply_bandwidth(1_000_000)
+    assert not t.fallback
+    clock[0] += .2
+    t.apply_bandwidth(1_000_000)
+    assert not t.fallback
+    clock[0] += .3
+    t.apply_bandwidth(1_000_000)
+    assert t.fallback
+    assert len(messages(caplog, 'remb')) == 3
+
+
+def test_remb_recovery_resets_confirmation(monkeypatch):
+    _, t = track()
+    clock = [10.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    t.recent_bytes.append((9., 250_000))
+    t.apply_bandwidth(1_000_000)
+    clock[0] += .3
+    t.apply_bandwidth(4_000_000)
+    clock[0] += .3
+    t.apply_bandwidth(1_000_000)
+    assert not t.fallback
+
+
+def test_idr_request_error_is_logged_without_payload(caplog):
+    _, t = track()
+    t.record_idr_request('erro')
+    assert 'resultado=erro' in messages(caplog, 'idr_pedido')[0]
+
+
+def test_nal5_arrival_and_first_packet_timing(monkeypatch, caplog):
+    buffer, t = track()
+    clock = [t.start]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    t.record_idr_request('enviado')
+    clock[0] += .125
+    buffer.push(SPS + PPS + IDR)
+    asyncio.run(t.recv())
+    clock[0] += .025
+    t.first_packet_sent()
+    t.first_packet_sent()
+    assert 'pedido_idr_ms=125.0' in messages(caplog, 'idr_chegada')[0]
+    rows = messages(caplog, 'ativo')
+    assert len(rows) == 1
+    assert 'idr_pacote_ms=25.0' in rows[0]
+    assert 'pedido_pacote_ms=150.0' in rows[0]
+
+
+def test_confirmed_low_remb_has_deadline_without_more_feedback(monkeypatch):
+    _, t = track()
+    clock = [10.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    t.recent_bytes.append((9., 250_000))
+    t.apply_bandwidth(1_000_000)
+    clock[0] += .1
+    t.apply_bandwidth(1_000_000)
+    assert not t.fallback
+    clock[0] = 11.
+    # recv must enforce the bounded wait even without another REMB.
+    assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+    assert t.fallback
+
+
+def test_single_remb_does_not_confirm_even_after_deadline(monkeypatch):
+    _, t = track()
+    clock = [10.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    t.recent_bytes.append((9., 250_000))
+    t.apply_bandwidth(1_000_000)
+    t._check_bandwidth(11.)
+    assert not t.fallback
+
+
+def test_nal5_logged_even_without_parameter_sets(caplog):
+    buffer, t = track()
+    t.record_idr_request('enviado')
+    assert not buffer.push(IDR)
+    assert 'nal=5' in messages(caplog, 'idr_chegada')[0]
+
+
+@pytest.mark.parametrize('result', ['enviado', 'ignorado', 'erro'])
+def test_actual_idr_dispatch_result(monkeypatch, caplog, result):
+    from consoleagent.links import DirectLink
+    from remoteplay.media import idr
+    queued = []
+    def send(_):
+        if result == 'erro':
+            raise RuntimeError('private-payload')
+    monkeypatch.setattr(idr, 'send_idr_request', send)
+    buffer, _ = track()
+    receiver = NS(encoded=buffer, last_idr_request=float('-inf'),
+                  _session=NS(codec='h264', stream=object(), is_stopped=result == 'ignorado'))
+    link = DirectLink(experimental_h264_passthrough=True)
+    link.receiver = receiver
+    link._loop = NS(is_running=lambda: True, call_soon_threadsafe=queued.append)
+    t = link.encoded_video_track(NS(stop=lambda: None))
+    t.request_keyframe()
+    assert not messages(caplog, 'idr_pedido')
+    queued.pop()()
+    assert f'resultado={result}' in messages(caplog, 'idr_pedido')[0]
+    assert 'private-payload' not in caplog.text
+
+
+def test_stale_single_remb_is_not_confirmation(monkeypatch):
+    _, t = track()
+    clock = [10.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    t.recent_bytes.append((9., 250_000))
+    t.apply_bandwidth(1_000_000)
+    clock[0] = 12.
+    t.recent_bytes.append((11., 250_000))
+    t.apply_bandwidth(1_000_000)
+    assert not t.fallback
