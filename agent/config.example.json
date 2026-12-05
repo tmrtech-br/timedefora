@@ -20,6 +20,7 @@
   "video_h264_limit_bitrate": false,
   "remoteplay_native_ctr": false,
   "prefer_h264": false,
+  "video_frame_driven_enabled": false,
   "experimental_h264_passthrough": false,
   "remoteplay_native_ctr": false,
   "stream_audio": true,

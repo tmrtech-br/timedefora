@@ -1014,6 +1014,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self._video_evidence = None
             self.latest_video = None
             self.video_frames = 0
+            self._video_arrived = threading.Condition()
             self.video_access_units = 0
             self.last_idr_request = float('-inf')
             self.last_video_at = 0.0
@@ -1054,6 +1055,14 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self.last_video_at = time.monotonic()
             if self._observe_video:
                 self._video_evidence = (frame, self.video_frames, self.last_video_at)
+            with self._video_arrived:
+                self._video_arrived.notify_all()
+
+        def wait_new_frame(self, seen: int, timeout: float) -> int:
+            """Bloqueia até haver quadro além de `seen` ou vencer o prazo; devolve o contador atual."""
+            with self._video_arrived:
+                self._video_arrived.wait_for(lambda: self.video_frames != seen, timeout)
+                return self.video_frames
 
         def handle_audio(self, frame):
             with self._lock:
