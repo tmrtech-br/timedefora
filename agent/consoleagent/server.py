@@ -90,6 +90,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
         video_diagnostics_enabled=cfg.video_diagnostics_enabled,
+        video_frame_driven_enabled=cfg.video_frame_driven_enabled,
     )
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn

@@ -45,6 +45,7 @@ class AgentConfig:
     video_max_width: int = 1280                # largura máxima enviada (menos = menos banda e CPU)
     video_max_kbps: int = 6000                 # teto da taxa de vídeo ao navegador (o navegador regula abaixo disso)
     video_diagnostics_enabled: bool = False   # MEL-0081: video only, independent of control trace
+    video_frame_driven_enabled: bool = False  # MEL-0082: envia o quadro quando chega do console
     experimental_h264_passthrough: bool = False
     remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
     video_h264_preset: str | None = None       # null preserva o caminho original
@@ -86,6 +87,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg.api_url = cfg.api_url.rstrip('/')
     if type(cfg.video_diagnostics_enabled) is not bool:
         raise ConfigError('video_diagnostics_enabled deve ser booleano.')
+    if type(cfg.video_frame_driven_enabled) is not bool:
+        raise ConfigError('video_frame_driven_enabled deve ser booleano.')
     if type(cfg.ps5_psn_native_enabled) is not bool:
         raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
     if type(cfg.ps5_psn_1080p_enabled) is not bool:
