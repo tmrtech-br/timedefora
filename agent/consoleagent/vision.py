@@ -106,6 +106,34 @@ def ps5_mask_narrative_words(lines: list[str]) -> list[str]:
     return out
 
 
+def asks_ps_button_text(text: str) -> bool:
+    """Detecta frase normalizada pedindo para pressionar o botão PS para assumir o controle."""
+    if not text:
+        return False
+    has_ps_button = 'botao ps' in text or 'ps button' in text
+    has_prompt = any(word in text for word in (
+        'pressione', 'aperte', 'press', 'usar', 'assumir', 'use', 'controle', 'controller'
+    ))
+    return has_ps_button and has_prompt
+
+
+def asks_ps_button_lines(lines: list[str]) -> bool:
+    """Mesma detecção de `asks_ps_button` sobre linhas já lidas por OCR."""
+    if not lines:
+        return False
+    return asks_ps_button_text(normalize(' '.join(lines)))
+
+
+def asks_ps_button(image) -> bool:
+    """Detecta em imagem o aviso pedindo o botão PS para assumir o controle."""
+    if image is None:
+        return False
+    try:
+        return asks_ps_button_lines(read_text(image))
+    except Exception:
+        return False
+
+
 def ps5_cloud_without_connection_notice(lines: list[str]) -> list[str]:
     """Remove só frases completas do aviso, para observação passiva pós-abertura.
 
