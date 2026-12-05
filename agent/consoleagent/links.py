@@ -518,11 +518,11 @@ class DirectLink:
         if not self._run(dev.connect(), self.SESSION_TIMEOUT):
             reason = getattr(session, 'error', '') or 'sem detalhes.'
             self.stop()
-            raise LinkError('O console recusou a conexão: ' + _explain_refusal(reason, getattr(t, 'platform', None)))
+            _raise_refusal('O console recusou a conexão: ', reason, getattr(t, 'platform', None))
         if not self._run(dev.async_wait_for_session(self.SESSION_TIMEOUT), self.SESSION_TIMEOUT + 5):
             reason = getattr(session, 'error', '') or 'sem detalhes.'
             self.stop()                                  # não deixar meia sessão aberta no console
-            raise LinkError('A sessão não ficou pronta no prazo: ' + _explain_refusal(reason, getattr(t, 'platform', None)))
+            _raise_refusal('A sessão não ficou pronta no prazo: ', reason, getattr(t, 'platform', None))
         dev.controller.start()
         self.error = ''
         self._connection_error = ''
@@ -925,6 +925,11 @@ def _log_psn_end_safe(task):
                     stage if stage in STAGE_LABELS else '-', type(cause).__name__ if cause else '-')
 
 
+_BUSY_REASONS = (
+    'Another Remote Play session is connected to host',
+    'Remote Play busy on host; previous session not released',
+)
+
 _REFUSALS = {
     'Another Remote Play session is connected to host':
         'o {console} já tem outra sessão de Uso Remoto aberta (celular, PC ou uma sessão anterior que não foi encerrada). '
@@ -933,6 +938,13 @@ _REFUSALS = {
         'o {console} ainda não liberou a sessão de Uso Remoto anterior. Aguarde 1 a 2 minutos; se continuar, reinicie o {console}.',
     'RP Crashed on Host; Host needs restart': 'o Uso Remoto travou no {console}. Reinicie o console.',
 }
+
+
+def _raise_refusal(prefix: str, reason: str, platform: str | None = None) -> None:
+    err = LinkError(prefix + _explain_refusal(reason, platform))
+    if reason in _BUSY_REASONS:
+        err.busy_session = True
+    raise err
 
 
 def _platform_label(platform: str | None) -> str:
