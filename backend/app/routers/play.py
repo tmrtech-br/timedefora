@@ -313,7 +313,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
             r = one(conn, 'select * from reservations where id=%s', (r['id'],))
             prep = one(conn, 'select status, last_message, created_at, attempt_until from console_preparations where reservation_id=%s', (r['id'],))
         v = _reservation_view(conn, r)
-        v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
+        v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id, game_id=r['game_id'])
         v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
         v['preparation'] = {'status': 'ready' if ready else ('pending' if prep and prep['status'] == 'ready' else (prep['status'] if prep else 'waiting')),
                             'message': preparation.public_message(prep['last_message'], retry_at=prep.get('attempt_until')) if prep and not ready else '',

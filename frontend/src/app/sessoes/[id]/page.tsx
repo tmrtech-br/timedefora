@@ -173,8 +173,9 @@ function Room() {
           {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
             <div className="waiting-queue">
-              <div className="spread"><h2 style={{ margin: 0, fontSize: 18 }}>Fila do console</h2>
+              <div className="spread"><h2 style={{ margin: 0, fontSize: 18 }}>Fila de {r.game.title}</h2>
                 <span className="small muted">{r.public_queue.length} {r.public_queue.length === 1 ? 'pessoa' : 'pessoas'}</span></div>
+              <p className="small muted">A posição e o início estimado consideram todas as reservas do console, inclusive de outros jogos.</p>
               <QueueList items={r.public_queue} maxVisible={5} />
             </div>)}
         </section>

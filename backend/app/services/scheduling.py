@@ -727,7 +727,7 @@ def confirm_reservation(conn, reservation_id, source: str, approved_at=None) -> 
 
 def _queue_members(conn, console_id, n) -> list[dict]:
     rows = conn.execute(
-        """select r.id, r.user_id, r.starts_at, r.ends_at, r.minutes, u.username,
+        """select r.id, r.user_id, r.game_id, r.starts_at, r.ends_at, r.minutes, u.username,
                   s.status='active' and s.contract_starts_at <= %s and s.contract_ends_at > %s as playing
            from reservations r join users u on u.id=r.user_id
            left join game_sessions s on s.reservation_id=r.id
@@ -805,16 +805,18 @@ def release_reservation(conn, r: dict, new_status: str, reason: str, by_user=Non
     compact_queue(conn, r['console_id'])
 
 
-def queue_snapshot(conn, console_id, viewer_id=None, now=None) -> dict:
+def queue_snapshot(conn, console_id, viewer_id=None, now=None, *, game_id=None) -> dict:
+    # Filtra só a leitura; posição, status e horários continuam sendo os reais do console.
     return {r['id']: {'position': r['position'], 'status': r['status'], 'username': r['username'], 'minutes': r['minutes'],
                       'estimated_start_at': r['starts_at'].isoformat(), 'estimated_end_at': r['ends_at'].isoformat(),
                       'is_me': viewer_id is not None and str(r['user_id']) == str(viewer_id)}
-            for r in _queue_members(conn, console_id, now or timeutil.now())}
+            for r in _queue_members(conn, console_id, now or timeutil.now())
+            if game_id is None or str(r['game_id']) == str(game_id)}
 
 
-def public_queue(conn, console_id, viewer_id=None) -> list[dict]:
+def public_queue(conn, console_id, viewer_id=None, *, game_id=None) -> list[dict]:
     """Fila pública: somente nomes públicos (sem e-mail/nome civil)."""
-    return list(queue_snapshot(conn, console_id, viewer_id).values())
+    return list(queue_snapshot(conn, console_id, viewer_id, game_id=game_id).values())
 
 
 def _longest_free(conn, console_id, window, setup: int, lead: datetime, maximum: int, minimum: int = 0) -> int:
