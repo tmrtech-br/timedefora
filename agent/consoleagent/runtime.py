@@ -1434,6 +1434,14 @@ class ConsoleRuntime:
                 else:
                     progress('cloud sem envio; usando abertura pela tela')
             if r is None:
+                def can_send_ps_prompt() -> bool:
+                    self._check_cancelled()
+                    with self._lock:
+                        return (t.platform == 'PS5' and t.route == 'internet_psn'
+                                and j.kind == 'prepare' and not self.session_id
+                                and not j.reconnect_session and not j.activation_session
+                                and getattr(self.link, 'kind', '') != 'chiaki')
+
                 r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
                           woke=self.woke, detect=by_name, sleep=self._sleep, progress=progress,
                           settle=0 if game.get('detect') else settle, trace=trace,
@@ -1447,7 +1455,8 @@ class ConsoleRuntime:
                           app_presence_enabled=app_enabled, app_presence=app,
                           screen_timeout=getattr(self.cfg, 'ps5_screen_timeout_seconds', 120.0),
                           game_references=references,
-                          verify_profile=lambda: self._verify_menu_profile(t))
+                          verify_profile=lambda: self._verify_menu_profile(t),
+                          can_send_ps_prompt=can_send_ps_prompt)
         except FlowError as e:
             if hasattr(self.link, 'check_connection'):
                 self.link.check_connection()
