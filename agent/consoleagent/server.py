@@ -253,10 +253,13 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             res = _result(False, 'Não foi possível confirmar o encerramento da conexão remota.', 'error')
         if stop_context is not None:
             event('stop.finished', **stop_context, result='ok' if res['ok'] else 'refused')
-        if action in ('input/revoke', 'stream/stop') and res['ok']:
-            await hub.close(console_id, sid or None)          # vídeo acompanha o controle
-        elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
-            await hub.close(console_id)
+        try:
+            if action in ('input/revoke', 'stream/stop') and res['ok']:
+                await hub.close(console_id, sid or None)          # vídeo acompanha o controle
+            elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
+                await hub.close(console_id)
+        except Exception:
+            res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
         if action in ('stream/stop', 'disconnect') and res['ok']:
             try:
                 current = existing_rt(console_id, body)

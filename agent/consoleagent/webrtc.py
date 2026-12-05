@@ -477,9 +477,16 @@ class WebRtcHub:
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
         if e.get('control') is not None:
-            await e['control'].stop()
-        if self.peers.get(console_id) is e:
-            self.peers.pop(console_id, None)
+            control_task = e.get('control_stop_task')
+            if control_task is None:
+                control_task = e['control_stop_task'] = asyncio.create_task(e['control'].stop())
+                control_task.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+            # A próxima conexão só pode instalar controles após neutralizar os
+            # anteriores. Timeout conserva o peer e a mesma task para repetir.
+            await asyncio.wait_for(asyncio.shield(control_task), 5)
+        if self.peers.get(console_id) is not e:
+            return  # Outra confirmação já encaminhou este peer para fechamento.
+        self.peers.pop(console_id, None)
         for t in (e['video'], e['audio']):
             if t is not None:
                 try:
@@ -513,8 +520,8 @@ class WebRtcHub:
             # Repetições aguardam a MESMA limpeza, sem cancelar ICE.stop quando
             # ele já marcou state=closed mas ainda está fechando os sockets.
             await asyncio.wait_for(asyncio.shield(disposal), 5)
-            peer_task.cancel()
-            await asyncio.wait_for(asyncio.shield(asyncio.gather(peer_task, return_exceptions=True)), 5)
+            # Os transportes comprovadamente fechados permitem confirmar o
+            # descarte, mas pc.close deve concluir sem envenenar __isClosed.
             log.warning('WebRTC console %s: peer descartado após fechar transportes DTLS/ICE.', console_id[:8])
 
         async def dispose():
@@ -561,7 +568,7 @@ class WebRtcHub:
                 continue
             task = entry['closing_task']
             try:
-                await asyncio.shield(task)
+                await asyncio.wait_for(asyncio.shield(task), 20)
             except (Exception, asyncio.CancelledError):
                 if task.done():
                     # A tentativa seguinte reaproveita o mesmo peer, sem perder sockets pendentes.

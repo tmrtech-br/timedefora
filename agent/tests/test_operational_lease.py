@@ -166,6 +166,51 @@ def test_failed_transport_cleanup_never_issues_receipt(agent):
     link.stop = lambda: None
 
 
+def test_video_cleanup_deadline_retains_lease_and_allows_retry(agent, monkeypatch):
+    import asyncio
+    import threading
+    from unittest.mock import AsyncMock, Mock
+
+    app, guard, link, old, body, command = agent
+    wait_for = asyncio.wait_for
+
+    async def shortened(awaitable, timeout):
+        return await wait_for(awaitable, .02 if timeout == 5 else timeout)
+
+    monkeypatch.setattr(asyncio, 'wait_for', shortened)
+    assert command('stream/status').status_code == 200
+    released = threading.Event()
+
+    async def stop_control():
+        while not released.is_set():
+            await asyncio.sleep(.001)
+
+    control = Mock(stop=AsyncMock(side_effect=stop_control))
+    pc = Mock(close=AsyncMock())
+    hub = app.state.webrtc
+    entry = dict(session_id='old', pc=pc, video=None, audio=None, control=control)
+    hub.peers['console'] = entry
+    try:
+        for _ in range(2):
+            response = command('disconnect').json()
+            assert not response['ok'] and 'operational_cleanup' not in response['data']
+            assert 'console' in guard.slots
+            assert not entry['control_stop_task'].done()
+            # Outra requisição obtém o lock; a geração nova continua cercada.
+            successor = {**body, 'operational_lease': {**old, 'generation': 2}}
+            assert command('stream/status', successor).status_code == 409
+        control.stop.assert_awaited_once()
+        pc.close.assert_not_called()
+    finally:
+        released.set()
+    cleaned = command('disconnect').json()
+    assert cleaned['ok'] and cleaned['data']['operational_cleanup']['generation'] == old['generation']
+    assert not guard.slots and not hub.peers and not hub._closing
+    assert command('stream/status', successor).status_code == 200
+    control.stop.assert_awaited_once()
+    pc.close.assert_awaited_once()
+
+
 def test_unauthorized_wrapper_keeps_warning(agent, caplog):
     from fastapi.testclient import TestClient
     app, guard, link, old, body, command = agent

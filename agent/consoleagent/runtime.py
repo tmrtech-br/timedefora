@@ -27,6 +27,7 @@ log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
 PSN_NO_SESSION_SECONDS = 45      # chiaki-ng aberto sem sessão nenhuma após isso = tentativa perdida
 PSN_RETRY_GAP_SECONDS = 15
+JOB_STOP_TIMEOUT_SECONDS = 5
 
 
 @dataclass
@@ -1668,7 +1669,9 @@ class ConsoleRuntime:
         if preparation_only and reservation_id and j is None:
             return True  # preparo já descartado; não tocar numa conexão sem esse trabalho
         if j and j.thread:
-            j.thread.join()
+            j.thread.join(JOB_STOP_TIMEOUT_SECONDS)
+            if j.thread.is_alive():
+                raise TimeoutError('Encerramento do trabalho pendente; aguarde nova tentativa.')
         with self._operations, self._lock:
             if self.session_id or self.job is not j:
                 return False
@@ -1687,7 +1690,9 @@ class ConsoleRuntime:
         if not allowed:
             return False, 'Console ocupado por outra operação ou sessão de jogador.'
         if j and j.thread:
-            j.thread.join()
+            j.thread.join(JOB_STOP_TIMEOUT_SECONDS)
+            if j.thread.is_alive():
+                raise TimeoutError('Encerramento do trabalho pendente; aguarde nova tentativa.')
         with self._operations, self._lock:
             if self.session_id or self.job is not j:
                 return False, 'Outro trabalho passou a usar o console.'
