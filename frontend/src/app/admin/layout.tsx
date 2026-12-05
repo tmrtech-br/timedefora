@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
   Bell, CalendarDays, FlaskConical, ClipboardList, CreditCard, FileCheck, Gamepad2, Headphones,
-  ChevronDown, LayoutDashboard, ListOrdered, Menu, Monitor, Network, PanelLeftClose, PanelLeftOpen,
+  ChevronDown, LayoutDashboard, ListOrdered, Menu, Monitor, Network,
   ListChecks, Radio, Server, Settings2, Shield, Star, SlidersHorizontal, Tags, UserCheck, Users, type LucideIcon,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
@@ -50,7 +50,6 @@ const NAV_ICONS: Record<string, LucideIcon> = {
 function Guard({ children }: { children: React.ReactNode }) {
   const { me } = useAuth();
   const path = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [syncError, setSyncError] = useState(false);
@@ -118,14 +117,14 @@ function Guard({ children }: { children: React.ReactNode }) {
     const showBadge = k === 'aprovacoes' && pendingApprovals > 0;
     const accessibleLabel = showBadge ? `${label} (${approvalCountLabel})` : label;
     return <Link key={k} href={href} aria-current={path === href ? 'page' : undefined} onClick={() => setMobileOpen(false)}
-      aria-label={accessibleLabel} title={collapsed ? accessibleLabel : undefined}
+      aria-label={accessibleLabel}
       className={`${styles.navLink} ${path === href ? 'on' : ''} ${PINNED.includes(k) ? 'menu-highlight' : ''}`}>
       <Icon size={17} aria-hidden /><span className="admin-nav-label">{label}</span>
       {showBadge && <span className={styles.badge} aria-hidden="true">{approvalBadge}</span>}
     </Link>;
   };
   return (
-    <div className={`admin-grid${collapsed ? ' admin-grid-collapsed' : ''}`}>
+    <div className="admin-grid">
       <div className={`admin-navigation ${styles.navigation}`}>
         <div className="admin-nav-heading">
           <div className="small dim admin-role">Papel: {me!.roles.filter((r) => r !== 'client').join(', ')}</div>
@@ -139,31 +138,22 @@ function Guard({ children }: { children: React.ReactNode }) {
             // só aparecem as telas liberadas para a pessoa; grupo sem nenhuma não é mostrado
             const items = keys.map((key) => sections.find(([section]) => section === key)).filter((item): item is [string, string, string] => !!item);
             if (!items.length) return null;
-            // no modo só com ícones todos ficam visíveis, separados por uma linha
-            const open = collapsed || openGroup === name;
+            const open = openGroup === name;
             const holdsCurrent = keys.includes(current);
             const showGroupBadge = name === 'Consoles' && !open && pendingApprovals > 0;
             return (
-              <div key={name} className={styles.group} data-icons={collapsed}>
-                {!collapsed && <button type="button" className={styles.groupToggle} aria-expanded={open} data-current={holdsCurrent}
+              <div key={name} className={styles.group}>
+                <button type="button" className={styles.groupToggle} aria-expanded={open} data-current={holdsCurrent}
                   aria-label={showGroupBadge ? `${name} (${approvalCountLabel})` : undefined}
                   onClick={() => toggleGroup(name)}>
                   <span>{name}</span><ChevronDown size={16} aria-hidden />
                   {showGroupBadge && <span className={styles.badge} aria-hidden="true">{approvalBadge}</span>}
-                </button>}
-                {open && <div className={styles.items} data-icons={collapsed}>{items.map(link)}</div>}
+                </button>
+                {open && <div className={styles.items}>{items.map(link)}</div>}
               </div>
             );
           })}
         </nav>
-        <div className="admin-nav-footer">
-          <button className="btn sm admin-nav-toggle" type="button" aria-controls="admin-sections"
-            aria-expanded={!collapsed} aria-label={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
-            title={collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
-            onClick={() => setCollapsed((value) => !value)}>
-            {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
-          </button>
-        </div>
       </div>
       <div style={{ minWidth: 0 }}>{denied ? <Alert inline kind="error">Você não tem acesso a esta seção.</Alert> :
         children}</div>

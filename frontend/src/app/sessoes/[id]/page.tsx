@@ -168,7 +168,7 @@ function Room() {
           </>) : r.status === 'pending_payment' ? <Link className="btn primary" href={`/checkout/${r.id}`}>Concluir pagamento ({money(r.total_cents)})</Link>
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
-            <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
+            <button className="btn primary block" style={{ marginTop: 14, minHeight: 48, height: 'auto', paddingBlock: 10 }} disabled={!canJoin || joining} onClick={join}>
               {prepBlocked ? (retryText ?? 'Preparação pausada') : preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
           {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
