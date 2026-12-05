@@ -193,15 +193,25 @@ def _claim(conn, reservation_id, n):
         return 'failed'
     if _console_busy(conn, r):
         return 'pending'
+    # Old failed attempts must also stop blocking SQL guards and other readers.
+    # Cloud suspension is persisted in the same field and must survive failure.
+    conn.execute('''update console_preparations set attempt_until=null
+        where console_id in (select public.physical_console_ids(%s)) and status='failed'
+          and attempt_until is not null and not
+          (coalesce(last_message, '') like %s and attempt_until>clock_timestamp())''',
+        (r['console_id'], CLOUD_PAUSED + '%'))
     in_flight = conn.execute("""
         select p.id, p.status, p.last_message, p.attempt_until from console_preparations p join reservations r on r.id=p.reservation_id
         where p.console_id in (select public.physical_console_ids(%s))
-        and (p.attempt_until > clock_timestamp() or (p.status='ready' and r.status in ('confirmed','active')
+        and ((p.attempt_until > clock_timestamp() and (p.status='pending' or p.last_message like %s)) or (p.status='ready' and r.status in ('confirmed','active')
              and p.reservation_id<>%s)) limit 1
-    """, (r['console_id'], r['id'])).fetchone()
+    """, (r['console_id'], CLOUD_PAUSED + '%', r['id'])).fetchone()
     if in_flight:
         paused_until = cloud_pause_until(in_flight, n)
         if paused_until and in_flight['id'] != p['id']:
+            # Transfer the pause atomically: the physical runtime guard rejects
+            # two simultaneous claims, even when one is a cloud suspension.
+            conn.execute('update console_preparations set attempt_until=null where id=%s', (in_flight['id'],))
             conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
                          (in_flight['last_message'], paused_until, p['id']))
         return 'pending'
@@ -442,9 +452,11 @@ def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> N
         'console_id': r['console_id'], 'reservation_id': r['id'], 'kind': 'console_failure',
         'description': f"Console {info.get('code', '?')} não ficou pronto para a reserva {r['code']} "
                        f"({info.get('title', '?')}, {info.get('username', '?')}): {message}"[:1000]})
-    conn.execute("""update console_preparations set status='failed', failed_at=%s, last_message=%s, incident_id=%s,
-                    attempt_until=case when %s then null else attempt_until end where id=%s""",
-                 (n, message[:500], inc['id'], completed_attempt, p['id']))
+    conn.execute("""update console_preparations set status='failed', failed_at=%s,
+                    last_message=case when last_message like %s and attempt_until>%s then last_message else %s end,
+                    incident_id=%s, attempt_until=case when last_message like %s and attempt_until>%s
+                    then attempt_until else null end where id=%s""",
+                 (n, CLOUD_PAUSED + '%', n, message[:500], inc['id'], CLOUD_PAUSED + '%', n, p['id']))
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s where id=%s and status='confirmed'""",
                  ('O console não ficou pronto no horário por um problema técnico. Seu tempo não foi consumido: '
                   'a equipe vai remarcar ou reembolsar a reserva.', r['id']))
