@@ -226,15 +226,21 @@ def _claim(conn, reservation_id, n):
         conn.execute('update console_preparations set last_message=%s,attempt_until=null where id=%s',
                      (exc.message, p['id']))
         return 'pending'
+    adapter = get_adapter(ref.method)
+    # HTTPX has separate connect/read/write/pool timeouts. Budget both the
+    # capability probe and prepare request, plus persistence. Keep at least
+    # 90s for the agent observation; this is not the reservation deadline.
+    attempt_seconds = max(90.0, 8 * float(getattr(adapter, 'timeout', 5.0)) + 10)
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
-            attempt_until=clock_timestamp() + interval '30 seconds'
+            last_message=case when last_message like %s then '' else last_message end,
+            attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
-    """, (p['id'],)).fetchone()['attempts']
+    """, (CLOUD_PAUSED + '%', attempt_seconds, p['id'])).fetchone()['attempts']
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)
-    return r, get_adapter(ref.method), ref, payload, (p['id'], attempt)
+    return r, adapter, ref, payload, (p['id'], attempt)
 
 
 def _finish(conn, r, p, adapter, res, error, n):
@@ -328,6 +334,19 @@ def _ensure_now(reservation_id) -> str:
     if isinstance(claim, str):
         return claim
     original, adapter, ref, payload, attempt = claim
+    try:
+        return _execute_attempt(reservation_id, original, adapter, ref, payload, attempt)
+    finally:
+        # Release only our fence, including unexpected exceptions. A persisted
+        # cloud pause or a newer attempt belongs to a different lifecycle.
+        with tx() as conn:
+            conn.execute('''update console_preparations set attempt_until=null
+                where id=%s and attempts=%s and not
+                  (coalesce(last_message, '') like %s and attempt_until>clock_timestamp())''',
+                (*attempt, CLOUD_PAUSED + '%'))
+
+
+def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
     res = error = None
     try:
         res = adapter.prepare_console(ref, payload)
@@ -348,10 +367,6 @@ def _ensure_now(reservation_id) -> str:
         except LockNotAvailable:
             pass
         time.sleep(0.05)
-    with tx() as conn:
-        conn.execute('''update console_preparations set attempt_until=null where id=(
-                        select id from console_preparations where id=%s and attempts=%s for update skip locked)''',
-                     attempt)
     return 'pending'
 
 
