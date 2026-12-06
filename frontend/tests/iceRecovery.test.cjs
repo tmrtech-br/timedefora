@@ -36,7 +36,19 @@ test('diagnóstico ICE usa apenas valores permitidos, inclusive com campos adult
   }
 });
 
-async function mount({ legacy = false, statsReject = false, status = 200 } = {}) {
+test('coleta trata ausência de getStats e exceção síncrona sem expor erro', async () => {
+  const timers = new Map();
+  const { collectIceDiagnostic, summarizeIceDiagnostic } = load('lib/ice-diagnostics.ts', {
+    setTimeout: fn => { timers.set(1, fn); return 1; }, clearTimeout: id => timers.delete(id),
+  });
+  const signal = new AbortController().signal;
+  const expected = summarizeIceDiagnostic(null, 'checking');
+  assert.equal(collectIceDiagnostic({ iceConnectionState: 'checking' }, signal), expected);
+  assert.equal(await collectIceDiagnostic({ iceConnectionState: 'checking', getStats() { throw Error(sensitive); } }, signal), expected);
+  assert.equal(timers.size, 0);
+});
+
+async function mount({ legacy = false, statsReject = false, stats, status = 200 } = {}) {
   const hooks = [], peers = [], timers = new Map(), logs = [], frames = new Map();
   const events = new Map();
   let index, pending = [], dirty = false, tree, nextTimer = 0;
@@ -65,20 +77,26 @@ async function mount({ legacy = false, statsReject = false, status = 200 } = {})
     async createOffer() { return {}; }
     async setLocalDescription() {}
     async setRemoteDescription() {}
-    async getStats() { if (statsReject) throw Error(sensitive); return report(); }
-    close() {}
+    async getStats() { if (statsReject) throw Error(sensitive); return stats ? stats(this) : report(); }
+    close() { this.closed = true; }
   }
   // Keep useCallback identities stable as React does for unchanged dependencies.
   react.useCallback = (fn, deps) => { const i = index++; const prev = hooks[i];
     if (!prev || deps.some((d, j) => d !== prev.deps[j])) hooks[i] = { deps, fn };
     return hooks[i].fn;
   };
-  const diagnostic = load('lib/ice-diagnostics.ts');
+  const clock = {
+    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
+    clearTimeout: id => timers.delete(id),
+  };
+  const diagnostic = load('lib/ice-diagnostics.ts', clock);
   const Component = load('components/ConsoleVideo.tsx', {
     AbortController, RTCPeerConnection: Peer, MediaStream: class {},
-    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
-    clearTimeout: id => timers.delete(id), console: { debug: (...args) => logs.push(args) },
-    fetch: async () => ({ ok: status === 200, status, json: async () => ({ answer: {} }) }),
+    ...clock, console: { debug: (...args) => logs.push(args) },
+    fetch: async (url, init) => {
+      if (peers.length) peers.at(-1).signal = init.signal;
+      return { ok: status === 200, status, json: async () => ({ answer: {} }) };
+    },
     require: name => ({ react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
       '@/lib/ice-diagnostics': diagnostic, '@/lib/api': { csrfToken: () => '' },
       '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
@@ -95,6 +113,7 @@ async function mount({ legacy = false, statsReject = false, status = 200 } = {})
   dirty = true; await flush();
   return {
     peers, logs, frames, element, events, flush,
+    pendingTimers: ms => [...timers.values()].filter(timer => timer.ms === ms).length,
     render: async changes => { Object.assign(props, changes); dirty = true; await flush(); },
     retry: async () => {
       function find(node) {
@@ -111,6 +130,96 @@ async function mount({ legacy = false, statsReject = false, status = 200 } = {})
     cleanup: () => hooks.forEach(h => h?.cleanup?.()),
   };
 }
+
+for (const delayed of [false, true]) test(`coleta ${delayed ? 'lenta' : 'em microtask'} publica candidatos e par antes de fechar`, async t => {
+  let resolveStats;
+  const m = await mount({ stats: peer => delayed
+    ? new Promise(resolve => { resolveStats = () => resolve(peer.closed ? null : report()); })
+    : Promise.resolve().then(() => peer.closed ? null : report()) });
+  t.after(m.cleanup);
+  await m.tick(20000);
+  if (delayed) {
+    assert.equal(m.peers[0].closed, undefined);
+    assert.equal(m.peers[0].signal.aborted, false);
+    // Simula o relatório chegando depois de outros eventos do navegador.
+    m.peers[0].connectionState = 'failed'; m.peers[0].onconnectionstatechange();
+    resolveStats(); await m.flush();
+  }
+  assert.equal(m.peers[0].closed, true);
+  assert.equal(m.peers[0].signal.aborted, true);
+  assert.equal(m.pendingTimers(1500), 0);
+  assert.match(m.text(), /Reconectando ao console/);
+  assert.match(m.text(), /candidatos local srflx, remoto host; par srflx\/host udp/);
+  assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /192\.0|2001:db8|candidate:|ufrag|Bearer|secret|token/);
+  await m.tick(6000);
+  assert.equal(m.peers.length, 2);
+  assert.match(m.text(), /par srflx\/host udp/);
+});
+
+test('getStats rejeitado usa apenas ICE e fecha sem aguardar timeout', async t => {
+  const m = await mount({ statsReject: true }); t.after(m.cleanup);
+  await m.tick(20000);
+  assert.equal(m.peers[0].closed, true);
+  assert.match(m.text(), /Reconectando ao console/);
+  assert.match(m.text(), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
+  assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /secret|Bearer/);
+  await m.tick(6000); assert.equal(m.peers.length, 2);
+});
+
+test('getStats pendente expira em 1,5 s, mantém ICE e ignora relatório tardio', async t => {
+  let resolveStats;
+  const m = await mount({ stats: () => new Promise(resolve => { resolveStats = resolve; }) }); t.after(m.cleanup);
+  await m.tick(20000);
+  assert.equal(m.peers[0].closed, undefined);
+  await m.tick(1500);
+  assert.equal(m.peers[0].closed, true);
+  assert.match(m.text(), /Reconectando ao console/);
+  assert.match(m.text(), /ICE checking; DTLS indisponível; candidatos local indisponível, remoto indisponível/);
+  resolveStats(report()); await m.flush();
+  assert.doesNotMatch(m.text(), /srflx/);
+  await m.tick(6000); assert.equal(m.peers.length, 2);
+});
+
+test('getStats que nunca resolve libera cada retry e esgota exatamente oito tentativas', async t => {
+  const m = await mount({ stats: () => new Promise(() => {}) }); t.after(m.cleanup);
+  for (let i = 0; i < 8; i++) {
+    await m.tick(20000);
+    assert.equal(m.peers[i].closed, undefined);
+    await m.tick(1500);
+    assert.equal(m.peers[i].closed, true);
+    assert.equal(m.pendingTimers(1500), 0);
+    assert.match(m.text(), /ICE checking; DTLS indisponível/);
+    await m.tick(6000);
+  }
+  assert.equal(m.peers.length, 8);
+  assert.match(m.text(), /Limite de 8/);
+});
+
+test('resumo é atualizado em cada falha durante retrying', async t => {
+  let failStats = false;
+  const m = await mount({ stats: () => failStats ? Promise.reject(Error(sensitive)) : report() }); t.after(m.cleanup);
+  await m.tick(20000); await m.tick(6000);
+  assert.match(m.text(), /par srflx\/host udp/);
+  failStats = true;
+  m.peers[1].iceConnectionState = 'failed';
+  await m.tick(20000);
+  assert.match(m.text(), /Reconectando ao console/);
+  assert.match(m.text(), /ICE failed; DTLS indisponível/);
+  assert.doesNotMatch(m.text(), /srflx/);
+});
+
+test('limpeza durante coleta não publica nem agenda retry da geração antiga', async t => {
+  let resolveStats;
+  const m = await mount({ stats: () => new Promise(resolve => { resolveStats = resolve; }) }); t.after(m.cleanup);
+  await m.tick(20000);
+  await m.render({ paused: true });
+  assert.equal(m.pendingTimers(1500), 0);
+  const snapshot = m.text(), logCount = m.logs.length;
+  resolveStats(report()); await m.flush(); await m.tick(1500); await m.tick(6000);
+  assert.equal(m.text(), snapshot);
+  assert.equal(m.logs.length, logCount);
+  assert.equal(m.peers.length, 1);
+});
 
 test('connected sem imagem esgota oito tentativas, orienta e não volta automaticamente', async t => {
   const m = await mount(); t.after(m.cleanup);
