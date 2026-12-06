@@ -1,0 +1,200 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+function load(file, globals = {}) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, { exports, ...globals });
+  return exports;
+}
+const sensitive = '192.0.2.5 2001:db8::1 candidate:1 ufrag secret Bearer token v=0\r\na=ice-pwd:secret';
+const report = () => new Map([
+  ['local', { type: 'local-candidate', candidateType: 'srflx', protocol: 'udp', address: sensitive, port: 1234 }],
+  ['remote', { type: 'remote-candidate', candidateType: 'host', protocol: 'udp', address: sensitive }],
+  ['pair', { type: 'candidate-pair', localCandidateId: 'local', remoteCandidateId: 'remote', state: 'succeeded', nominated: true }],
+  ['transport', { type: 'transport', selectedCandidatePairId: 'pair', dtlsState: 'connected' }],
+  ['rtp', { type: 'inbound-rtp', kind: 'video', bytesReceived: 1024, packetsReceived: 12, framesDecoded: 0, sdp: sensitive }],
+]);
+test('diagnóstico ICE usa apenas valores permitidos, inclusive com campos adulterados', () => {
+  const { summarizeIceDiagnostic } = load('lib/ice-diagnostics.ts');
+  const output = summarizeIceDiagnostic(report(), 'checking');
+  assert.match(output, /srflx.*host.*udp/);
+  assert.match(output, /1024/);
+  assert.match(output, /12/);
+  assert.match(output, /connected/);
+  const bad = report();
+  for (const row of bad.values()) for (const key of Object.keys(row)) {
+    if (!['type', 'localCandidateId', 'remoteCandidateId', 'selectedCandidatePairId', 'kind'].includes(key)) row[key] = sensitive;
+  }
+  for (const summary of [output, summarizeIceDiagnostic(bad, sensitive), summarizeIceDiagnostic(null, sensitive)]) {
+    assert.doesNotMatch(summary, /\b(?:\d{1,3}\.){3}\d{1,3}\b|[a-f\d]+:[a-f\d]*:|candidate:|ufrag|Bearer|v=0|ice-pwd|secret|token/i);
+  }
+});
+
+async function mount({ legacy = false, statsReject = false, status = 200 } = {}) {
+  const hooks = [], peers = [], timers = new Map(), logs = [], frames = new Map();
+  const events = new Map();
+  let index, pending = [], dirty = false, tree, nextTimer = 0;
+  const element = { play: async () => {}, srcObject: null, readyState: 0, videoWidth: 0, videoHeight: 0,
+    requestVideoFrameCallback: legacy ? undefined : fn => { frames.set(1, fn); return 1; },
+    cancelVideoFrameCallback: id => frames.delete(id),
+    addEventListener: (name, fn) => events.set(name, fn),
+    removeEventListener: name => events.delete(name),
+  };
+  const react = {
+    useRef(value) { const i = index++; return hooks[i] ??= { current: i === 0 ? element : value }; },
+    useState(value) { const i = index++; hooks[i] ??= { value }; return [hooks[i].value, v => {
+      hooks[i].value = typeof v === 'function' ? v(hooks[i].value) : v; dirty = true;
+    }]; },
+    useCallback(fn) { index++; return fn; },
+    useEffect(fn, deps) { const i = index++; const prev = hooks[i];
+      if (!prev || deps.some((d, j) => d !== prev.deps[j])) pending.push(() => {
+        prev?.cleanup?.(); hooks[i] = { deps, cleanup: fn() };
+      });
+    },
+  };
+  class Peer {
+    constructor() { peers.push(this); this.iceGatheringState = 'complete'; this.iceConnectionState = 'checking'; }
+    createDataChannel() { return { addEventListener() {} }; }
+    addTransceiver() {}
+    async createOffer() { return {}; }
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+    async getStats() { if (statsReject) throw Error(sensitive); return report(); }
+    close() {}
+  }
+  // Keep useCallback identities stable as React does for unchanged dependencies.
+  react.useCallback = (fn, deps) => { const i = index++; const prev = hooks[i];
+    if (!prev || deps.some((d, j) => d !== prev.deps[j])) hooks[i] = { deps, fn };
+    return hooks[i].fn;
+  };
+  const diagnostic = load('lib/ice-diagnostics.ts');
+  const Component = load('components/ConsoleVideo.tsx', {
+    AbortController, RTCPeerConnection: Peer, MediaStream: class {},
+    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
+    clearTimeout: id => timers.delete(id), console: { debug: (...args) => logs.push(args) },
+    fetch: async () => ({ ok: status === 200, status, json: async () => ({ answer: {} }) }),
+    require: name => ({ react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+      '@/lib/ice-diagnostics': diagnostic, '@/lib/api': { csrfToken: () => '' },
+      '@/lib/webrtc-controls': { registerWebRtcControls: () => () => {} },
+      '@/lib/tuning': { currentTuning: () => ({}), applyJitterTarget() {} },
+    }[name] || {}),
+  }).default;
+  const props = { sessionId: 'test', token: 'test', muted: true, onToggleSound() {} };
+  async function flush() {
+    for (let n = 0; n < 8; n++) {
+      if (dirty) { dirty = false; index = 0; tree = Component(props); const effects = pending; pending = []; effects.forEach(fn => fn()); }
+      await new Promise(setImmediate);
+    }
+  }
+  dirty = true; await flush();
+  return {
+    peers, logs, frames, element, events, flush,
+    render: async changes => { Object.assign(props, changes); dirty = true; await flush(); },
+    retry: async () => {
+      function find(node) {
+        if (!node || typeof node !== 'object') return;
+        if (node.props?.className === 'btn sm cv-retry') return node;
+        for (const child of [node.props?.children].flat()) { const found = find(child); if (found) return found; }
+      }
+      find(tree).props.onClick(); await flush();
+    },
+    text: () => JSON.stringify(tree, (key, value) => key === 'ref' ? undefined : value),
+    connected: async () => { const peer = peers.at(-1); peer.connectionState = 'connected'; peer.onconnectionstatechange(); await flush(); },
+    tick: async ms => { const entries = [...timers]; for (const [id, timer] of entries) if (timer.ms === ms && timers.delete(id)) timer.fn(); await flush(); },
+    frame: async () => { peers.at(-1).ontrack({ track: { kind: 'video' }, receiver: {} }); frames.get(1)(); await flush(); },
+    cleanup: () => hooks.forEach(h => h?.cleanup?.()),
+  };
+}
+
+test('connected sem imagem esgota oito tentativas, orienta e não volta automaticamente', async t => {
+  const m = await mount(); t.after(m.cleanup);
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    await m.connected();
+    assert.doesNotMatch(m.text(), /cv-sound/);
+    await m.tick(20000);
+    if (attempt < 8) assert.match(m.text(), /Reconectando ao console/);
+    await m.tick(6000);
+  }
+  assert.equal(m.peers.length, 8);
+  assert.match(m.text(), /Wi-Fi/);
+  assert.match(m.text(), /VPN/);
+  assert.match(m.text(), /srflx/);
+  await m.connected(); await m.tick(20000); await m.tick(6000);
+  assert.equal(m.peers.length, 8);
+  assert.doesNotMatch(JSON.stringify(m.logs), /candidate:|ufrag|Bearer|192\.0|2001:db8/);
+});
+
+test('imagem real entra em live e renova o orçamento sem depender de awaitingVideo', async t => {
+  const m = await mount(); t.after(m.cleanup);
+  for (let i = 0; i < 7; i++) { await m.connected(); await m.tick(20000); await m.tick(6000); }
+  await m.connected(); await m.frame();
+  assert.match(m.text(), /cv-sound/);
+  await m.tick(20000); assert.equal(m.peers.length, 8);
+  m.peers.at(-1).connectionState = 'failed'; m.peers.at(-1).onconnectionstatechange(); await m.flush();
+  assert.match(m.text(), /Reconectando ao console/);
+  await m.tick(6000); assert.equal(m.peers.length, 9);
+  for (let i = 0; i < 6; i++) { await m.tick(20000); await m.tick(6000); }
+  assert.equal(m.peers.length, 15);
+  assert.doesNotMatch(m.text(), /Limite de 8/);
+  await m.tick(20000);
+  assert.match(m.text(), /Limite de 8/);
+});
+
+test('falha de getStats mantém falha e diagnóstico seguro', async t => {
+  const m = await mount({ statsReject: true }); t.after(m.cleanup);
+  for (let i = 0; i < 8; i++) { await m.tick(20000); await m.tick(6000); }
+  assert.match(m.text(), /Wi-Fi/);
+  assert.doesNotMatch(JSON.stringify(m.logs), /secret|Bearer/);
+});
+
+test('quadro tardio e falhas duplicadas não renovam nem consomem duas vezes o orçamento', async t => {
+  const m = await mount(); t.after(m.cleanup);
+  m.peers[0].ontrack({ track: { kind: 'video' }, receiver: {} });
+  const lateFrame = m.frames.get(1);
+  await m.tick(20000);
+  lateFrame();
+  m.peers[0].connectionState = 'failed'; m.peers[0].onconnectionstatechange(); await m.flush();
+  assert.doesNotMatch(m.text(), /cv-sound/);
+  await m.tick(6000);
+  for (let i = 0; i < 6; i++) { await m.tick(20000); await m.tick(6000); }
+  assert.equal(m.peers.length, 8);
+  assert.doesNotMatch(m.text(), /Limite de 8/);
+  await m.tick(20000); assert.match(m.text(), /Limite de 8/);
+});
+
+test('orçamento esgotado persiste após pausa/geração; botão manual permite nova tentativa', async t => {
+  const m = await mount(); t.after(m.cleanup);
+  for (let i = 0; i < 8; i++) { await m.tick(20000); await m.tick(6000); }
+  await m.render({ paused: true });
+  await m.render({ paused: false, videoGeneration: 1 });
+  await m.tick(6000);
+  assert.equal(m.peers.length, 8);
+  assert.match(m.text(), /Wi-Fi/);
+  await m.retry(); assert.equal(m.peers.length, 9);
+  await m.frame(); assert.match(m.text(), /cv-sound/);
+});
+
+test('navegador sem callback exige dados de quadro com dimensões válidas', async t => {
+  const m = await mount({ legacy: true }); t.after(m.cleanup);
+  await m.connected();
+  m.events.get('loadeddata')(); await m.flush();
+  assert.doesNotMatch(m.text(), /cv-sound/);
+  Object.assign(m.element, { readyState: 2, videoWidth: 1280, videoHeight: 720 });
+  m.events.get('loadeddata')(); await m.flush();
+  assert.match(m.text(), /cv-sound/);
+  await m.tick(20000); await m.tick(6000);
+  assert.equal(m.peers.length, 1);
+});
+
+test('acesso revogado falha sem novas tentativas', async t => {
+  const m = await mount({ status: 403 }); t.after(m.cleanup);
+  assert.match(m.text(), /Sua sessão terminou/);
+  await m.tick(20000); await m.tick(6000);
+  assert.equal(m.peers.length, 0);
+});
