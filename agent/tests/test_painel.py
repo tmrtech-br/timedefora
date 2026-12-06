@@ -89,6 +89,7 @@ def test_last_video_metrics_age_and_fields(tmp_path):
 
 # --- estado dos serviços ---------------------------------------------------------------------------------------
 def test_snapshot_reports_stopped_api_as_error(monkeypatch):
+    monkeypatch.setattr(services, 'used_services', lambda: services.SERVICES)
     monkeypatch.setattr(services, 'find_processes', lambda s: [])
     monkeypatch.setattr(services, 'api_watchers', lambda: [])
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': False, 'medicao': None, 'ultima_medicao_s': None})
@@ -99,6 +100,7 @@ def test_snapshot_reports_stopped_api_as_error(monkeypatch):
 
 
 def test_snapshot_ok_when_all_respond(monkeypatch):
+    monkeypatch.setattr(services, 'used_services', lambda: services.SERVICES)
     class P:  # processo mínimo
         pid = 0
     monkeypatch.setattr(services, 'find_processes', lambda s: [])
@@ -109,6 +111,7 @@ def test_snapshot_ok_when_all_respond(monkeypatch):
 
 
 def test_unresponsive_service_is_warning_not_success(monkeypatch):
+    monkeypatch.setattr(services, 'used_services', lambda: services.SERVICES)
     states = {'agente': 'sem_resposta', 'api': 'rodando', 'tunel': 'rodando'}
     monkeypatch.setattr(services, 'service_state', lambda s: {'id': s, 'nome': services.NAMES[s], 'uso': '', 'estado': states[s], 'detalhe': '', 'pids': [1], 'cpu_pct': 0, 'ram_mb': 1, 'uptime_s': 5})
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': False, 'medicao': None, 'ultima_medicao_s': None})

@@ -7,15 +7,17 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import logs, recursos, services
+from . import instalacao, logs, recursos, services
 
 STATIC = Path(__file__).with_name('static')
 COOKIE = 'painel'
 MAX_BODY = 4096
+_verify_lock = threading.Lock()
 
 
 class PainelServer(ThreadingHTTPServer):
@@ -95,7 +97,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, recursos.listar())
         if url.path == '/api/resumo':
             return self._json(200, {'texto': services.support_summary()})
+        if url.path == '/api/instalacao':
+            return self._json(200, self._instalacao(bool((query.get('chiaki') or [''])[0] == '1')))
+        if url.path == '/api/instalacao/job':
+            return self._json(200, instalacao.JOB.snapshot())
+        if url.path == '/api/agentes':
+            return self._json(200, instalacao.agentes(instalacao.default_ctx()))
         self._send(404, b'', 'text/plain')
+
+    def _instalacao(self, chiaki: bool) -> dict:
+        ctx = instalacao.default_ctx()
+        ctx.usa_chiaki = chiaki
+        with _verify_lock:  # a verificação roda programas do sistema: uma por vez
+            resultados = instalacao.verificar(ctx)
+        return {'pc': instalacao.pc_info(ctx), 'resultados': resultados, 'plano': instalacao.plano(resultados),
+                'agente_rodando': bool(services.find_processes('agente')), 'job': instalacao.JOB.snapshot()}
 
     def _log(self, query):
         service = (query.get('servico') or [''])[0]
@@ -134,6 +150,19 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(itens, list) or not itens:
                 return self._json(400, {'erro': 'Nada para encerrar.'})
             return self._json(200, recursos.encerrar([i for i in itens if isinstance(i, dict)]))
+        if path == '/api/instalacao/executar':
+            ids = instalacao.validar_ids(body.get('passos'))
+            if ids is None:
+                return self._json(400, {'erro': 'Plano inválido.'})
+            if services.find_processes('agente') and not body.get('permitir'):
+                return self._json(409, {'erro': 'O agente já roda neste PC. Confirme "Permitir alterar este PC" para continuar.'})
+            ctx = instalacao.default_ctx()
+            ctx.usa_chiaki = bool(body.get('chiaki'))
+            ok, mensagem = instalacao.JOB.start(ctx, ids)
+            return self._json(200 if ok else 409, {'ok': ok, 'mensagem': mensagem})
+        if path == '/api/instalacao/tokens':
+            return self._json(200, instalacao.salvar_tokens(instalacao.default_ctx(), str(body.get('api_url', '')),
+                                                           str(body.get('agent_token', '')), str(body.get('api_to_agent_token', ''))))
         if path == '/api/abrir-pasta':
             try:
                 os.startfile(str(services.LOGS_DIR))  # type: ignore[attr-defined]

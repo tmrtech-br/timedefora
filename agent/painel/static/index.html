@@ -230,6 +230,38 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 .toast.ok { border-color: rgba(47, 224, 124, .5); } .toast.erro { border-color: rgba(255, 75, 92, .6); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* ---- instalação e agentes (MEL-0097) ---- */
+#dlg-p { white-space: pre-line; }
+.svc[hidden] { display: none; }
+.este-tag { margin-left: 8px; padding: 2px 8px; border-radius: 99px; border: 1px solid rgba(177, 60, 255, .55); font-size: 11.5px; color: #e6c3ff; font-weight: 600; }
+.inst-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.inst-bar .spacer { flex: 1; }
+.chk { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.chk input { accent-color: var(--purple); width: 16px; height: 16px; }
+.aviso-box { padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .07); color: #ffe0a0; font-size: 13.5px; }
+.grupo h3 { margin: 14px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.item { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.item:first-of-type { border-top: 0; }
+.item .ic { width: 18px; height: 18px; border-radius: 50%; margin-top: 2px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0b0918; background: var(--dim); }
+.item.ok .ic { background: var(--green); } .item.falta .ic { background: var(--red); } .item.atencao .ic { background: var(--amber); } .item.info .ic { background: var(--cyan); }
+.item .tt { font-weight: 600; font-size: 14px; }
+.item .dd { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.item .mm { color: #ffe0a0; font-size: 13px; margin-top: 3px; }
+.tok { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.tok label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.tok input, .campo { height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: #0f0c20; color: var(--text); font: inherit; min-width: 0; }
+.tok input:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+.passos { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.passos li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.passos .est { min-width: 78px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.passos .ok .est { color: #a5f5c6; } .passos .falhou .est { color: #ffb3ba; } .passos .rodando .est { color: var(--cyan); } .passos .atencao .est { color: #ffe0a0; }
+.plano li .cmd { color: var(--dim); font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.tabela { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.tabela th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.tabela td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tabela tr.este td:first-child { box-shadow: inset 3px 0 0 var(--purple); }
+.est-on { color: #a5f5c6; } .est-off { color: #ffb3ba; } .est-un { color: #ffe0a0; }
+@media (max-width: 900px) { .tok { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
 
 @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -247,6 +279,8 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
 </svg>
 
@@ -271,6 +305,8 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
     <nav class="side" aria-label="Menu do painel">
       <button class="nav-item" type="button" data-v="geral" aria-current="page"><svg class="i"><use href="#i-grid"/></svg><span class="nm">Visão geral</span></button>
       <button class="nav-item" type="button" data-v="consoles"><svg class="i"><use href="#i-gamepad"/></svg><span class="nm">Consoles</span><span class="mini" id="nav-cont"></span></button>
+      <button class="nav-item" type="button" data-v="agentes"><svg class="i"><use href="#i-server"/></svg><span class="nm">Agentes</span></button>
+      <button class="nav-item" type="button" data-v="instalacao"><svg class="i"><use href="#i-wrench"/></svg><span class="nm">Instalação</span><span class="mini" id="nav-inst"></span></button>
     </nav>
     <div class="content">
       <div id="vista-geral" class="vista">
@@ -325,6 +361,49 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
           </div>
         </section>
         <div id="cdetalhe"></div>
+      </div>
+      <div id="vista-agentes" class="vista" hidden>
+        <section class="block" aria-labelledby="h-ag">
+          <h2 id="h-ag">Agentes e o PC de cada um <span class="tag" id="ag-tag"></span></h2>
+          <div id="ag-corpo"><p class="dd">Carregando…</p></div>
+        </section>
+        <section class="block" aria-labelledby="h-este">
+          <h2 id="h-este">Este PC</h2>
+          <div id="este-corpo"></div>
+        </section>
+      </div>
+      <div id="vista-instalacao" class="vista" hidden>
+        <section class="block" aria-labelledby="h-inst">
+          <h2 id="h-inst">Instalação do agente neste PC <span class="tag" id="inst-tag"></span></h2>
+          <div id="inst-aviso" class="aviso-box" hidden></div>
+          <div class="inst-bar" style="margin-top:10px">
+            <button class="btn" id="btn-verificar" type="button"><svg class="i"><use href="#i-restart"/></svg>Verificar agora</button>
+            <button class="btn primary" id="btn-instalar" type="button" disabled><svg class="i"><use href="#i-play"/></svg><span>Instalar e configurar tudo</span></button>
+            <span class="spacer"></span>
+            <label class="chk" id="lbl-permitir" hidden><input type="checkbox" id="chk-permitir">Permitir alterar este PC (o agente já roda aqui)</label>
+            <label class="chk"><input type="checkbox" id="chk-chiaki">Este agente usa chiaki-ng (rota antiga)</label>
+          </div>
+          <p class="dd" id="inst-resumo" style="margin:10px 0 0"></p>
+        </section>
+        <section class="block" id="inst-prog" aria-labelledby="h-prog" hidden>
+          <h2 id="h-prog">Andamento</h2>
+          <ul class="passos" id="prog-passos"></ul>
+          <pre class="logview" id="prog-log" tabindex="0" aria-label="Registro da instalação" style="max-height:220px"></pre>
+        </section>
+        <section class="block" aria-labelledby="h-tok">
+          <h2 id="h-tok">Informar tokens do agente</h2>
+          <p class="dd" style="margin:0 0 10px">Os tokens aparecem uma única vez no admin do site (Agentes e dispositivos → novo agente). Eles são testados na API antes de gravar e nunca aparecem aqui depois.</p>
+          <form class="tok" id="form-tok" autocomplete="off">
+            <label>Endereço da API<input id="tok-url" type="url" placeholder="https://api.seudominio.com.br" spellcheck="false"></label>
+            <label>Token agente → API<input id="tok-a" type="password" spellcheck="false" autocomplete="off"></label>
+            <label>Token API → agente<input id="tok-b" type="password" spellcheck="false" autocomplete="off"></label>
+            <div class="inst-bar" style="grid-column:1/-1"><button class="btn" id="btn-tok" type="submit">Testar e salvar</button><span class="dd" id="tok-msg" role="status" aria-live="polite"></span></div>
+          </form>
+        </section>
+        <section class="block" aria-labelledby="h-chk">
+          <h2 id="h-chk">O que foi verificado</h2>
+          <div id="inst-itens"><p class="dd">Clique em “Verificar agora”.</p></div>
+        </section>
       </div>
     </div>
   </div>
@@ -404,6 +483,7 @@ function montarServicos() {
   }
 }
 function pintarServicos(lista) {
+  for (const id of SERVICOS) if (svcEls[id]) svcEls[id].hidden = !lista.some((s) => s.id === id);
   for (const s of lista) {
     const el = svcEls[s.id]; if (!el) continue;
     el.className = 'svc ' + s.estado;
@@ -467,6 +547,9 @@ function pintarMenu(lista) {
 function irPara(v, nome) {
   vista = v; if (nome) escolhido = nome;
   $('#vista-geral').hidden = v !== 'geral'; $('#vista-console').hidden = v !== 'consoles';
+  $('#vista-agentes').hidden = v !== 'agentes'; $('#vista-instalacao').hidden = v !== 'instalacao';
+  if (v === 'agentes') carregarAgentes();
+  if (v === 'instalacao' && !instCarregado) verificarInstalacao();
   if (v === 'consoles' && escolhido) $('#combo-in').value = escolhido;
   if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
   window.scrollTo({ top: 0 });
@@ -588,6 +671,92 @@ function pintarPc(p) {
 }
 $('#btn-liberar').addEventListener('click', abrirRecursos);
 document.querySelectorAll('.nav-item[data-v]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.v)));
+/* ---- agentes e instalação (MEL-0097) ---- */
+let instCarregado = false, instPlano = [], instBusy = false, jobTimer = null;
+const ICONE_CHK = { ok: '✓', falta: '!', atencao: '!', info: 'i' };
+const ESTADO_PASSO = { espera: 'Na fila', rodando: 'Rodando…', ok: 'Concluído', falhou: 'Falhou', pulado: 'Não executado', atencao: 'Pulado (opcional)' };
+async function carregarAgentes() {
+  $('#ag-corpo').innerHTML = '<p class="dd">Consultando a API…</p>';
+  try {
+    const d = await api('/api/agentes');
+    const pc = d.pc || {};
+    $('#este-corpo').innerHTML = '<p class="dd" style="margin:0">Nome deste PC: <strong>' + esc(pc.nome || '—') + '</strong> · programa em ' + esc(pc.repositorio || '—') + '</p>';
+    if (!d.ok) { $('#ag-corpo').innerHTML = '<p class="dd">' + esc(d.mensagem || 'Não foi possível listar os agentes.') + '</p>'; $('#ag-tag').textContent = ''; return; }
+    $('#ag-tag').textContent = d.agentes.length + (d.agentes.length === 1 ? ' agente' : ' agentes');
+    const cls = (e) => e === 'online' ? 'est-on' : (e === 'offline' ? 'est-off' : 'est-un');
+    const txt = { online: 'Online', offline: 'Offline', unknown: 'Sem sinal' };
+    $('#ag-corpo').innerHTML = '<table class="tabela"><thead><tr><th>Agente</th><th>PC onde roda</th><th>Versão</th><th>Estado</th><th>Último sinal</th><th>Consoles</th></tr></thead><tbody>' +
+      d.agentes.map((a) => '<tr class="' + (a.este_pc ? 'este' : '') + '"><td>' + esc(a.nome) + (a.este_pc ? '<span class="este-tag">este PC</span>' : '') + '</td><td>' + esc(a.pc || '—') +
+        (a.nome_pc_diferente ? '<div class="mm" style="color:#ffe0a0;font-size:12.5px">O cadastro diz “' + esc(a.pc) + '”, mas este PC se chama “' + esc(pc.nome) + '”. Corrija no admin.</div>' : '') +
+        '</td><td>' + esc(a.versao || '—') + '</td><td class="' + cls(a.estado) + '">' + esc(txt[a.estado] || a.estado || '—') + '</td><td>' + esc(a.ultimo_sinal ? new Date(a.ultimo_sinal).toLocaleString('pt-BR') : '—') +
+        '</td><td>' + esc(a.consoles == null ? '—' : a.consoles) + (a.capacidade ? ' de até ' + esc(a.capacidade) : '') + '</td></tr>').join('') + '</tbody></table>';
+  } catch (e) { $('#ag-corpo').innerHTML = '<p class="dd">Não foi possível consultar agora.</p>'; }
+}
+function pintarInstalacao(d) {
+  const pc = d.pc || {};
+  $('#inst-tag').textContent = (pc.nome || '') + ' · Windows ' + (pc.windows_compilacao >= 22000 ? '11' : '(compilação ' + pc.windows_compilacao + ')');
+  const itens = d.resultados || [];
+  const pend = itens.filter((r) => r.estado === 'falta').length, aten = itens.filter((r) => r.estado === 'atencao').length;
+  $('#nav-inst').textContent = pend ? String(pend) : '';
+  $('#inst-resumo').textContent = pend || aten ? (pend + ' pendência(s)' + (aten ? ' · ' + aten + ' ponto(s) de atenção' : '')) + '. ' + (d.plano.length ? 'O plano abaixo resolve o que é automático.' : 'O restante é manual (veja os avisos).') : 'Tudo certo neste PC.';
+  const aviso = $('#inst-aviso');
+  aviso.hidden = !d.agente_rodando; $('#lbl-permitir').hidden = !d.agente_rodando;
+  if (d.agente_rodando) aviso.textContent = 'O agente já está rodando neste PC. A verificação é só leitura. Para instalar ou alterar algo aqui, marque “Permitir alterar este PC”.';
+  instPlano = d.plano || [];
+  $('#btn-instalar span').textContent = instPlano.length ? 'Instalar e configurar tudo (' + instPlano.length + (instPlano.length === 1 ? ' passo)' : ' passos)') : 'Instalar e configurar tudo';
+  $('#btn-instalar').disabled = !instPlano.length || instBusy;
+  const grupos = {};
+  itens.forEach((r) => { (grupos[r.grupo] = grupos[r.grupo] || []).push(r); });
+  $('#inst-itens').innerHTML = Object.keys(grupos).map((g) => '<div class="grupo"><h3>' + esc(g) + '</h3>' + grupos[g].map((r) =>
+    '<div class="item ' + esc(r.estado) + '"><span class="ic" aria-hidden="true">' + (ICONE_CHK[r.estado] || '') + '</span><div><div class="tt">' + esc(r.titulo) + '<span class="sr-only"> — ' + esc(r.estado) + '</span></div><div class="dd">' + esc(r.detalhe) + '</div>' +
+    (r.manual ? '<div class="mm">Você faz: ' + esc(r.manual) + '</div>' : '') + '</div></div>').join('') + '</div>').join('');
+  if (d.job && (d.job.rodando || (d.job.passos || []).length)) pintarJob(d.job);
+}
+async function verificarInstalacao() {
+  instCarregado = true; const b = $('#btn-verificar'); b.disabled = true; $('#inst-resumo').textContent = 'Verificando… pode levar alguns segundos.';
+  try { pintarInstalacao(await api('/api/instalacao' + ($('#chk-chiaki').checked ? '?chiaki=1' : ''))); }
+  catch (e) { $('#inst-resumo').textContent = 'Não foi possível verificar agora.'; }
+  b.disabled = false;
+}
+function pintarJob(j) {
+  $('#inst-prog').hidden = false;
+  $('#prog-passos').innerHTML = (j.passos || []).map((p) => '<li class="' + esc(p.estado) + '"><span class="est">' + esc(ESTADO_PASSO[p.estado] || p.estado) + '</span><span>' + esc(p.titulo) + '</span></li>').join('');
+  const log = $('#prog-log'); log.textContent = (j.linhas || []).join('\n'); log.scrollTop = log.scrollHeight;
+  instBusy = !!j.rodando; $('#btn-instalar').disabled = instBusy || !instPlano.length;
+}
+async function acompanharJob() {
+  clearTimeout(jobTimer);
+  try {
+    const j = await api('/api/instalacao/job'); pintarJob(j);
+    if (j.rodando) { jobTimer = setTimeout(acompanharJob, 1500); return; }
+    toast(j.ok ? 'Instalação concluída.' : 'A instalação parou com erro. Veja o andamento.', j.ok ? 'ok' : 'erro');
+    verificarInstalacao();
+  } catch (e) { jobTimer = setTimeout(acompanharJob, 3000); }
+}
+$('#btn-verificar').addEventListener('click', verificarInstalacao);
+$('#chk-chiaki').addEventListener('change', verificarInstalacao);
+$('#btn-instalar').addEventListener('click', async () => {
+  if (!instPlano.length) return;
+  const lista = instPlano.map((p, i) => (i + 1) + '. ' + p.titulo + (p.admin ? ' (pede administrador)' : '') + ' — ' + p.comando).join('\n');
+  if (!(await confirmar('Instalar e configurar este PC?', 'Serão executados, nesta ordem:\n' + lista + '\nNada é apagado. Só fontes oficiais.', 'Instalar'))) return;
+  try {
+    const r = await fetch('/api/instalacao/executar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passos: instPlano.map((p) => p.id), permitir: $('#chk-permitir').checked, chiaki: $('#chk-chiaki').checked }) });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) { toast(d.erro || d.mensagem || 'Não foi possível iniciar.', 'erro'); return; }
+    instBusy = true; $('#btn-instalar').disabled = true; acompanharJob();
+  } catch (e) { toast('Não foi possível iniciar a instalação.', 'erro'); }
+});
+$('#form-tok').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const msg = $('#tok-msg'), btn = $('#btn-tok'); btn.disabled = true; msg.textContent = 'Testando na API…';
+  try {
+    const r = await fetch('/api/instalacao/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_url: $('#tok-url').value, agent_token: $('#tok-a').value, api_to_agent_token: $('#tok-b').value }) });
+    const d = await r.json(); msg.textContent = d.mensagem || d.erro || '';
+    if (d.ok) { $('#tok-a').value = ''; $('#tok-b').value = ''; verificarInstalacao(); }
+  } catch (e) { msg.textContent = 'Não foi possível salvar agora.'; }
+  btn.disabled = false;
+});
 const combo = $('#combo-in');
 combo.addEventListener('click', () => { if (comboAberto) fecharCombo(); else { combo.select(); abrirCombo(); } });
 combo.addEventListener('input', () => { comboPos = -1; abrirCombo(); });
@@ -650,11 +819,12 @@ async function acaoGlobal(acaoNome) {
   if (ocupado) return;
   const verbo = { iniciar: 'Iniciar tudo', reiniciar: 'Reiniciar tudo', parar: 'Parar tudo' }[acaoNome];
   if (acaoNome !== 'iniciar') {
-    const ok = await confirmar(verbo + '?', 'Isso ' + (acaoNome === 'parar' ? 'para' : 'reinicia') + ' o agente, a API e o túnel. O site fica fora do ar por alguns instantes e qualquer partida em andamento cai.', verbo);
+    const ok = await confirmar(verbo + '?', 'Isso ' + (acaoNome === 'parar' ? 'para' : 'reinicia') + ' os serviços deste PC (agente, API e túnel quando existirem). O site fica fora do ar por alguns instantes e qualquer partida em andamento cai.', verbo);
     if (!ok) return;
   }
   // A API depende do túnel só para ser vista de fora; ordem: parar agente, API, túnel; iniciar túnel, API, agente.
-  const ordem = acaoNome === 'parar' ? ['agente', 'api', 'tunel'] : ['tunel', 'api', 'agente'];
+  const usados = new Set(((estado && estado.servicos) || []).map((s) => s.id));
+  const ordem = (acaoNome === 'parar' ? ['agente', 'api', 'tunel'] : ['tunel', 'api', 'agente']).filter((s) => usados.has(s));
   let forcar = false;
   for (const s of ordem) {
     marcarOcupado(true, verbo + ': ' + NOME[s] + '…');
