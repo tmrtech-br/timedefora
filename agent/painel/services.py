@@ -7,6 +7,8 @@ import re
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -226,11 +228,11 @@ def linked_consoles() -> list[str]:
         return []
 
 
-def _menu_item(name: str, linked: bool, live: dict | None) -> dict:
+def _menu_item(name: str, linked: bool, live: dict | None, full: str | None = None) -> dict:
     """Uma entrada do menu de consoles: cadastrado ou não, em sessão ou livre, e se há algo fora do normal."""
     data = (live or {}).get('dados') or {}
     alert = bool(live) and ((data.get('fps_enviado') or 99) < 25 or (data.get('rede_perda_max_pct') or 0) >= 1)
-    return {'nome': name, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
+    return {'nome': name, 'completo': full if linked else None, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
             'idade_s': (live or {}).get('idade_s'), 'dados': data if live else None}
 
 
@@ -250,12 +252,34 @@ def session_state() -> dict:
     menu = []
     for name in linked:
         live = by_name.pop(_short(name), None) or by_name.pop(name, None)
-        menu.append(_menu_item(_short(name), True, live))
+        menu.append(_menu_item(_short(name), True, live, name))
     menu.extend(_menu_item(x['nome'], False, x) for x in by_name.values())
     return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions, 'consoles': menu,
             'vinculados': [{'nome': _short(n), 'completo': n} for n in linked], 'total_vinculados': len(linked),
             'medicao': {'age_s': first['idade_s'], 'dados': first['dados']} if first else None,
             'ultima_medicao_s': round(newest) if newest is not None else None}
+
+
+def console_preview(name: str) -> tuple[int, bytes, str]:
+    """Quadro atual de um console cadastrado, pedido ao agente local. Devolve (status, corpo, tipo de conteúdo).
+    O token do agente só é lido aqui, no servidor do painel; nunca vai ao navegador."""
+    if name not in linked_consoles():
+        return 404, b'', 'text/plain'
+    try:
+        token = str(json.loads(CONFIG.read_text(encoding='utf-8-sig')).get('api_to_agent_token') or '')
+    except (OSError, ValueError):
+        token = ''
+    if not token:
+        return 503, b'', 'text/plain'
+    req = urllib.request.Request(f'{AGENT_URL}v1/consoles/{urllib.parse.quote(name, safe="")}/preview.jpg',
+                                 headers={'Authorization': f'Bearer {token}'})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            return 200, resp.read(512 * 1024), 'image/jpeg'
+    except urllib.error.HTTPError as e:
+        return (404 if e.code == 404 else 502), b'', 'text/plain'
+    except (OSError, ValueError):
+        return 503, b'', 'text/plain'
 
 
 def system_state() -> dict:

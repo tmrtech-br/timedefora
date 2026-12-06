@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from . import VERSION, discovery
 from .config import AgentConfig
@@ -532,6 +532,25 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
+
+    @app.get('/v1/consoles/{console_id}/preview.jpg')
+    def preview(console_id: str, request: Request):
+        """Quadro atual (JPEG pequeno) para o painel do PC. Só lê o que já está sendo recebido: nunca conecta o console."""
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        with runtime_lock:
+            r = runtimes.get(console_id)
+        if r is None or not r.streaming:
+            return _error(404, 'no_stream', 'Console sem transmissão no momento.')
+        from .preview import PreviewUnavailable, jpeg_preview
+        try:
+            data = jpeg_preview(console_id, r.link.video_frame)
+        except PreviewUnavailable as e:
+            return _error(404, 'no_frame', str(e))
+        except Exception:  # prévia é auxiliar: nunca derruba o agente
+            log.warning('Falha ao montar a prévia do console.')
+            return _error(500, 'preview_failed', 'Não foi possível montar a imagem.')
+        return Response(content=data, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
 
     @app.post('/v1/consoles/{console_id}/{action:path}')
     async def command(console_id: str, action: str, request: Request):
