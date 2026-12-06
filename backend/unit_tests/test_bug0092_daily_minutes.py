@@ -43,7 +43,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
         eligible_consoles=lambda conn, gid, cid=None, lock=False: [console],
         offered_minutes=lambda conn, game: [],
         console_owner_label=lambda c: 'Time de Fora',
-        public_queue=lambda conn, cid, viewer_id=None: [],
+        public_queue=lambda conn, cid, viewer_id=None, game_id=None: [],
     )
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), ns)
     return ns, console
