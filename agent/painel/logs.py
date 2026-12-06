@@ -22,6 +22,7 @@ _SECRET_PATTERNS = (
     (re.compile(r'(?i)((?:token|senha|password|secret|authorization|api[_-]?key)["\']?\s*[:=]\s*["\']?)(?:bearer\s+)?[^\s"\',}]+'), r'\1***'),
 )
 
+_HIDDEN_KEYS = {'stream_id', 'console_id', 'console_nome'}
 _VIDEO_RE = re.compile(r'^(\d\d):(\d\d):(\d\d) .*?video_metrics (\{.*\})\s*$')
 
 
@@ -89,12 +90,13 @@ def latest(directory: Path, pattern: str, exclude: str = '') -> Path | None:
     return max(files, key=lambda p: p.stat().st_mtime, default=None)
 
 
-def last_video_metrics(path: Path | None, now: datetime | None = None) -> dict | None:
-    """Última linha `video_metrics` do registro do agente com a idade em segundos (None se não houver)."""
+def video_metrics_by_console(path: Path | None, now: datetime | None = None) -> dict[str, dict]:
+    """Última linha `video_metrics` de cada console (chave '' para linhas antigas, sem console_id)."""
     if path is None:
-        return None
-    text, _ = read_tail(path, 96 * 1024)
+        return {}
+    text, _ = read_tail(path, 192 * 1024)
     now = now or datetime.now()
+    found: dict[str, dict] = {}
     for line in reversed(text.splitlines()):
         m = _VIDEO_RE.match(line)
         if not m:
@@ -103,12 +105,18 @@ def last_video_metrics(path: Path | None, now: datetime | None = None) -> dict |
             data = json.loads(m[4])
         except ValueError:
             continue
+        key = str(data.get('console_id') or '')
+        if key in found:
+            continue
         at = now.replace(hour=int(m[1]), minute=int(m[2]), second=int(m[3]), microsecond=0)
         age = (now - at).total_seconds()
         if age < -60:  # virou o dia
             age += 86400
-        keep = ('codec', 'encoder', 'preset', 'resolucao', 'fps_enviado', 'fps_recebido', 'bitrate_efetivo_bps', 'bitrate_alvo_bps',
-                'encode_media_ms', 'encode_p95_ms', 'rede_perda_max_pct', 'rede_rtt_ms', 'rede_jitter_max_ms', 'banda_estimada_ultima_bps',
-                'aparelho', 'rota_ice', 'pedidos_quadro_chave')
-        return {'age_s': max(0.0, age), 'dados': {k: data.get(k) for k in keep if k in data}}
-    return None
+        found[key] = {'age_s': max(0.0, age), 'nome': str(data.get('console_nome') or ''), 'dados': {k: v for k, v in data.items() if k not in _HIDDEN_KEYS}}
+    return found
+
+
+def last_video_metrics(path: Path | None, now: datetime | None = None) -> dict | None:
+    """Medição de vídeo mais recente de qualquer console, com a idade em segundos (None se não houver)."""
+    rows = video_metrics_by_console(path, now)
+    return min(rows.values(), key=lambda r: r['age_s'], default=None)

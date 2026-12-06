@@ -24,7 +24,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.app { max-width: 1240px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; grid-template-rows: auto auto auto auto minmax(240px, 1fr) auto; height: 100vh; min-height: 900px; }
+.app { max-width: 1480px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; }
 
 /* topo */
 .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -53,7 +53,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 
 /* serviços */
 .services { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.svc { padding: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); display: grid; gap: 10px; align-content: start; }
+.svc { padding: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); display: flex; flex-direction: column; gap: 10px; }
 .svc.rodando { border-color: rgba(47, 224, 124, .32); }
 .svc.parado { border-color: rgba(255, 75, 92, .45); }
 .svc.sem_resposta, .svc.atencao { border-color: rgba(255, 191, 60, .45); }
@@ -65,15 +65,122 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .pill.rodando { color: #a5f5c6; border-color: rgba(47, 224, 124, .45); } .pill.rodando::before { background: var(--green); }
 .pill.parado { color: #ffb3ba; border-color: rgba(255, 75, 92, .5); } .pill.parado::before { background: var(--red); }
 .pill.sem_resposta, .pill.atencao { color: #ffe0a0; border-color: rgba(255, 191, 60, .5); } .pill.sem_resposta::before, .pill.atencao::before { background: var(--amber); }
-.svc .detalhe { margin: 0; font-size: 13px; color: var(--text); min-height: 2.9em; }
+.svc .detalhe { margin: 0; font-size: 13px; color: var(--text); flex: 1; min-height: 2.9em; }
+.hist { margin: 0; font-size: 12.5px; color: var(--muted); min-height: 1.3em; }
+.hist.alerta { color: var(--amber); }
 .nums { display: flex; gap: 18px; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 .nums dd { margin: 0; }
 .nums dt { font-weight: 400; }
 .nums b { display: block; color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* sessão e computador */
-.mid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; }
+/* consoles */
+.consoles-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+.consoles-head h2 { margin: 0; font-size: 16px; }
+.consoles-head .tag { font-size: 13px; font-weight: 600; color: var(--muted); }
+.consoles-head .tag.on { color: #a5f5c6; }
+.crow { min-height: 44px; display: grid; grid-template-columns: 9px minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) auto; align-items: center; gap: 14px; width: 100%; padding: 10px 14px; text-align: left; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 13.5px; }
+.crow:hover { border-color: #54478a; background: rgba(255, 255, 255, .06); }
+.crow .nm { font-weight: 600; overflow-wrap: anywhere; }
+.crow .met { color: var(--muted); font-variant-numeric: tabular-nums; }
+.crow .met.alerta { color: var(--amber); }
+.crow .ir { color: var(--dim); }
+.clist { display: grid; gap: 8px; max-height: 152px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
+.sd { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
+.sd.sessao { background: var(--green); } .sd.alerta { background: var(--amber); }
+.cview { display: grid; gap: 18px; align-content: start; }
+.cview .vhead { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.cview h2 { margin: 0; font-size: 22px; }
+.cview .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.cview .heads { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.cview .heads dd { font-size: 24px; }
+.gcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.gcols .grupo { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.cview .cvazio { padding: 22px 18px; }
+
+/* menu lateral */
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: start; }
+.side { position: sticky; top: 14px; max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.nav-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 13.5px; }
+.nav-item:hover { background: rgba(255, 255, 255, .07); }
+.nav-item[aria-current='page'] { background: rgba(177, 60, 255, .24); font-weight: 600; }
+.nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.combo { position: relative; max-width: 560px; }
+.combo input { width: 100%; height: 42px; padding: 0 40px 0 14px; border-radius: 10px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 14px; }
+.combo input:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+.combo .seta { position: absolute; right: 13px; top: 13px; pointer-events: none; color: var(--muted); }
+.combo ul { position: absolute; z-index: 4; left: 0; right: 0; top: 46px; max-height: 320px; overflow: auto; margin: 0; padding: 6px; list-style: none; border-radius: 10px; border: 1px solid var(--line2); background: #17122e; box-shadow: 0 14px 34px rgba(0, 0, 0, .55); scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
+.combo li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 14px; }
+.combo li[aria-selected='true'], .combo li:hover { background: rgba(177, 60, 255, .22); }
+.combo li .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.combo li .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.combo li.vazio { cursor: default; color: var(--muted); }
+.combo li.vazio:hover { background: transparent; }
+.content { min-width: 0; }
+.vista { display: grid; gap: 18px; }
+.vista[hidden] { display: none; }
+.heads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.heads dt { color: var(--muted); font-size: 12px; }
+.heads dd { margin: 1px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.heads dd.alerta { color: var(--amber); }
+.con details { border-top: 1px solid var(--line); padding-top: 8px; }
+.con summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.con summary:hover { color: var(--text); }
+.grupo { margin: 10px 0 0; }
+.grupo h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+.grupo dl { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; font-size: 12.5px; }
+.grupo dl div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed rgba(255, 255, 255, .06); padding: 2px 0; }
+.grupo dt { color: var(--muted); }
+.grupo dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; white-space: nowrap; }
+.cvazio { padding: 22px 18px; }
+
+/* menu lateral */
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: start; }
+.side { position: sticky; top: 14px; max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.nav-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 13.5px; }
+.nav-item:hover { background: rgba(255, 255, 255, .07); }
+.nav-item[aria-current='page'] { background: rgba(177, 60, 255, .24); font-weight: 600; }
+.nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.nav-label { display: flex; justify-content: space-between; margin-top: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+.side input[type=search] { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 13px; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
+.nav-vazio { padding: 8px 6px; color: var(--muted); font-size: 12.5px; }
+.content { min-width: 0; }
+.vista { display: grid; gap: 18px; }
+.vista[hidden] { display: none; }
+.heads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.heads dt { color: var(--muted); font-size: 12px; }
+.heads dd { margin: 1px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.heads dd.alerta { color: var(--amber); }
+.con details { border-top: 1px solid var(--line); padding-top: 8px; }
+.con summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.con summary:hover { color: var(--text); }
+.grupo { margin: 10px 0 0; }
+.grupo h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+.grupo dl { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; font-size: 12.5px; }
+.grupo dl div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed rgba(255, 255, 255, .06); padding: 2px 0; }
+.grupo dt { color: var(--muted); }
+.grupo dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.chips li { padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line2); font-size: 12.5px; color: var(--muted); }
+.chips li.sess { border-color: rgba(47, 224, 124, .45); color: #a5f5c6; }
+.cvazio { margin: 0; padding: 14px 16px; border-radius: var(--radius); border: 1px dashed var(--line2); color: var(--muted); }
+
+/* computador */
+.mid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.pcrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 24px; align-items: center; }
+.pcrow .meter { margin: 0; }
+.rec-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; max-height: 52vh; overflow: auto; }
+.rec-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); }
+.rec-list label { display: contents; }
+.rec-list .nome { font-weight: 600; }
+.rec-list .dica { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.rec-list .num { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
+.rec-list input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--purple); }
+dialog.largo { max-width: 640px; }
+.rec-resumo { margin: 0 0 12px; color: var(--text); }
 .block { padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
 .block h2 { margin: 0 0 10px; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
 .block h2 .tag { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -93,7 +200,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .meter .row span:last-child { font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* registro */
-.logs { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); min-height: 240px; }
+.logs { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); height: clamp(280px, 40vh, 460px); }
 .logs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .logs-bar h2 { margin: 0 6px 0 0; font-size: 14.5px; }
 .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
@@ -125,7 +232,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
 
-@media (max-width: 900px) { .services { grid-template-columns: 1fr; } .mid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
@@ -137,6 +244,9 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
   <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2l-1.6 7.5A3 3 0 0 0 4 19a3 3 0 0 0 2.1-.9L8.5 16h7l2.4 2.1A3 3 0 0 0 20 19a3 3 0 0 0 2.8-3.3l-1.6-7.5A4 4 0 0 0 17.3 5z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
 </svg>
 
@@ -157,16 +267,27 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
     <span class="dot"></span><strong id="summary-text">Carregando…</strong><span class="stamp" id="stamp"></span>
   </div>
 
+  <div class="shell">
+    <nav class="side" aria-label="Menu do painel">
+      <button class="nav-item" type="button" data-v="geral" aria-current="page"><svg class="i"><use href="#i-grid"/></svg><span class="nm">Visão geral</span></button>
+      <button class="nav-item" type="button" data-v="consoles"><svg class="i"><use href="#i-gamepad"/></svg><span class="nm">Consoles</span><span class="mini" id="nav-cont"></span></button>
+    </nav>
+    <div class="content">
+      <div id="vista-geral" class="vista">
   <section aria-label="Serviços" class="services" id="services"></section>
 
+        <section aria-labelledby="h-consoles">
+          <div class="consoles-head"><h2 id="h-consoles">Consoles</h2><span class="tag" id="sessao-tag"></span></div>
+          <div id="sessao-corpo"></div>
+        </section>
+
   <div class="mid">
-    <section class="block" aria-labelledby="h-sessao">
-      <h2 id="h-sessao">Jogador conectado <span class="tag" id="sessao-tag"></span></h2>
-      <div id="sessao-corpo"></div>
-    </section>
     <section class="block" aria-labelledby="h-pc">
       <h2 id="h-pc">Este computador</h2>
-      <div id="pc-corpo"></div>
+      <div class="pcrow">
+        <div id="pc-corpo" style="display:contents"></div>
+        <button class="btn" id="btn-liberar" type="button"><svg class="i"><use href="#i-gauge"/></svg>Liberar memória e processador</button>
+      </div>
     </section>
   </div>
 
@@ -192,6 +313,22 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
     <pre class="logview" id="logview" tabindex="0" aria-label="Linhas do registro"></pre>
   </section>
 
+      </div>
+      <div id="vista-console" class="vista" hidden>
+        <section aria-labelledby="h-cons">
+          <div class="consoles-head"><h2 id="h-cons">Consoles</h2><span class="tag" id="cons-tag"></span></div>
+          <div class="combo" id="combo">
+            <label for="combo-in" class="sr-only">Escolher console</label>
+            <input id="combo-in" type="text" role="combobox" aria-expanded="false" aria-controls="combo-lista" aria-autocomplete="list" autocomplete="off" placeholder="Clique para escolher ou digite para pesquisar o console">
+            <svg class="i seta" aria-hidden="true"><use href="#i-chevron"/></svg>
+            <ul id="combo-lista" role="listbox" hidden></ul>
+          </div>
+        </section>
+        <div id="cdetalhe"></div>
+      </div>
+    </div>
+  </div>
+
   <footer class="foot">
     <span>Fechar esta janela não para nenhum serviço.</span>
     <span class="spacer"></span>
@@ -200,6 +337,13 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 </main>
 
 <dialog id="dlg"><h3 id="dlg-t"></h3><p id="dlg-p"></p><div class="row"><button class="btn" id="dlg-no" type="button">Cancelar</button><button class="btn primary" id="dlg-yes" type="button">Confirmar</button></div></dialog>
+<dialog id="dlg-rec" class="largo" aria-labelledby="rec-t">
+  <h3 id="rec-t">Liberar memória e processador</h3>
+  <p class="rec-resumo" id="rec-resumo">Verificando o que está pesando…</p>
+  <ul class="rec-list" id="rec-lista"></ul>
+  <p id="rec-nota">Nada é fechado sem a sua confirmação. Serviços do Time de Fora, o Windows e programas de segurança nunca aparecem aqui. Salve o que estiver aberto antes de fechar um programa.</p>
+  <div class="row"><button class="btn" id="rec-fechar" type="button">Fechar</button><button class="btn danger" id="rec-encerrar" type="button" disabled>Encerrar selecionados</button></div>
+</dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script>
@@ -249,6 +393,7 @@ function montarServicos() {
     el.innerHTML = `<header><div><h2></h2><p class="uso"></p></div><span class="pill"></span></header>
       <p class="detalhe"></p>
       <dl class="nums"><div><dt>Processador</dt><dd data-k="cpu">—</dd></div><div><dt>Memória</dt><dd data-k="ram">—</dd></div><div><dt>Ligado há</dt><dd data-k="up">—</dd></div></dl>
+      <p class="hist" data-k="hist"></p>
       <div class="actions">
         <button class="btn sm primary" data-a="iniciar"><svg class="i"><use href="#i-play"/></svg>Iniciar</button>
         <button class="btn sm" data-a="reiniciar"><svg class="i"><use href="#i-restart"/></svg>Reiniciar</button>
@@ -268,27 +413,171 @@ function pintarServicos(lista) {
     $('[data-k=cpu]', el).textContent = s.pids.length ? fmt(s.cpu_pct) + ' %' : '—';
     $('[data-k=ram]', el).textContent = s.pids.length ? fmt(s.ram_mb, 0) + ' MB' : '—';
     $('[data-k=up]', el).textContent = tempoLigado(s.uptime_s);
+    const hist = $('[data-k=hist]', el), h = s.historico || {};
+    hist.className = 'hist' + (h.instavel ? ' alerta' : '');
+    hist.textContent = !h.ultimo ? 'Sem quedas desde que o painel abriu.' : ({ queda: 'Caiu há ', volta: 'Voltou há ', reinicio: 'Reiniciou há ' }[h.ultimo.tipo] || '') + tempoLigado(h.ultimo.ha_s) + (h.recentes > 1 ? ` · ${h.recentes} em 30 min` : '') + '.';
     const rodando = s.pids.length > 0;
     el.querySelector('[data-a=iniciar]').disabled = ocupado || rodando;
     el.querySelector('[data-a=reiniciar]').disabled = ocupado;
     el.querySelector('[data-a=parar]').disabled = ocupado || !rodando;
   }
 }
+const mbps = (v) => v == null ? '—' : fmt(v / 1e6, 2) + ' Mbps';
+const ms = (v) => v == null ? '—' : fmt(v, 1) + ' ms';
+const pct = (v) => v == null ? '—' : fmt(v, 1) + ' %';
+const sim = (v) => v == null ? '—' : (v ? 'Sim' : 'Não');
+const ROTAS = { direto: 'Direta', turn: 'Por servidor de retransmissão' };
+const APARELHOS = { ios: 'iPhone / iPad', android: 'Android', desktop: 'Computador' };
+/* [chave, rótulo, formatação]; qualquer chave nova do agente aparece em "Outras" sem precisar mexer aqui */
+const GRUPOS = [
+  ['Imagem', [['resolucao', 'Resolução', (v) => Array.isArray(v) ? v[0] + '×' + v[1] : (v || '—')], ['fps_enviado', 'Quadros enviados por segundo', (v) => fmt(v)],
+    ['fps_recebido', 'Quadros recebidos do console por segundo', (v) => fmt(v)], ['bitrate_efetivo_bps', 'Taxa de vídeo enviada', mbps], ['bitrate_alvo_bps', 'Taxa de vídeo alvo', mbps],
+    ['limite_taxa', 'Limite de taxa ativo', sim], ['banda_estimada_ultima_bps', 'Banda estimada agora', mbps], ['banda_estimada_min_bps', 'Banda estimada mínima', mbps]]],
+  ['Codificação', [['codec', 'Formato', (v) => v || '—'], ['perfil_nivel', 'Perfil e nível', (v) => v || '—'], ['encoder', 'Codificador', (v) => v || '—'], ['preset', 'Predefinição', (v) => v || '—'],
+    ['encode_media_ms', 'Tempo médio por quadro', ms], ['encode_p95_ms', 'Tempo por quadro (95%)', ms], ['quadros_sem_payload', 'Quadros sem dados', (v) => fmt(v, 0)],
+    ['pedidos_quadro_chave', 'Pedidos de quadro-chave', (v) => fmt(v, 0)], ['decoder', 'Decodificador do console', (v) => v || '—'], ['ctr_nativo', 'Decodificação nativa', sim]]],
+  ['Rede', [['rede_perda_max_pct', 'Perda de pacotes (máx.)', pct], ['rede_pacotes_perdidos', 'Pacotes perdidos', (v) => fmt(v, 0)], ['rede_jitter_max_ms', 'Variação de atraso (máx.)', ms],
+    ['rede_rtt_ms', 'Atraso de ida e volta', ms], ['rtcp_silencio_max_s', 'Maior silêncio de controle', (v) => v == null ? '—' : fmt(v, 1) + ' s'], ['rede_relatorios', 'Relatórios de rede', (v) => fmt(v, 0)],
+    ['reenvios_pedidos', 'Pedidos de reenvio', (v) => fmt(v, 0)], ['reenvios_pacotes', 'Pacotes reenviados', (v) => fmt(v, 0)], ['rota_ice', 'Rota da conexão', (v) => ROTAS[v] || v || '—']]],
+  ['Jogador', [['aparelho', 'Aparelho', (v) => APARELHOS[v] || v || '—']]],
+];
+const humano = (k) => k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+function valorBruto(v) { return v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v); }
+function gruposHtml(d) {
+  const usados = new Set(); let html = '';
+  for (const [titulo, itens] of GRUPOS) {
+    const linhas = itens.filter(([k]) => k in d).map(([k, rot, f]) => { usados.add(k); return `<div><dt>${rot}</dt><dd>${f(d[k])}</dd></div>`; });
+    if (linhas.length) html += `<div class="grupo"><h4>${titulo}</h4><dl>${linhas.join('')}</dl></div>`;
+  }
+  const outras = Object.keys(d).filter((k) => !usados.has(k)).sort().map((k) => `<div><dt>${humano(k)}</dt><dd>${valorBruto(d[k])}</dd></div>`);
+  if (outras.length) html += `<div class="grupo"><h4>Outras</h4><dl>${outras.join('')}</dl></div>`;
+  return html;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let vista = 'geral', escolhido = null, comboAberto = false, comboPos = -1;
+const consolesDe = (e) => (e && e.sessao && e.sessao.consoles) || [];
+const fpsTxt = (c) => c.dados && c.dados.fps_enviado != null ? fmt(c.dados.fps_enviado, 0) + ' fps' : '';
+const ordenados = (lista) => [...lista].sort((a, b) => (b.estado === 'sessao') - (a.estado === 'sessao') || b.alerta - a.alerta || a.nome.localeCompare(b.nome, 'pt-BR'));
+function pintarMenu(lista) {
+  const emSessao = lista.filter((c) => c.estado === 'sessao').length;
+  $('#nav-cont').textContent = lista.length ? `${emSessao}/${lista.length}` : '';
+  $('#cons-tag').textContent = lista.length ? `${emSessao} em sessão · ${lista.length} no total` : '';
+  document.querySelectorAll('.nav-item[data-v]').forEach((b) => b.setAttribute('aria-current', b.dataset.v === vista ? 'page' : 'false'));
+}
+function irPara(v, nome) {
+  vista = v; if (nome) escolhido = nome;
+  $('#vista-geral').hidden = v !== 'geral'; $('#vista-console').hidden = v !== 'consoles';
+  if (v === 'consoles' && escolhido) $('#combo-in').value = escolhido;
+  if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
+  window.scrollTo({ top: 0 });
+}
+/* ---- lista suspensa de consoles (clique abre a lista; digitar pesquisa) ---- */
+function opcoesCombo() {
+  const q = $('#combo-in').value.trim().toLowerCase();
+  const filtrar = q && q !== (escolhido || '').toLowerCase();
+  return ordenados(consolesDe(estado)).filter((c) => !filtrar || c.nome.toLowerCase().includes(q));
+}
+function pintarCombo() {
+  const ul = $('#combo-lista'), ops = opcoesCombo(); ul.textContent = '';
+  if (!ops.length) { const li = document.createElement('li'); li.className = 'vazio'; li.textContent = consolesDe(estado).length ? 'Nenhum console com esse nome.' : 'Nenhum console cadastrado no agente.'; ul.appendChild(li); return; }
+  ops.forEach((c, i) => {
+    const li = document.createElement('li'); li.id = 'opt-' + i; li.setAttribute('role', 'option'); li.dataset.nome = c.nome;
+    li.setAttribute('aria-selected', i === comboPos ? 'true' : 'false');
+    li.innerHTML = `<span class="sd ${c.estado === 'sessao' ? (c.alerta ? 'alerta' : 'sessao') : ''}"></span><span class="nm">${esc(c.nome)}</span><span class="mini">${c.estado === 'sessao' ? esc(fpsTxt(c) || 'em sessão') : 'sem sessão'}</span>`;
+    li.addEventListener('mousedown', (ev) => { ev.preventDefault(); escolher(c.nome); });
+    ul.appendChild(li);
+  });
+  $('#combo-in').setAttribute('aria-activedescendant', comboPos >= 0 ? 'opt-' + comboPos : '');
+}
+function abrirCombo() { if (!estado) return; comboAberto = true; $('#combo-lista').hidden = false; $('#combo-in').setAttribute('aria-expanded', 'true'); pintarCombo(); }
+function fecharCombo() { comboAberto = false; comboPos = -1; $('#combo-lista').hidden = true; $('#combo-in').setAttribute('aria-expanded', 'false'); $('#combo-in').value = escolhido || ''; }
+function escolher(nome) { escolhido = nome; fecharCombo(); $('#combo-in').value = nome; pintarVistaConsole(); }
+function pintarVistaConsole() {
+  if (vista !== 'consoles') return;
+  const box = $('#cdetalhe'), lista = consolesDe(estado);
+  if (comboAberto) pintarCombo();
+  if (!escolhido) {
+    box.innerHTML = `<p class="cvazio">${lista.length ? 'Escolha um console na lista acima para ver o estado e todas as métricas.' : 'Nenhum console cadastrado no agente.'}</p>`; return;
+  }
+  const c = lista.find((x) => x.nome === escolhido);
+  if (!c) { box.innerHTML = `<p class="cvazio">O console ${esc(escolhido)} não aparece mais na lista do agente.</p>`; return; }
+  const live = c.estado === 'sessao', d = c.dados || {};
+  const res = Array.isArray(d.resolucao) ? d.resolucao[0] + '×' + d.resolucao[1] : '';
+  const sub = live ? [res, d.codec && d.codec.replace('video/', ''), c.cadastrado ? '' : 'não cadastrado no agente'].filter(Boolean).join(' · ') : (c.cadastrado ? 'Cadastrado no agente' : '');
+  const pill = live ? '<span class="pill rodando">Em sessão</span>' : '<span class="pill">Sem sessão</span>';
+  let corpo;
+  if (!live) {
+    const u = estado.sessao.ultima_medicao_s;
+    corpo = `<p class="cvazio">Este console não está em sessão agora. As métricas de vídeo aparecem aqui assim que um jogador conectar.${u != null ? ' Última medição de qualquer console há ' + tempoLigado(u) + '.' : ''}</p>`;
+  } else {
+    const fpsBaixo = d.fps_enviado != null && d.fps_enviado < 25, perda = (d.rede_perda_max_pct || 0) >= 1;
+    corpo = `<dl class="heads">
+      <div><dt>Quadros/s</dt><dd class="${fpsBaixo ? 'alerta' : ''}">${fmt(d.fps_enviado)}</dd></div>
+      <div><dt>Taxa (Mbps)</dt><dd>${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2)}</dd></div>
+      <div><dt>Perda</dt><dd class="${perda ? 'alerta' : ''}">${pct(d.rede_perda_max_pct)}</dd></div>
+      <div><dt>Atraso</dt><dd>${ms(d.rede_rtt_ms)}</dd></div></dl>
+      <div class="gcols">${gruposHtml(d)}</div>`;
+  }
+  box.innerHTML = `<div class="cview"><div class="vhead"><div><h2>${esc(c.nome)}</h2><p class="sub">${esc(sub)}</p></div>${pill}</div>${corpo}</div>`;
+}
 function pintarSessao(s) {
   const tag = $('#sessao-tag'), corpo = $('#sessao-corpo');
-  if (!s.ativa) {
-    tag.textContent = 'Ninguém agora'; tag.className = 'tag';
-    corpo.innerHTML = '<p class="empty">Nenhum jogador conectado neste momento.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '') + '</p>';
-    return;
+  const n = s.em_sessao || 0, total = s.total_vinculados || 0;
+  tag.textContent = `${n} em sessão · ${total} cadastrado${total === 1 ? '' : 's'} no agente`;
+  tag.className = 'tag' + (n ? ' on' : '');
+  corpo.textContent = '';
+  const lista = (s.consoles || []).filter((c) => c.estado === 'sessao');
+  if (!lista.length) {
+    const p = document.createElement('p'); p.className = 'cvazio';
+    p.textContent = 'Nenhum console em sessão neste momento. Escolha um console no menu ao lado para ver os detalhes.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '');
+    corpo.appendChild(p); return;
   }
-  tag.textContent = 'Em partida'; tag.className = 'tag on';
-  const d = s.medicao.dados, res = d.resolucao ? d.resolucao[0] + '×' + d.resolucao[1] : '—';
-  const mbps = d.bitrate_efetivo_bps != null ? fmt(d.bitrate_efetivo_bps / 1e6) + ' Mbps' : '—';
-  const itens = [['Imagem', res], ['Quadros por segundo', fmt(d.fps_enviado) ], ['Taxa de vídeo', mbps],
-    ['Codificador', [d.encoder, d.preset].filter(Boolean).join(' · ') || '—'], ['Tempo de codificação', d.encode_media_ms != null ? fmt(d.encode_media_ms) + ' ms' : '—'],
-    ['Perda de pacotes', d.rede_perda_max_pct != null ? fmt(d.rede_perda_max_pct) + ' %' : '—'], ['Atraso da rede', d.rede_rtt_ms != null ? fmt(d.rede_rtt_ms) + ' ms' : '—'],
-    ['Aparelho', d.aparelho || '—']];
-  corpo.innerHTML = '<dl class="facts">' + itens.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('') + '</dl>';
+  const box = document.createElement('div'); box.className = 'clist';
+  for (const c of lista) {
+    const d = c.dados || {}, b = document.createElement('button'); b.type = 'button'; b.className = 'crow';
+    b.innerHTML = `<span class="sd ${c.alerta ? 'alerta' : 'sessao'}"></span><span class="nm">${esc(c.nome)}</span>
+      <span class="met ${d.fps_enviado < 25 ? 'alerta' : ''}">${fmt(d.fps_enviado)} quadros/s</span>
+      <span class="met">${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2) + ' Mbps'}</span>
+      <span class="met ${(d.rede_perda_max_pct || 0) >= 1 ? 'alerta' : ''}">perda ${pct(d.rede_perda_max_pct)}</span><span class="ir">Detalhes ›</span>`;
+    b.addEventListener('click', () => irPara('consoles', c.nome)); box.appendChild(b);
+  }
+  corpo.appendChild(box);
+}
+/* ---- liberar memória e processador ---- */
+let recItens = [];
+function mb(v) { return v >= 1024 ? fmt(v / 1024, 1) + ' GB' : fmt(v, 0) + ' MB'; }
+function marcados() { return [...document.querySelectorAll('#rec-lista input:checked')].map((i) => recItens[+i.dataset.i]); }
+function atualizarBotaoEncerrar() { const n = marcados().length; const b = $('#rec-encerrar'); b.disabled = !n; b.textContent = n ? `Encerrar selecionados (${n})` : 'Encerrar selecionados'; }
+async function abrirRecursos() {
+  const d = $('#dlg-rec'), lista = $('#rec-lista'), resumo = $('#rec-resumo');
+  lista.textContent = ''; resumo.textContent = 'Verificando o que está pesando…'; $('#rec-encerrar').disabled = true;
+  if (!d.open) d.showModal();
+  try {
+    const r = await api('/api/recursos'); recItens = r.itens;
+    if (!r.itens.length) { resumo.textContent = `Memória livre: ${fmt(r.livre_gb)} de ${fmt(r.total_gb)} GB. Nenhum programa pesado encontrado: não há o que liberar.`; return; }
+    resumo.textContent = `Memória livre agora: ${fmt(r.livre_gb)} de ${fmt(r.total_gb)} GB. Fechando tudo da lista, você libera até ${mb(r.liberavel_mb)} e ${fmt(r.liberavel_cpu_pct)} % do processador.`;
+    r.itens.forEach((g, i) => {
+      const li = document.createElement('li');
+      const l = document.createElement('label');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.i = i; cb.addEventListener('change', atualizarBotaoEncerrar);
+      const txt = document.createElement('div');
+      const nome = document.createElement('div'); nome.className = 'nome'; nome.textContent = g.nome + (g.quantidade > 1 ? ` (${g.quantidade} processos)` : '');
+      const dica = document.createElement('p'); dica.className = 'dica'; dica.textContent = g.sugestao; txt.append(nome, dica);
+      const num = document.createElement('div'); num.className = 'num'; num.textContent = `${mb(g.ram_mb)} · ${fmt(g.cpu_pct)} % CPU`;
+      l.append(cb, txt, num); li.appendChild(l); lista.appendChild(li);
+    });
+  } catch { resumo.textContent = 'Não foi possível verificar agora. Tente de novo.'; }
+}
+async function encerrarSelecionados() {
+  const alvos = marcados(); if (!alvos.length) return;
+  const nomes = alvos.map((g) => g.nome).join(', ');
+  if (!(await confirmar('Encerrar programas?', `Serão fechados: ${nomes}. Trabalho não salvo nesses programas será perdido.`, 'Encerrar'))) return;
+  const b = $('#rec-encerrar'); b.disabled = true;
+  try {
+    const r = await api('/api/encerrar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ processos: alvos.flatMap((g) => g.processos) }) });
+    toast(r.mensagem, r.ok ? 'ok' : 'erro');
+  } catch { toast('Não foi possível encerrar agora.', 'erro'); }
+  abrirRecursos(); atualizar();
 }
 function medidor(nome, pct, texto) {
   return `<div class="meter"><div class="row"><span>${nome}</span><span>${texto}</span></div><div class="bar ${pct >= 85 ? 'alto' : ''}"><i style="width:${Math.min(100, Math.max(0, pct))}%"></i></div></div>`;
@@ -297,16 +586,32 @@ function pintarPc(p) {
   $('#pc-corpo').innerHTML = medidor('Processador', p.cpu_pct, fmt(p.cpu_pct, 0) + ' %') +
     medidor('Memória', p.ram_pct, fmt(p.ram_usada_gb) + ' de ' + fmt(p.ram_total_gb) + ' GB');
 }
+$('#btn-liberar').addEventListener('click', abrirRecursos);
+document.querySelectorAll('.nav-item[data-v]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.v)));
+const combo = $('#combo-in');
+combo.addEventListener('click', () => { if (comboAberto) fecharCombo(); else { combo.select(); abrirCombo(); } });
+combo.addEventListener('input', () => { comboPos = -1; abrirCombo(); });
+combo.addEventListener('blur', () => { if (comboAberto) fecharCombo(); });
+combo.addEventListener('keydown', (ev) => {
+  const n = comboAberto ? $('#combo-lista').querySelectorAll('[role=option]').length : 0;
+  if (ev.key === 'ArrowDown') { ev.preventDefault(); if (!comboAberto) { abrirCombo(); return; } comboPos = (comboPos + 1) % Math.max(n, 1); pintarCombo(); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); if (comboAberto) { comboPos = (comboPos - 1 + n) % Math.max(n, 1); pintarCombo(); } }
+  else if (ev.key === 'Enter' && comboAberto) { ev.preventDefault(); const o = $('#combo-lista').querySelectorAll('[role=option]')[Math.max(comboPos, n === 1 ? 0 : -1)]; if (o) escolher(o.dataset.nome); }
+  else if (ev.key === 'Escape' && comboAberto) { ev.preventDefault(); fecharCombo(); }
+});
+$('#rec-fechar').addEventListener('click', () => $('#dlg-rec').close());
+$('#rec-encerrar').addEventListener('click', encerrarSelecionados);
 function pintar(e) {
   estado = e;
   const r = $('#summary'); r.className = 'summary ' + e.resumo.nivel; $('#summary-text').textContent = e.resumo.texto;
   $('#stamp').textContent = 'Atualizado às ' + e.em;
-  pintarServicos(e.servicos); pintarSessao(e.sessao); pintarPc(e.sistema);
+  document.title = (e.resumo.nivel === 'ok' ? '' : (e.resumo.nivel === 'erro' ? '⛔ ' : '⚠ ') + e.resumo.texto + ' · ') + 'Time de Fora';
+  pintarServicos(e.servicos); pintarSessao(e.sessao); pintarPc(e.sistema); pintarMenu(consolesDe(e)); pintarVistaConsole();
 }
 async function atualizar() {
   if (document.visibilityState !== 'visible') return;
   try { pintar(await api('/api/estado')); }
-  catch { const r = $('#summary'); r.className = 'summary erro'; $('#summary-text').textContent = 'O painel perdeu a conexão com o programa local. Abra o painel de novo pelo atalho.'; }
+  catch { document.title = '⛔ Painel sem conexão · Time de Fora'; const r = $('#summary'); r.className = 'summary erro'; $('#summary-text').textContent = 'O painel perdeu a conexão com o programa local. Abra o painel de novo pelo atalho.'; }
 }
 
 /* ---- ações ---- */

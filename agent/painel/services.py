@@ -1,7 +1,9 @@
 """Estado e controle dos três serviços (agente, API, túnel). Consulta só quando a página pede."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -14,6 +16,7 @@ from . import logs
 
 HOME = Path(os.environ.get('PAINEL_HOME') or (Path(os.environ.get('LOCALAPPDATA', '.')) / 'Timedefora'))
 LOGS_DIR = HOME / 'logs'
+CONFIG = Path(os.environ.get('PAINEL_CONFIG') or Path(__file__).resolve().parent.parent / 'config.json')
 SCRIPT = Path(__file__).with_name('Controlar-Servico.ps1')
 AGENT_URL = 'http://127.0.0.1:8765/'
 API_URL = 'http://127.0.0.1:8000/health'
@@ -111,8 +114,35 @@ def _usage(procs: list[psutil.Process]) -> dict:
         except (psutil.Error, OSError):
             continue
     cores = psutil.cpu_count() or 1
-    return {'pids': pids, 'cpu_pct': round(cpu / cores, 1), 'ram_mb': round(ram / 1048576, 1),
+    return {'pids': pids, 'cpu_pct': round(cpu / cores, 1), 'ram_mb': round(ram / 1048576, 1), 'inicio': started,
             'uptime_s': int(time.time() - started) if started else None}
+
+
+_history: dict[str, dict] = {}
+FLAP_WINDOW_S = 1800
+FLAP_LIMIT = 3
+
+
+def observe(service: str, started: float | None, now: float | None = None) -> dict:
+    """Acompanha, enquanto o painel está aberto no computador, quando o serviço caiu, voltou ou foi reiniciado.
+
+    Guarda só na memória (nada vai para o disco). `started` é a hora de início do processo: mudou, houve reinício.
+    """
+    now = time.time() if now is None else now
+    h = _history.setdefault(service, {'inicio': started, 'eventos': []})
+    before = h['inicio']
+    if before is not None and started is None:
+        h['eventos'].append({'tipo': 'queda', 'em': now})
+    elif before is None and started is not None and h['eventos']:
+        h['eventos'].append({'tipo': 'volta', 'em': now})
+    elif before is not None and started is not None and abs(started - before) > 1:
+        h['eventos'].append({'tipo': 'reinicio', 'em': now})
+    h['inicio'] = started
+    h['eventos'] = [e for e in h['eventos'] if now - e['em'] <= 86400][-50:]
+    last = h['eventos'][-1] if h['eventos'] else None
+    recent = sum(1 for e in h['eventos'] if e['tipo'] in ('queda', 'reinicio') and now - e['em'] <= FLAP_WINDOW_S)
+    return {'ultimo': {'tipo': last['tipo'], 'ha_s': int(now - last['em'])} if last else None,
+            'recentes': recent, 'instavel': recent >= FLAP_LIMIT}
 
 
 def _tunnel_detail() -> str:
@@ -156,6 +186,9 @@ def service_state(service: str) -> dict:
             state, detail = 'parado', 'O túnel está parado: o site não alcança este computador.'
         else:
             state, detail = 'rodando', _tunnel_detail()
+    info['historico'] = observe(service, info.get('inicio'))
+    if info['historico']['instavel'] and state == 'rodando':
+        state, detail = 'atencao', f"Reiniciou ou caiu {info['historico']['recentes']} vezes nos últimos 30 min. Veja o registro."
     info['estado'] = state
     info['detalhe'] = detail
     return info
@@ -176,11 +209,53 @@ def log_file(service: str) -> Path | None:
     return None
 
 
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+
+
+def _short(name: str) -> str:
+    return name[:8] if _UUID.match(name) else name
+
+
+def linked_consoles() -> list[str]:
+    """Nomes dos consoles cadastrados no agente (só as chaves; senhas e chaves de acesso nunca são lidas)."""
+    try:
+        data = json.loads(CONFIG.read_text(encoding='utf-8-sig'))
+        consoles = data.get('consoles') or {}
+        return sorted(str(k) for k in consoles) if isinstance(consoles, dict) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _menu_item(name: str, linked: bool, live: dict | None) -> dict:
+    """Uma entrada do menu de consoles: cadastrado ou não, em sessão ou livre, e se há algo fora do normal."""
+    data = (live or {}).get('dados') or {}
+    alert = bool(live) and ((data.get('fps_enviado') or 99) < 25 or (data.get('rede_perda_max_pct') or 0) >= 1)
+    return {'nome': name, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
+            'idade_s': (live or {}).get('idade_s'), 'dados': data if live else None}
+
+
 def session_state() -> dict:
-    path = agent_log()
-    metrics = logs.last_video_metrics(path)
-    active = bool(metrics and metrics['age_s'] <= SESSION_RECENT_S)
-    return {'ativa': active, 'medicao': metrics if active else None, 'ultima_medicao_s': round(metrics['age_s']) if metrics else None}
+    """Consoles com vídeo sendo enviado agora (medição de vídeo com até 25 s) e os cadastrados no agente."""
+    rows = logs.video_metrics_by_console(agent_log())
+    linked = linked_consoles()
+    sessions = []
+    for key, row in sorted(rows.items(), key=lambda kv: kv[1]['age_s']):
+        if row['age_s'] > SESSION_RECENT_S:
+            continue
+        name = row.get('nome') or (_short(key) if key else 'Console sem identificação')
+        sessions.append({'id': key, 'nome': name, 'cadastrado': key in linked or name in linked, 'idade_s': round(row['age_s']), 'dados': row['dados']})
+    newest = min((r['age_s'] for r in rows.values()), default=None)
+    first = sessions[0] if sessions else None
+    by_name = {x['nome']: x for x in sessions}
+    menu = []
+    for name in linked:
+        live = by_name.pop(_short(name), None) or by_name.pop(name, None)
+        menu.append(_menu_item(_short(name), True, live))
+    menu.extend(_menu_item(x['nome'], False, x) for x in by_name.values())
+    return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions, 'consoles': menu,
+            'vinculados': [{'nome': _short(n), 'completo': n} for n in linked], 'total_vinculados': len(linked),
+            'medicao': {'age_s': first['idade_s'], 'dados': first['dados']} if first else None,
+            'ultima_medicao_s': round(newest) if newest is not None else None}
 
 
 def system_state() -> dict:
@@ -243,5 +318,5 @@ def support_summary() -> str:
         lines.append(f"- {s['nome']}: {_LABEL[s['estado']]}; CPU {s['cpu_pct']}%; memória {s['ram_mb']} MB; {s['detalhe']}")
     sist = snap['sistema']
     lines.append(f"- Computador: CPU {sist['cpu_pct']}%; memória {sist['ram_usada_gb']}/{sist['ram_total_gb']} GB")
-    lines.append('- Sessão: ' + ('jogador conectado' if snap['sessao']['ativa'] else 'nenhuma agora'))
+    lines.append(f"- Consoles: {snap['sessao'].get('em_sessao', 0)} em sessão; {snap['sessao'].get('total_vinculados', 0)} cadastrados no agente")
     return logs.redact('\n'.join(lines))

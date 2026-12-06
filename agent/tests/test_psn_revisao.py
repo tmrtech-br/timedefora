@@ -277,7 +277,7 @@ async def test_webrtc_offers_for_same_console_are_serialized():
     hub = WebRtcHub()
     running, order = 0, []
 
-    async def fake_answer(console_id, session_id, offer, link, on_input=None):
+    async def fake_answer(console_id, session_id, offer, link, on_input=None, **_):
         nonlocal running
         running += 1
         assert running == 1, 'negociações simultâneas no mesmo console'
