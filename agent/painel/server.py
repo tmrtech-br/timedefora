@@ -101,6 +101,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self._instalacao(bool((query.get('chiaki') or [''])[0] == '1')))
         if url.path == '/api/instalacao/job':
             return self._json(200, instalacao.JOB.snapshot())
+        if url.path == '/api/quadro':
+            status, body, ctype = services.console_preview((query.get('console') or [''])[0])
+            return self._send(status, body, ctype)
         if url.path == '/api/agentes':
             return self._json(200, instalacao.agentes(instalacao.default_ctx()))
         self._send(404, b'', 'text/plain')
