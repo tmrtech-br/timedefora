@@ -1161,6 +1161,21 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                 self.encoded.push(buf)
             super().handle_video_data(buf)
 
+        def attach_performance(self, performance):
+            # Only this receiver/handler instance is observed. Restore at close.
+            try:
+                performance._replace(self, 'video_diagnostics', performance)
+                original = self.handle_video_data
+                def video_data(buf):
+                    performance.safe('received', len(buf))
+                    return original(buf)
+                performance._replace(self, 'handle_video_data', video_data)
+                performance._replace(self, 'decode_video_frame',
+                                     performance._timed_video_decode(self.decode_video_frame))
+                performance._attach_receiver()
+            except Exception:
+                performance.count('erros_coletor_n')
+
         if diagnostics is not None:
             def decode_video_frame(self, buf):
                 start = time.perf_counter()

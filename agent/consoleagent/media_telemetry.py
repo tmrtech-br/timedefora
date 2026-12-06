@@ -329,6 +329,7 @@ class ObservedEncoder:
     def __init__(self, encoder, metrics):
         self.encoder, self.metrics = encoder, metrics
         self.diagnostics = getattr(metrics, 'diagnostics', None)
+        self.performance = getattr(metrics, 'performance', None)
 
     def __getattr__(self, name):
         return getattr(self.encoder, name)
@@ -348,9 +349,13 @@ class ObservedEncoder:
             except Exception:
                 log.debug('Context observation unavailable.', exc_info=True)
         start = time.perf_counter()
+        cpu_start = time.thread_time() if self.performance is not None else None
         answer = self.encoder.encode(frame, force_keyframe)
         elapsed = time.perf_counter() - start
         try:
+            if self.performance is not None:
+                self.performance.encoded(elapsed, time.thread_time() - cpu_start,
+                                         getattr(getattr(self.encoder, 'codec', None), 'thread_count', None))
             self.metrics.record_encode(elapsed, frame.width, frame.height)
             if self.diagnostics is not None:
                 self.diagnostics.timing('encode', elapsed)
@@ -433,6 +438,10 @@ async def report_video(metrics, sender, link, family, console_id=None, console_n
             rota_ice=ice_route(sender.transport.transport),
         )
         previous_receiver, previous_frames = receiver, frames
+        performance = getattr(metrics, 'performance', None)
+        if performance is not None:
+            performance.safe('video_report', row)
+            await performance.network_sample()
         log.info('video_metrics %s', json.dumps(row, separators=(',', ':')))
 
 
