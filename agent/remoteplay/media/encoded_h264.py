@@ -282,6 +282,9 @@ class EncodedH264Buffer:
                             self.use_fallback()
                             continue
                         self.recent_bytes.append((time.monotonic(), len(data)))
+                        diagnostics = getattr(self, 'video_diagnostics', None)
+                        if diagnostics is not None:
+                            diagnostics.consume((buffer, self.seq, arrival))
                         return self._stamp(av.Packet(data), arrival)
                     if buffer._needs_idr:
                         self.request_keyframe()
