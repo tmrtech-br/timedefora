@@ -498,7 +498,7 @@ function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, o
 }
 
 /** Abertura dos jogos de um console (proprietário: base /owner/consoles/ID; equipe: /admin/consoles/ID). */
-export default function LaunchScripts({ base }: { base: string }) {
+export default function LaunchScripts({ base, onChange }: { base: string; onChange?: () => void }) {
   const data = useApi<ScriptList>(`${base}/launch-scripts`);
   const [editing, setEditing] = useState<string>();
   const [anyRunning, setAnyRunning] = useState(false);
@@ -546,6 +546,11 @@ export default function LaunchScripts({ base }: { base: string }) {
     setCooldownUntil(Date.now() + 30_000);
     setCooldownSeconds(30);
   }, []);
+  const reloadData = data.reload;
+  const handleSaved = useCallback(async () => {
+    await reloadData();
+    onChange?.();
+  }, [reloadData, onChange]);
   const gameCount = d?.games.length ?? 0;
   useEffect(() => {
     const el = listRef.current;
@@ -579,7 +584,7 @@ export default function LaunchScripts({ base }: { base: string }) {
   const jobLocked = anyRunning || cooldownSeconds > 0;
   return <div className="stack">
     {!d.agent_ready && <Alert kind="info">Reconhecer e testar ficam disponíveis depois que o console for aprovado e a conexão for aplicada a um agente.</Alert>}
-    {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={data.reload} onClose={() => setEditing(undefined)} />
+    {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={handleSaved} onClose={() => setEditing(undefined)} />
       : d.games.length === 0 ? <p className="muted">Nenhum jogo vinculado a este console. Vincule os jogos no cadastro do console.</p>
       : <>
         {!staff && <div className={`row launch-guide${understood ? ' done' : ''}`}>
@@ -601,7 +606,7 @@ export default function LaunchScripts({ base }: { base: string }) {
           >
             {d.games.map((g) => <GameOpening key={g.game_id} base={base} game={g} agentReady={d.agent_ready} account={d.psn_online_id}
               jobLocked={jobLocked} onJobStart={handleJobStart} onJobFinish={handleJobFinish}
-              onSaved={data.reload} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
+              onSaved={handleSaved} onAdvanced={staff ? () => setEditing(g.game_id) : undefined} />)}
           </div>
         </fieldset>
       </>}
