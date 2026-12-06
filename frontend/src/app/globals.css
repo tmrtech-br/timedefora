@@ -198,24 +198,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .card { background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 .card h2 { margin: 0 0 12px; font-size: 18px; } .card h3 { margin: 0 0 10px; font-size: 16px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.waiting-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-areas:
-    'countdown live'
-    'prep policy';
-  gap: 16px;
-  align-items: start;
-}
-.waiting-grid > .card { min-width: 0; overflow-wrap: anywhere; }
+.waiting-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.waiting-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.waiting-col > .card { min-width: 0; overflow-wrap: anywhere; }
 .waiting-grid .player { width: 100%; max-width: 100%; aspect-ratio: 16 / 9; min-height: 180px; }
-.waiting-card-countdown { grid-area: countdown; display: flex; flex-direction: column; }
-.waiting-card-prep { grid-area: prep; }
+.waiting-card-countdown { text-align: center; }
 .waiting-card-prep > h2,
 .waiting-card-prep .stack > p { margin: 0; }
-.waiting-card-live { grid-area: live; }
 .waiting-card-live > p:last-child { margin: 12px 0 0; }
-.waiting-card-policy { grid-area: policy; display: flex; flex-direction: column; gap: 14px; }
+.waiting-card-policy { display: flex; flex-direction: column; gap: 14px; }
 .waiting-section { display: flex; flex-direction: column; gap: 8px; }
 .waiting-section + .waiting-section { padding-top: 12px; border-top: 1px solid var(--line); }
 .waiting-section h3 { margin: 0; font-size: 15px; }
@@ -292,6 +283,10 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .queue-row.me { border-color: rgba(255, 152, 56, .75); background: rgba(255, 140, 40, .16); }
 .queue-row.me .num { background: #ff8a26; color: #1a0f05; }
 .queue-row.me .pill { background: rgba(255, 140, 40, .22); color: #ffb366; border-color: rgba(255, 152, 56, .6); }
+.waiting-queue .queue-list { margin: 0; padding: 0; list-style: none; }
+.waiting-queue h2 { margin: 0; }
+.waiting-queue p { margin: 0; }
+.waiting-queue .queue-row:not(.me) { background: transparent; border-radius: 0; border-bottom-color: var(--line); }
 .waiting-queue { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; text-align: left; }
 /* lista com limite de linhas visíveis: 44px por linha + 6px de espaço; o resto rola */
 .queue-list.scroll { max-height: calc(var(--rows, 5) * 44px + (var(--rows, 5) - 1) * 6px); overflow-y: auto; padding-right: 4px !important; }
@@ -397,14 +392,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
   .slogan { border-right: 0; white-space: normal; font-size: 19px; }
   .footer-item { border-right: 0; padding: 0; width: 50%; }
   .grid2, .grid3 { grid-template-columns: 1fr; }
-  .waiting-grid {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'countdown'
-      'prep'
-      'live'
-      'policy';
-  }
+  .waiting-grid { grid-template-columns: minmax(0, 1fr); }
   .countdown { font-size: 38px; }
 }
 @media (max-width: 560px) {
@@ -470,7 +458,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .net-test-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .net-test .pill { white-space: normal; max-width: 100%; line-height: 1.3; padding-block: 4px; }
 .net-test-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
-.net-test-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); overflow-wrap: anywhere; }
+.net-test-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 2px 0; overflow-wrap: anywhere; }
 .net-test-metric span { font-size: 11.5px; line-height: 1.25; }
 .net-test-metric b { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text); }
 .net-test-note { font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
