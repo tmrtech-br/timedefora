@@ -146,7 +146,8 @@ function Room() {
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
-        <section className="card waiting-card-countdown" style={{ textAlign: 'center' }}>
+        <div className="waiting-col">
+        <section className="card waiting-card-countdown">
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
@@ -194,6 +195,8 @@ function Room() {
             <NetworkTest autoRun reservationId={r.id} source="waiting_room" />
           </div>
         </section>
+        </div>
+        <div className="waiting-col">
         <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
         <section className="card small waiting-card-policy">
           <div className="waiting-section">
@@ -240,6 +243,7 @@ function Room() {
           )}
           {confirmation}
         </section>
+        </div>
       </div>
     </div>
   );
