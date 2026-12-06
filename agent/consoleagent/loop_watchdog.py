@@ -32,6 +32,8 @@ FILE_NAME = 'loop-watchdog.log'
 class LoopWatchdog:
     def __init__(self, directory, *, threshold=0.2, heartbeat=0.05, poll=0.05, extra_dump_at=(0.5, 1.0),
                  max_incidents=20, cooldown=30.0, max_bytes=5 * 1024 * 1024, context_fn=None):
+        if directory is None:
+            raise ValueError('LoopWatchdog exige um diretorio.')
         self.path = Path(directory) / FILE_NAME
         self.threshold, self.heartbeat, self.poll = float(threshold), float(heartbeat), float(poll)
         self.extra_dump_at = tuple(extra_dump_at)
@@ -55,23 +57,41 @@ class LoopWatchdog:
     def start(self, loop):
         if self._thread is not None:
             return self
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if self.path.exists() and self.path.stat().st_size >= self.max_bytes:
-            os.replace(self.path, self.path.with_name(FILE_NAME + '.1'))
+        self._stop.clear()
         try:
-            import psutil          # importado fora do incidente; opcional
-            self._psutil = psutil
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if self.path.exists() and self.path.stat().st_size >= self.max_bytes:
+                os.replace(self.path, self.path.with_name(FILE_NAME + '.1'))
+            try:
+                import psutil          # importado fora do incidente; opcional
+                self._psutil = psutil
+            except Exception:
+                self._psutil = None
+            self._file = open(self.path, 'ab', buffering=0)
+            self._loop = loop
+            self._beat_at = time.monotonic()
+            gc.callbacks.append(self._on_gc)
+            self._write({'ev': 'start', 'threshold_ms': int(self.threshold * 1000)})
+            self._thread = threading.Thread(target=self._watch, name='loop-watchdog', daemon=True)
+            self._thread.start()
+            self._beat()
         except Exception:
-            self._psutil = None
-        self._file = open(self.path, 'ab', buffering=0)
-        self._loop = loop
-        self._beat_at = time.monotonic()
-        gc.callbacks.append(self._on_gc)
-        self._write({'ev': 'start', 'threshold_ms': int(self.threshold * 1000)})
-        self._thread = threading.Thread(target=self._watch, name='loop-watchdog', daemon=True)
-        self._thread.start()
-        self._beat()
+            self._rollback()
+            raise
         return self
+
+    def _rollback(self):
+        self._stop.set()
+        try:
+            gc.callbacks.remove(self._on_gc)
+        except ValueError:
+            pass
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(2)
+        f, self._file = self._file, None
+        if f is not None:
+            f.close()
 
     def stop(self):
         self._stop.set()
@@ -85,10 +105,13 @@ class LoopWatchdog:
         thread, self._thread = self._thread, None
         if thread is not None and thread is not threading.current_thread():
             thread.join(2)
+            if thread.is_alive():          # vigia presa: nao escrever/fechar concorrendo com ela
+                return
         f, self._file = self._file, None
         if f is not None:
             try:
-                f.write((json.dumps({'ev': 'stop', 'incidents': self.incidents}) + '\n').encode())
+                if not self.capped:
+                    f.write((json.dumps({'ev': 'stop', 'incidents': self.incidents}) + '\n').encode())
             except Exception:
                 pass
             finally:
@@ -99,7 +122,10 @@ class LoopWatchdog:
         if self._stop.is_set():
             return
         self._beat_at = time.monotonic()
-        self._handle = self._loop.call_later(self.heartbeat, self._beat)
+        try:
+            self._handle = self._loop.call_later(self.heartbeat, self._beat)
+        except RuntimeError:               # loop ja fechado antes do stop()
+            self._handle = None
 
     def _on_gc(self, phase, info):
         # Sem log e sem alocação relevante: uma tupla num buffer circular.

@@ -189,3 +189,110 @@ def test_disabled_app_starts_no_watchdog(tmp_path):
     with TestClient(create_app(cfg)):
         assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
     assert not (tmp_path / FILE_NAME).exists()
+
+
+def test_context_fn_success_and_failure(tmp_path):
+    calls = []
+
+    def ok():
+        calls.append(1)
+        return {'sessoes': 2}
+
+    async def main(fn, directory):
+        w = quick(directory, context_fn=fn).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)
+        await asyncio.sleep(.15)
+        w.stop()
+    first, second = tmp_path / 'a', tmp_path / 'b'
+    run(main(ok, first))
+    assert next(r for r in records(first) if r['ev'] == 'incidente_inicio')['contexto'] == {'sessoes': 2}
+
+    def boom():
+        raise RuntimeError('x')
+    run(main(boom, second))
+    assert next(r for r in records(second) if r['ev'] == 'incidente_inicio')['contexto'] == 'erro'
+
+
+def test_gc_pause_inside_incident_is_reported(tmp_path):
+    import gc
+
+    def block_and_collect():
+        time.sleep(.3)
+        gc.collect()
+        time.sleep(.05)
+
+    async def main():
+        w = quick(tmp_path).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        block_and_collect()
+        await asyncio.sleep(.15)
+        w.stop()
+    run(main())
+    end = next(r for r in records(tmp_path) if r['ev'] == 'incidente_fim')
+    assert end['gc_no_periodo'] and end['gc_no_periodo'][0][1] == 2
+
+
+def test_oversized_previous_file_is_rotated(tmp_path):
+    (tmp_path / FILE_NAME).write_bytes(b'x' * 600)
+
+    async def main():
+        w = quick(tmp_path, max_bytes=500).start(asyncio.get_running_loop())
+        await asyncio.sleep(.05)
+        w.stop()
+    run(main())
+    assert (tmp_path / (FILE_NAME + '.1')).read_bytes() == b'x' * 600
+    assert records(tmp_path)[0]['ev'] == 'start'
+
+
+def test_requires_directory_and_rolls_back_failed_start(tmp_path, monkeypatch):
+    import builtins
+    import gc
+    with pytest.raises(ValueError):
+        LoopWatchdog(None)
+    before = len(gc.callbacks)
+    real_open = builtins.open
+
+    def fail(path, *a, **k):
+        if str(path).endswith(FILE_NAME):
+            raise OSError('sem espaco')
+        return real_open(path, *a, **k)
+    monkeypatch.setattr(builtins, 'open', fail)
+
+    async def main():
+        w = quick(tmp_path)
+        with pytest.raises(OSError):
+            w.start(asyncio.get_running_loop())
+    run(main())
+    assert len(gc.callbacks) == before
+    assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
+
+
+def test_beat_survives_closed_loop(tmp_path):
+    loop = asyncio.new_event_loop()
+    w = quick(tmp_path)
+    w._loop = loop
+    loop.close()
+    w._beat()                         # nao levanta RuntimeError
+    assert w._handle is None
+
+
+def test_invalid_dir_in_config(tmp_path):
+    base = dict(api_url='https://example.invalid', agent_token='t', api_to_agent_token='u')
+    path = tmp_path / 'config.json'
+    for bad in ('', '   ', 5):
+        path.write_text(json.dumps({**base, 'loop_watchdog_dir': bad}), encoding='utf-8')
+        with pytest.raises(ConfigError):
+            load(str(path))
+
+
+def test_enabled_app_starts_and_stops_watchdog(tmp_path):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    cfg = AgentConfig(api_url='https://example.invalid', agent_token='t', api_to_agent_token='u',
+                      loop_watchdog_enabled=True, loop_watchdog_dir=str(tmp_path))
+    with TestClient(create_app(cfg)):
+        assert 'loop-watchdog' in {t.name for t in threading.enumerate()}
+    assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
+    assert [r['ev'] for r in records(tmp_path)] == ['start', 'stop']
