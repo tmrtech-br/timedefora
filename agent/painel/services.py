@@ -264,8 +264,18 @@ def system_state() -> dict:
             'ram_usada_gb': round((vm.total - vm.available) / 1073741824, 1), 'ram_total_gb': round(vm.total / 1073741824, 1)}
 
 
+def used_services() -> tuple[str, ...]:
+    """Serviços que existem neste PC. Um PC só de agente não tem API nem túnel: não são cobrados nem mostrados.
+    Vale como "instalado" o segredo guardado pelo Configurar-Inicio-Automatico.ps1 ou o processo já em execução."""
+    used = ['agente']
+    for name, secret in (('api', 'db-password.dpapi'), ('tunel', 'tunnel-token.dpapi')):
+        if (HOME / secret).exists() or find_processes(name):
+            used.append(name)
+    return tuple(used)
+
+
 def snapshot() -> dict:
-    services = [service_state(s) for s in SERVICES]
+    services = [service_state(s) for s in used_services()]
     sessao = session_state()
     problems = [s for s in services if s['estado'] != 'rodando']
     if not problems:
