@@ -101,6 +101,9 @@ def test_recovery_and_limits(tmp_path):
     w = run(main())
     assert w.incidents == 2
     assert len([r for r in records(tmp_path) if r['ev'] == 'incidente_fim']) == 2
+    assert w.total == 4 and w.suppressed == 2
+    sup = [r for r in records(tmp_path) if r['ev'] == 'incidente_suprimido']
+    assert len(sup) == 2 and all(r['motivo'] == 'limite' for r in sup)
 
 
 def test_cooldown_suppresses_new_incident(tmp_path):
@@ -296,3 +299,43 @@ def test_enabled_app_starts_and_stops_watchdog(tmp_path):
         assert 'loop-watchdog' in {t.name for t in threading.enumerate()}
     assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
     assert [r['ev'] for r in records(tmp_path)] == ['start', 'stop']
+
+
+def test_cooldown_counts_suppressed_incident_and_dumps_severe_one(tmp_path):
+    async def main():
+        w = quick(tmp_path, cooldown=30.0).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)                 # capturado (incidente 1)
+        await asyncio.sleep(.15)
+        blocker_sleep(1.2)                # dentro do cooldown: contado, suprimido, 1 captura a 1 s
+        await asyncio.sleep(.15)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.incidents == 1
+    assert w.total == 2 and w.suppressed == 1
+    assert w.max_duration_ms >= 1000
+    recs = records(tmp_path)
+    sup = [r for r in recs if r['ev'] == 'incidente_suprimido']
+    assert len(sup) == 1 and sup[0]['motivo'] == 'cooldown' and sup[0]['duracao_ms'] >= 1000
+    assert [r for r in recs if r['ev'] == 'dump' and r['alvo_ms'] == 1000]
+    stop = [r for r in recs if r['ev'] == 'stop'][0]
+    assert stop['total'] == 2 and stop['suppressed'] == 1 and stop['max_duration_ms'] >= 1000
+
+
+def test_suppressed_incident_does_not_extend_cooldown(tmp_path):
+    async def main():
+        w = quick(tmp_path, cooldown=1.0).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)                 # capturado (t=0 ao terminar)
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)                 # suprimido (~.1 s depois do fim do capturado)
+        # Terceiro bloco ~1,15 s apos o capturado (> cooldown) mas ~.75 s apos o suprimido (< cooldown):
+        # so e capturado se o suprimido NAO estender o cooldown.
+        await asyncio.sleep(.75)
+        blocker_sleep(.3)                 # volta a ser capturado
+        await asyncio.sleep(.15)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.total == 3 and w.incidents == 2 and w.suppressed == 1
