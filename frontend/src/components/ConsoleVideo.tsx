@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
+import { summarizeIceDiagnostic } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import {
@@ -13,8 +14,9 @@ import {
 
 export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_ms: number | null; jitter_ms: number | null; packet_loss_pct: number | null };
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
-const MAX_AUTO = 8;          // ~1 min de tentativas automáticas (o console pode estar acordando/reconectando)
+const MAX_AUTO = 8;          // Falhas consecutivas sem imagem, incluindo a tentativa inicial.
 const RETRY_MS = 6000;
+const FIRST_FRAME_MS = 20000;
 type Probe = { stamp: number; sentAt: number; receivedAt: number; rtt: number | null };
 
 function iceRoundTrip(report: RTCStatsReport): number | null {
@@ -77,6 +79,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
+  const [iceDiagnostic, setIceDiagnostic] = useState('');
   const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
@@ -97,13 +100,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  // Contador de reconexões confirmado pela API nesta sessão; preparo e reinício
-  // do agente não alteram este valor e não derrubam uma oferta que já funciona.
-  useEffect(() => { auto.current = 0; }, [paused, videoGeneration]);
   const retryLater = useCallback((reason: string) => {
     if (pausedRef.current || retryTimer.current) return;
-    if (auto.current >= MAX_AUTO) { setPhase('failed'); setError(reason); return; }
     auto.current += 1;
+    if (auto.current >= MAX_AUTO) {
+      setPhase('failed');
+      setError(`${reason} Limite de ${MAX_AUTO} tentativas atingido. Tente uma rede Wi-Fi e desligue a VPN ou a economia de dados. Depois, toque em Tentar de novo. Se continuar, procure o Suporte.`);
+      return;
+    }
     setPhase('retrying');
     retryTimer.current = setTimeout(() => { retryTimer.current = null; setAttempt((x) => x + 1); }, RETRY_MS);
   }, []);
@@ -114,32 +118,73 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let unregisterControl: (() => void) | null = null;
     let frameCallback: number | null = null;
     let readyTimer: ReturnType<typeof setTimeout> | null = null;
+    let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
+    let attemptFailed = false;
+    let hasFrame = false;
+    const failAttempt = (reason: string, terminal = false) => {
+      if (closed || attemptFailed) return;
+      attemptFailed = true;
+      if (firstFrameTimer) clearTimeout(firstFrameTimer);
+      if (readyTimer) clearTimeout(readyTimer);
+      const conn = pc.current;
+      const iceState = conn?.iceConnectionState;
+      setIceDiagnostic(summarizeIceDiagnostic(null, iceState));
+      const publishDiagnostic = (report: RTCStatsReport | null) => {
+        const summary = summarizeIceDiagnostic(report, iceState);
+        console.debug('[vídeo ICE]', summary);
+        if (!closed) setIceDiagnostic(summary);
+      };
+      // Start collection before closing; never log the raw report or the error.
+      try {
+        if (conn) void conn.getStats().then(publishDiagnostic, () => publishDiagnostic(null));
+        else publishDiagnostic(null);
+      } catch { publishDiagnostic(null); }
+      abort.abort();
+      conn?.close();
+      if (terminal) { setPhase('failed'); setError(reason); }
+      else retryLater(reason);
+    };
     let confirming = false;
     let confirmed = false;
     const confirmFrame = async () => {
-      if (closed || confirmed || confirming || !awaitingVideoRef.current) return;
+      if (closed || attemptFailed) return;
+      if (!hasFrame) {
+        hasFrame = true;
+        if (firstFrameTimer) clearTimeout(firstFrameTimer);
+        auto.current = 0;
+        setPhase('live');
+      }
+      if (confirmed || confirming || !awaitingVideoRef.current) return;
       confirming = true;
       try {
         await call('video-ready', { method: 'POST', signal: abort.signal,
           body: JSON.stringify({ video_generation: videoGeneration }) });
-        if (!closed) { confirmed = true; readyCallback.current?.(); }
+        if (!closed && !attemptFailed) { confirmed = true; readyCallback.current?.(); }
       } catch {
-        if (!closed) readyTimer = setTimeout(confirmFrame, 1500);
+        if (!closed && !attemptFailed) readyTimer = setTimeout(confirmFrame, 1500);
       } finally { confirming = false; }
     };
     if (paused) { setPhase('retrying'); return; }
+    if (auto.current >= MAX_AUTO) { setPhase('failed'); return; }
     const abort = new AbortController();
+    firstFrameTimer = setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).'), FIRST_FRAME_MS);
+    const element = video.current;
+    const legacyFrame = () => {
+      if (element && typeof element.requestVideoFrameCallback !== 'function'
+        && element.readyState >= 2 && element.videoWidth > 0 && element.videoHeight > 0) void confirmFrame();
+    };
+    element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
-      setPhase('connecting'); setError(''); setFpsWarning('');
+      setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning(''); setIceDiagnostic('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
-        if (closed) return;
+        if (closed || attemptFailed) return;
         const conn = new RTCPeerConnection({ iceServers: cfg.ice_servers || [] });
         pc.current = conn; pcRef.current = conn;
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
         const controlLost = () => {
-          if (!closed && conn === pcRef.current) retryLater('A conexão dos controles caiu. Reconectando.');
+          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.');
         };
         control.addEventListener('close', controlLost);
         control.addEventListener('error', controlLost);
@@ -159,6 +204,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         const tracks: MediaStreamTrack[] = [];
         const { jitterMs, separateAudio } = currentTuning();
         conn.ontrack = (e) => {
+          if (closed || attemptFailed) return;
           applyJitterTarget(e.receiver, jitterMs);
           tracks.push(e.track);
           // iPhone/iPad (Safari e Chrome do iOS usam WebKit): acrescentar a trilha de vídeo a um MediaStream que já está
@@ -169,15 +215,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           v.srcObject = new MediaStream(tracks);
           v.play().catch(() => {});
           // Uma conexão ICE ou uma trilha recebida ainda não comprovam imagem.
-          // Navegadores sem este callback usam o teto de 20 s do servidor.
+          // Navegadores antigos confirmam pelo loadeddata, com dimensões válidas.
           if (e.track.kind === 'video' && typeof v.requestVideoFrameCallback === 'function') {
             frameCallback = v.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
           }
         };
         conn.onconnectionstatechange = () => {
-          if (closed) return;
-          if (conn.connectionState === 'connected') { auto.current = 0; setPhase('live'); }
-          if (conn.connectionState === 'failed') retryLater('A conexão de vídeo caiu (rede bloqueada ou instável).');
+          if (closed || attemptFailed) return;
+          if (conn.connectionState === 'failed') failAttempt('A conexão de vídeo caiu (rede bloqueada ou instável).');
         };
         await conn.setLocalDescription(await conn.createOffer());
         // Espera a coleta de candidatos (máx. 3 s): a troca é feita numa única ida e volta.
@@ -186,23 +231,25 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           const t = setTimeout(ok, 3000);
           conn.onicegatheringstatechange = () => { if (conn.iceGatheringState === 'complete') { clearTimeout(t); ok(); } };
         });
-        if (closed) return;
+        if (closed || attemptFailed) return;
         const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
-        if (closed) return;
+        if (closed || attemptFailed) return;
         setFpsWarning(typeof res.message === 'string' && res.message.startsWith('Limitado a 30 FPS:') ? res.message : '');
         const answer = separateAudio && typeof res.answer?.sdp === 'string'
           ? { ...res.answer, sdp: separateAudioMsid(res.answer.sdp, true) }
           : res.answer;
         await conn.setRemoteDescription(answer);
       } catch (e) {
-        if (closed) return;
+        if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
-        if (err.status === 403) { setPhase('failed'); setError('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.'); return; }
-        retryLater('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
+        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', true); return; }
+        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
       }
     })();
     return () => {
       abort.abort();
+      if (firstFrameTimer) clearTimeout(firstFrameTimer);
+      element?.removeEventListener?.('loadeddata', legacyFrame);
       if (readyTimer) clearTimeout(readyTimer);
       if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
@@ -299,6 +346,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             : phase === 'retrying' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Reconectando ao console…</p>
               <p className="small">A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa {auto.current} de {MAX_AUTO})</p></>
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
+              {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
         </div>)}
       {!paused && phase === 'live' && (

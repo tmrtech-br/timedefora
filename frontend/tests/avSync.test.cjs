@@ -7,6 +7,8 @@ const ts = require('typescript');
 
 function load(file, imports = {}, globals = {}) {
   const context = { exports: {}, URLSearchParams, require: name => {
+    if (name === '@/lib/ice-diagnostics') return load('lib/ice-diagnostics.ts');
+    if (name === '@/lib/video-diagnostics') return load('lib/video-diagnostics.ts');
     if (name in imports) return imports[name];
     throw Error(`Import inesperado: ${name}`);
   }, ...globals };
@@ -98,7 +100,7 @@ for (const enabled of [false, true]) for (const audioFirst of [false, true]) {
       '@/lib/tuning': { ...tuning, currentTuning: () => tuning.readTuning(enabled ? '?semsinc=1' : '?semsinc=off', null) },
     }, { RTCPeerConnection: Connection, MediaStream: Stream, AbortController,
       fetch: async () => ({ ok: true, json: async () => ({ ice_servers: [], answer }) }),
-      setTimeout() { throw Error('retry inesperado'); }, clearTimeout() {},
+      setTimeout(fn, ms) { assert.equal(ms, 20000, 'somente prazo do primeiro quadro; retry inesperado'); return 1; }, clearTimeout() {},
     }).default;
     const tree = component({ sessionId: 'local-test', token: 'local-test', muted: false, onToggleSound() {} });
     const video = tree.props.children[0];
