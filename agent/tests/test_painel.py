@@ -342,10 +342,24 @@ def test_agent_video_metrics_line_carries_console_id(monkeypatch, caplog):
         sender = SimpleNamespace(transport=SimpleNamespace(transport=None))
         with caplog.at_level(logging.INFO, logger=mt.log.name):
             try:
-                await mt.report_video(metrics, sender, link, 'desktop', 'console-xyz')
+                await mt.report_video(metrics, sender, link, 'desktop', 'console-xyz', 'PS5-481')
             except asyncio.CancelledError:
                 pass
 
     asyncio.run(run())
     lines = [r.getMessage() for r in caplog.records if 'video_metrics' in r.getMessage()]
-    assert lines and '"console_id":"console-xyz"' in lines[0]
+    assert lines and '"console_id":"console-xyz"' in lines[0] and '"console_nome":"PS5-481"' in lines[0]
+
+
+def test_session_state_uses_console_name_from_metrics(tmp_path, monkeypatch):
+    log = tmp_path / 'agent-1.log'
+    cfg = tmp_path / 'config.json'
+    cfg.write_text('{"consoles": {"PS5-481": {}}}', encoding='utf-8')
+    stamp = datetime.now().strftime('%H:%M:%S')
+    row = {'console_id': 'd6a54485-d923-4e32-a83e-b663b6d47983', 'console_nome': 'PS5-481', 'fps_enviado': 30}
+    log.write_text(f'{stamp} [INFO] video_metrics ' + json.dumps(row) + chr(10), encoding='utf-8')
+    monkeypatch.setattr(services, 'CONFIG', cfg)
+    monkeypatch.setattr(services, 'agent_log', lambda: log)
+    s = services.session_state()
+    assert s['sessoes'][0]['nome'] == 'PS5-481' and s['sessoes'][0]['cadastrado']
+    assert 'console_nome' not in s['sessoes'][0]['dados']

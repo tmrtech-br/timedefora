@@ -308,6 +308,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if not r.media_allowed(sid, generation):
                     return _error(403, 'input_revoked', 'Sessão interrompida: refaça o preparo seguro.')
                 options['media_allowed'] = lambda: r.media_allowed(sid, generation)
+            target = getattr(r, '_target', None)
+            name = (getattr(target, 'nickname', '') or getattr(target, 'identifier', '') or '').strip()
+            if name:
+                options['console_name'] = name[:60]
             policy = body.get('input_policy')
             share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
             on_input = r.bind_input_channel(sid, share_button_enabled=share_enabled,

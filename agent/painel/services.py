@@ -204,8 +204,8 @@ def session_state() -> dict:
     for key, row in sorted(rows.items(), key=lambda kv: kv[1]['age_s']):
         if row['age_s'] > SESSION_RECENT_S:
             continue
-        sessions.append({'id': key, 'nome': _short(key) if key else 'Console sem identificação',
-                         'cadastrado': key in linked, 'idade_s': round(row['age_s']), 'dados': row['dados']})
+        name = row.get('nome') or (_short(key) if key else 'Console sem identificação')
+        sessions.append({'id': key, 'nome': name, 'cadastrado': key in linked or name in linked, 'idade_s': round(row['age_s']), 'dados': row['dados']})
     newest = min((r['age_s'] for r in rows.values()), default=None)
     first = sessions[0] if sessions else None
     return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions,

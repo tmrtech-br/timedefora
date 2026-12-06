@@ -458,7 +458,7 @@ class WebRtcHub:
         self._negotiating: dict[str, asyncio.Lock] = {}
         self.max_kbps = max_kbps
 
-    async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None) -> tuple[dict, str]:
+    async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
         """Uma negociação por console de cada vez.
 
         Antes, a oferta nova fechava a anterior no meio da negociação: a anterior morria com CancelledError (503 no
@@ -468,14 +468,15 @@ class WebRtcHub:
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
             try:
+                extra = {'console_name': console_name} if console_name else {}
                 if media_allowed is None:
-                    return await self._answer(console_id, session_id, offer, link, on_input)
-                return await self._answer(console_id, session_id, offer, link, on_input, media_allowed)
+                    return await self._answer(console_id, session_id, offer, link, on_input, **extra)
+                return await self._answer(console_id, session_id, offer, link, on_input, media_allowed, **extra)
             except (Exception, asyncio.CancelledError):
                 await self.close(console_id, session_id)
                 raise
 
-    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None) -> tuple[dict, str]:
+    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
@@ -661,7 +662,7 @@ class WebRtcHub:
             family = offer.get('device_family')
             if family not in ('ios', 'android', 'desktop'):
                 family = None
-            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family, console_id))
+            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family, console_id, console_name))
         message = f'Transmissão de {note} iniciada.'
         if warning:
             message = f'{warning} {message}'

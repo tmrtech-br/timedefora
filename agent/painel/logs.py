@@ -22,7 +22,7 @@ _SECRET_PATTERNS = (
     (re.compile(r'(?i)((?:token|senha|password|secret|authorization|api[_-]?key)["\']?\s*[:=]\s*["\']?)(?:bearer\s+)?[^\s"\',}]+'), r'\1***'),
 )
 
-_HIDDEN_KEYS = {'stream_id', 'console_id'}
+_HIDDEN_KEYS = {'stream_id', 'console_id', 'console_nome'}
 _VIDEO_RE = re.compile(r'^(\d\d):(\d\d):(\d\d) .*?video_metrics (\{.*\})\s*$')
 
 
@@ -112,7 +112,7 @@ def video_metrics_by_console(path: Path | None, now: datetime | None = None) -> 
         age = (now - at).total_seconds()
         if age < -60:  # virou o dia
             age += 86400
-        found[key] = {'age_s': max(0.0, age), 'dados': {k: v for k, v in data.items() if k not in _HIDDEN_KEYS}}
+        found[key] = {'age_s': max(0.0, age), 'nome': str(data.get('console_nome') or ''), 'dados': {k: v for k, v in data.items() if k not in _HIDDEN_KEYS}}
     return found
 
 
