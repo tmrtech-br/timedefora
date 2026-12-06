@@ -1,7 +1,9 @@
 """Estado e controle dos três serviços (agente, API, túnel). Consulta só quando a página pede."""
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -14,6 +16,7 @@ from . import logs
 
 HOME = Path(os.environ.get('PAINEL_HOME') or (Path(os.environ.get('LOCALAPPDATA', '.')) / 'Timedefora'))
 LOGS_DIR = HOME / 'logs'
+CONFIG = Path(os.environ.get('PAINEL_CONFIG') or Path(__file__).resolve().parent.parent / 'config.json')
 SCRIPT = Path(__file__).with_name('Controlar-Servico.ps1')
 AGENT_URL = 'http://127.0.0.1:8765/'
 API_URL = 'http://127.0.0.1:8000/health'
@@ -176,11 +179,39 @@ def log_file(service: str) -> Path | None:
     return None
 
 
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
+
+
+def _short(name: str) -> str:
+    return name[:8] if _UUID.match(name) else name
+
+
+def linked_consoles() -> list[str]:
+    """Nomes dos consoles cadastrados no agente (só as chaves; senhas e chaves de acesso nunca são lidas)."""
+    try:
+        data = json.loads(CONFIG.read_text(encoding='utf-8-sig'))
+        consoles = data.get('consoles') or {}
+        return sorted(str(k) for k in consoles) if isinstance(consoles, dict) else []
+    except (OSError, ValueError):
+        return []
+
+
 def session_state() -> dict:
-    path = agent_log()
-    metrics = logs.last_video_metrics(path)
-    active = bool(metrics and metrics['age_s'] <= SESSION_RECENT_S)
-    return {'ativa': active, 'medicao': metrics if active else None, 'ultima_medicao_s': round(metrics['age_s']) if metrics else None}
+    """Consoles com vídeo sendo enviado agora (medição de vídeo com até 25 s) e os cadastrados no agente."""
+    rows = logs.video_metrics_by_console(agent_log())
+    linked = linked_consoles()
+    sessions = []
+    for key, row in sorted(rows.items(), key=lambda kv: kv[1]['age_s']):
+        if row['age_s'] > SESSION_RECENT_S:
+            continue
+        sessions.append({'id': key, 'nome': _short(key) if key else 'Console sem identificação',
+                         'cadastrado': key in linked, 'idade_s': round(row['age_s']), 'dados': row['dados']})
+    newest = min((r['age_s'] for r in rows.values()), default=None)
+    first = sessions[0] if sessions else None
+    return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions,
+            'vinculados': [{'nome': _short(n), 'completo': n} for n in linked], 'total_vinculados': len(linked),
+            'medicao': {'age_s': first['idade_s'], 'dados': first['dados']} if first else None,
+            'ultima_medicao_s': round(newest) if newest is not None else None}
 
 
 def system_state() -> dict:
@@ -243,5 +274,5 @@ def support_summary() -> str:
         lines.append(f"- {s['nome']}: {_LABEL[s['estado']]}; CPU {s['cpu_pct']}%; memória {s['ram_mb']} MB; {s['detalhe']}")
     sist = snap['sistema']
     lines.append(f"- Computador: CPU {sist['cpu_pct']}%; memória {sist['ram_usada_gb']}/{sist['ram_total_gb']} GB")
-    lines.append('- Sessão: ' + ('jogador conectado' if snap['sessao']['ativa'] else 'nenhuma agora'))
+    lines.append(f"- Consoles: {snap['sessao'].get('em_sessao', 0)} em sessão; {snap['sessao'].get('total_vinculados', 0)} cadastrados no agente")
     return logs.redact('\n'.join(lines))

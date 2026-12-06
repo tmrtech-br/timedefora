@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import logs, services
+from . import logs, recursos, services
 
 STATIC = Path(__file__).with_name('static')
 COOKIE = 'painel'
@@ -91,6 +91,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, services.snapshot())
         if url.path == '/api/log':
             return self._log(query)
+        if url.path == '/api/recursos':
+            return self._json(200, recursos.listar())
         if url.path == '/api/resumo':
             return self._json(200, {'texto': services.support_summary()})
         self._send(404, b'', 'text/plain')
@@ -127,6 +129,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/acao':
             result = services.run_action(str(body.get('servico', '')), str(body.get('acao', '')), bool(body.get('forcar')))
             return self._json(200, result)
+        if path == '/api/encerrar':
+            itens = body.get('processos')
+            if not isinstance(itens, list) or not itens:
+                return self._json(400, {'erro': 'Nada para encerrar.'})
+            return self._json(200, recursos.encerrar([i for i in itens if isinstance(i, dict)]))
         if path == '/api/abrir-pasta':
             try:
                 os.startfile(str(services.LOGS_DIR))  # type: ignore[attr-defined]

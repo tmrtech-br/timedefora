@@ -24,7 +24,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.app { max-width: 1240px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; grid-template-rows: auto auto auto auto minmax(240px, 1fr) auto; height: 100vh; min-height: 900px; }
+.app { max-width: 1240px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; }
 
 /* topo */
 .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -72,8 +72,47 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .nums b { display: block; color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* sessão e computador */
-.mid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; }
+/* consoles */
+.consoles-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
+.consoles-head h2 { margin: 0; font-size: 16px; }
+.consoles-head .tag { font-size: 13px; font-weight: 600; color: var(--muted); }
+.consoles-head .tag.on { color: #a5f5c6; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.con { padding: 14px 16px; border-radius: var(--radius); border: 1px solid rgba(47, 224, 124, .32); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); display: grid; gap: 10px; align-content: start; }
+.con header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.con h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.con .sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.heads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.heads dt { color: var(--muted); font-size: 12px; }
+.heads dd { margin: 1px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.heads dd.alerta { color: var(--amber); }
+.con details { border-top: 1px solid var(--line); padding-top: 8px; }
+.con summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.con summary:hover { color: var(--text); }
+.grupo { margin: 10px 0 0; }
+.grupo h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+.grupo dl { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; font-size: 12.5px; }
+.grupo dl div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed rgba(255, 255, 255, .06); padding: 2px 0; }
+.grupo dt { color: var(--muted); }
+.grupo dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.chips li { padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line2); font-size: 12.5px; color: var(--muted); }
+.chips li.sess { border-color: rgba(47, 224, 124, .45); color: #a5f5c6; }
+.cvazio { margin: 0; padding: 14px 16px; border-radius: var(--radius); border: 1px dashed var(--line2); color: var(--muted); }
+
+/* computador */
+.mid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.pcrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 24px; align-items: center; }
+.pcrow .meter { margin: 0; }
+.rec-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; max-height: 52vh; overflow: auto; }
+.rec-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); }
+.rec-list label { display: contents; }
+.rec-list .nome { font-weight: 600; }
+.rec-list .dica { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.rec-list .num { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
+.rec-list input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--purple); }
+dialog.largo { max-width: 640px; }
+.rec-resumo { margin: 0 0 12px; color: var(--text); }
 .block { padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
 .block h2 { margin: 0 0 10px; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
 .block h2 .tag { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -93,7 +132,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .meter .row span:last-child { font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* registro */
-.logs { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); min-height: 240px; }
+.logs { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); height: clamp(280px, 40vh, 460px); }
 .logs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .logs-bar h2 { margin: 0 6px 0 0; font-size: 14.5px; }
 .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
@@ -125,7 +164,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
 
-@media (max-width: 900px) { .services { grid-template-columns: 1fr; } .mid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
@@ -137,6 +176,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
   <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2l-1.6 7.5A3 3 0 0 0 4 19a3 3 0 0 0 2.1-.9L8.5 16h7l2.4 2.1A3 3 0 0 0 20 19a3 3 0 0 0 2.8-3.3l-1.6-7.5A4 4 0 0 0 17.3 5z"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
 </svg>
 
@@ -159,14 +199,18 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 
   <section aria-label="Serviços" class="services" id="services"></section>
 
+  <section aria-labelledby="h-consoles">
+    <div class="consoles-head"><h2 id="h-consoles">Consoles</h2><span class="tag" id="sessao-tag"></span></div>
+    <div id="sessao-corpo"></div>
+  </section>
+
   <div class="mid">
-    <section class="block" aria-labelledby="h-sessao">
-      <h2 id="h-sessao">Jogador conectado <span class="tag" id="sessao-tag"></span></h2>
-      <div id="sessao-corpo"></div>
-    </section>
     <section class="block" aria-labelledby="h-pc">
       <h2 id="h-pc">Este computador</h2>
-      <div id="pc-corpo"></div>
+      <div class="pcrow">
+        <div id="pc-corpo" style="display:contents"></div>
+        <button class="btn" id="btn-liberar" type="button"><svg class="i"><use href="#i-gauge"/></svg>Liberar memória e processador</button>
+      </div>
     </section>
   </div>
 
@@ -200,6 +244,13 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 </main>
 
 <dialog id="dlg"><h3 id="dlg-t"></h3><p id="dlg-p"></p><div class="row"><button class="btn" id="dlg-no" type="button">Cancelar</button><button class="btn primary" id="dlg-yes" type="button">Confirmar</button></div></dialog>
+<dialog id="dlg-rec" class="largo" aria-labelledby="rec-t">
+  <h3 id="rec-t">Liberar memória e processador</h3>
+  <p class="rec-resumo" id="rec-resumo">Verificando o que está pesando…</p>
+  <ul class="rec-list" id="rec-lista"></ul>
+  <p id="rec-nota">Nada é fechado sem a sua confirmação. Serviços do Time de Fora, o Windows e programas de segurança nunca aparecem aqui. Salve o que estiver aberto antes de fechar um programa.</p>
+  <div class="row"><button class="btn" id="rec-fechar" type="button">Fechar</button><button class="btn danger" id="rec-encerrar" type="button" disabled>Encerrar selecionados</button></div>
+</dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script>
@@ -274,21 +325,111 @@ function pintarServicos(lista) {
     el.querySelector('[data-a=parar]').disabled = ocupado || !rodando;
   }
 }
+const mbps = (v) => v == null ? '—' : fmt(v / 1e6, 2) + ' Mbps';
+const ms = (v) => v == null ? '—' : fmt(v, 1) + ' ms';
+const pct = (v) => v == null ? '—' : fmt(v, 1) + ' %';
+const sim = (v) => v == null ? '—' : (v ? 'Sim' : 'Não');
+const ROTAS = { direto: 'Direta', turn: 'Por servidor de retransmissão' };
+const APARELHOS = { ios: 'iPhone / iPad', android: 'Android', desktop: 'Computador' };
+/* [chave, rótulo, formatação]; qualquer chave nova do agente aparece em "Outras" sem precisar mexer aqui */
+const GRUPOS = [
+  ['Imagem', [['resolucao', 'Resolução', (v) => Array.isArray(v) ? v[0] + '×' + v[1] : (v || '—')], ['fps_enviado', 'Quadros enviados por segundo', (v) => fmt(v)],
+    ['fps_recebido', 'Quadros recebidos do console por segundo', (v) => fmt(v)], ['bitrate_efetivo_bps', 'Taxa de vídeo enviada', mbps], ['bitrate_alvo_bps', 'Taxa de vídeo alvo', mbps],
+    ['limite_taxa', 'Limite de taxa ativo', sim], ['banda_estimada_ultima_bps', 'Banda estimada agora', mbps], ['banda_estimada_min_bps', 'Banda estimada mínima', mbps]]],
+  ['Codificação', [['codec', 'Formato', (v) => v || '—'], ['perfil_nivel', 'Perfil e nível', (v) => v || '—'], ['encoder', 'Codificador', (v) => v || '—'], ['preset', 'Predefinição', (v) => v || '—'],
+    ['encode_media_ms', 'Tempo médio por quadro', ms], ['encode_p95_ms', 'Tempo por quadro (95%)', ms], ['quadros_sem_payload', 'Quadros sem dados', (v) => fmt(v, 0)],
+    ['pedidos_quadro_chave', 'Pedidos de quadro-chave', (v) => fmt(v, 0)], ['decoder', 'Decodificador do console', (v) => v || '—'], ['ctr_nativo', 'Decodificação nativa', sim]]],
+  ['Rede', [['rede_perda_max_pct', 'Perda de pacotes (máx.)', pct], ['rede_pacotes_perdidos', 'Pacotes perdidos', (v) => fmt(v, 0)], ['rede_jitter_max_ms', 'Variação de atraso (máx.)', ms],
+    ['rede_rtt_ms', 'Atraso de ida e volta', ms], ['rtcp_silencio_max_s', 'Maior silêncio de controle', (v) => v == null ? '—' : fmt(v, 1) + ' s'], ['rede_relatorios', 'Relatórios de rede', (v) => fmt(v, 0)],
+    ['reenvios_pedidos', 'Pedidos de reenvio', (v) => fmt(v, 0)], ['reenvios_pacotes', 'Pacotes reenviados', (v) => fmt(v, 0)], ['rota_ice', 'Rota da conexão', (v) => ROTAS[v] || v || '—']]],
+  ['Jogador', [['aparelho', 'Aparelho', (v) => APARELHOS[v] || v || '—']]],
+];
+const humano = (k) => k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+function valorBruto(v) { return v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v); }
+function gruposHtml(d) {
+  const usados = new Set(); let html = '';
+  for (const [titulo, itens] of GRUPOS) {
+    const linhas = itens.filter(([k]) => k in d).map(([k, rot, f]) => { usados.add(k); return `<div><dt>${rot}</dt><dd>${f(d[k])}</dd></div>`; });
+    if (linhas.length) html += `<div class="grupo"><h4>${titulo}</h4><dl>${linhas.join('')}</dl></div>`;
+  }
+  const outras = Object.keys(d).filter((k) => !usados.has(k)).sort().map((k) => `<div><dt>${humano(k)}</dt><dd>${valorBruto(d[k])}</dd></div>`);
+  if (outras.length) html += `<div class="grupo"><h4>Outras</h4><dl>${outras.join('')}</dl></div>`;
+  return html;
+}
+function cartaoConsole(x) {
+  const d = x.dados, res = Array.isArray(d.resolucao) ? d.resolucao[0] + '×' + d.resolucao[1] : '';
+  const fpsBaixo = d.fps_enviado != null && d.fps_enviado < 25, perda = (d.rede_perda_max_pct || 0) >= 1;
+  const el = document.createElement('article'); el.className = 'con';
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  el.innerHTML = `<header><div><h3>${esc(x.nome)}</h3><p class="sub">${esc([res, d.codec && d.codec.replace('video/', ''), x.cadastrado ? '' : 'não cadastrado no agente'].filter(Boolean).join(' · ') || 'Transmitindo')}</p></div><span class="pill rodando">Em sessão</span></header>
+    <dl class="heads">
+      <div><dt>Quadros/s</dt><dd class="${fpsBaixo ? 'alerta' : ''}">${fmt(d.fps_enviado)}</dd></div>
+      <div><dt>Taxa (Mbps)</dt><dd>${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2)}</dd></div>
+      <div><dt>Perda</dt><dd class="${perda ? 'alerta' : ''}">${pct(d.rede_perda_max_pct)}</dd></div>
+      <div><dt>Atraso</dt><dd>${ms(d.rede_rtt_ms)}</dd></div>
+    </dl>
+    <details><summary>Todas as métricas</summary>${gruposHtml(d)}</details>`;
+  return el;
+}
 function pintarSessao(s) {
   const tag = $('#sessao-tag'), corpo = $('#sessao-corpo');
-  if (!s.ativa) {
-    tag.textContent = 'Ninguém agora'; tag.className = 'tag';
-    corpo.innerHTML = '<p class="empty">Nenhum jogador conectado neste momento.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '') + '</p>';
-    return;
+  const n = s.em_sessao || 0, total = s.total_vinculados || 0;
+  tag.textContent = `${n} em sessão · ${total} cadastrado${total === 1 ? '' : 's'} no agente`;
+  tag.className = 'tag' + (n ? ' on' : '');
+  /* abertas as métricas de um cartão continuam abertas nas atualizações */
+  const abertos = new Set([...corpo.querySelectorAll('.con')].filter((c) => c.querySelector('details').open).map((c) => c.querySelector('h3').textContent));
+  corpo.textContent = '';
+  if (n) {
+    const grade = document.createElement('div'); grade.className = 'cgrid';
+    for (const x of s.sessoes) { const c = cartaoConsole(x); if (abertos.has(x.nome)) c.querySelector('details').open = true; grade.appendChild(c); }
+    corpo.appendChild(grade);
+  } else {
+    const p = document.createElement('p'); p.className = 'cvazio';
+    p.textContent = 'Nenhum console em sessão neste momento.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '');
+    corpo.appendChild(p);
   }
-  tag.textContent = 'Em partida'; tag.className = 'tag on';
-  const d = s.medicao.dados, res = d.resolucao ? d.resolucao[0] + '×' + d.resolucao[1] : '—';
-  const mbps = d.bitrate_efetivo_bps != null ? fmt(d.bitrate_efetivo_bps / 1e6) + ' Mbps' : '—';
-  const itens = [['Imagem', res], ['Quadros por segundo', fmt(d.fps_enviado) ], ['Taxa de vídeo', mbps],
-    ['Codificador', [d.encoder, d.preset].filter(Boolean).join(' · ') || '—'], ['Tempo de codificação', d.encode_media_ms != null ? fmt(d.encode_media_ms) + ' ms' : '—'],
-    ['Perda de pacotes', d.rede_perda_max_pct != null ? fmt(d.rede_perda_max_pct) + ' %' : '—'], ['Atraso da rede', d.rede_rtt_ms != null ? fmt(d.rede_rtt_ms) + ' ms' : '—'],
-    ['Aparelho', d.aparelho || '—']];
-  corpo.innerHTML = '<dl class="facts">' + itens.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('') + '</dl>';
+  if (s.vinculados && s.vinculados.length) {
+    const ul = document.createElement('ul'); ul.className = 'chips'; ul.setAttribute('aria-label', 'Consoles cadastrados no agente');
+    const emSessao = new Set((s.sessoes || []).map((x) => x.nome));
+    for (const v of s.vinculados) { const li = document.createElement('li'); li.textContent = v.nome; if (emSessao.has(v.nome)) li.className = 'sess'; ul.appendChild(li); }
+    corpo.appendChild(ul);
+  }
+}
+/* ---- liberar memória e processador ---- */
+let recItens = [];
+function mb(v) { return v >= 1024 ? fmt(v / 1024, 1) + ' GB' : fmt(v, 0) + ' MB'; }
+function marcados() { return [...document.querySelectorAll('#rec-lista input:checked')].map((i) => recItens[+i.dataset.i]); }
+function atualizarBotaoEncerrar() { const n = marcados().length; const b = $('#rec-encerrar'); b.disabled = !n; b.textContent = n ? `Encerrar selecionados (${n})` : 'Encerrar selecionados'; }
+async function abrirRecursos() {
+  const d = $('#dlg-rec'), lista = $('#rec-lista'), resumo = $('#rec-resumo');
+  lista.textContent = ''; resumo.textContent = 'Verificando o que está pesando…'; $('#rec-encerrar').disabled = true;
+  if (!d.open) d.showModal();
+  try {
+    const r = await api('/api/recursos'); recItens = r.itens;
+    if (!r.itens.length) { resumo.textContent = `Memória livre: ${fmt(r.livre_gb)} de ${fmt(r.total_gb)} GB. Nenhum programa pesado encontrado: não há o que liberar.`; return; }
+    resumo.textContent = `Memória livre agora: ${fmt(r.livre_gb)} de ${fmt(r.total_gb)} GB. Fechando tudo da lista, você libera até ${mb(r.liberavel_mb)} e ${fmt(r.liberavel_cpu_pct)} % do processador.`;
+    r.itens.forEach((g, i) => {
+      const li = document.createElement('li');
+      const l = document.createElement('label');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.i = i; cb.addEventListener('change', atualizarBotaoEncerrar);
+      const txt = document.createElement('div');
+      const nome = document.createElement('div'); nome.className = 'nome'; nome.textContent = g.nome + (g.quantidade > 1 ? ` (${g.quantidade} processos)` : '');
+      const dica = document.createElement('p'); dica.className = 'dica'; dica.textContent = g.sugestao; txt.append(nome, dica);
+      const num = document.createElement('div'); num.className = 'num'; num.textContent = `${mb(g.ram_mb)} · ${fmt(g.cpu_pct)} % CPU`;
+      l.append(cb, txt, num); li.appendChild(l); lista.appendChild(li);
+    });
+  } catch { resumo.textContent = 'Não foi possível verificar agora. Tente de novo.'; }
+}
+async function encerrarSelecionados() {
+  const alvos = marcados(); if (!alvos.length) return;
+  const nomes = alvos.map((g) => g.nome).join(', ');
+  if (!(await confirmar('Encerrar programas?', `Serão fechados: ${nomes}. Trabalho não salvo nesses programas será perdido.`, 'Encerrar'))) return;
+  const b = $('#rec-encerrar'); b.disabled = true;
+  try {
+    const r = await api('/api/encerrar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ processos: alvos.flatMap((g) => g.processos) }) });
+    toast(r.mensagem, r.ok ? 'ok' : 'erro');
+  } catch { toast('Não foi possível encerrar agora.', 'erro'); }
+  abrirRecursos(); atualizar();
 }
 function medidor(nome, pct, texto) {
   return `<div class="meter"><div class="row"><span>${nome}</span><span>${texto}</span></div><div class="bar ${pct >= 85 ? 'alto' : ''}"><i style="width:${Math.min(100, Math.max(0, pct))}%"></i></div></div>`;
@@ -297,6 +438,9 @@ function pintarPc(p) {
   $('#pc-corpo').innerHTML = medidor('Processador', p.cpu_pct, fmt(p.cpu_pct, 0) + ' %') +
     medidor('Memória', p.ram_pct, fmt(p.ram_usada_gb) + ' de ' + fmt(p.ram_total_gb) + ' GB');
 }
+$('#btn-liberar').addEventListener('click', abrirRecursos);
+$('#rec-fechar').addEventListener('click', () => $('#dlg-rec').close());
+$('#rec-encerrar').addEventListener('click', encerrarSelecionados);
 function pintar(e) {
   estado = e;
   const r = $('#summary'); r.className = 'summary ' + e.resumo.nivel; $('#summary-text').textContent = e.resumo.texto;

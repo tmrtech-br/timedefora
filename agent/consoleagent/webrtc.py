@@ -661,7 +661,7 @@ class WebRtcHub:
             family = offer.get('device_family')
             if family not in ('ios', 'android', 'desktop'):
                 family = None
-            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family))
+            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family, console_id))
         message = f'Transmissão de {note} iniciada.'
         if warning:
             message = f'{warning} {message}'

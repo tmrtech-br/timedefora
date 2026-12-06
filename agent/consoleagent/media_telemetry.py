@@ -411,7 +411,7 @@ def observe_sender(sender, metrics, encoder_factory=None):
     return True
 
 
-async def report_video(metrics, sender, link, family):
+async def report_video(metrics, sender, link, family, console_id=None):
     start = time.monotonic()
     previous_receiver = getattr(link, 'receiver', None)
     previous_frames = getattr(previous_receiver, 'video_access_units', 0)
@@ -424,6 +424,7 @@ async def report_video(metrics, sender, link, family):
         decoder = getattr(receiver, 'video_decoder', None)
         row = metrics.snapshot(elapsed)
         row.update(
+            console_id=console_id,
             aparelho=family,
             decoder=getattr(decoder, 'name', None),
             ctr_nativo=bool(getattr(receiver, 'native_ctr', False)),
