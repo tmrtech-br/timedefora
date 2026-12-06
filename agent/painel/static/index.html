@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel · Time de Fora</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0b0918; --panel: #141127; --panel2: #1a1631; --line: #2c2546; --line2: #3b3060;
+  --text: #f4f0ff; --muted: #a9a2c3; --dim: #8a83a6;
+  --purple: #b13cff; --purple2: #8f2bea; --cyan: #29d6f0; --green: #2fe07c; --red: #ff4b5c; --amber: #ffbf3c;
+  --radius: 12px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: radial-gradient(ellipse 40% 50% at 8% 90%, rgba(119, 33, 168, .22), transparent 70%), linear-gradient(115deg, #0e0b1f, #0a0a19 55%, #100c1f);
+  color: var(--text); font: 14px/1.45 'Poppins', 'Segoe UI', system-ui, sans-serif;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.app { max-width: 1240px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; grid-template-rows: auto auto auto auto minmax(240px, 1fr) auto; height: 100vh; min-height: 900px; }
+
+/* topo */
+.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+.brand-mark { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(135deg, var(--purple2), var(--purple)); color: #fff; }
+.brand h1 { margin: 0; font-size: 19px; line-height: 1.1; }
+.brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.global { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .04); font-weight: 500; font-size: 13.5px; white-space: nowrap; transition: background .15s, border-color .15s; }
+.btn:hover:not(:disabled) { background: rgba(255, 255, 255, .09); border-color: #54478a; }
+.btn.primary { background: linear-gradient(180deg, var(--purple), var(--purple2)); border-color: transparent; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { filter: brightness(1.1); background: linear-gradient(180deg, var(--purple), var(--purple2)); }
+.btn.danger { border-color: rgba(255, 75, 92, .5); color: #ffb3ba; }
+.btn.danger:hover:not(:disabled) { background: rgba(255, 75, 92, .14); border-color: var(--red); }
+.btn.sm { height: 32px; padding: 0 11px; font-size: 13px; }
+
+/* resumo */
+.summary { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.summary .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--dim); flex: none; }
+.summary strong { font-weight: 600; }
+.summary .stamp { margin-left: auto; color: var(--dim); font-size: 12.5px; white-space: nowrap; }
+.summary.ok { border-color: rgba(47, 224, 124, .4); background: rgba(47, 224, 124, .07); } .summary.ok .dot { background: var(--green); }
+.summary.aviso { border-color: rgba(255, 191, 60, .45); background: rgba(255, 191, 60, .08); } .summary.aviso .dot { background: var(--amber); }
+.summary.erro { border-color: rgba(255, 75, 92, .5); background: rgba(255, 75, 92, .09); } .summary.erro .dot { background: var(--red); }
+
+/* serviços */
+.services { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.svc { padding: 16px; border-radius: var(--radius); border: 1px solid var(--line); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); display: grid; gap: 10px; align-content: start; }
+.svc.rodando { border-color: rgba(47, 224, 124, .32); }
+.svc.parado { border-color: rgba(255, 75, 92, .45); }
+.svc.sem_resposta, .svc.atencao { border-color: rgba(255, 191, 60, .45); }
+.svc header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.svc h2 { margin: 0; font-size: 16px; }
+.svc .uso { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.pill { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--line2); white-space: nowrap; }
+.pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.pill.rodando { color: #a5f5c6; border-color: rgba(47, 224, 124, .45); } .pill.rodando::before { background: var(--green); }
+.pill.parado { color: #ffb3ba; border-color: rgba(255, 75, 92, .5); } .pill.parado::before { background: var(--red); }
+.pill.sem_resposta, .pill.atencao { color: #ffe0a0; border-color: rgba(255, 191, 60, .5); } .pill.sem_resposta::before, .pill.atencao::before { background: var(--amber); }
+.svc .detalhe { margin: 0; font-size: 13px; color: var(--text); min-height: 2.9em; }
+.nums { display: flex; gap: 18px; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.nums dd { margin: 0; }
+.nums dt { font-weight: 400; }
+.nums b { display: block; color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* sessão e computador */
+.mid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; }
+.block { padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.block h2 { margin: 0 0 10px; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+.block h2 .tag { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--muted); }
+.block h2 .tag.on { color: #a5f5c6; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; margin: 0; }
+.facts div { min-width: 0; }
+.facts dt { color: var(--muted); font-size: 12px; }
+.facts dd { margin: 1px 0 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.empty { margin: 0; color: var(--muted); }
+.bar { height: 6px; border-radius: 99px; background: #2a2142; overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #9b2ff0, #c13eff); transition: width .4s; }
+.bar.alto i { background: linear-gradient(90deg, #d49a1f, var(--amber)); }
+.meter { margin-bottom: 12px; }
+.meter:last-child { margin-bottom: 0; }
+.meter .row { display: flex; justify-content: space-between; gap: 8px; }
+.meter .row span:first-child { color: var(--muted); font-size: 12.5px; }
+.meter .row span:last-child { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* registro */
+.logs { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); min-height: 240px; }
+.logs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.logs-bar h2 { margin: 0 6px 0 0; font-size: 14.5px; }
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; height: 32px; padding: 0 12px; font-size: 13px; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line2); }
+.seg button[aria-pressed='true'] { background: rgba(177, 60, 255, .22); color: #fff; font-weight: 600; }
+.seg button:hover:not([aria-pressed='true']) { background: rgba(255, 255, 255, .06); }
+.logs-bar input[type=search] { height: 32px; min-width: 150px; flex: 1 1 150px; max-width: 260px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 13px; }
+.logs-bar .spacer { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.logview { margin: 0; min-height: 0; overflow: auto; border-radius: 8px; background: #0a0816; border: 1px solid var(--line); padding: 8px 0; font: 12.5px/1.5 'Cascadia Mono', Consolas, monospace; scrollbar-width: thin; scrollbar-color: var(--purple) #0a0816; }
+.logview .ln { display: block; padding: 1px 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: #cfc9e6; }
+.logview .ln.aviso { color: var(--amber); background: rgba(255, 191, 60, .06); }
+.logview .ln.erro { color: #ff9aa4; background: rgba(255, 75, 92, .09); }
+.logview .ln.detalhe { color: var(--dim); }
+.logview .ln.oculta { display: none; }
+.logview .vazio { padding: 14px 16px; color: var(--muted); font-family: inherit; }
+
+.foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--dim); font-size: 12.5px; }
+.foot .spacer { margin-left: auto; }
+
+dialog { max-width: 440px; width: calc(100% - 32px); padding: 20px; border-radius: 14px; border: 1px solid var(--line2); background: #17122e; color: var(--text); }
+dialog::backdrop { background: rgba(5, 3, 14, .7); }
+dialog h3 { margin: 0 0 8px; font-size: 17px; }
+dialog p { margin: 0 0 16px; color: var(--muted); }
+dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+.toast { position: fixed; right: 18px; bottom: 18px; max-width: 420px; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--line2); background: #1b1536; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); z-index: 5; }
+.toast.ok { border-color: rgba(47, 224, 124, .5); } .toast.erro { border-color: rgba(255, 75, 92, .6); }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
+
+@media (max-width: 900px) { .services { grid-template-columns: 1fr; } .mid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+  <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2l-1.6 7.5A3 3 0 0 0 4 19a3 3 0 0 0 2.1-.9L8.5 16h7l2.4 2.1A3 3 0 0 0 20 19a3 3 0 0 0 2.8-3.3l-1.6-7.5A4 4 0 0 0 17.3 5z"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+</svg>
+
+<main class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-mark"><svg class="i" style="width:22px;height:22px"><use href="#i-gamepad"/></svg></div>
+      <div><h1>Time de Fora</h1><p>Painel do computador dos consoles</p></div>
+    </div>
+    <div class="global" role="group" aria-label="Ações para tudo">
+      <button class="btn" data-global="iniciar"><svg class="i"><use href="#i-play"/></svg>Iniciar tudo</button>
+      <button class="btn" data-global="reiniciar"><svg class="i"><use href="#i-restart"/></svg>Reiniciar tudo</button>
+      <button class="btn danger" data-global="parar"><svg class="i"><use href="#i-stop"/></svg>Parar tudo</button>
+    </div>
+  </header>
+
+  <div id="summary" class="summary" role="status" aria-live="polite">
+    <span class="dot"></span><strong id="summary-text">Carregando…</strong><span class="stamp" id="stamp"></span>
+  </div>
+
+  <section aria-label="Serviços" class="services" id="services"></section>
+
+  <div class="mid">
+    <section class="block" aria-labelledby="h-sessao">
+      <h2 id="h-sessao">Jogador conectado <span class="tag" id="sessao-tag"></span></h2>
+      <div id="sessao-corpo"></div>
+    </section>
+    <section class="block" aria-labelledby="h-pc">
+      <h2 id="h-pc">Este computador</h2>
+      <div id="pc-corpo"></div>
+    </section>
+  </div>
+
+  <section class="logs" aria-labelledby="h-logs">
+    <div class="logs-bar">
+      <h2 id="h-logs">Registro</h2>
+      <div class="seg" role="group" aria-label="Qual registro ver" id="seg-servico">
+        <button type="button" data-s="agente" aria-pressed="true">Agente</button>
+        <button type="button" data-s="api" aria-pressed="false">API</button>
+        <button type="button" data-s="tunel" aria-pressed="false">Túnel</button>
+      </div>
+      <div class="seg" role="group" aria-label="Filtro" id="seg-filtro">
+        <button type="button" data-f="tudo" aria-pressed="true">Tudo</button>
+        <button type="button" data-f="problemas" aria-pressed="false">Avisos e erros</button>
+      </div>
+      <input type="search" id="busca" placeholder="Buscar no registro" aria-label="Buscar no registro">
+      <div class="spacer">
+        <button class="btn sm" id="btn-pausa" type="button"><svg class="i"><use href="#i-pause"/></svg><span>Pausar rolagem</span></button>
+        <button class="btn sm" id="btn-copiar-log" type="button"><svg class="i"><use href="#i-copy"/></svg>Copiar</button>
+        <button class="btn sm" id="btn-pasta" type="button"><svg class="i"><use href="#i-folder"/></svg>Abrir pasta</button>
+      </div>
+    </div>
+    <pre class="logview" id="logview" tabindex="0" aria-label="Linhas do registro"></pre>
+  </section>
+
+  <footer class="foot">
+    <span>Fechar esta janela não para nenhum serviço.</span>
+    <span class="spacer"></span>
+    <button class="btn sm" id="btn-resumo" type="button"><svg class="i"><use href="#i-copy"/></svg>Copiar resumo para o suporte</button>
+  </footer>
+</main>
+
+<dialog id="dlg"><h3 id="dlg-t"></h3><p id="dlg-p"></p><div class="row"><button class="btn" id="dlg-no" type="button">Cancelar</button><button class="btn primary" id="dlg-yes" type="button">Confirmar</button></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const SERVICOS = ['agente', 'api', 'tunel'];
+const ROTULO = { rodando: 'Funcionando', parado: 'Parado', sem_resposta: 'Sem resposta', atencao: 'Atenção' };
+const NOME = { agente: 'o agente dos consoles', api: 'a API do site', tunel: 'o túnel de acesso' };
+const CONSEQUENCIA = {
+  agente: 'Os consoles ficam sem comandos enquanto o agente estiver parado, e uma partida em andamento cai.',
+  api: 'O site fica fora do ar para todos (reservas, login e pagamentos) enquanto a API estiver parada.',
+  tunel: 'O site perde a ligação com este computador enquanto o túnel estiver parado.',
+};
+let estado = null, ocupado = false, servicoLog = 'agente', filtro = 'tudo', pausado = false, posLog = 0, linhasLog = 0;
+const svcEls = {};
+
+const fmt = (n, d = 1) => n == null ? '—' : Number(n).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+function tempoLigado(s) {
+  if (s == null) return '—';
+  if (s < 90) return s + ' s';
+  if (s < 5400) return Math.round(s / 60) + ' min';
+  const h = Math.floor(s / 3600); return h + ' h ' + String(Math.round((s % 3600) / 60)).padStart(2, '0') + ' min';
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function toast(texto, nivel) {
+  const t = $('#toast'); t.textContent = texto; t.className = 'toast ' + (nivel || ''); t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 7000);
+}
+function confirmar(titulo, texto, rotulo) {
+  return new Promise((resolve) => {
+    const d = $('#dlg'); $('#dlg-t').textContent = titulo; $('#dlg-p').textContent = texto; $('#dlg-yes').textContent = rotulo || 'Confirmar';
+    const fim = (v) => { d.close(); resolve(v); };
+    $('#dlg-yes').onclick = () => fim(true); $('#dlg-no').onclick = () => fim(false); d.oncancel = () => resolve(false);
+    d.showModal();
+  });
+}
+
+/* ---- serviços ---- */
+function montarServicos() {
+  const box = $('#services');
+  for (const id of SERVICOS) {
+    const el = document.createElement('article'); el.className = 'svc';
+    el.innerHTML = `<header><div><h2></h2><p class="uso"></p></div><span class="pill"></span></header>
+      <p class="detalhe"></p>
+      <dl class="nums"><div><dt>Processador</dt><dd data-k="cpu">—</dd></div><div><dt>Memória</dt><dd data-k="ram">—</dd></div><div><dt>Ligado há</dt><dd data-k="up">—</dd></div></dl>
+      <div class="actions">
+        <button class="btn sm primary" data-a="iniciar"><svg class="i"><use href="#i-play"/></svg>Iniciar</button>
+        <button class="btn sm" data-a="reiniciar"><svg class="i"><use href="#i-restart"/></svg>Reiniciar</button>
+        <button class="btn sm danger" data-a="parar"><svg class="i"><use href="#i-stop"/></svg>Parar</button>
+      </div>`;
+    el.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => acao(id, b.dataset.a)));
+    box.appendChild(el); svcEls[id] = el;
+  }
+}
+function pintarServicos(lista) {
+  for (const s of lista) {
+    const el = svcEls[s.id]; if (!el) continue;
+    el.className = 'svc ' + s.estado;
+    $('h2', el).textContent = s.nome; $('.uso', el).textContent = s.uso;
+    const p = $('.pill', el); p.className = 'pill ' + s.estado; p.textContent = ROTULO[s.estado] || s.estado;
+    $('.detalhe', el).textContent = s.detalhe;
+    $('[data-k=cpu]', el).textContent = s.pids.length ? fmt(s.cpu_pct) + ' %' : '—';
+    $('[data-k=ram]', el).textContent = s.pids.length ? fmt(s.ram_mb, 0) + ' MB' : '—';
+    $('[data-k=up]', el).textContent = tempoLigado(s.uptime_s);
+    const rodando = s.pids.length > 0;
+    el.querySelector('[data-a=iniciar]').disabled = ocupado || rodando;
+    el.querySelector('[data-a=reiniciar]').disabled = ocupado;
+    el.querySelector('[data-a=parar]').disabled = ocupado || !rodando;
+  }
+}
+function pintarSessao(s) {
+  const tag = $('#sessao-tag'), corpo = $('#sessao-corpo');
+  if (!s.ativa) {
+    tag.textContent = 'Ninguém agora'; tag.className = 'tag';
+    corpo.innerHTML = '<p class="empty">Nenhum jogador conectado neste momento.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '') + '</p>';
+    return;
+  }
+  tag.textContent = 'Em partida'; tag.className = 'tag on';
+  const d = s.medicao.dados, res = d.resolucao ? d.resolucao[0] + '×' + d.resolucao[1] : '—';
+  const mbps = d.bitrate_efetivo_bps != null ? fmt(d.bitrate_efetivo_bps / 1e6) + ' Mbps' : '—';
+  const itens = [['Imagem', res], ['Quadros por segundo', fmt(d.fps_enviado) ], ['Taxa de vídeo', mbps],
+    ['Codificador', [d.encoder, d.preset].filter(Boolean).join(' · ') || '—'], ['Tempo de codificação', d.encode_media_ms != null ? fmt(d.encode_media_ms) + ' ms' : '—'],
+    ['Perda de pacotes', d.rede_perda_max_pct != null ? fmt(d.rede_perda_max_pct) + ' %' : '—'], ['Atraso da rede', d.rede_rtt_ms != null ? fmt(d.rede_rtt_ms) + ' ms' : '—'],
+    ['Aparelho', d.aparelho || '—']];
+  corpo.innerHTML = '<dl class="facts">' + itens.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('') + '</dl>';
+}
+function medidor(nome, pct, texto) {
+  return `<div class="meter"><div class="row"><span>${nome}</span><span>${texto}</span></div><div class="bar ${pct >= 85 ? 'alto' : ''}"><i style="width:${Math.min(100, Math.max(0, pct))}%"></i></div></div>`;
+}
+function pintarPc(p) {
+  $('#pc-corpo').innerHTML = medidor('Processador', p.cpu_pct, fmt(p.cpu_pct, 0) + ' %') +
+    medidor('Memória', p.ram_pct, fmt(p.ram_usada_gb) + ' de ' + fmt(p.ram_total_gb) + ' GB');
+}
+function pintar(e) {
+  estado = e;
+  const r = $('#summary'); r.className = 'summary ' + e.resumo.nivel; $('#summary-text').textContent = e.resumo.texto;
+  $('#stamp').textContent = 'Atualizado às ' + e.em;
+  pintarServicos(e.servicos); pintarSessao(e.sessao); pintarPc(e.sistema);
+}
+async function atualizar() {
+  if (document.visibilityState !== 'visible') return;
+  try { pintar(await api('/api/estado')); }
+  catch { const r = $('#summary'); r.className = 'summary erro'; $('#summary-text').textContent = 'O painel perdeu a conexão com o programa local. Abra o painel de novo pelo atalho.'; }
+}
+
+/* ---- ações ---- */
+async function executar(servico, acaoNome, forcar) {
+  return api('/api/acao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ servico, acao: acaoNome, forcar }) });
+}
+function marcarOcupado(v, texto) {
+  ocupado = v;
+  document.querySelectorAll('.global .btn').forEach((b) => { b.disabled = v; });
+  if (v) document.querySelectorAll('.svc .btn').forEach((b) => { b.disabled = true; });
+  if (v) { $('#summary-text').textContent = texto; $('#summary').className = 'summary aviso'; }
+  else if (estado) pintar(estado);
+}
+async function acao(servico, acaoNome, opts = {}) {
+  if (ocupado) return;
+  const verbo = { iniciar: 'Iniciar', reiniciar: 'Reiniciar', parar: 'Parar' }[acaoNome];
+  if (acaoNome !== 'iniciar' && !opts.semConfirmar) {
+    const ok = await confirmar(verbo + ' ' + NOME[servico] + '?', CONSEQUENCIA[servico], verbo);
+    if (!ok) return;
+  }
+  marcarOcupado(true, verbo + ' ' + NOME[servico] + '… pode levar até 1 minuto.');
+  try {
+    let r = await executar(servico, acaoNome, !!opts.forcar);
+    if (!r.ok && r.sessao_ativa) {
+      marcarOcupado(false);
+      if (await confirmar('Há um jogador em partida', r.mensagem, verbo + ' mesmo assim')) {
+        marcarOcupado(true, verbo + ' ' + NOME[servico] + '… pode levar até 1 minuto.');
+        r = await executar(servico, acaoNome, true);
+      } else return;
+    }
+    toast(r.mensagem || (r.ok ? 'Pronto.' : 'Falhou.'), r.ok ? 'ok' : 'erro');
+  } catch { toast('Não foi possível falar com o programa local.', 'erro'); }
+  marcarOcupado(false); atualizar(); carregarLog(true);
+}
+async function acaoGlobal(acaoNome) {
+  if (ocupado) return;
+  const verbo = { iniciar: 'Iniciar tudo', reiniciar: 'Reiniciar tudo', parar: 'Parar tudo' }[acaoNome];
+  if (acaoNome !== 'iniciar') {
+    const ok = await confirmar(verbo + '?', 'Isso ' + (acaoNome === 'parar' ? 'para' : 'reinicia') + ' o agente, a API e o túnel. O site fica fora do ar por alguns instantes e qualquer partida em andamento cai.', verbo);
+    if (!ok) return;
+  }
+  // A API depende do túnel só para ser vista de fora; ordem: parar agente, API, túnel; iniciar túnel, API, agente.
+  const ordem = acaoNome === 'parar' ? ['agente', 'api', 'tunel'] : ['tunel', 'api', 'agente'];
+  let forcar = false;
+  for (const s of ordem) {
+    marcarOcupado(true, verbo + ': ' + NOME[s] + '…');
+    let r = await executar(s, acaoNome, forcar).catch(() => ({ ok: false, mensagem: 'Sem resposta do programa local.' }));
+    if (!r.ok && r.sessao_ativa) {
+      marcarOcupado(false);
+      if (!(await confirmar('Há um jogador em partida', r.mensagem, verbo + ' mesmo assim'))) { atualizar(); return; }
+      forcar = true; marcarOcupado(true, verbo + ': ' + NOME[s] + '…'); r = await executar(s, acaoNome, true);
+    }
+    if (!r.ok) { marcarOcupado(false); toast(NOME[s][0].toUpperCase() + NOME[s].slice(1) + ': ' + r.mensagem, 'erro'); atualizar(); return; }
+  }
+  marcarOcupado(false); toast(verbo + ': concluído.', 'ok'); atualizar(); carregarLog(true);
+}
+
+/* ---- registro ---- */
+function aplicarFiltros() {
+  const q = $('#busca').value.trim().toLowerCase();
+  let visiveis = 0;
+  $('#logview').querySelectorAll('.ln').forEach((l) => {
+    const problema = l.classList.contains('erro') || l.classList.contains('aviso');
+    const ok = (filtro === 'tudo' || problema) && (!q || l.textContent.toLowerCase().includes(q));
+    l.classList.toggle('oculta', !ok); if (ok) visiveis++;
+  });
+  return visiveis;
+}
+function juntarLinhas(entries, recomecar) {
+  const v = $('#logview');
+  if (recomecar) { v.textContent = ''; linhasLog = 0; }
+  const colar = v.scrollHeight - v.scrollTop - v.clientHeight < 40;
+  const frag = document.createDocumentFragment();
+  for (const e of entries) { const s = document.createElement('span'); s.className = 'ln ' + e.n; s.textContent = e.t; frag.appendChild(s); linhasLog++; }
+  v.appendChild(frag);
+  while (linhasLog > 800) { v.firstChild.remove(); linhasLog--; }
+  aplicarFiltros();
+  if (!pausado && (colar || recomecar)) v.scrollTop = v.scrollHeight;
+}
+async function carregarLog(recomecar) {
+  if (document.visibilityState !== 'visible') return;
+  const s = servicoLog;
+  try {
+    const r = await api('/api/log?servico=' + s + '&desde=' + (recomecar ? 0 : posLog));
+    if (s !== servicoLog) return;
+    if (!r.arquivo) { $('#logview').innerHTML = '<span class="vazio"></span>'; $('.vazio').textContent = r.aviso; posLog = 0; linhasLog = 0; return; }
+    if (recomecar || r.reinicio) juntarLinhas(r.linhas, true); else if (r.linhas.length) juntarLinhas(r.linhas, false);
+    posLog = r.posicao;
+    if (recomecar && !r.linhas.length) $('#logview').innerHTML = '<span class="vazio">O registro está vazio.</span>';
+  } catch { /* próxima volta tenta de novo */ }
+}
+function trocarServicoLog(s) {
+  servicoLog = s; posLog = 0;
+  document.querySelectorAll('#seg-servico button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === s)));
+  carregarLog(true);
+}
+
+/* ---- ligações ---- */
+document.querySelectorAll('[data-global]').forEach((b) => b.addEventListener('click', () => acaoGlobal(b.dataset.global)));
+document.querySelectorAll('#seg-servico button').forEach((b) => b.addEventListener('click', () => trocarServicoLog(b.dataset.s)));
+document.querySelectorAll('#seg-filtro button').forEach((b) => b.addEventListener('click', () => {
+  filtro = b.dataset.f; document.querySelectorAll('#seg-filtro button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); aplicarFiltros();
+}));
+$('#busca').addEventListener('input', aplicarFiltros);
+$('#btn-pausa').addEventListener('click', () => {
+  pausado = !pausado; $('#btn-pausa span').textContent = pausado ? 'Seguir o registro' : 'Pausar rolagem';
+  if (!pausado) { const v = $('#logview'); v.scrollTop = v.scrollHeight; }
+});
+$('#btn-copiar-log').addEventListener('click', async () => {
+  const txt = [...$('#logview').querySelectorAll('.ln:not(.oculta)')].map((l) => l.textContent).join('\n');
+  try { await navigator.clipboard.writeText(txt); toast('Registro copiado.', 'ok'); } catch { toast('Não foi possível copiar.', 'erro'); }
+});
+$('#btn-resumo').addEventListener('click', async () => {
+  try { const r = await api('/api/resumo'); await navigator.clipboard.writeText(r.texto); toast('Resumo copiado. Cole na conversa com o suporte.', 'ok'); }
+  catch { toast('Não foi possível copiar o resumo.', 'erro'); }
+});
+$('#btn-pasta').addEventListener('click', () => api('/api/abrir-pasta', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => toast('Não foi possível abrir a pasta.', 'erro')));
+
+montarServicos();
+atualizar(); carregarLog(true);
+setInterval(atualizar, 3000);
+setInterval(() => carregarLog(false), 2000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { atualizar(); carregarLog(false); } });
+</script>
+</body>
+</html>
