@@ -240,8 +240,18 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 .chk input { accent-color: var(--purple); width: 16px; height: 16px; }
 .aviso-box { padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .07); color: #ffe0a0; font-size: 13.5px; }
 .grupo h3 { margin: 14px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-#inst-itens { max-height: min(60vh, 520px); overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--dim) transparent; }
-.cquadro { margin: 0 0 14px; } .cquadro img { display: block; max-width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); background: #000; min-height: 90px; }
+#inst-itens { max-height: 520px; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--dim) transparent; }
+/* vista do console: seletor e título à esquerda, quadro da tela à direita, métricas abaixo em largura total */
+#vista-console { grid-template-columns: minmax(0, 1fr) minmax(0, 480px); grid-template-rows: auto auto 1fr; row-gap: 14px; column-gap: 18px; align-content: start; }
+#vista-console > section { grid-column: 1; grid-row: 1; }
+#vista-console #cdetalhe, #vista-console .cview { display: contents; }
+#vista-console .cview > * { grid-column: 1 / -1; }
+#vista-console .cview > .vhead { grid-column: 1; grid-row: 2; align-self: start; }
+#vista-console .cview > .jogador { grid-column: 1; grid-row: 3; align-self: start; grid-template-columns: minmax(0, 1fr); max-width: 560px; }
+#vista-console .cview > .cquadro { grid-column: 2; grid-row: 1 / span 3; align-self: start; margin: 0; }
+.cquadro img { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); background: #000; min-height: 90px; }
+.cquadro .sub { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 900px) { #vista-console { grid-template-columns: 1fr; } #vista-console .cview > .vhead, #vista-console .cview > .jogador, #vista-console .cview > .cquadro, #vista-console > section { grid-column: 1; grid-row: auto; } }
 .item { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .item:first-of-type { border-top: 0; }
 .item .ic { width: 18px; height: 18px; border-radius: 50%; margin-top: 2px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0b0918; background: var(--dim); }
@@ -525,14 +535,16 @@ const GRUPOS = [
 ];
 const humano = (k) => k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 function valorBruto(v) { return v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v); }
-function gruposHtml(d) {
+function gruposHtml(d, quais) {
   const usados = new Set(); let html = '';
   for (const [titulo, itens] of GRUPOS) {
+    if (quais === 'jogador' && titulo !== 'Jogador') continue;
+    if (quais === 'resto' && titulo === 'Jogador') { itens.forEach(([k]) => usados.add(k)); continue; }
     const linhas = itens.filter(([k]) => k in d).map(([k, rot, f]) => { usados.add(k); return `<div><dt>${rot}</dt><dd>${f(d[k])}</dd></div>`; });
     if (linhas.length) html += `<div class="grupo"><h4>${titulo}</h4><dl>${linhas.join('')}</dl></div>`;
   }
-  const outras = Object.keys(d).filter((k) => !usados.has(k)).sort().map((k) => `<div><dt>${humano(k)}</dt><dd>${valorBruto(d[k])}</dd></div>`);
-  if (outras.length) html += `<div class="grupo"><h4>Outras</h4><dl>${outras.join('')}</dl></div>`;
+  const outras = quais === 'jogador' ? [] : Object.keys(d).filter((k) => !usados.has(k)).sort().map((k) => `<div><dt>${humano(k)}</dt><dd>${valorBruto(d[k])}</dd></div>`);
+  if (outras.length && quais !== 'jogador') html += `<div class="grupo"><h4>Outras</h4><dl>${outras.join('')}</dl></div>`;
   return html;
 }
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -552,6 +564,7 @@ function irPara(v, nome) {
   $('#vista-agentes').hidden = v !== 'agentes'; $('#vista-instalacao').hidden = v !== 'instalacao';
   if (v === 'agentes') carregarAgentes();
   if (v === 'instalacao' && !instCarregado) verificarInstalacao();
+  if (v === 'instalacao') requestAnimationFrame(ajustarListaInst);
   if (v === 'consoles' && escolhido) $('#combo-in').value = escolhido;
   if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
   window.scrollTo({ top: 0 });
@@ -591,7 +604,7 @@ function pintarVistaConsole() {
   const res = Array.isArray(d.resolucao) ? d.resolucao[0] + '×' + d.resolucao[1] : '';
   const sub = live ? [res, d.codec && d.codec.replace('video/', ''), c.cadastrado ? '' : 'não cadastrado no agente'].filter(Boolean).join(' · ') : (c.cadastrado ? 'Cadastrado no agente' : '');
   const pill = live ? '<span class="pill rodando">Em sessão</span>' : '<span class="pill">Sem sessão</span>';
-  let corpo;
+  let corpo, jogador = '';
   if (!live) {
     const u = estado.sessao.ultima_medicao_s;
     corpo = `<p class="cvazio">Este console não está em sessão agora. As métricas de vídeo aparecem aqui assim que um jogador conectar.${u != null ? ' Última medição de qualquer console há ' + tempoLigado(u) + '.' : ''}</p>`;
@@ -602,11 +615,12 @@ function pintarVistaConsole() {
       <div><dt>Taxa (Mbps)</dt><dd>${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2)}</dd></div>
       <div><dt>Perda</dt><dd class="${perda ? 'alerta' : ''}">${pct(d.rede_perda_max_pct)}</dd></div>
       <div><dt>Atraso</dt><dd>${ms(d.rede_rtt_ms)}</dd></div></dl>
-      <div class="gcols">${gruposHtml(d)}</div>`;
+      <div class="gcols">${gruposHtml(d, 'resto')}</div>`;
+    jogador = gruposHtml(d, 'jogador');
   }
-  const tela = live && c.completo ? `<div class="cquadro"><img id="cq-img" alt="Tela atual do console ${esc(c.nome)}" width="480"><p class="sub" id="cq-msg">Carregando imagem…</p></div>` : '';
-  box.innerHTML = `<div class="cview"><div class="vhead"><div><h2>${esc(c.nome)}</h2><p class="sub">${esc(sub)}</p></div>${pill}</div>${tela}${corpo}</div>`;
-  quadroDe(live && c.completo ? c.completo : null);
+  const tela = live && c.console_id ? `<div class="cquadro"><img id="cq-img" alt="Tela atual do console ${esc(c.nome)}" width="480"><p class="sub" id="cq-msg">Carregando imagem…</p></div>` : '';
+  box.innerHTML = `<div class="cview"><div class="vhead"><div><h2>${esc(c.nome)}</h2><p class="sub">${esc(sub)}</p></div>${pill}</div>${tela}${jogador ? `<div class="gcols jogador">${jogador}</div>` : ''}${corpo}</div>`;
+  quadroDe(live && c.console_id ? c.console_id : null);
   const img = $('#cq-img');
   if (img && quadroUltimo) { img.src = quadroUltimo; $('#cq-msg').textContent = 'Quadro atualizado a cada 2 s.'; }   // o repintar não pisca
 }
@@ -712,9 +726,17 @@ async function carregarAgentes() {
       d.agentes.map((a) => '<tr class="' + (a.este_pc ? 'este' : '') + '"><td>' + esc(a.nome) + (a.este_pc ? '<span class="este-tag">este PC</span>' : '') + '</td><td>' + esc(a.pc || '—') +
         (a.nome_pc_diferente ? '<div class="mm" style="color:#ffe0a0;font-size:12.5px">O cadastro diz “' + esc(a.pc) + '”, mas este PC se chama “' + esc(pc.nome) + '”. Corrija no admin.</div>' : '') +
         '</td><td>' + esc(a.versao || '—') + '</td><td class="' + cls(a.estado) + '">' + esc(txt[a.estado] || a.estado || '—') + '</td><td>' + esc(a.ultimo_sinal ? new Date(a.ultimo_sinal).toLocaleString('pt-BR') : '—') +
-        '</td><td>' + esc(a.consoles == null ? '—' : a.consoles) + (a.capacidade ? ' de até ' + esc(a.capacidade) : '') + '</td></tr>').join('') + '</tbody></table>';
+        '</td><td>' + (a.consoles == null ? '—' : '<b>' + esc(a.consoles_online == null ? '—' : a.consoles_online) + ' online</b> de ' + esc(a.consoles) + ' cadastrados') + (a.capacidade ? '<div class="mm" style="color:var(--muted);font-size:12.5px">até ' + esc(a.capacidade) + ' ao mesmo tempo</div>' : '') + '</td></tr>').join('') + '</tbody></table>';
   } catch (e) { $('#ag-corpo').innerHTML = '<p class="dd">Não foi possível consultar agora.</p>'; }
 }
+/* a lista de verificações termina junto com a janela (acima do rodapé), rolando por dentro */
+function ajustarListaInst() {
+  const el = $('#inst-itens');
+  if (!el || el.offsetParent === null) return;
+  const topo = el.getBoundingClientRect().top + window.scrollY;
+  el.style.maxHeight = Math.max(220, window.innerHeight - topo - 80) + 'px';
+}
+window.addEventListener('resize', ajustarListaInst);
 function pintarInstalacao(d) {
   const pc = d.pc || {};
   $('#inst-tag').textContent = (pc.nome || '') + ' · Windows ' + (pc.windows_compilacao >= 22000 ? '11' : '(compilação ' + pc.windows_compilacao + ')');
@@ -734,6 +756,7 @@ function pintarInstalacao(d) {
     '<div class="item ' + esc(r.estado) + '"><span class="ic" aria-hidden="true">' + (ICONE_CHK[r.estado] || '') + '</span><div><div class="tt">' + esc(r.titulo) + '<span class="sr-only"> — ' + esc(r.estado) + '</span></div><div class="dd">' + esc(r.detalhe) + '</div>' +
     (r.manual ? '<div class="mm">Você faz: ' + esc(r.manual) + '</div>' : '') + '</div></div>').join('') + '</div>').join('');
   if (d.job && (d.job.rodando || (d.job.passos || []).length)) pintarJob(d.job);
+  ajustarListaInst();
 }
 async function verificarInstalacao() {
   instCarregado = true; const b = $('#btn-verificar'); b.disabled = true; $('#inst-resumo').textContent = 'Verificando… pode levar alguns segundos.';

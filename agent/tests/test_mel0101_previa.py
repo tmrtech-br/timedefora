@@ -95,7 +95,7 @@ def _get(srv, path, headers=None):
     return r.status, body, dict(r.getheaders())
 
 
-def test_painel_quadro_so_com_cookie_e_console_cadastrado(painel, monkeypatch):
+def test_painel_quadro_so_com_cookie_e_console_em_sessao(painel, monkeypatch):
     visto = {}
 
     class Resp:
@@ -107,12 +107,14 @@ def test_painel_quadro_so_com_cookie_e_console_cadastrado(painel, monkeypatch):
         visto['url'], visto['auth'] = req.full_url, req.get_header('Authorization')
         return Resp()
     monkeypatch.setattr(services.urllib.request, 'urlopen', fake_urlopen)
+    uid = '6b542ada-8cb6-4106-9772-1f51709635f4'
+    monkeypatch.setattr(services, 'session_state', lambda: {'sessoes': [{'id': uid, 'nome': 'ps5-481'}]})
     ok = {'Cookie': 'painel=tok-de-teste'}
-    assert _get(painel, '/api/quadro?console=ps5-481')[0] == 403
+    assert _get(painel, f'/api/quadro?console={uid}')[0] == 403
     assert _get(painel, '/api/quadro?console=desconhecido', ok)[0] == 404 and not visto
-    status, body, headers = _get(painel, '/api/quadro?console=ps5-481', ok)
+    status, body, headers = _get(painel, f'/api/quadro?console={uid}', ok)
     assert status == 200 and body.startswith(b'\xff\xd8') and headers['Content-Type'] == 'image/jpeg'
-    assert visto['url'].endswith('/v1/consoles/ps5-481/preview.jpg') and visto['auth'] == 'Bearer tok-agente'
+    assert visto['url'].endswith(f'/v1/consoles/{uid}/preview.jpg') and visto['auth'] == 'Bearer tok-agente'
     assert 'tok-agente' not in body.decode('latin-1')
 
 
@@ -122,4 +124,6 @@ def test_painel_quadro_erro_do_agente_vira_404(painel, monkeypatch):
     def boom(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 404, 'x', {}, None)
     monkeypatch.setattr(services.urllib.request, 'urlopen', boom)
-    assert _get(painel, '/api/quadro?console=ps5-481', {'Cookie': 'painel=tok-de-teste'})[0] == 404
+    uid = '6b542ada-8cb6-4106-9772-1f51709635f4'
+    monkeypatch.setattr(services, 'session_state', lambda: {'sessoes': [{'id': uid}]})
+    assert _get(painel, f'/api/quadro?console={uid}', {'Cookie': 'painel=tok-de-teste'})[0] == 404

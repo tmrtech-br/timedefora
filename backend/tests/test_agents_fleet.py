@@ -18,6 +18,7 @@ def test_fleet_lista_agentes_sem_segredos_e_marca_o_proprio():
     assert rows['pc-fleet-b']['self'] is True and rows['pc-fleet-a']['self'] is False
     assert rows['pc-fleet-a']['host_name'] == 'PC-A' and rows['pc-fleet-a']['status'] == 'online'
     assert rows['pc-fleet-a']['agent_version'] == '0.2.0' and rows['pc-fleet-a']['last_heartbeat_at']
+    assert rows['pc-fleet-a']['consoles'] == 0 and rows['pc-fleet-a']['consoles_online'] == 0
     assert rows['pc-fleet-b']['status'] == 'unknown' and rows['pc-fleet-b']['last_heartbeat_at'] is None
     for secret in (a['agent_token'], a['api_to_agent_token'], b['agent_token'], b['api_to_agent_token']):
         assert secret not in r.text

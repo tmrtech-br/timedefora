@@ -2,7 +2,7 @@
 import json
 import math
 import uuid
-from datetime import date as DateType, datetime
+from datetime import date as DateType, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
@@ -687,10 +687,14 @@ def agent_fleet(authorization: str = Header(default='')):
             raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
         rows = all_(conn, """select a.id, a.name, a.host_name, a.agent_version, a.status, a.last_heartbeat_at,
                                     a.max_simultaneous_consoles,
-                                    (select count(*) from console_connection_configs c where c.agent_id=a.id) as consoles
+                                    (select count(*) from console_connection_configs c where c.agent_id=a.id) as consoles,
+                                    (select count(*) from console_connection_configs c
+                                      where c.agent_id=a.id and c.last_check_at >= %s
+                                        and coalesce((select s.status from console_health_samples s where s.console_id=c.console_id
+                                                       order by s.checked_at desc limit 1), 'offline') in ('online', 'degraded')) as consoles_online
                                from console_agents a
                               where not a.is_simulated
-                              order by a.created_at, a.name""")
+                              order by a.created_at, a.name""", (n - timedelta(seconds=FLEET_ONLINE_SECONDS),))
     agents = []
     for r in rows:
         beat = r['last_heartbeat_at']
@@ -702,6 +706,7 @@ def agent_fleet(authorization: str = Header(default='')):
             state = 'offline'
         agents.append({'name': r['name'], 'host_name': r['host_name'], 'agent_version': r['agent_version'], 'status': state,
                        'last_heartbeat_at': beat.isoformat() if beat else None, 'consoles': r['consoles'],
+                       'consoles_online': r['consoles_online'] if state == 'online' else 0,
                        'max_simultaneous_consoles': r['max_simultaneous_consoles'], 'self': r['id'] == me['id']})
     return {'agents': agents}
 
