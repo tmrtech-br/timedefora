@@ -61,8 +61,16 @@ while ($Timer.Elapsed.TotalSeconds -lt $DuracaoSegundos) {
     $At = $Timer.Elapsed.TotalSeconds
     $MonotonicAt = [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency
     $Cpu = Read-Counters @('\Processor(*)\% Processor Time', '\Processor Information(_Total)\Processor Frequency')
+    # Nomes de contador variam com o idioma do Windows (em portugues: '% tempo de processador'); a classe CIM nao varia.
+    $CimTotal = $null; $CimCores = @{}
+    try {
+        foreach ($Row in @(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -ErrorAction Stop)) {
+            if ($Row.Name -eq '_Total') { $CimTotal = [math]::Round([double]$Row.PercentProcessorTime, 3) }
+            elseif ($Row.Name -match '^\d+$') { $CimCores[$Row.Name] = [math]::Round([double]$Row.PercentProcessorTime, 3) }
+        }
+    } catch { }
     $Memory = Read-Counters @('\Memory\Available Bytes', '\Memory\Committed Bytes')
-    $Cores = @{}
+    $Cores = $CimCores
     foreach ($Sample in $Cpu) {
         if ($Sample.InstanceName -match '^\d+$' -and $Sample.Path -like '*% processor time') {
             $Cores[$Sample.InstanceName] = [math]::Round($Sample.CookedValue,3)
@@ -92,6 +100,14 @@ while ($Timer.Elapsed.TotalSeconds -lt $DuracaoSegundos) {
         }
         $PreviousNetwork = $CurrentNetwork
     } catch { }
+    if ($Rx -eq 'indisponivel') {
+        try {
+            # Sem Get-NetAdapterStatistics (pede administrador): soma dos adaptadores pela classe CIM. Pode contar adaptadores virtuais.
+            $NicRows = @(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface -ErrorAction Stop)
+            $Rx = [double](($NicRows | Measure-Object BytesReceivedPersec -Sum).Sum)
+            $Tx = [double](($NicRows | Measure-Object BytesSentPersec -Sum).Sum)
+        } catch { }
+    }
     $AgentCpu = $AgentRam = 'indisponivel'
     if ($AgentProcessId -gt 0) {
         try {
@@ -111,7 +127,7 @@ while ($Timer.Elapsed.TotalSeconds -lt $DuracaoSegundos) {
         intervalo_configurado_s = $IntervaloSegundos
         janela_s = if ($null -ne $PreviousAt) { $At - $PreviousAt } else { $null }
         cenario = $Cenario
-        cpu_total_pct_da_maquina = Counter-Value $Cpu '*(_total)\% processor time'
+        cpu_total_pct_da_maquina = if ($null -ne $CimTotal) { $CimTotal } else { Counter-Value $Cpu '*(_total)\% processor time' }
         cpu_por_nucleo_pct_de_1_nucleo_json = ConvertTo-Json -Compress -InputObject $Cores
         nucleos_logicos_n = $Logical
         frequencia_mhz = Counter-Value $Cpu '*processor frequency'
