@@ -87,7 +87,7 @@ class LoopWatchdog:
         except ValueError:
             pass
         thread, self._thread = self._thread, None
-        if thread is not None:
+        if thread is not None and thread.is_alive():
             thread.join(2)
         f, self._file = self._file, None
         if f is not None:
