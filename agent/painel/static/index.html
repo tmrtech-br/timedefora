@@ -24,7 +24,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.app { max-width: 1240px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; }
+.app { max-width: 1480px; margin: 0 auto; padding: 18px 22px 22px; display: grid; gap: 18px; }
 
 /* topo */
 .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -77,11 +77,70 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .consoles-head h2 { margin: 0; font-size: 16px; }
 .consoles-head .tag { font-size: 13px; font-weight: 600; color: var(--muted); }
 .consoles-head .tag.on { color: #a5f5c6; }
-.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
-.con { padding: 14px 16px; border-radius: var(--radius); border: 1px solid rgba(47, 224, 124, .32); background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); display: grid; gap: 10px; align-content: start; }
-.con header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.con h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
-.con .sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.crow { display: grid; grid-template-columns: 9px minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) auto; align-items: center; gap: 14px; width: 100%; padding: 10px 14px; text-align: left; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 13.5px; }
+.crow:hover { border-color: #54478a; background: rgba(255, 255, 255, .06); }
+.crow .nm { font-weight: 600; overflow-wrap: anywhere; }
+.crow .met { color: var(--muted); font-variant-numeric: tabular-nums; }
+.crow .met.alerta { color: var(--amber); }
+.crow .ir { color: var(--dim); }
+.clist { display: grid; gap: 8px; }
+.sd { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
+.sd.sessao { background: var(--green); } .sd.alerta { background: var(--amber); }
+.cview { display: grid; gap: 18px; align-content: start; }
+.cview .vhead { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.cview h2 { margin: 0; font-size: 22px; }
+.cview .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.cview .heads { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.cview .heads dd { font-size: 24px; }
+.gcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.gcols .grupo { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.cview .cvazio { padding: 22px 18px; }
+
+/* menu lateral */
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: start; }
+.side { position: sticky; top: 14px; max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.nav-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 13.5px; }
+.nav-item:hover { background: rgba(255, 255, 255, .07); }
+.nav-item[aria-current='page'] { background: rgba(177, 60, 255, .24); font-weight: 600; }
+.nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.nav-label { display: flex; justify-content: space-between; margin-top: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+.side input[type=search] { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 13px; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
+.nav-vazio { padding: 8px 6px; color: var(--muted); font-size: 12.5px; }
+.content { min-width: 0; }
+.vista { display: grid; gap: 18px; }
+.vista[hidden] { display: none; }
+.heads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.heads dt { color: var(--muted); font-size: 12px; }
+.heads dd { margin: 1px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.heads dd.alerta { color: var(--amber); }
+.con details { border-top: 1px solid var(--line); padding-top: 8px; }
+.con summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.con summary:hover { color: var(--text); }
+.grupo { margin: 10px 0 0; }
+.grupo h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
+.grupo dl { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; font-size: 12.5px; }
+.grupo dl div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed rgba(255, 255, 255, .06); padding: 2px 0; }
+.grupo dt { color: var(--muted); }
+.grupo dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; white-space: nowrap; }
+.cvazio { padding: 22px 18px; }
+
+/* menu lateral */
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: start; }
+.side { position: sticky; top: 14px; max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.nav-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 13.5px; }
+.nav-item:hover { background: rgba(255, 255, 255, .07); }
+.nav-item[aria-current='page'] { background: rgba(177, 60, 255, .24); font-weight: 600; }
+.nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.nav-label { display: flex; justify-content: space-between; margin-top: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+.side input[type=search] { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 13px; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
+.nav-vazio { padding: 8px 6px; color: var(--muted); font-size: 12.5px; }
+.content { min-width: 0; }
+.vista { display: grid; gap: 18px; }
+.vista[hidden] { display: none; }
 .heads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .heads dt { color: var(--muted); font-size: 12px; }
 .heads dd { margin: 1px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -164,7 +223,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
 
-@media (max-width: 900px) { .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .nav-list { max-height: 220px; } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
@@ -176,6 +235,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
   <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2l-1.6 7.5A3 3 0 0 0 4 19a3 3 0 0 0 2.1-.9L8.5 16h7l2.4 2.1A3 3 0 0 0 20 19a3 3 0 0 0 2.8-3.3l-1.6-7.5A4 4 0 0 0 17.3 5z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
 </svg>
@@ -197,12 +257,21 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
     <span class="dot"></span><strong id="summary-text">Carregando…</strong><span class="stamp" id="stamp"></span>
   </div>
 
+  <div class="shell">
+    <nav class="side" aria-label="Menu do painel">
+      <button class="nav-item" type="button" data-v="geral" aria-current="page"><svg class="i"><use href="#i-grid"/></svg><span class="nm">Visão geral</span></button>
+      <div class="nav-label"><span>Consoles</span><span id="nav-cont"></span></div>
+      <input type="search" id="nav-busca" placeholder="Buscar console" aria-label="Buscar console">
+      <ul id="nav-consoles" class="nav-list"></ul>
+    </nav>
+    <div class="content">
+      <div id="vista-geral" class="vista">
   <section aria-label="Serviços" class="services" id="services"></section>
 
-  <section aria-labelledby="h-consoles">
-    <div class="consoles-head"><h2 id="h-consoles">Consoles</h2><span class="tag" id="sessao-tag"></span></div>
-    <div id="sessao-corpo"></div>
-  </section>
+        <section aria-labelledby="h-consoles">
+          <div class="consoles-head"><h2 id="h-consoles">Consoles</h2><span class="tag" id="sessao-tag"></span></div>
+          <div id="sessao-corpo"></div>
+        </section>
 
   <div class="mid">
     <section class="block" aria-labelledby="h-pc">
@@ -235,6 +304,11 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
     </div>
     <pre class="logview" id="logview" tabindex="0" aria-label="Linhas do registro"></pre>
   </section>
+
+      </div>
+      <div id="vista-console" class="vista" hidden></div>
+    </div>
+  </div>
 
   <footer class="foot">
     <span>Fechar esta janela não para nenhum serviço.</span>
@@ -356,44 +430,80 @@ function gruposHtml(d) {
   if (outras.length) html += `<div class="grupo"><h4>Outras</h4><dl>${outras.join('')}</dl></div>`;
   return html;
 }
-function cartaoConsole(x) {
-  const d = x.dados, res = Array.isArray(d.resolucao) ? d.resolucao[0] + '×' + d.resolucao[1] : '';
-  const fpsBaixo = d.fps_enviado != null && d.fps_enviado < 25, perda = (d.rede_perda_max_pct || 0) >= 1;
-  const el = document.createElement('article'); el.className = 'con';
-  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  el.innerHTML = `<header><div><h3>${esc(x.nome)}</h3><p class="sub">${esc([res, d.codec && d.codec.replace('video/', ''), x.cadastrado ? '' : 'não cadastrado no agente'].filter(Boolean).join(' · ') || 'Transmitindo')}</p></div><span class="pill rodando">Em sessão</span></header>
-    <dl class="heads">
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let vista = 'geral', buscaMenu = '';
+const consolesDe = (e) => (e && e.sessao && e.sessao.consoles) || [];
+const fpsTxt = (c) => c.dados && c.dados.fps_enviado != null ? fmt(c.dados.fps_enviado, 0) + ' fps' : '';
+function pintarMenu(lista) {
+  const ul = $('#nav-consoles'), q = buscaMenu.trim().toLowerCase();
+  const ord = [...lista].sort((a, b) => (b.estado === 'sessao') - (a.estado === 'sessao') || b.alerta - a.alerta || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const vis = ord.filter((c) => !q || c.nome.toLowerCase().includes(q));
+  $('#nav-cont').textContent = lista.length ? `${lista.filter((c) => c.estado === 'sessao').length}/${lista.length}` : '';
+  ul.textContent = '';
+  if (!vis.length) { const li = document.createElement('li'); li.className = 'nav-vazio'; li.textContent = lista.length ? 'Nenhum console com esse nome.' : 'Nenhum console cadastrado no agente.'; ul.appendChild(li); }
+  for (const c of vis) {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button'; b.className = 'nav-item'; b.dataset.c = c.nome;
+    if (vista === c.nome) b.setAttribute('aria-current', 'page');
+    b.title = c.estado === 'sessao' ? 'Em sessão' : 'Sem sessão agora';
+    b.innerHTML = `<span class="sd ${c.estado === 'sessao' ? (c.alerta ? 'alerta' : 'sessao') : ''}"></span><span class="nm">${esc(c.nome)}</span><span class="mini">${esc(fpsTxt(c))}</span>`;
+    b.addEventListener('click', () => irPara(c.nome));
+    li.appendChild(b); ul.appendChild(li);
+  }
+  document.querySelector('.nav-item[data-v=geral]').setAttribute('aria-current', vista === 'geral' ? 'page' : 'false');
+}
+function irPara(v) {
+  vista = v;
+  $('#vista-geral').hidden = v !== 'geral'; $('#vista-console').hidden = v === 'geral';
+  if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
+  window.scrollTo({ top: 0 });
+}
+function pintarVistaConsole() {
+  if (vista === 'geral') return;
+  const box = $('#vista-console'), c = consolesDe(estado).find((x) => x.nome === vista);
+  const aberto = box.dataset.nome === vista; box.dataset.nome = vista;
+  if (!c) { box.innerHTML = `<div class="cview"><p class="cvazio">O console ${esc(vista)} não aparece mais na lista do agente.</p></div>`; return; }
+  const live = c.estado === 'sessao', d = c.dados || {};
+  const res = Array.isArray(d.resolucao) ? d.resolucao[0] + '×' + d.resolucao[1] : '';
+  const sub = live ? [res, d.codec && d.codec.replace('video/', ''), c.cadastrado ? '' : 'não cadastrado no agente'].filter(Boolean).join(' · ') : (c.cadastrado ? 'Cadastrado no agente' : '');
+  const pill = live ? '<span class="pill rodando">Em sessão</span>' : '<span class="pill">Sem sessão</span>';
+  let corpo;
+  if (!live) {
+    const u = estado.sessao.ultima_medicao_s;
+    corpo = `<p class="cvazio">Este console não está em sessão agora. As métricas de vídeo aparecem aqui assim que um jogador conectar.${u != null ? ' Última medição de qualquer console há ' + tempoLigado(u) + '.' : ''}</p>`;
+  } else {
+    const fpsBaixo = d.fps_enviado != null && d.fps_enviado < 25, perda = (d.rede_perda_max_pct || 0) >= 1;
+    corpo = `<dl class="heads">
       <div><dt>Quadros/s</dt><dd class="${fpsBaixo ? 'alerta' : ''}">${fmt(d.fps_enviado)}</dd></div>
       <div><dt>Taxa (Mbps)</dt><dd>${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2)}</dd></div>
       <div><dt>Perda</dt><dd class="${perda ? 'alerta' : ''}">${pct(d.rede_perda_max_pct)}</dd></div>
-      <div><dt>Atraso</dt><dd>${ms(d.rede_rtt_ms)}</dd></div>
-    </dl>
-    <details><summary>Todas as métricas</summary>${gruposHtml(d)}</details>`;
-  return el;
+      <div><dt>Atraso</dt><dd>${ms(d.rede_rtt_ms)}</dd></div></dl>
+      <div class="gcols">${gruposHtml(d)}</div>`;
+  }
+  box.innerHTML = `<div class="cview"><div class="vhead"><div><h2>${esc(c.nome)}</h2><p class="sub">${esc(sub)}</p></div>${pill}</div>${corpo}</div>`;
 }
 function pintarSessao(s) {
   const tag = $('#sessao-tag'), corpo = $('#sessao-corpo');
   const n = s.em_sessao || 0, total = s.total_vinculados || 0;
   tag.textContent = `${n} em sessão · ${total} cadastrado${total === 1 ? '' : 's'} no agente`;
   tag.className = 'tag' + (n ? ' on' : '');
-  /* abertas as métricas de um cartão continuam abertas nas atualizações */
-  const abertos = new Set([...corpo.querySelectorAll('.con')].filter((c) => c.querySelector('details').open).map((c) => c.querySelector('h3').textContent));
   corpo.textContent = '';
-  if (n) {
-    const grade = document.createElement('div'); grade.className = 'cgrid';
-    for (const x of s.sessoes) { const c = cartaoConsole(x); if (abertos.has(x.nome)) c.querySelector('details').open = true; grade.appendChild(c); }
-    corpo.appendChild(grade);
-  } else {
+  const lista = (s.consoles || []).filter((c) => c.estado === 'sessao');
+  if (!lista.length) {
     const p = document.createElement('p'); p.className = 'cvazio';
-    p.textContent = 'Nenhum console em sessão neste momento.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '');
-    corpo.appendChild(p);
+    p.textContent = 'Nenhum console em sessão neste momento. Escolha um console no menu ao lado para ver os detalhes.' + (s.ultima_medicao_s != null ? ' Última medição de vídeo há ' + tempoLigado(s.ultima_medicao_s) + '.' : '');
+    corpo.appendChild(p); return;
   }
-  if (s.vinculados && s.vinculados.length) {
-    const ul = document.createElement('ul'); ul.className = 'chips'; ul.setAttribute('aria-label', 'Consoles cadastrados no agente');
-    const emSessao = new Set((s.sessoes || []).map((x) => x.nome));
-    for (const v of s.vinculados) { const li = document.createElement('li'); li.textContent = v.nome; if (emSessao.has(v.nome)) li.className = 'sess'; ul.appendChild(li); }
-    corpo.appendChild(ul);
+  const box = document.createElement('div'); box.className = 'clist';
+  for (const c of lista) {
+    const d = c.dados || {}, b = document.createElement('button'); b.type = 'button'; b.className = 'crow';
+    b.innerHTML = `<span class="sd ${c.alerta ? 'alerta' : 'sessao'}"></span><span class="nm">${esc(c.nome)}</span>
+      <span class="met ${d.fps_enviado < 25 ? 'alerta' : ''}">${fmt(d.fps_enviado)} quadros/s</span>
+      <span class="met">${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2) + ' Mbps'}</span>
+      <span class="met ${(d.rede_perda_max_pct || 0) >= 1 ? 'alerta' : ''}">perda ${pct(d.rede_perda_max_pct)}</span><span class="ir">Detalhes ›</span>`;
+    b.addEventListener('click', () => irPara(c.nome)); box.appendChild(b);
   }
+  corpo.appendChild(box);
 }
 /* ---- liberar memória e processador ---- */
 let recItens = [];
@@ -439,13 +549,15 @@ function pintarPc(p) {
     medidor('Memória', p.ram_pct, fmt(p.ram_usada_gb) + ' de ' + fmt(p.ram_total_gb) + ' GB');
 }
 $('#btn-liberar').addEventListener('click', abrirRecursos);
+document.querySelector('.nav-item[data-v=geral]').addEventListener('click', () => irPara('geral'));
+$('#nav-busca').addEventListener('input', (ev) => { buscaMenu = ev.target.value; if (estado) pintarMenu(consolesDe(estado)); });
 $('#rec-fechar').addEventListener('click', () => $('#dlg-rec').close());
 $('#rec-encerrar').addEventListener('click', encerrarSelecionados);
 function pintar(e) {
   estado = e;
   const r = $('#summary'); r.className = 'summary ' + e.resumo.nivel; $('#summary-text').textContent = e.resumo.texto;
   $('#stamp').textContent = 'Atualizado às ' + e.em;
-  pintarServicos(e.servicos); pintarSessao(e.sessao); pintarPc(e.sistema);
+  pintarServicos(e.servicos); pintarSessao(e.sessao); pintarPc(e.sistema); pintarMenu(consolesDe(e)); pintarVistaConsole();
 }
 async function atualizar() {
   if (document.visibilityState !== 'visible') return;

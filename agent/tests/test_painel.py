@@ -363,3 +363,19 @@ def test_session_state_uses_console_name_from_metrics(tmp_path, monkeypatch):
     s = services.session_state()
     assert s['sessoes'][0]['nome'] == 'PS5-481' and s['sessoes'][0]['cadastrado']
     assert 'console_nome' not in s['sessoes'][0]['dados']
+
+
+def test_session_state_menu_lists_linked_and_unlinked(tmp_path, monkeypatch):
+    log = tmp_path / 'agent-1.log'
+    cfg = tmp_path / 'config.json'
+    cfg.write_text('{"consoles": {"PS5-481": {}, "TESTE": {}}}', encoding='utf-8')
+    stamp = datetime.now().strftime('%H:%M:%S')
+    rows = [{'console_id': 'a', 'console_nome': 'PS5-481', 'fps_enviado': 20}, {'console_id': 'zz-outro', 'fps_enviado': 30}]
+    log.write_text(''.join(f'{stamp} [INFO] video_metrics ' + json.dumps(r) + chr(10) for r in rows), encoding='utf-8')
+    monkeypatch.setattr(services, 'CONFIG', cfg)
+    monkeypatch.setattr(services, 'agent_log', lambda: log)
+    menu = {m['nome']: m for m in services.session_state()['consoles']}
+    assert set(menu) == {'PS5-481', 'TESTE', 'zz-outro'}
+    assert menu['PS5-481']['estado'] == 'sessao' and menu['PS5-481']['alerta'] and menu['PS5-481']['cadastrado']
+    assert menu['TESTE']['estado'] == 'livre' and menu['TESTE']['dados'] is None
+    assert menu['zz-outro']['estado'] == 'sessao' and not menu['zz-outro']['cadastrado'] and not menu['zz-outro']['alerta']

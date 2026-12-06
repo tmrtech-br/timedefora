@@ -196,6 +196,14 @@ def linked_consoles() -> list[str]:
         return []
 
 
+def _menu_item(name: str, linked: bool, live: dict | None) -> dict:
+    """Uma entrada do menu de consoles: cadastrado ou não, em sessão ou livre, e se há algo fora do normal."""
+    data = (live or {}).get('dados') or {}
+    alert = bool(live) and ((data.get('fps_enviado') or 99) < 25 or (data.get('rede_perda_max_pct') or 0) >= 1)
+    return {'nome': name, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
+            'idade_s': (live or {}).get('idade_s'), 'dados': data if live else None}
+
+
 def session_state() -> dict:
     """Consoles com vídeo sendo enviado agora (medição de vídeo com até 25 s) e os cadastrados no agente."""
     rows = logs.video_metrics_by_console(agent_log())
@@ -208,7 +216,13 @@ def session_state() -> dict:
         sessions.append({'id': key, 'nome': name, 'cadastrado': key in linked or name in linked, 'idade_s': round(row['age_s']), 'dados': row['dados']})
     newest = min((r['age_s'] for r in rows.values()), default=None)
     first = sessions[0] if sessions else None
-    return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions,
+    by_name = {x['nome']: x for x in sessions}
+    menu = []
+    for name in linked:
+        live = by_name.pop(_short(name), None) or by_name.pop(name, None)
+        menu.append(_menu_item(_short(name), True, live))
+    menu.extend(_menu_item(x['nome'], False, x) for x in by_name.values())
+    return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions, 'consoles': menu,
             'vinculados': [{'nome': _short(n), 'completo': n} for n in linked], 'total_vinculados': len(linked),
             'medicao': {'age_s': first['idade_s'], 'dados': first['dados']} if first else None,
             'ultima_medicao_s': round(newest) if newest is not None else None}
