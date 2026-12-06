@@ -525,6 +525,18 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         finally:
             lease_tasks.pop(console_id, None)
 
+    @app.on_event('startup')
+    async def start_loop_watchdog():
+        if cfg.loop_watchdog_enabled:
+            from .loop_watchdog import LoopWatchdog
+            app.state.loop_watchdog = LoopWatchdog(cfg.loop_watchdog_dir).start(asyncio.get_running_loop())
+
+    @app.on_event('shutdown')
+    async def stop_loop_watchdog():
+        watchdog = getattr(app.state, 'loop_watchdog', None)
+        if watchdog is not None:
+            watchdog.stop()
+
     @app.on_event('shutdown')
     async def stop_lease_watchers():
         tasks = list(lease_tasks.values())
