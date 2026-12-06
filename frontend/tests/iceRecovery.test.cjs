@@ -48,7 +48,8 @@ test('coleta trata ausência de getStats e exceção síncrona sem expor erro', 
   assert.equal(timers.size, 0);
 });
 
-async function mount({ legacy = false, statsReject = false, stats, status = 200 } = {}) {
+async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false } = {}) {
+  let releaseAnswer; const answerGate = new Promise(resolve => { releaseAnswer = resolve; });
   const hooks = [], peers = [], timers = new Map(), logs = [], frames = new Map();
   const events = new Map();
   let index, pending = [], dirty = false, tree, nextTimer = 0;
@@ -95,6 +96,7 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200 
     ...clock, console: { debug: (...args) => logs.push(args) },
     fetch: async (url, init) => {
       if (peers.length) peers.at(-1).signal = init.signal;
+      if (holdAnswer && String(url).endsWith('/webrtc')) await answerGate;
       return { ok: status === 200, status, json: async () => ({ answer: {} }) };
     },
     require: name => ({ react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
@@ -113,6 +115,7 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200 
   dirty = true; await flush();
   return {
     peers, logs, frames, element, events, flush,
+    releaseAnswer: async () => { releaseAnswer(); await new Promise(setImmediate); await new Promise(setImmediate); },
     pendingTimers: ms => [...timers.values()].filter(timer => timer.ms === ms).length,
     render: async changes => { Object.assign(props, changes); dirty = true; await flush(); },
     retry: async () => {
@@ -306,4 +309,37 @@ test('acesso revogado falha sem novas tentativas', async t => {
   assert.match(m.text(), /Sua sessão terminou/);
   await m.tick(20000); await m.tick(6000);
   assert.equal(m.peers.length, 0);
+});
+
+test('sinalização lenta (POST de ~12 s) não derruba a tentativa e o prazo de 20 s só começa após a resposta', async t => {
+  const m = await mount({ holdAnswer: true }); t.after(m.cleanup);
+  // Enquanto a resposta não chega só existe o prazo de sinalização (35 s), nunca o de 20 s.
+  assert.equal(m.pendingTimers(20000), 0);
+  assert.equal(m.pendingTimers(35000), 1);
+  await m.tick(20000);
+  assert.equal(m.peers.length, 1);
+  assert.equal(m.peers[0].closed, undefined);
+  await m.releaseAnswer();
+  assert.equal(m.pendingTimers(35000), 0);
+  assert.equal(m.pendingTimers(20000), 1);
+  await m.tick(20000);
+  assert.equal(m.peers[0].closed, true);
+});
+
+test('resposta que nunca chega falha em 35 s de sinalização e conta como tentativa', async t => {
+  const m = await mount({ holdAnswer: true }); t.after(m.cleanup);
+  await m.tick(35000);
+  assert.equal(m.peers[0].closed, true);
+  assert.match(m.text(), /Reconectando ao console/);
+  assert.ok(m.text().includes('tentativa ",1," de "'), 'conta como a tentativa 1');
+  await m.tick(6000);
+  assert.equal(m.peers.length, 2);
+});
+
+test('primeiro quadro antes de a resposta ser aplicada não deixa timer pendente', async t => {
+  const m = await mount({ holdAnswer: true }); t.after(m.cleanup);
+  await m.frame();
+  await m.releaseAnswer();
+  assert.equal(m.pendingTimers(20000), 0);
+  assert.equal(m.pendingTimers(35000), 0);
 });

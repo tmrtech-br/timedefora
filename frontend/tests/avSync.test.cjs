@@ -100,7 +100,7 @@ for (const enabled of [false, true]) for (const audioFirst of [false, true]) {
       '@/lib/tuning': { ...tuning, currentTuning: () => tuning.readTuning(enabled ? '?semsinc=1' : '?semsinc=off', null) },
     }, { RTCPeerConnection: Connection, MediaStream: Stream, AbortController,
       fetch: async () => ({ ok: true, json: async () => ({ ice_servers: [], answer }) }),
-      setTimeout(fn, ms) { assert.equal(ms, 20000, 'somente prazo do primeiro quadro; retry inesperado'); return 1; }, clearTimeout() {},
+      setTimeout(fn, ms) { assert.ok([20000, 35000].includes(ms), 'somente prazos de sinalização/primeiro quadro; retry inesperado'); return 1; }, clearTimeout() {},
     }).default;
     const tree = component({ sessionId: 'local-test', token: 'local-test', muted: false, onToggleSound() {} });
     const video = tree.props.children[0];

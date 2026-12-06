@@ -392,7 +392,7 @@ test('FPS60: indicador usa getStats e quadros decodificados; limite recebido do 
     performance: { now: () => now },
     fetch: async () => ({ ok: true, json: async () => ({ ice_servers: [], answer: {}, message: warning }) }),
     setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, clearTimeout() {},
-    setTimeout(fn, ms) { assert.equal(ms, 20000, 'prazo do primeiro quadro'); return 1; },
+    setTimeout(fn, ms) { assert.ok([20000, 35000].includes(ms), 'prazo de sinalização/primeiro quadro'); return 1; },
   }, {
     react: {
       useRef: current => ({ current }), useCallback: fn => fn,

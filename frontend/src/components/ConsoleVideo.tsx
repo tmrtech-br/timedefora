@@ -16,7 +16,8 @@ export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
 const MAX_AUTO = 8;          // Falhas consecutivas sem imagem, incluindo a tentativa inicial.
 const RETRY_MS = 6000;
-const FIRST_FRAME_MS = 20000;
+const FIRST_FRAME_MS = 20000;   // conta a partir da resposta aplicada (quando o ICE realmente começa)
+const SIGNALING_MS = 35000;     // oferta/resposta pela API: leva ~8 s (até 12 s) mesmo no Wi-Fi
 type Probe = { stamp: number; sentAt: number; receivedAt: number; rtt: number | null };
 
 function iceRoundTrip(report: RTCStatsReport): number | null {
@@ -163,7 +164,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     if (paused) { setPhase('retrying'); return; }
     if (auto.current >= MAX_AUTO) { setPhase('failed'); return; }
     const abort = new AbortController();
-    firstFrameTimer = setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).'), FIRST_FRAME_MS);
+    firstFrameTimer = setTimeout(() => failAttempt('A resposta do servidor demorou demais para chegar (35 segundos).'), SIGNALING_MS);
     const element = video.current;
     const legacyFrame = () => {
       if (element && typeof element.requestVideoFrameCallback !== 'function'
@@ -236,6 +237,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           ? { ...res.answer, sdp: separateAudioMsid(res.answer.sdp, true) }
           : res.answer;
         await conn.setRemoteDescription(answer);
+        if (closed || attemptFailed) return;
+        // O prazo do primeiro quadro só começa agora: antes disso o ICE nem tinha iniciado.
+        if (firstFrameTimer) clearTimeout(firstFrameTimer);
+        firstFrameTimer = hasFrame ? null
+          : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).'), FIRST_FRAME_MS);
       } catch (e) {
         if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
