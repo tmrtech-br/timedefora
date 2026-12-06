@@ -77,13 +77,13 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .consoles-head h2 { margin: 0; font-size: 16px; }
 .consoles-head .tag { font-size: 13px; font-weight: 600; color: var(--muted); }
 .consoles-head .tag.on { color: #a5f5c6; }
-.crow { display: grid; grid-template-columns: 9px minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) auto; align-items: center; gap: 14px; width: 100%; padding: 10px 14px; text-align: left; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 13.5px; }
+.crow { min-height: 44px; display: grid; grid-template-columns: 9px minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) auto; align-items: center; gap: 14px; width: 100%; padding: 10px 14px; text-align: left; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-size: 13.5px; }
 .crow:hover { border-color: #54478a; background: rgba(255, 255, 255, .06); }
 .crow .nm { font-weight: 600; overflow-wrap: anywhere; }
 .crow .met { color: var(--muted); font-variant-numeric: tabular-nums; }
 .crow .met.alerta { color: var(--amber); }
 .crow .ir { color: var(--dim); }
-.clist { display: grid; gap: 8px; }
+.clist { display: grid; gap: 8px; max-height: 152px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
 .sd { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
 .sd.sessao { background: var(--green); } .sd.alerta { background: var(--amber); }
 .cview { display: grid; gap: 18px; align-content: start; }
@@ -104,10 +104,17 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .nav-item[aria-current='page'] { background: rgba(177, 60, 255, .24); font-weight: 600; }
 .nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-item .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.nav-label { display: flex; justify-content: space-between; margin-top: 6px; padding: 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
-.side input[type=search] { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 13px; }
-.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
-.nav-vazio { padding: 8px 6px; color: var(--muted); font-size: 12.5px; }
+.combo { position: relative; max-width: 560px; }
+.combo input { width: 100%; height: 42px; padding: 0 40px 0 14px; border-radius: 10px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 14px; }
+.combo input:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
+.combo .seta { position: absolute; right: 13px; top: 13px; pointer-events: none; color: var(--muted); }
+.combo ul { position: absolute; z-index: 4; left: 0; right: 0; top: 46px; max-height: 320px; overflow: auto; margin: 0; padding: 6px; list-style: none; border-radius: 10px; border: 1px solid var(--line2); background: #17122e; box-shadow: 0 14px 34px rgba(0, 0, 0, .55); scrollbar-width: thin; scrollbar-color: var(--purple) transparent; }
+.combo li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 14px; }
+.combo li[aria-selected='true'], .combo li:hover { background: rgba(177, 60, 255, .22); }
+.combo li .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.combo li .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.combo li.vazio { cursor: default; color: var(--muted); }
+.combo li.vazio:hover { background: transparent; }
 .content { min-width: 0; }
 .vista { display: grid; gap: 18px; }
 .vista[hidden] { display: none; }
@@ -223,7 +230,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
 
-@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .nav-list { max-height: 220px; } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .shell { grid-template-columns: 1fr; } .side { position: static; max-height: none; } .crow { grid-template-columns: 9px minmax(0, 1fr) auto; } .crow .met { display: none; } .services { grid-template-columns: 1fr; } .pcrow { grid-template-columns: 1fr; } .heads { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
@@ -236,6 +243,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
   <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2l-1.6 7.5A3 3 0 0 0 4 19a3 3 0 0 0 2.1-.9L8.5 16h7l2.4 2.1A3 3 0 0 0 20 19a3 3 0 0 0 2.8-3.3l-1.6-7.5A4 4 0 0 0 17.3 5z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
 </svg>
@@ -260,9 +268,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   <div class="shell">
     <nav class="side" aria-label="Menu do painel">
       <button class="nav-item" type="button" data-v="geral" aria-current="page"><svg class="i"><use href="#i-grid"/></svg><span class="nm">Visão geral</span></button>
-      <div class="nav-label"><span>Consoles</span><span id="nav-cont"></span></div>
-      <input type="search" id="nav-busca" placeholder="Buscar console" aria-label="Buscar console">
-      <ul id="nav-consoles" class="nav-list"></ul>
+      <button class="nav-item" type="button" data-v="consoles"><svg class="i"><use href="#i-gamepad"/></svg><span class="nm">Consoles</span><span class="mini" id="nav-cont"></span></button>
     </nav>
     <div class="content">
       <div id="vista-geral" class="vista">
@@ -306,7 +312,18 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
   </section>
 
       </div>
-      <div id="vista-console" class="vista" hidden></div>
+      <div id="vista-console" class="vista" hidden>
+        <section aria-labelledby="h-cons">
+          <div class="consoles-head"><h2 id="h-cons">Consoles</h2><span class="tag" id="cons-tag"></span></div>
+          <div class="combo" id="combo">
+            <label for="combo-in" class="sr-only">Escolher console</label>
+            <input id="combo-in" type="text" role="combobox" aria-expanded="false" aria-controls="combo-lista" aria-autocomplete="list" autocomplete="off" placeholder="Clique para escolher ou digite para pesquisar o console">
+            <svg class="i seta" aria-hidden="true"><use href="#i-chevron"/></svg>
+            <ul id="combo-lista" role="listbox" hidden></ul>
+          </div>
+        </section>
+        <div id="cdetalhe"></div>
+      </div>
     </div>
   </div>
 
@@ -431,38 +448,53 @@ function gruposHtml(d) {
   return html;
 }
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let vista = 'geral', buscaMenu = '';
+let vista = 'geral', escolhido = null, comboAberto = false, comboPos = -1;
 const consolesDe = (e) => (e && e.sessao && e.sessao.consoles) || [];
 const fpsTxt = (c) => c.dados && c.dados.fps_enviado != null ? fmt(c.dados.fps_enviado, 0) + ' fps' : '';
+const ordenados = (lista) => [...lista].sort((a, b) => (b.estado === 'sessao') - (a.estado === 'sessao') || b.alerta - a.alerta || a.nome.localeCompare(b.nome, 'pt-BR'));
 function pintarMenu(lista) {
-  const ul = $('#nav-consoles'), q = buscaMenu.trim().toLowerCase();
-  const ord = [...lista].sort((a, b) => (b.estado === 'sessao') - (a.estado === 'sessao') || b.alerta - a.alerta || a.nome.localeCompare(b.nome, 'pt-BR'));
-  const vis = ord.filter((c) => !q || c.nome.toLowerCase().includes(q));
-  $('#nav-cont').textContent = lista.length ? `${lista.filter((c) => c.estado === 'sessao').length}/${lista.length}` : '';
-  ul.textContent = '';
-  if (!vis.length) { const li = document.createElement('li'); li.className = 'nav-vazio'; li.textContent = lista.length ? 'Nenhum console com esse nome.' : 'Nenhum console cadastrado no agente.'; ul.appendChild(li); }
-  for (const c of vis) {
-    const li = document.createElement('li'), b = document.createElement('button');
-    b.type = 'button'; b.className = 'nav-item'; b.dataset.c = c.nome;
-    if (vista === c.nome) b.setAttribute('aria-current', 'page');
-    b.title = c.estado === 'sessao' ? 'Em sessão' : 'Sem sessão agora';
-    b.innerHTML = `<span class="sd ${c.estado === 'sessao' ? (c.alerta ? 'alerta' : 'sessao') : ''}"></span><span class="nm">${esc(c.nome)}</span><span class="mini">${esc(fpsTxt(c))}</span>`;
-    b.addEventListener('click', () => irPara(c.nome));
-    li.appendChild(b); ul.appendChild(li);
-  }
-  document.querySelector('.nav-item[data-v=geral]').setAttribute('aria-current', vista === 'geral' ? 'page' : 'false');
+  const emSessao = lista.filter((c) => c.estado === 'sessao').length;
+  $('#nav-cont').textContent = lista.length ? `${emSessao}/${lista.length}` : '';
+  $('#cons-tag').textContent = lista.length ? `${emSessao} em sessão · ${lista.length} no total` : '';
+  document.querySelectorAll('.nav-item[data-v]').forEach((b) => b.setAttribute('aria-current', b.dataset.v === vista ? 'page' : 'false'));
 }
-function irPara(v) {
-  vista = v;
-  $('#vista-geral').hidden = v !== 'geral'; $('#vista-console').hidden = v === 'geral';
+function irPara(v, nome) {
+  vista = v; if (nome) escolhido = nome;
+  $('#vista-geral').hidden = v !== 'geral'; $('#vista-console').hidden = v !== 'consoles';
+  if (v === 'consoles' && escolhido) $('#combo-in').value = escolhido;
   if (estado) { pintarMenu(consolesDe(estado)); pintarVistaConsole(); }
   window.scrollTo({ top: 0 });
 }
+/* ---- lista suspensa de consoles (clique abre a lista; digitar pesquisa) ---- */
+function opcoesCombo() {
+  const q = $('#combo-in').value.trim().toLowerCase();
+  const filtrar = q && q !== (escolhido || '').toLowerCase();
+  return ordenados(consolesDe(estado)).filter((c) => !filtrar || c.nome.toLowerCase().includes(q));
+}
+function pintarCombo() {
+  const ul = $('#combo-lista'), ops = opcoesCombo(); ul.textContent = '';
+  if (!ops.length) { const li = document.createElement('li'); li.className = 'vazio'; li.textContent = consolesDe(estado).length ? 'Nenhum console com esse nome.' : 'Nenhum console cadastrado no agente.'; ul.appendChild(li); return; }
+  ops.forEach((c, i) => {
+    const li = document.createElement('li'); li.id = 'opt-' + i; li.setAttribute('role', 'option'); li.dataset.nome = c.nome;
+    li.setAttribute('aria-selected', i === comboPos ? 'true' : 'false');
+    li.innerHTML = `<span class="sd ${c.estado === 'sessao' ? (c.alerta ? 'alerta' : 'sessao') : ''}"></span><span class="nm">${esc(c.nome)}</span><span class="mini">${c.estado === 'sessao' ? esc(fpsTxt(c) || 'em sessão') : 'sem sessão'}</span>`;
+    li.addEventListener('mousedown', (ev) => { ev.preventDefault(); escolher(c.nome); });
+    ul.appendChild(li);
+  });
+  $('#combo-in').setAttribute('aria-activedescendant', comboPos >= 0 ? 'opt-' + comboPos : '');
+}
+function abrirCombo() { if (!estado) return; comboAberto = true; $('#combo-lista').hidden = false; $('#combo-in').setAttribute('aria-expanded', 'true'); pintarCombo(); }
+function fecharCombo() { comboAberto = false; comboPos = -1; $('#combo-lista').hidden = true; $('#combo-in').setAttribute('aria-expanded', 'false'); $('#combo-in').value = escolhido || ''; }
+function escolher(nome) { escolhido = nome; fecharCombo(); $('#combo-in').value = nome; pintarVistaConsole(); }
 function pintarVistaConsole() {
-  if (vista === 'geral') return;
-  const box = $('#vista-console'), c = consolesDe(estado).find((x) => x.nome === vista);
-  const aberto = box.dataset.nome === vista; box.dataset.nome = vista;
-  if (!c) { box.innerHTML = `<div class="cview"><p class="cvazio">O console ${esc(vista)} não aparece mais na lista do agente.</p></div>`; return; }
+  if (vista !== 'consoles') return;
+  const box = $('#cdetalhe'), lista = consolesDe(estado);
+  if (comboAberto) pintarCombo();
+  if (!escolhido) {
+    box.innerHTML = `<p class="cvazio">${lista.length ? 'Escolha um console na lista acima para ver o estado e todas as métricas.' : 'Nenhum console cadastrado no agente.'}</p>`; return;
+  }
+  const c = lista.find((x) => x.nome === escolhido);
+  if (!c) { box.innerHTML = `<p class="cvazio">O console ${esc(escolhido)} não aparece mais na lista do agente.</p>`; return; }
   const live = c.estado === 'sessao', d = c.dados || {};
   const res = Array.isArray(d.resolucao) ? d.resolucao[0] + '×' + d.resolucao[1] : '';
   const sub = live ? [res, d.codec && d.codec.replace('video/', ''), c.cadastrado ? '' : 'não cadastrado no agente'].filter(Boolean).join(' · ') : (c.cadastrado ? 'Cadastrado no agente' : '');
@@ -501,7 +533,7 @@ function pintarSessao(s) {
       <span class="met ${d.fps_enviado < 25 ? 'alerta' : ''}">${fmt(d.fps_enviado)} quadros/s</span>
       <span class="met">${d.bitrate_efetivo_bps == null ? '—' : fmt(d.bitrate_efetivo_bps / 1e6, 2) + ' Mbps'}</span>
       <span class="met ${(d.rede_perda_max_pct || 0) >= 1 ? 'alerta' : ''}">perda ${pct(d.rede_perda_max_pct)}</span><span class="ir">Detalhes ›</span>`;
-    b.addEventListener('click', () => irPara(c.nome)); box.appendChild(b);
+    b.addEventListener('click', () => irPara('consoles', c.nome)); box.appendChild(b);
   }
   corpo.appendChild(box);
 }
@@ -549,8 +581,18 @@ function pintarPc(p) {
     medidor('Memória', p.ram_pct, fmt(p.ram_usada_gb) + ' de ' + fmt(p.ram_total_gb) + ' GB');
 }
 $('#btn-liberar').addEventListener('click', abrirRecursos);
-document.querySelector('.nav-item[data-v=geral]').addEventListener('click', () => irPara('geral'));
-$('#nav-busca').addEventListener('input', (ev) => { buscaMenu = ev.target.value; if (estado) pintarMenu(consolesDe(estado)); });
+document.querySelectorAll('.nav-item[data-v]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.v)));
+const combo = $('#combo-in');
+combo.addEventListener('click', () => { if (comboAberto) fecharCombo(); else { combo.select(); abrirCombo(); } });
+combo.addEventListener('input', () => { comboPos = -1; abrirCombo(); });
+combo.addEventListener('blur', () => { if (comboAberto) fecharCombo(); });
+combo.addEventListener('keydown', (ev) => {
+  const n = comboAberto ? $('#combo-lista').querySelectorAll('[role=option]').length : 0;
+  if (ev.key === 'ArrowDown') { ev.preventDefault(); if (!comboAberto) { abrirCombo(); return; } comboPos = (comboPos + 1) % Math.max(n, 1); pintarCombo(); }
+  else if (ev.key === 'ArrowUp') { ev.preventDefault(); if (comboAberto) { comboPos = (comboPos - 1 + n) % Math.max(n, 1); pintarCombo(); } }
+  else if (ev.key === 'Enter' && comboAberto) { ev.preventDefault(); const o = $('#combo-lista').querySelectorAll('[role=option]')[Math.max(comboPos, n === 1 ? 0 : -1)]; if (o) escolher(o.dataset.nome); }
+  else if (ev.key === 'Escape' && comboAberto) { ev.preventDefault(); fecharCombo(); }
+});
 $('#rec-fechar').addEventListener('click', () => $('#dlg-rec').close());
 $('#rec-encerrar').addEventListener('click', encerrarSelecionados);
 function pintar(e) {
