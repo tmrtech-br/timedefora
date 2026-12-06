@@ -127,3 +127,17 @@ def test_painel_quadro_erro_do_agente_vira_404(painel, monkeypatch):
     uid = '6b542ada-8cb6-4106-9772-1f51709635f4'
     monkeypatch.setattr(services, 'session_state', lambda: {'sessoes': [{'id': uid}]})
     assert _get(painel, f'/api/quadro?console={uid}', {'Cookie': 'painel=tok-de-teste'})[0] == 404
+
+
+# --- o console não some do painel quando uma leitura do registro falha ---------------------------------------
+def test_console_permanece_por_um_tempo_sem_nova_medicao(monkeypatch):
+    services._vistos.clear()
+    relogio = [1000.0]
+    monkeypatch.setattr(services.time, 'monotonic', lambda: relogio[0])
+    linha = {'age_s': 3.0, 'nome': 'ps5', 'dados': {'fps_enviado': 30}}
+    assert services._com_memoria({'c1': dict(linha)})['c1']['age_s'] == 3.0
+    relogio[0] += 20                                    # leitura seguinte vem vazia
+    out = services._com_memoria({})
+    assert out['c1']['dados'] == {'fps_enviado': 30} and 20 <= out['c1']['age_s'] <= 25
+    relogio[0] += 40                                    # passou da tolerância: some de verdade
+    assert services._com_memoria({}) == {}
