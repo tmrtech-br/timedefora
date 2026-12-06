@@ -604,9 +604,9 @@ function pintarVistaConsole() {
       <div><dt>Atraso</dt><dd>${ms(d.rede_rtt_ms)}</dd></div></dl>
       <div class="gcols">${gruposHtml(d)}</div>`;
   }
-  const tela = live && c.completo ? `<div class="cquadro"><img id="cq-img" alt="Tela atual do console ${esc(c.nome)}" width="480"><p class="sub" id="cq-msg">Carregando imagem…</p></div>` : '';
+  const tela = live && c.console_id ? `<div class="cquadro"><img id="cq-img" alt="Tela atual do console ${esc(c.nome)}" width="480"><p class="sub" id="cq-msg">Carregando imagem…</p></div>` : '';
   box.innerHTML = `<div class="cview"><div class="vhead"><div><h2>${esc(c.nome)}</h2><p class="sub">${esc(sub)}</p></div>${pill}</div>${tela}${corpo}</div>`;
-  quadroDe(live && c.completo ? c.completo : null);
+  quadroDe(live && c.console_id ? c.console_id : null);
   const img = $('#cq-img');
   if (img && quadroUltimo) { img.src = quadroUltimo; $('#cq-msg').textContent = 'Quadro atualizado a cada 2 s.'; }   // o repintar não pisca
 }

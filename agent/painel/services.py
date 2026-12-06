@@ -228,11 +228,11 @@ def linked_consoles() -> list[str]:
         return []
 
 
-def _menu_item(name: str, linked: bool, live: dict | None, full: str | None = None) -> dict:
+def _menu_item(name: str, linked: bool, live: dict | None) -> dict:
     """Uma entrada do menu de consoles: cadastrado ou não, em sessão ou livre, e se há algo fora do normal."""
     data = (live or {}).get('dados') or {}
     alert = bool(live) and ((data.get('fps_enviado') or 99) < 25 or (data.get('rede_perda_max_pct') or 0) >= 1)
-    return {'nome': name, 'completo': full if linked else None, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
+    return {'nome': name, 'console_id': (live or {}).get('id') or None, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
             'idade_s': (live or {}).get('idade_s'), 'dados': data if live else None}
 
 
@@ -252,7 +252,7 @@ def session_state() -> dict:
     menu = []
     for name in linked:
         live = by_name.pop(_short(name), None) or by_name.pop(name, None)
-        menu.append(_menu_item(_short(name), True, live, name))
+        menu.append(_menu_item(_short(name), True, live))
     menu.extend(_menu_item(x['nome'], False, x) for x in by_name.values())
     return {'ativa': bool(sessions), 'em_sessao': len(sessions), 'sessoes': sessions, 'consoles': menu,
             'vinculados': [{'nome': _short(n), 'completo': n} for n in linked], 'total_vinculados': len(linked),
@@ -263,7 +263,8 @@ def session_state() -> dict:
 def console_preview(name: str) -> tuple[int, bytes, str]:
     """Quadro atual de um console cadastrado, pedido ao agente local. Devolve (status, corpo, tipo de conteúdo).
     O token do agente só é lido aqui, no servidor do painel; nunca vai ao navegador."""
-    if name not in linked_consoles():
+    # O agente identifica o console pelo id da API (o mesmo das linhas de vídeo), não pelo apelido do config.json.
+    if not name or name not in {x['id'] for x in session_state()['sessoes'] if x['id']}:
         return 404, b'', 'text/plain'
     try:
         token = str(json.loads(CONFIG.read_text(encoding='utf-8-sig')).get('api_to_agent_token') or '')
