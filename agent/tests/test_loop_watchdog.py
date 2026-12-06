@@ -1,0 +1,191 @@
+"""Offline tests for the diagnostic event-loop watchdog; no console, no network, no production config."""
+import asyncio
+import json
+import threading
+import time
+
+import pytest
+
+from consoleagent.config import ConfigError, load
+from consoleagent.loop_watchdog import FILE_NAME, LoopWatchdog
+
+
+def quick(tmp_path, **kw):
+    opts = dict(threshold=.1, heartbeat=.02, poll=.02, extra_dump_at=(.3, .6), cooldown=0.0)
+    opts.update(kw)
+    return LoopWatchdog(tmp_path, **opts)
+
+
+def records(tmp_path):
+    out = []
+    for line in (tmp_path / FILE_NAME).read_bytes().decode('utf-8', 'replace').splitlines():
+        if line.startswith('{'):
+            out.append(json.loads(line))
+    return out
+
+
+def text(tmp_path):
+    return (tmp_path / FILE_NAME).read_bytes().decode('utf-8', 'replace')
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def blocker_sleep(seconds):
+    time.sleep(seconds)
+
+
+def test_healthy_loop_has_no_incident(tmp_path):
+    async def main():
+        w = quick(tmp_path).start(asyncio.get_running_loop())
+        for _ in range(15):
+            await asyncio.sleep(.04)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.incidents == 0
+    assert [r['ev'] for r in records(tmp_path)] == ['start', 'stop']
+    assert 'Thread ' not in text(tmp_path)
+
+
+@pytest.mark.parametrize('seconds', [.5, 1.0])
+def test_simulated_block_is_captured_while_blocked(tmp_path, seconds):
+    async def main():
+        w = quick(tmp_path).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(seconds)          # bloqueia o proprio loop
+        await asyncio.sleep(.2)
+        w.stop()
+        return w
+    w = run(main())
+    recs = records(tmp_path)
+    assert w.incidents == 1
+    start = next(r for r in recs if r['ev'] == 'incidente_inicio')
+    end = next(r for r in recs if r['ev'] == 'incidente_fim')
+    assert start['idade_heartbeat_ms'] < seconds * 1000
+    assert seconds * 1000 * .8 <= end['duracao_ms'] <= seconds * 1000 + 600
+    # a pilha capturada durante a interrupcao aponta a funcao responsavel
+    assert 'blocker_sleep' in text(tmp_path)
+    assert len([r for r in recs if r['ev'] == 'dump']) <= 3
+    assert 'vigia_atrasada_ms' in start
+
+
+def test_lock_wait_is_visible_in_stack(tmp_path):
+    lock = threading.Lock()
+    lock.acquire()
+    threading.Timer(.7, lock.release).start()
+
+    def wait_for_lock():
+        lock.acquire(timeout=2)
+
+    async def main():
+        w = quick(tmp_path).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        wait_for_lock()
+        await asyncio.sleep(.2)
+        w.stop()
+    run(main())
+    assert 'wait_for_lock' in text(tmp_path)
+
+
+def test_recovery_and_limits(tmp_path):
+    async def main():
+        w = quick(tmp_path, max_incidents=2).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        for _ in range(4):
+            blocker_sleep(.3)
+            await asyncio.sleep(.15)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.incidents == 2
+    assert len([r for r in records(tmp_path) if r['ev'] == 'incidente_fim']) == 2
+
+
+def test_cooldown_suppresses_new_incident(tmp_path):
+    async def main():
+        w = quick(tmp_path, cooldown=30.0).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)
+        await asyncio.sleep(.15)
+        blocker_sleep(.3)
+        await asyncio.sleep(.15)
+        w.stop()
+        return w
+    assert run(main()).incidents == 1
+
+
+def test_file_size_cap_stops_writing(tmp_path):
+    async def main():
+        w = quick(tmp_path, max_bytes=400).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        for _ in range(3):
+            blocker_sleep(.4)
+            await asyncio.sleep(.15)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.capped is True
+    assert 'arquivo_cheio' in text(tmp_path)
+    # depois do limite nada mais e escrito pelo watchdog (so uma captura nativa ja em andamento pode exceder)
+    size = (tmp_path / FILE_NAME).stat().st_size
+    time.sleep(.5)
+    assert (tmp_path / FILE_NAME).stat().st_size == size
+
+
+def test_stop_leaves_no_thread_and_stops_writing(tmp_path):
+    before = {t.name for t in threading.enumerate()}
+
+    async def main():
+        w = quick(tmp_path).start(asyncio.get_running_loop())
+        await asyncio.sleep(.2)
+        assert 'loop-watchdog' in {t.name for t in threading.enumerate()}
+        w.stop()
+        w.stop()                      # idempotente
+    run(main())
+    assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
+    assert {t.name for t in threading.enumerate()} - before == set()
+    # nada e escrito depois do stop
+    size = (tmp_path / FILE_NAME).stat().st_size
+    time.sleep(.5)
+    assert (tmp_path / FILE_NAME).stat().st_size == size
+
+
+def test_gc_pause_is_recorded_in_buffer(tmp_path):
+    import gc
+
+    async def main():
+        w = quick(tmp_path).start(asyncio.get_running_loop())
+        await asyncio.sleep(.05)
+        gc.collect()
+        await asyncio.sleep(.05)
+        events = list(w._gc)
+        w.stop()
+        assert gc.callbacks.count(w._on_gc) == 0
+        return events
+    events = run(main())
+    assert events and events[-1][1] == 2 and events[-1][2] >= 0
+
+
+def test_config_default_is_off_and_validates(tmp_path):
+    base = dict(api_url='https://example.invalid', agent_token='t', api_to_agent_token='u')
+    path = tmp_path / 'config.json'
+    path.write_text(json.dumps(base), encoding='utf-8')
+    cfg = load(str(path))
+    assert cfg.loop_watchdog_enabled is False and cfg.loop_watchdog_dir is None
+    path.write_text(json.dumps({**base, 'loop_watchdog_enabled': True}), encoding='utf-8')
+    assert load(str(path)).loop_watchdog_dir == str(tmp_path.resolve() / 'diagnostics')
+    path.write_text(json.dumps({**base, 'loop_watchdog_enabled': 'sim'}), encoding='utf-8')
+    with pytest.raises(ConfigError):
+        load(str(path))
+
+
+def test_disabled_app_starts_no_watchdog(tmp_path):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    cfg = AgentConfig(api_url='https://example.invalid', agent_token='t', api_to_agent_token='u')
+    with TestClient(create_app(cfg)):
+        assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
+    assert not (tmp_path / FILE_NAME).exists()
