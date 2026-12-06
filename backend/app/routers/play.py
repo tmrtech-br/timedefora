@@ -670,6 +670,42 @@ def renew_operational_lease(body: LeaseRenewalIn, authorization: str = Header(de
     return {'operational_lease': grant}
 
 
+FLEET_ONLINE_SECONDS = 120  # o agente envia sinal a cada ~30 s
+
+
+@router.get('/agents/fleet')
+def agent_fleet(authorization: str = Header(default='')):
+    """Agentes e o PC de cada um, para o painel local do PC do agente (MEL-0097). Só com token de agente.
+    Devolve apenas nome, PC cadastrado, versão, estado e contagens: nunca credenciais, endereços nem dados de clientes."""
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    n = timeutil.now()
+    with tx() as conn:
+        me = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+        if not me:
+            raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+        rows = all_(conn, """select a.id, a.name, a.host_name, a.agent_version, a.status, a.last_heartbeat_at,
+                                    a.max_simultaneous_consoles,
+                                    (select count(*) from console_connection_configs c where c.agent_id=a.id) as consoles
+                               from console_agents a
+                              where not a.is_simulated
+                              order by a.created_at, a.name""")
+    agents = []
+    for r in rows:
+        beat = r['last_heartbeat_at']
+        if beat is None:
+            state = 'unknown'
+        elif r['status'] == 'online' and (n - beat).total_seconds() <= FLEET_ONLINE_SECONDS:
+            state = 'online'
+        else:
+            state = 'offline'
+        agents.append({'name': r['name'], 'host_name': r['host_name'], 'agent_version': r['agent_version'], 'status': state,
+                       'last_heartbeat_at': beat.isoformat() if beat else None, 'consoles': r['consoles'],
+                       'max_simultaneous_consoles': r['max_simultaneous_consoles'], 'self': r['id'] == me['id']})
+    return {'agents': agents}
+
+
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
     consoles: list[dict] = []
