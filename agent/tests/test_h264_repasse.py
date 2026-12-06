@@ -336,3 +336,495 @@ def test_stale_single_remb_is_not_confirmation(monkeypatch):
     t.recent_bytes.append((11., 250_000))
     t.apply_bandwidth(1_000_000)
     assert not t.fallback
+
+
+@pytest.fixture(params=[5.0, 1_000_005.0], ids=['low-uptime', 'high-uptime'])
+def h264_clock(request, monkeypatch):
+    """One clock for buffer/track, installed before creation; no host uptime input.
+
+    Integer epochs keep exact deadline assertions independent of float rounding.
+    Patch only this module's clock so asyncio keeps its running event-loop clock.
+    """
+    clock = [request.param]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    return clock
+
+
+def tolerant_track(h264_clock):
+    buffer, t = track()
+    t.configure_tolerance(True)
+    return buffer, t, h264_clock
+
+
+def bandwidth(t, clock, at, remb=1_000_000, source=2_000_000):
+    clock[0] = at
+    t.recent_bytes.clear()
+    t.recent_bytes.append((at - 1, source / 8))
+    t.apply_bandwidth(remb)
+
+
+def test_tolerant_short_then_long_low(h264_clock):
+    _, t, clock = tolerant_track(h264_clock)
+    start = clock[0]
+    for dt in (0, .5, 1, 1.5, 2, 2.9):
+        bandwidth(t, clock, start + dt)
+        assert not t.fallback
+    bandwidth(t, clock, start + 3)
+    assert t.fallback
+
+
+@pytest.mark.parametrize('cause,count', [('perda', 1), ('nack', 2), ('pli', 2), ('fila', 1)])
+def test_tolerant_damage_requires_current_low(h264_clock, cause, count):
+    _, t, clock = tolerant_track(h264_clock)
+    for _ in range(count):
+        t.report_damage(cause)
+    bandwidth(t, clock, clock[0], remb=4_000_000)
+    assert not t.fallback
+    bandwidth(t, clock, clock[0] + .1)
+    for _ in range(count):
+        t.report_damage(cause)
+    assert t.fallback
+
+
+def test_recoded_series_delays_sustained_fallback_and_preserves_disabled_policy(h264_clock):
+    """Replay policy snapshots, not link capacity: recoded session (~3.8 Mbps).
+
+    REMB follows our sent rate. Its four ~3 Mbps periods last roughly 14, 8,
+    47 and 11 seconds; none proves capacity for an 8 Mbps console stream.
+    Check short episodes with source > REMB*1.15 (<3 s), delayed sustained fallback,
+    and parity between the default legacy policy and the explicit off switch.
+    """
+    import json
+    rows = json.loads((Path(__file__).resolve().parent / 'fixtures' /
+                       'remb-serie-teste-0612.json').read_text())['linhas']
+    assert len(rows) == 2925
+    _, old = track()
+    _, disabled = track()
+    disabled.configure_tolerance(False)
+    _, new, clock = tolerant_track(h264_clock)
+    offset = clock[0]
+    old_drop = new_drop = None
+    for at, remb, source in rows:
+        if source is None:
+            continue
+        for t in (old, disabled, new):
+            bandwidth(t, clock, offset + at, remb, source)
+        assert disabled.fallback == old.fallback
+        # All earlier insufficient-bandwidth episodes in this replay are <3 s.
+        if at < 363.797:
+            assert not new.fallback
+        if old.fallback and old_drop is None:
+            old_drop = at
+        if new.fallback and new_drop is None:
+            new_drop = at
+    assert old_drop == pytest.approx(364.422)
+    assert old_drop < new_drop
+    assert new_drop == pytest.approx(366.969)
+
+
+def test_tolerant_recovery_requires_stability_cooldown_and_fresh_idr(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    start = clock[0]
+    for dt in range(4):
+        bandwidth(t, clock, start + dt)
+    assert t.fallback
+    for dt in range(4, 34):
+        bandwidth(t, clock, start + dt, remb=4_000_000)
+        assert t.fallback
+    # Recovery is armed only after 30 seconds in fallback and fresh feedback.
+    asyncio.run(t.recv())
+    assert t.fallback
+    buffer.push(SPS + PPS + P, arrival=clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+    buffer.push(SPS + PPS + IDR, arrival=clock[0])
+    result = asyncio.run(t.recv())
+    assert isinstance(result, av.Packet)
+    assert not t.fallback
+    assert t.fallback_count == t.recovery_count == 1
+
+
+def test_tolerant_stopped_state_ignores_feedback(h264_clock):
+    _, t, clock = tolerant_track(h264_clock)
+    t.stop()
+    for dt in range(10):
+        bandwidth(t, clock, clock[0] + dt)
+        t.report_damage('perda')
+    assert not t.fallback
+    from aiortc.mediastreams import MediaStreamError
+    with pytest.raises(MediaStreamError):
+        asyncio.run(t.recv())
+
+
+@pytest.mark.parametrize('value', ['1', '0', 'null', '"true"', '[]'])
+def test_tolerance_config_strict_boolean(tmp_path, value):
+    from consoleagent.config import load, ConfigError
+    path = tmp_path / 'config.json'
+    path.write_text('{"api_url":"x","agent_token":"x","api_to_agent_token":"x",'
+                    f'"video_h264_passthrough_tolerant_enabled":{value}}}')
+    with pytest.raises(ConfigError, match='video_h264_passthrough_tolerant_enabled'):
+        load(path)
+
+
+def test_tolerance_default_off():
+    from consoleagent.config import AgentConfig
+    from consoleagent.webrtc import WebRtcHub
+    assert AgentConfig('', '', '').video_h264_passthrough_tolerant_enabled is False
+    assert WebRtcHub().video_h264_passthrough_tolerant_enabled is False
+    assert AgentConfig('', '', '').experimental_h264_passthrough is False
+
+
+@pytest.mark.parametrize('value', [True, None, '3', 2.9, float('nan'), float('inf')])
+def test_tolerance_window_validation(h264_clock, value):
+    _, t, _ = tolerant_track(h264_clock)
+    with pytest.raises(ValueError):
+        t.configure_tolerance(True, value)
+
+
+def recover(buffer, t, clock):
+    start = clock[0]
+    for dt in range(31):
+        bandwidth(t, clock, start + dt, remb=4_000_000)
+    asyncio.run(t.recv())
+    assert t.fallback
+    assert buffer.push(SPS + PPS + IDR, arrival=clock[0])
+    packet = asyncio.run(t.recv())
+    assert isinstance(packet, av.Packet)
+    assert not t.fallback
+    return packet
+
+
+@pytest.mark.parametrize('cause,count', [('perda', 1), ('nack', 2), ('pli', 2), ('fila', 1)])
+def test_damage_one_second_after_recovery_bypasses_cooldown(h264_clock, cause, count):
+    buffer, t, clock = tolerant_track(h264_clock)
+    t.use_fallback('banda_persistente')
+    recover(buffer, t, clock)
+    bandwidth(t, clock, clock[0] + 1)
+    for _ in range(count):
+        t.report_damage(cause)
+    assert t.fallback and t.fallback_count == 2
+
+
+def test_persistent_low_five_seconds_after_recovery_waits_for_cooldown(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    t.use_fallback('banda_persistente')
+    recover(buffer, t, clock)
+    start = clock[0]
+    for dt in range(1, 31):
+        bandwidth(t, clock, start + dt)
+        if dt < 30:
+            assert not t.fallback
+    assert t.fallback and t.fallback_count == 2
+
+
+def prepare_recovery_requests(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    requests = []
+    t.request_keyframe = lambda: requests.append(clock[0])
+    t.use_fallback('banda_persistente')
+    start = clock[0]
+    for dt in range(31):
+        bandwidth(t, clock, start + dt, remb=4_000_000)
+    asyncio.run(t.recv())
+    assert len(requests) == 1 and t.fallback
+    return buffer, t, clock, requests
+
+
+def recovery_tick(buffer, t, clock, at):
+    # Feed fresh source and REMB snapshots; missing IDR must not imply stability loss.
+    buffer._source_bytes.clear()
+    bandwidth(t, clock, at, remb=4_000_000)
+    return asyncio.run(t.recv())
+
+
+def test_recovery_rearms_after_missing_or_invalid_idr_then_returns(h264_clock):
+    buffer, t, clock, requests = prepare_recovery_requests(h264_clock)
+    start = clock[0]
+    # An old IDR followed by P frames exercises the non-IDR path after rejection.
+    assert buffer.push(SPS + PPS + IDR, arrival=start - 1)
+    for dt in (.5, 1, 1.5, 1.99):
+        buffer.push(P, arrival=clock[0])
+        assert isinstance(recovery_tick(buffer, t, clock, start + dt), av.VideoFrame)
+        assert len(requests) == 1
+    recovery_tick(buffer, t, clock, start + 2)
+    assert requests == [start, start + 2]
+    assert buffer._needs_idr
+    assert buffer.push(IDR, arrival=clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.Packet)
+    assert not t.fallback
+
+
+def test_recovery_idr_attempt_budget_requires_new_stable_window(h264_clock):
+    buffer, t, clock, requests = prepare_recovery_requests(h264_clock)
+    start = clock[0]
+    for step in range(1, 13):
+        recovery_tick(buffer, t, clock, start + step * .5)
+    assert requests == [start, start + 2, start + 4]
+    assert t.recovery_armed is None and t.recovery_since is None and t.fallback
+    for step in range(1, 21):
+        recovery_tick(buffer, t, clock, start + 6 + step * .5)
+        assert len(requests) == 3
+    recovery_tick(buffer, t, clock, start + 16.5)
+    assert len(requests) == 4
+
+
+def test_tolerance_cooldown_and_third_fallback_permanent(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    last_pts = -1
+    for number in range(1, 4):
+        start = clock[0]
+        for dt in range(31):
+            bandwidth(t, clock, start + dt)
+            if number > 1 and dt < 30:
+                assert not t.fallback
+        assert t.fallback and t.fallback_count == number
+        if number < 3:
+            packet = recover(buffer, t, clock)
+            assert packet.pts > last_pts
+            last_pts = packet.pts
+            buffer._source_bytes.clear()
+    assert not t.recoverable
+    for dt in range(40):
+        bandwidth(t, clock, clock[0] + dt, remb=4_000_000)
+        buffer.push(SPS + PPS + IDR, arrival=clock[0])
+        assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+    assert t.recovery_count == 2
+
+
+def test_tolerance_no_recovery_before_ten_seconds_or_after_feedback_gap(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    t.use_fallback('banda_persistente')
+    clock[0] += 31
+    start = clock[0]
+    for dt in range(10):
+        bandwidth(t, clock, start + dt, remb=4_000_000)
+        asyncio.run(t.recv())
+        assert t.fallback and t.recovery_armed is None
+    clock[0] += 2
+    asyncio.run(t.recv())
+    assert t.recovery_since is None
+    bandwidth(t, clock, clock[0], remb=4_000_000)
+    buffer.push(SPS + PPS + IDR, arrival=clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+
+
+def test_tolerance_missing_remb_is_not_persistent_low(h264_clock):
+    _, t, clock = tolerant_track(h264_clock)
+    bandwidth(t, clock, clock[0])
+    t._check_bandwidth(clock[0] + 4)
+    assert not t.fallback
+
+
+def test_tolerance_state_is_serialized_between_threads(h264_clock):
+    from concurrent.futures import ThreadPoolExecutor
+    _, t, clock = tolerant_track(h264_clock)
+    bandwidth(t, clock, clock[0])
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(lambda _: t.report_damage('perda'), range(200)))
+        list(executor.map(lambda _: t.use_fallback('banda_persistente'), range(200)))
+    assert t.fallback and t.fallback_count == 1
+    t.stop()
+    t.use_fallback('banda_persistente')
+    assert t.fallback_count == 1 and not t.recoverable
+
+
+@pytest.mark.parametrize('kind', ['rr', 'nack', 'pli'])
+def test_tolerance_rtcp_filters_other_ssrc_and_keeps_original_handler(h264_clock, kind):
+    from consoleagent.webrtc import connect_passthrough_feedback
+    from aiortc.rtp import (RtcpRrPacket, RtcpReceiverInfo, RtcpRtpfbPacket,
+                           RtcpPsfbPacket, RTCP_RTPFB_NACK, RTCP_PSFB_PLI)
+    _, t, clock = tolerant_track(h264_clock)
+    handled = []
+    async def handle(packet):
+        handled.append(packet)
+    sender = NS(_ssrc=12, _handle_rtcp_packet=handle, _send_keyframe=lambda: None)
+    connect_passthrough_feedback(sender, t)
+    bandwidth(t, clock, clock[0])
+    def packet(ssrc):
+        if kind == 'rr':
+            return RtcpRrPacket(ssrc=2, reports=[RtcpReceiverInfo(ssrc, 1, 1, 1, 0, 0, 0)])
+        if kind == 'nack':
+            return RtcpRtpfbPacket(RTCP_RTPFB_NACK, 2, ssrc, [1])
+        return RtcpPsfbPacket(RTCP_PSFB_PLI, 2, ssrc)
+    async def run():
+        for _ in range(2):
+            await sender._handle_rtcp_packet(packet(13))
+        assert not t.fallback
+        for _ in range(2):
+            await sender._handle_rtcp_packet(packet(12))
+    asyncio.run(run())
+    assert t.fallback and len(handled) == 4
+
+
+def test_real_sender_packet_frame_packet_frame_decodes_without_corruption(h264_clock):
+    from aiortc import RTCPeerConnection, RTCConfiguration
+    from aiortc.codecs.h264 import h264_depayload
+    from consoleagent.media_telemetry import VideoTelemetry, observe_sender
+    from consoleagent.video_encoder import MainH264, encoder_for
+    from consoleagent.webrtc import connect_passthrough_feedback
+    from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+
+    def picture(value):
+        frame = av.VideoFrame(64, 64, 'yuv420p')
+        for index, plane in enumerate(frame.planes):
+            plane.update(bytes([value if index == 0 else 128]) * plane.buffer_size)
+        return frame
+
+    async def decoded():
+        return picture(128)
+
+    codec = RTCRtpCodecParameters(mimeType='video/H264', clockRate=90000,
+                                  payloadType=102, parameters={'profile-level-id': '4d4028'})
+    source_encoder = MainH264(6000, 'ultrafast')
+    source = b''.join(b'\x00\x00\x01' + unit
+                      for unit in source_encoder._encode_frame(picture(64), True))
+    buffer = h264.EncodedH264Buffer()
+    requests = []
+    t = buffer.make_track(lambda: requests.append(1), NS(recv=decoded, stop=lambda: None))
+    t.configure_tolerance(True)
+    clock = h264_clock
+    # Binary fractions exercise sub-frame PTS without rounding exact deadlines.
+    clock[0] += 1 / 64
+    decoder = av.CodecContext.create('h264', 'r')
+    timestamps, pixels = [], []
+
+    async def run():
+        pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        try:
+            sender = pc.addTrack(t)
+            assert observe_sender(sender, VideoTelemetry(), lambda c:
+                                  encoder_for(c, 6000, preset='ultrafast', experimental_main=True))
+            connect_passthrough_feedback(sender, t)
+            async def receive():
+                result = await sender._next_encoded_frame(codec, t)
+                timestamps.append(result.timestamp)
+                packet = av.Packet(b''.join(h264_depayload(p) for p in result.payloads))
+                frames = decoder.decode(packet)
+                assert len(frames) == 1
+                pixels.append(frames[0].to_ndarray(format='yuv420p')[0, 0])
+            assert buffer.push(source, arrival=clock[0])
+            await receive()
+            t.use_fallback('banda_persistente')
+            clock[0] += 1 / 32
+            await receive()
+            start = clock[0]
+            for dt in range(31):
+                buffer._source_bytes.clear()
+                bandwidth(t, clock, start + dt, remb=4_000_000)
+            await receive()  # Arms recovery, still a decoded frame.
+            assert requests
+            clock[0] += 1 / 32
+            assert buffer.push(source, arrival=clock[0])
+            await receive()
+            assert not t.fallback
+            clock[0] += 1 / 32
+            t.use_fallback('banda_persistente')
+            await receive()  # Encoder must emit IDR despite its old reference state.
+            assert pixels == [64, 128, 128, 64, 128]
+            assert all(b > a for a, b in zip(timestamps, timestamps[1:]))
+            assert timestamps[-1] - timestamps[-2] <= 6000
+        finally:
+            await pc.close()
+    asyncio.run(run())
+
+
+def test_tolerance_configurable_low_window(h264_clock):
+    _, t, clock = tolerant_track(h264_clock)
+    t.configure_tolerance(True, 5)
+    start = clock[0]
+    for dt in range(5):
+        bandwidth(t, clock, start + dt)
+        assert not t.fallback
+    bandwidth(t, clock, start + 5)
+    assert t.fallback
+
+
+def test_tolerance_queue_age_growth_is_damage(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    assert buffer.push(SPS + PPS + IDR, arrival=clock[0] - .2)
+    bandwidth(t, clock, clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+    assert t.fallback_count == 1
+
+
+def test_tolerance_recovery_discards_cached_idr_and_stale_idr(h264_clock):
+    buffer, t, clock = tolerant_track(h264_clock)
+    t.use_fallback('banda_persistente')
+    start = clock[0]
+    for dt in range(31):
+        bandwidth(t, clock, start + dt, remb=4_000_000)
+    assert buffer.push(SPS + PPS + IDR, arrival=clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+    assert t.fallback
+    assert buffer.push(IDR, arrival=clock[0] - 1)
+    assert isinstance(asyncio.run(t.recv()), av.VideoFrame)
+    assert t.fallback
+    assert buffer.push(IDR, arrival=clock[0])
+    assert isinstance(asyncio.run(t.recv()), av.Packet)
+    assert not t.fallback
+
+
+def test_tolerance_damage_interrupts_recovery_and_explicit_fallback_is_permanent(h264_clock):
+    _, t, clock = tolerant_track(h264_clock)
+    t.use_fallback('banda_persistente')
+    start = clock[0]
+    for dt in range(12):
+        bandwidth(t, clock, start + dt, remb=4_000_000)
+    assert t.recovery_since is not None
+    t.report_damage('perda')
+    assert t.recovery_since is None
+    t.use_fallback()
+    assert not t.recoverable
+
+
+def test_tolerance_logging_requires_diagnostics_and_counts_every_transition(h264_clock, caplog):
+    _, t, _ = tolerant_track(h264_clock)
+    t.use_fallback('banda_persistente')
+    assert not messages(caplog, 'banda_persistente')
+    _, t, _ = tolerant_track(h264_clock)
+    t.video_diagnostics = NS()
+    t.use_fallback('banda_persistente')
+    rows = messages(caplog, 'banda_persistente')
+    assert len(rows) == 1 and 'quedas=1 voltas=0' in rows[0]
+    assert 'duracao_modo_s=' in rows[0]
+
+
+def test_tolerance_stop_during_decoded_recv_discards_frame(monkeypatch):
+    from aiortc.mediastreams import MediaStreamError
+    buffer = h264.EncodedH264Buffer()
+    async def run():
+        started, finish = asyncio.Event(), asyncio.Event()
+        async def decoded():
+            started.set()
+            await finish.wait()
+            return av.VideoFrame(16, 16, 'yuv420p')
+        requests = []
+        t = buffer.make_track(lambda: requests.append(1), NS(recv=decoded, stop=lambda: None))
+        t.configure_tolerance(True)
+        t.use_fallback('banda_persistente')
+        pending = asyncio.create_task(t.recv())
+        await started.wait()
+        t.stop()
+        t.request_keyframe()
+        finish.set()
+        with pytest.raises(MediaStreamError):
+            await pending
+        assert not requests  # Fallback alone must not inject source keyframes.
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_sender_timestamp_rounding_guard_only_when_tolerant(monkeypatch, enabled):
+    from consoleagent.webrtc import connect_passthrough_feedback
+    _, t = track()
+    t.configure_tolerance(enabled)
+    values = iter((3000, 2999, 6000))
+    async def frame(codec, source_track):
+        return NS(payloads=[b'payload'], timestamp=next(values))
+    async def handle(packet):
+        pass
+    sender = NS(_ssrc=12, _handle_rtcp_packet=handle, _send_keyframe=lambda: None,
+                _next_encoded_frame=frame, transport=NS(_send_rtp=handle))
+    connect_passthrough_feedback(sender, t)
+    async def run():
+        return [(await sender._next_encoded_frame(None, t)).timestamp for _ in range(3)]
+    assert asyncio.run(run()) == ([3000, 3001, 6000] if enabled else [3000, 2999, 6000])
