@@ -241,7 +241,16 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 .aviso-box { padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(255, 191, 60, .5); background: rgba(255, 191, 60, .07); color: #ffe0a0; font-size: 13.5px; }
 .grupo h3 { margin: 14px 0 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 #inst-itens { max-height: min(60vh, 520px); overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: var(--dim) transparent; }
-.cquadro { margin: 0 0 14px; } .cquadro img { display: block; max-width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); background: #000; min-height: 90px; }
+/* vista do console: seletor e título à esquerda, quadro da tela à direita, métricas abaixo em largura total */
+#vista-console { grid-template-columns: minmax(0, 1fr) minmax(0, 480px); align-content: start; }
+#vista-console > section { grid-column: 1; grid-row: 1; }
+#vista-console #cdetalhe, #vista-console .cview { display: contents; }
+#vista-console .cview > * { grid-column: 1 / -1; }
+#vista-console .cview > .vhead { grid-column: 1; grid-row: 2; align-self: start; }
+#vista-console .cview > .cquadro { grid-column: 2; grid-row: 1 / span 2; align-self: start; margin: 0; }
+.cquadro img { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); background: #000; min-height: 90px; }
+.cquadro .sub { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 900px) { #vista-console { grid-template-columns: 1fr; } #vista-console .cview > .vhead, #vista-console .cview > .cquadro, #vista-console > section { grid-column: 1; grid-row: auto; } }
 .item { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .item:first-of-type { border-top: 0; }
 .item .ic { width: 18px; height: 18px; border-radius: 50%; margin-top: 2px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0b0918; background: var(--dim); }
