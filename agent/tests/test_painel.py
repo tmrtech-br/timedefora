@@ -12,6 +12,13 @@ import pytest
 from painel import logs, server, services
 
 
+@pytest.fixture(autouse=True)
+def _sem_memoria_de_sessao():
+    services._vistos.clear()
+    yield
+    services._vistos.clear()
+
+
 # --- registro -------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize('line,level', [
     ('07:16:00 [INFO] tudo certo', 'info'),

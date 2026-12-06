@@ -236,9 +236,31 @@ def _menu_item(name: str, linked: bool, live: dict | None) -> dict:
             'idade_s': (live or {}).get('idade_s'), 'dados': data if live else None}
 
 
+_vistos: dict[str, tuple[float, dict]] = {}
+_vistos_lock = threading.Lock()
+SESSION_GRACE_S = 45.0
+
+
+def _com_memoria(rows: dict[str, dict]) -> dict[str, dict]:
+    """Uma leitura do registro que falha ou chega atrasada (registro grande, agente sob carga) fazia o console sumir
+    do painel e voltar. Guarda a última medição de cada console e a mantém por SESSION_GRACE_S depois de vista."""
+    now = time.monotonic()
+    out = dict(rows)
+    with _vistos_lock:
+        for key, row in rows.items():
+            if row['age_s'] <= SESSION_RECENT_S:
+                _vistos[key] = (now - row['age_s'], row)
+        for key, (seen, row) in list(_vistos.items()):
+            if now - seen > SESSION_GRACE_S:
+                _vistos.pop(key, None)
+            elif key not in out or out[key]['age_s'] > SESSION_RECENT_S:
+                out[key] = {**row, 'age_s': min(now - seen, SESSION_RECENT_S)}
+    return out
+
+
 def session_state() -> dict:
     """Consoles com vídeo sendo enviado agora (medição de vídeo com até 25 s) e os cadastrados no agente."""
-    rows = logs.video_metrics_by_console(agent_log())
+    rows = _com_memoria(logs.video_metrics_by_console(agent_log()))
     linked = linked_consoles()
     sessions = []
     for key, row in sorted(rows.items(), key=lambda kv: kv[1]['age_s']):
