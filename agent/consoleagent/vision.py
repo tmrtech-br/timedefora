@@ -88,6 +88,24 @@ def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
     return False
 
 
+# Palavras de alerta que também aparecem em falas e tutoriais de jogos ("Tá vendo o aviso?").
+# Num diálogo de sistema elas ficam em linha curta (título); em frase longa são texto do jogo.
+PS5_NARRATIVE_WORDS = ('aviso', 'warning', 'erro', 'error', 'atencao', 'attention')
+PS5_NARRATIVE_MAX_WORDS = 4
+
+
+def ps5_mask_narrative_words(lines: list[str]) -> list[str]:
+    """Tira as palavras de alerta ambíguas das linhas longas; linhas curtas (títulos de diálogo) ficam intactas."""
+    pattern = re.compile(r'(?<!\w)(?:' + '|'.join(PS5_NARRATIVE_WORDS) + r')(?!\w)')
+    out = []
+    for line in lines:
+        norm = normalize(line)
+        if len(norm.split()) > PS5_NARRATIVE_MAX_WORDS and pattern.search(norm):
+            line = pattern.sub(' ', norm)
+        out.append(line)
+    return out
+
+
 def ps5_cloud_without_connection_notice(lines: list[str]) -> list[str]:
     """Remove só frases completas do aviso, para observação passiva pós-abertura.
 
