@@ -296,3 +296,41 @@ def test_enabled_app_starts_and_stops_watchdog(tmp_path):
         assert 'loop-watchdog' in {t.name for t in threading.enumerate()}
     assert 'loop-watchdog' not in {t.name for t in threading.enumerate()}
     assert [r['ev'] for r in records(tmp_path)] == ['start', 'stop']
+
+
+def test_cooldown_counts_suppressed_incident_and_dumps_severe_one(tmp_path):
+    async def main():
+        w = quick(tmp_path, cooldown=30.0).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)                 # capturado (incidente 1)
+        await asyncio.sleep(.15)
+        blocker_sleep(1.2)                # dentro do cooldown: contado, suprimido, 1 captura a 1 s
+        await asyncio.sleep(.15)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.incidents == 1
+    assert w.total == 2 and w.suppressed == 1
+    assert w.max_duration_ms >= 1000
+    recs = records(tmp_path)
+    sup = [r for r in recs if r['ev'] == 'incidente_suprimido']
+    assert len(sup) == 1 and sup[0]['motivo'] == 'cooldown' and sup[0]['duracao_ms'] >= 1000
+    assert [r for r in recs if r['ev'] == 'dump' and r['alvo_ms'] == 1000]
+    stop = [r for r in recs if r['ev'] == 'stop'][0]
+    assert stop['total'] == 2 and stop['suppressed'] == 1 and stop['max_duration_ms'] >= 1000
+
+
+def test_suppressed_incident_does_not_extend_cooldown(tmp_path):
+    async def main():
+        w = quick(tmp_path, cooldown=.5).start(asyncio.get_running_loop())
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)                 # capturado
+        await asyncio.sleep(.1)
+        blocker_sleep(.3)                 # suprimido (cooldown de .5 s ainda ativo)
+        await asyncio.sleep(.8)           # cooldown vence contando so do incidente capturado
+        blocker_sleep(.3)                 # volta a ser capturado
+        await asyncio.sleep(.15)
+        w.stop()
+        return w
+    w = run(main())
+    assert w.total == 3 and w.incidents == 2 and w.suppressed == 1

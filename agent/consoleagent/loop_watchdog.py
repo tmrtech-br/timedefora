@@ -39,7 +39,11 @@ class LoopWatchdog:
         self.extra_dump_at = tuple(extra_dump_at)
         self.max_incidents, self.cooldown, self.max_bytes = int(max_incidents), float(cooldown), int(max_bytes)
         self.context_fn = context_fn
-        self.incidents = 0
+        self.incidents = 0             # incidentes com captura detalhada (limitados por max_incidents/cooldown)
+        self.total = 0                 # TODOS os incidentes detectados, inclusive os sem captura
+        self.suppressed = 0
+        self.max_duration_ms = 0
+        self.total_duration_ms = 0
         self.active = False
         self.capped = False
         self._beat_at = 0.0
@@ -111,7 +115,9 @@ class LoopWatchdog:
         if f is not None:
             try:
                 if not self.capped:
-                    f.write((json.dumps({'ev': 'stop', 'incidents': self.incidents}) + '\n').encode())
+                    f.write((json.dumps({'ev': 'stop', 'incidents': self.incidents, 'total': self.total,
+                                         'suppressed': self.suppressed, 'max_duration_ms': self.max_duration_ms,
+                                         'total_duration_ms': self.total_duration_ms}) + '\n').encode())
             except Exception:
                 pass
             finally:
@@ -178,6 +184,8 @@ class LoopWatchdog:
         done = set()
         peak = 0.0
         last_poll = time.monotonic()
+        quiet = None                   # motivo da supressao do incidente em curso (sem captura detalhada)
+        quiet_dumped = False
         while not self._stop.wait(self.poll):
             now = time.monotonic()
             gap, last_poll = now - last_poll, now
@@ -185,8 +193,16 @@ class LoopWatchdog:
             if start is None:
                 if age < self.threshold:
                     continue
+                # A contagem NUNCA e suprimida; so a captura detalhada obedece a limite e cooldown.
+                self.total += 1
                 if self.incidents >= self.max_incidents or now - self._last_end < self.cooldown:
+                    quiet = 'limite' if self.incidents >= self.max_incidents else 'cooldown'
+                    quiet_dumped = False
+                    self.suppressed += 1
+                    start, peak, done = now - age, age, set()
+                    self.active = True
                     continue
+                quiet = None
                 self.incidents += 1
                 start, peak, done = now - age, age, {0.0}
                 self.active = True
@@ -203,12 +219,26 @@ class LoopWatchdog:
             peak = max(peak, age)
             if age < self.threshold:
                 end = time.monotonic()
-                overlap = [(round(s - start, 3), g, round(d * 1000, 1), c) for s, g, d, c in list(self._gc)
-                           if s + d >= start and s <= end]
-                self._write({'ev': 'incidente_fim', 'n': self.incidents, 'duracao_ms': int((end - start) * 1000),
-                             'pico_idade_ms': int(peak * 1000), 'gc_no_periodo': overlap})
-                self._last_end = end
-                self.active, start = False, None
+                duration_ms = int((end - start) * 1000)
+                self.max_duration_ms = max(self.max_duration_ms, duration_ms)
+                self.total_duration_ms += duration_ms
+                if quiet is not None:
+                    self._write({'ev': 'incidente_suprimido', 'motivo': quiet, 'total': self.total,
+                                 'duracao_ms': duration_ms, 'pico_idade_ms': int(peak * 1000)})
+                else:
+                    overlap = [(round(s - start, 3), g, round(d * 1000, 1), c) for s, g, d, c in list(self._gc)
+                               if s + d >= start and s <= end]
+                    self._write({'ev': 'incidente_fim', 'n': self.incidents, 'duracao_ms': duration_ms,
+                                 'pico_idade_ms': int(peak * 1000), 'gc_no_periodo': overlap})
+                if quiet is None:
+                    self._last_end = end        # so incidentes capturados reiniciam o cooldown
+                self.active, start, quiet = False, None, None
+                continue
+            if quiet is not None:
+                # Incidente grave durante o cooldown: uma unica captura (a 1 s) para nao perder a pilha.
+                if quiet == 'cooldown' and not quiet_dumped and age >= 1.0:
+                    quiet_dumped = True
+                    self._dump(self.incidents, 1000, age)
                 continue
             for mark in self.extra_dump_at:
                 if age >= mark and mark not in done:
