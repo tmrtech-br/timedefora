@@ -441,7 +441,10 @@ class WebRtcHub:
                  video_h264_passthrough_low_seconds: float = 3.0,
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
                  video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
-                 video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False):
+                 video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
+                 performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None):
+        self.performance_diagnostics_enabled = performance_diagnostics_enabled
+        self.performance_diagnostics_dir = performance_diagnostics_dir
         self.video_diagnostics_enabled = video_diagnostics_enabled
         self.video_frame_driven_enabled = video_frame_driven_enabled
         self.ice = ice_servers or DEFAULT_ICE
@@ -486,11 +489,34 @@ class WebRtcHub:
         pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
         self.peers[console_id] = entry
+        performance = None
+        if self.performance_diagnostics_enabled:
+            from .perf_diagnostics import start_performance
+            from .config import DEFAULT_PATH
+            receiver = getattr(link, 'receiver', None)
+            platform = str(getattr(link, '_video_platform', None) or
+                           getattr(getattr(receiver, '_session', None), 'type', '')).lower()
+            performance = start_performance(True, self.performance_diagnostics_dir or DEFAULT_PATH.parent / 'diagnostics',
+                platform, asyncio.get_running_loop(), receiver, flags={
+                    'native_ctr': bool(getattr(link, '_native_ctr', False)),
+                    'fec': bool(getattr(link, '_fec_enabled', True)),
+                    'passthrough': self.experimental_h264_passthrough,
+                    'frame_driven': self.video_frame_driven_enabled,
+                    'video_diagnostics': self.video_diagnostics_enabled,
+                    'prefer_h264': self.prefer_h264, 'limit_bitrate': self.video_h264_limit_bitrate,
+                    'audio': self.audio, 'hardware_nvenc': self.video_h264_hardware == 'nvenc',
+                    'hardware_qsv': self.video_h264_hardware == 'qsv'})
+            entry['performance'] = performance
+            if performance is not None:
+                controller = getattr(link, '_controller', None) or getattr(getattr(link, 'device', None), 'controller', None)
+                if controller is not None:
+                    performance.attach_controller(controller)
         if on_input is not None:
             import json
             from remoteplay.media.webrtc_control import ControlChannel
             trace = _control_trace_for_link(link)
-            entry['control'] = ControlChannel(on_input, control_trace=trace).start()
+            control_options = {'performance': performance} if performance is not None else {}
+            entry['control'] = ControlChannel(on_input, control_trace=trace, **control_options).start()
             @pc.on('datachannel')
             def _datachannel(channel):
                 if channel.label != 'locaplay-controls':
@@ -515,6 +541,8 @@ class WebRtcHub:
                             channel.send(json.dumps({'pong': int(stamp)}))
                         return
                     entry['control'].submit(payload)
+                    if performance is not None:
+                        performance.safe('maximum', 'control_buffered_max_bytes', getattr(channel, 'bufferedAmount', None))
                     if entry['control'].closed:
                         channel.close()
 
@@ -545,7 +573,12 @@ class WebRtcHub:
         # O método consulta o receiver atual; nunca retransmitir o último quadro de um link morto.
         # Repasse H.264 prende o receiver: o cliente refaz a oferta ao mudar video_generation.
         diagnostics = None
-        if self.video_diagnostics_enabled:
+        if performance is not None:
+            diagnostics = performance
+            attach = getattr(getattr(link, 'receiver', None), 'attach_performance', None)
+            if attach is not None:
+                attach(performance)
+        elif self.video_diagnostics_enabled:
             from .media_telemetry import VideoDiagnostics, report_video_diagnostics
             diagnostics = getattr(link, 'video_diagnostics', None)
             if diagnostics is None:
@@ -576,6 +609,9 @@ class WebRtcHub:
         metrics = VideoTelemetry()
         metrics.source = decoded.source_metrics
         metrics.diagnostics = diagnostics
+        if performance is not None:
+            metrics.performance = performance
+            performance._sender = video_sender
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
         if ps5_h264:
@@ -635,6 +671,8 @@ class WebRtcHub:
                 guard_track(a, media_allowed)
                 entry['audio'] = a
                 audio_sender = pc.addTrack(a)
+                if performance is not None:
+                    performance.audio_sender = audio_sender
                 guard_transport(audio_sender.transport, media_allowed)
                 note += ' e áudio'
             else:
@@ -658,6 +696,8 @@ class WebRtcHub:
         elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':
             warning = 'Limitado a 30 FPS: a captura do chiaki-ng não aplica a configuração de 60 FPS.'
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
+        if performance is not None:
+            await performance.network_sample()
         if observed:
             family = offer.get('device_family')
             if family not in ('ios', 'android', 'desktop'):
@@ -673,6 +713,8 @@ class WebRtcHub:
         e = self.peers.get(console_id)
         if not e or (session_id and e['session_id'] != session_id):
             return
+        if e.get('performance') is not None:
+            e['performance'].close()
         if e.get('video_diagnostics_task') is not None:
             e['video_diagnostics_task'].cancel()
         if e.get('telemetry') is not None:

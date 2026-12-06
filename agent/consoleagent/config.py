@@ -45,6 +45,8 @@ class AgentConfig:
     video_max_width: int = 1280                # largura máxima enviada (menos = menos banda e CPU)
     video_max_kbps: int = 6000                 # teto da taxa de vídeo ao navegador (o navegador regula abaixo disso)
     video_diagnostics_enabled: bool = False   # MEL-0081: video only, independent of control trace
+    performance_diagnostics_enabled: bool = False
+    performance_diagnostics_dir: str | None = None
     video_frame_driven_enabled: bool = False  # MEL-0082: envia o quadro quando chega do console
     experimental_h264_passthrough: bool = False
     video_h264_passthrough_tolerant_enabled: bool = False
@@ -90,6 +92,16 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if type(cfg.performance_diagnostics_enabled) is not bool:
+        raise ConfigError('performance_diagnostics_enabled deve ser booleano.')
+    if cfg.performance_diagnostics_dir is not None and (
+            not isinstance(cfg.performance_diagnostics_dir, str)
+            or not cfg.performance_diagnostics_dir.strip()
+            or '\0' in cfg.performance_diagnostics_dir):
+        raise ConfigError('performance_diagnostics_dir deve ser um caminho ou null.')
+    # Resolve against the actual config file, including LOCAPLAY_AGENT_CONFIG.
+    if cfg.performance_diagnostics_enabled and cfg.performance_diagnostics_dir is None:
+        cfg.performance_diagnostics_dir = str(p.resolve().parent / 'diagnostics')
     if type(cfg.remoteplay_idr_on_loss_enabled) is not bool:
         raise ConfigError('remoteplay_idr_on_loss_enabled deve ser booleano.')
     if type(cfg.remoteplay_fec_enabled) is not bool:
