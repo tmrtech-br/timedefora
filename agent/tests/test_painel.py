@@ -379,3 +379,24 @@ def test_session_state_menu_lists_linked_and_unlinked(tmp_path, monkeypatch):
     assert menu['PS5-481']['estado'] == 'sessao' and menu['PS5-481']['alerta'] and menu['PS5-481']['cadastrado']
     assert menu['TESTE']['estado'] == 'livre' and menu['TESTE']['dados'] is None
     assert menu['zz-outro']['estado'] == 'sessao' and not menu['zz-outro']['cadastrado'] and not menu['zz-outro']['alerta']
+
+
+def test_observe_detects_drop_return_restart_and_flapping(monkeypatch):
+    monkeypatch.setattr(services, '_history', {})
+    assert services.observe('x', 100.0, now=1000)['ultimo'] is None
+    assert services.observe('x', 100.0, now=1010)['ultimo'] is None
+    r = services.observe('x', None, now=1020)
+    assert r['ultimo'] == {'tipo': 'queda', 'ha_s': 0}
+    assert services.observe('x', 1030.0, now=1040)['ultimo']['tipo'] == 'volta'
+    r = services.observe('x', 1100.0, now=1200)
+    assert r['ultimo'] == {'tipo': 'reinicio', 'ha_s': 0} and r['recentes'] == 2 and not r['instavel']
+    r = services.observe('x', 1300.0, now=1300)
+    assert r['recentes'] == 3 and r['instavel']
+    r = services.observe('x', 1300.0, now=1300 + services.FLAP_WINDOW_S + 5)
+    assert r['recentes'] == 0 and not r['instavel'] and r['ultimo']['tipo'] == 'reinicio'
+
+
+def test_observe_first_sight_of_stopped_service_is_not_an_event(monkeypatch):
+    monkeypatch.setattr(services, '_history', {})
+    assert services.observe('y', None, now=5)['ultimo'] is None
+    assert services.observe('y', None, now=9)['ultimo'] is None

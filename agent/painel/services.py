@@ -114,8 +114,35 @@ def _usage(procs: list[psutil.Process]) -> dict:
         except (psutil.Error, OSError):
             continue
     cores = psutil.cpu_count() or 1
-    return {'pids': pids, 'cpu_pct': round(cpu / cores, 1), 'ram_mb': round(ram / 1048576, 1),
+    return {'pids': pids, 'cpu_pct': round(cpu / cores, 1), 'ram_mb': round(ram / 1048576, 1), 'inicio': started,
             'uptime_s': int(time.time() - started) if started else None}
+
+
+_history: dict[str, dict] = {}
+FLAP_WINDOW_S = 1800
+FLAP_LIMIT = 3
+
+
+def observe(service: str, started: float | None, now: float | None = None) -> dict:
+    """Acompanha, enquanto o painel está aberto no computador, quando o serviço caiu, voltou ou foi reiniciado.
+
+    Guarda só na memória (nada vai para o disco). `started` é a hora de início do processo: mudou, houve reinício.
+    """
+    now = time.time() if now is None else now
+    h = _history.setdefault(service, {'inicio': started, 'eventos': []})
+    before = h['inicio']
+    if before is not None and started is None:
+        h['eventos'].append({'tipo': 'queda', 'em': now})
+    elif before is None and started is not None and h['eventos']:
+        h['eventos'].append({'tipo': 'volta', 'em': now})
+    elif before is not None and started is not None and abs(started - before) > 1:
+        h['eventos'].append({'tipo': 'reinicio', 'em': now})
+    h['inicio'] = started
+    h['eventos'] = [e for e in h['eventos'] if now - e['em'] <= 86400][-50:]
+    last = h['eventos'][-1] if h['eventos'] else None
+    recent = sum(1 for e in h['eventos'] if e['tipo'] in ('queda', 'reinicio') and now - e['em'] <= FLAP_WINDOW_S)
+    return {'ultimo': {'tipo': last['tipo'], 'ha_s': int(now - last['em'])} if last else None,
+            'recentes': recent, 'instavel': recent >= FLAP_LIMIT}
 
 
 def _tunnel_detail() -> str:
@@ -159,6 +186,9 @@ def service_state(service: str) -> dict:
             state, detail = 'parado', 'O túnel está parado: o site não alcança este computador.'
         else:
             state, detail = 'rodando', _tunnel_detail()
+    info['historico'] = observe(service, info.get('inicio'))
+    if info['historico']['instavel'] and state == 'rodando':
+        state, detail = 'atencao', f"Reiniciou ou caiu {info['historico']['recentes']} vezes nos últimos 30 min. Veja o registro."
     info['estado'] = state
     info['detalhe'] = detail
     return info

@@ -66,6 +66,8 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .pill.parado { color: #ffb3ba; border-color: rgba(255, 75, 92, .5); } .pill.parado::before { background: var(--red); }
 .pill.sem_resposta, .pill.atencao { color: #ffe0a0; border-color: rgba(255, 191, 60, .5); } .pill.sem_resposta::before, .pill.atencao::before { background: var(--amber); }
 .svc .detalhe { margin: 0; font-size: 13px; color: var(--text); flex: 1; min-height: 2.9em; }
+.hist { margin: 0; font-size: 12.5px; color: var(--muted); min-height: 1.3em; }
+.hist.alerta { color: var(--amber); }
 .nums { display: flex; gap: 18px; margin: 0; padding: 10px 0 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 .nums dd { margin: 0; }
 .nums dt { font-weight: 400; }
@@ -391,6 +393,7 @@ function montarServicos() {
     el.innerHTML = `<header><div><h2></h2><p class="uso"></p></div><span class="pill"></span></header>
       <p class="detalhe"></p>
       <dl class="nums"><div><dt>Processador</dt><dd data-k="cpu">—</dd></div><div><dt>Memória</dt><dd data-k="ram">—</dd></div><div><dt>Ligado há</dt><dd data-k="up">—</dd></div></dl>
+      <p class="hist" data-k="hist"></p>
       <div class="actions">
         <button class="btn sm primary" data-a="iniciar"><svg class="i"><use href="#i-play"/></svg>Iniciar</button>
         <button class="btn sm" data-a="reiniciar"><svg class="i"><use href="#i-restart"/></svg>Reiniciar</button>
@@ -410,6 +413,9 @@ function pintarServicos(lista) {
     $('[data-k=cpu]', el).textContent = s.pids.length ? fmt(s.cpu_pct) + ' %' : '—';
     $('[data-k=ram]', el).textContent = s.pids.length ? fmt(s.ram_mb, 0) + ' MB' : '—';
     $('[data-k=up]', el).textContent = tempoLigado(s.uptime_s);
+    const hist = $('[data-k=hist]', el), h = s.historico || {};
+    hist.className = 'hist' + (h.instavel ? ' alerta' : '');
+    hist.textContent = !h.ultimo ? 'Sem quedas desde que o painel abriu.' : ({ queda: 'Caiu há ', volta: 'Voltou há ', reinicio: 'Reiniciou há ' }[h.ultimo.tipo] || '') + tempoLigado(h.ultimo.ha_s) + (h.recentes > 1 ? ` · ${h.recentes} em 30 min` : '') + '.';
     const rodando = s.pids.length > 0;
     el.querySelector('[data-a=iniciar]').disabled = ocupado || rodando;
     el.querySelector('[data-a=reiniciar]').disabled = ocupado;
@@ -599,12 +605,13 @@ function pintar(e) {
   estado = e;
   const r = $('#summary'); r.className = 'summary ' + e.resumo.nivel; $('#summary-text').textContent = e.resumo.texto;
   $('#stamp').textContent = 'Atualizado às ' + e.em;
+  document.title = (e.resumo.nivel === 'ok' ? '' : (e.resumo.nivel === 'erro' ? '⛔ ' : '⚠ ') + e.resumo.texto + ' · ') + 'Time de Fora';
   pintarServicos(e.servicos); pintarSessao(e.sessao); pintarPc(e.sistema); pintarMenu(consolesDe(e)); pintarVistaConsole();
 }
 async function atualizar() {
   if (document.visibilityState !== 'visible') return;
   try { pintar(await api('/api/estado')); }
-  catch { const r = $('#summary'); r.className = 'summary erro'; $('#summary-text').textContent = 'O painel perdeu a conexão com o programa local. Abra o painel de novo pelo atalho.'; }
+  catch { document.title = '⛔ Painel sem conexão · Time de Fora'; const r = $('#summary'); r.className = 'summary erro'; $('#summary-text').textContent = 'O painel perdeu a conexão com o programa local. Abra o painel de novo pelo atalho.'; }
 }
 
 /* ---- ações ---- */
