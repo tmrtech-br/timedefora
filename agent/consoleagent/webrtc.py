@@ -359,11 +359,14 @@ def make_audio_track():
 
 
 def connect_passthrough_feedback(sender, track):
-    from aiortc.rtp import RTCP_PSFB_APP, RtcpPsfbPacket, unpack_remb_fci
+    from aiortc.rtp import (RTCP_PSFB_APP, RTCP_PSFB_PLI, RTCP_RTPFB_NACK,
+                           RtcpPsfbPacket, RtcpRrPacket, RtcpSrPacket, RtcpRtpfbPacket,
+                           unpack_remb_fci)
     from remoteplay.media.encoded_h264 import log_repasse
 
     handle_feedback = sender._handle_rtcp_packet
     send_keyframe = sender._send_keyframe
+    track.on_fallback_frame = send_keyframe
 
     def keyframe():
         if not track.fallback:
@@ -371,7 +374,18 @@ def connect_passthrough_feedback(sender, track):
         send_keyframe()
 
     async def feedback(packet):
-        if not track.fallback and isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_APP:
+        if getattr(track, 'tolerant_enabled', False):
+            if isinstance(packet, (RtcpRrPacket, RtcpSrPacket)):
+                if any(r.ssrc == sender._ssrc and r.fraction_lost > 0 for r in packet.reports):
+                    track.report_damage('perda')
+            elif (isinstance(packet, RtcpRtpfbPacket) and packet.fmt == RTCP_RTPFB_NACK
+                  and packet.media_ssrc == sender._ssrc and packet.lost):
+                track.report_damage('nack')
+            elif (isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_PLI
+                  and packet.media_ssrc == sender._ssrc):
+                track.report_damage('pli')
+        if ((not track.fallback or getattr(track, 'tolerant_enabled', False))
+                and isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_APP):
             try:
                 bitrate, ssrcs = unpack_remb_fci(packet.fci)
             except ValueError:
@@ -387,10 +401,16 @@ def connect_passthrough_feedback(sender, track):
     next_frame = getattr(sender, '_next_encoded_frame', None)
     if next_frame is not None:
         installed = False
+        last_timestamp = -1
 
         async def observed_frame(codec, source_track):
-            nonlocal installed
+            nonlocal installed, last_timestamp
             result = await next_frame(codec, source_track)
+            if getattr(track, 'tolerant_enabled', False) and result and result.payloads:
+                # libx264 rounds input PTS to its frame clock; Packet uses 90 kHz.
+                # Keep that rounding from moving RTP backwards at a mode change.
+                result.timestamp = max(last_timestamp + 1, result.timestamp)
+                last_timestamp = result.timestamp
             if not installed and not track.fallback and result and result.payloads:
                 # BUNDLE pode trocar o transporte durante a negociação da oferta.
                 transport = sender.transport
@@ -417,6 +437,8 @@ class WebRtcHub:
 
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
+                 video_h264_passthrough_tolerant_enabled: bool = False,
+                 video_h264_passthrough_low_seconds: float = 3.0,
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
                  video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False):
@@ -425,6 +447,8 @@ class WebRtcHub:
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
+        self.video_h264_passthrough_tolerant_enabled = video_h264_passthrough_tolerant_enabled
+        self.video_h264_passthrough_low_seconds = video_h264_passthrough_low_seconds
         self.video_h264_preset = video_h264_preset
         self.video_h264_hardware = video_h264_hardware
         self.video_h264_limit_bitrate = video_h264_limit_bitrate
@@ -541,6 +565,8 @@ class WebRtcHub:
             log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
         if encoded is not None:
+            if self.video_h264_passthrough_tolerant_enabled:
+                encoded.configure_tolerance(True, self.video_h264_passthrough_low_seconds)
             encoded.video_diagnostics = diagnostics
             guard_track(encoded, media_allowed)
         entry['video'] = encoded or decoded

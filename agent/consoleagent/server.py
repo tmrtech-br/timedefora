@@ -86,6 +86,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+        video_h264_passthrough_tolerant_enabled=cfg.video_h264_passthrough_tolerant_enabled,
+        video_h264_passthrough_low_seconds=cfg.video_h264_passthrough_low_seconds,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
         video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
