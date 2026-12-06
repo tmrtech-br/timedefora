@@ -535,7 +535,7 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
     Nunca usa o PS curto/âncora Novidades/fallback por posição do PS4. Jogo,
     perfil ou diálogo desconhecido exige voltar manualmente à tela inicial.
     """
-    from .vision import (ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED,
+    from .vision import (ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED, ps5_mask_narrative_words,
                          PS5_ROW_END_APPS)
     from .screen_guard import classify_screen
 
@@ -585,7 +585,7 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
                 return False
             if ps5_screen(image, focus, lines) != 'other':
                 return False
-            if any(word in normalize(' '.join(lines)) for word in PS5_HOME_BLOCKED):
+            if any(word in normalize(' '.join(ps5_mask_narrative_words(lines))) for word in PS5_HOME_BLOCKED):
                 return False
             kind = classify_screen(lines, target)
             return kind == 'JOGO_ESPERADO' if safe_screen else kind != 'TELA_DE_SISTEMA'
@@ -678,7 +678,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                           verify_profile=None, require_name=False, diagnostic=None):
     """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
     from .vision import (focused_name, read_text, ps5_screen, normalize,
-                         PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice)
+                         PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice, ps5_mask_narrative_words)
     from .screen_guard import SYSTEM_PHRASES, classify_screen
 
     def reject(reason, image=None):
@@ -709,6 +709,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         focus, lines = focused_name(image, 'PS5'), read_text(image)
         observation_lines = ps5_cloud_without_connection_notice(lines)
         has_notice = observation_lines != lines
+        observation_lines = ps5_mask_narrative_words(observation_lines)
         text = normalize(' '.join(observation_lines))
         if (ps5_screen(image, focus, lines) != 'other'
                 or (has_notice and ps5_screen(image, focus, observation_lines) != 'other')):
@@ -820,7 +821,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
 def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, clock,
                  progress, tile, settle, app_timeout, screen_timeout, detect, references,
                  safe_screen=False, verify_profile=None):
-    from .vision import (ps5_screen, normalize, PS5_HOME_BLOCKED,
+    from .vision import (ps5_screen, normalize, PS5_HOME_BLOCKED, ps5_mask_narrative_words,
                          ps5_game_title_matches, match_score, MATCH_THRESHOLD)
     from .screen_guard import classify_screen
     from PIL import ImageStat
@@ -878,7 +879,7 @@ def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, cl
             image, focus, lines, waited = _ps5_read_screen(screen, sleep, clock)
             deadline += waited
             last_image = image
-            text = normalize(' '.join(lines))
+            text = normalize(' '.join(ps5_mask_narrative_words(lines)))
             clean = (image is not None and frame_ok()
                      and ps5_screen(image, focus, lines) == 'other'
                      and not any(word in text for word in PS5_HOME_BLOCKED)
