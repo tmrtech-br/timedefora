@@ -921,10 +921,11 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
             if end - start >= timedelta(minutes=1):
                 info['scheduled_windows'].append({'starts_at': start.isoformat(), 'ends_at': end.isoformat()})
-        q = public_queue(conn, c['id'], viewer_id)
+        full_q = public_queue(conn, c['id'], viewer_id)
+        q = public_queue(conn, c['id'], viewer_id, game_id=game['id'])
         info['queue'] = q
         info['queue_size'] = len(q)
-        info['playing_now'] = next((x['username'] for x in q if x['status'] == 'playing'), None)
+        info['playing_now'] = next((x['username'] for x in full_q if x['status'] == 'playing'), None)
         if cur:
             remaining = int((cur['ends_at'] - n).total_seconds() // 60)
             info['current_window'] = {'starts_at': cur['starts_at'].isoformat(), 'ends_at': cur['ends_at'].isoformat(),
