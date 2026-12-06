@@ -7,7 +7,7 @@ def _auth(token):
 
 
 def test_fleet_lista_agentes_sem_segredos_e_marca_o_proprio():
-    api, _ = admin_api('chefe-fleet')
+    api, _ = admin_api('chefefleeta')
     a = api.post('/admin/agents', json={'name': 'pc-fleet-a', 'host_name': 'PC-A'}).json()
     b = api.post('/admin/agents', json={'name': 'pc-fleet-b', 'host_name': 'PC-B'}).json()
     assert api.post('/agents/heartbeat', json={'agent_version': '0.2.0'}, headers=_auth(a['agent_token'])).status_code == 200
@@ -26,6 +26,6 @@ def test_fleet_lista_agentes_sem_segredos_e_marca_o_proprio():
 
 
 def test_fleet_exige_token_de_agente_valido():
-    api, _ = admin_api('chefe-fleet2')
+    api, _ = admin_api('chefefleetb')
     assert api.get('/agents/fleet').status_code == 401
     assert api.get('/agents/fleet', headers=_auth('token-que-nao-existe')).status_code == 401
