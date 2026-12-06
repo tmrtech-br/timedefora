@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
-import { summarizeIceDiagnostic } from '@/lib/ice-diagnostics';
+import { collectIceDiagnostic } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import {
@@ -127,22 +127,18 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
       if (readyTimer) clearTimeout(readyTimer);
       const conn = pc.current;
-      const iceState = conn?.iceConnectionState;
-      setIceDiagnostic(summarizeIceDiagnostic(null, iceState));
-      const publishDiagnostic = (report: RTCStatsReport | null) => {
-        const summary = summarizeIceDiagnostic(report, iceState);
+      const finish = (summary: string) => {
+        if (closed) return;
         console.debug('[vídeo ICE]', summary);
-        if (!closed) setIceDiagnostic(summary);
+        setIceDiagnostic(summary);
+        abort.abort();
+        conn?.close();
+        if (terminal) { setPhase('failed'); setError(reason); }
+        else retryLater(reason);
       };
-      // Start collection before closing; never log the raw report or the error.
-      try {
-        if (conn) void conn.getStats().then(publishDiagnostic, () => publishDiagnostic(null));
-        else publishDiagnostic(null);
-      } catch { publishDiagnostic(null); }
-      abort.abort();
-      conn?.close();
-      if (terminal) { setPhase('failed'); setError(reason); }
-      else retryLater(reason);
+      const diagnostic = collectIceDiagnostic(conn, abort.signal);
+      if (typeof diagnostic === 'string') finish(diagnostic);
+      else void diagnostic.then(finish);
     };
     let confirming = false;
     let confirmed = false;
@@ -175,7 +171,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     };
     element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
-      setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning(''); setIceDiagnostic('');
+      setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
+      if (!auto.current) setIceDiagnostic('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
         if (closed || attemptFailed) return;
@@ -247,13 +244,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       }
     })();
     return () => {
+      closed = true;
       abort.abort();
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
       element?.removeEventListener?.('loadeddata', legacyFrame);
       if (readyTimer) clearTimeout(readyTimer);
       if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
-      closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
+      unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
       if (video.current) video.current.srcObject = null;
       controlRef.current = null;
       probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
@@ -344,7 +342,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
             <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
             : phase === 'retrying' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Reconectando ao console…</p>
-              <p className="small">A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa {auto.current} de {MAX_AUTO})</p></>
+              <p className="small">A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa {auto.current} de {MAX_AUTO})</p>
+              {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}</>
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
               {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}

@@ -8,6 +8,28 @@ function count(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+// Bound collection while the peer is still open. Abort only cancels collection;
+// neither rejected errors nor late reports are published.
+export function collectIceDiagnostic(conn: RTCPeerConnection | null, signal: AbortSignal): string | Promise<string> {
+  const iceState = conn?.iceConnectionState;
+  if (!conn || typeof conn.getStats !== 'function' || signal.aborted) return summarizeIceDiagnostic(null, iceState);
+  return new Promise<RTCStatsReport | null>(resolve => {
+    let settled = false;
+    const finish = (value: RTCStatsReport | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      resolve(value);
+    };
+    const cancel = () => finish(null);
+    const timer = setTimeout(cancel, 1500);
+    signal.addEventListener('abort', cancel, { once: true });
+    try { void conn.getStats().then(finish, cancel); }
+    catch { cancel(); }
+  }).then(report => summarizeIceDiagnostic(report, iceState));
+}
+
 export function summarizeIceDiagnostic(report: RTCStatsReport | null, iceState: unknown): string {
   const local = new Set<string>(), remote = new Set<string>();
   let selected: string | undefined;
