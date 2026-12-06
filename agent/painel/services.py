@@ -283,9 +283,30 @@ def console_preview(name: str) -> tuple[int, bytes, str]:
         return 503, b'', 'text/plain'
 
 
+_cpu_lock = threading.Lock()
+_cpu_last: tuple[float, float] | None = None
+
+
+def machine_cpu_pct() -> float:
+    """Uso do processador da máquina desde a última consulta, em %. O psutil guarda a última amostra por thread e
+    este servidor atende cada pedido numa thread nova (sempre 0 %): por isso a amostra fica aqui, compartilhada."""
+    global _cpu_last
+    def sample() -> tuple[float, float]:
+        t = psutil.cpu_times()
+        return sum(t), t.idle
+    with _cpu_lock:
+        prev = _cpu_last
+        if prev is None:
+            prev = sample()
+            time.sleep(0.25)
+        cur = _cpu_last = sample()
+    total = cur[0] - prev[0]
+    return round(max(0.0, min(100.0, (1 - (cur[1] - prev[1]) / total) * 100)), 1) if total > 0 else 0.0
+
+
 def system_state() -> dict:
     vm = psutil.virtual_memory()
-    return {'cpu_pct': psutil.cpu_percent(interval=None), 'ram_pct': vm.percent,
+    return {'cpu_pct': machine_cpu_pct(), 'ram_pct': vm.percent,
             'ram_usada_gb': round((vm.total - vm.available) / 1073741824, 1), 'ram_total_gb': round(vm.total / 1073741824, 1)}
 
 

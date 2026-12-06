@@ -682,6 +682,6 @@ def agentes(ctx: Ctx) -> dict:
         host = str(a.get('host_name') or '')
         out.append({'nome': str(a.get('name') or ''), 'pc': host, 'versao': str(a.get('agent_version') or ''),
                     'estado': str(a.get('status') or ''), 'ultimo_sinal': a.get('last_heartbeat_at'),
-                    'consoles': a.get('consoles'), 'capacidade': a.get('max_simultaneous_consoles'),
+                    'consoles': a.get('consoles'), 'consoles_online': a.get('consoles_online'), 'capacidade': a.get('max_simultaneous_consoles'),
                     'este_pc': bool(a.get('self')), 'nome_pc_diferente': bool(a.get('self') and host and host.lower() != mine)})
     return {'ok': True, 'agentes': out, 'pc': pc}
