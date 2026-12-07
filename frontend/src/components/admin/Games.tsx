@@ -1,7 +1,7 @@
 'use client';
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import TitleCombobox from '@/components/TitleCombobox';
@@ -9,9 +9,52 @@ import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
+import { PLATFORM_SHORT } from '@/lib/format';
 import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
 
-export type Game = Record<string, unknown> & { id: string; slug: string; title: string; status: string; commercial_license_status: string; platform_codes: string[]; genres: string[] };
+export type Game = Record<string, unknown> & {
+  id: string;
+  slug: string;
+  title: string;
+  status: string;
+  commercial_license_status: string;
+  platform_codes: string[];
+  genres: string[];
+  console_names?: string[];
+  owner_names?: string[];
+};
+
+type GameFilters = {
+  q: string;
+  status: string;
+  console: string;
+  platform: string;
+  owner: string;
+  genre: string;
+};
+
+const EMPTY_GAME_FILTERS: GameFilters = {
+  q: '',
+  status: '',
+  console: '',
+  platform: '',
+  owner: '',
+  genre: '',
+};
+
+const GAME_STATUS_FILTER_OPTIONS: [string, string][] = [
+  ['published', 'Publicado'],
+  ['draft', 'Rascunho'],
+  ['pending', 'Pendente'],
+  ['unpublished', 'Despublicado'],
+  ['archived', 'Arquivado'],
+];
+
+function uniqueSorted(values: string[], currentValue: string): string[] {
+  const set = new Set(values.map((v) => v.trim()).filter(Boolean));
+  if (currentValue.trim()) set.add(currentValue.trim());
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
 export const EMPTY_GAME = { slug: '', title: '', short_description: '', description: '', cover_url: '', banner_url: '', trailer_url: '', trailer_licensed: false, age_rating: '',
   release_date: '', requirements: '', min_minutes: 10, max_minutes: 120, featured_manual: false, featured_rank: null as number | null, image_rights_notes: '', stream_rights_allowed: false, is_coming_soon: false, platform_codes: ['PS5'], genres: '' };
 const LIC: Record<string, string> = { not_verified: 'Não verificada', pending: 'Pendente', authorized: 'Autorizada', denied: 'Negada' };
@@ -151,6 +194,8 @@ export default function Games() {
   const { run, msg, busy } = useAction();
   const deletion = useDelete();
   const [requestedGame, setRequestedGame] = useState<string | null>(null);
+  const [filters, setFilters] = useState<GameFilters>(EMPTY_GAME_FILTERS);
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
   const set = (k: string, v: unknown) => setF({ ...f, [k]: v });
   function edit(g: Game) {
     setEditing(g.id);
@@ -166,13 +211,94 @@ export default function Games() {
       platform_codes: g.platform_codes,
     });
   }
-  useEffect(() => { setRequestedGame(new URLSearchParams(window.location.search).get('jogo')); }, []);
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    setRequestedGame(sp.get('jogo'));
+    setFilters({
+      q: sp.get('q') ?? '',
+      status: sp.get('status') ?? '',
+      console: sp.get('console') ?? '',
+      platform: sp.get('sistema') ?? '',
+      owner: sp.get('proprietario') ?? '',
+      genre: sp.get('genero') ?? '',
+    });
+    setFiltersHydrated(true);
+  }, []);
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    const sp = new URLSearchParams(window.location.search);
+    const entries: [string, string][] = [
+      ['q', filters.q.trim()],
+      ['status', filters.status],
+      ['console', filters.console],
+      ['sistema', filters.platform],
+      ['proprietario', filters.owner],
+      ['genero', filters.genre],
+    ];
+    for (const [key, value] of entries) {
+      if (value) sp.set(key, value);
+      else sp.delete(key);
+    }
+    const nextSearch = sp.toString();
+    if (window.location.search.slice(1) !== nextSearch) {
+      window.history.replaceState(null, '', nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname);
+    }
+  }, [filters, filtersHydrated]);
   useEffect(() => {
     if (!requestedGame || !list.data) return;
     const game = list.data.find((item) => item.id === requestedGame);
     if (game) edit(game);
     setRequestedGame(null);
   }, [requestedGame, list.data]);
+
+  const consoleOptions = useMemo(
+    () => uniqueSorted((list.data ?? []).flatMap((g) => g.console_names ?? []), filters.console),
+    [list.data, filters.console],
+  );
+  const platformOptions = useMemo(
+    () => uniqueSorted((list.data ?? []).flatMap((g) => g.platform_codes ?? []), filters.platform),
+    [list.data, filters.platform],
+  );
+  const ownerOptions = useMemo(
+    () => uniqueSorted((list.data ?? []).flatMap((g) => g.owner_names ?? []), filters.owner),
+    [list.data, filters.owner],
+  );
+  const genreOptions = useMemo(
+    () => uniqueSorted((list.data ?? []).flatMap((g) => g.genres ?? []), filters.genre),
+    [list.data, filters.genre],
+  );
+
+  const hasActiveFilters = Boolean(
+    filters.q.trim() || filters.status || filters.console || filters.platform || filters.owner || filters.genre,
+  );
+
+  const filteredGames = useMemo(() => {
+    if (!list.data) return null;
+    const query = filters.q.trim().toLocaleLowerCase('pt-BR');
+    return list.data.filter((g) => {
+      if (query && !g.title.toLocaleLowerCase('pt-BR').includes(query)) return false;
+      if (filters.status) {
+        if (filters.status === 'pending') {
+          if (g.status !== 'pending' && g.commercial_license_status !== 'pending') return false;
+        } else if (g.status !== filters.status) {
+          return false;
+        }
+      }
+      if (filters.console && !(g.console_names ?? []).includes(filters.console)) return false;
+      if (filters.platform && !g.platform_codes.includes(filters.platform)) return false;
+      if (filters.owner && !(g.owner_names ?? []).includes(filters.owner)) return false;
+      if (filters.genre && !g.genres.includes(filters.genre)) return false;
+      return true;
+    });
+  }, [list.data, filters]);
+
+  const resultsLabel = useMemo(() => {
+    if (!list.data || !filteredGames) return '';
+    if (hasActiveFilters) {
+      return `Exibindo ${filteredGames.length} de ${list.data.length} ${list.data.length === 1 ? 'jogo' : 'jogos'}`;
+    }
+    return `${list.data.length} ${list.data.length === 1 ? 'jogo cadastrado' : 'jogos cadastrados'}`;
+  }, [list.data, filteredGames, hasActiveFilters]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Catálogo" title="Jogos" subtitle={imageRights ? 'Cadastro independente de consoles. Venda real exige licença comercial autorizada.'
@@ -205,7 +331,52 @@ export default function Games() {
       {viewing && <Modal title={viewing.title} onClose={() => setViewing(null)} allowEscape>
         <GameSummary game={viewing} />
       </Modal>}
-      <section className="card"><h2>Jogos cadastrados</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Jogo', (g) => g.title],
+      <form className="card stack games-filters" role="search" aria-label="Filtrar jogos" onSubmit={(e) => e.preventDefault()}>
+        <div className="games-filter-grid">
+          <Field label="Buscar por título">
+            <input type="search" placeholder="Título do jogo…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+          </Field>
+          <Field label="Status">
+            <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+              <option value="">Todos</option>
+              {GAME_STATUS_FILTER_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </Field>
+          <Field label="Console">
+            <select value={filters.console} onChange={(e) => setFilters({ ...filters, console: e.target.value })}>
+              <option value="">Todos</option>
+              {consoleOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </Field>
+          <Field label="Sistema">
+            <select value={filters.platform} onChange={(e) => setFilters({ ...filters, platform: e.target.value })}>
+              <option value="">Todos</option>
+              {platformOptions.map((code) => <option key={code} value={code}>{PLATFORM_SHORT[code] ?? code}</option>)}
+            </select>
+          </Field>
+          <Field label="Proprietário">
+            <select value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })}>
+              <option value="">Todos</option>
+              {ownerOptions.map((owner) => <option key={owner} value={owner}>{owner}</option>)}
+            </select>
+          </Field>
+          <Field label="Etiqueta / gênero">
+            <select value={filters.genre} onChange={(e) => setFilters({ ...filters, genre: e.target.value })}>
+              <option value="">Todas</option>
+              {genreOptions.map((genre) => <option key={genre} value={genre}>{genre}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div className="row">
+          <button type="button" className="btn" onClick={() => setFilters(EMPTY_GAME_FILTERS)}>Limpar filtros</button>
+        </div>
+      </form>
+      <section className="card">
+        <div className="spread" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          <h2 style={{ margin: 0 }}>Jogos cadastrados</h2>
+          {resultsLabel && <p className="small muted" role="status" aria-live="polite" style={{ margin: 0 }}>{resultsLabel}</p>}
+        </div>
+        <DataTable limit={5} rows={filteredGames} error={list.error?.message} empty={hasActiveFilters ? 'Nenhum jogo encontrado para os filtros aplicados.' : 'Nenhum jogo cadastrado.'} cols={[['Jogo', (g) => g.title],
         ['Plataformas', (g) => g.platform_codes.join(', ')], ['Status', (g) => <StatusPill status={g.status} />],
         ...(imageRights ? [['Licença', (g: Game) => LIC[g.commercial_license_status]] as [string, (g: Game) => React.ReactNode]] : []),
         ['Demo', (g) => (g.is_demo ? 'sim' : 'não')], ['Em breve', (g) => (g.is_coming_soon ? <span className="pill amber">em breve</span> : 'não')],
