@@ -1,6 +1,8 @@
 """Acesso ao PostgreSQL/Supabase com pool e transações que registram o ator na auditoria."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+import logging
+import time
 from typing import Any, Callable, Iterator
 from uuid import UUID
 
@@ -12,6 +14,9 @@ from psycopg_pool import ConnectionPool
 from ..config import settings
 from .context import actor_id_var, actor_ip_var, request_id_var
 
+log = logging.getLogger(__name__)
+_POOL_WAIT_WARN_MS = 100.0
+
 _pool: ConnectionPool | None = None
 _commit_actions: ContextVar[tuple[psycopg.Connection, list[Callable[[], None]]] | None] = ContextVar(
     'commit_actions', default=None,
@@ -22,7 +27,8 @@ def get_pool() -> ConnectionPool:
     global _pool
     if _pool is None:
         # prepare_threshold=None: compatível com o pooler do Supabase (modo transação).
-        _pool = ConnectionPool(settings.database_url, min_size=1, max_size=10, open=True,
+        max_size = max(1, int(settings.db_pool_max_size))
+        _pool = ConnectionPool(settings.database_url, min_size=1, max_size=max_size, open=True,
                                kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None})
         import atexit
         atexit.register(close_pool)
@@ -40,17 +46,30 @@ def close_pool() -> None:
 def tx(actor_id: str | UUID | None = None) -> Iterator[psycopg.Connection]:
     """Abre transação; define app.actor_id/app.actor_ip/app.request_id para os triggers de auditoria."""
     actions: list[Callable[[], None]] = []
-    with get_pool().connection() as conn:
-        with conn.transaction():
-            conn.execute(
-                "select set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
-                "set_config('app.request_id', %s, true)",
-                (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '', request_id_var.get() or ''))
-            token = _commit_actions.set((conn, actions))
-            try:
-                yield conn
-            finally:
-                _commit_actions.reset(token)
+    pool = get_pool()
+    wait_start = time.monotonic()
+    entered = False
+    try:
+        with pool.connection() as conn:
+            entered = True
+            wait_ms = (time.monotonic() - wait_start) * 1000
+            if wait_ms >= _POOL_WAIT_WARN_MS:
+                log.warning('Espera no pool de conexões: %.1f ms (max_size=%s)', wait_ms, pool.max_size)
+            with conn.transaction():
+                conn.execute(
+                    "select set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
+                    "set_config('app.request_id', %s, true)",
+                    (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '', request_id_var.get() or ''))
+                token = _commit_actions.set((conn, actions))
+                try:
+                    yield conn
+                finally:
+                    _commit_actions.reset(token)
+    except Exception:
+        if not entered:
+            wait_ms = (time.monotonic() - wait_start) * 1000
+            log.warning('Falha ao obter conexão do pool após %.1f ms (max_size=%s)', wait_ms, pool.max_size)
+        raise
     for action in actions:
         action()
 

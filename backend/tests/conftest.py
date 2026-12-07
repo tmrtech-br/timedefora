@@ -91,6 +91,8 @@ def clean(database, monkeypatch):
     with tx() as conn:
         seed.base(conn)
     from app.gamebridge.registry import _ADAPTERS
+    from app.services import scheduling
+    scheduling.clear_availability_cache()
     sim = _ADAPTERS['simulated']
     sim._streams.clear(); sim._revoked.clear(); sim.inputs.clear(); sim.fail_health.clear(); sim.fail_prepare.clear()
     yield

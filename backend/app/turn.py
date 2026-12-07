@@ -137,27 +137,44 @@ def reserve_budget(conn, sid, now, end):
     return True
 
 
-def configuration(conn, sid, session):
-    default = {'ice_servers': settings.webrtc_ice_servers}
+def prepare_configuration(conn, sid, session, now=None) -> bool:
+    """Valida se TURN está habilitado, dentro do teto mensal e dos rate limits antes da chamada externa."""
     if not enabled():
-        return default
-    now = timeutil.now()
+        return False
+    now = now or timeutil.now()
     total = conn.execute('select bytes from turn_usage where month=%s', (_month(now),)).fetchone()
     if total and total['bytes'] >= settings.turn_monthly_limit_gb * 10**9:
         log.warning('Teto mensal TURN atingido; novas credenciais desativadas.')
-        return default
+        return False
     # Limites independentes dos pedidos WebRTC/input: 429 nunca revoga sessão ativa.
     security.rate_limit(f'turn-session:{sid}', settings.turn_cred_rate_per_min, 60)
     security.rate_limit(f'turn-user:{session["user_id"]}', settings.turn_cred_rate_per_min, 60)
+    return True
+
+
+def build_configuration_payload(sid, servers: list, now=None) -> dict:
+    """Monta e criptografa o ticket TURN (cálculo puro, sem conexão de banco)."""
+    now = now or timeutil.now()
+    merged = settings.webrtc_ice_servers + servers
+    ticket = security.encrypt(json.dumps({
+        'sid': str(sid),
+        'expires': (now + timedelta(seconds=settings.turn_credential_ttl_s)).timestamp(),
+        'ice_servers': merged,
+    }))
+    return {'ice_servers': merged, 'turn_ticket': ticket}
+
+
+def configuration(conn, sid, session):
+    default = {'ice_servers': settings.webrtc_ice_servers}
+    now = timeutil.now()
+    if not prepare_configuration(conn, sid, session, now):
+        return default
     servers = fetch_servers()
     if not servers:
         return default
     if not reserve_budget(conn, sid, now, session['contract_ends_at'] + timedelta(seconds=settings.turn_credential_ttl_s)):
         return default
-    servers = settings.webrtc_ice_servers + servers
-    ticket = security.encrypt(json.dumps({'sid': str(sid), 'expires': (now + timedelta(seconds=settings.turn_credential_ttl_s)).timestamp(),
-                                          'ice_servers': servers}))
-    return {'ice_servers': servers, 'turn_ticket': ticket}
+    return build_configuration_payload(sid, servers, now)
 
 
 def offer_servers(sid, ticket):

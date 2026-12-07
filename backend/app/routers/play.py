@@ -45,6 +45,36 @@ class ReservationIn(BaseModel):
     date: DateType | None = None
 
 
+_RESERVATION_FIELDS = (
+    'id', 'code', 'status', 'mode', 'minutes', 'starts_at', 'ends_at', 'price_cents', 'discount_cents',
+    'total_cents', 'hold_expires_at', 'confirmed_at', 'cancel_reason', 'resolution_notes', 'created_at',
+    'client_network_test',
+)
+
+
+def _build_reservation_view(
+    r: dict,
+    game: dict | None,
+    console_name: str,
+    queue: dict | None,
+    session: dict | None,
+    payment: dict | None,
+    cancellation_request: dict | None,
+    server_time: str,
+) -> dict:
+    out = jsonable({k: r[k] for k in _RESERVATION_FIELDS})
+    out.update({
+        'game': jsonable(game),
+        'console_name': console_name,
+        'queue': jsonable(queue),
+        'session': jsonable(session),
+        'payment': jsonable(payment),
+        'cancellation_request': jsonable(cancellation_request),
+        'server_time': server_time,
+    })
+    return out
+
+
 def _reservation_view(conn, r: dict) -> dict:
     g = one(conn, 'select title, slug, cover_url from games where id=%s', (r['game_id'],))
     c = one(conn, 'select name from consoles where id=%s', (r['console_id'],))
@@ -52,12 +82,7 @@ def _reservation_view(conn, r: dict) -> dict:
     s = one(conn, 'select id, status from game_sessions where reservation_id=%s', (r['id'],))
     pay = one(conn, "select id, status, method, checkout_url, provider from payments where reservation_id=%s order by created_at desc limit 1", (r['id'],))
     cr = one(conn, "select status, decision_notes from cancellation_requests where reservation_id=%s order by created_at desc limit 1", (r['id'],))
-    out = jsonable({k: r[k] for k in ('id', 'code', 'status', 'mode', 'minutes', 'starts_at', 'ends_at', 'price_cents', 'discount_cents',
-                                      'total_cents', 'hold_expires_at', 'confirmed_at', 'cancel_reason', 'resolution_notes', 'created_at',
-                                      'client_network_test')})
-    out.update({'game': jsonable(g), 'console_name': c['name'], 'queue': jsonable(q), 'session': jsonable(s), 'payment': jsonable(pay),
-                'cancellation_request': jsonable(cr), 'server_time': timeutil.now().isoformat()})
-    return out
+    return _build_reservation_view(r, g, c['name'], q, s, pay, cr, timeutil.now().isoformat())
 
 
 @router.post('/reservations', status_code=201)
@@ -74,11 +99,61 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
 @router.get('/me/reservations')
 def my_reservations(p: Principal = Depends(current_user), scope: str = 'all'):
     with tx() as conn:
-        q = 'select * from reservations where user_id=%s'
+        q = """select r.*, g.title as _game_title, g.slug as _game_slug, g.cover_url as _game_cover_url,
+                      c.name as _console_name
+               from reservations r
+               join games g on g.id = r.game_id
+               join consoles c on c.id = r.console_id
+               where r.user_id=%s"""
         if scope == 'upcoming':
-            q += " and status in ('pending_payment','confirmed','active','needs_resolution')"
-        rows = all_(conn, q + ' order by starts_at desc limit 200', (p.user_id,))
-        return [_reservation_view(conn, r) for r in rows]
+            q += " and r.status in ('pending_payment','confirmed','active','needs_resolution')"
+        rows = all_(conn, q + ' order by r.starts_at desc limit 200', (p.user_id,))
+        if not rows:
+            return []
+        res_ids = [r['id'] for r in rows]
+        queues = {
+            row['reservation_id']: {'position': row['position'], 'status': row['status']}
+            for row in all_(conn, 'select reservation_id, position, status from queue_entries where reservation_id = any(%s)', (res_ids,))
+        }
+        sessions_map = {
+            row['reservation_id']: {'id': row['id'], 'status': row['status']}
+            for row in all_(conn, 'select reservation_id, id, status from game_sessions where reservation_id = any(%s)', (res_ids,))
+        }
+        payments_map = {
+            row['reservation_id']: {
+                'id': row['id'], 'status': row['status'], 'method': row['method'],
+                'checkout_url': row['checkout_url'], 'provider': row['provider'],
+            }
+            for row in all_(
+                conn,
+                """select distinct on (reservation_id) reservation_id, id, status, method, checkout_url, provider
+                   from payments where reservation_id = any(%s) order by reservation_id, created_at desc""",
+                (res_ids,),
+            )
+        }
+        cancellations_map = {
+            row['reservation_id']: {'status': row['status'], 'decision_notes': row['decision_notes']}
+            for row in all_(
+                conn,
+                """select distinct on (reservation_id) reservation_id, status, decision_notes
+                   from cancellation_requests where reservation_id = any(%s) order by reservation_id, created_at desc""",
+                (res_ids,),
+            )
+        }
+    server_time = timeutil.now().isoformat()
+    return [
+        _build_reservation_view(
+            r,
+            {'title': r['_game_title'], 'slug': r['_game_slug'], 'cover_url': r['_game_cover_url']},
+            r['_console_name'],
+            queues.get(r['id']),
+            sessions_map.get(r['id']),
+            payments_map.get(r['id']),
+            cancellations_map.get(r['id']),
+            server_time,
+        )
+        for r in rows
+    ]
 
 
 @router.get('/me/queues')
@@ -412,10 +487,25 @@ def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(def
 @router.get('/sessions/{sid}/webrtc-config')
 def session_webrtc_config(sid: uuid.UUID, response: Response, x_input_token: str = Header(default='')):
     """Servidores STUN/TURN para o navegador do jogador (exige o token de controle da sessão)."""
+    now = timeutil.now()
     with tx() as conn:
         sessions._token_session(conn, sid, x_input_token, recovery=True)
         session = one(conn, 'select user_id, contract_ends_at from game_sessions where id=%s', (sid,))
-        result = turn.configuration(conn, sid, session)
+        ready = turn.prepare_configuration(conn, sid, session, now)
+    if not ready:
+        result = {'ice_servers': settings.webrtc_ice_servers}
+    else:
+        # Chamada externa à Cloudflare fora da transação para não segurar conexão do pool.
+        servers = turn.fetch_servers()
+        if not servers:
+            result = {'ice_servers': settings.webrtc_ice_servers}
+        else:
+            with tx() as conn:
+                reserved = turn.reserve_budget(
+                    conn, sid, now,
+                    session['contract_ends_at'] + timedelta(seconds=settings.turn_credential_ttl_s),
+                )
+            result = turn.build_configuration_payload(sid, servers, now) if reserved else {'ice_servers': settings.webrtc_ice_servers}
     response.headers['Cache-Control'] = 'no-store'
     return result
 
