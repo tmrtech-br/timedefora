@@ -38,7 +38,8 @@ class MinimumDurationTests(unittest.TestCase):
         def booking_open(conn):
             raise ReachedBookingChecks
         namespace = dict(datetime=datetime, date=date, validate_booking_minutes=validate_booking_minutes,
-                         unprocessable=unprocessable, maintenance=SimpleNamespace(require_booking_open=booking_open))
+                         unprocessable=unprocessable, owner_terms=SimpleNamespace(lock=lambda conn: None),
+                         maintenance=SimpleNamespace(require_booking_open=booking_open))
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), namespace)
         for mode in ('queue', 'scheduled'):
             for minutes, expected in ((9, AppError), (10, ReachedBookingChecks)):

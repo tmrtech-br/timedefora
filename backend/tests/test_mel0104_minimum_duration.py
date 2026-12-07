@@ -2,7 +2,7 @@
 import pytest
 
 from app.core.db import tx
-from conftest import admin_api, at, login, make_user, reserve
+from conftest import admin_api, at, enrollment_payload, login, make_user, reserve
 
 MESSAGE = 'A duração mínima é de 10 minutos.'
 
@@ -57,7 +57,7 @@ def test_owner_console_minimum(world, minutes, status):
     user = make_user('dono_minimo', roles=('owner',))
     api = login(user)
     terms = api.get('/owner/terms').json()
-    assert api.post('/owner/enrollment', json={'policy_version_id': terms['id'], 'accepted': True}).status_code == 200
+    assert api.post('/owner/enrollment', json=enrollment_payload(terms)).status_code == 200
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], world['console']['id']))
     base = f"/owner/consoles/{world['console']['id']}"
