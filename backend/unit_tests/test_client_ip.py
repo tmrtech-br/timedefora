@@ -1,5 +1,8 @@
 """Testes unitários para resolução de IP do cliente com proxies confiáveis (BUG-0043)."""
 import asyncio
+import hashlib
+import hmac
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -14,7 +17,100 @@ from app.core.errors import AppError
 from app.main import security_middleware
 from app.routers import auth as auth_router
 from app.routers import play as play_router
+from app.routers import catalog
 from app.services import auth as auth_svc
+
+
+@pytest.fixture(autouse=True)
+def disable_signed_ip_by_default(monkeypatch):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', '', raising=False)
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret_prev', '', raising=False)
+
+
+def _signed_headers(ip='198.51.100.11', ts=None, secret='fixture-only-key'):
+    ts = str(int(time.time()) if ts is None else ts)
+    return {'x-tdf-client-ip': ip, 'x-tdf-client-ts': ts,
+            'x-tdf-client-sig': hmac.new(secret.encode(), f'{ip}|{ts}'.encode(), hashlib.sha256).hexdigest()}
+
+
+@pytest.mark.parametrize('ip', ['198.51.100.11', '203.0.113.22', '2001:db8::1'])
+def test_signed_ip_overrides_tunnel_peer(monkeypatch, ip):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-only-key')
+    monkeypatch.setattr(settings, 'trusted_proxy_ips', [])
+    assert client_ip(_make_request('127.0.0.1', _signed_headers(ip))) == ip
+
+
+@pytest.mark.parametrize('kind', ['unsigned', 'invalid', 'expired', 'future', 'bad_ip', 'scoped_ip', 'bad_ts', 'duplicate', 'unicode_sig'])
+def test_bad_signed_ip_falls_back(monkeypatch, kind):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-only-key')
+    monkeypatch.setattr(settings, 'trusted_proxy_ips', [])
+    headers = _signed_headers()
+    if kind == 'unsigned': headers.pop('x-tdf-client-sig')
+    if kind == 'invalid': headers['x-tdf-client-sig'] = '0' * 64
+    if kind == 'expired': headers = _signed_headers(ts=int(time.time()) - 61)
+    if kind == 'future': headers = _signed_headers(ts=int(time.time()) + 3600)
+    if kind == 'bad_ip': headers = _signed_headers(ip='999.1.1.1')
+    if kind == 'scoped_ip': headers = _signed_headers(ip='fe80::1%eth0')
+    if kind == 'bad_ts': headers = _signed_headers(ts='NaN')
+    if kind == 'unicode_sig': headers['x-tdf-client-sig'] = '\u00e9' * 64
+    if kind == 'duplicate': headers = list(headers.items()) + [('x-tdf-client-ip', '203.0.113.99')]
+    assert client_ip(_make_request('127.0.0.1', headers)) == '127.0.0.1'
+
+
+def test_signed_ip_disabled_without_current_secret_and_rotation(monkeypatch):
+    monkeypatch.setattr(settings, 'trusted_proxy_ips', ['127.0.0.1'])
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret_prev', 'fixture-only-key')
+    headers = {**_signed_headers(), 'x-forwarded-for': '203.0.113.22'}
+    assert client_ip(_make_request('127.0.0.1', headers)) == '203.0.113.22'
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-new-key')
+    assert client_ip(_make_request('127.0.0.1', headers)) == '198.51.100.11'
+    headers['x-tdf-client-sig'] = '0' * 64
+    assert client_ip(_make_request('127.0.0.1', headers)) == '203.0.113.22'
+
+
+@pytest.mark.parametrize('offset,accepted', [(-61, False), (-60, True), (60, True), (61, False)])
+def test_signed_timestamp_window(monkeypatch, offset, accepted):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-only-key')
+    monkeypatch.setattr(settings, 'trusted_proxy_ips', [])
+    monkeypatch.setattr(time, 'time', lambda: 1800000000)
+    assert client_ip(_make_request('127.0.0.1', _signed_headers(ts=1800000000 + offset))) == (
+        '198.51.100.11' if accepted else '127.0.0.1')
+
+
+def test_signed_ip_used_by_all_ip_rate_limits(monkeypatch):
+    monkeypatch.setattr(settings, 'tdf_client_ip_secret', 'fixture-only-key')
+    monkeypatch.setattr(settings, 'trusted_proxy_ips', [])
+    recorded = []
+
+    class ReachedLimit(Exception):
+        pass
+
+    def stop_at_limit(key, limit, window):
+        recorded.append((key, limit, window))
+        raise ReachedLimit
+
+    @contextmanager
+    def fake_tx():
+        yield None
+
+    monkeypatch.setattr(security, 'rate_limit', stop_at_limit)
+    monkeypatch.setattr(auth_router, 'tx', fake_tx)
+    monkeypatch.setattr(auth_router, 'require_enabled', lambda *args: None)
+    for ip in ('198.51.100.11', '203.0.113.22'):
+        req = _make_request('127.0.0.1', _signed_headers(ip))
+        password = 'QwEr!9087-AsDf'
+        calls = [
+            lambda: auth_router.login(auth_router.LoginIn(email='fixture@example.com', password=password), req, Response()),
+            lambda: auth_router.register(auth_router.RegisterIn(full_name='Fixture User', username='fixture_player', email='fixture@example.com', password=password, password_confirm=password, accept_terms=True, accept_privacy=True), req, Response()),
+            lambda: auth_router.forgot(auth_router.ForgotIn(email='fixture@example.com'), req),
+            lambda: auth_router.reset(auth_router.ResetIn(token='fixture', password=password, password_confirm=password), req),
+            lambda: catalog.net_download(req, kb=64),
+        ]
+        for call in calls:
+            with pytest.raises(ReachedLimit):
+                call()
+        assert recorded[-5:] == [(f'login-ip:{ip}', 30, 900), (f'register:{ip}', 10, 3600),
+                                  (f'forgot:{ip}', 10, 3600), (f'reset:{ip}', 10, 3600), (f'net:{ip}', 30, 600)]
 
 
 def _make_request(

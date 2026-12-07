@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from datetime import timedelta
+import psycopg
 
 from ..core import timeutil
 from ..core.db import audit_event, insert
@@ -109,7 +110,9 @@ def options(conn, r: dict) -> dict:
 
 def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_starts_at=None) -> dict:
     from . import maintenance
+    from . import owner_terms
 
+    owner_terms.lock(conn)
     maintenance.require_booking_open(conn)
     r = lock_reservation(conn, r)
     el = eligibility(conn, r)
@@ -136,14 +139,21 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
         raise conflict('no_availability', 'Não há horário livre agora para esta duração. Escolha o estorno.')
     inventory = conn.execute('select owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
     n = timeutil.now()
-    new = insert(conn, 'reservations', {
-        'code': scheduling._code(), 'user_id': r['user_id'], 'game_id': game['id'], 'console_id': s.console_id,
-        'assignment_id': s.assignment_id, 'owner_user_id': inventory['owner_user_id'],
-        'owner_share_bps': st['owner_share_bps'] if inventory['owner_user_id'] else None,
-        'mode': 'queue', 'minutes': el['minutes'], 'setup_minutes': int(st['setup_minutes']),
-        'starts_at': s.start, 'ends_at': s.end, 'blocked_until': s.blocked_until,
-        'status': 'confirmed', 'confirmed_at': n, 'price_cents': el['refund_cents'], 'discount_cents': el['refund_cents'],
-        'total_cents': 0, 'rescheduled_from': r['id']})
+    owner_terms.require_sale_acceptance(conn, inventory['owner_user_id'])
+    try:
+        with conn.transaction():
+            new = insert(conn, 'reservations', {
+                'code': scheduling._code(), 'user_id': r['user_id'], 'game_id': game['id'], 'console_id': s.console_id,
+                'assignment_id': s.assignment_id, 'owner_user_id': inventory['owner_user_id'],
+                'owner_share_bps': st['owner_share_bps'] if inventory['owner_user_id'] else None,
+                'mode': 'queue', 'minutes': el['minutes'], 'setup_minutes': int(st['setup_minutes']),
+                'starts_at': s.start, 'ends_at': s.end, 'blocked_until': s.blocked_until,
+                'status': 'confirmed', 'confirmed_at': n, 'price_cents': el['refund_cents'], 'discount_cents': el['refund_cents'],
+                'total_cents': 0, 'rescheduled_from': r['id']})
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name == 'owner_terms_v21_acceptance':
+            raise conflict('owner_terms_required', 'Proprietário com aceite pendente. Escolha outro console.')
+        raise
     conn.execute("""update reservations set status=case when status='needs_resolution' then 'cancelled' else status end,
                     resolution_notes=%s where id=%s""", (f"Remarcada para {new['code']} (sem custo).", r['id']))
     scheduling.recompute_queue(conn, s.console_id)
