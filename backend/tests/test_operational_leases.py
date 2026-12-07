@@ -76,6 +76,8 @@ def test_orphan_recovery_preserves_active_owners(selected_world, monkeypatch, ow
             elif owner == 'preparation':
                 insert(conn, 'console_preparations', dict(reservation_id=booking['id'],
                     console_id=selected_world['console']['id'], status='pending'))
+                # Preparo com tentativa em curso (limpeza ainda reivindicada) é dono ativo.
+                conn.execute("update console_preparations set attempt_until=clock_timestamp()+interval '5 minutes' where reservation_id=%s", (booking['id'],))
                 conn.execute("update reservations set status='completed' where id=%s", (booking['id'],))
     with tx() as conn:
         conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
@@ -86,6 +88,25 @@ def test_orphan_recovery_preserves_active_owners(selected_world, monkeypatch, ow
     with tx() as conn:
         assert one(conn, 'select released_at from operational_leases where generation=%s',
                    (old['generation'],))['released_at'] is None
+
+
+def test_orphan_recovery_ignores_stale_ready_preparation_of_finished_reservation(selected_world, monkeypatch):
+    """Preparos 'ready' de reservas já concluídas ficam para sempre; não podem bloquear a recuperação."""
+    from test_assignment_delete import reservation
+    from app.gamebridge import registry
+    from types import SimpleNamespace
+    old = claim(selected_world)
+    booking = reservation(selected_world)
+    with tx() as conn:
+        insert(conn, 'console_preparations', dict(reservation_id=booking['id'],
+            console_id=selected_world['console']['id'], status='ready'))
+        conn.execute("update reservations set status='completed' where id=%s", (booking['id'],))
+        conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+    called = []
+    monkeypatch.setattr(registry, 'get_adapter', lambda method: SimpleNamespace(
+        cleanup_idle_connection=lambda ref: called.append(ref.settings.get('central_exclusion_generation')) or SimpleNamespace(ok=True)))
+    assert leases.recover_orphans(selected_world['console']['id']) is True
+    assert called == [old['generation']]
 
 
 @pytest.mark.parametrize('fixture_name', ['selected_world', 'platform_world'])
