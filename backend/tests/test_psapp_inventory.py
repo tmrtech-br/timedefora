@@ -57,7 +57,9 @@ def test_outcomes_persist_without_erasing_choices(inventory_world, payload, outc
 
 def test_cache_expiration_cooldown_and_revalidation_at_save(inventory_world, freeze):
     w = inventory_world
-    assert read(w)['games'][0]['id'] == w['game']['id']
+    captured = read(w)
+    assert captured['games'][0]['id'] == w['game']['id']
+    assert captured['captured_at'] == timeutil.now()
     assert read(w)['result'] == 'success'
     assert w['send'].call_count == 1
     with pytest.raises(AppError) as exc:

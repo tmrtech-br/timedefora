@@ -155,6 +155,9 @@ def test_inventory_route_auth_vault_revision_and_revocation(setup, monkeypatch):
     from fastapi.responses import JSONResponse
     from fastapi.testclient import TestClient
     from consoleagent import psapp_routes, inventory
+    def no_default_store(*args):
+        raise AssertionError('O teste deve usar somente o cofre temporário')
+    monkeypatch.setattr(psapp_routes, 'shared_store', no_default_store)
     app = make(setup)
     record, ref = str(uuid4()), str(uuid4())
     app.store.upsert(record, 'Synthetic', vault_ref=ref, status='linked')
@@ -163,7 +166,8 @@ def test_inventory_route_auth_vault_revision_and_revocation(setup, monkeypatch):
     monkeypatch.setattr(inventory, 'query_inventory', query)
     router = APIRouter()
     psapp_routes.register(router, lambda r: None if r.headers.get('authorization') == 'test'
-                          else JSONResponse(status_code=401, content={}), lambda: setup[1])
+                          else JSONResponse(status_code=401, content={}), lambda: setup[1],
+                          path=setup[0].path, protector=setup[0].protector)
     api = FastAPI()
     api.include_router(router)
     client = TestClient(api)
@@ -175,6 +179,7 @@ def test_inventory_route_auth_vault_revision_and_revocation(setup, monkeypatch):
     assert client.post(path, json={**body, 'vault_ref': str(uuid4())}, headers=headers).json()['result'] == 'unavailable'
     query.assert_not_called()
     assert client.post(path, json=body, headers=headers).json() == {'result': 'success', 'codes': []}
+    query.assert_called_once_with(app, 'device')
     def revoked(*args):
         app.store.delete(record)
         return {'result': 'success', 'codes': ['PPSA12345']}

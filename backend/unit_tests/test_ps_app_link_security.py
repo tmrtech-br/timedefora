@@ -26,11 +26,16 @@ def test_operator_listing_is_status_only(monkeypatch):
     monkeypatch.setattr(psn_accounts, 'tx', tx)
     def rows(conn, sql):
         # A projeção deve ocorrer também no SQL, antes da serialização.
-        assert all(f not in sql for f in ('online_id', 'last_error', 'label', 'account_id'))
-        return [{'id': 'account', 'status': 'linked', 'last_check_at': None}]
+        # psn_account_id no JOIN é necessário; não é um campo projetado.
+        projection = ' '.join(sql.split()).split(' from ')[0]
+        assert projection == ("select a.id, a.status, a.last_check_at, "
+                              "coalesce(l.state,'incomplete') app_link_status")
+        return [{'id': 'account', 'status': 'linked', 'last_check_at': None,
+                 'app_link_status': 'incomplete'}]
     monkeypatch.setattr(psn_accounts, 'all_', rows)
     assert psn_accounts.list_accounts(principal({'operator'})) == [
-        {'id': 'account', 'status': 'linked', 'last_check_at': None}]
+        {'id': 'account', 'status': 'linked', 'last_check_at': None,
+         'app_link_status': 'incomplete'}]
 
 
 @pytest.mark.parametrize('enabled,verified,code', [
