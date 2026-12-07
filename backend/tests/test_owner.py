@@ -108,6 +108,12 @@ def _owner(username='dono_valida'):
     return api, user
 
 
+def _create_existing_ps4_console(user_id, code, name):
+    from app.routers import admin
+
+    return admin.register_console(admin.ConsoleIn(code=code, name=name, platform_code='PS4'), user_id, user_id)
+
+
 def test_fluxo_de_validacao_do_console_do_proprietario(world, freeze, monkeypatch):
     from conftest import at
     freeze(at(2, 7, 0))
@@ -125,9 +131,7 @@ def test_fluxo_de_validacao_do_console_do_proprietario(world, freeze, monkeypatc
     assert api.get('/owner/consoles/code-check', params={'code': 'DONO-01'}).json()['available'] is True
     with tx() as conn:   # o jogo do cenário também roda no PS4 (rota PSN do proprietário é só PS4)
         conn.execute("insert into game_platforms(game_id, platform_id) select %s, id from platforms where code='PS4'", (world['game']['id'],))
-    c = api.post('/owner/consoles', json={'code': 'DONO-01', 'name': 'PS4 do dono', 'platform_code': 'PS4'})
-    assert c.status_code == 201, c.text
-    cid = c.json()['id']
+    cid = str(_create_existing_ps4_console(user['id'], 'DONO-01', 'PS4 do dono')['id'])
     # incompleto: não envia
     r = api.post(f'/owner/consoles/{cid}/submit')
     assert r.status_code == 422 and r.json()['code'] == 'incomplete'
@@ -239,16 +243,17 @@ def test_fluxo_de_validacao_do_console_do_proprietario(world, freeze, monkeypatc
 
 
 def test_proprietario_pode_corrigir_plataforma_e_refazer_a_conexao():
-    api, _ = _owner()
-    registered = api.post('/owner/consoles', json={'code': 'PS-EDIT', 'name': 'Console', 'platform_code': 'PS4'})
-    assert registered.status_code == 201, registered.text
-    path = f"/owner/consoles/{registered.json()['id']}"
+    api, user = _owner()
+    registered = _create_existing_ps4_console(user['id'], 'PS-EDIT', 'Console')
+    path = f"/owner/consoles/{registered['id']}"
     assert api.put(path + '/connection-settings', json={'console_identifier': 'PS-EDIT'}).status_code == 200
     changed = api.patch(path, json={'platform_code': 'PS5'})
     assert changed.status_code == 200, changed.text
     assert api.get('/owner/consoles').json()[0]['platform_code'] == 'PS5'
     assert api.get(path + '/connection-settings').json()['pending'] is None
-    assert api.patch(path, json={'platform_code': 'PS4'}).status_code == 200
+    rejected = api.patch(path, json={'platform_code': 'PS4'})
+    assert rejected.status_code == 422
+    assert rejected.json()['detail'] == 'No momento aceitamos apenas PS5.'
 
 
 def test_exclusoes_do_proprietario(world, freeze):
@@ -259,7 +264,7 @@ def test_exclusoes_do_proprietario(world, freeze):
     admin, _ = admin_api('chefe_exclui')
     with tx() as conn:
         conn.execute("insert into game_platforms(game_id, platform_id) select %s, id from platforms where code='PS4'", (world['game']['id'],))
-    cid = api.post('/owner/consoles', json={'code': 'EXCL-01', 'name': 'PS4 exclui', 'platform_code': 'PS4'}).json()['id']
+    cid = str(_create_existing_ps4_console(user['id'], 'EXCL-01', 'PS4 exclui')['id'])
     # conta PSN (sem agente) associada e depois excluída
     acc = api.post('/owner/psn-accounts', json={'label': 'conta-x', 'console_id': cid})
     assert acc.status_code == 201, acc.text
@@ -294,7 +299,7 @@ def test_login_sony_do_proprietario_antes_da_aprovacao(world, freeze, monkeypatc
     with tx() as conn:
         agent = str(insert(conn, 'console_agents', {'name': 'agente-login', 'host_name': 'pc', 'is_simulated': False, 'status': 'online',
                                                     'endpoint_url': 'https://agente.exemplo', 'outbound_token_enc': security.encrypt('tok')})['id'])
-    cid = api.post('/owner/consoles', json={'code': 'DONO-LOG', 'name': 'PS4 login', 'platform_code': 'PS4'}).json()['id']
+    cid = str(_create_existing_ps4_console(user['id'], 'DONO-LOG', 'PS4 login')['id'])
     acc = api.post('/owner/psn-accounts', json={'console_id': cid, 'label': 'conta-login'}).json()
     sent = []
     def send_agent(target, suffix, payload=None, method='POST'):
@@ -365,9 +370,7 @@ def _approved_owner_console(world, freeze, username='dono_teste'):
             'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}'),
         })
     code = f"TST-{username.upper().replace('_', '-')[:6]}"
-    created = api.post('/owner/consoles', json={'code': code, 'name': 'PS4 teste', 'platform_code': 'PS4'})
-    assert created.status_code == 201, created.text
-    cid = created.json()['id']
+    cid = str(_create_existing_ps4_console(user['id'], code, 'PS4 teste')['id'])
     assert api.put(f'/owner/consoles/{cid}/availability', json={'min_minutes': 10, 'max_minutes': 60, 'rate_unit': 'minute', 'rate_cents': 100}).status_code == 200
     assert api.post(f'/owner/consoles/{cid}/games', json={'game_id': str(world['game']['id']), 'starts_at': at(3, 8).isoformat(), 'ends_at': at(3, 12).isoformat()}).status_code == 201
     assert api.put(f'/owner/consoles/{cid}/connection-settings', json={'console_identifier': 'PS4-TESTE', 'resolution': '720p', 'fps': 30}).status_code == 200
@@ -457,9 +460,7 @@ def test_proposta_em_console_nunca_aprovado_invalida_apenas_quando_muda(world):
 
     api, user = _owner('nunca_aprovado')
     admin, _ = admin_api('chefe_nunca_aprovado')
-    created = api.post('/owner/consoles', json={'code': 'NUNCA-01', 'name': 'PS4 novo', 'platform_code': 'PS4'})
-    assert created.status_code == 201, created.text
-    cid = created.json()['id']
+    cid = str(_create_existing_ps4_console(user['id'], 'NUNCA-01', 'PS4 novo')['id'])
     assert api.put(f'/owner/consoles/{cid}/connection-settings', json={'console_identifier': 'PS4-1', 'resolution': '720p', 'fps': 30}).status_code == 200
     now = timeutil.now()
     with tx() as conn:
@@ -655,3 +656,24 @@ def test_diagnostico_recusa_com_sessao_ativa_e_aceita_sem_sessao(world, freeze):
 
     ok_owner = owner_api.post(f'/owner/consoles/{cid}/diagnostics')
     assert ok_owner.status_code == 202, ok_owner.text
+
+
+def test_cadastro_novo_console_proprietario_aceita_apenas_ps5():
+    api, user = _owner('dono_ps5')
+    existing_ps4 = _create_existing_ps4_console(user['id'], 'PS4-LEG-01', 'PS4 Existente')
+
+    rejected = api.post('/owner/consoles', json={'code': 'PS4-NEW-01', 'name': 'PS4 Novo', 'platform_code': 'PS4'})
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()['detail'] == 'No momento aceitamos apenas PS5.'
+
+    accepted = api.post('/owner/consoles', json={'code': 'PS5-NEW-01', 'name': 'PS5 Novo', 'platform_code': 'PS5'})
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()['platform_code'] == 'PS5'
+
+    listed = {c['code']: c for c in api.get('/owner/consoles').json()}
+    assert set(listed) == {'PS4-LEG-01', 'PS5-NEW-01'}
+    assert listed['PS4-LEG-01']['platform_code'] == 'PS4'
+    assert listed['PS5-NEW-01']['platform_code'] == 'PS5'
+
+    assert api.get(f"/owner/consoles/{existing_ps4['id']}/review").status_code == 200
+    assert api.patch(f"/owner/consoles/{existing_ps4['id']}", json={'name': 'PS4 Existente Editado'}).status_code == 200
