@@ -7,10 +7,11 @@ import Stars from '@/components/Stars';
 import TiltSpotlight from '@/components/TiltSpotlight';
 import type { GameCard as G } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
+import { PLATFORM_SHORT } from '@/lib/format';
 import { rememberGamePreview } from '@/lib/gamePreview';
 
 export function platformLabel(g: G) {
-  return g.platforms.map((p) => (p.code === 'SWITCH' ? 'Switch' : p.code === 'XBOX_SERIES' ? 'Xbox Series' : p.code)).join(' · ') || '—';
+  return g.platforms.map((p) => PLATFORM_SHORT[p.code] || p.code).join(' · ') || '—';
 }
 
 export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?: boolean; onFavorite?: (id: string) => void }) {

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, X, HelpCircle } from 'lucide-react';
+import { Volume2, VolumeX, X, HelpCircle } from 'lucide-react';
 import type { InputCommand } from '@/lib/gamebridge';
 import { mapStickAxes } from '@/lib/stick-curve';
 
@@ -187,8 +187,7 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
   }, [side]);
   const releasePointer = (id: number) => { if (pointer.current === id) release(); };
   return (
-    <div ref={base} className={`tg-stick tg-stick-${side}`} role="slider" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`}
-      aria-valuenow={0} aria-valuemin={-1} aria-valuemax={1}
+    <div ref={base} className={`tg-stick tg-stick-${side}`} role="group" aria-roledescription="analógico virtual" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`}
       onPointerDown={(e) => { e.preventDefault(); if (pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); move(e.clientX, e.clientY); }}
       onPointerMove={(e) => { if (pointer.current === e.pointerId && e.currentTarget.hasPointerCapture(e.pointerId)) move(e.clientX, e.clientY); }}
       onPointerUp={(e) => releasePointer(e.pointerId)} onPointerCancel={(e) => releasePointer(e.pointerId)} onLostPointerCapture={(e) => releasePointer(e.pointerId)}>
@@ -266,12 +265,12 @@ export default function TouchGamepad({
         <button
           type="button"
           className={`tg-bar-btn${muted ? '' : ' tg-bar-btn-on'}`}
-          aria-label={muted ? 'Ativar microfone/áudio' : 'Silenciar microfone/áudio'}
+          aria-label={muted ? 'Ativar som' : 'Silenciar som'}
           aria-pressed={!muted}
           onClick={onToggleSound}
           onContextMenu={(e) => e.preventDefault()}
         >
-          {muted ? <MicOff size={16} aria-hidden /> : <Mic size={16} aria-hidden />}
+          {muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
         </button>
         <button
           type="button"
