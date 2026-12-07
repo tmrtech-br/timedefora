@@ -33,9 +33,11 @@ function Highlight({ text, query }: { text: string; query: string }) {
  * Título do jogo com lista suspensa pesquisável (MEL-0096). Digitar filtra; rolar traz mais nomes;
  * texto fora da lista continua válido (entrada livre). O valor entregue é sempre o texto do campo.
  */
-export default function TitleCombobox({ value, onChange, disabled, maxLength, id: givenId, ...aria }: {
+export default function TitleCombobox({ value, onChange, disabled, maxLength, id: givenId, onBlur, onInvalid, ...aria }: {
   value: string; onChange: (value: string) => void; disabled?: boolean; maxLength?: number; id?: string;
   'aria-describedby'?: string; 'aria-invalid'?: boolean; required?: boolean; 'aria-required'?: boolean;
+  // injetados pelo <Field>: marcam o campo como tocado e mostram a mensagem de validação
+  onBlur?: React.FocusEventHandler<HTMLInputElement>; onInvalid?: React.FormEventHandler<HTMLInputElement>;
 }) {
   const auto = useId();
   const id = givenId ?? auto;
@@ -46,16 +48,18 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(-1);
   const run = useRef(0);
+  const loadedQuery = useRef<string | null>(null);   // busca a que a lista atual pertence (não paginar com outra)
   const list = useRef<HTMLUListElement>(null);
 
   async function load(query: string, offset: number) {
     const mine = ++run.current;
+    const asked = query.trim();
     setLoading(true);
     try {
       const page = await api<Page>(`/games/title-suggestions?q=${encodeURIComponent(query.trim())}&limit=${PAGE}&offset=${offset}`);
       if (mine !== run.current) return;
       setItems((cur) => (offset ? [...cur, ...page.titles.filter((t) => !cur.includes(t))] : page.titles));
-      setMore(page.has_more); setFailed(false);
+      setMore(page.has_more); setFailed(false); loadedQuery.current = asked;
       if (!offset) setActive(-1);
     } catch {
       if (mine === run.current) { setFailed(true); if (!offset) setItems([]); setMore(false); }
@@ -74,6 +78,7 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
   function pick(title: string) { onChange(title); setOpen(false); setActive(-1); }
   function move(step: number) {
     setOpen(true);
+    if (!items.length) return;
     setActive((cur) => {
       const next = Math.max(0, Math.min(items.length - 1, cur + step));
       document.getElementById(`${id}-opt-${next}`)?.scrollIntoView({ block: 'nearest' });
@@ -82,7 +87,7 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
   }
   function onScroll() {
     const el = list.current;
-    if (el && more && !loading && el.scrollTop + el.clientHeight >= el.scrollHeight - 24) void load(value, items.length);
+    if (el && more && !loading && loadedQuery.current === value.trim() && el.scrollTop + el.clientHeight >= el.scrollHeight - 24) void load(value, items.length);
   }
   const query = value.trim();
   const exact = items.some((t) => plain(t) === plain(query));
@@ -93,8 +98,8 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
       aria-expanded={showList} aria-controls={`${id}-list`} aria-autocomplete="list"
       aria-activedescendant={showList && active >= 0 ? `${id}-opt-${active}` : undefined}
       placeholder="Digite para buscar ou escolha na lista" value={value}
-      onChange={(e) => { onChange(e.target.value); setOpen(true); }}
-      onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
+      onChange={(e) => { onChange(e.target.value); setOpen(true); setActive(-1); }} onInvalid={onInvalid}
+      onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={(e) => { setOpen(false); onBlur?.(e); }}
       onKeyDown={(e) => {
         if (e.key === 'ArrowDown') { e.preventDefault(); if (showList) move(1); else setOpen(true); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }

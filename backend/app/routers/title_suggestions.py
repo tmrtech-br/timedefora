@@ -35,6 +35,7 @@ def title_suggestions(q: str = Query('', max_length=100), limit: int = Query(30,
                       offset: int = Query(0, ge=0, le=5000), p: Principal = Depends(verified_user)):
     """Só nomes (já públicos no catálogo ou vistos pelo reconhecimento de jogo); nada de ids, consoles ou contas."""
     with tx() as conn:
+        # Teto de 5000 nomes únicos antes do filtro; o catálogo de um serviço deste porte fica muito abaixo disso.
         rows = all_(conn, '''select title name from games where deleted_at is null
                              union select title_name from game_launch_scripts where coalesce(title_name, '') <> ''
                              order by 1 limit 5000''')
