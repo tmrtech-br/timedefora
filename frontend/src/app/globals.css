@@ -788,12 +788,22 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .audit-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
 .audit-filter-grid .field { gap: 4px; min-width: 0; }
 .audit-filter-grid input, .audit-filter-grid select { min-width: 0; width: 100%; }
-.audit-events .table { min-width: 750px; }
-.audit-events .table td { vertical-align: middle; }
+.audit-events { min-width: 0; }
+.audit-events .table-wrap { max-width: 100%; overflow-x: auto; }
+.audit-events .table { min-width: 1080px; }
+.audit-events .table th { white-space: nowrap; }
+.audit-events .table td { vertical-align: middle; white-space: nowrap; }
+.audit-events .table th:nth-child(2), .audit-events .table td:nth-child(2) { min-width: 200px; }
+.audit-events .table th:nth-child(3), .audit-events .table td:nth-child(3) { min-width: 190px; }
+.audit-events .table th:nth-child(4), .audit-events .table td:nth-child(4) { min-width: 160px; }
+.audit-events .table th:nth-child(5), .audit-events .table td:nth-child(5) { min-width: 260px; }
 .audit-events tbody tr:nth-child(even) { background: color-mix(in srgb, var(--purple) 5%, transparent); }
 .audit-events tbody tr:hover { background: color-mix(in srgb, var(--purple) 9%, transparent); }
 .audit-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.audit-cell { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.audit-cell { display: grid; gap: 4px; min-width: 0; justify-items: start; }
+.audit-text { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audit-events .table td:nth-child(4) .audit-text { max-width: 220px; }
+.audit-events .table td:nth-child(5) .audit-text { max-width: 360px; }
 .audit-cell .pill { justify-self: start; }
 .audit-cell code { color: var(--muted); }
 .audit-details-button { min-height: 38px; height: auto; padding: 6px 12px; line-height: 1.25; white-space: nowrap; }
