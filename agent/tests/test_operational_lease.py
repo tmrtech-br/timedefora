@@ -286,6 +286,46 @@ def test_preexisting_expired_diagnostic_can_get_receipt(agent):
     assert command('stream/status', {**body, 'operational_lease': {**old, 'generation': 2}}).status_code == 200
 
 
+@pytest.mark.parametrize('owner', ['running', 'protected', 'thread', 'session'])
+def test_idle_cleanup_never_cancels_running_panel_job(agent, owner):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    job = r.job = Job('prepare', 'detect', panel_test=True)
+    if owner == 'protected':
+        job.state, job.protected = 'ok', True
+    elif owner == 'thread':
+        from types import SimpleNamespace
+        job.state, job.thread = 'failed', SimpleNamespace(is_alive=lambda: True)
+    elif owner == 'session':
+        job.state, r.session_id = 'failed', 'player'
+    link._on = True
+    stops = link.stops
+    response = command('disconnect', {**body, 'idle_only': True,
+        'operational_lease': {**old, 'expires_at': time.time()-1}}).json()
+    assert response['ok'] is False
+    assert 'operational_cleanup' not in response['data']
+    assert not job.cancelled.is_set() and link.stops == stops
+    r.session_id = None
+    r.job = None
+
+
+@pytest.mark.parametrize('restarted', [False, True])
+def test_idle_cleanup_failed_job_or_restart_returns_bound_receipt(agent, restarted):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    if not restarted:
+        assert command('stream/status').status_code == 200
+        app.state.runtimes['console'].job = Job('prepare', 'detect', state='failed', panel_test=True)
+        link._on = True
+    response = command('disconnect', {**body, 'idle_only': True,
+        'operational_lease': {**old, 'expires_at': time.time()-1}}).json()
+    assert response['ok'] is True
+    assert response['data']['operational_cleanup'] == {'generation': old['generation'], 'binding': old['binding']}
+    assert not guard.slots and not link.running
+
+
 @pytest.mark.parametrize('owner', ['player', 'other_preparation', 'same_preparation'])
 def test_expired_preparation_cleanup_is_scoped_before_expiry_handling(agent, owner):
     from consoleagent.runtime import Job

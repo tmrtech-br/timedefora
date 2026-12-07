@@ -17,6 +17,77 @@ def claim(w, **kwargs):
     return leases.acquire(ref, **kwargs)
 
 
+@pytest.mark.parametrize('receipt_ok', [False, True])
+def test_expired_orphan_recovery_requires_agent_receipt(selected_world, monkeypatch, receipt_ok):
+    import httpx
+    from types import SimpleNamespace
+    from app.core import security
+    with tx() as conn:
+        conn.execute("update console_connection_configs set method='remote_play_native',network_route='lan' where console_id=%s",
+                     (selected_world['console']['id'],))
+        conn.execute('update console_agents set endpoint_url=%s,outbound_token_enc=%s where id=%s',
+                     ('https://agent.invalid', security.encrypt('synthetic'), selected_world['agent']['id']))
+    old = claim(selected_world)
+    with tx() as conn:
+        conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+    calls = []
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'idle_cleanup_v1']}))
+    def post(url, **kw):
+        calls.append(kw['json'])
+        receipt = {'generation': old['generation'], 'binding': old['binding'] if receipt_ok else 'wrong'}
+        return SimpleNamespace(status_code=200, json=lambda: {'ok': True, 'data': {'operational_cleanup': receipt}})
+    monkeypatch.setattr(httpx, 'post', post)
+    assert leases.recover_orphans(selected_world['console']['id']) is receipt_ok
+    assert calls[0]['idle_only'] is True
+    assert calls[0]['operational_lease']['generation'] == old['generation']
+    with tx() as conn:
+        row = one(conn, 'select released_at from operational_leases where generation=%s', (old['generation'],))
+    assert (row['released_at'] is not None) is receipt_ok
+    if receipt_ok:
+        assert claim(selected_world)['generation'] > old['generation']
+
+
+def test_orphan_recovery_never_dispatches_live_lease(selected_world, monkeypatch):
+    import httpx
+    claim(selected_world)
+    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('Lease viva não pode ser limpa'))
+    assert leases.recover_orphans(selected_world['console']['id']) is True
+
+
+@pytest.mark.parametrize('owner', ['reservation', 'session', 'preparation', 'diagnostic_alias'])
+def test_orphan_recovery_preserves_active_owners(selected_world, monkeypatch, owner):
+    from test_assignment_delete import reservation, session
+    from app.core import timeutil
+    from app.gamebridge import registry
+    from types import SimpleNamespace
+    old = claim(selected_world)
+    if owner == 'diagnostic_alias':
+        alias = sibling(selected_world)
+        with tx() as conn:
+            insert(conn, 'console_diagnostic_runs', dict(console_id=alias['console']['id'],
+                requested_by=selected_world['owner']['id'], status='running', started_at=timeutil.now()))
+    else:
+        booking = reservation(selected_world)
+        with tx() as conn:
+            if owner == 'session':
+                session(conn, booking)
+                conn.execute("update reservations set status='completed' where id=%s", (booking['id'],))
+            elif owner == 'preparation':
+                insert(conn, 'console_preparations', dict(reservation_id=booking['id'],
+                    console_id=selected_world['console']['id'], status='pending'))
+                conn.execute("update reservations set status='completed' where id=%s", (booking['id'],))
+    with tx() as conn:
+        conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+    def forbidden(*a, **kw):
+        pytest.fail('Dono ativo impede qualquer desconexão')
+    monkeypatch.setattr(registry, 'get_adapter', lambda method: SimpleNamespace(cleanup_idle_connection=forbidden))
+    assert leases.recover_orphans(selected_world['console']['id']) is True
+    with tx() as conn:
+        assert one(conn, 'select released_at from operational_leases where generation=%s',
+                   (old['generation'],))['released_at'] is None
+
+
 @pytest.mark.parametrize('fixture_name', ['selected_world', 'platform_world'])
 @pytest.mark.parametrize('route,alias_platform,alias_route', [
     ('internet_psn', 'PS4', 'internet_psn'), ('internet_psn', 'PS5', 'lan'), ('lan', 'PS4', 'internet_psn')])
@@ -175,7 +246,8 @@ def test_delayed_cleanup_ref_preserves_old_generation(selected_world):
     assert leases.for_dispatch(ref, 'disconnect')['generation'] == old['generation']
 
 
-def test_backend_agent_cleanup_receipt_roundtrip(selected_world, monkeypatch, tmp_path):
+@pytest.mark.parametrize('cleanup', ['manual', 'failed_job', 'restarted_agent'])
+def test_backend_agent_cleanup_receipt_roundtrip(selected_world, monkeypatch, tmp_path, cleanup):
     """DB real → adapter HTTP → agente com link falso → recibo → DB real."""
     import time
     from types import SimpleNamespace
@@ -209,11 +281,20 @@ def test_backend_agent_cleanup_receipt_roundtrip(selected_world, monkeypatch, tm
                                                                       json=kw['json'], headers=kw['headers']))
         # The roundtrip tests cleanup of an existing operational grant.
         leases.for_dispatch(ref, 'connect')
-        adapter.get_stream_status(ref, 'synthetic-session')
+        if cleanup != 'restarted_agent':
+            adapter.get_stream_status(ref, 'synthetic-session')
         with tx() as conn:
             assert conn.execute('select count(*) n from operational_lease_resources').fetchone()['n'] == 2
-        result = adapter.disconnect(ref)
-        assert result.ok and 'operational_cleanup' not in result.data
+        if cleanup == 'manual':
+            result = adapter.disconnect(ref)
+            assert result.ok and 'operational_cleanup' not in result.data
+        else:
+            if cleanup == 'failed_job':
+                from consoleagent.runtime import Job
+                app.state.runtimes[ref.console_id].job = Job('prepare', 'detect', state='failed', panel_test=True)
+            with tx() as conn:
+                conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
+            assert leases.recover_orphans(ref.console_id)
         with tx() as conn:
             assert conn.execute('select count(*) n from operational_lease_resources').fetchone()['n'] == 0
             assert conn.execute('select released_at from operational_leases').fetchone()['released_at']

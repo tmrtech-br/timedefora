@@ -246,6 +246,11 @@ def tick() -> dict:
             out['sessions_ended'] = _end_expired_sessions(conn, n)
     sessions.dispatch_agent_cleanup()
     try:
+        operational_leases.recover_orphans()
+    except Exception:
+        log.warning('Falha na recuperação de concessão ociosa; ciclo continua.')
+        out['orphan_cleanup_error'] = True
+    try:
         operational_leases.recover_preparations()
     except Exception:
         log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')

@@ -1874,11 +1874,14 @@ class ConsoleRuntime:
                 except Exception as e:
                     log.warning('falha ao soltar os controles: %s', e)
 
-    def _cancel_idle(self, reservation_id=None, preparation_only=False):
+    def _cancel_idle(self, reservation_id=None, preparation_only=False, idle_only=False):
         with self._lock:
             if self.session_id:
                 return False, None
             j = self.job
+            if idle_only and j and (j.state == 'running' or j.is_protected()
+                                    or (j.thread and j.thread.is_alive())):
+                return False, None
             if not preparation_only and j and j.is_protected():
                 return False, None
             if preparation_only and j and ((j.kind != 'prepare' and not j.reservation_id) or j.panel_test or
@@ -1892,8 +1895,8 @@ class ConsoleRuntime:
     def disconnect(self) -> None:
         self.disconnect_if_idle()
 
-    def disconnect_if_idle(self, reservation_id=None, preparation_only=False) -> bool:
-        allowed, j = self._cancel_idle(reservation_id, preparation_only)
+    def disconnect_if_idle(self, reservation_id=None, preparation_only=False, idle_only=False) -> bool:
+        allowed, j = self._cancel_idle(reservation_id, preparation_only, idle_only)
         if not allowed:
             return False
         if preparation_only and reservation_id and j is None:

@@ -84,6 +84,18 @@ def test_diagnostic_cleanup_refuses_old_agent_before_command(monkeypatch):
     assert error.value.code == 'not_implemented'
 
 
+def test_idle_cleanup_refuses_old_agent_before_lease_or_command(monkeypatch):
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+        json=lambda: {'capabilities': [leases.CAPABILITY, 'diagnostic_cleanup_v1']}))
+    def forbidden(*a, **kw):
+        pytest.fail('Agente antigo não pode ignorar idle_only')
+    monkeypatch.setattr(httpx, 'post', forbidden)
+    monkeypatch.setattr(leases, 'for_dispatch', forbidden)
+    with pytest.raises(AdapterError) as error:
+        NativePsnOrLanRemotePlayAdapter().cleanup_idle_connection(ref(True))
+    assert error.value.code == 'not_implemented'
+
+
 def test_preparation_cleanup_refuses_agent_without_scoped_cleanup(monkeypatch):
     target = ref(True)
     target.settings['_preparation_cleanup'] = True
