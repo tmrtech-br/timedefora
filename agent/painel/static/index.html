@@ -26,7 +26,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.app { max-width: 1480px; width: 100%; margin: 0 auto; padding: 18px 22px 22px; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-height: 100vh; gap: 18px; }
+.app { max-width: 1480px; width: 100%; margin: 0 auto; padding: 18px 22px 22px; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100vh; min-height: 620px; gap: 18px; }
 
 /* topo */
 .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -443,6 +443,8 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script>
+// Abre maximizado: o navegador em modo aplicativo lembra o tamanho anterior e ignora --start-maximized.
+try { if (window.outerWidth < screen.availWidth - 16 || window.outerHeight < screen.availHeight - 16) { window.moveTo(0, 0); window.resizeTo(screen.availWidth, screen.availHeight); } } catch (e) { /* sem permissão: segue no tamanho atual */ }
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const SERVICOS = ['agente', 'api', 'tunel'];
