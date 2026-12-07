@@ -59,24 +59,25 @@ def home(p: Principal | None = Depends(optional_user)):
         promo_ids = {str(r['game_id']) for r in all_(conn, '''select distinct game_id from price_packages where active and is_promotion
                      and game_id is not null and (valid_until is null or valid_until > %s)''', (n,))}
         favs = set()
+        recent = []
         if p:
             favs = {str(r['game_id']) for r in all_(conn, 'select game_id from favorites where user_id=%s', (p.user_id,))}
-        out['sections'] = {
-            'available_now': [c for c in cards if c['status'] in ('available', 'in_use', 'queue_open')][:12],
-            'most_played_week': sorted([c for c in cards if pop.get(c['id'])], key=lambda c: -pop[c['id']])[:12],
-            'launches': sorted([c for c in cards if c['release_date']], key=lambda c: c['release_date'], reverse=True)[:12],
-            'coming_soon': [c for c in cards if c['status'] == 'scheduled'][:12],
-            'promotions': [c for c in cards if c['id'] in promo_ids][:12],
-            'favorites': [c for c in cards if c['id'] in favs][:12],
-        }
-        if p:
             recent = all_(conn, '''select distinct on (r.game_id) r.game_id from reservations r where r.user_id=%s
                                    and r.status in ('completed','active','confirmed') order by r.game_id, r.created_at desc''', (p.user_id,))
-            ids = {str(r['game_id']) for r in recent}
-            out['sections']['recent'] = [c for c in cards if c['id'] in ids][:12]
-            # Recomendações: mesmos gêneros dos jogos já jogados/favoritos
-            liked = {g for c in cards if c['id'] in ids | favs for g in c['genres']}
-            out['sections']['recommended'] = [c for c in cards if c['id'] not in ids | favs and set(c['genres']) & liked][:12]
+    out['sections'] = {
+        'available_now': [c for c in cards if c['status'] in ('available', 'in_use', 'queue_open')][:12],
+        'most_played_week': sorted([c for c in cards if pop.get(c['id'])], key=lambda c: -pop[c['id']])[:12],
+        'launches': sorted([c for c in cards if c['release_date']], key=lambda c: c['release_date'], reverse=True)[:12],
+        'coming_soon': [c for c in cards if c['status'] == 'scheduled'][:12],
+        'promotions': [c for c in cards if c['id'] in promo_ids][:12],
+        'favorites': [c for c in cards if c['id'] in favs][:12],
+    }
+    if p:
+        ids = {str(r['game_id']) for r in recent}
+        out['sections']['recent'] = [c for c in cards if c['id'] in ids][:12]
+        # Recomendações: mesmos gêneros dos jogos já jogados/favoritos
+        liked = {g for c in cards if c['id'] in ids | favs for g in c['genres']}
+        out['sections']['recommended'] = [c for c in cards if c['id'] not in ids | favs and set(c['genres']) & liked][:12]
     return out
 
 
