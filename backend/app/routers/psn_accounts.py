@@ -17,7 +17,7 @@ from ..core import security
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from ..services import psn_oauth
+from ..services import psn_oauth, ps_app_link
 from .common import DeleteIn, jsonable
 
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
@@ -126,6 +126,8 @@ def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = Non
 @router.get('')
 def list_accounts(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
+        if not p.has('admin'):
+            return jsonable(all_(conn, 'select id, agent_id, owner_user_id, status, last_check_at from psn_accounts order by id'))
         rows = all_(conn, '''select p.id, p.agent_id, p.owner_user_id, a.name agent_name, p.label, p.online_id, p.account_id, p.status,
                                     p.last_check_at, p.last_error, p.created_at, p.updated_at, p.agent_action, p.agent_action_until,
                                     array(select distinct pl.code from console_connection_configs cfg
@@ -136,6 +138,11 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
                              from psn_accounts p left join console_agents a on a.id=p.agent_id
                              order by a.name, p.label''')
         return jsonable(rows)
+
+
+@router.post('/{account_id}/app-link/start')
+def start_app_link(account_id: uuid.UUID, body: ps_app_link.StartIn, p: Principal = Depends(ADMIN)):
+    return ps_app_link.start(p, account_id, body)
 
 
 @router.post('', status_code=201)

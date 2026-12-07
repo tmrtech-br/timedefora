@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Registro PS4 pelo canal RUDP estabelecido via PSN."""
+"""Registro PS4/PS5 pelo canal RUDP estabelecido via PSN (default PS4 preservado)."""
 from __future__ import annotations
 
 import base64
@@ -7,10 +7,10 @@ import ipaddress
 import secrets
 from dataclasses import dataclass, field
 
-from pyremoteplay.const import RP_VERSION_PS4, TYPE_PS4, USER_AGENT
+from pyremoteplay.const import USER_AGENT
 from pyremoteplay.crypt import SessionCipher
-from pyremoteplay.keys import REG_KEY_0_PS4, REG_KEY_1_PS4
 from pyremoteplay.register import CLIENT_TYPE
+from .profiles import profile_for
 
 class RemoteRegistrationError(ConnectionError):
     pass
@@ -24,7 +24,8 @@ class RemoteRegistration:
 
 
 def build_ps4_request(account_id: str, local_address: str, data1: bytes, data2: bytes,
-                      custom_data: bytes, ambassador: bytes) -> tuple[bytes, SessionCipher]:
+                      custom_data: bytes, ambassador: bytes, *, platform='PS4') -> tuple[bytes, SessionCipher]:
+    profile = profile_for(platform)
     if any(len(value) != 16 for value in (data1, data2, custom_data, ambassador)):
         raise RemoteRegistrationError('Contexto de registro PSN inválido.')
     try:
@@ -33,30 +34,31 @@ def build_ps4_request(account_id: str, local_address: str, data1: bytes, data2: 
     except (ValueError, OverflowError) as exc:
         raise RemoteRegistrationError('Conta ou endereço de registro PSN inválido.') from exc
 
-    encrypted = SessionCipher(TYPE_PS4, data1, data2).encrypt(custom_data)
+    encrypted = SessionCipher(platform, data1, data2).encrypt(custom_data)
     # O preenchimento ASCII A do corpo seleciona as colunas 1 e 8.
-    key = bytes(value ^ REG_KEY_0_PS4[index * 32 + 1] for index, value in enumerate(encrypted))
+    key = bytes(value ^ profile.key0[index * 32 + 1] for index, value in enumerate(encrypted))
     aeropause = bytes(
-        ((value - index - 0x29) & 0xff) ^ REG_KEY_1_PS4[index * 32 + 8]
+        ((value - index + profile.psn_offset) & 0xff) ^ profile.key1[index * 32 + 8]
         for index, value in enumerate(ambassador)
     )
-    cipher = SessionCipher(TYPE_PS4, key, ambassador)
+    cipher = SessionCipher(platform, key, ambassador)
     inner = f'Client-Type: {CLIENT_TYPE}\r\nNp-AccountId: {account}\r\n'.encode('ascii')
     prefix = bytearray(b'A' * 480)
     prefix[0xc7:0xcf], prefix[0x191:0x199] = aeropause[8:], aeropause[:8]
     body = prefix + cipher.encrypt(inner)
     headers = (
-        'POST /sie/ps4/rp/sess/rgst HTTP/1.1\r\n HTTP/1.1\r\n'
+        f'POST {profile.path("rgst")} HTTP/1.1\r\n HTTP/1.1\r\n'
         f'HOST: {address}\r\nUser-Agent: {USER_AGENT}\r\nConnection: close\r\n'
-        f'Content-Length: {len(body)}\r\nRP-Version: {RP_VERSION_PS4}\r\n\r\n'
+        f'Content-Length: {len(body)}\r\nRP-Version: {profile.version}\r\n\r\n'
     ).encode('ascii')
     return headers + body, cipher
 
 
 async def register_ps4(channel, counter: int, peer, custom_data: bytes,
-                       local_address: str) -> RemoteRegistration:
+                       local_address: str, *, platform='PS4') -> RemoteRegistration:
     request, cipher = build_ps4_request(peer.session.account_id, local_address, peer.data1,
-                                       peer.data2, custom_data, secrets.token_bytes(16))
+                                       peer.data2, custom_data, secrets.token_bytes(16),
+                                       **({'platform': platform} if platform != 'PS4' else {}))
     try:
         response = await channel.request_session(counter, request, timeout=1.5)
     except TimeoutError as exc:
@@ -71,9 +73,9 @@ async def register_ps4(channel, counter: int, peer, custom_data: bytes,
         data = cipher.decrypt(response.body[:size]).decode('ascii', errors='replace')
         fields = {name.strip().lower(): value.strip() for line in data.splitlines()
                   for name, separator, value in [line.partition(':')] if separator}
-        registration_key = bytes.fromhex(fields['ps4-registkey']).rstrip(b'\0')
+        registration_key = bytes.fromhex(fields[f'{platform.lower()}-registkey']).rstrip(b'\0')
         session_key = bytes.fromhex(fields['rp-key'])
-        mac = bytes.fromhex(fields['ps4-mac'])
+        mac = bytes.fromhex(fields[f'{platform.lower()}-mac'])
         if not 1 <= len(registration_key) <= 16 or len(session_key) != 16 or len(mac) != 6:
             raise ValueError
     except (KeyError, ValueError) as exc:

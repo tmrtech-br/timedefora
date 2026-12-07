@@ -77,10 +77,10 @@ def _list(console_id: UUID, owner_id: str | None):
             select g.id game_id, g.title, g.slug, s.steps, s.images, s.updated_at, s.title_id, s.title_name, s.settle_seconds,
                    s.evidence_png, s.detected_at, s.detection_submitted_at, s.detection_approved_at, s.detection_notes
             from games g left join game_launch_scripts s on s.game_id=g.id and s.console_id=%s
-            where g.deleted_at is null and (s.id is not null or exists (
+            where g.deleted_at is null and exists (
                 select 1 from console_game_assignments a where a.console_id=%s and a.game_id=g.id
-                  and a.status in ('active','pending_review')))
-            order by g.title''', (console_id, console_id))
+                  and a.status in ('active','pending_review') and a.ends_at>%s)
+            order by g.title''', (console_id, console_id, timeutil.now()))
         ref = console_ref(conn, console_id)
         account = one(conn, '''select pa.online_id from console_connection_configs cc join psn_accounts pa
                                on pa.id=coalesce(cc.psn_account_id, (select owner_requested_psn_account_id from consoles where id=%s))
@@ -210,18 +210,25 @@ def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, 
 
 
 def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 'auto'):
-    """Reconhecer: o agente abre o último jogo usado no console e informa o código e o nome (o usuário confirma)."""
+    """Reconhecer pelo código do perfil atual no PS4/PS5; senão buscar por nome."""
     with tx() as conn:
-        _console(conn, console_id, owner_id)
+        console = _console(conn, console_id, owner_id)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
         adapter, ref = _agent(conn, console_id, 'script_test')
-        # Detecção precisa funcionar sem consumir título/roteiro da versão anterior.
         from ..services.settings_store import get_settings
         payload = {'max_tiles': int(get_settings(conn).get('game_detect_max_tiles', 5) or 5)}
+        if console['platform_code'] in ('PS4', 'PS5'):
+            version = guard_profile(conn, console_id)
+            row = ls._row(conn, console_id, game_id)
+            # Material antigo não impede reconhecer novamente, nem orienta a busca.
+            if row and (not version or row['profile_version'] == version):
+                code = row['title_id'] or ''
+                if ls.TITLE_RE.fullmatch(code) and (console['platform_code'] == 'PS4' or code[:4] in ('PPSA', 'CUSA')):
+                    payload['title_id'] = code
     return _call(adapter.script_test, ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
-                                            'detect': True, 'max_tiles': payload['max_tiles'], 'start': start})
+                                            'detect': True, **payload, 'start': start})
 
 
 def _delete(console_id: UUID, game_id: UUID, p: Principal, owner_id: str | None):

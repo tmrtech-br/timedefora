@@ -24,3 +24,14 @@ A validação com PS4/PS5 reais está pendente.
   (intervalo máximo já existente). Hook opcional recebe apenas o instante monotônico de envio para métricas locais.
 - Não altera eventos de botão, licença GPL-3.0, protocolo ou limites dos analógicos. O semáforo e o intervalo
   mínimo anterior permanecem sem alteração; a investigação e os testes estão em `docs/BUG-003b.md`.
+
+## Alterações (05/12/2026, MEL-0092)
+- `fec.py`: implementação própria do projeto LocaPlay, criada no MEL-0092, sob GPL-3.0-only;
+  não proveniente do pyremoteplay upstream. Decodificador Cauchy em GF(256), compatível com
+  o contrato FEC estudado no chiaki-ng e no Jerasure, sem copiar código dessas bibliotecas.
+- `av.py`: integração da recuperação FEC de vídeo, incluindo padding e prefixo de unidade,
+  fechamento com unidades suficientes, configuração e contadores. Caminho de áudio preservado.
+- MEL-0092 etapa 2: `av.py` notifica perda confirmada apenas apos montagem/FEC,
+  incluindo lacunas entre quadros. Nao altera matriz, recuperacao nem prazo FEC.
+  O pedido IDR e seu limitador ficam no adaptador consoleagent, sem codigo copiado
+  de videoreceiver.c do chiaki-ng (consultado como referencia de comportamento).

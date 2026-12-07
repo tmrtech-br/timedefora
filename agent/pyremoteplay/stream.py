@@ -6,6 +6,7 @@ import logging
 import socket
 import threading
 import time
+from concurrent.futures import Future
 from struct import pack_into
 from typing import TYPE_CHECKING
 
@@ -59,6 +60,7 @@ class RPStream:
         def __init__(self, stream):
             self.transport = None
             self.stream = stream
+            self._failed = False
 
         def connection_made(self, transport):
             """Callback for connection made."""
@@ -71,10 +73,77 @@ class RPStream:
 
         def error_received(self, exc):
             _LOGGER.error("Stream Protocol Error: %s", exc)
+            self._fail()
+
+        def connection_lost(self, exc):
+            """A fatal Proactor write closes the transport through this callback."""
+            self._fail()
+
+        def _fail(self):
+            if not self._failed and not self.stream.stop_event.is_set():
+                self._failed = True
+                self.stream._session.error = 'Queda de conexão Remote Play: transporte indisponível.'
+                # Finish the pending write callback before session cleanup runs.
+                self.stream._session.loop.call_soon(self.stream._session.stop)
+
+        def on_loop(self, callback, *args):
+            """Serialize packet construction and writes on the transport's loop."""
+            loop = self.stream._session.loop
+            try:
+                current = asyncio.get_running_loop()
+            except RuntimeError:
+                current = None
+            trace = getattr(self.stream, "control_trace", None)
+
+            if current is loop:
+                if trace is not None:
+                    self._trace_loop_start(trace, callback, args)
+                return callback(*args)
+            result = Future()
+
+            def invoke():
+                if not result.set_running_or_notify_cancel():
+                    return
+                try:
+                    if trace is not None:
+                        self._trace_loop_start(trace, callback, args)
+                    result.set_result(callback(*args))
+                except Exception as error:
+                    result.set_exception(error)
+
+            loop.call_soon_threadsafe(invoke)
+            try:
+                return result.result(timeout=5)
+            except TimeoutError:
+                result.cancel()  # An expired command must never be sent later.
+                loop.call_soon_threadsafe(self._fail)
+                raise ConnectionError('Queda de conexão Remote Play: envio expirou.') from None
+
+        def _trace_loop_start(self, trace, callback, args):
+            if callback == self.stream._send_feedback and args[3] is not None:
+                trace.loop_started(args[1], args[3])
 
         def sendto(self, data, addr):
             """Send data."""
-            self.transport.sendto(data, addr)
+            return self.on_loop(self._sendto, data, addr)
+
+        def _sendto(self, data, addr):
+            if self._failed or self.transport is None or self.transport.is_closing():
+                self._fail()
+                raise ConnectionError('Queda de conexão Remote Play: transporte fechado.')
+            trace = getattr(data, 'control_trace', None)
+            if trace is not None:
+                trace.sent(data.control_metadata, 2)
+            try:
+                self.transport.sendto(data, addr)
+            except Exception as error:
+                if trace is not None:
+                    trace.sent(data.control_metadata, 4)
+                self._fail()
+                raise ConnectionError('Queda de conexão Remote Play: falha no envio de dados.') from error
+
+            if trace is not None:
+                trace.sent(data.control_metadata, 3)
 
         def close(self):
             """Close Protocol"""
@@ -100,6 +169,7 @@ class RPStream:
         is_test=False,
         cb_stop=None,
     ):
+        self.control_trace = None
         self._host = session.host
         self._port = STREAM_PORT if not is_test else TEST_STREAM_PORT
         self._session = session
@@ -197,6 +267,11 @@ class RPStream:
 
     def send_data(self, data: bytes, flag: int, channel: int, proto=False):
         """Send Data Packet."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_data, data, flag, channel, proto)
+        return self._send_data(data, flag, channel, proto)
+
+    def _send_data(self, data, flag, channel, proto):
         advance_by = 0
         if self._cipher:
             self.advance_sequence()
@@ -215,7 +290,12 @@ class RPStream:
         self.send(msg.bytes(self._cipher, False, advance_by))
 
     def _send_data_ack(self, ack_tsn: int):
-        """Send Data Packet."""
+        """Send Data Ack. A cifra avanca so no loop do transporte, como nos demais envios."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._write_data_ack, ack_tsn)
+        return self._write_data_ack(ack_tsn)
+
+    def _write_data_ack(self, ack_tsn: int):
         msg = Packet(
             Header.Type.CONTROL,
             Chunk.Type.DATA_ACK,
@@ -228,6 +308,13 @@ class RPStream:
 
     def send_feedback(self, feedback_type: int, sequence: int, data=b"", state=None):
         """Send feedback packet."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_feedback, feedback_type, sequence, data, state)
+        return self._send_feedback(feedback_type, sequence, data, state)
+
+    def _send_feedback(self, feedback_type, sequence, data, state):
+        if self.stop_event.is_set():
+            raise ConnectionError('Queda de conexão Remote Play: sessão encerrada.')
         msg = FeedbackPacket(
             feedback_type,
             sequence=sequence,
@@ -235,10 +322,19 @@ class RPStream:
             state=state,
             host_type=self._session.type,
         )
-        self.send(msg.bytes(self._cipher, True))
+        trace = getattr(self, "control_trace", None)
+        if trace is None:
+            self.send(msg.bytes(self._cipher, True))
+        else:
+            self.send(msg.bytes(self._cipher, True, control_trace=trace))
 
     def send_congestion(self, received: int, lost: int):
         """Send congestion packet."""
+        if isinstance(self._protocol, RPStream.Protocol):
+            return self._protocol.on_loop(self._send_congestion, received, lost)
+        return self._send_congestion(received, lost)
+
+    def _send_congestion(self, received, lost):
         msg = CongestionPacket(received=received, lost=lost)
         self.send(msg.bytes(self._cipher))
 
@@ -279,7 +375,8 @@ class RPStream:
 
     def _handle_later(self, msg: bytes):
         packet = Packet.parse(msg)
-        _LOGGER.debug(packet)
+        if not getattr(self._session, 'ps5_psn_native', False):
+            _LOGGER.debug(packet)
         # log_bytes("Stream RECV", msg)
         if self._cipher:
             gmac = packet.header.gmac
@@ -362,7 +459,8 @@ class RPStream:
             ecdh_pub_key=ecdh_pub_key,
             ecdh_sig=ecdh_sig,
         )
-        log_bytes("Big Payload", data)
+        if not getattr(self._session, 'ps5_psn_native', False):
+            log_bytes("Big Payload", data)
         self.send_data(data, chunk_flag, channel)
 
     def _format_launch_spec(self, handshake_key: bytes, format_type=None) -> bytes:
@@ -420,6 +518,9 @@ class RPStream:
         if getattr(self, "_stopped", False):
             return
         self._stopped = True
+        trace = getattr(self, "control_trace", None)
+        if trace is not None:
+            trace.close()
         _LOGGER.debug("Stopping Stream")
         self._stop_event.set()
         if self._protocol:

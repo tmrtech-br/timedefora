@@ -34,6 +34,13 @@ def validate_profile_name(value, field):
     return name
 
 
+def validate_rejection_reason(value):
+    reason = value.strip() if isinstance(value, str) else ''
+    if not 10 <= len(reason) <= 1000 or any(ord(ch) < 32 and ch not in '\n\r\t' for ch in reason):
+        raise unprocessable('invalid_profile_rejection_reason', 'Informe o motivo da recusa (10 a 1000 caracteres).')
+    return reason
+
+
 def psn_name_warning(psn, display):
     if psn and display and psn != display:
         return 'psn_online_id_mismatch'
@@ -46,7 +53,8 @@ def deadline(start):
 
 def public_profile(row):
     keys = ('id', 'physical_device_id', 'version', 'display_name', 'psn_online_id', 'state', 'is_current',
-            'proposed_at', 'approved_by', 'approved_at', 'verified_at')
+            'proposed_at', 'approved_by', 'approved_at', 'verified_at',
+            'rejection_reason', 'rejected_by', 'rejected_at')
     result = {key: row.get(key) for key in keys}
     result['warning_code'] = psn_name_warning(row.get('psn_online_id'), row.get('display_name'))
     result['warning'] = ('O Online ID na PSN difere do nome exibido no console.'

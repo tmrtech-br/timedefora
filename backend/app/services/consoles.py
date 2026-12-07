@@ -28,7 +28,15 @@ def console_ref(conn, console_id) -> ConsoleRef:
                                                         'keep_awake_minutes')} if row else {})
     from .settings_store import get_settings
     from .profile_guard import profile_target
-    if get_settings(conn).get('screen_guard_enabled') is True:
+    flags = get_settings(conn)
+    ref.settings['central_exclusion_enabled'] = flags.get('ps5_psn_enabled') is True
+    if row:
+        ref.settings['central_exclusion_context'] = [str(row[k]) for k in
+            ('physical_device_id', 'agent_id', 'version', 'method', 'network_route', 'psn_account_id')]
+    generation = (flags.get('_operational_active_leases') or {}).get(ref.console_id)
+    if type(generation) is int:
+        ref.settings['central_exclusion_generation'] = generation
+    if flags.get('screen_guard_enabled') is True:
         profile = conn.execute('''select p.*, d.profile_version, d.profile_expired_at
             from physical_console_devices d left join console_profiles p
               on p.physical_device_id=d.id and p.is_current and p.profile_kind='padrao'

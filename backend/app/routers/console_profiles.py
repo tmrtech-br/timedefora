@@ -28,7 +28,8 @@ class ReviewIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     profile_id: UUID
     version: int = Field(ge=1)
-    action: Literal['aprovar', 'suspender', 'retirar']
+    action: Literal['aprovar', 'recusar', 'suspender', 'retirar']
+    reason: str | None = None
 
 
 @owner_router.get('')
@@ -53,7 +54,7 @@ def admin_get(console_id: UUID, p: Principal = Depends(ADMIN)):
 @admin_router.post('/review')
 def admin_review(console_id: UUID, body: ReviewIn, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
-        return jsonable(profiles.review(conn, console_id, body.profile_id, body.version, p.user_id, body.action))
+        return jsonable(profiles.review(conn, console_id, body.profile_id, body.version, p.user_id, body.action, body.reason))
 
 
 @admin_router.post('/adequacy')

@@ -26,7 +26,12 @@ export class ControlState {
   private pulse: Record<string, number> = {};
   private mouse = { dx: 0, dy: 0, sensitivity: 1 };
   private mouseAxes: Record<'right_x' | 'right_y', number | null> = { right_x: null, right_y: null };
+  private publishedAxes = { ...this.axes };
+  private publishedButtons: string[] = [];
   constructor(now = 0) { this.sampledAt = now; }
+  hasMouse(): boolean {
+    return !!(this.mouse.dx || this.mouse.dy || this.mouseAxes.right_x !== null || this.mouseAxes.right_y !== null);
+  }
   addMouse(dx: number, dy: number, sensitivity: number) {
     if (![dx, dy, sensitivity].every(Number.isFinite)) return;
     this.mouse.dx += dx; this.mouse.dy += dy;
@@ -50,13 +55,22 @@ export class ControlState {
     this.mouseAxes = { right_x: null, right_y: null };
     this.buttons.clear();
     for (const name of CONTROL_AXES) this.axes[name] = 0;
+    this.publishedAxes = { ...this.axes };
+    this.publishedButtons = [];
   }
-  packet(now = this.sampledAt + CONTROL_SAMPLE_MS, sampleMouse = true) {
+  packet(now = this.sampledAt + CONTROL_SAMPLE_MS, sampleMouse = true, mouseOnly = false) {
     // Conservar um toque não zero até um envio; o centro sai no seguinte.
     // Um valor por eixo, sem histórico de movimentos.
-    const axes = { ...this.axes };
-    for (const name of CONTROL_AXES) {
-      if (axes[name] === 0 && this.pulse[name] !== undefined) axes[name] = this.pulse[name];
+    const axes = { ...(mouseOnly ? this.publishedAxes : this.axes) };
+    if (!mouseOnly) {
+      for (const name of CONTROL_AXES) {
+        if (axes[name] === 0 && this.pulse[name] !== undefined) axes[name] = this.pulse[name];
+      }
+      // A amostra intermediária repete os demais controles já publicados;
+      // não antecipa eixos nem consome pulsos de teclado/gamepad.
+      this.publishedAxes = { ...axes };
+      this.publishedButtons = [...this.buttons];
+      this.pulse = {};
     }
     // Cada tick periódico amostra; só janelas minúsculas acumulam. Botões repetem
     // o último resultado, mesmo quando há relatórios novos pendentes.
@@ -70,8 +84,7 @@ export class ControlState {
     for (const name of ['right_x', 'right_y'] as const) {
       if (this.mouseAxes[name] !== null) axes[name] = this.mouseAxes[name];
     }
-    this.pulse = {};
-    return JSON.stringify({ type: 'state', seq: ++this.seq, axes, buttons: [...this.buttons] });
+    return JSON.stringify({ type: 'state', seq: ++this.seq, axes, buttons: this.publishedButtons });
   }
 }
 

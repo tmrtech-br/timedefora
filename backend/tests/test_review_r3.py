@@ -4,7 +4,7 @@ from datetime import timedelta
 from app.core.db import one, tx
 from app.services import recovery, sessions
 from conftest import at, pay, reserve
-from test_console_reconnect import active, observe, row
+from test_console_reconnect import active, confirm_video, observe, row
 from test_recuperacao import _falhou_durante_sessao
 
 
@@ -18,6 +18,7 @@ def test_join_bonus_cannot_erase_uncredited_time_on_later_failure(world, freeze)
     assert pay(api, following.json()['id']).status_code == 200
     observe(sid, freeze(at(2, 8, 10)), seconds=0)
     observe(sid, freeze(at(2, 8, 15) - timedelta(milliseconds=500)), streaming=True, seconds=0)
+    confirm_video(api, sid)
     assert row(sid)['uncredited_seconds'] == 300
     observe(sid, freeze(at(2, 8, 35) - timedelta(seconds=1)), seconds=0)
     sessions.resolve_console_outages(freeze(at(2, 8, 35)))

@@ -20,6 +20,7 @@ def active(world, freeze):
     joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
     assert joined.status_code == 200, joined.text
     sid = joined.json()['session_id']
+    api.input_token = joined.json()['input_token']
     with tx() as conn:
         conn.execute("update game_sessions set adapter_method='remote_play_native' where id=%s", (sid,))
     return api, rid, sid
@@ -35,6 +36,13 @@ def row(sid):
         return one(conn, 'select * from game_sessions where id=%s', (sid,))
 
 
+def confirm_video(api, sid):
+    response = api.post(f'/sessions/{sid}/video-ready',
+        json={'video_generation': row(sid)['console_video_generation']},
+        headers={'X-Input-Token': api.input_token})
+    assert response.status_code == 200, response.text
+
+
 def test_drop_starts_at_last_frame_and_recovery_extends_all_deadlines(world, freeze):
     api, rid, sid = active(world, freeze)
     n = freeze(at(2, 8, 5))
@@ -45,6 +53,7 @@ def test_drop_starts_at_last_frame_and_recovery_extends_all_deadlines(world, fre
     n = freeze(n + timedelta(seconds=20))
     observe(sid, n, streaming=True)
     observe(sid, n, streaming=True)  # repetição não concede duas vezes
+    confirm_video(api, sid)
     s = row(sid)
     assert s['console_down_since'] is None
     assert s['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=30)
@@ -71,8 +80,10 @@ def test_partial_extension_respects_next_booking_and_setup(world, freeze, same_p
     observe(sid, n, seconds=10)
     n = freeze(n + timedelta(seconds=80))
     observe(sid, n, streaming=True)
+    freeze(n + timedelta(seconds=15))  # O navegador também consumiu parte da folga da agenda.
+    confirm_video(api, sid)
     s = row(sid)
-    assert s['uncredited_seconds'] == 30
+    assert s['uncredited_seconds'] == 45
     assert s['contract_ends_at'] == at(2, 8, 31)
     freeze(at(2, 8, 31))
     # O término agora exige uma observação do agente no fim contratual.
@@ -109,6 +120,7 @@ def test_contract_expiring_during_open_outage_waits_for_recovery(world, freeze):
         worker._end_expired_sessions(conn, n)
     assert row(sid)['status'] == 'active'
     observe(sid, n, streaming=True)
+    confirm_video(api, sid)
     assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=30)
 
 
@@ -117,6 +129,7 @@ def test_two_outages_and_user_end_exclude_all_lost_time(world, freeze):
     n = freeze(at(2, 8, 5))
     observe(sid, n, seconds=10)
     observe(sid, freeze(n + timedelta(seconds=20)), streaming=True)
+    confirm_video(api, sid)
     observe(sid, freeze(at(2, 8, 10)), seconds=10)
     freeze(at(2, 8, 10) + timedelta(seconds=20))
     assert api.post(f'/sessions/{sid}/end').status_code == 200
@@ -285,7 +298,7 @@ def test_locked_snapshot_is_retried_without_losing_closed_outage(world, freeze):
     assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=30)
 
 
-def test_delayed_status_does_not_move_recovery_to_api_detection(world, freeze):
+def test_delayed_status_waits_for_browser_without_reopening_credited_history(world, freeze):
     api, rid, sid = active(world, freeze)
     n = freeze(at(2, 8, 5))
     sessions.apply_console_status(sid, {'session_active': True, 'streaming': False, 'seconds_without_video': 10,
@@ -293,4 +306,11 @@ def test_delayed_status_does_not_move_recovery_to_api_detection(world, freeze):
     # O status anterior chegou atrasado; o histórico informa quando a imagem realmente voltou.
     sessions.apply_console_status(sid, {'session_active': True, 'streaming': True, 'seconds_without_video': 0,
         'outages': [{'sequence': 1, 'started_seconds_ago': 20, 'ended_seconds_ago': 15}]}, freeze(n + timedelta(seconds=10)))
-    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=5)
+    assert row(sid)['console_down_since'] is not None
+    confirm_video(api, sid)
+    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=20)
+    sessions.apply_console_status(sid, {'session_active': True, 'streaming': True, 'seconds_without_video': 0,
+        'outages': [{'sequence': 1, 'started_seconds_ago': 20, 'ended_seconds_ago': 15}]},
+        freeze(n + timedelta(seconds=11)))
+    assert row(sid)['console_down_since'] is None
+    assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=20)

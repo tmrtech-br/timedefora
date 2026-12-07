@@ -287,10 +287,15 @@ def test_reserva_por_minuto_usa_janela_e_tarifa_do_servidor(world, freeze):
     one_minute = api.get('/catalog/games/gta-vi/quote', params={'minutes': 1}).json()
     assert one_minute['price_cents'] == 100
     quote = api.get('/catalog/games/gta-vi/quote', params={
-        'minutes': 5640, 'mode': 'scheduled', 'start_at': start.isoformat(),
+        'minutes': 840, 'mode': 'scheduled', 'start_at': start.isoformat(),
     }).json()
-    assert quote['available'] and quote['price_cents'] == 564000
-    assert dt(quote['ends_at']) == end
+    assert quote['available'] and quote['price_cents'] == 84000
+    assert dt(quote['ends_at']) == at(27, 0, month=11)
+    # Horário fixo não passa do dia atual, mesmo com janela livre nos dias seguintes.
+    beyond = api.get('/catalog/games/gta-vi/quote', params={
+        'minutes': 841, 'mode': 'scheduled', 'start_at': start.isoformat(),
+    }).json()
+    assert not beyond['available']
 
     booking = reserve(api, world, 100, 'scheduled', start)
     assert booking.status_code == 201, booking.text

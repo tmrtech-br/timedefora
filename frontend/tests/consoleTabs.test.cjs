@@ -1,0 +1,169 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+const jsx = (type, props) => ({ type, props });
+const runtime = { jsx, jsxs: jsx, Fragment: Symbol('Fragment') };
+
+function load(file, imports = {}) {
+  const context = {
+    exports: {},
+    require: (name) => {
+      if (name in imports) return imports[name];
+      throw Error(`Import inesperado: ${name}`);
+    },
+  };
+  vm.runInNewContext(
+    ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+    }).outputText,
+    context,
+  );
+  return context.exports;
+}
+
+const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
+
+const { consoleTabs } = load('components/admin/Consoles.tsx', {
+  '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
+  '@/lib/features': { useFeatures: () => ({}) },
+  '@/components/DateFilter': { default: () => null },
+  '@/app/configuracoes/settings.module.css': { default: {} },
+  '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
+  react: {
+    createContext: () => ({ Provider: () => null }),
+    useContext: () => null,
+    useEffect: () => {},
+    useId: () => 'id',
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+  },
+  'react/jsx-runtime': runtime,
+  'lucide-react': iconStub,
+  '@/components/LaunchScripts': { default: () => null },
+  '@/components/ui': { Alert: () => null, Field: () => null, FieldHelp: () => null, Modal: () => null, StatusPill: () => null },
+  './AdminHeader': { default: () => null },
+  '@/lib/api': { del: async () => {}, get: async () => ({}), patch: async () => {}, post: async () => {}, put: async () => {} },
+  '@/lib/auth': { useAuth: () => ({ me: null }) },
+  '@/lib/hooks': { useApi: () => ({ data: null, error: null, loading: false, reload: async () => {} }) },
+  '@/lib/format': { dateTime: () => '', money: () => '' },
+  './common': { DataTable: () => null, FIELD_LABELS: {}, fromLocalInput: (v) => v, useAction: () => ({ run: async () => {}, msg: null, busy: false }), useConfirm: () => [async () => false, null] },
+});
+
+function baseConsole(overrides = {}) {
+  return {
+    id: 'c1',
+    code: 'PS5-01',
+    name: 'PlayStation 5',
+    platform_code: 'PS5',
+    status: 'online',
+    is_published: false,
+    model: 'CFI-1214A',
+    serial_number: null,
+    location: '',
+    description: '',
+    connection: {
+      method: 'unconfigured',
+      connection_status: 'unconfigured',
+      agent_id: null,
+      validated_at: null,
+      video_validated_at: null,
+      audio_validated_at: null,
+      control_validated_at: null,
+      heartbeat_validated_at: null,
+    },
+    tests: [],
+    last_health: null,
+    current_assignment: null,
+    current_assignments: [],
+    active_session: null,
+    pairing: null,
+    method_history: [],
+    operating_starts_at: null,
+    operating_ends_at: null,
+    hours: [],
+    publication_games: { offered_count: 0, excluded_games: [] },
+    ...overrides,
+  };
+}
+
+function tabDone(tabs, title) {
+  const tab = tabs.find((t) => t.title === title);
+  assert(tab, `Aba não encontrada: ${title}`);
+  return Boolean(tab.done);
+}
+
+test('sem configuração: nenhuma das três abas tem check (cadastro novo e edição)', () => {
+  for (const onboarding of [false, true]) {
+    for (const c of [null, baseConsole()]) {
+      const tabs = consoleTabs(c, { onboarding });
+      assert.equal(tabDone(tabs, 'Vínculo de jogos'), false);
+      assert.equal(tabDone(tabs, 'Horário de funcionamento'), false);
+      assert.equal(tabDone(tabs, 'Detectar jogo no console'), false);
+    }
+  }
+});
+
+test('horário de funcionamento: check com hours ou operating_starts_at; sem restrição sem check', () => {
+  const withHours = consoleTabs(baseConsole({ hours: [{ weekday: 1, opens_at: '08:00', closes_at: '22:00' }] }));
+  assert.equal(tabDone(withHours, 'Horário de funcionamento'), true);
+  assert.equal(withHours.find((t) => t.title === 'Horário de funcionamento').hint, 'Configurado');
+
+  const withPeriod = consoleTabs(baseConsole({ operating_starts_at: '2026-01-01T00:00:00Z' }));
+  assert.equal(tabDone(withPeriod, 'Horário de funcionamento'), true);
+  assert.equal(withPeriod.find((t) => t.title === 'Horário de funcionamento').hint, 'Configurado');
+
+  const cleared = consoleTabs(baseConsole({ hours: [], operating_starts_at: null }));
+  assert.equal(tabDone(cleared, 'Horário de funcionamento'), false);
+  assert.equal(cleared.find((t) => t.title === 'Horário de funcionamento').hint, 'Sem restrição');
+});
+
+test('vínculo de jogos: check quando há vínculo atual ou futuro; some quando removido', () => {
+  const withCurrent = consoleTabs(baseConsole({ current_assignments: [{ title: 'FC 25', ends_at: '2026-12-31T00:00:00Z' }] }));
+  assert.equal(tabDone(withCurrent, 'Vínculo de jogos'), true);
+
+  const withFutureUnapproved = consoleTabs(baseConsole({
+    publication_games: { offered_count: 0, excluded_games: [{ game_id: 'g1', title: 'FC 25' }] },
+  }));
+  assert.equal(tabDone(withFutureUnapproved, 'Vínculo de jogos'), true);
+
+  const removed = consoleTabs(baseConsole({
+    current_assignments: [],
+    current_assignment: null,
+    publication_games: { offered_count: 0, excluded_games: [] },
+  }));
+  assert.equal(tabDone(removed, 'Vínculo de jogos'), false);
+});
+
+test('detectar jogo no console: check só quando há reconhecimento aprovado; some quando removido', () => {
+  const onlyUnapproved = consoleTabs(baseConsole({
+    publication_games: { offered_count: 0, excluded_games: [{ game_id: 'g1', title: 'FC 25' }] },
+  }));
+  assert.equal(tabDone(onlyUnapproved, 'Detectar jogo no console'), false);
+
+  const approved = consoleTabs(baseConsole({
+    publication_games: { offered_count: 1, excluded_games: [] },
+  }));
+  assert.equal(tabDone(approved, 'Detectar jogo no console'), true);
+
+  const removed = consoleTabs(baseConsole({
+    publication_games: { offered_count: 0, excluded_games: [{ game_id: 'g1', title: 'FC 25' }] },
+  }));
+  assert.equal(tabDone(removed, 'Detectar jogo no console'), false);
+});
+
+test('funciona igual no modo onboarding após criar console', () => {
+  const tabs = consoleTabs(
+    baseConsole({
+      hours: [{ weekday: 2, opens_at: '10:00', closes_at: '20:00' }],
+      current_assignments: [{ title: 'God of War', ends_at: '2026-12-31T00:00:00Z' }],
+      publication_games: { offered_count: 1, excluded_games: [] },
+    }),
+    { onboarding: true },
+  );
+  assert.equal(tabDone(tabs, 'Vínculo de jogos'), true);
+  assert.equal(tabDone(tabs, 'Horário de funcionamento'), true);
+  assert.equal(tabDone(tabs, 'Detectar jogo no console'), true);
+});

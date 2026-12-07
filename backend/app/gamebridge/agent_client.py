@@ -4,6 +4,9 @@ O ConsoleAgent é quem executa Chiaki-NG / captura HDMI / interface de controle.
 Este módulo só fala o protocolo do agente; nenhuma biblioteca de terceiros
 (Chiaki, drivers de captura) é importada pela API central.
 """
+import math
+from datetime import datetime, timezone
+
 import httpx
 from fastapi.encoders import jsonable_encoder
 
@@ -15,6 +18,50 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     simulated = False
     operational = False  # só após validação real com hardware e autorização
     timeout = 5.0
+
+    def cloud_suspension_status(self, ref: ConsoleRef) -> AdapterResult:
+        return self._cloud_suspension(ref, 'status')
+
+    def release_cloud_suspension(self, ref: ConsoleRef, *, expected: dict, request_id: str) -> AdapterResult:
+        return self._cloud_suspension(ref, 'release', {'expected': expected, 'request_id': request_id})
+
+    def _cloud_suspension(self, ref: ConsoleRef, action: str, payload: dict | None = None) -> AdapterResult:
+        """Canal somente de journal, fora do despacho de transporte/operational_leases."""
+        self._check(ref)
+        headers = {'Authorization': f'Bearer {ref.agent_token}'}
+        base = ref.agent_endpoint.rstrip('/')
+        try:
+            probe = httpx.get(base + '/', headers=headers, timeout=self.timeout)
+            capabilities = probe.json().get('capabilities')
+            if probe.status_code != 200:
+                raise AdapterError('agent_unavailable', 'Agente indisponível para consultar a suspensão.')
+            if not isinstance(capabilities, list) or 'cloud_suspension_v1' not in capabilities:
+                raise AdapterError('not_implemented', 'Atualize o agente para reconciliar a suspensão cloud.')
+            response = httpx.post(f'{base}/v1/cloud-suspensions/{ref.console_id}/{action}',
+                headers=headers, timeout=self.timeout, json={'target': {
+                    'console_identifier': (ref.settings or {}).get('console_identifier')}, **(payload or {})})
+            result = response.json()
+            if response.status_code == 409:
+                raise AdapterError('suspension_changed', 'A suspensão mudou ou está ocupada; consulte novamente.')
+            if response.status_code != 200 or result.get('ok') is not True or result.get('simulated') is not False:
+                raise AdapterError('suspension_agent_error', 'O agente não confirmou a operação no journal.')
+            data = result.get('data')
+            if not isinstance(data, dict):
+                raise ValueError()
+            if action == 'status':
+                if type(data.get('active')) is not bool:
+                    raise ValueError()
+                if data['active']:
+                    until = data.get('blocked_until')
+                    if (type(until) not in (int, float) or not math.isfinite(until)
+                            or not isinstance(data.get('operation_id'), str) or not data['operation_id']):
+                        raise ValueError()
+                    datetime.fromtimestamp(until, timezone.utc)
+            return self._res(result)
+        except httpx.HTTPError:
+            raise AdapterError('agent_unavailable', 'Agente indisponível; suspensão preservada.') from None
+        except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+            raise AdapterError('suspension_invalid_receipt', 'Resposta inválida do agente; consulte novamente.') from None
 
     def _check(self, ref: ConsoleRef) -> None:
         s = ref.settings or {}
@@ -40,6 +87,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 'bitrate_kbps': s.get('bitrate_kbps'), 'psn_account_id': str(s.get('psn_account_id') or ''),
                 'psn_device_uid': s.get('psn_device_uid'), 'local_host': ref.internal_host, 'standby_after_session': s.get('standby_after_session', True),
                 'keep_awake_minutes': s.get('keep_awake_minutes', 15)}
+        if ref.platform_code == 'PS5' and route == 'lan':
+            target['ps5_lifecycle_enabled'] = (s.get('central_exclusion_enabled') is True
+                or type(s.get('central_exclusion_generation')) is int)
         if s.get('protected_identity') is True:
             target.update(protected_identity=True, expected_account_id=s.get('expected_account_id') or '')
         if s.get('screen_guard_enabled') is True:
@@ -50,22 +100,80 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
 
     def _call(self, ref: ConsoleRef, action: str, payload: dict | None = None, timeout: float | None = None) -> dict:
         self._check(ref)
+        from ..services import operational_leases
+        from ..core.errors import AppError
+        grant = None
+        ps5_admission = (self.method == 'remote_play_native' and ref.platform_code == 'PS5'
+                         and (ref.settings or {}).get('network_route') == 'internet_psn'
+                         and action not in ('health', 'disconnect', 'stream/stop', 'input/revoke'))
+        association = None
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
+            if ps5_admission and action in operational_leases.PASSIVE_ACTIONS:
+                try:
+                    grant = operational_leases.for_dispatch(ref, action)
+                except AppError as exc:
+                    raise AdapterError(exc.code, exc.message) from None
+                if not grant:
+                    # No observation exists: let callers handle unavailability.
+                    raise AdapterError('operation_lease_required',
+                        'Leitura indisponível sem concessão operacional PS5 vigente.')
             guard = (ref.settings or {}).get('screen_guard_enabled') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard:
+            capabilities = None
+            needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
+                           and action not in operational_leases.PASSIVE_ACTIONS)
+            diagnostic_cleanup = action == 'disconnect' and (payload or {}).get('diagnostic_only') is True
+            preparation_cleanup = (ref.settings or {}).get('_preparation_cleanup') is True
+            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission or diagnostic_cleanup or preparation_cleanup:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                 try:
                     capabilities = probe.json().get('capabilities', [])
+                    protected = (ref.settings or {}).get('protected_identity') is True or guard
                     supported = (probe.status_code == 200 and isinstance(capabilities, list)
-                                 and 'strict_pairing_v1' in capabilities and (not guard or 'screen_guard' in capabilities))
+                                 and (not protected or 'strict_pairing_v1' in capabilities)
+                                 and (not guard or 'screen_guard' in capabilities)
+                                 and (not ps5_admission or 'ps5_psn_v1' in capabilities)
+                                 and (not diagnostic_cleanup or 'diagnostic_cleanup_v1' in capabilities)
+                                 and (not preparation_cleanup or 'preparation_cleanup_v1' in capabilities)
+                                 and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False
                 if not supported:
                     raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à proteção exigida de QA.')
+            try:
+                if ps5_admission:
+                    from ..services.ps5_psn import association_for_dispatch
+                    association = association_for_dispatch(ref, {'capabilities': capabilities},
+                        {'action': action, 'session_id': (payload or {}).get('session_id')})
+                if action == 'script/test':
+                    from ..core.permissions import action_key
+                    operation = 'detect' if (payload or {}).get('game', {}).get('detect') else 'test'
+                    ref.settings['central_exclusion_job_permission'] = action_key('POST',
+                        '/admin/consoles/{console_id}/launch-scripts/{game_id}/'+operation)
+                if grant is None:
+                    grant = operational_leases.for_dispatch(ref, action)
+                if ps5_admission and not grant:
+                    raise AdapterError('operation_lease_required', 'Concessão operacional PS5 obrigatória.')
+            except AppError as exc:
+                raise AdapterError(exc.code, exc.message) from None
+            if grant and not needs_lease:
+                if capabilities is None:
+                    probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
+                                      headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
+                    try:
+                        capabilities = probe.json().get('capabilities', []) if probe.status_code == 200 else []
+                    except (ValueError, TypeError, AttributeError):
+                        capabilities = []
+                if not isinstance(capabilities, list) or operational_leases.CAPABILITY not in capabilities:
+                    raise AdapterError('not_implemented', 'ConsoleAgent sem suporte à concessão operacional exigida.')
             body = jsonable_encoder({'method': self.method, 'target': self._target(ref), **(payload or {})})
+            if association is not None:
+                # Payload de chamada não pode substituir a associação validada.
+                body['target'] = self._target(ref) | {'ps5_association': association}
+            if grant:
+                body['operational_lease'] = grant
             r = httpx.post(url, json=body,
                            headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=timeout or self.timeout)
         except httpx.TimeoutException:
@@ -85,7 +193,20 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             if r.status_code == 401 or body.get('code') == 'unauthorized':
                 raise AdapterError('agent_error', 'ConsoleAgent recusou a credencial (token API→agente). Rotacione os tokens e atualize o agente.')
             raise AdapterError('agent_error', msg)
-        return r.json()
+        result = r.json()
+        # Consumir recibo privado; não repassar concessões ao navegador/logs.
+        receipt = (result.get('data') or {}).pop('operational_cleanup', None)
+        if grant and action in operational_leases.CLEANUP_ACTIONS and result.get('ok') is True:
+            confirmed = (isinstance(receipt, dict) and receipt.get('generation') == grant['generation']
+                         and receipt.get('binding') == grant['binding'])
+            snapshot = (ref.settings or {}).get('_preparation_cleanup_snapshot')
+            released = operational_leases.release(grant, confirmed=confirmed,
+                **({'preparation': snapshot} if snapshot else {}))
+            if released:
+                ref.settings.pop('central_exclusion_generation', None)
+            if not confirmed:
+                raise AdapterError('operation_cleanup_pending', 'Aguarde a confirmação da limpeza da concessão operacional.')
+        return result
 
     def _res(self, data: dict) -> AdapterResult:
         state = data.get('state')
@@ -122,6 +243,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def get_stream_status(self, ref, session_id): return self._res(self._call(ref, 'stream/status', {'session_id': session_id}))
 
     def get_metrics(self, ref, session_id=None):
+        if ref.settings is not None:
+            ref.settings['_session_metrics'] = session_id is not None
         d = self._call(ref, 'metrics', {'session_id': session_id}).get('metrics', {})
         allowed = StreamMetrics.__dataclass_fields__.keys()
         return StreamMetrics(**{k: v for k, v in d.items() if k in allowed})
@@ -129,7 +252,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def send_input(self, ref, session_id, command):
         from ..services.profile_guard import enabled
         extra = {'generation': ref.settings.get('profile_generation')} if enabled(ref) else {}
-        return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command), **extra}))
+        return self._res(self._call(ref, 'input', {'session_id': session_id, 'command': validate_command(command),
+                        'input_policy': ref.settings.get('input_policy', {}), **extra}))
 
     def revoke_input(self, ref, session_id): return self._res(self._call(ref, 'input/revoke', {'session_id': session_id}))
 
@@ -137,9 +261,11 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         from ..services.profile_guard import require_live
         require_live(self, ref, session_id)
         # O agente coleta os candidatos de rede (STUN) antes de responder: pode levar alguns segundos.
-        return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps},
+        return self._res(self._call(ref, 'stream/webrtc', {'session_id': session_id, 'offer': offer, 'video_max_kbps': max_kbps,
+                        'input_policy': ref.settings.get('input_policy', {})},
                                     timeout=40.0))
-    def disconnect(self, ref): return self._res(self._call(ref, 'disconnect'))
+    def disconnect(self, ref, *, diagnostic_only=False):
+        return self._res(self._call(ref, 'disconnect', {'diagnostic_only': True} if diagnostic_only else None))
     def health_check(self, ref): return self._res(self._call(ref, 'health'))
     def test_video_audio(self, ref): return self._res(self._call(ref, 'test/video-audio'))
     def test_controls(self, ref):
@@ -150,8 +276,21 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         # Repassa tudo que o agente usa para abrir o jogo: sem title_id/title_name ele cairia em "Sem roteiro para abrir".
         keys = ('id', 'slug', 'title', 'launch', 'title_id', 'title_name', 'max_tiles', 'settle_seconds', 'reservation_id',
                 'reconnect_timeout_seconds', 'recovery_session_id', 'profile_generation_floor')
-        return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
-                                                            'settings': ref.settings}))
+        key = '_preparation_reservation_id'
+        missing = object()
+        previous = ref.settings.get(key, missing)
+        if game.get('reservation_id'):
+            ref.settings[key] = str(game['reservation_id'])
+        try:
+            return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
+                                                                'settings': ref.settings}))
+        finally:
+            # O vínculo pertence ao dispatch, não à configuração comparada em
+            # _persist_attempt. Preservar a geração efetivamente adquirida.
+            if previous is missing:
+                ref.settings.pop(key, None)
+            else:
+                ref.settings[key] = previous
 
     # Roteiros de abertura (painel): testar no console, acompanhar e capturar a tela para montar o roteiro.
     def script_test(self, ref, game):
@@ -195,9 +334,7 @@ class DirectRemotePlayAdapter(AgentDelegatingAdapter):
 
 
 class NativePsnOrLanRemotePlayAdapter(AgentDelegatingAdapter):
-    """New method; currently reuses the existing real LAN DirectLink.
-    Internet PSN is explicitly refused until the independent transport is validated.
-    """
+    """LAN existente e PSN; PS5 exige chave estrita, associação privada e concessão."""
     method = 'remote_play_native'
     label = 'Remote Play nativo'
 
@@ -207,10 +344,12 @@ class NativePsnOrLanRemotePlayAdapter(AgentDelegatingAdapter):
         super()._check(ref)
 
     def _call(self, ref, action, payload=None, timeout=None):
-        if (action != 'health' and ref.platform_code != 'PS4'
+        if (action not in ('health', 'disconnect', 'stream/stop', 'input/revoke') and ref.platform_code != 'PS4'
                 and (ref.settings or {}).get('network_route') == 'internet_psn'):
-            raise AdapterError('not_implemented',
-                'O transporte nativo via PSN está disponível para PS4.')
+            if ((ref.settings or {}).get('central_exclusion_enabled') is not True
+                    and type((ref.settings or {}).get('central_exclusion_generation')) is not int):
+                raise AdapterError('not_implemented',
+                    'O transporte nativo via PSN está disponível para PS4.')
         return super()._call(ref, action, payload, timeout)
 
 

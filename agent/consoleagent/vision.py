@@ -69,6 +69,88 @@ PS5_HOME_BLOCKED = PS4_HOME_BLOCKED + (
     'control center', 'erro', 'error', 'atencao', 'attention', 'confirmar',
     'confirm', 'cancelar', 'cancel', 'desligar', 'turn off', 'modo de repouso',
 )
+# Apps conhecidos no fim da fileira de Jogos; reconhecer permite só navegar.
+PS5_ROW_END_APPS = frozenset({
+    'galeria de midia', 'media gallery', 'share factory studio', 'sharefactory studio',
+    'remote play', 'biblioteca de jogos', 'game library',
+})
+
+
+def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
+    """Reconhece somente o toast de conexão, sem autorizar qualquer entrada."""
+    for start in range(len(lines)):
+        for end in (start + 1, start + 2):
+            notice = ' '.join(lines[start:end]).strip()
+            if not re.fullmatch(r'[\w-]{1,32}\s+se conectou pelo uso\s+remoto\.?', notice, re.IGNORECASE):
+                continue
+            remaining = normalize(' '.join([focus, *lines[:start], *lines[end:]]))
+            return not any(word in remaining for word in PS5_HOME_BLOCKED)
+    return False
+
+
+# Palavras de alerta que também aparecem em falas e tutoriais de jogos ("Tá vendo o aviso?").
+# Num diálogo de sistema elas ficam em linha curta (título); em frase longa são texto do jogo.
+PS5_NARRATIVE_WORDS = ('aviso', 'warning', 'erro', 'error', 'atencao', 'attention')
+PS5_NARRATIVE_MAX_WORDS = 4
+
+
+def ps5_mask_narrative_words(lines: list[str]) -> list[str]:
+    """Tira as palavras de alerta ambíguas das linhas longas; linhas curtas (títulos de diálogo) ficam intactas."""
+    pattern = re.compile(r'(?<!\w)(?:' + '|'.join(PS5_NARRATIVE_WORDS) + r')(?!\w)')
+    out = []
+    for line in lines:
+        norm = normalize(line)
+        if len(norm.split()) > PS5_NARRATIVE_MAX_WORDS and pattern.search(norm):
+            line = pattern.sub(' ', norm)
+        out.append(line)
+    return out
+
+
+def asks_ps_button_text(text: str) -> bool:
+    """Só a frase do aviso: pedir o botão PS E dizer que é para o controle. Palavras soltas não valem."""
+    if not text:
+        return False
+    asks = re.search(r'\b(pressione|aperte|press)( o| no| the)? (botao ps|ps button)\b', text)
+    return bool(asks and re.search(r'\b(controle|controller|assumir)\b', text))
+
+
+def asks_ps_button_lines(lines: list[str]) -> bool:
+    """Mesma detecção de `asks_ps_button` sobre linhas já lidas por OCR."""
+    if not lines:
+        return False
+    return asks_ps_button_text(normalize(' '.join(lines)))
+
+
+def asks_ps_button(image) -> bool:
+    """Detecta em imagem o aviso pedindo o botão PS para assumir o controle."""
+    if image is None:
+        return False
+    try:
+        return asks_ps_button_lines(read_text(image))
+    except Exception:
+        return False
+
+
+def ps5_cloud_without_connection_notice(lines: list[str]) -> list[str]:
+    """Remove só frases completas do aviso, para observação passiva pós-abertura.
+
+    Não usar na navegação: o toast nunca constitui autorização de entrada.
+    Aceita uma quebra de linha do OCR e não apaga contexto na mesma linha.
+    """
+    remaining = []
+    index = 0
+    while index < len(lines):
+        for count in (1, 2):
+            notice = ' '.join(lines[index:index + count]).strip()
+            if re.fullmatch(
+                    r'(?:Uso remoto conectado|[\w-]{1,32}\s+se conectou pelo uso\s+remoto)\.?',
+                    notice, re.IGNORECASE):
+                index += count
+                break
+        else:
+            remaining.append(lines[index])
+            index += 1
+    return remaining
 
 
 def crop_region(image, region):
@@ -84,6 +166,36 @@ def focused_name(image, platform: str) -> str:
     return ' '.join(read_text(crop_region(image, region))).strip()
 
 
+def _ps5_trial_base(value: str) -> str:
+    """Remove somente assinaturas conhecidas do rótulo final, já normalizado.
+
+    O separador | pode se fundir ao nome como zll/ill/z l/b l. Não aplica
+    fuzzy ao título: um sufixo desconhecido permanece e impede a igualdade.
+    Exige uma base longa para não interpretar títulos curtos como rótulos.
+    """
+    suffix = r'(?:(?:zll|ill) vati lad|(?:z|b) l vati 3a8)$'
+    base = re.sub(suffix, '', value).rstrip()
+    if len(base) >= 24 and len(base.split()) >= 4:
+        return base
+    return value
+
+
+def _ps5_home_trial_base(value: str) -> str | None:
+    """Família do rótulo final, exclusivamente para concordância da home.
+
+    O marcador vah/vati pode carregar até cinco caracteres e uma cauda
+    curta. Até duas palavras de 1–2 letras antes dele representam ruído
+    do separador; até três traços z/l/i/b/v podem se fundir ao título.
+    Dígitos da base nunca são removidos como ruído do separador.
+    """
+    marker = re.search(
+        r'(?: [a-z]{1,2}){0,2} (?:avaliacao|avalia|aval 0 1|(?:vah|vati)[a-z0-9]{0,5}'
+        r'(?: [a-z0-9]{1,3})?)$', value)
+    if marker is None:
+        return None
+    return re.sub(r'[zlibv]{1,3}$', '', value[:marker.start()]).rstrip()
+
+
 def _ps5_home_title_agrees(name: str, line: str) -> bool:
     """Concordância entre OCRs da home; nunca autoriza abrir um título.
 
@@ -91,9 +203,23 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
     comprimentos próximos; números lidos nas duas versões devem coincidir.
     Títulos curtos exigem igualdade. Ruído só no final não identifica um jogo.
     """
-    from difflib import SequenceMatcher
     if name == line:
         return bool(name)
+    # Concordância adicional do rótulo; sem ela, manter a calibração anterior.
+    name_base = _ps5_home_trial_base(name)
+    line_base = _ps5_home_trial_base(line)
+    if name_base is not None or line_base is not None:
+        if name_base is None or line_base is None:
+            # Um marcador isolado exige a mesma base exata no outro OCR.
+            return (name_base == line if name_base is not None else line_base == name)
+        # Só truncamento entre palavras de até cinco letras (+ espaço),
+        # mantendo a tolerância curta do final sem absorver outro subtítulo.
+        short_base, long_base = sorted((name_base, line_base), key=len)
+        return (len(short_base) >= 24 and len(short_base.split()) >= 4
+                and len(long_base) - len(short_base) <= 6
+                and (short_base == long_base or long_base.startswith(short_base + ' '))
+                and re.findall(r'\d+', name_base) == re.findall(r'\d+', line_base))
+    from difflib import SequenceMatcher
     short, long = sorted((name, line), key=len)
     if len(short) < 16 or len(short) < .70 * len(long):
         return False
@@ -120,7 +246,22 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
     import numpy as np
     name = normalize(focus)
     text = {normalize(line) for line in lines}
-    if image is None or not name or not any(_ps5_home_title_agrees(name, line) for line in text):
+    # O rótulo de avaliação corrompe o restante do título de formas abertas.
+    # Quatro palavras iniciais iguais permitem navegar sem ler o rótulo.
+    # Com três, preserva a exigência anterior de marcador reconhecido.
+    # Abas, contorno, fileira e ausência de avisos continuam obrigatórios;
+    # somente ps5_title_matches autoriza abrir/fechar o título.
+    title_prefix = name.split()[:4]
+    title_agrees = len(title_prefix) == 4 and any(
+        line.split()[:4] == title_prefix for line in text)
+    prefix = name.split()[:3]
+    trial_prefix = len(prefix) == 3 and any(
+        line.split()[:3] == prefix
+        and re.search(r'\b(?:vati|vah|avalia|aval 0 1)', name + ' ' + line)
+        for line in text)
+    if image is None or not name or not (
+            title_agrees or trial_prefix
+            or any(_ps5_home_title_agrees(name, line) for line in text)):
         return False
     if any(word in ' '.join((*text, name)) for word in PS5_HOME_BLOCKED):
         return False
@@ -130,7 +271,7 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
         return False
     pixels = np.asarray(image.convert('L').resize((1280, 720)), dtype=float)
     # Contorno vertical dos dois lados da seleção ampliada (~120 px).
-    # O restante da fileira contém pelo menos quatro ícones menores (~70 px).
+    # No meio da fileira há pelo menos quatro ícones menores à direita.
     for left, right in ((109, 116), (226, 233)):
         edge = abs(pixels[105:175, left:right] - pixels[105:175, left - 2:right - 2])
         if float(edge.mean(axis=0).max()) < 8:
@@ -140,7 +281,15 @@ def ps5_home_screen(image, focus: str, lines: list[str]) -> bool:
         if float(edge.mean(axis=1).max()) < 8:
             return False
     tiles = [pixels[90:150, x:x + 60] for x in (240, 316, 392, 468, 544, 620, 696)]
-    return sum(float(tile.std()) >= 10 for tile in tiles) >= 4
+    if sum(float(tile.std()) >= 10 for tile in tiles) >= 4:
+        return True
+    # Galeria → Share Factory → Remote Play → Biblioteca deixam de três a
+    # zero itens à direita. Só esses apps admitem a assinatura do fim:
+    # ambos os ícones anteriores visíveis (um parcial na borda esquerda).
+    # Abas, título, seleção e bloqueios acima continuam obrigatórios.
+    return name in PS5_ROW_END_APPS and all(
+        float(pixels[90:150, left:right].std()) >= 10
+        for left, right in ((0, 25), (33, 93)))
 
 
 def ps5_screen(image, focus: str, lines: list[str]) -> str:
@@ -173,11 +322,87 @@ def ps5_screen(image, focus: str, lines: list[str]) -> str:
     return 'home' if ps5_home_screen(image, focus, lines) else 'other'
 
 
+def ps5_close_focused(image) -> bool:
+    """OCR dentro do único destaque de borda fina e preenchimento em degradê.
+
+    As bordas são procuradas na imagem inteira, sem presumir qual item está
+    selecionado. Exige contraste com o painel, menu conhecido e seleção única.
+    """
+    import numpy as np
+    if image is None:
+        return False
+    actions = {normalize(line) for line in read_text(image)}
+    if len(actions & {'excluir', 'procurar atualizacao', 'gerenciar conteudo de jogo'}) < 2:
+        return False
+    img = image.convert('L').resize((1280, 720))
+    pixels = np.asarray(img, dtype=float)
+    # Bordas reais ~120–135, fundo ~23–29 e preenchimento ~37–62.
+    # A janela tolera pequenos buracos de recompressão; texto branco não
+    # constitui uma borda horizontal contínua de pelo menos 160 pixels.
+    bands = []
+    for y in range(8, 704):
+        # A recompressão pode escurecer parte da borda até ~40. Exigir
+        # contraste vertical local preserva a linha fina sem confundi-la
+        # com o preenchimento em degradê ou com o painel inteiro.
+        adjacent = np.minimum(pixels[y - 2], pixels[y + 2])
+        border = (pixels[y] >= 40) & (pixels[y] <= 185) & (pixels[y] - adjacent >= 12)
+        solid = np.convolve(border.astype(float), np.ones(7) / 7, mode='same') >= .8
+        edges = np.diff(np.r_[False, solid, False].astype(int))
+        for left, right in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+            if not 160 <= right - left <= 750:
+                continue
+            for band in reversed(bands):
+                if y - band[3] > 2:
+                    continue
+                if abs(left - band[0]) <= 8 and abs(right - band[2]) <= 8:
+                    band[3] = y + 1
+                    break
+            else:
+                bands.append([int(left), y, int(right), y + 1])
+    selections = []
+    for i, upper in enumerate(bands):
+        if upper[3] - upper[1] > 6:
+            continue
+        for lower in bands[i + 1:]:
+            if lower[3] - lower[1] > 6 or not 24 <= lower[3] - upper[1] <= 85:
+                continue
+            if abs(upper[0] - lower[0]) > 12 or abs(upper[2] - lower[2]) > 12:
+                continue
+            left, right = max(upper[0], lower[0]), min(upper[2], lower[2])
+            fill = pixels[upper[3] + 2:lower[1] - 2, left + 6:right - 6]
+            panel = pixels[lower[3] + 3:lower[3] + 15, left + 6:right - 6]
+            if not fill.size or not panel.size:
+                continue
+            background, shade = float(np.median(panel)), float(np.median(fill))
+            if not (15 <= background <= 45 and 32 <= shade <= 100 and shade >= background + 7):
+                continue
+            if np.mean(fill >= background + 5) < .70:
+                continue
+            box = (left, upper[1], right, lower[3])
+            # Ecos a poucos pixels da mesma borda são uma só seleção.
+            # Retângulos de itens distintos continuam separados.
+            for index, previous in enumerate(selections):
+                if all(abs(a - b) <= tolerance for a, b, tolerance in zip(box, previous, (12, 8, 12, 8))):
+                    selections[index] = (min(left, previous[0]), min(upper[1], previous[1]),
+                                         max(right, previous[2]), max(lower[3], previous[3]))
+                    break
+            else:
+                selections.append(box)
+    if len(selections) != 1:
+        return False
+    return [normalize(line) for line in read_text(img.crop(selections[0]))] == ['fechar jogo']
+
+
 def ps5_title_matches(focus: str, wanted: str) -> bool:
-    """Título inteiro, sem fuzzy/substrings: OCR de ® pode produzir @."""
+    """Título inteiro, sem fuzzy: tolera marcas e o rótulo OCR medido.
+
+    O alvo cadastrado nunca é truncado. A tolerância da home a rótulos
+    legíveis/cortados não amplia esta autorização de fechar/abrir jogos.
+    """
     def title(value):
         return normalize(value.replace('®', '').replace('™', '').replace('@', ''))
-    return bool(title(wanted)) and title(focus) == title(wanted)
+    actual, target = title(focus), title(wanted)
+    return bool(target) and (actual == target or _ps5_trial_base(actual) == target)
 
 
 def contains_text(screen_text: str, wanted: str) -> bool:
@@ -196,6 +421,32 @@ def contains_text(screen_text: str, wanted: str) -> bool:
         if any(a != b for a, b in zip(window, wanted_words) if any(c.isdigit() for c in a + b)):
             continue
         if SequenceMatcher(None, ' '.join(window), w).ratio() >= 0.85:
+            return True
+    return False
+
+
+def ps5_game_title_matches(lines: list[str], wanted: str) -> bool:
+    """OCR dentro do jogo: poucas letras ausentes; não serve para autorizar X.
+
+    Menus podem omitir o número da edição. Número presente divergente recusa.
+    Não aceita palavras curtas soltas ou extensões de outra edição do título.
+    """
+    from difflib import SequenceMatcher
+    target = normalize(wanted)
+    if target and any(normalize(line) == target for line in lines):
+        return True
+    letters = re.sub(r'\d', '', target).strip()
+    if len(letters.replace(' ', '')) < 8:
+        return False
+    for line in lines:
+        value = normalize(line)
+        digits = re.findall(r'\d+', value)
+        if digits and digits != re.findall(r'\d+', target):
+            continue
+        value = re.sub(r'\d', '', value).strip()
+        # Somente supressões pequenas; evita aceitar sufixos Prologue/Deluxe.
+        a, b = value.replace(' ', ''), letters.replace(' ', '')
+        if 0 <= len(b) - len(a) <= 2 and SequenceMatcher(None, a, b).ratio() >= 0.88:
             return True
     return False
 

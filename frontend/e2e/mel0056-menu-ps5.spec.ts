@@ -69,7 +69,7 @@ async function mockApi(
 }
 
 test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts', () => {
-  test('admin: PS5 mostra “Boas-vindas”, PS4 e demais mantêm “Novidades” e envia start="menu"', async ({ page }) => {
+  test('admin: não exibe campo "Como o console está agora?" e envia start="auto"', async ({ page }) => {
     const consoles = [
       { id: 'c-ps5', code: 'PS5-01', name: 'PS5 Sala', platform_code: 'PS5', owner_user_id: null },
       { id: 'c-ps4', code: 'PS4-01', name: 'PS4 Quarto', platform_code: 'PS4', owner_user_id: null },
@@ -127,26 +127,24 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
 
     await page.goto('/admin/roteiros');
 
-    const consoleSelect = page.getByLabel('Console');
+    const consoleSelect = page.getByLabel('Console', { exact: true });
     const startSelect = page.getByLabel('Como o console está agora?');
 
     await consoleSelect.selectOption('c-ps5');
-    await expect(startSelect.locator('option[value="menu"]')).toHaveText('No menu do console (ex.: em “Boas-vindas”)');
+    await expect(startSelect).toHaveCount(0);
 
-    await startSelect.selectOption('menu');
-    await expect(startSelect).toHaveValue('menu');
     await page.getByRole('button', { name: 'Reconhecer jogo' }).click();
-    await expect.poll(() => detectPayloads).toEqual([{ start: 'menu' }]);
+    await expect.poll(() => detectPayloads).toEqual([{ start: 'auto' }]);
     await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
 
     await consoleSelect.selectOption('c-ps4');
-    await expect(startSelect.locator('option[value="menu"]')).toHaveText('No menu do console (ex.: em “Novidades”)');
+    await expect(startSelect).toHaveCount(0);
 
     await consoleSelect.selectOption('c-xbox');
-    await expect(startSelect.locator('option[value="menu"]')).toHaveText('No menu do console (ex.: em “Novidades”)');
+    await expect(startSelect).toHaveCount(0);
   });
 
-  test('proprietário: PS5 mostra “Boas-vindas”, PS4 mantém “Novidades” e envia start="menu"', async ({ page }) => {
+  test('proprietário: não exibe campo "Como o console está agora?" e envia start="auto"', async ({ page }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem('timedefora:console-guide:/owner/consoles/o-ps5', '1');
       window.localStorage.setItem('timedefora:console-guide:/owner/consoles/o-ps4', '1');
@@ -310,18 +308,16 @@ test.describe('MEL-0056: opção "menu" adaptada à plataforma em LaunchScripts'
 
     await page.locator('tr', { hasText: 'Meu PS5' }).getByRole('button', { name: 'Continuar cadastro' }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
-    await expect(startSelect.locator('option[value="menu"]')).toHaveText('No menu do console (ex.: em “Boas-vindas”)');
+    await expect(startSelect).toHaveCount(0);
 
-    await startSelect.selectOption('menu');
-    await expect(startSelect).toHaveValue('menu');
     await page.getByRole('button', { name: 'Reconhecer jogo' }).click();
-    await expect.poll(() => detectPayloads).toEqual([{ start: 'menu' }]);
+    await expect.poll(() => detectPayloads).toEqual([{ start: 'auto' }]);
     await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
 
     await page.getByRole('button', { name: 'Cadastros' }).click();
     await page.locator('tr', { hasText: 'Meu PS4' }).getByRole('button', { name: 'Continuar cadastro' }).click();
     await page.getByRole('button', { name: 'Avançar' }).click();
-    await expect(startSelect.locator('option[value="menu"]')).toHaveText('No menu do console (ex.: em “Novidades”)');
+    await expect(startSelect).toHaveCount(0);
   });
 });
 
@@ -475,6 +471,7 @@ async function setupOwnerGuideMocks(page: Page) {
 
 test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', () => {
   test('PS5 exibe guia com “Boas-vindas”, abas Jogos/Mídia e sem “Novidades”; PS4 permanece idêntico', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');
 
@@ -547,6 +544,7 @@ test.describe('MEL-0057: guia "Como o console deve ficar" adaptado para PS5', ()
   });
 
   test('mobile: guia PS5 funciona em 375x812 sem overflow horizontal', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 375, height: 812 });
     await setupOwnerGuideMocks(page);
     await page.goto('/proprietario#cadastro');

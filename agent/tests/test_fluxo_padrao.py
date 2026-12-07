@@ -245,6 +245,90 @@ def _name_run(ps4, **kw):
     return run(ps4, read_name=ps4.focused_name, read_screen=ps4.screen_text, **kw)
 
 
+@pytest.mark.parametrize('wanted_name', ['Nome digitado errado', 'Jogo CUSA00411'])
+def test_reconhecer_codigo_prevalece_sobre_nome_e_fecha_errado(wanted_name):
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
+    result = _name_run(ps4, detect=True, expected_name=wanted_name, max_tiles=2)
+    assert (result.title_id, result.title_name) == ('CUSA05904', 'Far cry@ 5')
+    assert [s['title_id'] for s in result.seen] == ['CUSA00411', 'CUSA05904']
+    assert ps4.presses.count('options') == 1 and ps4.dialog is None
+    assert ps4.running == 'CUSA05904'
+
+
+def test_reconhecer_codigo_ausente_nao_aceita_nome_igual_e_respeita_limite():
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
+    with pytest.raises(FlowError, match='CUSA05904') as error:
+        _name_run(ps4, detect=True, expected_name='Jogo CUSA00411', max_tiles=1)
+    assert error.value.seen == [{'title_id': 'CUSA00411', 'title_name': 'Jogo CUSA00411'}]
+    assert ps4.running == '' and ps4.presses.count('options') == 1
+
+
+def test_reconhecer_codigo_ja_aberto_ignora_nome_errado():
+    ps4 = FakePS4('game', running='CUSA05904')
+    result = _name_run(ps4, detect=True, expected_name='Nome errado')
+    assert result.title_id == 'CUSA05904' and result.title_name == 'Far cry@ 5'
+    assert result.path == 'já aberto' and ps4.presses == []
+
+
+def test_reconhecer_codigo_tenta_nome_parecido_primeiro():
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904', 'CUSA00002'))
+    result = _name_run(ps4, detect=True, expected_name='Far Cry 5', max_tiles=2)
+    assert [s['title_id'] for s in result.seen] == ['CUSA05904']
+
+
+def test_reconhecer_codigo_mesmo_nome_em_edicoes_diferentes():
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
+    ps4.names['CUSA00411'] = 'Far cry@ 5'
+    result = _name_run(ps4, detect=True, expected_name='Far Cry 5', max_tiles=2)
+    assert result.title_id == 'CUSA05904'
+    assert [s['title_id'] for s in result.seen] == ['CUSA00411', 'CUSA05904']
+
+
+def test_reconhecer_codigo_retorna_ao_jogo_ja_aberto_pelo_nome_real():
+    ps4 = FakePS4('home', running='CUSA05904')
+    ps4.focus = 1
+    result = _name_run(ps4, detect=True, expected_name='Nome errado')
+    assert result.title_id == 'CUSA05904' and ps4.screen == 'game'
+
+
+def test_reconhecer_codigo_interrompe_se_nao_confirmar_fechamento(monkeypatch):
+    from consoleagent import standard_flow
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
+    monkeypatch.setattr(standard_flow, '_close_running', lambda *a: False)
+    with pytest.raises(FlowError, match='encerramento') as error:
+        _name_run(ps4, detect=True, expected_name='Jogo CUSA00411', max_tiles=2)
+    assert [s['title_id'] for s in error.value.seen] == ['CUSA00411']
+    assert ps4.running == 'CUSA00411'
+
+
+def test_reconhecer_sem_codigo_preserva_confirmacao_pelo_nome():
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
+    result = _name_run(ps4, expected='', detect=True, expected_name='Jogo CUSA00411')
+    assert result.title_id == 'CUSA00411' and ps4.presses.count('options') == 0
+
+
+def test_runtime_reconhecer_codigo_entrega_nome_real_e_print(monkeypatch):
+    from types import SimpleNamespace as NS
+    from consoleagent import presence
+    from consoleagent.runtime import ConsoleRuntime, Fail
+    ps4 = FakePS4('home', recent=('CUSA00411', 'CUSA05904'))
+    monkeypatch.setattr(presence, 'PsnPresence', lambda _: ps4)
+    runtime = NS(d=NS(discover=None), cfg=NS(screen_guard_enabled=False, game_settle_seconds=0),
+                 ensure_pad=lambda: ps4, woke=False, _sleep=lambda _: None,
+                 _focused_name=ps4.focused_name, _screen_text=ps4.screen_text,
+                 link=NS(frame=lambda: NS(ok=True, image=ps4.image())), _evidence=lambda: 'synthetic-print')
+    target = NS(platform='PS4', local_host='', direct=False, psn_account_id='synthetic')
+    job = NS()
+    game = {'title': 'Nome errado', 'detect': True, 'title_id': 'CUSA05904', 'max_tiles': 2}
+    ConsoleRuntime._standard_open(runtime, target, job, game, game['title'])
+    assert job.data['title_id'] == 'CUSA05904' and job.data['title_name'] == 'Far cry@ 5'
+    assert job.data['screenshot'] == 'synthetic-print' and not hasattr(runtime, 'ready_game')
+    game['title_id'] = 'CUSA99999'
+    with pytest.raises(Fail, match='CUSA99999'):
+        ConsoleRuntime._standard_open(runtime, target, job, game, game['title'])
+    assert 'title_id' not in job.data and 'screenshot' not in job.data and job.data['seen']
+
+
 def test_pelo_nome_ignora_app_e_abre_so_o_jogo_certo():
     ps4 = FakePS4('home', recent=('APP-PSPLUS', 'CUSA00411', 'CUSA05904'), running='CUSA00411')
     r = _name_run(ps4, expected='CUSA05904', title_name='Far Cry® 5')

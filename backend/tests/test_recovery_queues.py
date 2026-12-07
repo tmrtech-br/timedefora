@@ -1,4 +1,4 @@
-"""Sugestões confirmáveis de todas as filas, com custo por console e exclusividade do direito."""
+"""Sugestões confirmáveis do jogo reservado, com custo por console e exclusividade do direito."""
 from app.core.db import insert, one, tx
 from conftest import at
 from test_recuperacao import _falhou_durante_sessao
@@ -17,22 +17,22 @@ def add_queue(world, title, start):
     return game, console
 
 
-def test_same_game_and_others_together_ordered_by_time_before_limit(world, freeze):
+def test_only_reserved_game_suggested_when_other_games_are_available(world, freeze):
     api, rid, _ = _falhou_durante_sessao(world, freeze)
     for i in range(13):
         add_queue(world, f'A{i:02}', at(2, 9))
-    earliest, console = add_queue(world, 'Z primeiro', at(2, 8, 31))
+    add_queue(world, 'Z primeiro', at(2, 8, 31))
     before = None
     with tx() as conn:
         before = one(conn, "select count(*) n from audit_logs where source='app'")['n']
     response = api.get(f'/reservations/{rid}/recovery')
     assert response.status_code == 200, response.text
     opts = response.json()
-    assert opts['same_game'] and opts['other_games']
-    assert len(opts['suggestions']) == 12
-    assert opts['other_games'][0]['game_id'] == str(earliest['id'])
-    assert opts['other_games'][0]['console_id'] == str(console['id'])
-    assert [o['starts_at'] for o in opts['other_games']] == sorted(o['starts_at'] for o in opts['other_games'])
+    assert opts['same_game']
+    assert opts['other_games'] == []
+    assert len(opts['suggestions']) == 1
+    assert all(o['game_id'] == str(world['game']['id']) for o in opts['suggestions'])
+    assert [o['starts_at'] for o in opts['suggestions']] == sorted(o['starts_at'] for o in opts['suggestions'])
     with tx() as conn:
         assert one(conn, "select count(*) n from audit_logs where source='app'")['n'] == before
 

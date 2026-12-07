@@ -14,8 +14,10 @@ Regras:
 from __future__ import annotations
 
 import logging
+import math
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from numbers import Real
 
 from psycopg.errors import ExclusionViolation, LockNotAvailable
 from psycopg.types.json import Jsonb
@@ -35,6 +37,15 @@ PREP_GRACE_PSN = timedelta(minutes=3)
 PERMANENT = {'not_implemented', 'not_configured', 'unsupported_platform'}
 # Estados que ocupam o console (mesmos da restrição reservations_no_overlap).
 BLOCKING = ('pending_payment', 'confirmed', 'active')
+CLOUD_PAUSED = 'PS5: abertura inconclusiva; tentativas automáticas suspensas'
+
+
+def cloud_pause_until(p, n):
+    """Prazo persistido na trava existente; não confundir com tentativa em andamento."""
+    if (p and (p.get('last_message') or '').startswith(CLOUD_PAUSED)
+            and p.get('attempt_until') and p['attempt_until'] > n):
+        return p['attempt_until']
+    return None
 
 
 def lead(conn) -> timedelta:
@@ -52,7 +63,45 @@ def grace(conn, console_id) -> timedelta:
 
 
 def deadline(conn, r: dict):
-    return r['starts_at'] + grace(conn, r['console_id'])
+    return min(r['ends_at'], r['starts_at'] + grace(conn, r['console_id']))
+
+
+def _cloud_pause_message(until: datetime | None = None) -> str:
+    pause = (f'As tentativas automáticas estão suspensas até {timeutil.fmt(until)} (horário local). '
+             'Aguarde esse horário antes de tentar novamente.' if until is not None
+             else 'As tentativas automáticas estão suspensas. Aguarde a verificação da equipe.')
+    return ('Não foi possível confirmar se o jogo abriu no PS5. '
+            f'A equipe deve verificar a tela do console. {pause}')
+
+
+def _public_cloud_pause_message(until: datetime | None = None) -> str:
+    """Texto aprovado pelo dono (MEL-0070): pausa de segurança, horário local e botão que volta sozinho."""
+    if until is None:
+        return 'O console está em uma pausa de segurança. A equipe foi avisada.'
+    return (f'O console está em uma pausa de segurança até {timeutil.fmt_time(until)}. '
+            'Tentar antes desse horário não funciona. O botão volta sozinho.')
+
+
+def public_message(message: str | None, *, retry_at: datetime | None = None) -> str:
+    """Vocabulário fixo: nunca devolver OCR, endereço, identidade ou erro bruto."""
+    text = (message or '').casefold()
+    if not text:
+        return ''
+    if CLOUD_PAUSED.casefold() in text:
+        return _public_cloud_pause_message(retry_at)
+    if 'tela não reconhecida' in text or 'tela inicial não reconhecida' in text:
+        return 'Não foi possível reconhecer a tela inicial do console. A equipe precisa verificar a tela inicial de Jogos.'
+    if 'perfil' in text:
+        return 'Não foi possível confirmar o perfil do console. A equipe precisa verificar.'
+    if 'psn não encontrou' in text:
+        return 'A PSN ainda não encontrou o console. A equipe precisa verificar a conexão.'
+    if 'prazo' in text or 'esgotado' in text:
+        return 'O prazo para preparar o console terminou. A equipe foi avisada.'
+    if 'ocupado' in text or 'limpeza confirmada' in text:
+        return 'Aguardando a limpeza segura da tentativa anterior no console.'
+    if 'conectando' in text or 'aguardando a imagem' in text:
+        return 'Conectando ao console pelo Remote Play e aguardando a imagem.'
+    return 'O console ainda não ficou pronto. A equipe foi avisada.'
 
 
 def _timeout_message(p: dict) -> str:
@@ -112,6 +161,10 @@ def _claim(conn, reservation_id, n):
         return 'ready'
     if r['status'] != 'confirmed':
         return 'failed'
+    p = _row(conn, r, n)
+    if p['status'] == 'pending' and n >= deadline(conn, r):
+        _fail(conn, r, p, _timeout_message(p))
+        return 'failed'
     if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and agent_cleanup_pending
                        union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
                        and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():
@@ -119,7 +172,6 @@ def _claim(conn, reservation_id, n):
     if blocked_by_maintenance(conn, r):
         defer_for_maintenance(conn, r, n)
         return 'failed'
-    p = _row(conn, r, n)
     ref = console_ref(conn, r['console_id'])
     if p['status'] == 'ready' and profile_guard.enabled(ref):
         check = p.get('profile_check')
@@ -142,13 +194,27 @@ def _claim(conn, reservation_id, n):
         return 'failed'
     if _console_busy(conn, r):
         return 'pending'
+    # Old failed attempts must also stop blocking SQL guards and other readers.
+    # Cloud suspension is persisted in the same field and must survive failure.
+    conn.execute('''update console_preparations set attempt_until=null
+        where console_id in (select public.physical_console_ids(%s)) and status='failed'
+          and attempt_until is not null and not
+          (coalesce(last_message, '') like %s and attempt_until>clock_timestamp())''',
+        (r['console_id'], CLOUD_PAUSED + '%'))
     in_flight = conn.execute("""
-        select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+        select p.id, p.status, p.last_message, p.attempt_until from console_preparations p join reservations r on r.id=p.reservation_id
         where p.console_id in (select public.physical_console_ids(%s))
-        and (p.attempt_until > clock_timestamp() or (p.status='ready' and r.status in ('confirmed','active')
+        and ((p.attempt_until > clock_timestamp() and (p.status='pending' or p.last_message like %s)) or (p.status='ready' and r.status in ('confirmed','active')
              and p.reservation_id<>%s)) limit 1
-    """, (r['console_id'], r['id'])).fetchone()
+    """, (r['console_id'], CLOUD_PAUSED + '%', r['id'])).fetchone()
     if in_flight:
+        paused_until = cloud_pause_until(in_flight, n)
+        if paused_until and in_flight['id'] != p['id']:
+            # Transfer the pause atomically: the physical runtime guard rejects
+            # two simultaneous claims, even when one is a cloud suspension.
+            conn.execute('update console_preparations set attempt_until=null where id=%s', (in_flight['id'],))
+            conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
+                         (in_flight['last_message'], paused_until, p['id']))
         return 'pending'
     from . import launch_scripts
 
@@ -161,15 +227,25 @@ def _claim(conn, reservation_id, n):
         conn.execute('update console_preparations set last_message=%s,attempt_until=null where id=%s',
                      (exc.message, p['id']))
         return 'pending'
+    adapter = get_adapter(ref.method)
+    # HTTPX has separate connect/read/write/pool timeouts. Budget both the
+    # capability probe and prepare request, plus persistence. Keep at least
+    # 90s for the agent observation; this is not the reservation deadline.
+    timeout = getattr(adapter, 'timeout', 5.0)
+    if (not isinstance(timeout, Real) or isinstance(timeout, bool)
+            or not math.isfinite(timeout) or timeout <= 0):
+        timeout = 5.0
+    attempt_seconds = max(90.0, 8 * float(timeout) + 10)
     attempt = conn.execute("""
         update console_preparations set attempts=attempts+1,
-            attempt_until=clock_timestamp() + interval '30 seconds'
+            last_message=case when last_message like %s then '' else last_message end,
+            attempt_until=clock_timestamp() + make_interval(secs=>%s)
         where id=%s returning attempts
-    """, (p['id'],)).fetchone()['attempts']
+    """, (CLOUD_PAUSED + '%', attempt_seconds, p['id'])).fetchone()['attempts']
     if attempt == 1:
         agent_audit.record(conn, 'agent.prepare.requested', 'console_preparations', p['id'],
                            console_id=r['console_id'], slug=game.get('slug'), reservation_id=r['id'], once=True)
-    return r, get_adapter(ref.method), ref, payload, (p['id'], attempt)
+    return r, adapter, ref, payload, (p['id'], attempt)
 
 
 def _finish(conn, r, p, adapter, res, error, n):
@@ -208,6 +284,48 @@ def _finish(conn, r, p, adapter, res, error, n):
     else:
         msg, permanent = error.message, error.code in PERMANENT
     timed_out = n >= limit
+    data = res.data if error is None and isinstance(res.data, dict) else {}
+    blocked = data.get('cloud_blocked_until')
+    if (data.get('cloud_launch') and type(blocked) in (int, float) and math.isfinite(blocked)):
+        try:
+            until = datetime.fromtimestamp(blocked, timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            until = None
+        if until is not None and until > n:
+            msg = f'{CLOUD_PAUSED}. {_cloud_pause_message(until)}'
+            conn.execute('update console_preparations set last_message=%s, attempt_until=%s where id=%s',
+                         (msg, until, p['id']))
+            notify_staff(conn, 'staff_incident', {'incidente': 'Abertura cloud inconclusiva', 'detalhe': msg},
+                         dedupe=f"cloud_preparation:{p['id']}:{until.isoformat()}", link='/admin/sessoes')
+            cloud_rule = data.get('cloud_rule')
+            repeated_fail = False
+            if isinstance(cloud_rule, dict) and isinstance(cloud_rule.get('reason'), str) and cloud_rule['reason'].strip():
+                reason = cloud_rule['reason'].strip()[:100]
+                rule = str(cloud_rule.get('rule') or '').strip()[:200]
+                prior = conn.execute(
+                    'select count(*) c from ps5_cloud_incidents where preparation_id=%s and reason=%s and rule=%s',
+                    (p['id'], reason, rule)).fetchone()['c']
+                repeated_fail = (prior + 1) >= 3
+                outcome = 'failed' if (timed_out or repeated_fail) else 'paused'
+                insert(conn, 'ps5_cloud_incidents', {
+                    'preparation_id': p['id'],
+                    'reservation_id': r['id'],
+                    'console_id': r['console_id'],
+                    'game_id': r['game_id'],
+                    'reason': reason,
+                    'rule': rule,
+                    'attempt': max(1, int(p.get('attempts') or 1)),
+                    'outcome': outcome,
+                    'created_at': n,
+                })
+                if repeated_fail and not timed_out:
+                    fail_msg = f'Abertura cloud falhou após 3 recusas repetidas ({reason}' + (f': {rule}' if rule else '') + ').'
+                    _fail(conn, r, p, fail_msg, completed_attempt=False)
+                    return 'failed'
+            if timed_out:
+                _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}), completed_attempt=False)
+                return 'failed'
+            return 'pending'
     if permanent or timed_out:
         _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}) if timed_out else msg, completed_attempt=True)
         return 'failed'
@@ -216,6 +334,26 @@ def _finish(conn, r, p, adapter, res, error, n):
 
 
 def ensure_now(reservation_id) -> str:
+    from . import operational_leases
+    with tx() as conn:
+        hint = conn.execute('select console_id from reservations where id=%s', (reservation_id,)).fetchone()
+    if not hint:
+        return 'failed'
+
+    def recover():
+        try:
+            operational_leases.recover_preparations(hint['console_id'])
+        except Exception:
+            log.exception('Falha ao recuperar limpeza de preparo')
+
+    recover()
+    try:
+        return _ensure_now(reservation_id)
+    finally:
+        recover()
+
+
+def _ensure_now(reservation_id) -> str:
     """Prepara o console sem manter uma transação aberta durante a chamada ao agente."""
     try:
         with tx() as conn:
@@ -226,6 +364,19 @@ def ensure_now(reservation_id) -> str:
     if isinstance(claim, str):
         return claim
     original, adapter, ref, payload, attempt = claim
+    try:
+        return _execute_attempt(reservation_id, original, adapter, ref, payload, attempt)
+    finally:
+        # Release only our fence, including unexpected exceptions. A persisted
+        # cloud pause or a newer attempt belongs to a different lifecycle.
+        with tx() as conn:
+            conn.execute('''update console_preparations set attempt_until=null
+                where id=%s and attempts=%s and not
+                  (coalesce(last_message, '') like %s and attempt_until>clock_timestamp())''',
+                (*attempt, CLOUD_PAUSED + '%'))
+
+
+def _execute_attempt(reservation_id, original, adapter, ref, payload, attempt):
     res = error = None
     try:
         res = adapter.prepare_console(ref, payload)
@@ -246,10 +397,6 @@ def ensure_now(reservation_id) -> str:
         except LockNotAvailable:
             pass
         time.sleep(0.05)
-    with tx() as conn:
-        conn.execute('''update console_preparations set attempt_until=null where id=(
-                        select id from console_preparations where id=%s and attempts=%s for update skip locked)''',
-                     attempt)
     return 'pending'
 
 
@@ -350,9 +497,11 @@ def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> N
         'console_id': r['console_id'], 'reservation_id': r['id'], 'kind': 'console_failure',
         'description': f"Console {info.get('code', '?')} não ficou pronto para a reserva {r['code']} "
                        f"({info.get('title', '?')}, {info.get('username', '?')}): {message}"[:1000]})
-    conn.execute("""update console_preparations set status='failed', failed_at=%s, last_message=%s, incident_id=%s,
-                    attempt_until=case when %s then null else attempt_until end where id=%s""",
-                 (n, message[:500], inc['id'], completed_attempt, p['id']))
+    conn.execute("""update console_preparations set status='failed', failed_at=%s,
+                    last_message=case when last_message like %s and attempt_until>%s then last_message else %s end,
+                    incident_id=%s, attempt_until=case when last_message like %s and attempt_until>%s
+                    then attempt_until else null end where id=%s""",
+                 (n, CLOUD_PAUSED + '%', n, message[:500], inc['id'], CLOUD_PAUSED + '%', n, p['id']))
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s where id=%s and status='confirmed'""",
                  ('O console não ficou pronto no horário por um problema técnico. Seu tempo não foi consumido: '
                   'a equipe vai remarcar ou reembolsar a reserva.', r['id']))

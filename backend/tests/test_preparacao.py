@@ -364,21 +364,21 @@ def test_tempo_so_conta_com_console_pronto(world, freeze):
     assert s['contract_starts_at'] == at(2, 8, 1) and s['contract_ends_at'] == at(2, 8, 11)
 
 
-def test_preparacao_alem_do_fim_original_nao_vira_ausencia(world, freeze, monkeypatch):
-    """Tolerância maior que a reserva: a preparação em andamento após o fim original não marca "não compareceu"."""
+def test_preparacao_encerra_no_fim_original_sem_marcar_ausencia(world, freeze, monkeypatch):
+    """BUG-0079: o fim da reserva limita a tolerância e a falha continua sendo técnica."""
     monkeypatch.setattr(preparation, 'PREP_GRACE', timedelta(minutes=15))
     _ADAPTERS['simulated'].fail_prepare.add(str(world['console']['id']))
     user, rid = _paid(world, freeze, at(2, 8, 0))
     worker.tick()
-    freeze(at(2, 8, 11))                                            # passou do fim original (08:10), ainda preparando
+    freeze(at(2, 8, 10))                                            # fim original, mesmo com tolerância de 15 min
     worker.tick()
-    assert _row('select status from reservations where id=%s', rid)['status'] == 'confirmed'
-    r = user.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
-    assert r.status_code == 409 and r.json()['code'] == 'console_preparing'
+    assert _row('select status from reservations where id=%s', rid)['status'] == 'needs_resolution'
+    assert _row('select status from console_preparations where reservation_id=%s', rid)['status'] == 'failed'
     _ADAPTERS['simulated'].fail_prepare.discard(str(world['console']['id']))
     r = user.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
-    assert r.status_code == 200, r.text
-    assert _row('select ends_at from reservations where id=%s', rid)['ends_at'] == at(2, 8, 21)
+    assert r.status_code == 409
+    assert _row('select ends_at from reservations where id=%s', rid)['ends_at'] == at(2, 8, 10)
+    assert _row('select id from game_sessions where reservation_id=%s', rid) is None
 
 
 def test_nao_prepara_com_console_ocupado(world, freeze):

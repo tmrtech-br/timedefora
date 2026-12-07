@@ -51,14 +51,71 @@ STAGE_LABELS = {
     'control_accept': 'Confirmar o endereço UDP de controle',
     'control_rudp': 'Abrir o canal RUDP de controle',
     'media_offer': 'Aguardar oferta do canal de mídia',
+    'configuration': 'Validar configuração da sessão PSN',
+    'cleanup': 'Limpar sessão PSN',
 }
+REASONS = frozenset({
+    'timeout',
+    'session_deleted',
+    'channel_closed',
+    'http',
+    'ws_refused',
+    'offer_refused',
+    'stun_timeout',
+})
+
+
+def _safe_int(value) -> int:
+    return value if type(value) is int and value >= 0 else 0
+
+
+def _http_status(exc: BaseException | None) -> int:
+    seen: set[int] = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        status = getattr(cur, 'status', None)
+        if type(status) is int and status >= 0:
+            return status
+        response = getattr(cur, 'response', None)
+        status_code = getattr(response, 'status_code', None)
+        if type(status_code) is int and status_code >= 0:
+            return status_code
+        cur = cur.__cause__
+    return 0
+
+
+def _is_timeout(exc: BaseException | None) -> bool:
+    seen: set[int] = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (TimeoutError, httpx.TimeoutException)):
+            return True
+        cur = cur.__cause__
+    return False
 
 
 class NegotiationError(RuntimeError):
-    def __init__(self, stage: str, message: str):
+    def __init__(
+        self,
+        stage: str,
+        message: str,
+        *,
+        reason: str | None = None,
+        http_status: int = 0,
+        members: int = 0,
+        ignored_platform: int = 0,
+        ignored_duid: int = 0,
+    ):
         label = STAGE_LABELS.get(stage)
         super().__init__(f'{label}. {message}' if label else message)
         self.stage = stage
+        self.reason = reason if reason in REASONS else None
+        self.http_status = _safe_int(http_status)
+        self.members = _safe_int(members)
+        self.ignored_platform = _safe_int(ignored_platform)
+        self.ignored_duid = _safe_int(ignored_duid)
 
 
 @dataclass(frozen=True)
@@ -108,10 +165,12 @@ def _parse_control_offer(data: dict) -> dict | None:
 async def wait_for_control_offer(notifications, *, timeout: float = 15) -> ControlOffer:
     custom_data = None
     offer = None
+    deleted = False
     try:
         async with asyncio.timeout(timeout):
             async for kind, data, _ in notifications:
                 if kind == SESSION_DELETED:
+                    deleted = True
                     break
                 if kind == CUSTOM_DATA_UPDATED:
                     value = data.get('customData1')
@@ -128,8 +187,10 @@ async def wait_for_control_offer(notifications, *, timeout: float = 15) -> Contr
                     return ControlOffer(offer, custom_data)
     except TimeoutError as exc:
         missing = 'dados de registro' if custom_data is None else 'oferta de controle'
-        raise NegotiationError('control_offer', f'O PS4 não enviou {missing} dentro do prazo.') from exc
-    raise NegotiationError('control_offer', 'A sessão PSN encerrou antes de confirmar a oferta de controle.')
+        raise NegotiationError('control_offer', f'O PS4 não enviou {missing} dentro do prazo.',
+                               reason='timeout') from exc
+    raise NegotiationError('control_offer', 'A sessão PSN encerrou antes de confirmar a oferta de controle.',
+                           reason='session_deleted' if deleted else 'channel_closed')
 
 
 async def confirm_control_offer(client, token: str, peer: RemotePeer, platform: str,
@@ -138,7 +199,9 @@ async def confirm_control_offer(client, token: str, peer: RemotePeer, platform: 
     try:
         await acknowledge_offer(client, token, peer.session, peer.duid, platform, offer.request['reqId'])
     except SessionManagerError as exc:
-        raise NegotiationError('control_ack', str(exc)) from exc
+        raise NegotiationError('control_ack', str(exc),
+                               reason='timeout' if _is_timeout(exc) else 'http',
+                               http_status=_http_status(exc)) from exc
     return offer
 
 
@@ -149,12 +212,14 @@ async def open_control_candidates(client, token: str, peer: RemotePeer, platform
     """Mantenha a porta anunciada aberta após o RESULT do console."""
     console_sid = offer.request['connRequest'].get('sid')
     if type(console_sid) is not int or not -(2**31) <= console_sid < 2**32:
-        raise NegotiationError('client_offer', 'A oferta do console não contém um identificador de sessão válido.')
+        raise NegotiationError('client_offer', 'A oferta do console não contém um identificador de sessão válido.',
+                               reason='offer_refused')
     async with StunClient() as stun:
         try:
             mappings = await stun.probe_many()
         except TimeoutError as exc:
-            raise NegotiationError('client_offer', 'Nenhum servidor STUN respondeu na porta UDP do agente.') from exc
+            raise NegotiationError('client_offer', 'Nenhum servidor STUN respondeu na porta UDP do agente.',
+                                   reason='stun_timeout') from exc
         address, port = mappings[0].address, mappings[0].port
         candidates = [{'type': 'STUN', 'addr': address, 'port': port,
                        'mappedAddr': '0.0.0.0', 'mappedPort': 0}]
@@ -177,47 +242,60 @@ async def open_control_candidates(client, token: str, peer: RemotePeer, platform
             },
         }
         reply = None
+        deleted = False
         try:
             await send_session_message(client, token, peer.session, peer.duid, platform, message)
             async with asyncio.timeout(timeout):
                 async for kind, data, _ in notifications:
                     if kind == SESSION_DELETED:
+                        deleted = True
                         reply = None
                         break
                     reply = _parse_session_message(data) if kind == SESSION_MESSAGE_CREATED else None
                     if reply and reply.get('action') == 'RESULT' and reply['reqId'] == request_id:
                         if reply.get('error') != 0:
-                            raise NegotiationError('client_offer', 'O console recusou a oferta do agente.')
+                            raise NegotiationError('client_offer', 'O console recusou a oferta do agente.',
+                                                   reason='offer_refused')
                         break
                 else:
                     reply = None
         except SessionManagerError as exc:
-            raise NegotiationError('client_offer', str(exc)) from exc
+            raise NegotiationError('client_offer', str(exc),
+                                   reason='timeout' if _is_timeout(exc) else 'http',
+                                   http_status=_http_status(exc)) from exc
         except TimeoutError as exc:
-            raise NegotiationError('client_offer', 'O console não confirmou a oferta do agente dentro do prazo.') from exc
+            raise NegotiationError('client_offer', 'O console não confirmou a oferta do agente dentro do prazo.',
+                                   reason='timeout') from exc
         if not reply or reply.get('action') != 'RESULT' or reply['reqId'] != request_id:
-            raise NegotiationError('client_offer', 'A sessão PSN encerrou antes da confirmação da oferta do agente.')
+            raise NegotiationError('client_offer', 'A sessão PSN encerrou antes da confirmação da oferta do agente.',
+                                   reason='session_deleted' if deleted else 'channel_closed')
         yield stun, message
 
 
 async def wait_for_media_offer(client, token: str, peer: RemotePeer, notifications,
-                               control_offer: ControlOffer, *, timeout: float = 8) -> ControlOffer:
+                               control_offer: ControlOffer, *, timeout: float = 8, platform='PS4') -> ControlOffer:
+    deleted = False
     try:
         async with asyncio.timeout(timeout):
             async for kind, data, _ in notifications:
                 if kind == SESSION_DELETED:
+                    deleted = True
                     break
                 message = _parse_control_offer(data) if kind == SESSION_MESSAGE_CREATED else None
                 if message is None:
                     continue
-                await acknowledge_offer(client, token, peer.session, peer.duid, 'PS4', message['reqId'])
+                await acknowledge_offer(client, token, peer.session, peer.duid, platform, message['reqId'])
                 if message['reqId'] != control_offer.request['reqId']:
                     return ControlOffer(message, control_offer.custom_data)
     except TimeoutError as exc:
-        raise NegotiationError('media_offer', 'O PS4 não enviou a oferta de mídia dentro do prazo.') from exc
+        raise NegotiationError('media_offer', 'O PS4 não enviou a oferta de mídia dentro do prazo.',
+                               reason='timeout') from exc
     except SessionManagerError as exc:
-        raise NegotiationError('media_offer', str(exc)) from exc
-    raise NegotiationError('media_offer', 'A sessão PSN encerrou antes da oferta de mídia.')
+        raise NegotiationError('media_offer', str(exc),
+                               reason='timeout' if _is_timeout(exc) else 'http',
+                               http_status=_http_status(exc)) from exc
+    raise NegotiationError('media_offer', 'A sessão PSN encerrou antes da oferta de mídia.',
+                           reason='session_deleted' if deleted else 'channel_closed')
 
 
 async def accept_control_candidate(client, token: str, peer: RemotePeer, platform: str,
@@ -233,17 +311,20 @@ async def accept_control_candidate(client, token: str, peer: RemotePeer, platfor
     accept_id = own['reqId'] % (2**31 - 1) + 1
     message = {'action': 'ACCEPT', 'reqId': accept_id, 'error': 0, 'connRequest': request}
     responder = asyncio.create_task(answer_control_probes(stun, own['connRequest'], remote, selected))
+    deleted = False
     try:
         async with asyncio.timeout(timeout):
             await send_session_message(client, token, peer.session, peer.duid, platform, message)
             async for kind, data, _ in notifications:
                 if kind == SESSION_DELETED:
+                    deleted = True
                     break
                 reply = _parse_session_message(data) if kind == SESSION_MESSAGE_CREATED else None
                 if reply is None:
                     continue
                 if reply.get('action') == 'RESULT' and reply['reqId'] == accept_id and reply.get('error') != 0:
-                    raise NegotiationError('control_accept', 'O PS4 recusou o endereço de controle selecionado.')
+                    raise NegotiationError('control_accept', 'O PS4 recusou o endereço de controle selecionado.',
+                                           reason='offer_refused')
                 if reply.get('action') != 'ACCEPT' or reply.get('error') != 0:
                     continue
                 connection = reply.get('connRequest')
@@ -253,13 +334,17 @@ async def accept_control_candidate(client, token: str, peer: RemotePeer, platfor
                 await acknowledge_offer(client, token, peer.session, peer.duid, platform, reply['reqId'])
                 return
     except SessionManagerError as exc:
-        raise NegotiationError('control_accept', str(exc)) from exc
+        raise NegotiationError('control_accept', str(exc),
+                               reason='timeout' if _is_timeout(exc) else 'http',
+                               http_status=_http_status(exc)) from exc
     except TimeoutError as exc:
-        raise NegotiationError('control_accept', 'O PS4 não confirmou o endereço de controle dentro do prazo.') from exc
+        raise NegotiationError('control_accept', 'O PS4 não confirmou o endereço de controle dentro do prazo.',
+                               reason='timeout') from exc
     finally:
         responder.cancel()
         await asyncio.gather(responder, return_exceptions=True)
-    raise NegotiationError('control_accept', 'A sessão PSN encerrou antes da confirmação do endereço de controle.')
+    raise NegotiationError('control_accept', 'A sessão PSN encerrou antes da confirmação do endereço de controle.',
+                           reason='session_deleted' if deleted else 'channel_closed')
 
 
 @asynccontextmanager
@@ -284,7 +369,8 @@ async def open_control_rudp(udp, selected: dict, own: dict, remote: dict):
             await asyncio.sleep(1)
             remote_counter = await channel.negotiate_cookie()
         except (TimeoutError, OSError) as exc:
-            raise NegotiationError('control_rudp', str(exc)) from exc
+            raise NegotiationError('control_rudp', str(exc),
+                                   reason='timeout' if isinstance(exc, TimeoutError) else None) from exc
         yield channel, remote_counter
     finally:
         reader.cancel()
@@ -310,9 +396,11 @@ async def _request_console(client, headers, session, platform, duid, online_id, 
         base = profile.get('url') if isinstance(profile, dict) else None
         url = urlsplit(base if isinstance(base, str) else '')
         if url.scheme != 'https' or not SONY_FQDN.fullmatch(url.netloc) or url.query or url.fragment:
-            raise NegotiationError('console_request', 'A Sony retornou um endereço inválido para localizar o PS4 principal.')
+            raise NegotiationError('console_request', 'A Sony retornou um endereço inválido para localizar o PS4 principal.',
+                                   reason='http')
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', online_id or ''):
-            raise NegotiationError('console_request', 'A PSN não informou um ID online válido para localizar o PS4 principal.')
+            raise NegotiationError('console_request', 'A PSN não informou um ID online válido para localizar o PS4 principal.',
+                                   reason='http')
         target = f'{base.rstrip("/")}/v1/users/{quote(online_id, safe="")}/remoteConsole/wakeUp?platform=PS4'
         body = {'dataTypeSuffix': 'remotePlay', 'data': {**data, 'protocolVer': '10.0'}}
     else:
@@ -329,7 +417,8 @@ async def _request_console(client, headers, session, platform, duid, online_id, 
         raise NegotiationError('console_request', 'A PSN não encontrou o PS4 conectado (resposta 404). Confira no console: '
                                'luz laranja (repouso, não desligado), Configurações > Economia de energia > Funções disponíveis '
                                'no modo de repouso > "Permanecer conectado à Internet" e "Ativar ligar o PS4 pela rede", '
-                               'e se a internet do local do console está funcionando.')
+                               'e se a internet do local do console está funcionando.',
+                               reason='http', http_status=404)
     response.raise_for_status()
 
 
@@ -354,18 +443,23 @@ async def _replay_notifications(pending, notifications):
 
 
 @asynccontextmanager
-async def open_remote_peer(client, token: str, platform: str, *, duid: str | None = None):
+async def open_remote_peer(client, token: str, platform: str, *, duid: str | None = None, progress=None,
+                           expected_account=None):
     if platform not in ('PS4', 'PS5') or (platform == 'PS5' and not DUID.fullmatch(duid or '')):
         raise NegotiationError('configuration', 'Plataforma ou DUID inválido para a sessão PSN.')
     stage = 'push_lookup'
     headers = {'Authorization': f'Bearer {token}'}
     session = None
     yielded = False
+    member_count = 0
+    ignored_platform = 0
+    ignored_duid = 0
     try:
         payload = await _json(client, PUSH_ADDRESS, headers)
         fqdn = payload.get('fqdn') if isinstance(payload, dict) else None
         if not isinstance(fqdn, str) or not SONY_FQDN.fullmatch(fqdn):
-            raise NegotiationError(stage, 'A Sony retornou um endereço inválido para as notificações PSN.')
+            raise NegotiationError(stage, 'A Sony retornou um endereço inválido para as notificações PSN.',
+                                   reason='http')
         stage = 'push_connect'
         push_headers = {
             **headers, 'User-Agent': 'WebSocket++/0.8.2', 'X-PSN-APP-TYPE': 'REMOTE_PLAY',
@@ -380,6 +474,10 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                                             max_msg_size=256 * 1024) as socket:
                 stage = 'session_create'
                 session = await create_session(client, token, str(uuid.uuid4()))
+                if expected_account is not None and session.account_id != expected_account:
+                    raise NegotiationError('configuration', 'Conta da sessão PSN divergente da autorização local.')
+                if progress:
+                    progress('session_created', 'Sessão PSN criada.')
                 data1, data2 = secrets.token_bytes(16), secrets.token_bytes(16)
                 stage = 'session_notification'
                 notifications = _notifications(socket, session.session_id)
@@ -390,7 +488,8 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                                 online_id = recipient.get('onlineId') if isinstance(recipient, dict) else None
                                 break
                         else:
-                            raise NegotiationError(stage, 'O canal PSN fechou antes de confirmar a sessão.')
+                            raise NegotiationError(stage, 'O canal PSN fechou antes de confirmar a sessão.',
+                                                   reason='channel_closed')
                     stage = 'console_request'
                     await _request_console(client, headers, session, platform, duid, online_id, data1, data2)
                     stage = 'console_join'
@@ -398,27 +497,42 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                     async with asyncio.timeout(25):
                         async for kind, data, recipient in notifications:
                             if kind == SESSION_DELETED:
-                                raise NegotiationError(stage, 'A Sony encerrou a sessão antes da entrada do console.')
+                                raise NegotiationError(
+                                    stage, 'A Sony encerrou a sessão antes da entrada do console.',
+                                    reason='session_deleted',
+                                    members=member_count,
+                                    ignored_platform=ignored_platform,
+                                    ignored_duid=ignored_duid,
+                                )
                             if kind in (CUSTOM_DATA_UPDATED, SESSION_MESSAGE_CREATED):
                                 pending.append((kind, data, recipient))
                             members = data.get('members')
                             if kind != MEMBER_CREATED or not isinstance(members, list):
                                 continue
                             for member in members:
+                                member_count += 1
                                 uid = member.get('deviceUniqueId') if isinstance(member, dict) else None
                                 if not isinstance(uid, str) or not DUID.fullmatch(uid):
                                     continue
                                 member_platform = str(member.get('platform') or '').upper()
                                 if member_platform not in ({'PS4', 'ORBIS'} if platform == 'PS4' else {'PS5', 'PROSPERO'}):
+                                    ignored_platform += 1
                                     continue
                                 if duid and uid.lower() != duid.lower():
+                                    ignored_duid += 1
                                     continue
                                 break
                             else:
                                 continue
                             break
                         else:
-                            raise NegotiationError(stage, 'O canal PSN fechou antes de o console entrar.')
+                            raise NegotiationError(
+                                stage, 'O canal PSN fechou antes de o console entrar.',
+                                reason='channel_closed',
+                                members=member_count,
+                                ignored_platform=ignored_platform,
+                                ignored_duid=ignored_duid,
+                            )
                     replay = _replay_notifications(pending, notifications)
                     try:
                         yielded = True
@@ -459,11 +573,34 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
                        'conta vinculada e que não há outra sessão de Uso remoto aberta.')
         elif isinstance(exc, TimeoutError):
             message = 'A Sony ou o console não respondeu dentro do prazo nesta etapa.'
-        raise NegotiationError(stage, message) from exc
+        status = _http_status(exc)
+        if stage == 'push_connect':
+            if isinstance(exc, TimeoutError):
+                reason = 'timeout'
+            elif isinstance(exc, aiohttp.ClientResponseError) and not isinstance(exc, aiohttp.WSServerHandshakeError):
+                reason = 'http'
+            else:
+                reason = 'ws_refused'
+        elif _is_timeout(exc):
+            reason = 'timeout'
+        elif isinstance(exc, (httpx.HTTPError, SessionManagerError, aiohttp.ClientResponseError)):
+            reason = 'http'
+        else:
+            reason = None
+        diag = {'reason': reason, 'http_status': status}
+        if stage == 'console_join':
+            diag.update(members=member_count, ignored_platform=ignored_platform, ignored_duid=ignored_duid)
+        raise NegotiationError(stage, message, **diag) from exc
     finally:
         if session is not None:
             try:
                 await delete_session(client, token, session.session_id)
-            except SessionManagerError:
+            except SessionManagerError as exc:
+                if platform == 'PS5':
+                    raise NegotiationError(
+                        'cleanup', 'Limpeza da sessão PSN não confirmada; confira antes de reabrir.',
+                        reason='timeout' if _is_timeout(exc) else 'http',
+                        http_status=_http_status(exc),
+                    ) from None
                 # Do not expose the HTTP response or override a negotiation failure.
                 logging.getLogger(__name__).warning('A Sony não confirmou a limpeza da sessão de negociação.')

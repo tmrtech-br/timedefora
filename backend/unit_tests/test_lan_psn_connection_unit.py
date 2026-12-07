@@ -27,7 +27,7 @@ def test_lan_account_save_and_scope(monkeypatch, platform, case):
     if case == 'other_owner': account['owner_user_id'] = 'outro'
     if case == 'unlinked': account['status'] = 'pending'
     @contextmanager
-    def tx(): yield SimpleNamespace(execute=lambda *a: None)
+    def tx(*args): yield SimpleNamespace(execute=lambda *a: None)
     def one(conn, sql, args):
         if 'from psn_accounts' in sql: return None if case == 'missing' else account
         if 'from console_connection_configs' in sql: return config
@@ -38,6 +38,12 @@ def test_lan_account_save_and_scope(monkeypatch, platform, case):
     monkeypatch.setattr(admin, 'tx', tx)
     monkeypatch.setattr(admin, 'one', one)
     monkeypatch.setattr(admin, 'update', lambda conn, table, id, data: saved.append(data))
+    from app.services import connection_config
+    monkeypatch.setattr(connection_config, 'tx', tx)
+    monkeypatch.setattr(connection_config, 'one', one)
+    monkeypatch.setattr(connection_config, 'update', lambda conn, table, id, data: saved.append(data))
+    monkeypatch.setattr(connection_config, 'console_ref', lambda *a: None)
+    monkeypatch.setattr(connection_config, 'release_connection', lambda *a: None)
     monkeypatch.setattr(admin, '_console_view', lambda *a: {})
     monkeypatch.setattr(admin, 'console_ref', lambda *a: None)
     monkeypatch.setattr(admin, '_release_agent_connection', lambda *a: None)

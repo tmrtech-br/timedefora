@@ -128,8 +128,8 @@ def _decimal_account(value):
         raise _Failure('invalid_account') from None
 
 
-class AppPresence:
-    """read() retorna None quando indisponível; unavailable_reason é seguro para log.
+class AppClient:
+    """Cliente autenticado compartilhado; credenciais permanecem no cofre local.
 
     Instâncias no mesmo processo compartilham intervalo e exclusão por arquivo/conta.
     O cofre compartilhado serializa a rotação do refresh entre threads/event loops.
@@ -243,7 +243,7 @@ class AppPresence:
             raise _Failure('invalid_token')
         return dict(access_token=access, refresh_token=refresh, expires_at=time.time() + expires)
 
-    async def _read(self):
+    async def _authenticated(self, method, url, *, before_send=None, cloud=False, **kwargs):
         account = self._remote_account()
         record = self.store.get(self.record_id)
         if not record or record.get('account_id') != account:
@@ -257,13 +257,52 @@ class AppPresence:
                 saved = self.store.get(self.record_id)
                 raise _Failure('link_expired' if saved and saved.get('status') == 'expired'
                                else 'refresh_unavailable') from None
-            url = ('https://m.np.playstation.com/api/userProfile/v2/internal/users/'
-                   + _decimal_account(account) + '/basicPresences?type=primary'
-                   '&platforms=PS4,PS5,MOBILE_APP,PSPC&withOwnGameTitleInfo=true')
-            response = await self._request(client, 'GET', url, headers={'Authorization': 'Bearer ' + token})
-            if response.status_code != 200:
-                raise _Failure(f'http_{response.status_code}')
-            return _parse(response.json())
+            # Confere o vínculo outra vez após eventual renovação; token nunca sai deste cliente.
+            if self._remote_account() != account:
+                raise _Failure('account_mismatch')
+            if before_send is not None:
+                before_send()
+            headers = {'Authorization': 'Bearer ' + token}
+            if cloud:
+                headers.update(Accept='application/json', **{'User-Agent': 'RpNetHttpUtilImpl'})
+            return await self._request(client, method, url,
+                                       headers=headers, **kwargs)
+
+    def cloud(self, method, resource, *, params=None, data=None, before_send=None):
+        """Somente contratos cloud conhecidos; retorna status/JSON, nunca token/headers."""
+        if (method, resource) not in {('GET', 'clients'), ('GET', 'commands'), ('POST', 'commands')}:
+            raise _Failure('invalid_cloud_request')
+        with self._gate.lock:
+            if self._clock() < self._gate.blocked_until:
+                raise _Failure('cooldown')
+            try:
+                with self._vault_lock():
+                    response = asyncio.run(self._authenticated(method,
+                        'https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/' + resource,
+                        params=params, json=data, before_send=before_send, cloud=True))
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = None
+                return response.status_code, body
+            except _Failure:
+                raise
+            except Exception:
+                raise _Failure('local_or_transport_error') from None
+
+
+class AppPresence(AppClient):
+    """Leitor de presença com o mesmo cofre e cliente autenticado do lançador."""
+
+    async def _read(self):
+        account = self._remote_account()
+        url = ('https://m.np.playstation.com/api/userProfile/v2/internal/users/'
+               + _decimal_account(account) + '/basicPresences?type=primary'
+               '&platforms=PS4,PS5,MOBILE_APP,PSPC&withOwnGameTitleInfo=true')
+        response = await self._authenticated('GET', url)
+        if response.status_code != 200:
+            raise _Failure(f'http_{response.status_code}')
+        return _parse(response.json())
 
     def read(self) -> Presence | None:
         with self._gate.lock:

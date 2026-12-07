@@ -47,6 +47,7 @@ class Controller:
         # LocaPlay BUG-003b: snapshot and serialize state sends across threads.
         self._state_lock = threading.Lock()
         self._send_lock = threading.Lock()
+        self._trace_origins = [None] * 4
         self._last_state_at = None
         self.on_state_sent = None  # optional monotonic timestamp observer
 
@@ -63,6 +64,7 @@ class Controller:
         self._event_buf = deque([], Controller.MAX_EVENTS)
         self._last_state = ControllerState()
         self._stick_state = ControllerState()
+        self._trace_origins = [None] * 4
         self._last_state_at = None
 
     def __reset_worker(self):
@@ -147,7 +149,12 @@ class Controller:
                     left=(self._stick_state.left.x, self._stick_state.left.y),
                     right=(self._stick_state.right.x, self._stick_state.right.y),
                 )
+                trace = getattr(self._session.stream, "control_trace", None)
+                if trace is not None:
+                    origins = tuple(self._trace_origins)
             now = time.monotonic()
+            if trace is not None:
+                trace.snapshot(self._sequence_state, state, origins)
             if (state == self._last_state and self._last_state_at is not None
                     and now - self._last_state_at < self.STATE_INTERVAL_MAX_MS):
                 return
@@ -157,7 +164,7 @@ class Controller:
             # Commit only a successful send; a failed write must remain retryable.
             self._last_state = state
             self._last_state_at = now
-            self._sequence_state += 1
+            self._sequence_state = (self._sequence_state + 1) & 0xFFFF
             if self.on_state_sent is not None:
                 self.on_state_sent(time.monotonic())
 
@@ -169,7 +176,7 @@ class Controller:
         self._session.stream.send_feedback(
             FeedbackHeader.Type.EVENT, self._sequence_event, data=data
         )
-        self._sequence_event += 1
+        self._sequence_event = (self._sequence_event + 1) & 0xFFFF
 
     def _add_event_buffer(self, event: FeedbackEvent):
         """Append event to beginning of byte buffer.
@@ -290,6 +297,13 @@ class Controller:
         """
         with self._state_lock:
             self._set_stick(stick_name, axis, value, point)
+            trace = getattr(getattr(self._session, "stream", None), "control_trace", None)
+            if trace is not None:
+                offset = 0 if stick_name.lower() == "left" else 2
+                stick = self._stick_state.left if offset == 0 else self._stick_state.right
+                for i, v in enumerate((stick.x, stick.y)):
+                    if point is not None or axis.lower() == ("x", "y")[i]:
+                        self._trace_origins[offset + i] = (trace.origin_token, getattr(trace.context, "origin", None), v)
 
     def _set_stick(self, stick_name, axis, value, point):
         """Update under the state lock; network serialization uses a snapshot."""

@@ -1,0 +1,333 @@
+"""Concessões centrais simuladas: nenhum console, PSN ou credencial real."""
+import time
+from uuid import uuid4
+
+import pytest
+
+from consoleagent.operational_lease import LeaseGuard, LeaseRejected
+
+
+def grant(generation=1, **changes):
+    return dict(generation=generation, console_id='console', agent_id='agent', version=1,
+                binding='b'*64,
+                resources=['physical:' + str(uuid4()), 'sony:' + 'a'*64],
+                expires_at=time.time()+60, **changes)
+
+
+def test_local_process_lock_and_generation_fencing(tmp_path):
+    first, second = LeaseGuard(tmp_path), LeaseGuard(tmp_path)
+    old = grant()
+    first.accept(old)
+    old_validator = first.validator('console')
+    assert old_validator()
+    with pytest.raises(LeaseRejected):
+        second.accept({**old, 'generation': 2})
+    first.finish(old, confirmed=True)
+    assert not old_validator()
+    new = {**old, 'generation': 2}
+    second.accept(new)
+    assert not old_validator()
+    with pytest.raises(LeaseRejected):
+        second.accept(old, cleanup=True)
+    assert not second.finish(old, confirmed=True)
+    second.finish(new, confirmed=True)
+    # Reinício do agente preserva o fence em disco.
+    with pytest.raises(LeaseRejected):
+        LeaseGuard(tmp_path).accept(old)
+
+
+def test_expired_requires_cleanup_and_never_releases_on_failure(tmp_path):
+    guard = LeaseGuard(tmp_path)
+    old = grant()
+    guard.accept(old)
+    expired = {**old, 'expires_at': time.time()-1}
+    with pytest.raises(LeaseRejected):
+        guard.accept(expired)
+    guard.accept(expired, cleanup=True)
+    assert not guard.finish(expired, confirmed=False)
+    with pytest.raises(LeaseRejected):
+        guard.accept({**old, 'generation': 2})
+    assert guard.finish(expired, confirmed=True)
+
+
+def test_cleanup_receipt_survives_lost_response_and_restart(tmp_path):
+    guard = LeaseGuard(tmp_path)
+    old = grant()
+    guard.accept(old)
+    assert guard.finish(old, confirmed=True)
+    restarted = LeaseGuard(tmp_path)
+    assert restarted.completed(old)
+    assert not restarted.completed({**old, 'binding': 'c'*64})
+    restarted.accept({**old, 'generation': 2})
+    assert not restarted.completed(old)
+    restarted.finish({**old, 'generation': 2}, confirmed=True)
+
+
+def test_restart_cannot_replace_binding_of_same_generation(tmp_path):
+    guard = LeaseGuard(tmp_path)
+    old = grant()
+    guard.accept(old)
+    guard.slots['console']['stack'].close()  # queda do processo: SO soltou os handles
+    restarted = LeaseGuard(tmp_path)
+    with pytest.raises(LeaseRejected):
+        restarted.accept({**old, 'binding': 'c'*64}, cleanup=True)
+    restarted.accept(old, cleanup=True)
+    assert restarted.finish(old, confirmed=True)
+
+
+@pytest.fixture
+def agent(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from consoleagent import server
+    from consoleagent.runtime import Deps
+    from test_psn_revisao import FlakyPsnLink, cfg
+    guard = LeaseGuard(tmp_path)
+    monkeypatch.setattr(server, 'LeaseGuard', lambda: guard)
+    link = FlakyPsnLink(0)
+    app = server.create_app(cfg(), deps=Deps(link=link))
+    current = grant()
+    physical = next(k.removeprefix('physical:') for k in current['resources'] if k.startswith('physical:'))
+    body = {'method': 'remote_play_native', 'target': {'platform_code': 'PS5', 'route': 'lan',
+            'physical_device_id': physical}, 'operational_lease': current}
+    with TestClient(app) as client:
+        def command(action, payload=None, console='console'):
+            return client.post(f'/v1/consoles/{console}/{action}', json=payload or body,
+                               headers={'Authorization': 'Bearer t'})
+        yield app, guard, link, current, body, command
+        # Ambiente isolado: somente após parar o dublê de transporte.
+        for slot in list(guard.slots.values()):
+            link.stop()
+            guard.finish(slot['grant'], confirmed=True)
+
+
+def test_http_generations_cleanup_failure_retry_and_late_stop(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    r.session_id, link._on = 'player', True
+    failed = command('disconnect')
+    assert not failed.json()['ok'] and 'operational_cleanup' not in failed.json()['data']
+    assert guard.live('console')
+    guard.slots['console']['deadline'] = time.monotonic()-1
+    with pytest.raises(PermissionError):
+        r.input('player', {})
+    assert not r.media_allowed('player', 0)
+    cleaned = command('disconnect')
+    assert cleaned.json()['data']['operational_cleanup']['generation'] == old['generation']
+    assert not link.running and r.session_id is None
+    stops = link.stops
+    assert command('disconnect').json() == cleaned.json() | {'message': 'Limpeza já confirmada.'}
+    assert link.stops == stops
+    new_body = {**body, 'operational_lease': {**old, 'generation': 2}}
+    assert command('stream/status', new_body).status_code == 200
+    r.session_id, link._on = 'successor', True
+    assert command('disconnect').status_code == 409
+    assert link.stops == stops and r.session_id == 'successor'
+
+
+def test_http_alias_or_missing_grant_cannot_bypass_local_lock(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    alias = {**body, 'operational_lease': {**old, 'generation': 2, 'console_id': 'alias'}}
+    assert command('stream/status', alias, console='alias').status_code == 409
+    assert command('disconnect', {k: v for k, v in body.items() if k != 'operational_lease'}).status_code == 409
+    assert 'alias' not in app.state.runtimes
+
+
+def test_watchdog_cleans_transport_but_retains_resources_until_ack(agent):
+    import threading
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    r.session_id, link._on = 'player', True
+    stopped = threading.Event()
+    stop = link.stop
+    def observed_stop():
+        stop()
+        stopped.set()
+    link.stop = observed_stop
+    guard.slots['console']['deadline'] = time.monotonic()-1
+    assert stopped.wait(2), 'watchdog não limpou transporte expirado'
+    assert r.session_id is None and not link.running
+    assert 'console' in guard.slots
+    assert command('stream/status').status_code == 409
+    assert command('disconnect').json()['data']['operational_cleanup']['generation'] == old['generation']
+
+
+def test_failed_transport_cleanup_never_issues_receipt(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    def fail():
+        raise OSError('falha simulada')
+    link.stop = fail
+    response = command('disconnect')
+    assert not response.json()['ok'] and 'operational_cleanup' not in response.json()['data']
+    assert 'console' in guard.slots
+    link.stop = lambda: None
+
+
+def test_video_cleanup_deadline_retains_lease_and_allows_retry(agent, monkeypatch):
+    import asyncio
+    import threading
+    from unittest.mock import AsyncMock, Mock
+
+    app, guard, link, old, body, command = agent
+    wait_for = asyncio.wait_for
+
+    async def shortened(awaitable, timeout):
+        return await wait_for(awaitable, .02 if timeout == 5 else timeout)
+
+    monkeypatch.setattr(asyncio, 'wait_for', shortened)
+    assert command('stream/status').status_code == 200
+    released = threading.Event()
+
+    async def stop_control():
+        while not released.is_set():
+            await asyncio.sleep(.001)
+
+    control = Mock(stop=AsyncMock(side_effect=stop_control))
+    pc = Mock(close=AsyncMock())
+    hub = app.state.webrtc
+    entry = dict(session_id='old', pc=pc, video=None, audio=None, control=control)
+    hub.peers['console'] = entry
+    try:
+        for _ in range(2):
+            response = command('disconnect').json()
+            assert not response['ok'] and 'operational_cleanup' not in response['data']
+            assert 'console' in guard.slots
+            assert not entry['control_stop_task'].done()
+            # Outra requisição obtém o lock; a geração nova continua cercada.
+            successor = {**body, 'operational_lease': {**old, 'generation': 2}}
+            assert command('stream/status', successor).status_code == 409
+        control.stop.assert_awaited_once()
+        pc.close.assert_not_called()
+    finally:
+        released.set()
+    cleaned = command('disconnect').json()
+    assert cleaned['ok'] and cleaned['data']['operational_cleanup']['generation'] == old['generation']
+    assert not guard.slots and not hub.peers and not hub._closing
+    assert command('stream/status', successor).status_code == 200
+    control.stop.assert_awaited_once()
+    pc.close.assert_awaited_once()
+
+
+def test_unauthorized_wrapper_keeps_warning(agent, caplog):
+    from fastapi.testclient import TestClient
+    app, guard, link, old, body, command = agent
+    with TestClient(app) as client:
+        assert client.post('/v1/consoles/console/connect', json=body).status_code == 401
+    assert 'comando recusado: credencial inválida' in caplog.text
+
+
+def test_finish_detaches_runtime_validator_even_without_runtime_lookup(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    assert r.operational_lease_valid()
+    assert command('disconnect').json()['ok']
+    assert r.operational_lease_valid is None
+    # O caminho legado não passa pela construção/consulta de runtime em disconnect.
+    legacy = {k: v for k, v in body.items() if k != 'operational_lease'}
+    assert command('disconnect', legacy).json()['ok']
+    assert r.operational_lease_valid is None
+
+
+def test_watchdog_actually_requests_periodic_renewal(agent, monkeypatch):
+    import threading
+    from consoleagent import server
+    app, guard, link, old, body, command = agent
+    called = threading.Event()
+    async def refresh(cfg, guard, console_id, operation):
+        assert console_id == 'console'
+        assert operation == {'session_id': None, 'reservation_id': None, 'job_running': False}
+        called.set()
+        return True
+    monkeypatch.setattr(server, 'RENEW_INTERVAL_SECONDS', 0.01)
+    monkeypatch.setattr(server, 'refresh_once', refresh)
+    assert command('stream/status').status_code == 200
+    assert called.wait(2)
+
+
+@pytest.mark.parametrize('owner', ['player', 'preparation'])
+def test_expired_diagnostic_cleanup_never_revokes_paid_owner(agent, owner):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    if owner == 'player':
+        r.session_id = 'player'
+    else:
+        r.job = Job('prepare', None, protected=True, reservation_id='paid')
+    link._on = True
+    # O envelope já expirou no backend, mas o watchdog local ainda não venceu.
+    # Assim isolamos o efeito do pedido de recuperação do diagnóstico.
+    expired = {**body, 'diagnostic_only': True, 'operational_lease': {**old, 'expires_at': time.time()-1}}
+    stops = link.stops
+    response = command('disconnect', expired).json()
+    assert not response['ok'] and 'operational_cleanup' not in response['data']
+    assert link.stops == stops and link.running
+    assert 'console' in guard.slots
+    if owner == 'player':
+        assert r.session_id == 'player'
+        r.session_id = None
+    else:
+        assert r.job.is_protected() and not r.job.cancelled.is_set()
+        r.job = None
+
+
+def test_preexisting_expired_diagnostic_can_get_receipt(agent):
+    app, guard, link, old, body, command = agent
+    # Nenhum comando anterior neste processo: simula agente reiniciado.
+    expired = {**body, 'diagnostic_only': True, 'operational_lease': {**old, 'expires_at': time.time()-100}}
+    response = command('disconnect', expired).json()
+    assert response['ok']
+    assert response['data']['operational_cleanup'] == {'generation': old['generation'], 'binding': old['binding']}
+    assert not guard.slots
+    assert command('stream/status', {**body, 'operational_lease': {**old, 'generation': 2}}).status_code == 200
+
+
+@pytest.mark.parametrize('owner', ['player', 'other_preparation', 'same_preparation'])
+def test_expired_preparation_cleanup_is_scoped_before_expiry_handling(agent, owner):
+    from consoleagent.runtime import Job
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    r = app.state.runtimes['console']
+    if owner == 'player':
+        r.session_id = 'player'
+    else:
+        r.job = Job('prepare', None, protected=True,
+                    reservation_id='target' if owner == 'same_preparation' else 'other')
+    link._on = True
+    stops = link.stops
+    expired = {**body, 'preparation_only': True, 'reservation_id': 'target', 'session_id': '',
+               'standby': False, 'operational_lease': {**old, 'expires_at': time.time()-1}}
+    guard.slots['console']['deadline'] = time.monotonic()-1
+    response = command('stream/stop', expired).json()
+    if owner == 'same_preparation':
+        assert response['ok'] and response['data']['operational_cleanup']['generation'] == old['generation']
+        assert not link.running and not guard.slots
+        # Uma tentativa posterior consegue adquirir a próxima geração.
+        assert command('stream/status', {**body, 'operational_lease': {**old, 'generation': 2}}).status_code == 200
+    else:
+        assert not response['ok'] and 'operational_cleanup' not in response['data']
+        assert link.stops == stops and link.running
+        if owner == 'player':
+            assert r.session_id == 'player'
+        else:
+            assert not r.job.cancelled.is_set()
+        r.session_id, r.job = None, None
+
+
+def test_old_preparation_cleanup_preserves_successor_generation(agent):
+    app, guard, link, old, body, command = agent
+    assert command('stream/status').status_code == 200
+    assert command('disconnect').json()['ok']
+    new = {**body, 'operational_lease': {**old, 'generation': 2}}
+    assert command('stream/status', new).status_code == 200
+    r = app.state.runtimes['console']
+    r.session_id, link._on = 'successor', True
+    response = command('stream/stop', {**body, 'preparation_only': True,
+                                      'reservation_id': 'old', 'standby': False}).json()
+    assert r.session_id == 'successor' and link.running
+    assert guard.slots['console']['grant']['generation'] == 2
+    r.session_id = None

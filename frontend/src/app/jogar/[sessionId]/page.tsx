@@ -18,17 +18,20 @@ import { api, ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft } from '@/lib/sessionClock';
+import { connectionBannerText } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
 import { toast } from '@/components/Toaster';
 import type { InputCommand, StreamMetrics } from '@/lib/gamebridge';
+import { currentTuning, lockPointer } from '@/lib/tuning';
+import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from '@/lib/video-diagnostics';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
   profile_guard_enabled?: boolean; profile_generation?: number; profile_state?: string | null; profile_unavailable_since?: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
-    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean };
+    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean; had_video?: boolean };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
@@ -64,6 +67,11 @@ function Player() {
   const prev = useRef<boolean[]>([]);
   const axes = useRef<Record<string, number>>({});
   const [vstats, setVstats] = useState<VideoStats | null>(null);
+  const [diagVideo, setDiagVideo] = useState(false);
+  const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
+  useEffect(() => {
+    try { setDiagVideo(isVideoDiagEnabled(window.location.search)); } catch { setDiagVideo(false); }
+  }, []);
   const [side, setSide] = useState<'support' | 'controls' | null>(null);
   const [unread, setUnread] = useState(0);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -101,7 +109,8 @@ function Player() {
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
   const takenOver = !!s && s.status === 'active' && !!myConnection && !!s.connection_id && s.connection_id !== myConnection;
-  const reconnecting = s?.console_connection?.state === 'reconnecting';
+  const playerConnecting = s?.console_connection?.state === 'player_connecting';
+  const reconnecting = s?.console_connection?.state === 'reconnecting' || playerConnecting;
   const profilePaused = s?.profile_state === 'interrompida';
   const [restoringProfile, setRestoringProfile] = useState(false);
   const [profileRestoreFailed, setProfileRestoreFailed] = useState(false);
@@ -135,10 +144,10 @@ function Player() {
   const profileRestorePending = useRef(false);
   useEffect(() => {
     if (!s?.profile_guard_enabled || s.status !== 'active' || takenOver) return;
-    if (reconnecting || profilePaused) { profileOutage.current = true; return; }
+    if ((reconnecting && !playerConnecting) || profilePaused) { profileOutage.current = true; return; }
     const changed = previousProfileGeneration.current !== undefined && previousProfileGeneration.current !== s.profile_generation;
     previousProfileGeneration.current = s.profile_generation;
-    if ((!profileOutage.current && !changed) || !s.reservation_id || profileRestorePending.current) return;
+    if ((!profileOutage.current && !changed && !playerConnecting) || !s.reservation_id || profileRestorePending.current) return;
     profileOutage.current = false;
     profileRestorePending.current = true;
     setRestoringProfile(true);
@@ -150,7 +159,7 @@ function Player() {
       })
       .catch(() => setProfileRestoreFailed(true))
       .finally(() => { profileRestorePending.current = false; setRestoringProfile(false); });
-  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, profilePaused, takenOver, reload]);
+  }, [s?.profile_guard_enabled, s?.profile_generation, s?.status, s?.reservation_id, s?.input_device, reconnecting, playerConnecting, profilePaused, takenOver, reload]);
   // Celular/tablet: controle na tela (liga sozinho em telas de toque) e "tela cheia" própria (o iPhone não deixa um
   // <div> entrar em tela cheia de verdade).
   const [touchMode, setTouchMode] = useState(false);
@@ -238,7 +247,7 @@ function Player() {
       if (!document.pointerLockElement && (e.target as HTMLElement)?.closest('button, a, input, textarea, select')) return;
       const playing = (screen.current?.querySelector('video')?.videoWidth || 0) > 0;
       if (bindings.mouse_look && !document.pointerLockElement) {          // 1º clique só "prende" o mouse — e só com o jogo na tela
-        if (playing) screen.current?.requestPointerLock?.();
+        if (playing) lockPointer(screen.current, currentTuning().rawMouse);
         return;
       }
       const a = codeToAction[`Mouse${e.button}`]; if (a) { e.preventDefault(); press(a, true); }
@@ -325,6 +334,8 @@ function Player() {
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);
   const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
+  const hadVideo = Boolean(s.console_connection?.had_video);
+  const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
   const warn = ended || reconnecting ? '' : timeWarning(left);
 
@@ -344,8 +355,7 @@ function Player() {
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
       {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
-      {reconnecting && <Alert kind="warn"><span role="status"><b>{s.console_connection?.reopening_game ? 'Reabrindo o jogo contratado' : 'Reconectando ao console'}</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
-        {' '}Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.</span></Alert>}
+      {reconnecting && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
       {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
@@ -384,9 +394,10 @@ function Player() {
             {mobileFull && <p className="play-rotate-guide">Gire o celular para jogar na horizontal.</p>}
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
-                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={reconnecting || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
+                ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={(reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
+                    awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
-                    onToggleSound={toggleSound} onStats={setVstats} />
+                    diagVideo={diagVideo} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
@@ -426,6 +437,7 @@ function Player() {
                     inputStatus,
                     hasAudioTrack: audioTracks ? audioTracks.length > 0 : null,
                     audioTrackEnabled: audioTracks && audioTracks.length > 0 ? audioTracks.some((t) => t.enabled && t.readyState === 'live') : null,
+                    ...(diagVideo ? { videoDiagnostic: videoDiag ?? computeVideoDiagnostic(null, null, null) } : {}),
                   }}
                 />
               );

@@ -9,5 +9,8 @@ export default function ConsoleProfileStatus({ data }: { data: ConsoleProfileSta
     {data.requirement_enabled && data.deadline && <p className="small">Prazo de adequação: {dateTime(data.deadline)}</p>}
     {!data.requirement_enabled && <p className="small muted">A exigência de perfil está desligada para este console.</p>}
     {data.profile?.warning_code === 'psn_online_id_mismatch' && <Alert inline kind="warn">{PROFILE_MISMATCH}</Alert>}
+    {data.profile?.rejection_reason && <Alert inline kind="warn"><strong>Motivo da recusa:</strong>
+      <p style={{ whiteSpace: 'pre-wrap' }}>{data.profile.rejection_reason}</p>
+      <p>Ajuste o perfil e envie uma nova proposta para a equipe.</p></Alert>}
   </div>;
 }

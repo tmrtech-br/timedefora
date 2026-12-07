@@ -21,7 +21,7 @@ import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesL
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
-  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null };
+  console_ready?: boolean; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean };
   recovery?: { minutes: number; refund_cents: number } | null };
 
 function Room() {
@@ -49,13 +49,14 @@ function Room() {
   );
   const publicStream = publicStreamsEnabled ? (game?.public_stream ?? null) : null;
   const [liveReservationId, setLiveReservationId] = useState<string | null>(null);
-  const endedWhileOpen = ended && r.id === liveReservationId;
+  const endedWhileOpen = ended && r.id === liveReservationId && r.preparation?.status !== 'failed';
   useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
   useEffect(() => { if (endedWhileOpen && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [endedWhileOpen, r, router]);
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   if (ended && !endedWhileOpen) return <div className="stack">
     <PageHeader title="Detalhes da reserva" subtitle={`${r.game.title} · ${r.console_name} · reserva ${r.code}`}><StatusPill status={r.status} map={RESERVATION_STATUS} /></PageHeader>
+    {r.preparation?.message && <Alert inline kind="warn">{r.preparation.message}</Alert>}
     {(r.resolution_notes || r.cancel_reason) && <StatusPanel kind="warn" title={r.status === 'needs_resolution' ? 'Em análise pela equipe' : 'Motivo do encerramento'}>
       <p>{r.resolution_notes || r.cancel_reason}</p>
     </StatusPanel>}
@@ -81,7 +82,19 @@ function Room() {
   const prepRemaining = r.preparation?.deadline_at ? (new Date(r.preparation.deadline_at).getTime() - now()) / 1000 : null;
   const prepExpired = preparingConsole && prepRemaining !== null && prepRemaining <= 0;
   const prepMessage = r.preparation?.message ?? '';
-  const prepLabel = /PSN não encontrou o PS4/i.test(prepMessage)
+  const prepBlocked = r.preparation?.status === 'blocked';
+  const retryAtMs = r.preparation?.retry_at ? Date.parse(r.preparation.retry_at) : NaN;
+  const deadlineAtMs = r.preparation?.deadline_at ? Date.parse(r.preparation.deadline_at) : NaN;
+  const hasAutoRetry = prepBlocked && Number.isFinite(retryAtMs) && Number.isFinite(deadlineAtMs) && retryAtMs < deadlineAtMs;
+  const retrySeconds = hasAutoRetry ? Math.max(0, Math.ceil((retryAtMs - now()) / 1000)) : null;
+  const retryText = retrySeconds === null
+    ? null
+    : retrySeconds > 0
+      ? `Nova tentativa automática em ${retrySeconds} s`
+      : 'Tentando novamente...';
+  const pauseUntil = prepBlocked && Number.isFinite(retryAtMs) && retryAtMs > now() ? time(r.preparation!.retry_at!) : null;
+  const pauseButton = pauseUntil ? `Pausa de segurança até ${pauseUntil}` : (retryText ?? 'Preparação pausada');
+  const prepLabel = prepBlocked ? (retryText ?? 'Preparação pausada') : /PSN não encontrou o PS4/i.test(prepMessage)
     ? 'A PSN ainda não encontrou o console'
     : /conectando ao console|aguardando a imagem|conexão.*console/i.test(prepMessage)
     ? 'Conectando ao console pelo Remote Play'
@@ -135,7 +148,8 @@ function Room() {
       {r.resolution_notes && <Alert inline kind="warn">{r.resolution_notes}</Alert>}
       {r.recovery && <RecoveryPanel reservationId={r.id} gameTitle={r.game.title} />}
       <div className="waiting-grid">
-        <section className="card waiting-card-countdown" style={{ textAlign: 'center' }}>
+        <div className="waiting-col">
+        <section className="card waiting-card-countdown">
           {['confirmed', 'active'].includes(r.status) ? (startIn > 0 ? <>
             <p className="muted">{r.mode === 'queue' ? 'Início estimado em' : 'Começa em'}</p>
             <div className="countdown" aria-live="polite">{duration(startIn)}</div>
@@ -148,8 +162,9 @@ function Room() {
               <Link className="btn" href="/suporte">Abrir suporte</Link>
             </div>
           </> : preparingConsole ? <>
-            <p className="muted" role="status">{prepLabel}</p>
-            {!err && !['error', 'failed'].includes(r.preparation?.status ?? '') && <PreparationLoading />}
+            <p className="muted" role="status">{prepBlocked && prepMessage ? prepMessage : prepLabel}</p>
+            {prepBlocked && r.preparation?.ends_before_release && <Alert inline kind="warn">Sua reserva termina antes da liberação. Seu tempo não foi consumido; a equipe vai remarcar ou reembolsar.</Alert>}
+            {!err && !['error', 'failed', 'blocked'].includes(r.preparation?.status ?? '') && <PreparationLoading />}
             <p className="small muted">Seus {r.minutes} min ainda não começaram. Se o console não ficar pronto a tempo, a reserva vai para resolução.</p>
           </> : <>
             <p className="muted">Tempo restante do período contratado</p>
@@ -157,13 +172,14 @@ function Room() {
           </>) : r.status === 'pending_payment' ? <Link className="btn primary" href={`/checkout/${r.id}`}>Concluir pagamento ({money(r.total_cents)})</Link>
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
-            <button className="btn primary block" style={{ marginTop: 14, height: 48 }} disabled={!canJoin || joining} onClick={join}>
-              {preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
+            <button className="btn primary block" style={{ marginTop: 14, minHeight: 48, height: 'auto', paddingBlock: 10 }} disabled={!canJoin || joining} onClick={join}>
+              {prepBlocked ? pauseButton : preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
           {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
             <div className="waiting-queue">
-              <div className="spread"><h2 style={{ margin: 0, fontSize: 18 }}>Fila do console</h2>
+              <div className="spread"><h2 style={{ margin: 0, fontSize: 18 }}>Fila de {r.game.title}</h2>
                 <span className="small muted">{r.public_queue.length} {r.public_queue.length === 1 ? 'pessoa' : 'pessoas'}</span></div>
+              <p className="small muted">A posição e o início estimado consideram todas as reservas do console, inclusive de outros jogos.</p>
               <QueueList items={r.public_queue} maxVisible={5} />
             </div>)}
         </section>
@@ -175,11 +191,15 @@ function Room() {
           </div>
           <InputTester mode={device} />
           <div className="prep-tests">
-            <div><button className="btn sm" onClick={testAudio}><Volume2 size={15} aria-hidden />Testar áudio</button>
-              <span className="small dim">{audioOk ? 'Ouviu um bipe? Então o áudio está funcionando.' : 'Toca um bipe curto nos seus fones/alto-falantes.'}</span></div>
+            <div className="prep-audio">
+              <button className="btn sm" onClick={testAudio}><Volume2 size={15} aria-hidden />Testar áudio</button>
+              <span className="small dim">{audioOk ? 'Ouviu um bipe? Então o áudio está funcionando.' : 'Toca um bipe curto nos seus fones/alto-falantes.'}</span>
+            </div>
             <NetworkTest autoRun reservationId={r.id} source="waiting_room" />
           </div>
         </section>
+        </div>
+        <div className="waiting-col">
         <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
         <section className="card small waiting-card-policy">
           <div className="waiting-section">
@@ -226,6 +246,7 @@ function Room() {
           )}
           {confirmation}
         </section>
+        </div>
       </div>
     </div>
   );

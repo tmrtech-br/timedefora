@@ -2,12 +2,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
+import { collectIceDiagnostic, collectTurnUsage } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
+import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
+import { videoOverlayText } from '@/lib/consoleConnectionText';
+import {
+  computeVideoDiagnostic,
+  type InboundVideoSample,
+  type VideoDiagnostic,
+  type VideoDisplaySample,
+} from '@/lib/video-diagnostics';
 
 export type VideoStats = { fps: number | null; bitrate_kbps: number | null; rtt_ms: number | null; jitter_ms: number | null; packet_loss_pct: number | null };
 type Phase = 'connecting' | 'retrying' | 'live' | 'failed';
-const MAX_AUTO = 8;          // ~1 min de tentativas automáticas (o console pode estar acordando/reconectando)
+const MAX_AUTO = 8;          // Falhas consecutivas sem imagem, incluindo a tentativa inicial.
 const RETRY_MS = 6000;
+const FIRST_FRAME_MS = 20000;   // conta a partir da resposta aplicada (quando o ICE realmente começa)
+const SIGNALING_MS = 35000;     // oferta/resposta pela API: leva ~8 s (até 12 s) mesmo no Wi-Fi
 type Probe = { stamp: number; sentAt: number; receivedAt: number; rtt: number | null };
 
 function iceRoundTrip(report: RTCStatsReport): number | null {
@@ -26,19 +37,59 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, onToggleSound, onStats }: {
+export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
-  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number;
+  onVideoDiag?: (d: VideoDiagnostic | null) => void;
+  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number; diagVideo?: boolean;
+  awaitingVideo?: boolean; onVideoReady?: () => void; hadVideo?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !currentTuning().nativeVideo) return;
+    const update = () => {
+      const size = nativeVideoSize(element.videoWidth, element.videoHeight, window.devicePixelRatio);
+      element.style.setProperty('--native-video-width', size.maxWidth);
+      element.style.setProperty('--native-video-height', size.maxHeight);
+    };
+    element.classList.add('cv-native-video');
+    update();
+    element.addEventListener('loadedmetadata', update);
+    element.addEventListener('resize', update); // resolução adaptativa/reconexão
+    window.addEventListener('resize', update); // rotacao, fullscreen e mudanca de DPR
+    // DPR pode mudar sem resize ao mover a janela entre monitores.
+    let density: MediaQueryList;
+    const watchDensity = () => {
+      density?.removeEventListener('change', watchDensity);
+      update();
+      density = window.matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)');
+      density.addEventListener('change', watchDensity);
+    };
+    watchDensity();
+    return () => {
+      element.removeEventListener('loadedmetadata', update);
+      element.removeEventListener('resize', update);
+      window.removeEventListener('resize', update);
+      density.removeEventListener('change', watchDensity);
+      element.classList.remove('cv-native-video');
+      element.style.removeProperty('--native-video-width');
+      element.style.removeProperty('--native-video-height');
+    };
+  }, []);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const controlRef = useRef<RTCDataChannel | null>(null);
   const probe = useRef<Probe>({ stamp: 0, sentAt: 0, receivedAt: 0, rtt: null });
   const [phase, setPhase] = useState<Phase>('connecting');
   const [error, setError] = useState('');
+  const [iceDiagnostic, setIceDiagnostic] = useState('');
   const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
+  const lastDiag = useRef<InboundVideoSample | null>(null);
+  const readyCallback = useRef(onVideoReady);
+  readyCallback.current = onVideoReady;
+  const awaitingVideoRef = useRef(awaitingVideo);
+  awaitingVideoRef.current = awaitingVideo;
 
   const call = useCallback(async (path: string, init?: RequestInit) => {
     const res = await fetch(`/api/sessions/${sessionId}/${path}`, { ...init, headers: { 'Content-Type': 'application/json', 'X-Input-Token': token, 'X-CSRF-Token': csrfToken(), ...(init?.headers || {}) } });
@@ -51,13 +102,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  // Contador de reconexões confirmado pela API nesta sessão; preparo e reinício
-  // do agente não alteram este valor e não derrubam uma oferta que já funciona.
-  useEffect(() => { auto.current = 0; }, [paused, videoGeneration]);
   const retryLater = useCallback((reason: string) => {
     if (pausedRef.current || retryTimer.current) return;
-    if (auto.current >= MAX_AUTO) { setPhase('failed'); setError(reason); return; }
     auto.current += 1;
+    if (auto.current >= MAX_AUTO) {
+      setPhase('failed');
+      setError(`${reason} Limite de ${MAX_AUTO} tentativas atingido. Tente uma rede Wi-Fi e desligue a VPN ou a economia de dados. Depois, toque em Tentar de novo. Se continuar, procure o Suporte.`);
+      return;
+    }
     setPhase('retrying');
     retryTimer.current = setTimeout(() => { retryTimer.current = null; setAttempt((x) => x + 1); }, RETRY_MS);
   }, []);
@@ -66,19 +118,115 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let closed = false;
     const pc = { current: null as RTCPeerConnection | null };
     let unregisterControl: (() => void) | null = null;
+    let frameCallback: number | null = null;
+    let readyTimer: ReturnType<typeof setTimeout> | null = null;
+    let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
+    let attemptFailed = false;
+    let hasFrame = false;
+    let usageTimer: ReturnType<typeof setInterval> | null = null;
+    let usageBytes = 0, directBytes = 0, lastUsageBytes = 0, selectedRelay = false;
+    let lastUsageReport = Date.now(), sampling = false, sending = false, finalUsageRequested = false;
+    let pendingUsage: { id: string; bytes: number; via_relay: boolean } | null = null;
+    const sendUsage = async () => {
+      if (sending) return;
+      if (!pendingUsage && usageBytes + directBytes > 0) {
+        pendingUsage = { id: crypto.randomUUID(), bytes: usageBytes || directBytes, via_relay: usageBytes > 0 };
+        usageBytes = 0; directBytes = 0;
+      }
+      if (!pendingUsage) return;
+      sending = true;
+      try {
+        await call('turn-usage', { method: 'POST', keepalive: true,
+          headers: { 'X-Turn-Report-ID': pendingUsage.id },
+          body: JSON.stringify({ via_relay: pendingUsage.via_relay, bytes: pendingUsage.bytes }) });
+        pendingUsage = null;
+      } catch { /* A próxima tentativa mantém o ID do relatório. */ }
+      finally { sending = false; }
+    };
+    const sampleUsage = async (conn: RTCPeerConnection, final = false) => {
+      finalUsageRequested ||= final;
+      if (sampling) return;
+      sampling = true;
+      try {
+        const usage = await collectTurnUsage(conn);
+        if (usage) {
+          selectedRelay = usage.via_relay;
+          if (usage.via_relay) usageBytes += Math.max(0, usage.bytes - lastUsageBytes);
+          else directBytes += Math.max(0, usage.bytes - lastUsageBytes);
+          lastUsageBytes = usage.bytes;
+        }
+        if (finalUsageRequested || Date.now() - lastUsageReport >= 60000) {
+          lastUsageReport = Date.now();
+          await sendUsage();
+          if (finalUsageRequested && !pendingUsage && usageBytes + directBytes > 0) await sendUsage();
+        }
+      } finally { sampling = false; }
+    };
+    const failAttempt = (reason: string, terminal = false) => {
+      if (closed || attemptFailed) return;
+      attemptFailed = true;
+      if (firstFrameTimer) clearTimeout(firstFrameTimer);
+      if (readyTimer) clearTimeout(readyTimer);
+      const conn = pc.current;
+      const finish = (summary: string) => {
+        if (closed) return;
+        console.debug('[vídeo ICE]', summary);
+        setIceDiagnostic(summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
+          ? '; via relay' : ''));
+        if (conn && usageTimer) void sampleUsage(conn, true);
+        if (usageTimer) clearInterval(usageTimer);
+        abort.abort();
+        conn?.close();
+        if (terminal) { setPhase('failed'); setError(reason); }
+        else retryLater(reason);
+      };
+      const diagnostic = collectIceDiagnostic(conn, abort.signal);
+      if (typeof diagnostic === 'string') finish(diagnostic);
+      else void diagnostic.then(finish);
+    };
+    let confirming = false;
+    let confirmed = false;
+    const confirmFrame = async () => {
+      if (closed || attemptFailed) return;
+      if (!hasFrame) {
+        hasFrame = true;
+        if (firstFrameTimer) clearTimeout(firstFrameTimer);
+        auto.current = 0;
+        setPhase('live');
+      }
+      if (confirmed || confirming || !awaitingVideoRef.current) return;
+      confirming = true;
+      try {
+        await call('video-ready', { method: 'POST', signal: abort.signal,
+          body: JSON.stringify({ video_generation: videoGeneration }) });
+        if (!closed && !attemptFailed) { confirmed = true; readyCallback.current?.(); }
+      } catch {
+        if (!closed && !attemptFailed) readyTimer = setTimeout(confirmFrame, 1500);
+      } finally { confirming = false; }
+    };
     if (paused) { setPhase('retrying'); return; }
+    if (auto.current >= MAX_AUTO) { setPhase('failed'); return; }
     const abort = new AbortController();
+    firstFrameTimer = setTimeout(() => failAttempt('A resposta do servidor demorou demais para chegar (35 segundos).'), SIGNALING_MS);
+    const element = video.current;
+    const legacyFrame = () => {
+      if (element && typeof element.requestVideoFrameCallback !== 'function'
+        && element.readyState >= 2 && element.videoWidth > 0 && element.videoHeight > 0) void confirmFrame();
+    };
+    element?.addEventListener?.('loadeddata', legacyFrame);
     (async () => {
-      setPhase('connecting'); setError(''); setFpsWarning('');
+      setPhase(auto.current ? 'retrying' : 'connecting'); setError(''); setFpsWarning('');
+      if (!auto.current) setIceDiagnostic('');
       try {
         const cfg = await call('webrtc-config', { signal: abort.signal });
-        if (closed) return;
+        if (closed || attemptFailed) return;
         const conn = new RTCPeerConnection({ iceServers: cfg.ice_servers || [] });
         pc.current = conn; pcRef.current = conn;
+        if (cfg.turn_ticket && typeof conn.getStats === 'function') usageTimer = setInterval(() => { void sampleUsage(conn); }, 2000);
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
         const controlLost = () => {
-          if (!closed && conn === pcRef.current) retryLater('A conexão dos controles caiu. Reconectando.');
+          if (!closed && conn === pcRef.current) failAttempt('A conexão dos controles caiu.');
         };
         control.addEventListener('close', controlLost);
         control.addEventListener('error', controlLost);
@@ -92,11 +240,14 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
             sample.rtt = sample.receivedAt - sample.sentAt;
           } catch { /* mensagem que não é uma resposta de latência */ }
         };
-        unregisterControl = registerWebRtcControls(sessionId, control);
+        unregisterControl = registerWebRtcControls(sessionId, control, currentTuning().fastMouse);
         conn.addTransceiver('video', { direction: 'recvonly' });
         conn.addTransceiver('audio', { direction: 'recvonly' });
         const tracks: MediaStreamTrack[] = [];
+        const { jitterMs, separateAudio } = currentTuning();
         conn.ontrack = (e) => {
+          if (closed || attemptFailed) return;
+          applyJitterTarget(e.receiver, jitterMs);
           tracks.push(e.track);
           // iPhone/iPad (Safari e Chrome do iOS usam WebKit): acrescentar a trilha de vídeo a um MediaStream que já está
           // no <video> (ex.: o áudio chegou primeiro) NÃO atualiza a imagem — fica tela preta com som. Religa sempre
@@ -105,11 +256,19 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           if (!v) return;
           v.srcObject = new MediaStream(tracks);
           v.play().catch(() => {});
+          // Uma conexão ICE ou uma trilha recebida ainda não comprovam imagem.
+          // Navegadores antigos confirmam pelo loadeddata, com dimensões válidas.
+          if (e.track.kind === 'video' && typeof v.requestVideoFrameCallback === 'function') {
+            frameCallback = v.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
+          } else if (e.track.kind === 'video' && typeof v.addEventListener === 'function') {
+            const withImage = () => { if (v.videoWidth > 0) void confirmFrame(); };
+            v.addEventListener('loadeddata', withImage);
+            v.addEventListener('resize', withImage);
+          }
         };
         conn.onconnectionstatechange = () => {
-          if (closed) return;
-          if (conn.connectionState === 'connected') { auto.current = 0; setPhase('live'); }
-          if (conn.connectionState === 'failed') retryLater('A conexão de vídeo caiu (rede bloqueada ou instável).');
+          if (closed || attemptFailed) return;
+          if (conn.connectionState === 'failed') failAttempt('A conexão de vídeo caiu (rede bloqueada ou instável).');
         };
         await conn.setLocalDescription(await conn.createOffer());
         // Espera a coleta de candidatos (máx. 3 s): a troca é feita numa única ida e volta.
@@ -118,22 +277,39 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           const t = setTimeout(ok, 3000);
           conn.onicegatheringstatechange = () => { if (conn.iceGatheringState === 'complete') { clearTimeout(t); ok(); } };
         });
-        if (closed) return;
-        const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
-        if (closed) return;
+        if (closed || attemptFailed) return;
+        const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: {
+          type: 'offer', sdp: conn.localDescription?.sdp, ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
+        } }) });
+        if (closed || attemptFailed) return;
         setFpsWarning(typeof res.message === 'string' && res.message.startsWith('Limitado a 30 FPS:') ? res.message : '');
-        await conn.setRemoteDescription(res.answer);
+        const answer = separateAudio && typeof res.answer?.sdp === 'string'
+          ? { ...res.answer, sdp: separateAudioMsid(res.answer.sdp, true) }
+          : res.answer;
+        await conn.setRemoteDescription(answer);
+        if (closed || attemptFailed) return;
+        // O prazo do primeiro quadro só começa agora: antes disso o ICE nem tinha iniciado.
+        if (firstFrameTimer) clearTimeout(firstFrameTimer);
+        firstFrameTimer = hasFrame ? null
+          : setTimeout(() => failAttempt('Não recebemos o primeiro quadro de vídeo a tempo (20 segundos).'), FIRST_FRAME_MS);
       } catch (e) {
-        if (closed) return;
+        if (closed || attemptFailed) return;
         const err = e as Error & { status?: number; code?: string };
-        if (err.status === 403) { setPhase('failed'); setError('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.'); return; }
-        retryLater('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
+        if (err.status === 403) { failAttempt('Sua sessão terminou ou o acesso ao controle foi encerrado nesta aba.', true); return; }
+        failAttempt('Não conseguimos ligar a imagem do console agora. A equipe pode ajudar pelo botão Suporte.');
       }
     })();
     return () => {
+      closed = true;
+      if (usageTimer) clearInterval(usageTimer);
+      if (pc.current && usageTimer) void sampleUsage(pc.current, true);
       abort.abort();
+      if (firstFrameTimer) clearTimeout(firstFrameTimer);
+      element?.removeEventListener?.('loadeddata', legacyFrame);
+      if (readyTimer) clearTimeout(readyTimer);
+      if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
-      closed = true; unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null;
+      unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
       if (video.current) video.current.srcObject = null;
       controlRef.current = null;
       probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
@@ -143,7 +319,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   // Métricas reais do navegador, a cada 2 s.
   useEffect(() => {
     if (!onStats) return;
-    if (phase !== 'live') { onStats(null); return; }
+    if (phase !== 'live') {
+      onStats(null);
+      if (diagVideo) { lastDiag.current = null; onVideoDiag?.(null); }
+      return;
+    }
     const t = setInterval(async () => {
       const conn = pcRef.current;
       if (!conn) return;
@@ -161,6 +341,31 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         sample.stamp += 1;
         sample.sentAt = now;
         try { channel.send(`ping:${sample.stamp}`); } catch { /* canal fechou durante a coleta */ }
+      }
+      if (diagVideo) {
+        const raw = inbound as (RTCInboundRtpStreamStats & InboundVideoSample) | undefined;
+        const currSample: InboundVideoSample | null = raw ? {
+          id: raw.id,
+          ssrc: raw.ssrc,
+          codecId: raw.codecId,
+          jitterBufferDelay: raw.jitterBufferDelay,
+          jitterBufferEmittedCount: raw.jitterBufferEmittedCount,
+          totalDecodeTime: raw.totalDecodeTime,
+          framesDecoded: raw.framesDecoded,
+          framesDropped: raw.framesDropped,
+          freezeCount: raw.freezeCount,
+          totalFreezesDuration: raw.totalFreezesDuration,
+          frameWidth: raw.frameWidth,
+          frameHeight: raw.frameHeight,
+        } : null;
+        const rect = video.current?.getBoundingClientRect();
+        const display: VideoDisplaySample = {
+          devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
+          displayWidth: rect ? rect.width : null,
+          displayHeight: rect ? rect.height : null,
+        };
+        onVideoDiag?.(computeVideoDiagnostic(lastDiag.current, currSample, display));
+        lastDiag.current = currSample;
       }
       if (!inbound) {
         onStats({ fps: null, rtt_ms: rtt === null ? null : Math.round(rtt), bitrate_kbps: null, jitter_ms: null, packet_loss_pct: null });
@@ -180,7 +385,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       });
     }, 2000);
     return () => clearInterval(t);
-  }, [phase, onStats]);
+  }, [phase, onStats, diagVideo, onVideoDiag]);
 
   return (
     <div className="console-video">
@@ -189,14 +394,20 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
       {(paused || phase !== 'live') && (
         <div className="cv-overlay" role="status">
-          {paused ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{reconnectSeconds === undefined ? 'Vídeo e controles pausados' : 'Reconectando ao console'}</p>
-            <p className="small">{reconnectSeconds === undefined ? 'A sessão está em outra aba ou aparelho.'
-              : `Tentaremos reconectar por mais ${reconnectSeconds} segundos. Os controles estão pausados.`}</p></>
+          {paused ? (() => {
+            const t = videoOverlayText({ mode: 'paused', hadVideo, reconnectSeconds });
+            return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p><p className="small">{t.body}</p></>;
+          })()
             : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
             <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
-            : phase === 'retrying' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Reconectando ao console…</p>
-              <p className="small">A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa {auto.current} de {MAX_AUTO})</p></>
+            : phase === 'retrying' ? (() => {
+              const t = videoOverlayText({ mode: 'retrying', hadVideo, attempt: auto.current, maxAttempts: MAX_AUTO });
+              return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p>
+                <p className="small">{t.body}</p>
+                {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}</>;
+            })()
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
+              {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}
         </div>)}
       {!paused && phase === 'live' && (

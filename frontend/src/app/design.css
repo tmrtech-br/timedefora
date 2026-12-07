@@ -254,11 +254,41 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 
 /* ---------- Alinhamento dos cartoes de jogo ---------- */
 /* Plataforma e fila sempre em uma linha; a etiqueta "Em breve" nao muda a altura. */
+.game-card .game-info { min-width: 0; }
 .game-card .game-meta { flex-wrap: nowrap; align-items: center; gap: 8px; height: 22px; }
 .game-card .game-meta > span { flex-shrink: 0; white-space: nowrap; }
 .game-card .game-meta > .game-platform { flex-shrink: 1; min-width: 0; }
 .game-platform > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .game-platform > svg { flex-shrink: 0; }
+.game-owner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.game-owner svg, .console-owner svg { width: 13px; height: 13px; flex-shrink: 0; color: var(--muted); }
+.game-owner-label { color: var(--muted); flex-shrink: 0; white-space: nowrap; }
+.game-owner-name { color: var(--text); font-weight: 600; min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.console-owner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+@media (max-width: 760px) {
+  .game-owner { gap: 4px; padding: 4px 0; font-size: 11px; }
+  .game-owner svg { width: 12px; height: 12px; }
+}
 /* No catalogo o texto de preco fica fora do cartao: cartoes e textos da mesma fileira dividem as mesmas alturas. */
 .games-grid > div:has(> .game-card) { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
 
