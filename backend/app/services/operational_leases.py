@@ -223,9 +223,10 @@ def recover_orphans(console_id=None):
                 (select public.physical_console_ids(l.console_id))
                 and (r.status in ('confirmed','active')
                      or (r.status='pending_payment' and r.blocked_until>clock_timestamp())))
-              and not exists(select 1 from console_preparations p where p.console_id in
-                (select public.physical_console_ids(l.console_id))
-                and (p.status in ('pending','ready') or p.attempt_until>clock_timestamp()))
+              and not exists(select 1 from console_preparations p join reservations pr on pr.id=p.reservation_id
+                where p.console_id in (select public.physical_console_ids(l.console_id))
+                and (p.attempt_until>clock_timestamp()
+                     or (p.status in ('pending','ready') and pr.status in ('confirmed','active'))))
               and not exists(select 1 from console_diagnostic_runs d where d.console_id in
                 (select public.physical_console_ids(l.console_id)) and d.status='running')
             order by l.generation''', (console_id, console_id)).fetchall()
