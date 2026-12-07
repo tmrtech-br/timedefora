@@ -383,6 +383,10 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         n = timeutil.now()
         prep = one(conn, 'select status, last_message, created_at, attempt_until from console_preparations where reservation_id=%s', (r['id'],))
         session = one(conn, "select 1 from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
+        # BUG-0104: a preparação pode empurrar o fim da reserva entre as leituras; relê depois de saber se está pronta,
+        # para nunca devolver "pronto" com o fim antigo.
+        if prep and prep['status'] == 'ready':
+            r = one(conn, 'select * from reservations where id=%s', (r['id'],))
         # Console pronto = preparação concluída (acordado e jogo aberto) ou sessão já liberada (reconexão).
         ready = bool(session) or bool(prep and prep['status'] == 'ready')
         from ..services import profile_guard
@@ -412,6 +416,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                                     # MEL-0070: a pausa vai além do fim da reserva; o jogador não perde tempo.
                                     ends_before_release=paused_until >= r['ends_at'])
         v['console_ready'] = ready
+        # BUG-0104: o join soma o tempo extra ao fim; a contagem antes de entrar já mostra o fim definitivo.
+        v['contract_ends_at'] = (min(r['ends_at'] + scheduling.join_bonus(get_settings(conn)), r['blocked_until'])
+                                 if ready and not session else r['ends_at']).isoformat()
         if not paused_until and limit is not None and r['starts_at'] <= n < limit and (
                 (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
             background.add_task(preparation.refresh_due, r['id'])
