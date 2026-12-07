@@ -105,13 +105,17 @@ def test_agent_routes_authentication_and_validation_do_not_echo_npsso(setup, mon
     from fastapi.responses import JSONResponse
     from fastapi.testclient import TestClient
     from consoleagent import psapp_routes
+    def no_default_store(*args):
+        raise AssertionError('O teste deve usar somente o cofre temporário com protector fictício')
+    monkeypatch.setattr(psapp_routes, 'shared_store', no_default_store)
     setup[0].delete('record')
     monkeypatch.setattr(psapp_routes, 'AppPresence', lambda *a, **kw: make(setup))
     router = APIRouter(prefix='/v1/psn/accounts')
     def authorize(request):
         if request.headers.get('authorization') != 'Bearer synthetic-agent-key':
             return JSONResponse(status_code=401, content={'code': 'unauthorized'})
-    psapp_routes.register(router, authorize, lambda: setup[1])
+    psapp_routes.register(router, authorize, lambda: setup[1],
+                          path=setup[0].path, protector=setup[0].protector)
     app = FastAPI()
     app.include_router(router)
     client = TestClient(app)
