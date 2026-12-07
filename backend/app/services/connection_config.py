@@ -250,6 +250,8 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
             else:
                 conn.execute('update console_connection_configs set ps5_selection_id=%s where console_id=%s',
                              (body.ps5_selection_id, cid))
+                from .psapp_inventory import schedule_refresh
+                schedule_refresh(conn, body.psn_account_id, cid)
         if owner_user_id is not None and approved_proposal is not None:
             conn.execute("update consoles set owner_pending = owner_pending - 'connection' where id=%s", (cid,))
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
@@ -450,6 +452,9 @@ def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
                                                      owner_user_id=owner_user_id, conn=conn)
             selection_id = result['selection_id']
         data['ps5_selection_id'] = str(selection_id)
+        if not body.ps5_option_id:
+            from .psapp_inventory import schedule_refresh
+            schedule_refresh(conn, account_id, cid)
         data.update(resolution='720p', fps=30, bitrate_kbps=6000)
     elif row['platform_code'] != 'PS4':
         raise unprocessable('validation_error', 'Selecione um console PlayStation compatível.')

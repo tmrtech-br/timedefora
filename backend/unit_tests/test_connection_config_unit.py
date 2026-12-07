@@ -182,12 +182,18 @@ def test_ps5_applies_only_opaque_reference_and_effective_quality(ps5, owner_id, 
 
 
 def test_owner_resaves_saved_ps5_without_discovery(ps5, monkeypatch):
+    from unittest.mock import Mock
+    from app.services import psapp_inventory
+    refresh = Mock()
+    monkeypatch.setattr(psapp_inventory, 'schedule_refresh', refresh)
     monkeypatch.setattr(ps5.service.ps5_discovery, 'discover', lambda *a, **kw: pytest.fail('unexpected discovery'))
     body = owner.ConnectionSettingsIn(ps5_selection_id=SELECTION, keep_awake_minutes=22)
-    result = ps5.service.validate_proposal(object(), CID, ps5.console, body, ACCOUNT, 'owner')
+    conn = object()
+    result = ps5.service.validate_proposal(conn, CID, ps5.console, body, ACCOUNT, 'owner')
     assert result['ps5_selection_id'] == str(SELECTION)
     assert result['keep_awake_minutes'] == 22
     assert not ps5.calls
+    refresh.assert_called_once_with(conn, ACCOUNT, CID)
 
 
 @pytest.mark.parametrize('change', ['account', 'route', 'reference'])

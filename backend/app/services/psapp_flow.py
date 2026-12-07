@@ -205,6 +205,8 @@ def confirm(p, account_id, body, *, owner_scope=False):
                 acceptance_id=acceptance['id'], confirmed_account_id=body.account_id,
                 confirmed_online_id=body.online_id, vault_ref=ref, staged_vault_ref=ref)
             audit_event(conn, 'psn.app_link.active', 'psn_accounts', account_id)
+            from .psapp_inventory import schedule_refresh
+            schedule_refresh(conn, account_id)
             return row
     except Exception:
         _cleanup(p, account_id, target, ref)

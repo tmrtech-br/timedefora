@@ -1621,6 +1621,8 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
                     status = 'pending_review'                  # console aprovado: a nova janela aguarda a equipe
                     conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (c['id'],))
             _check_platform(conn, body.console_id, body.game_id)
+            from ..services.psapp_inventory import require_game
+            require_game(conn, body.console_id, body.game_id)
             agent = agent_capacity.for_console(conn, body.console_id)
             previous = agent_capacity.snapshot(conn, agent)
             for i in range(count):

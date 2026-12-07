@@ -53,6 +53,11 @@ def database():
         c.execute('insert into public._test_clock values (true, %s)', (TEST_NOW,))
         c.execute('''create function public.clock_timestamp() returns timestamptz
             language sql volatile as 'select instant from public._test_clock where singleton' ''')
+        # O SET search_path=public do trigger sobrepõe PGOPTIONS e deixa
+        # pg_catalog implicitamente primeiro. Só no banco descartável, faça
+        # a captura usar o mesmo relógio congelado das consultas e do Python.
+        c.execute('''alter function public.psapp_inventory_context()
+            set search_path=public,pg_catalog''')
     with tx() as conn:
         seed.base(conn)
     yield

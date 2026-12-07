@@ -34,6 +34,10 @@ class Remove(BaseModel):
     vault_ref: UUID
 
 
+class Inventory(Remove):
+    duid: str = Field(pattern=r'^[A-Za-z0-9_-]{1,256}$')
+
+
 class Attempts:
     def __init__(self, factory, clock=time.monotonic):
         self.factory, self.clock = factory, clock
@@ -163,6 +167,30 @@ def register(router, authorize, remote_vault, path=None, protector=None):
     def failed():
         return JSONResponse(status_code=503, content={'code': 'psapp_unavailable',
                             'message': 'Vínculo PS App indisponível. Refaça a tentativa.'})
+
+    @router.post('/{account_id}/app-link/inventory')
+    async def inventory(account_id: UUID, body: Inventory, request: Request):
+        if failure := authorize(request):
+            return failure
+        def read():
+            from .inventory import query_inventory
+            app = factory(str(account_id))
+            with app._gate.lock:
+                with app._vault_lock():
+                    record = app.store.get(str(account_id))
+                    if not record or record.get('vault_ref') != str(body.vault_ref):
+                        return {'result': 'unavailable', 'codes': []}
+            result = query_inventory(app, body.duid)
+            with app._gate.lock:
+                with app._vault_lock():
+                    record = app.store.get(str(account_id))
+                    if not record or record.get('vault_ref') != str(body.vault_ref):
+                        return {'result': 'unavailable', 'codes': []}
+            return result
+        try:
+            return await run_in_threadpool(read)
+        except Exception:
+            return {'result': 'unavailable', 'codes': []}
 
     @router.post('/{account_id}/app-link/identify')
     async def identify(account_id: UUID, body: Identify, request: Request):
