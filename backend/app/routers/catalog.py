@@ -160,26 +160,26 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
         ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
         out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled)
-        out.update({'description': g['description'], 'age_rating': g['age_rating'], 'requirements': g['requirements'],
-                    'trailer_url': g['trailer_url'] if g['trailer_licensed'] or not get_settings(conn).get('game_image_rights_enabled') else None,
-                    'min_minutes': g['min_minutes'], 'max_minutes': g['max_minutes'],
-                    'commercially_licensed': g['commercial_license_status'] == 'authorized' or not get_settings(conn).get('game_image_rights_enabled')})
         offers = scheduling.offered_minutes(conn, g)
-        out['packages'] = [{'minutes': x['minutes'], 'price_cents': x['price_cents'], 'promotion': x['promo']} for x in offers]
-        out['rate_cents_per_minute'] = get_settings(conn)['booking_rate_cents_per_minute']
         out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None, target_date=date)
         ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
                           where status<>'disabled' and (game_id=%s or console_id in
                           (select console_id from console_game_assignments where game_id=%s and status='active'
                            and starts_at <= %s and ends_at > %s)) order by (status='live') desc limit 1""",
                  (g['id'], g['id'], timeutil.now(), timeutil.now()))
-        streams_on = bool(get_settings(conn).get('public_streams_enabled', True))
-        out['public_stream'] = jsonable(ch) if ch and g['stream_rights_allowed'] and streams_on else None
         out['is_favorite'] = bool(p and one(conn, 'select 1 from favorites where user_id=%s and game_id=%s', (p.user_id, g['id'])))
         cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
         if cp:
             cp = {**cp, 'body': legal.render(conn, cp['body'])}
-        out['cancellation_policy'] = jsonable(cp)
+    out.update({'description': g['description'], 'age_rating': g['age_rating'], 'requirements': g['requirements'],
+                'trailer_url': g['trailer_url'] if g['trailer_licensed'] or not st.get('game_image_rights_enabled') else None,
+                'min_minutes': g['min_minutes'], 'max_minutes': g['max_minutes'],
+                'commercially_licensed': g['commercial_license_status'] == 'authorized' or not st.get('game_image_rights_enabled')})
+    out['packages'] = [{'minutes': x['minutes'], 'price_cents': x['price_cents'], 'promotion': x['promo']} for x in offers]
+    out['rate_cents_per_minute'] = st['booking_rate_cents_per_minute']
+    streams_on = bool(st.get('public_streams_enabled', True))
+    out['public_stream'] = jsonable(ch) if ch and g['stream_rights_allowed'] and streams_on else None
+    out['cancellation_policy'] = jsonable(cp)
     return out
 
 

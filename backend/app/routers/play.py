@@ -850,7 +850,7 @@ def agent_heartbeat(body: HeartbeatIn, authorization: str = Header(default='')):
     if not token:
         raise AppError(401, 'auth_required', 'Token do agente ausente.')
     n = timeutil.now()
-    with tx() as conn:
+    with tx(heartbeat=True) as conn:
         ag = one(conn, """update console_agents
                              set last_heartbeat_at=%s, status='online', agent_version=coalesce(%s, agent_version)
                            where credential_hash=%s returning id""",

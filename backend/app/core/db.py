@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
+import threading
 import time
 from typing import Any, Callable, Iterator
 from uuid import UUID
@@ -18,12 +19,19 @@ log = logging.getLogger(__name__)
 _POOL_WAIT_WARN_MS = 100.0
 
 _pool: ConnectionPool | None = None
+_heartbeat_pool: ConnectionPool | None = None
+_pool_lock = threading.RLock()
 _commit_actions: ContextVar[tuple[psycopg.Connection, list[Callable[[], None]]] | None] = ContextVar(
     'commit_actions', default=None,
 )
 
 
 def get_pool() -> ConnectionPool:
+    with _pool_lock:
+        return _get_pool()
+
+
+def _get_pool() -> ConnectionPool:
     global _pool
     if _pool is None:
         # prepare_threshold=None: compatível com o pooler do Supabase (modo transação).
@@ -35,18 +43,34 @@ def get_pool() -> ConnectionPool:
     return _pool
 
 
+def get_heartbeat_pool() -> ConnectionPool:
+    """Reserva independente: leituras do site não consomem as vagas de telemetria."""
+    global _heartbeat_pool
+    with _pool_lock:
+        if _heartbeat_pool is None:
+            _heartbeat_pool = ConnectionPool(
+                settings.database_url, min_size=1, max_size=settings.db_heartbeat_pool_max_size,
+                open=True, kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None},
+            )
+            import atexit
+            atexit.register(close_pool)
+        return _heartbeat_pool
+
+
 def close_pool() -> None:
-    global _pool
-    if _pool is not None:
-        _pool.close()
-        _pool = None
+    global _pool, _heartbeat_pool
+    with _pool_lock:
+        for pool in (_pool, _heartbeat_pool):
+            if pool is not None:
+                pool.close()
+        _pool = _heartbeat_pool = None
 
 
 @contextmanager
-def tx(actor_id: str | UUID | None = None) -> Iterator[psycopg.Connection]:
+def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False) -> Iterator[psycopg.Connection]:
     """Abre transação; define app.actor_id/app.actor_ip/app.request_id para os triggers de auditoria."""
     actions: list[Callable[[], None]] = []
-    pool = get_pool()
+    pool = get_heartbeat_pool() if heartbeat else get_pool()
     wait_start = time.monotonic()
     entered = False
     try:
