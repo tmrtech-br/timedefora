@@ -213,3 +213,23 @@ def test_cleanup_pending_tells_user_to_release_console():
     assert 'Liberar console' in error.message
     other = router._adapter_conflict(AdapterError('agent_error', 'falhou'))
     assert other.message == 'falhou'
+
+
+def test_no_lease_clears_stale_recognition_claim(monkeypatch):
+    from unittest.mock import Mock
+    def no_lease(*a):
+        raise AppError(409, 'operation_lease_required', 'sem concessão')
+    monkeypatch.setattr(router, '_status', no_lease)
+    conn = Mock()
+    stop = RuntimeError('depois')
+    calls = []
+    def fake_tx(*a):
+        calls.append(1)
+        if len(calls) > 1:
+            raise stop
+        return nullcontext(conn)
+    monkeypatch.setattr(router, 'tx', fake_tx)
+    with pytest.raises(RuntimeError):
+        router._detect('console', uuid4(), None, 'auto', uuid4())
+    sql, args = conn.execute.call_args.args
+    assert 'recognition_token=null' in sql and "interval '10 seconds'" in sql and args == ('console',)
