@@ -34,7 +34,7 @@ def test_operador_nao_cria_e_duplicada_e_recusada(world):
     assert chefe.post('/admin/incidents/solutions', json=_body(world)).status_code == 201
     dup = chefe.post('/admin/incidents/solutions', json=_body(world))
     assert dup.status_code == 409 and dup.json()['code'] == 'duplicate_solution'
-    assert chefe.post('/admin/incidents/solutions', json=_body(world, guidance='curto')).status_code == 422
+    assert chefe.post('/admin/incidents/solutions', json=_body(world, guidance='cur')).status_code == 422
 
 
 def test_nova_aprovacao_aposenta_a_anterior_e_so_uma_fica_aprovada(world):
