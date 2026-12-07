@@ -105,6 +105,7 @@ def register_acceptance(conn, p, account_id, token, *, notice_version, notice_ha
 
 
 def _lock_idle(conn, account_id):
+    conn.execute('select pg_advisory_xact_lock(680205)')
     # Mesmas linhas de hardware escritas pelos guards de runtime da migração 062.
     # Não usar lock_profile_device: ele dispensa o guard quando o requisito está desligado.
     devices = all_(conn, '''select distinct c.physical_device_id id from consoles c
@@ -127,10 +128,14 @@ def _lock_idle(conn, account_id):
                    (device['id'], device['id']))
         if busy:
             raise conflict('app_link_busy', 'Aguarde o fim da sessão ou preparação.')
+        # Inclui diagnóstico/limpeza/reservas de hardware da exclusão central.
+        if one(conn, '''select 1 from operational_lease_resources
+            where resource='physical:'||%s::text''', (device['id'],)):
+            raise conflict('app_link_busy', 'Aguarde a liberação do console.')
 
 
 def mark_state(conn, account_id, target, *, expected_revision, acceptance_id=None,
-               confirmed_account_id=None, confirmed_online_id=None, vault_ref=None):
+               confirmed_account_id=None, confirmed_online_id=None, vault_ref=None, staged_vault_ref=None):
     """CAS interno idempotente. Referência ao cofre é UUID opaco, nunca segredo.
 
     Revogar/incompletar invalida inventário por revisão e autorizações pendentes.
@@ -167,7 +172,9 @@ def mark_state(conn, account_id, target, *, expected_revision, acceptance_id=Non
             if old['revision'] != expected_revision:
                 raise conflict('psapp_revision', 'O vínculo mudou. Recarregue os dados.')
             if target == 'active':
-                if old['cleanup_pending']:
+                if old['cleanup_pending'] and (staged_vault_ref is None
+                        or str(old['cleanup_vault_ref']) != str(staged_vault_ref)
+                        or str(vault_ref) != str(staged_vault_ref)):
                     raise conflict('psapp_cleanup_pending', 'Aguarde a remoção das credenciais anteriores.')
                 if not one(conn, '''select id from psapp_acceptances where id=%s
                     and psn_account_id=%s and notice_version=%s and notice_hash=%s''',

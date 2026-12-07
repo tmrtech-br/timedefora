@@ -35,6 +35,8 @@ def prepare_session(conn, r: dict) -> dict:
     # Serializa a liberação do console com a troca da configuração de conexão.
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
+    from .psapp_flow import require_console_link
+    require_console_link(conn, r['console_id'], existing_session=s is not None)
     from .ps5_psn import require_room_admission
     ref = console_ref(conn, r['console_id'])
     require_room_admission(conn, ref, s['id'] if s else None)
