@@ -54,7 +54,8 @@ def deadline(start):
 def public_profile(row):
     keys = ('id', 'physical_device_id', 'version', 'display_name', 'psn_online_id', 'state', 'is_current',
             'proposed_at', 'approved_by', 'approved_at', 'verified_at',
-            'rejection_reason', 'rejected_by', 'rejected_at')
+            'rejection_reason', 'rejected_by', 'rejected_at',
+            'name_unique_attested_by', 'name_unique_attested_at', 'name_unique_attested_version')
     result = {key: row.get(key) for key in keys}
     result['warning_code'] = psn_name_warning(row.get('psn_online_id'), row.get('display_name'))
     result['warning'] = ('O Online ID na PSN difere do nome exibido no console.'

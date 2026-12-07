@@ -301,15 +301,16 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .game-hero { display: grid; grid-template-columns: 340px 1fr; gap: 22px; }
 .game-hero img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 14px; background: #221a3c; }
 /* Página do jogo: banner/informações à esquerda e disponibilidade/fila à direita, mesma altura. */
-.game-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
-.game-top .game-hero { margin: 0; grid-template-columns: minmax(140px, 230px) minmax(0, 1fr); align-items: start; }
+.game-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 16px; align-items: stretch; }
+.game-top .game-hero { margin: 0; grid-template-columns: minmax(140px, 230px) minmax(0, 1fr); align-items: start; align-content: start; }
+.game-top .game-hero:not(.has-banner) { padding: 22px; border: 1px solid var(--line2); border-radius: 16px; background: var(--panel); }
 .game-art-placeholder { display: grid; place-items: center; aspect-ratio: 16/9; border-radius: 14px; background: var(--bg2); color: var(--purple2); }
 .game-availability { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .game-availability h2 { margin: 0; }
 .game-availability .small.muted { margin: 0; }
 .game-availability-console { margin: 0; padding: 12px; background: rgba(255, 255, 255, .02); }
 .game-availability-notes { margin: 8px 0 0; padding: 0; list-style: none; }
-.game-queue-details { margin-top: 8px; }
+.game-queue-details { margin-top: 8px; display: flex; }
 .game-queue-details summary { color: var(--purple2); cursor: pointer; font-size: 0.875rem; }
 @media (max-width: 1100px) { .game-top { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .game-top .game-hero { grid-template-columns: 1fr; } }

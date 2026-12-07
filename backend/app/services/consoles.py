@@ -27,7 +27,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
                                                         'psn_account_id', 'psn_device_uid', 'standby_after_session',
                                                         'keep_awake_minutes')} if row else {})
     from .settings_store import get_settings
-    from .profile_guard import profile_target
+    from .profile_guard import profile_target, profile_identity_target
     flags = get_settings(conn)
     ref.settings['central_exclusion_enabled'] = flags.get('ps5_psn_enabled') is True
     if row:
@@ -43,5 +43,5 @@ def console_ref(conn, console_id) -> ConsoleRef:
             from physical_console_devices d left join console_profiles p
               on p.physical_device_id=d.id and p.is_current and p.profile_kind='padrao'
             where d.id=%s''', (row['physical_device_id'] if row else None,)).fetchone()
-        ref.settings.update(screen_guard_enabled=True, **profile_target(profile))
+        ref.settings.update(screen_guard_enabled=True, **profile_target(profile), **profile_identity_target(profile))
     return ref
