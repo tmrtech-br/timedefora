@@ -80,11 +80,12 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
 async function setupMocks(
   page: Page,
   mode: 'good' | 'poor' | 'inconclusive' | 'high_latency',
-  opts?: { mockDownload?: boolean },
+  opts?: { mockDownload?: boolean; connectionPolicy?: boolean },
 ) {
   let savedTests = 0;
   const postedPayloads: Array<Record<string, unknown>> = [];
   let checkoutCalls = 0;
+  const checkoutPayloads: Array<Record<string, unknown>> = [];
   let pingCount = 0;
   let downloadCount = 0;
   let pingsInFlight = 0;
@@ -184,7 +185,13 @@ async function setupMocks(
         pingsInFlight--;
       }
     }
-    if (path === `/api/reservations/${RES_ID}`) return route.fulfill({ json: makeReservation('pending_payment') });
+    if (path === `/api/reservations/${RES_ID}`) return route.fulfill({ json: {
+      ...makeReservation('pending_payment'),
+      connection_policy: opts?.connectionPolicy ? {
+        title: 'Requisitos de conexão e pagamento', version: 'MEL-0015-teste',
+        body: 'MINUTA\n## 1. Requisitos\nDownload de 80 Mbps, até 120 ms de resposta e até 40 ms de variação.\n## 2. Atendimento\nDúvidas passam por análise humana.',
+      } : null,
+    } });
     if (path === `/api/reservations/${RES_ID}/waiting-room`) return route.fulfill({ json: makeReservation('confirmed') });
     if (path === `/api/reservations/${RES_ID}/network-test`) {
       savedTests++;
@@ -193,6 +200,7 @@ async function setupMocks(
     }
     if (path === `/api/reservations/${RES_ID}/checkout`) {
       checkoutCalls++;
+      checkoutPayloads.push(route.request().postDataJSON() as Record<string, unknown>);
       return route.fulfill({ json: { checkout_url: `/sessoes/${RES_ID}` } });
     }
     return route.fulfill({ json: [] });
@@ -202,6 +210,7 @@ async function setupMocks(
     savedTests: () => savedTests,
     postedPayloads: () => postedPayloads,
     checkoutCalls: () => checkoutCalls,
+    checkoutPayloads: () => checkoutPayloads,
     pingCount: () => pingCount,
     downloadCount: () => downloadCount,
     parallelMeasurement: () => parallelMeasurement,
@@ -211,6 +220,33 @@ async function setupMocks(
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
+
+    test('MEL-0015 exige aceite no pagamento mesmo com teste inconclusivo', async ({ page }) => {
+      const m = await setupMocks(page, 'inconclusive', { connectionPolicy: true });
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
+      await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Requisitos de conexão e pagamento' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/Download de 80 Mbps/)).toBeVisible();
+      const proceed = dialog.getByRole('button', { name: 'Aceitar e continuar o pagamento' });
+      await expect(proceed).toBeDisabled();
+      expect(m.checkoutCalls()).toBe(0);
+      await dialog.locator('.policy-document').evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll'));
+      });
+      await dialog.getByRole('switch').click();
+      await proceed.click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      expect(m.checkoutPayloads()).toEqual([{
+        method: 'pix', connection_consent: {
+          accepted: true, version: 'MEL-0015-teste', connection_test: {
+            status: 'inconclusive', download_mbps: null, rtt_ms: null, jitter_ms: null, source: 'checkout',
+          },
+        },
+      }]);
+    });
 
     test('resultado ótimo no checkout e sala de espera, com reteste manual', async ({ page }) => {
       const m = await setupMocks(page, 'good');

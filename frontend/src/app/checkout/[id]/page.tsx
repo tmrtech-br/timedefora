@@ -4,7 +4,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { CreditCard, QrCode } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
-import NetworkTest, { type NetworkTestStatus } from '@/components/NetworkTest';
+import PolicyConsent from '@/components/PolicyConsent';
+import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
 import StatusPanel from '@/components/StatusPanel';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
@@ -18,11 +19,15 @@ import styles from './checkout.module.css';
 function Checkout() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data: r, error, reload } = useApi<Reservation>(`/reservations/${id}`, 5000);
+  const { data: r, error, reload } = useApi<Reservation & {
+    connection_policy?: { title: string; body: string; version: string } | null;
+  }>(`/reservations/${id}`, 5000);
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
+  const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
+  const [consentMethod, setConsentMethod] = useState<'pix' | 'card' | null>(null);
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const cardEnabled = useFeatures()?.card_payments_enabled === true;
@@ -32,7 +37,11 @@ function Checkout() {
   const waiting = r.status === 'pending_payment' && left > 0;
   const expired = r.status === 'expired' || (r.status === 'pending_payment' && left <= 0);
   const refused = waiting && r.payment?.status === 'rejected';
-  async function pay(method: 'pix' | 'card') {
+  async function pay(method: 'pix' | 'card', consentVersion?: string) {
+    if (r?.connection_policy && !consentVersion) {
+      setConsentMethod(method);
+      return;
+    }
     if (netStatus === 'poor') {
       const proceed = await sure({
         title: 'Conexão abaixo do recomendado',
@@ -44,11 +53,19 @@ function Checkout() {
     }
     setBusy(true); setErr('');
     try {
-      const res = await post<{ checkout_url?: string; free?: boolean; simulated?: boolean }>(`/reservations/${id}/checkout`, { method });
+      const res = await post<{ checkout_url?: string; free?: boolean; simulated?: boolean }>(`/reservations/${id}/checkout`, {
+        method, ...(consentVersion ? { connection_consent: {
+          accepted: true, version: consentVersion,
+          connection_test: netResult ? {
+            status: netResult.status, download_mbps: netResult.mbps,
+            rtt_ms: netResult.rttMs, jitter_ms: netResult.jitterMs, source: 'checkout',
+          } : netStatus === 'running' ? { status: 'inconclusive', source: 'checkout' } : null,
+        } } : {}),
+      });
       if (res.free) return router.push(`/sessoes/${id}`);
       if (res.checkout_url?.startsWith('/')) router.push(res.checkout_url);
       else if (res.checkout_url) window.location.href = res.checkout_url;   // Mercado Pago (Checkout Pro)
-    } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao iniciar pagamento.'); }
+    } catch (e) { setErr(e instanceof ApiError ? e.message : 'Erro ao iniciar pagamento.'); reload(); }
     finally { setBusy(false); }
   }
   async function cancel() {
@@ -96,7 +113,9 @@ function Checkout() {
       </section>
       <section className="card stack">
         <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
-        <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={setNetStatus} />
+        <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
+          setNetStatus(status); setNetResult(result ?? null);
+        }} />
       </section>
       {err && <Alert kind="error">{err}</Alert>}
       {waiting && (
@@ -108,6 +127,13 @@ function Checkout() {
       {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
       <p className="small dim">O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
       {confirmation}
+      {consentMethod && r.connection_policy && <PolicyConsent key={r.connection_policy.version}
+        checkout policy={r.connection_policy} action="Aceitar e continuar o pagamento"
+        onClose={() => setConsentMethod(null)} onConfirm={() => {
+          const method = consentMethod;
+          setConsentMethod(null);
+          void pay(method, r.connection_policy!.version);
+        }} />}
     </div>
   );
 }
