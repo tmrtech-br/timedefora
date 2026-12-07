@@ -81,7 +81,7 @@ def f3b_adapter(monkeypatch):
     Sem o checkout padrão, pula o contrato; caminho explícito inválido é erro.
     O contrato nunca é substituído por mock.
     """
-    default = Path(__file__).resolve().parents[3] / 'PERFILF3B' / 'backend'
+    default = Path(__file__).resolve().parents[2] / 'backend'
     backend = Path(os.environ.get('LOCAPLAY_F3B_BACKEND', str(default)))
     directory = backend / 'app' / 'gamebridge'
     for name in ('contract', 'agent_client'):
@@ -95,17 +95,20 @@ def f3b_adapter(monkeypatch):
     monkeypatch.setattr(sys, 'dont_write_bytecode', True)
     package_name = '_f3b_capability_contract'
     package = ModuleType(package_name)
-    package.__path__ = [str(directory)]
+    package.__path__ = [str(backend / 'app')]
     monkeypatch.setitem(sys.modules, package_name, package)
-    modules = {}
-    for name in ('contract', 'agent_client'):
-        path = directory / f'{name}.py'
-        spec = importlib.util.spec_from_file_location(f'{package_name}.{name}', path)
-        module = importlib.util.module_from_spec(spec)
-        monkeypatch.setitem(sys.modules, spec.name, module)
-        spec.loader.exec_module(module)
-        modules[name] = module
-    return modules['agent_client'], modules['contract']
+    # Preserva a hierarquia real: o adaptador importa também services/core.
+    # MonkeyPatch restaura inclusive os submódulos criados por import_module.
+    previous = set(sys.modules)
+    try:
+        adapter = importlib.import_module(f'{package_name}.gamebridge.agent_client')
+        contract = importlib.import_module(f'{package_name}.gamebridge.contract')
+    finally:
+        for name in set(sys.modules) - previous:
+            if name.startswith(package_name + '.'):
+                module = sys.modules.pop(name)
+                monkeypatch.setitem(sys.modules, name, module)
+    return adapter, contract
 
 
 @pytest.mark.parametrize('agent_guard,api_guard,accepted', [

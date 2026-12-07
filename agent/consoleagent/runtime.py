@@ -106,7 +106,8 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     for source in (entry, t, settings):
         if 'protected_identity' in source and type(source['protected_identity']) is not bool:
             identity.reject('modo protegido deve ser booleano explícito')
-    protected = entry.get('protected_identity') is True or t.get('protected_identity') is True or settings.get('protected_identity') is True
+    protected = (cfg.screen_guard_enabled is True or entry.get('protected_identity') is True
+                 or t.get('protected_identity') is True or settings.get('protected_identity') is True)
     expected_account = ''
     if protected:
         if entry.get('protected_identity') is not True or entry.get('qa_console_id') != console_id:

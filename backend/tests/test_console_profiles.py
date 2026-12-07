@@ -36,9 +36,10 @@ def propose(w, version=0, name='Perfil QA', psn_online_id='QA_PSN'):
         return profiles.propose(conn, w['console']['id'], str(w['owner']['id']), name, w['account']['id'], version, psn_online_id)
 
 
-def review(w, profile, action='aprovar'):
+def review(w, profile, action='aprovar', *, name_unique_attested=False):
     with tx(w['owner']['id']) as conn:
-        return profiles.review(conn, w['console']['id'], profile['id'], profile['version'], w['owner']['id'], action)
+        return profiles.review(conn, w['console']['id'], profile['id'], profile['version'], w['owner']['id'], action,
+                               name_unique_attested=name_unique_attested)
 
 
 def activate(w, *, expired=False):

@@ -126,7 +126,7 @@ test('equipe: conferência explícita dos dois nomes, divergência e aprovação
   await card.getByRole('checkbox', { name: /Conferi na bancada/ }).check();
   await approve.click();
   await expect(page.getByText('Nenhum perfil aguardando aprovação.')).toBeVisible();
-  expect(mock.reviews).toEqual([{ profile_id: profileId, version: 3, action: 'aprovar' }]);
+  expect(mock.reviews).toEqual([{ profile_id: profileId, version: 3, action: 'aprovar', name_unique_attested: true }]);
 });
 
 test('equipe: stale_profile exige recarregar e conferir outra vez', async ({ page }) => {

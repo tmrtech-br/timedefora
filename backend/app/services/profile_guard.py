@@ -2,11 +2,12 @@
 import math
 from datetime import datetime, timezone
 
+from cryptography.exceptions import InvalidTag
 from psycopg.types.json import Jsonb
 
-from ..core import timeutil
+from ..core import security, timeutil
 from ..core.db import audit_event
-from ..core.errors import conflict
+from ..core.errors import AppError, conflict
 from ..gamebridge import AdapterError
 
 
@@ -17,7 +18,26 @@ def profile_target(row):
             or not row.get('approved_at') or not row.get('approved_by') or row.get('profile_expired_at')
             or not row.get('display_name')):
         return empty
-    return dict(expected_profile_name=row['display_name'], profile_version=row['version'], profile_name_unique=True)
+    attested = (bool(row.get('name_unique_attested_by')) and bool(row.get('name_unique_attested_at'))
+                and type(row.get('name_unique_attested_version')) is int
+                and row['name_unique_attested_version'] == row['version'])
+    return dict(expected_profile_name=row['display_name'], profile_version=row['version'], profile_name_unique=attested)
+
+
+def profile_identity_target(row):
+    """Snapshot aprovado F2, só no canal API -> agente; jamais usa a conta legada."""
+    target = dict(protected_identity=True, expected_account_id='')
+    if profile_target(row)['profile_version'] is None:
+        return target
+    from .profile_policy import normalize_account
+    try:
+        encrypted = row.get('expected_account_enc')
+        if not isinstance(encrypted, str) or not encrypted:
+            raise ValueError()
+        target['expected_account_id'] = normalize_account(security.decrypt(encrypted))
+    except (ValueError, TypeError, UnicodeError, InvalidTag, AppError):
+        raise conflict('profile_identity_invalid', 'Identidade do perfil inválida. Solicite nova conferência da equipe.') from None
+    return target
 
 
 def valid_proof(check, version, generation, moment, *, max_age=30):

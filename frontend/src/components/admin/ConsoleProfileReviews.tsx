@@ -28,7 +28,7 @@ function ProfileReview({ entry, onDone }: { entry: Entry; onDone: () => Promise<
     saving.current = true; setBusy(true); setError('');
     try {
       await post(`/admin/consoles/${entry.id}/profile/review`, { profile_id: profile.id, version: entry.data.version, action,
-        ...(action === 'recusar' ? { reason: normalizeProfileName(reason) } : {}) });
+        ...(action === 'recusar' ? { reason: normalizeProfileName(reason) } : action === 'aprovar' ? { name_unique_attested: confirmed } : {}) });
       await onDone();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'stale_profile') setStale(true);
