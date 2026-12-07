@@ -56,13 +56,14 @@ def test_checkout_rejects_physical_conflict_before_reusing_payment_or_provider()
     scheduling.physical_slot_available.return_value = False
     provider = Mock()
     ns = load('payments.py', ['start_checkout'], {
-        'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling,
+        'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling, 'legal': Mock(),
         'timeutil': SimpleNamespace(now=lambda: NOW), 'conflict': lambda *a: error,
         'get_provider': provider, 'get_settings': Mock(),
     })
     with pytest.raises(RuntimeError, match='slot_taken'):
         ns['start_checkout'](SimpleNamespace(user_id='u'), 'r', 'pix')
     provider.assert_not_called()
+    ns['legal'].accept_checkout_connection.assert_not_called()
 
 # Exercita o predicado SQL de arbitragem da migration sem aplicá-la.
 import re
@@ -154,13 +155,14 @@ def test_checkout_rechecks_after_provider_call():
     provider = Mock(name='provider')
     provider.create_checkout.return_value = {'checkout_url': 'url', 'preference_id': 'pref'}
     ns = load('payments.py', ['start_checkout'], {
-        'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling,
+        'tx': lambda: nullcontext(conn), 'maintenance': Mock(), 'scheduling': scheduling, 'legal': Mock(),
         'timeutil': SimpleNamespace(now=lambda: NOW), 'conflict': lambda code, *a: RuntimeError(code),
         'get_provider': lambda: provider, 'get_settings': Mock(), 'insert': Mock(return_value={'id': 'p'}),
     })
     with pytest.raises(RuntimeError, match='checkout_changed'):
         ns['start_checkout'](SimpleNamespace(user_id='u'), 'r', 'pix')
     assert scheduling.physical_slot_available.call_count == 2
+    ns['legal'].accept_checkout_connection.assert_called_once_with(conn, row, None)
     provider.create_checkout.assert_called_once()
     assert not any("update payments set status='pending'" in q for q in queries)
 

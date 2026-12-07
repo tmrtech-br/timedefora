@@ -36,7 +36,13 @@ def test_flag_off_preserves_checkout(world, freeze):
 def test_enabled_acceptance_history_and_refund(world, freeze, network, result):
     freeze(at(2, 8))
     api = login(make_user())
-    rid = reserve(api, world, 10, mode='scheduled', start_at=at(2, 12)).json()['id']
+    # A fixture padrão encerra a oferta às 10h; mantenha as 4h de antecedência para o estorno.
+    with tx() as conn:
+        conn.execute('update console_game_assignments set ends_at=%s where id=%s',
+                     (at(2, 14), world['assignment']['id']))
+    reservation = reserve(api, world, 10, mode='scheduled', start_at=at(2, 12))
+    assert reservation.status_code == 201, reservation.text
+    rid = reservation.json()['id']
     old = acceptances(rid)
     enable(True)
     detail = api.get(f'/reservations/{rid}').json()
