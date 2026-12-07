@@ -69,6 +69,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             raise AdapterError('not_configured', 'Modo protegido deve ser booleano explícito.')
         if 'screen_guard_enabled' in s and type(s['screen_guard_enabled']) is not bool:
             raise AdapterError('not_configured', 'Proteção de perfil deve ser booleana explícita.')
+        if 'console_error_guard_enabled' in s and type(s['console_error_guard_enabled']) is not bool:
+            raise AdapterError('not_configured', 'Diagnóstico de tela deve ser booleano explícito.')
         if not ref.agent_endpoint or not ref.agent_token:
             raise AdapterError('not_configured', 'ConsoleAgent não configurado (endpoint/credencial ausentes).')
         if not ref.agent_endpoint.startswith('https://') and not ref.agent_endpoint.startswith('http://127.0.0.1'):
@@ -119,12 +121,13 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                     raise AdapterError('operation_lease_required',
                         'Leitura indisponível sem concessão operacional PS5 vigente.')
             guard = (ref.settings or {}).get('screen_guard_enabled') is True
+            error_guard = (ref.settings or {}).get('console_error_guard_enabled') is True
             capabilities = None
             needs_lease = ((ref.settings or {}).get('central_exclusion_enabled') is True
                            and action not in operational_leases.PASSIVE_ACTIONS)
             diagnostic_cleanup = action == 'disconnect' and (payload or {}).get('diagnostic_only') is True
             preparation_cleanup = (ref.settings or {}).get('_preparation_cleanup') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard or needs_lease or ps5_admission or diagnostic_cleanup or preparation_cleanup:
+            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or preparation_cleanup:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
@@ -132,8 +135,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                     capabilities = probe.json().get('capabilities', [])
                     protected = (ref.settings or {}).get('protected_identity') is True or guard
                     supported = (probe.status_code == 200 and isinstance(capabilities, list)
-                                 and (not protected or 'strict_pairing_v1' in capabilities)
+                                 and (not (protected or error_guard) or 'strict_pairing_v1' in capabilities)
                                  and (not guard or 'screen_guard' in capabilities)
+                                 and (not error_guard or 'console_error_guard' in capabilities)
                                  and (not ps5_admission or 'ps5_psn_v1' in capabilities)
                                  and (not diagnostic_cleanup or 'diagnostic_cleanup_v1' in capabilities)
                                  and (not preparation_cleanup or 'preparation_cleanup_v1' in capabilities)
@@ -226,7 +230,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def start_stream(self, ref, session_id):
         from ..services.profile_guard import require_live, enabled
         require_live(self, ref, session_id, starting=True)
-        res = self._res(self._call(ref, 'stream/start', {'session_id': session_id}))
+        payload = {'session_id': session_id}
+        if ref.settings.get('require_media') is True:
+            payload['require_media'] = True
+        res = self._res(self._call(ref, 'stream/start', payload))
         if enabled(ref):
             if not res.ok or res.simulated:
                 raise AdapterError('profile_unconfirmed', 'O agente não liberou a sessão protegida.')
@@ -282,8 +289,17 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         if game.get('reservation_id'):
             ref.settings[key] = str(game['reservation_id'])
         try:
-            return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
-                                                                'settings': ref.settings}))
+            res = self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
+                                                               'settings': ref.settings}))
+            # Agentes antigos não publicam a prova: preserva o protocolo anterior.
+            if res.ok and isinstance(res.data, dict) and 'media_readiness_v1' in res.data:
+                current = self.get_stream_status(ref, '')
+                data = current.data if isinstance(current.data, dict) else {}
+                if (res.simulated or current.simulated or not current.ok
+                        or res.data['media_readiness_v1'] is not True or data.get('media_readiness_v1') is not True):
+                    raise AdapterError('media_unconfirmed', 'Inconclusivo: sem quadro atual do console no agente. '
+                                       'Peça ao dono para conferir a rede/IP e o registro e refazer o preparo.')
+            return res
         finally:
             # O vínculo pertence ao dispatch, não à configuração comparada em
             # _persist_attempt. Preservar a geração efetivamente adquirida.

@@ -315,3 +315,20 @@ export function averageLatencyAfterFirst(samples: number[]): number | null {
   const avg = postFirst.reduce((sum, v) => sum + v, 0) / postFirst.length;
   return Math.floor(avg);
 }
+
+/**
+ * Resume amostras de latência após descartar a primeira (handshake):
+ * retorna mediana (rttMs) e variação média entre amostras consecutivas (jitterMs).
+ */
+export function summarizeEdgeLatency(samples: number[]): { rttMs: number; jitterMs: number } | null {
+  if (samples.length < 2) return null;
+  const postFirst = samples.slice(1);
+  if (postFirst.some((v) => !Number.isFinite(v) || v < 0)) return null;
+  const med = median(postFirst);
+  let diffSum = 0;
+  for (let i = 1; i < postFirst.length; i++) {
+    diffSum += Math.abs(postFirst[i] - postFirst[i - 1]);
+  }
+  const jitter = postFirst.length > 1 ? diffSum / (postFirst.length - 1) : 0;
+  return { rttMs: Math.round(med), jitterMs: Math.round(jitter) };
+}

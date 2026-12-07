@@ -130,7 +130,7 @@ confere ViGEmBus, controle virtual, chiaki-ng e `config.json`, e lista **o que a
    "consoles": {
      "PS4-118": {
        "nickname": "PS4-118",
-       "regist_key": "2ebf539d",
+       "regist_key": "0000abcd",
        "passcode": "",
        "games": { "slug-do-jogo": ["ps", "wait:2", "dpad_right", "cross"] }
      }

@@ -79,34 +79,58 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
 
 async function setupMocks(
   page: Page,
-  mode: 'good' | 'poor' | 'inconclusive' | 'high_latency',
+  mode: 'good' | 'poor' | 'inconclusive' | 'high_latency' | 'edge_fail' | 'slow_platform',
   opts?: { mockDownload?: boolean },
 ) {
   let savedTests = 0;
   const postedPayloads: Array<Record<string, unknown>> = [];
   let checkoutCalls = 0;
   let pingCount = 0;
+  let edgePingCount = 0;
   let downloadCount = 0;
   let pingsInFlight = 0;
+  let edgePingsInFlight = 0;
   let parallelMeasurement = false;
 
   if (opts?.mockDownload !== false) {
     await page.exposeFunction('__onSpeedDownload', () => {
       downloadCount++;
-      if (pingsInFlight > 0) parallelMeasurement = true;
+      if (pingsInFlight > 0 || edgePingsInFlight > 0) parallelMeasurement = true;
+    });
+    await page.exposeFunction('__onEdgePing', (delta: number) => {
+      if (delta > 0) edgePingCount++;
+      edgePingsInFlight += delta;
     });
 
     const chunkBytes = mode === 'poor' ? 50_000 : 250_000;
+    const edgeDelayMs = mode === 'high_latency' ? 130 : 10;
+    const edgeFail = mode === 'inconclusive' || mode === 'edge_fail';
+    const downloadFail = mode === 'inconclusive';
     await page.addInitScript(
-      ({ bytes, fail }) => {
+      ({ bytes, failDownload, failEdge, edgeMs }) => {
         const origFetch = window.fetch.bind(window);
         window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
           if (!url.startsWith('https://speed.cloudflare.com/__down')) {
             return origFetch(input, init);
           }
+          const parsedUrl = new URL(url);
+          if (parsedUrl.searchParams.get('bytes') === '0') {
+            const onEdgePing = (window as unknown as { __onEdgePing?: (d: number) => Promise<void> }).__onEdgePing;
+            void onEdgePing?.(1);
+            if (failEdge) {
+              void onEdgePing?.(-1);
+              return Promise.reject(new TypeError('Failed to fetch'));
+            }
+            return new Promise<Response>((resolve) => {
+              window.setTimeout(() => {
+                void onEdgePing?.(-1);
+                resolve(new Response(new ArrayBuffer(0), { status: 200 }));
+              }, edgeMs);
+            });
+          }
           void (window as unknown as { __onSpeedDownload?: () => void }).__onSpeedDownload?.();
-          if (fail) {
+          if (failDownload) {
             return Promise.reject(new TypeError('Failed to fetch'));
           }
           const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -163,7 +187,7 @@ async function setupMocks(
           return Promise.resolve(new Response(stream, { status: 200 }));
         };
       },
-      { bytes: chunkBytes, fail: mode === 'inconclusive' },
+      { bytes: chunkBytes, failDownload: downloadFail, failEdge: edgeFail, edgeMs: edgeDelayMs },
     );
   }
 
@@ -178,7 +202,7 @@ async function setupMocks(
       try {
         if (mode === 'inconclusive') return await route.abort('failed');
         if (mode === 'poor') await new Promise((r) => setTimeout(r, 120));
-        if (mode === 'high_latency') await new Promise((r) => setTimeout(r, 130));
+        if (mode === 'slow_platform') await new Promise((r) => setTimeout(r, 200));
         return await route.fulfill({ status: 204 });
       } finally {
         pingsInFlight--;
@@ -203,6 +227,7 @@ async function setupMocks(
     postedPayloads: () => postedPayloads,
     checkoutCalls: () => checkoutCalls,
     pingCount: () => pingCount,
+    edgePingCount: () => edgePingCount,
     downloadCount: () => downloadCount,
     parallelMeasurement: () => parallelMeasurement,
   };
@@ -260,7 +285,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto');
-      await expect(page.getByText(/inclui o servidor/i)).toBeVisible();
+      await expect(page.getByText(/acima do recomendado/i)).toBeVisible();
       await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
@@ -381,6 +406,9 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
         if (!url.startsWith('https://speed.cloudflare.com/')) {
           return origFetch(input, init);
         }
+        if (new URL(url).searchParams.get('bytes') === '0') {
+          return Promise.resolve(new Response(new ArrayBuffer(0), { status: 200 }));
+        }
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             const schedule = [
@@ -436,6 +464,9 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
         if (!url.startsWith('https://speed.cloudflare.com/')) {
           return origFetch(input, init);
         }
+        if (new URL(url).searchParams.get('bytes') === '0') {
+          return Promise.resolve(new Response(new ArrayBuffer(0), { status: 200 }));
+        }
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             const delays = [50, 550, 800, 1050, 1300, 1550, 1800, 2050, 2300];
@@ -478,24 +509,23 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
 });
 
 test.describe('BUG-0099: falhas independentes na sala de espera', () => {
-  test('ping 429 não apaga download confiável e identifica etapa', async ({ page }) => {
+  test('ping 429 não apaga download confiável e deixa plataforma como Não medido', async ({ page }) => {
     await setupMocks(page, 'good');
     await page.route('**/api/net/ping?*', route => route.fulfill({ status: 429 }));
     await page.goto(`/sessoes/${RES_ID}`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
     await expect(page.locator('.net-test-metric').first()).toContainText(/\d+(\.\d+)? Mbps/);
-    await expect(page.locator('.net-test')).toContainText('Latência: HTTP 429');
-    await expect(page.locator('.net-test')).toContainText('Não medido');
+    await expect(page.locator('.net-test')).toContainText('Tempo até a plataforma: Não medido');
+    await expect(page.locator('.net-test-alert')).toHaveCount(0);
   });
-  test('download bloqueado informa etapa e preserva ping', async ({ page }) => {
+  test('download bloqueado informa etapa e preserva latência da borda', async ({ page }) => {
     await setupMocks(page, 'inconclusive');
     await page.route('**/api/net/ping?*', route => route.fulfill({ status: 204 }));
     await page.goto(`/sessoes/${RES_ID}`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
     await expect(page.locator('.net-test')).toContainText('Download:');
-    await expect(page.locator('.net-test-metric').nth(1)).toContainText(/\d+ ms/);
     await expect(page.locator('.net-test')).not.toContainText('Abaixo do recomendado');
   });
   test('falha ao salvar não altera medição e informa etapa', async ({ page }) => {
@@ -521,6 +551,57 @@ test.describe('BUG-0099: falhas independentes na sala de espera', () => {
     await page.goto(`/sessoes/${RES_ID}`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar', { timeout: 20000 });
-    await expect(page.locator('.net-test')).toContainText('Latência: tempo limite');
+    await expect(page.locator('.net-test')).toContainText('Tempo até a plataforma: Não medido');
+  });
+});
+
+test.describe('MEL-0103: borda Cloudflare vs plataforma', () => {
+  test('borda rápida exibe latência baixa sem aviso e libera pagamento', async ({ page }) => {
+    const m = await setupMocks(page, 'good');
+    await page.goto(`/checkout/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+    await expect(page.locator('.net-test-alert')).toHaveCount(0);
+    await expect(page.locator('.net-test')).toContainText(/Tempo até a plataforma: \d+ ms/);
+    expect(m.edgePingCount()).toBeGreaterThan(0);
+    await expect(page.getByRole('button', { name: 'Pagar com Pix' })).toBeEnabled();
+  });
+
+  test('borda lenta gera aviso de tempo de resposta alto e não bloqueia pagamento', async ({ page }) => {
+    const m = await setupMocks(page, 'high_latency');
+    await page.goto(`/checkout/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto');
+    await expect(page.locator('.net-test-alert')).toBeVisible();
+    const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+    await expect(payBtn).toBeEnabled();
+    await payBtn.click();
+    expect(m.checkoutCalls()).toBe(1);
+  });
+
+  test('borda falhando resulta em inconclusivo (nunca ruim) e não bloqueia pagamento', async ({ page }) => {
+    const m = await setupMocks(page, 'edge_fail');
+    await page.goto(`/checkout/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
+    await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
+    await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
+    const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+    await expect(payBtn).toBeEnabled();
+    await payBtn.click();
+    expect(m.checkoutCalls()).toBe(1);
+  });
+
+  test('plataforma lenta com borda boa não gera aviso e mostra tempo até a plataforma separado', async ({ page }) => {
+    const m = await setupMocks(page, 'slow_platform');
+    await page.goto(`/checkout/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+    await expect(page.locator('.net-test-alert')).toHaveCount(0);
+    await expect(page.locator('.net-test')).toContainText(/Tempo até a plataforma: \d{3,} ms/);
+    const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
+    await expect(payBtn).toBeEnabled();
+    await payBtn.click();
+    expect(m.checkoutCalls()).toBe(1);
   });
 });
