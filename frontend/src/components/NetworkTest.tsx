@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Wifi } from 'lucide-react';
 import { post } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
-import { classifyDownload } from '@/lib/networkMeasure';
-import { canRunExtendedDownload, getConnection, measureDownload, EXTENDED_FAST_CAP_MS, EXTENDED_MAX_TOTAL_BYTES } from '@/lib/networkDownload';
+import { classifyDownload, summarizeEdgeLatency } from '@/lib/networkMeasure';
+import { canRunExtendedDownload, getConnection, measureDownload, measureEdgeLatency, EXTENDED_FAST_CAP_MS, EXTENDED_MAX_TOTAL_BYTES } from '@/lib/networkDownload';
 import { Alert } from './ui';
 
 export type NetworkTestStatus = 'idle' | 'running' | 'good' | 'poor' | 'inconclusive';
@@ -14,11 +14,12 @@ export type NetworkTestResult = {
   mbps: number | null;
   rttMs: number | null;
   jitterMs: number | null;
+  platformRttMs?: number | null;
   capReached?: boolean;
   reason?: string;
 };
 
-const CACHE_KEY = 'locaplay_network_test_v2';
+const CACHE_KEY = 'locaplay_network_test_v3';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
 function readCachedResult(): NetworkTestResult | null {
@@ -43,26 +44,26 @@ function writeCachedResult(result: NetworkTestResult): void {
   }
 }
 
-async function measureLatency(): Promise<{ rttMs: number; jitterMs: number }> {
+async function measurePlatformLatency(): Promise<number | null> {
   const rtts: number[] = [];
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8000);
+  const timer = window.setTimeout(() => controller.abort(), 5000);
   try {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       const t = performance.now();
       const res = await fetch(`/api/net/ping?t=${Date.now()}-${i}`, {
-        cache: 'no-store', signal: controller.signal,
+        cache: 'no-store',
+        signal: controller.signal,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) return null;
       rtts.push(performance.now() - t);
     }
+  } catch {
+    return null;
   } finally {
     window.clearTimeout(timer);
   }
-  rtts.shift(); // descarta o primeiro (abertura de conexão)
-  const avg = rtts.reduce((a, b) => a + b, 0) / rtts.length;
-  const jitter = rtts.slice(1).reduce((a, v, i) => a + Math.abs(v - rtts[i]), 0) / Math.max(1, rtts.length - 1);
-  return { rttMs: Math.round(avg), jitterMs: Math.round(jitter) };
+  return summarizeEdgeLatency(rtts)?.rttMs ?? null;
 }
 
 function stageFailure(stage: string, err: unknown): string {
@@ -123,11 +124,11 @@ export default function NetworkTest({
     let next: NetworkTestResult;
     let rttMs: number | null = null;
     let jitterMs: number | null = null;
-    let latencyReason: string | undefined;
+    let edgeReason: string | undefined;
     try {
-      ({ rttMs, jitterMs } = await measureLatency());
+      ({ rttMs, jitterMs } = await measureEdgeLatency());
     } catch (err) {
-      latencyReason = stageFailure('Latência', err);
+      edgeReason = stageFailure('Latência', err);
     }
     try {
       let dl = await measureDownload();
@@ -146,13 +147,27 @@ export default function NetworkTest({
         }
       }
       const classification = classifyDownload(dl, minDownload);
-      if (classification === 'inconclusive' || dl.mbps === null) {
+      if (edgeReason) {
+        next = {
+          status: 'inconclusive',
+          mbps: classification === 'inconclusive' ? null : dl.mbps,
+          rttMs: null,
+          jitterMs: null,
+          capReached: classification === 'inconclusive' ? undefined : dl.capReached,
+          reason: [
+            edgeReason,
+            classification === 'inconclusive' || dl.mbps === null
+              ? 'Download: amostra insuficiente ou instável para medir com segurança. Tente novamente.'
+              : undefined,
+          ].filter(Boolean).join(' '),
+        };
+      } else if (classification === 'inconclusive' || dl.mbps === null) {
         next = {
           status: 'inconclusive',
           mbps: null,
           rttMs,
           jitterMs,
-          reason: [latencyReason, 'Download: amostra insuficiente ou instável para medir com segurança. Tente novamente.'].filter(Boolean).join(' '),
+          reason: 'Download: amostra insuficiente ou instável para medir com segurança. Tente novamente.',
         };
       } else {
         const downloadOk = classification === 'good';
@@ -163,8 +178,8 @@ export default function NetworkTest({
           rttMs,
           jitterMs,
           capReached: dl.capReached,
-          reason: latencyReason ?? (downloadOk && latencyHigh
-            ? 'Tempo de resposta do servidor ou variação acima do recomendado.' : undefined),
+          reason: downloadOk && latencyHigh
+            ? 'Tempo de resposta ou variação acima do recomendado.' : undefined,
         };
       }
     } catch (err) {
@@ -173,9 +188,10 @@ export default function NetworkTest({
         mbps: null,
         rttMs,
         jitterMs,
-        reason: [latencyReason, stageFailure('Download', err)].filter(Boolean).join(' '),
+        reason: [edgeReason, stageFailure('Download', err)].filter(Boolean).join(' '),
       };
     }
+    next.platformRttMs = await measurePlatformLatency();
     writeCachedResult(next);
     setResult(next);
     setStatus(next.status);
@@ -229,7 +245,7 @@ export default function NetworkTest({
               <b>{result.mbps === null ? 'Não medido' : result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b>
             </div>
             <div className="net-test-metric">
-              <span className="muted">Tempo de resposta do servidor</span>
+              <span className="muted">Tempo de resposta</span>
               <b>{result.rttMs === null ? 'Não medido' : `${result.rttMs} ms`}</b>
             </div>
             <div className="net-test-metric">
@@ -238,9 +254,9 @@ export default function NetworkTest({
             </div>
           </div>
         )}
-        {result && !busy && result.status !== 'inconclusive' && (
+        {result && !busy && (
           <div className="net-test-note small dim">
-            (mede um pedido HTTPS até a plataforma, não é o ping do medidor de velocidade)
+            Tempo até a plataforma: {result.platformRttMs == null ? 'Não medido' : `${result.platformRttMs} ms`}
           </div>
         )}
         {result && !busy && result.status !== 'inconclusive' && result.capReached && (
@@ -251,7 +267,7 @@ export default function NetworkTest({
         {highLatency && !busy && (
           <div className="net-test-alert">
             <Alert inline kind="warn">
-              Você pode jogar mesmo assim, mas o tempo de resposta do servidor ou a variação ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms) — a qualidade pode ser afetada, com travamentos ou atraso nos comandos (essa medida inclui o servidor e a rota até ele). Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
+              Você pode jogar mesmo assim, mas o tempo de resposta ou a variação da sua conexão ficou acima do recomendado ({maxRtt} ms / {maxJitter} ms) — a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
             </Alert>
           </div>
         )}
