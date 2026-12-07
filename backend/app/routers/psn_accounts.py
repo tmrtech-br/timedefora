@@ -7,9 +7,10 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 
 from ..config import settings
@@ -17,7 +18,7 @@ from ..core import security
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from ..services import psn_oauth, ps_app_link
+from ..services import psn_oauth, ps_app_link, psapp_flow
 from .common import DeleteIn, jsonable
 
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
@@ -142,7 +143,29 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
 
 @router.post('/{account_id}/app-link/start')
 def start_app_link(account_id: uuid.UUID, body: ps_app_link.StartIn, p: Principal = Depends(ADMIN)):
-    return ps_app_link.start(p, account_id, body)
+    return psapp_flow.start(p, account_id, body)
+
+
+@router.post('/{account_id}/app-link/identify')
+def identify_app_link(account_id: uuid.UUID, body: psapp_flow.IdentifyIn, p: Principal = Depends(ADMIN)):
+    return jsonable(psapp_flow.identify(p, account_id, body))
+
+
+@router.post('/{account_id}/app-link/confirm')
+def confirm_app_link(account_id: uuid.UUID, body: psapp_flow.ConfirmIn, p: Principal = Depends(ADMIN)):
+    return jsonable(psapp_flow.confirm(p, account_id, body))
+
+
+@router.post('/{account_id}/app-link/revoke')
+def revoke_app_link(account_id: uuid.UUID, body: psapp_flow.ProofIn, p: Principal = Depends(ADMIN)):
+    return jsonable(psapp_flow.revoke(p, account_id, body))
+
+
+@router.get('/{account_id}/app-link/state')
+def state_app_link(account_id: uuid.UUID, action: Literal['link', 'revoke'] = 'link',
+                   authorization: str = Header(alias='X-PSApp-Authorization', min_length=20, max_length=128),
+                   p: Principal = Depends(ADMIN)):
+    return jsonable(psapp_flow.status(p, account_id, authorization, action))
 
 
 @router.post('', status_code=201)

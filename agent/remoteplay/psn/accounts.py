@@ -122,7 +122,7 @@ class PsnAccountStore:
         if not record_id or not label or len(label) > 80:
             raise AccountError('Identificador/rótulo PSN inválido.')
         allowed = {'access_token', 'refresh_token', 'expires_at', 'online_id', 'account_id',
-                   'status', 'last_check_at', 'last_error'}
+                   'status', 'last_check_at', 'last_error', 'vault_ref'}
         if set(updates) - allowed:
             raise AccountError('Campo não permitido no cofre PSN.')
         with self._io_lock:

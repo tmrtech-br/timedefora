@@ -9,7 +9,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from dataclasses import replace
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Header
 from pydantic import ConfigDict, BaseModel, Field, StrictBool, ValidationError
 
 from ..services import connection_config, owner_terms
@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link
+from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link, psapp_flow
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -141,7 +141,29 @@ def accounts(p: Principal = Depends(enrolled_owner)):
 @router.post('/psn-accounts/{account_id}/app-link/start')
 def start_app_link(account_id: UUID, body: ps_app_link.StartIn,
                    p: Principal = Depends(enrolled_owner)):
-    return ps_app_link.start(p, account_id, body, owner_scope=True)
+    return psapp_flow.start(p, account_id, body, owner_scope=True)
+
+
+@router.post('/psn-accounts/{account_id}/app-link/identify')
+def identify_app_link(account_id: UUID, body: psapp_flow.IdentifyIn, p: Principal = Depends(enrolled_owner)):
+    return jsonable(psapp_flow.identify(p, account_id, body, owner_scope=True))
+
+
+@router.post('/psn-accounts/{account_id}/app-link/confirm')
+def confirm_app_link(account_id: UUID, body: psapp_flow.ConfirmIn, p: Principal = Depends(enrolled_owner)):
+    return jsonable(psapp_flow.confirm(p, account_id, body, owner_scope=True))
+
+
+@router.post('/psn-accounts/{account_id}/app-link/revoke')
+def revoke_app_link(account_id: UUID, body: psapp_flow.ProofIn, p: Principal = Depends(enrolled_owner)):
+    return jsonable(psapp_flow.revoke(p, account_id, body, owner_scope=True))
+
+
+@router.get('/psn-accounts/{account_id}/app-link/state')
+def state_app_link(account_id: UUID, action: Literal['link', 'revoke'] = 'link',
+                   authorization: str = Header(alias='X-PSApp-Authorization', min_length=20, max_length=128),
+                   p: Principal = Depends(enrolled_owner)):
+    return jsonable(psapp_flow.status(p, account_id, authorization, action, owner_scope=True))
 
 
 @router.get('/consoles')
@@ -195,6 +217,8 @@ def owned_console(conn, console_id: UUID, owner_id: str, *, edit: bool = False, 
         raise not_found()
     if edit and not allow_published and row['owner_review_status'] == 'submitted':
         raise conflict('under_review', 'Console em análise: aguarde a equipe ou cancele o envio para editar.')
+    if edit:
+        psapp_flow.guard_console_change(conn, console_id)
     return row
 
 
