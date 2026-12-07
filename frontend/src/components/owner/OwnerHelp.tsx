@@ -2,7 +2,7 @@ import { BadgeCheck, CalendarClock, CircleDollarSign, FlaskConical, Gamepad2, La
 
 const STEPS = [
   { icon: MonitorSmartphone, color: '#a98bff', title: 'Cadastre o console', tag: 'Cadastro',
-    text: 'Informe código, nome e plataforma. Em seguida configure a conexão (como o console será acessado) e a qualidade da transmissão.' },
+    text: 'Informe código e nome do console PS5. Em seguida configure a conexão (como o console será acessado) e a qualidade da transmissão.' },
   { icon: UserRoundCheck, color: '#f472d0', title: 'Associe a conta PSN', tag: 'Configurações de uso',
     text: 'Cadastre a conta PSN, associe ao console e faça o login Sony. Cole o endereço de retorno da Sony para concluir o vínculo.' },
   { icon: Gamepad2, color: '#67d8f0', title: 'Cadastre os jogos e o preço', tag: 'Jogos vinculados',

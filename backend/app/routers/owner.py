@@ -172,6 +172,8 @@ class ConsoleIn(BaseModel):
 
 @router.post('/consoles', status_code=201)
 def create_console(body: ConsoleIn, p: Principal = Depends(enrolled_owner)):
+    if body.platform_code != 'PS5':
+        raise unprocessable('platform_not_accepted', 'No momento aceitamos apenas PS5.')
     if body.agent_id:
         with tx() as conn:
             _owner_agent(conn, body.agent_id)
@@ -866,6 +868,8 @@ def edit_console(console_id: UUID, body: ConsoleEditIn, p: Principal = Depends(e
         row = owned_console(conn, console_id, p.user_id, edit=True)
         fields = {k: v for k, v in body.model_dump(exclude={'agent_id', 'platform_code'}).items() if k in body.model_fields_set}
         if body.platform_code and body.platform_code != row['platform_code']:
+            if body.platform_code != 'PS5':
+                raise unprocessable('platform_not_accepted', 'No momento aceitamos apenas PS5.')
             if row['is_published'] or admin._future_paid(conn, console_id=console_id) or one(conn, '''
                 select 1 from game_sessions where console_id=%s and status in ('ready','active')
             ''', (console_id,)):

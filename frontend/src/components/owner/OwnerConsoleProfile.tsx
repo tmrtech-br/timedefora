@@ -70,7 +70,9 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
       {!editing ? <div><button className="btn" onClick={edit}>{state.data.profile ? 'Editar perfil' : 'Cadastrar perfil'}</button></div> :
         <form className="stack" noValidate onSubmit={submit}>
           <p className="small">O nome deve ser EXCLUSIVO no console: nenhum outro perfil pode ter o mesmo nome. A equipe confere antes de aprovar.</p>
-          <Field label="Nome na barra do console" required hint="Copie exatamente como aparece no canto superior da tela inicial do PS4. Até 80 caracteres."
+          <Field label="Nome na barra do console" required hint={c.platform_code === 'PS4'
+            ? 'Copie exatamente como aparece no canto superior da tela inicial do PS4. Até 80 caracteres.'
+            : 'Copie exatamente como aparece no canto superior da tela inicial do PS5. Até 80 caracteres.'}
             error={attempted ? profileNameError(displayName) : undefined}>
             <ProfileNameInput value={displayName} disabled={busy} onChange={(e) => setDisplayName(e.target.value)} />
           </Field>

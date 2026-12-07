@@ -30,7 +30,11 @@ const STEPS = [
   { title: 'Detectar jogo', icon: ScanSearch },
 ];
 const [DATA, GAMES, PRICE, AVAILABILITY, REVIEW, TEST, DETECT] = [0, 3, 4, 5, 6, 7, 8] as const;
-export const EMPTY_CONSOLE = { code: '', name: '', platform_code: 'PS4', model: '', serial_number: '', location: '', description: '' };
+export const EMPTY_CONSOLE = { code: '', name: '', platform_code: 'PS5', model: '', serial_number: '', location: '', description: '' };
+const PLATFORM_LABELS: Record<string, string> = {
+  PS4: 'PlayStation 4 (PS4)',
+  PS5: 'PlayStation 5 (PS5)',
+};
 type ConsoleFields = typeof EMPTY_CONSOLE;
 type Review = { status: string; missing: string[]; tests_validated?: boolean; setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
@@ -97,9 +101,11 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
   } : EMPTY_CONSOLE);
   const { busy, run, msg } = useAction();
   const locked = c?.review_status === 'submitted';
+  const platformCode = c ? form.platform_code : 'PS5';
+  const platformLabel = PLATFORM_LABELS[platformCode] ?? platformCode;
   return <form className="card stack" id="owner-console-form" onSubmit={(event) => {
     event.preventDefault();
-    if (!locked) void run(() => onSave(form));
+    if (!locked) void run(() => onSave({ ...form, platform_code: platformCode }));
   }}>
     {msg}
     <Alert inline kind="info">{OWNER_RENTAL_ONLY_NOTICE}</Alert>
@@ -109,17 +115,15 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
           onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} />
       </Field>
       <Field label="Nome"><input required minLength={2} maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-      <Field label="Plataforma"><select value={form.platform_code} disabled={c?.is_published} onChange={(e) => setForm({ ...form, platform_code: e.target.value })}>
-        {c && !['PS4', 'PS5'].includes(c.platform_code) && <option>{c.platform_code}</option>}
-        <option value="PS4">PlayStation 4 (PS4)</option><option value="PS5">PlayStation 5 (PS5)</option>
-      </select></Field>
+      <Field label="Plataforma" hint={!c ? 'No momento aceitamos apenas PlayStation 5 (PS5).' : undefined}>
+        <input readOnly value={platformLabel} aria-readonly="true" />
+      </Field>
       <Field label="Modelo"><input maxLength={120} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} /></Field>
       <Field label="Série / identificador"><input maxLength={120} value={form.serial_number} onChange={(e) => setForm({ ...form, serial_number: e.target.value })} /></Field>
       <Field label="Localização"><input maxLength={120} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></Field>
     </fieldset>
     <Field label="Descrição / observações"><textarea disabled={locked || busy} maxLength={500} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
     {locked && <p className="small muted">Cancele o envio na aba Revisão para editar os dados.</p>}
-    {c && form.platform_code !== c.platform_code && <p className="small muted">A troca de plataforma exige configurar e testar a conexão novamente.</p>}
     <div><button className="btn primary" disabled={locked || busy}>Salvar e continuar <ArrowRight size={16} aria-hidden /></button></div>
   </form>;
 }
@@ -214,7 +218,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
       } else advance();
       await refresh();
     } else {
-      const result = await post<OwnerConsole>('/owner/consoles', { ...data, serial_number: data.serial_number || null });
+      const result = await post<OwnerConsole>('/owner/consoles', { ...data, platform_code: 'PS5', serial_number: data.serial_number || null });
       setCreated({ ...data, ...result });
       setStep(1); setVisited(1);
       persist(1, 1, result.id, draftKey);
