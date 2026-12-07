@@ -1,5 +1,8 @@
 """Dependências FastAPI: usuário autenticado, papéis (RBAC), MFA administrativo, CSRF."""
+import hashlib
+import hmac
 import ipaddress
+import time
 from dataclasses import dataclass, field
 
 from fastapi import Depends, Request
@@ -138,8 +141,38 @@ def _in_networks(addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
     return any(addr in net for net in networks)
 
 
+def _signed_client_ip(request: Request) -> str | None:
+    """Valida a origem assinada pelo Next; rejeição mantém o fallback legado."""
+    if not settings.tdf_client_ip_secret:
+        return None
+    values = []
+    for name in ('x-tdf-client-ip', 'x-tdf-client-ts', 'x-tdf-client-sig'):
+        items = request.headers.getlist(name)
+        if len(items) != 1:
+            return None
+        values.append(items[0])
+    ip, ts, signature = values
+    if (len(ip) > 45 or '%' in ip or ip != ip.strip()
+            or not ts.isascii() or not ts.isdigit() or len(ts) > 12
+            or len(signature) != 64 or any(c not in '0123456789abcdef' for c in signature)):
+        return None
+    addr = _parse_ip(ip)
+    if addr is None or abs(int(time.time()) - int(ts)) > 60:
+        return None
+    message = f'{ip}|{ts}'.encode('utf-8')
+    for secret in (settings.tdf_client_ip_secret, settings.tdf_client_ip_secret_prev):
+        if secret:
+            expected = hmac.new(secret.encode('utf-8'), message, hashlib.sha256).hexdigest()
+            if hmac.compare_digest(expected, signature):
+                return str(addr)
+    return None
+
+
 def client_ip(request: Request) -> str:
-    """Resolve o IP do cliente usando X-Forwarded-For da direita para a esquerda apenas se o par for confiável."""
+    """Prioriza HMAC válido; fallback XFF só percorre pares/proxies confiáveis."""
+    signed_ip = _signed_client_ip(request)
+    if signed_ip is not None:
+        return signed_ip
     if not request.client or not request.client.host:
         return 'unknown'
     peer = request.client.host.strip()

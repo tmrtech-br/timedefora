@@ -50,6 +50,8 @@ class Settings:
     api_public_url: str = field(default_factory=lambda: os.getenv('API_PUBLIC_URL', 'http://localhost:8000'))
     cors_origins: list[str] = field(default_factory=lambda: [o.strip() for o in os.getenv('CORS_ORIGINS', 'http://localhost:3000').split(',') if o.strip()])
     trusted_proxy_ips: list[str] = field(default_factory=lambda: _trusted_proxy_ips(os.getenv('TRUSTED_PROXY_IPS', '')))
+    tdf_client_ip_secret: str = field(default_factory=lambda: os.getenv('TDF_CLIENT_IP_SECRET', ''), repr=False)
+    tdf_client_ip_secret_prev: str = field(default_factory=lambda: os.getenv('TDF_CLIENT_IP_SECRET_PREV', ''), repr=False)
     cookie_secure: bool = field(default_factory=lambda: _bool('COOKIE_SECURE', False))
     cookie_domain: str | None = field(default_factory=lambda: os.getenv('COOKIE_DOMAIN') or None)
     session_days: int = field(default_factory=lambda: int(os.getenv('SESSION_DAYS', '14')))
