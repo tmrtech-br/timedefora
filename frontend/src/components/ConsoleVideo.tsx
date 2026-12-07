@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { csrfToken } from '@/lib/api';
-import { collectIceDiagnostic } from '@/lib/ice-diagnostics';
+import { collectIceDiagnostic, collectTurnUsage } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
 import {
@@ -122,6 +122,45 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
     let attemptFailed = false;
     let hasFrame = false;
+    let usageTimer: ReturnType<typeof setInterval> | null = null;
+    let usageBytes = 0, directBytes = 0, lastUsageBytes = 0, selectedRelay = false;
+    let lastUsageReport = Date.now(), sampling = false, sending = false, finalUsageRequested = false;
+    let pendingUsage: { id: string; bytes: number; via_relay: boolean } | null = null;
+    const sendUsage = async () => {
+      if (sending) return;
+      if (!pendingUsage && usageBytes + directBytes > 0) {
+        pendingUsage = { id: crypto.randomUUID(), bytes: usageBytes || directBytes, via_relay: usageBytes > 0 };
+        usageBytes = 0; directBytes = 0;
+      }
+      if (!pendingUsage) return;
+      sending = true;
+      try {
+        await call('turn-usage', { method: 'POST', keepalive: true,
+          headers: { 'X-Turn-Report-ID': pendingUsage.id },
+          body: JSON.stringify({ via_relay: pendingUsage.via_relay, bytes: pendingUsage.bytes }) });
+        pendingUsage = null;
+      } catch { /* A próxima tentativa mantém o ID do relatório. */ }
+      finally { sending = false; }
+    };
+    const sampleUsage = async (conn: RTCPeerConnection, final = false) => {
+      finalUsageRequested ||= final;
+      if (sampling) return;
+      sampling = true;
+      try {
+        const usage = await collectTurnUsage(conn);
+        if (usage) {
+          selectedRelay = usage.via_relay;
+          if (usage.via_relay) usageBytes += Math.max(0, usage.bytes - lastUsageBytes);
+          else directBytes += Math.max(0, usage.bytes - lastUsageBytes);
+          lastUsageBytes = usage.bytes;
+        }
+        if (finalUsageRequested || Date.now() - lastUsageReport >= 60000) {
+          lastUsageReport = Date.now();
+          await sendUsage();
+          if (finalUsageRequested && !pendingUsage && usageBytes + directBytes > 0) await sendUsage();
+        }
+      } finally { sampling = false; }
+    };
     const failAttempt = (reason: string, terminal = false) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
@@ -131,7 +170,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       const finish = (summary: string) => {
         if (closed) return;
         console.debug('[vídeo ICE]', summary);
-        setIceDiagnostic(summary);
+        setIceDiagnostic(summary + (selectedRelay || summary.includes('par relay/') || summary.includes('/relay ')
+          ? '; via relay' : ''));
+        if (conn && usageTimer) void sampleUsage(conn, true);
+        if (usageTimer) clearInterval(usageTimer);
         abort.abort();
         conn?.close();
         if (terminal) { setPhase('failed'); setError(reason); }
@@ -179,6 +221,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         if (closed || attemptFailed) return;
         const conn = new RTCPeerConnection({ iceServers: cfg.ice_servers || [] });
         pc.current = conn; pcRef.current = conn;
+        if (cfg.turn_ticket && typeof conn.getStats === 'function') usageTimer = setInterval(() => { void sampleUsage(conn); }, 2000);
         const control = conn.createDataChannel('locaplay-controls', { ordered: false, maxRetransmits: 0 });
         controlRef.current = control;
         const controlLost = () => {
@@ -230,7 +273,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           conn.onicegatheringstatechange = () => { if (conn.iceGatheringState === 'complete') { clearTimeout(t); ok(); } };
         });
         if (closed || attemptFailed) return;
-        const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: { type: 'offer', sdp: conn.localDescription?.sdp } }) });
+        const res = await call('webrtc', { method: 'POST', signal: abort.signal, body: JSON.stringify({ offer: {
+          type: 'offer', sdp: conn.localDescription?.sdp, ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
+        } }) });
         if (closed || attemptFailed) return;
         setFpsWarning(typeof res.message === 'string' && res.message.startsWith('Limitado a 30 FPS:') ? res.message : '');
         const answer = separateAudio && typeof res.answer?.sdp === 'string'
@@ -251,6 +296,8 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     })();
     return () => {
       closed = true;
+      if (usageTimer) clearInterval(usageTimer);
+      if (pc.current && usageTimer) void sampleUsage(pc.current, true);
       abort.abort();
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
       element?.removeEventListener?.('loadeddata', legacyFrame);

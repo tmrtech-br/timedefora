@@ -19,7 +19,7 @@ _SECRET_PATTERNS = (
     (re.compile(r'(--token\s+)\S+', re.I), r'\1***'),
     (re.compile(r'eyJ[A-Za-z0-9_\-]{20,}(?:\.[A-Za-z0-9_\-]{10,}){0,2}'), '***'),
     (re.compile(r'(?i)(bearer\s+)[A-Za-z0-9._\-]{16,}'), r'\1***'),
-    (re.compile(r'(?i)((?:token|senha|password|secret|authorization|api[_-]?key)["\']?\s*[:=]\s*["\']?)(?:bearer\s+)?[^\s"\',}]+'), r'\1***'),
+    (re.compile(r'(?i)((?:token|senha|password|secret|authorization|api[_-]?key|username|credential|turn_ticket)["\']?\s*[:=]\s*["\']?)(?:bearer\s+)?[^\s"\',}]+'), r'\1***'),
 )
 
 _HIDDEN_KEYS = {'stream_id', 'console_id', 'console_nome'}
