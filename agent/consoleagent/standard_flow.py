@@ -398,6 +398,37 @@ def _ps5_home(screen, sleep, clock, *, on_ps_prompt=None):
     return focus
 
 
+PS5_HOME_WAIT_SECONDS = 10.0
+
+
+def _ps5_wait_home_after_ps(pad, screen, sleep, clock, *, wait=PS5_HOME_WAIT_SECONDS):
+    """Depois do PS longo, espera a tela inicial (o jogo pode demorar a sair pela PSN).
+
+    Somente lê a tela. Se a Central de Controle abriu (PS lido como toque curto),
+    envia um único Círculo para fechá-la. Nunca repete o PS nem aperta outro botão.
+    """
+    sleep(2)
+    deadline = clock() + wait
+    closed_control = False
+    while True:
+        try:
+            kind, focus, image = _ps5_snapshot(screen, sleep, clock)
+        except PS5FlowError as error:
+            if 'Uso remoto' in str(error):
+                raise          # aviso de conexão persistente: mesma recusa do restante do fluxo
+            kind, focus = 'unreadable', ''
+        if kind == 'home' and focus:
+            return focus
+        if kind == 'control' and not closed_control:
+            closed_control = True
+            _tap(pad, 'circle', sleep, 1)
+            continue
+        last = f"tipo={kind}, foco={str(focus or '')[:40]!r}"
+        if clock() >= deadline:
+            raise PS5FlowError(f'PS5: tela inicial de Jogos e foco não reconhecidos ({last}).')
+        sleep(1)
+
+
 def close_ps5_game(pad, app, target, screen, *, sleep=time.sleep, clock=time.monotonic,
                    timeout=25.0):
     """PS longo → home/jogo confirmado → Options → seleção lida → X.
@@ -410,8 +441,8 @@ def close_ps5_game(pad, app, target, screen, *, sleep=time.sleep, clock=time.mon
         raise PS5FlowError('PS5: jogo a fechar não identificado.')
     _ps5_read_screen(screen, sleep, clock)
     pad.press('ps', PS5_HOME_HOLD_SECONDS)
-    sleep(2)
-    if not ps5_title_matches(_ps5_home(screen, sleep, clock), target):
+    focus = _ps5_wait_home_after_ps(pad, screen, sleep, clock)
+    if not ps5_title_matches(focus, target):
         raise PS5FlowError('PS5: foco não corresponde ao jogo a fechar; Options não enviado.')
     _tap(pad, 'options', sleep, 1)
     try:
