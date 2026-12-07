@@ -142,6 +142,12 @@ def make_user(username='jogador1', email=None, password='SenhaForte123', roles=(
     return {**u, 'password': password}
 
 
+def enrollment_payload(policy, password='SenhaForte123'):
+    """Contrato completo do endpoint legado, agora com a mesma confirmação da adesão."""
+    return {'policy_version_id': policy['id'], 'accepted': True, 'password': password,
+            'accepted_sections': list(range(len(policy['sections']))), 'text_hash': policy['text_hash']}
+
+
 def login(user: dict) -> Api:
     api = Api()
     r = api.post('/auth/login', json={'email': user['email'], 'password': user['password']})

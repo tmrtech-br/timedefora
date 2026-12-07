@@ -1,5 +1,5 @@
 """MFA na visão do proprietário e preservação do acesso do titular via HTTP."""
-from conftest import admin_api, login, make_user
+from conftest import enrollment_payload, admin_api, login, make_user
 
 
 def test_superadmin_owner_view_requires_enabled_and_verified_mfa():
@@ -16,6 +16,6 @@ def test_superadmin_owner_view_requires_enabled_and_verified_mfa():
     assert verified.get('/owner/terms', headers=headers).status_code == 200
     terms = owner_api.get('/owner/terms')
     assert terms.status_code == 200
-    enrollment = {'policy_version_id': terms.json()['id'], 'accepted': True}
+    enrollment = enrollment_payload(terms.json())
     assert verified.post('/owner/enrollment', json=enrollment, headers=headers).status_code == 403
     assert owner_api.post('/owner/enrollment', json=enrollment).status_code == 200

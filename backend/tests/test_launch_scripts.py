@@ -1,5 +1,5 @@
 from app.core.db import insert, one, tx
-from conftest import admin_api, at, login, make_user
+from conftest import enrollment_payload, admin_api, at, login, make_user
 
 
 def test_list_excludes_unlinked_game_with_saved_script_and_restores_on_relink(world):
@@ -64,7 +64,7 @@ def test_owner_list_also_excludes_unlinked_game_with_saved_script(world):
     owner = make_user('locador_roteiros', roles=('client', 'owner'))
     owner_api = login(owner)
     policy = owner_api.get('/owner/terms').json()
-    assert owner_api.post('/owner/enrollment', json={'policy_version_id': policy['id'], 'accepted': True}).status_code == 200
+    assert owner_api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
 
     cid = world['console']['id']
     gid = world['game']['id']

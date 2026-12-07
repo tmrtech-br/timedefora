@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.db import tx
-from conftest import admin_api, login, make_user
+from conftest import enrollment_payload, admin_api, login, make_user
 
 
 def test_owner_invitation_acceptance_and_inventory(world):
@@ -16,10 +16,12 @@ def test_owner_invitation_acceptance_and_inventory(world):
     assert api.get('/owner/consoles').status_code == 403
     policy = api.get('/owner/terms').json()
     assert policy['accepted_at'] is None
+    # MEL-0039: o formato antigo não pode mais criar um aceite sem senha/cláusulas.
+    assert api.post('/owner/enrollment', json={'policy_version_id': policy['id'], 'accepted': True}).status_code == 422
     assert api.post('/owner/enrollment', json={'policy_version_id': policy['id'], 'accepted': False}).status_code == 422
-    assert api.post('/owner/enrollment', json={'policy_version_id': str(uuid4()), 'accepted': True}).status_code == 409
+    assert api.post('/owner/enrollment', json={**enrollment_payload(policy), 'policy_version_id': str(uuid4())}).status_code == 409
 
-    body = {'policy_version_id': policy['id'], 'accepted': True}
+    body = enrollment_payload(policy)
     assert api.post('/owner/enrollment', json=body).status_code == 200
     assert api.post('/owner/enrollment', json=body).status_code == 200
     assert api.get('/owner/consoles').json() == []
@@ -102,7 +104,7 @@ def _owner(username='dono_valida'):
     user = make_user(username, roles=('client', 'owner'))
     api = login(user)
     policy = api.get('/owner/terms').json()
-    assert api.post('/owner/enrollment', json={'policy_version_id': policy['id'], 'accepted': True}).status_code == 200
+    assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
     return api, user
 
 

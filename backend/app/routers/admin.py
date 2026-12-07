@@ -2798,7 +2798,8 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
     return {'ok': True}
 
 
-CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
+CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
+                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at'}
 
 
 @router.get('/settings')
@@ -2866,6 +2867,9 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         if type(body.value) is not int or not 0 <= body.value <= 10000:
             raise unprocessable('validation_error', 'Parcela do proprietário: use de 0 a 10000 pontos-base.')
     with tx() as conn:
+        from ..services import owner_terms
+        owner_terms.lock(conn, exclusive=True)
+        owner_terms.validate_setting(conn, key, body.value)
         if key == 'disabled_platforms':
             known = {r['code'] for r in conn.execute('select code from platforms').fetchall()}
             if not all(isinstance(v, str) and v in known for v in body.value):
@@ -2907,6 +2911,11 @@ def publish_policy(body: PolicyIn, p: Principal = Depends(SUPER)):
     if body.kind not in ('terms', 'privacy', 'cancellation', 'owner_terms'):
         raise unprocessable('validation_error', 'Tipo inválido.')
     with tx() as conn:
+        if body.kind == 'owner_terms':
+            from ..services import owner_terms
+            owner_terms.lock(conn, exclusive=True)
+            if body.version == owner_terms.VERSION or get_settings(conn)['owner_terms_v21_enabled'] is True:
+                raise conflict('owner_terms_scheduled', 'A versão 2.1 usa revisão, aviso e vigência agendada; não publique por este caminho.')
         conn.execute('update policy_documents set is_current=false where kind=%s', (body.kind,))
         try:
             row = insert(conn, 'policy_documents', {**body.model_dump(), 'is_current': True, 'published_at': timeutil.now()})

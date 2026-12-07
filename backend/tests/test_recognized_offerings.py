@@ -5,7 +5,7 @@ import pytest
 from app.core import timeutil
 from app.core.db import insert, one, tx
 from app.services import game_offerings, scheduling
-from conftest import TEST_DB, admin_api, at, login, make_user, pay, reserve
+from conftest import enrollment_payload, TEST_DB, admin_api, at, login, make_user, pay, reserve
 
 
 def recognition(conn, cid, gid, approved=True, title='CUSA00001', submitted=False, rejected=False):
@@ -40,7 +40,7 @@ def publisher(inventory, role):
     user = make_user('locador_reconhecimento', roles=('client', 'owner'))
     owner = login(user)
     terms = owner.get('/owner/terms').json()
-    assert owner.post('/owner/enrollment', json={'policy_version_id': terms['id'], 'accepted': True}).status_code == 200
+    assert owner.post('/owner/enrollment', json=enrollment_payload(terms)).status_code == 200
     with tx() as conn:
         conn.execute('''update consoles set owner_user_id=%s, owner_review_status='approved', owner_approved_at=%s,
                         network_download_mbps=100, network_upload_mbps=50, network_tested_at=%s where id=%s''',

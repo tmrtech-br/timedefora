@@ -13,7 +13,7 @@ from app.core import security, timeutil
 from app.core.db import insert, one, tx
 from app.core.errors import AppError
 from app.services import console_profiles as profiles, launch_scripts
-from conftest import TEST_DB, admin_api, login, make_user, reserve
+from conftest import enrollment_payload, TEST_DB, admin_api, login, make_user, reserve
 from test_physical_console import sibling, book
 
 
@@ -55,7 +55,7 @@ def activate(w, *, expired=False):
 def owner_api(w):
     api = login(w['owner'])
     terms = api.get('/owner/terms').json()
-    assert api.post('/owner/enrollment', json={'policy_version_id': terms['id'], 'accepted': True}).status_code == 200
+    assert api.post('/owner/enrollment', json=enrollment_payload(terms)).status_code == 200
     return api
 
 
