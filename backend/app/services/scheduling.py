@@ -7,7 +7,10 @@ B é exclusivo para INICIAR; uma sessão pode TERMINAR exatamente em B.
 Concorrência: as linhas dos consoles candidatos são bloqueadas (SELECT ... FOR UPDATE) e
 os guards do aparelho físico no PostgreSQL são a garantia final contra overbooking entre jogos e cadastros.
 """
+import copy
 import secrets
+import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -474,12 +477,13 @@ def _owner_package(game, rate, minutes):
     return {'id': None, 'price_cents': max(1, (rate['rate_cents'] * minutes + divisor // 2) // divisor)}
 
 
-def resolve_package(conn, game: dict, console_id, platform_id, minutes: int, at: datetime) -> dict | None:
+def resolve_package(conn, game: dict, console_id, platform_id, minutes: int, at: datetime, *, check_rate: bool = True) -> dict | None:
     if minutes < MINIMUM_BOOKING_MINUTES:
         return None
-    rate = _console_rate(conn, console_id)
-    if rate and rate['owner_user_id'] is not None:
-        return _owner_package(game, rate, minutes)
+    if check_rate:
+        rate = _console_rate(conn, console_id)
+        if rate and rate['owner_user_id'] is not None:
+            return _owner_package(game, rate, minutes)
     per_minute = get_settings(conn)['booking_rate_cents_per_minute']
     if per_minute > 0:
         price = per_minute * minutes
@@ -896,9 +900,70 @@ def _longest_free(conn, console_id, window, setup: int, lead: datetime, maximum:
     return minimum
 
 
+AVAILABILITY_CACHE_TTL_SECONDS = 5.0
+_AVAILABILITY_CACHE_MAX_ENTRIES = 512
+_availability_cache_lock = threading.Lock()
+_availability_cache: dict[tuple, tuple[float, datetime, dict]] = {}
+
+
+def clear_availability_cache() -> None:
+    """Limpa o cache em memória de disponibilidade (usado em testes)."""
+    with _availability_cache_lock:
+        _availability_cache.clear()
+
+
+def _longest_free_from_data(console: dict, window: dict, setup: int, lead: datetime, maximum: int,
+                            hours: list[dict], busy: list[tuple[datetime, datetime]],
+                            minimum: int = 0, extra: timedelta = timedelta(0)) -> int:
+    start = max(window['starts_at'], _ceil_minute(lead))
+    upper = min(maximum, int((window['ends_at'] - start).total_seconds() // 60))
+    a, b = start, window['ends_at']
+    if console['operating_starts_at']:
+        a, b = max(a, console['operating_starts_at']), min(b, console['operating_ends_at'])
+    t = _ceil_minute(max(a, lead))
+    while minimum < upper:
+        duration = (minimum + upper + 1) // 2
+        if timedelta(minutes=duration) <= b - t and _first_free_start(t, b, duration, setup, extra, hours, busy) is not None:
+            minimum = duration
+        else:
+            upper = duration - 1
+    return minimum
+
+
+def _materialize_availability(cached: dict, viewer_id, n: datetime) -> dict:
+    consoles_out = []
+    viewer_str = str(viewer_id) if viewer_id is not None else None
+    for item in cached['consoles']:
+        info = copy.deepcopy(item['info'])
+        q = [
+            {**entry, 'is_me': viewer_str is not None and uid == viewer_str}
+            for entry, uid in item['game_q']
+        ]
+        info['queue'] = q
+        info['queue_size'] = len(q)
+        info['playing_now'] = next((entry['username'] for entry, _ in item['full_q'] if entry['status'] == 'playing'), None)
+        consoles_out.append(info)
+    return {'server_time': n.isoformat(), 'consoles': consoles_out, 'notice': cached['notice']}
+
+
 def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, target_date: date | None = None) -> dict:
     """Informações explícitas de disponibilidade por console para a página do jogo."""
     n = timeutil.now()
+    offers_key = (
+        tuple((o['minutes'], o['price_cents'], o.get('promo')) for o in offers)
+        if offers is not None else None
+    )
+    cache_key = (str(game['id']), target_date.isoformat() if target_date else None, offers_key)
+    mono_now = time.monotonic()
+    with _availability_cache_lock:
+        entry = _availability_cache.get(cache_key)
+        if entry is not None:
+            cached_mono, cached_now, cached_payload = entry
+            if (mono_now - cached_mono < AVAILABILITY_CACHE_TTL_SECONDS
+                    and abs((n - cached_now).total_seconds()) < AVAILABILITY_CACHE_TTL_SECONDS):
+                return _materialize_availability(cached_payload, viewer_id, n)
+            _availability_cache.pop(cache_key, None)
+
     st = get_settings(conn)
     lead = n + timedelta(minutes=int(st['queue_lead_minutes']))
     setup = int(st['setup_minutes'])
@@ -909,15 +974,51 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                  local_n.replace(year=target_date.year, month=target_date.month, day=target_date.day,
                                  hour=0, minute=0, second=0, microsecond=0))
     day_lead = max(lead, day_start)
-    consoles_out = []
-    for c in eligible_consoles(conn, game['id']):
-        horizon = n + timedelta(days=st['booking_horizon_days'])
-        day_end = min(day_start + timedelta(days=1), horizon)
-        windows = conn.execute('''
-            select starts_at, ends_at from console_game_assignments
-            where console_id=%s and game_id=%s and status='active' and ends_at>%s
-            order by starts_at
-        ''', (c['id'], game['id'], n)).fetchall()
+    consoles = eligible_consoles(conn, game['id'])
+    windows_by_console: dict = {}
+    hours_by_console: dict = {}
+    queue_by_console: dict = {}
+    rates_by_console: dict = {}
+    if consoles:
+        console_ids = [c['id'] for c in consoles]
+        for w in conn.execute('''
+            select console_id, starts_at, ends_at from console_game_assignments
+            where console_id = any(%s) and game_id=%s and status='active' and ends_at>%s
+            order by console_id, starts_at
+        ''', (console_ids, game['id'], n)).fetchall():
+            windows_by_console.setdefault(w['console_id'], []).append(w)
+        for h in conn.execute(
+            'select console_id, weekday, opens_at, closes_at from console_operating_hours where console_id = any(%s)',
+            (console_ids,),
+        ).fetchall():
+            hours_by_console.setdefault(h['console_id'], []).append(h)
+        for q_row in conn.execute(
+            """select r.console_id, r.id, r.user_id, r.game_id, r.starts_at, r.ends_at, r.minutes, u.username,
+                      s.status='active' and s.contract_starts_at <= %s and s.contract_ends_at > %s as playing
+               from reservations r join users u on u.id=r.user_id
+               left join game_sessions s on s.reservation_id=r.id
+               where r.console_id = any(%s) and r.status in ('confirmed','active') and r.ends_at > %s
+               order by r.console_id, r.starts_at, r.id""",
+            (n, n, console_ids, n),
+        ).fetchall():
+            queue_by_console.setdefault(q_row['console_id'], []).append(q_row)
+        owner_cids = [c['id'] for c in consoles if c['owner_user_id'] is not None]
+        if offers and owner_cids:
+            for rate_row in conn.execute('''
+                select c.id as console_id, c.owner_user_id, r.min_minutes, r.max_minutes, r.rate_unit, r.rate_cents, r.paused
+                from consoles c left join owner_console_rates r on r.console_id=c.id where c.id = any(%s)
+            ''', (owner_cids,)).fetchall():
+                rates_by_console[rate_row['console_id']] = rate_row
+
+    cached_consoles = []
+    horizon = n + timedelta(days=st['booking_horizon_days'])
+    day_end = min(day_start + timedelta(days=1), horizon)
+    today_start, today_end = _today_bounds(n, horizon)
+    scheduled_lead = _ceil_minute(n + timedelta(minutes=int(st['scheduled_lead_minutes'])))
+    notice = 'Previsões dependem de reservas anteriores e de ajustes operacionais; o horário só é garantido após a confirmação do pagamento.'
+
+    for c in consoles:
+        windows = windows_by_console.get(c['id'], [])
         cur = next((w for w in windows if w['starts_at'] <= n), None)
         nxt = next((w for w in windows if w['starts_at'] > n), None)
         platform_rate = st['booking_rate_cents_per_minute'] and c['owner_user_id'] is None
@@ -925,9 +1026,7 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
         info = {'console_id': str(c['id']), 'console_name': c['name'], 'console_code': c['code'],
                 'owner_label': console_owner_label(c), 'messages': [],
                 'current_window': None, 'next_window': None, 'packages': []}
-        today_start, today_end = _today_bounds(n, horizon)
         info['scheduled_windows'] = []
-        scheduled_lead = _ceil_minute(n + timedelta(minutes=int(st['scheduled_lead_minutes'])))
         for window in windows:
             if window['starts_at'] >= today_end:
                 break
@@ -937,18 +1036,45 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
             if end - start >= timedelta(minutes=1):
                 info['scheduled_windows'].append({'starts_at': start.isoformat(), 'ends_at': end.isoformat()})
-        full_q = public_queue(conn, c['id'], viewer_id)
-        q = public_queue(conn, c['id'], viewer_id, game_id=game['id'])
-        info['queue'] = q
-        info['queue_size'] = len(q)
-        info['playing_now'] = next((x['username'] for x in full_q if x['status'] == 'playing'), None)
+
+        raw_q = queue_by_console.get(c['id'], [])
+        playing_seen = False
+        full_q_items: list[tuple[dict, str]] = []
+        game_q_items: list[tuple[dict, str]] = []
+        for i, qr in enumerate(raw_q, start=1):
+            q_status = 'playing' if qr['playing'] else 'next' if i == 1 or (i == 2 and playing_seen) else 'waiting'
+            playing_seen = playing_seen or bool(qr['playing'])
+            entry = {
+                'position': i,
+                'status': q_status,
+                'username': qr['username'],
+                'minutes': qr['minutes'],
+                'estimated_start_at': qr['starts_at'].isoformat(),
+                'estimated_end_at': qr['ends_at'].isoformat(),
+            }
+            uid_str = str(qr['user_id'])
+            full_q_items.append((entry, uid_str))
+            if str(qr['game_id']) == str(game['id']):
+                game_q_items.append((entry, uid_str))
+
+        hours = hours_by_console.get(c['id'], [])
+        console_busy: list[tuple[datetime, datetime]] | None = None
+
+        def get_busy() -> list[tuple[datetime, datetime]]:
+            nonlocal console_busy
+            if console_busy is None:
+                range_start = min(lead, day_lead)
+                range_end = max([horizon, *(w['ends_at'] for w in windows)]) + timedelta(minutes=setup) + bonus
+                console_busy = _busy(conn, c['id'], range_start, range_end)
+            return console_busy
+
         if cur:
             remaining = int((cur['ends_at'] - n).total_seconds() // 60)
             info['current_window'] = {'starts_at': cur['starts_at'].isoformat(), 'ends_at': cur['ends_at'].isoformat(),
                                       'remaining_minutes': remaining}
             info['messages'].append(f"{game['title']} disponível até {timeutil.fmt(cur['ends_at'])} (horário de Brasília).")
             info['messages'].append(f'Restam {timeutil.fmt_minutes(remaining)} para o encerramento da janela atual.')
-            longest = _longest_free(conn, c['id'], cur, setup, lead, maximum)
+            longest = _longest_free_from_data(c, cur, setup, lead, maximum, hours, get_busy())
             info['last_free_minutes'] = longest
             if remaining <= 120:
                 info['messages'].append(f"Atenção: o jogo ficará disponível somente até às {timeutil.fmt_time(cur['ends_at'])}.")
@@ -959,7 +1085,7 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
         if nxt:
             info['next_window'] = {'starts_at': nxt['starts_at'].isoformat(), 'ends_at': nxt['ends_at'].isoformat()}
             if not cur:
-                info['last_free_minutes'] = _longest_free(conn, c['id'], nxt, setup, lead, maximum)
+                info['last_free_minutes'] = _longest_free_from_data(c, nxt, setup, lead, maximum, hours, get_busy())
                 info['messages'].append(f"Próxima disponibilidade: {timeutil.fmt(nxt['starts_at'])}.")
         if platform_rate:
             longest = 0
@@ -971,14 +1097,12 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
                         continue
                     day_window = {'starts_at': max(window['starts_at'], day_start),
                                   'ends_at': min(window['ends_at'], day_end)}
-                    longest = _longest_free(conn, c['id'], day_window, setup, day_lead, maximum, longest, bonus)
+                    longest = _longest_free_from_data(c, day_window, setup, day_lead, maximum, hours, get_busy(), longest, bonus)
                     if longest == maximum:
                         break
             info['queue_max_minutes'] = longest
         # A disponibilidade usa os mesmos intervalos para todas as durações.
         queue_windows = []
-        window_busy = {}
-        hours = _hours(conn, c['id']) if offers else []
         for window in windows if offers and day_end > day_start else []:
             if window['starts_at'] >= day_end:
                 break
@@ -990,25 +1114,38 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
             start = _ceil_minute(max(start, day_lead))
             if start < end:
                 queue_windows.append((start, end))
-        owner_rate = _console_rate(conn, c['id']) if offers and c['owner_user_id'] is not None else None
+        owner_rate = rates_by_console.get(c['id']) if offers and c['owner_user_id'] is not None else None
+        busy_all = get_busy() if queue_windows else []
         for o in offers:
             minutes = o['minutes']
             start = None
             for a, b in queue_windows:
                 if b - a < timedelta(minutes=minutes):
                     continue
-                if (a, b) not in window_busy:
-                    window_busy[a, b] = _busy(conn, c['id'], a, b + timedelta(minutes=setup) + bonus)
-                start = _first_free_start(a, b, minutes, setup, bonus, hours, window_busy[a, b])
+                start = _first_free_start(a, b, minutes, setup, bonus, hours, busy_all)
                 if start is not None:
                     break
             pkg = (_owner_package(game, owner_rate, minutes) if owner_rate else
-                   resolve_package(conn, game, c['id'], c['platform_id'], minutes, start or n))
+                   resolve_package(conn, game, c['id'], c['platform_id'], minutes, start or n, check_rate=False))
             if not pkg:
                 continue
             info['packages'].append({'minutes': minutes, 'price_cents': pkg['price_cents'], 'fits': start is not None,
                                      'estimated_start_at': start.isoformat() if start else None,
                                      'estimated_end_at': (start + timedelta(minutes=minutes)).isoformat() if start else None})
-        consoles_out.append(info)
-    return {'server_time': n.isoformat(), 'consoles': consoles_out,
-            'notice': 'Previsões dependem de reservas anteriores e de ajustes operacionais; o horário só é garantido após a confirmação do pagamento.'}
+        cached_consoles.append({'info': info, 'full_q': full_q_items, 'game_q': game_q_items})
+
+    cached_payload = {'consoles': cached_consoles, 'notice': notice}
+    store_mono = time.monotonic()
+    with _availability_cache_lock:
+        if len(_availability_cache) >= _AVAILABILITY_CACHE_MAX_ENTRIES:
+            expired_keys = [
+                k for k, (cm, cn, _) in _availability_cache.items()
+                if (store_mono - cm >= AVAILABILITY_CACHE_TTL_SECONDS
+                    or abs((n - cn).total_seconds()) >= AVAILABILITY_CACHE_TTL_SECONDS)
+            ]
+            for k in expired_keys:
+                _availability_cache.pop(k, None)
+            if len(_availability_cache) >= _AVAILABILITY_CACHE_MAX_ENTRIES:
+                _availability_cache.clear()
+        _availability_cache[cache_key] = (store_mono, n, cached_payload)
+    return _materialize_availability(cached_payload, viewer_id, n)

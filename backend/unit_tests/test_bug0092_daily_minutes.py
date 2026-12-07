@@ -1,5 +1,8 @@
 """Reprodução e regressão do BUG-0092, sem banco, rede ou console físico."""
 import ast
+import copy
+import threading
+import time as _time
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -14,10 +17,14 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
     source = Path(__file__).parents[1] / 'app/services/scheduling.py'
     names = {'Slot', 'join_bonus', '_ceil_minute', '_within_hours', '_next_opening',
              '_first_free_start', 'earliest_in_window', '_today_bounds', 'find_slots', '_longest_free',
-             'availability_summary'}
+             'availability_summary', '_longest_free_from_data', '_materialize_availability', 'clear_availability_cache'}
+    cache_vars = {'AVAILABILITY_CACHE_TTL_SECONDS', '_AVAILABILITY_CACHE_MAX_ENTRIES',
+                  '_availability_cache_lock', '_availability_cache'}
     tree = ast.parse(source.read_text(encoding='utf-8'))
     nodes = [node for node in tree.body
-             if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
+             if (isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names)
+             or (isinstance(node, (ast.Assign, ast.AnnAssign))
+                 and (node.targets[0] if isinstance(node, ast.Assign) else node.target).id in cache_vars)]
     settings = dict(
         setup_minutes=0, join_bonus_seconds=0, queue_lead_minutes=0,
         scheduled_lead_minutes=15, booking_horizon_days=7,
@@ -28,6 +35,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
         owner_user_id=None, operating_starts_at=None, operating_ends_at=None,
     )
     ns = dict(
+        copy=copy, threading=threading, time=_time,
         date=date, datetime=datetime, timedelta=timedelta, dataclass=dataclass,
         MAX_PRICE_CENTS=2_147_483_647,
         timeutil=SimpleNamespace(
@@ -49,11 +57,15 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
     return ns, console
 
 
-def _conn(window: dict, console: dict):
+def _conn(window: dict, console: dict, hours=()):
     class Conn:
         def execute(self, sql, args):
             if 'from console_game_assignments' in sql:
-                return SimpleNamespace(fetchall=lambda: [window])
+                return SimpleNamespace(fetchall=lambda: [dict(window, console_id=console['id'])])
+            if 'from console_operating_hours' in sql:
+                return SimpleNamespace(fetchall=lambda: [dict(h, console_id=console['id']) for h in hours])
+            if 'from reservations r join users' in sql:
+                return SimpleNamespace(fetchall=lambda: [])
             if 'from consoles where id=' in sql:
                 return SimpleNamespace(fetchone=lambda: console)
             raise AssertionError(f'Consulta inesperada: {sql}')
@@ -70,7 +82,7 @@ def test_queue_refuses_duration_above_today_remaining():
     busy = [(now + timedelta(minutes=30), now + timedelta(hours=1))]
     ns, console = _load_engine(now, hours, busy)
 
-    slots = ns['find_slots'](_conn(window, console), 'game', 31, 'queue', consoles=[console], daily=True)
+    slots = ns['find_slots'](_conn(window, console, hours), 'game', 31, 'queue', consoles=[console], daily=True)
     assert not slots, (
         'Duração acima dos 30 minutos restantes de hoje foi transferida para '
         f'{slots[0].start.isoformat()}; cumprir o aceite exige restringir a fila.'
@@ -86,7 +98,7 @@ def test_queue_accepts_duration_within_today_remaining():
     busy = [(now + timedelta(minutes=30), now + timedelta(hours=1))]
     ns, console = _load_engine(now, hours, busy)
 
-    slots = ns['find_slots'](_conn(window, console), 'game', 30, 'queue', consoles=[console], daily=True)
+    slots = ns['find_slots'](_conn(window, console, hours), 'game', 30, 'queue', consoles=[console], daily=True)
     assert len(slots) == 1
     assert slots[0].start == now
     assert slots[0].end == now + timedelta(minutes=30)
@@ -101,7 +113,7 @@ def test_closed_day_returns_zero_minutes_and_no_slots():
              for day in range(7) if day != 3]
     ns, console = _load_engine(now, hours, [])
     game = dict(id='game', title='Jogo', min_minutes=1, max_minutes=480)
-    conn = _conn(window, console)
+    conn = _conn(window, console, hours)
 
     summary = ns['availability_summary'](conn, game, offers=[])
     assert summary['consoles'][0]['queue_max_minutes'] == 0
@@ -126,7 +138,7 @@ def test_availability_summary_respects_existing_reservation():
     ns, console = _load_engine(now, hours, busy)
     game = dict(id='game', title='Jogo', min_minutes=1, max_minutes=480)
 
-    summary = ns['availability_summary'](_conn(window, console), game, offers=[])
+    summary = ns['availability_summary'](_conn(window, console, hours), game, offers=[])
     assert summary['consoles'][0]['queue_max_minutes'] == 30
 
 
@@ -139,6 +151,6 @@ def test_horizon_search_still_finds_next_day_when_today_closed():
              for day in range(7) if day != 3]
     ns, console = _load_engine(now, hours, [])
 
-    slots = ns['find_slots'](_conn(window, console), 'game', 30, 'queue', consoles=[console])
+    slots = ns['find_slots'](_conn(window, console, hours), 'game', 30, 'queue', consoles=[console])
     assert len(slots) == 1
     assert slots[0].start == datetime(2026, 12, 3, 18, tzinfo=TZ)
