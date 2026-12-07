@@ -1,6 +1,6 @@
 """Perfis de permissão (telas liberadas) e visualização do portal do proprietário pelo superadministrador."""
 from app.core.db import tx
-from conftest import admin_api, login, make_user  # noqa: F401
+from conftest import enrollment_payload, admin_api, login, make_user  # noqa: F401
 
 
 def test_perfil_personalizado_limita_telas_do_usuario(world):
@@ -47,7 +47,7 @@ def test_superadmin_visualiza_portal_do_proprietario_somente_leitura(world):
     owner = make_user('dono_portal', roles=('owner',))
     api = login(owner)
     policy = api.get('/owner/terms').json()
-    assert api.post('/owner/enrollment', json={'policy_version_id': policy['id'], 'accepted': True}).status_code == 200
+    assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
     with tx() as conn:
         conn.execute('update consoles set owner_user_id=%s where id=%s', (owner['id'], world['console']['id']))
     assert sup.get('/owner/consoles').status_code == 422

@@ -4,7 +4,7 @@ from datetime import timedelta
 from app import worker
 from app.core.db import one, tx
 
-from conftest import admin_api, at, login, make_user, pay, reserve
+from conftest import enrollment_payload, admin_api, at, login, make_user, pay, reserve
 
 
 def _console_do_dono(world, owner, with_destination=True):
@@ -15,7 +15,7 @@ def _console_do_dono(world, owner, with_destination=True):
                         values (%s, 10, 60, 'minute', 100)""", (world['console']['id'],))
     api = login(owner)
     policy = api.get('/owner/terms').json()
-    api.post('/owner/enrollment', json={'policy_version_id': policy['id'], 'accepted': True})
+    api.post('/owner/enrollment', json=enrollment_payload(policy))
     if with_destination:
         assert api.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': 'dono@exemplo.com'}).status_code == 200
     return api
