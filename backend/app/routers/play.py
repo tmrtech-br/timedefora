@@ -36,7 +36,7 @@ def verified_user(p: Principal = Depends(current_user)) -> Principal:
 
 class ReservationIn(BaseModel):
     game_id: uuid.UUID
-    minutes: int = Field(ge=1, le=scheduling.MAX_RESERVATION_MINUTES)
+    minutes: int = Field(ge=10, le=scheduling.MAX_RESERVATION_MINUTES)
     mode: str = 'queue'
     start_at: datetime | None = None
     coupon_code: str | None = Field(default=None, max_length=30)

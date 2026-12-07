@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { MINIMUM_DURATION_MESSAGE, validBookingMinutes } from '@/lib/bookingDuration.mjs';
 import { CalendarRange, Clock3, Library, Pause, Pencil, Tag, Timer } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, Modal, StatusPill } from '@/components/ui';
 import { patch, post, put } from '@/lib/api';
@@ -86,6 +87,7 @@ function Price({ consoleId, value, pending, locked, approved, onSaved }: {
       e.preventDefault();
       const cents = Math.round(Number(reais.replace(',', '.')) * 100);
       void run(async () => {
+        if (!validBookingMinutes(rate.min_minutes)) throw new Error(MINIMUM_DURATION_MESSAGE);
         const r = await put<{ pending?: boolean }>(`/owner/consoles/${consoleId}/availability`, { ...rate, rate_cents: cents });
         setEditing(false); onSaved();
         return r;
@@ -95,7 +97,7 @@ function Price({ consoleId, value, pending, locked, approved, onSaved }: {
         <Field label="Preço (R$)"><input required inputMode="decimal" maxLength={10} value={reais} onChange={(e) => setReais(e.target.value.replace(/[^\d,.]/g, ''))} /></Field>
         <Field label="Cobrança"><select value={rate.rate_unit} onChange={(e) => setRate({ ...rate, rate_unit: e.target.value === 'hour' ? 'hour' : 'minute' })}>
           <option value="minute">Por minuto</option><option value="hour">Por hora</option></select></Field>
-        <Field label="Sessão mínima (min)"><input required type="number" min={1} max={480} value={rate.min_minutes} onChange={(e) => setRate({ ...rate, min_minutes: Number(e.target.value) })} /></Field>
+        <Field label="Sessão mínima (min)" error={!validBookingMinutes(rate.min_minutes) ? MINIMUM_DURATION_MESSAGE : undefined}><input required type="number" min={10} max={480} value={rate.min_minutes} onChange={(e) => setRate({ ...rate, min_minutes: Number(e.target.value) })} /></Field>
         <Field label="Sessão máxima (min)"><input required type="number" min={rate.min_minutes} max={480} value={rate.max_minutes} onChange={(e) => setRate({ ...rate, max_minutes: Number(e.target.value) })} /></Field>
       </div>
       <div className="row"><button className="btn primary" disabled={busy || locked}>Salvar preço</button>

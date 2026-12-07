@@ -16,6 +16,7 @@ from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
 from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
+from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
 from .core.security import consteq
 from .gamebridge import CONTRACT_VERSION
@@ -159,8 +160,13 @@ async def validation_error(request: Request, exc: RequestValidationError):
     fields = {}
     for e in exc.errors():
         loc = [str(x) for x in e['loc'] if x not in ('body', 'query', 'path')]
+        if (loc and loc[-1] in ('minutes', 'min_minutes')
+                and e['type'] == 'greater_than_equal' and e.get('ctx', {}).get('ge') == 10):
+            fields['.'.join(loc)] = MINIMUM_DURATION_MESSAGE
+            continue
         fields['.'.join(loc) or 'request'] = 'Valor inválido.' if e['type'] != 'missing' else 'Campo obrigatório.'
-    return JSONResponse({'detail': 'Verifique os dados enviados.', 'code': 'validation_error', 'fields': fields}, status_code=422)
+    detail = MINIMUM_DURATION_MESSAGE if MINIMUM_DURATION_MESSAGE in fields.values() else 'Verifique os dados enviados.'
+    return JSONResponse({'detail': detail, 'code': 'validation_error', 'fields': fields}, status_code=422)
 
 
 @app.exception_handler(CheckViolation)

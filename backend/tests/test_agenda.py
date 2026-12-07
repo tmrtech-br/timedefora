@@ -203,7 +203,7 @@ def test_horario_fixo_e_antecedencia(world, freeze):
 def test_preco_e_pacote_definidos_no_servidor(world, freeze):
     freeze(at(2, 8, 0))
     api = login(make_user())
-    assert reserve(api, world, 7).status_code == 422                           # pacote inexistente
+    assert reserve(api, world, 11).status_code == 422                          # pacote inexistente, acima do piso de 10
     r = reserve(api, world, 10, price_cents=1, total_cents=1)                   # campos extras ignorados
     assert r.status_code == 201 and r.json()['total_cents'] == 3000
 
@@ -284,8 +284,8 @@ def test_reserva_por_minuto_usa_janela_e_tarifa_do_servidor(world, freeze):
     api = login(make_user())
     detail = api.get('/catalog/games/gta-vi').json()
     assert detail['availability']['consoles'][0]['last_free_minutes'] == 5640
-    one_minute = api.get('/catalog/games/gta-vi/quote', params={'minutes': 1}).json()
-    assert one_minute['price_cents'] == 100
+    ten_minutes = api.get('/catalog/games/gta-vi/quote', params={'minutes': 10}).json()
+    assert ten_minutes['price_cents'] == 1000
     quote = api.get('/catalog/games/gta-vi/quote', params={
         'minutes': 840, 'mode': 'scheduled', 'start_at': start.isoformat(),
     }).json()

@@ -24,7 +24,7 @@ export default function Pricing() {
       {deletion.dialog}
       <section className="card stack"><h2>Pacotes</h2><NewRecord title="Novo pacote">{(close) => <><div className="grid3">
         <Field label="Nome"><input value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} /></Field>
-        <Field label="Minutos" hint={pkgGame ? `${pkgGame.min_minutes} a ${pkgGame.max_minutes} (limite do jogo)` : '5 a 480'}><input type="number" min={5} max={480} value={p.minutes} onChange={(e) => setP({ ...p, minutes: Number(e.target.value) })} /></Field>
+        <Field label="Minutos" hint={pkgGame ? `${Math.max(10, pkgGame.min_minutes)} a ${pkgGame.max_minutes} (limite do jogo)` : '10 a 480'}><input type="number" min={10} max={480} value={p.minutes} onChange={(e) => setP({ ...p, minutes: Number(e.target.value) })} /></Field>
         <Field label="Preço (R$)"><input maxLength={10} inputMode="decimal" value={p.price} onChange={(e) => setP({ ...p, price: e.target.value.replace(/[^\d.,]/g, '') })} /></Field>
         <Field label="Jogo (opcional)"><select value={p.game_id} onChange={(e) => setP({ ...p, game_id: e.target.value })}><option value="">Todos</option>{games?.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></Field>
         <Field label="Plataforma (opcional)"><select value={p.platform_code} onChange={(e) => setP({ ...p, platform_code: e.target.value })}><option value="">Todas</option>{['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'].map((x) => <option key={x}>{x}</option>)}</select></Field>
@@ -35,7 +35,7 @@ export default function Pricing() {
         <button className="btn primary" onClick={() => run(async () => {
           const price = Number(p.price.replace(',', '.'));
           need(p.name.trim().length >= 2, 'Informe o nome do pacote (mínimo 2 caracteres).');
-          need(Number.isInteger(p.minutes) && p.minutes >= 5 && p.minutes <= 480, 'Minutos devem estar entre 5 e 480.');
+          need(Number.isInteger(p.minutes) && p.minutes >= 10 && p.minutes <= 480, 'Minutos devem estar entre 10 e 480.');
           need(!pkgGame || (p.minutes >= pkgGame.min_minutes && p.minutes <= pkgGame.max_minutes),
             `${pkgGame?.title} aceita de ${pkgGame?.min_minutes} a ${pkgGame?.max_minutes} minutos; fora disso o pacote não aparece no site.`);
           need(p.price.trim() !== '' && Number.isFinite(price) && price >= 0, 'Informe um preço válido (não pode ser negativo).');

@@ -343,7 +343,7 @@ class GameDraftIn(admin.GameIn):
 def _game_metadata(body: GameDraftIn) -> dict:
     if len(body.title.strip()) < 2:
         raise unprocessable('invalid_title', 'Informe o título do jogo.')
-    if (body.slug and not admin.SLUG_RE.fullmatch(body.slug)) or not 1 <= body.min_minutes <= body.max_minutes <= 480:
+    if (body.slug and not admin.SLUG_RE.fullmatch(body.slug)) or not 10 <= body.min_minutes <= body.max_minutes <= 480:
         raise unprocessable('invalid_game', 'Verifique o slug e o intervalo de duração do jogo.')
     metadata = body.model_dump(include=admin.OWNER_GAME_METADATA)
     if metadata['age_rating'] not in (None, 'L', '10', '12', '14', '16', '18'):
@@ -450,7 +450,7 @@ def create_game_draft(console_id: UUID, body: GameDraftIn, p: Principal = Depend
 
 
 class RateIn(BaseModel):
-    min_minutes: int = Field(ge=1, le=480)
+    min_minutes: int = Field(ge=10, le=480)
     max_minutes: int = Field(ge=1, le=480)
     rate_unit: Literal['minute', 'hour']
     rate_cents: int = Field(ge=1, le=1_000_000)
