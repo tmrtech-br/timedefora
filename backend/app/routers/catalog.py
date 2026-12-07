@@ -201,6 +201,7 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
         if duration_limit and mode == 'scheduled':
             # A duração é contínua até a primeira reserva, bloqueio ou fechamento (cálculo direto: era lento).
             return {'start_at': start_at, 'max_minutes': scheduling.max_scheduled_minutes(conn, g['id'], s), 'timezone': str(timeutil.TZ)}
+        scheduling.validate_booking_minutes(minutes)
         slots = scheduling.find_slots(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue'))
         if not slots:
             return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue')), 'timezone': str(timeutil.TZ)}

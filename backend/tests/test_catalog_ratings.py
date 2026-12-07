@@ -7,8 +7,8 @@ from conftest import Api, admin_api, at, login, make_user
 
 
 def _seed_session(conn, *, user_id, game_id, console_id, assignment_id, idx: int, ended: bool = True) -> str:
-    start = at(2, 8) + timedelta(minutes=idx * 5)
-    end = start + timedelta(minutes=5)
+    start = at(2, 8) + timedelta(minutes=idx * 10)
+    end = start + timedelta(minutes=10)
     res = insert(conn, 'reservations', {
         'user_id': user_id,
         'game_id': game_id,
@@ -17,7 +17,7 @@ def _seed_session(conn, *, user_id, game_id, console_id, assignment_id, idx: int
         'code': f'RAT-{idx:04d}',
         'mode': 'scheduled',
         'status': 'completed' if ended else 'active',
-        'minutes': 5,
+        'minutes': 10,
         'starts_at': start,
         'ends_at': end,
         'blocked_until': end,
@@ -34,7 +34,7 @@ def _seed_session(conn, *, user_id, game_id, console_id, assignment_id, idx: int
         'contract_ends_at': end,
         'end_reason': 'time_up' if ended else None,
         'ended_at': end if ended else None,
-        'seconds_used': 300 if ended else 0,
+        'seconds_used': 600 if ended else 0,
         'input_device': 'gamepad',
         'adapter_method': 'simulated',
     })

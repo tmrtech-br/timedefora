@@ -203,7 +203,7 @@ def test_horario_fixo_e_antecedencia(world, freeze):
 def test_preco_e_pacote_definidos_no_servidor(world, freeze):
     freeze(at(2, 8, 0))
     api = login(make_user())
-    assert reserve(api, world, 7).status_code == 422                           # pacote inexistente
+    assert reserve(api, world, 11).status_code == 422                          # pacote inexistente, acima do piso de 10
     r = reserve(api, world, 10, price_cents=1, total_cents=1)                   # campos extras ignorados
     assert r.status_code == 201 and r.json()['total_cents'] == 3000
 

@@ -163,7 +163,7 @@ class GameIn(BaseModel):
     release_date: date | None = None
     requirements: str = ''
     status: str = 'draft'
-    min_minutes: int = Field(default=10, ge=1)
+    min_minutes: int = Field(default=10, ge=10)
     max_minutes: int = Field(default=120, ge=1)
     featured_manual: bool = False
     featured_rank: int | None = None
@@ -263,6 +263,7 @@ def decide_owner_game_change(gid: uuid.UUID, body: OwnerGameDecisionIn, p: Princ
             if g['status'] != 'published' or _owner_game_snapshot(conn, g) != r['before_data']:
                 raise conflict('game_changed', 'O cadastro aprovado mudou. O proprietário precisa reenviar a edição.')
             data = {k: v for k, v in r['after_data'].items() if k in OWNER_GAME_METADATA}
+            scheduling.validate_booking_minutes(data.get('min_minutes', g['min_minutes']))
             update(conn, 'games', gid, {**data, 'updated_by': p.user_id})
             _set_game_relations(conn, gid, None, r['after_data']['genres'])
         status = 'approved' if body.approve else 'rejected'
@@ -339,6 +340,7 @@ def patch_game(gid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
         if not g:
             raise not_found()
         low = body.get('min_minutes', g['min_minutes'])
+        scheduling.validate_booking_minutes(low)
         high = body.get('max_minutes', g['max_minutes'])
         if type(low) is not int or type(high) is not int or not 1 <= low <= high:
             raise unprocessable('validation_error', 'Informe durações inteiras positivas, com a máxima igual ou maior que a mínima.')
@@ -1753,7 +1755,7 @@ def _must_be_future(v: datetime | None) -> datetime | None:
 
 class PackageIn(BaseModel):
     name: str = Field(min_length=2, max_length=60)
-    minutes: int = Field(ge=5, le=480)
+    minutes: int = Field(ge=10, le=480)
     price_cents: int = Field(ge=0, le=1_000_000)
     game_id: uuid.UUID | None = None
     console_id: uuid.UUID | None = None
@@ -1821,7 +1823,7 @@ class CouponIn(BaseModel):
     discount_value: int = Field(gt=0)
     max_redemptions: int | None = Field(default=None, ge=1)
     per_user_limit: int = Field(default=1, ge=1)
-    min_minutes: int | None = Field(default=None, ge=1)
+    min_minutes: int | None = Field(default=None, ge=10)
     game_id: uuid.UUID | None = None
     valid_from: datetime | None = None
     valid_until: datetime | None = None
@@ -3059,6 +3061,7 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
                     raise conflict('psn_label_taken', 'Já existe uma conta PSN com esse nome neste agente. Peça ao proprietário para renomear.')
             rate = (c['owner_pending'] or {}).get('rate')
             if rate:
+                scheduling.validate_booking_minutes(rate['min_minutes'])
                 conn.execute('''insert into owner_console_rates(console_id, min_minutes, max_minutes, rate_unit, rate_cents)
                                 values (%s,%s,%s,%s,%s) on conflict (console_id) do update set min_minutes=excluded.min_minutes,
                                 max_minutes=excluded.max_minutes, rate_unit=excluded.rate_unit, rate_cents=excluded.rate_cents''',

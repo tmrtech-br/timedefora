@@ -65,7 +65,7 @@ export function GameRegistrationFields({ f, set, owner = false, identityLocked =
           <Field label="Gêneros (separados por vírgula)"><input maxLength={200} value={String(f.genres)} onChange={(e) => set('genres', e.target.value)} /></Field>
           <Field label="Classificação etária"><select value={String(f.age_rating)} onChange={(e) => set('age_rating', e.target.value)}><option value="">—</option>{['L', '10', '12', '14', '16', '18'].map((x) => <option key={x}>{x}</option>)}</select></Field>
           <DateFilter label="Lançamento" value={String(f.release_date)} onChange={(value) => set('release_date', value)} />
-          <Field label="Duração mínima (min)"><input type="number" min={1} step={1} value={String(f.min_minutes)} onChange={(e) => set('min_minutes', e.target.value.replace(/^-/, ''))} /></Field>
+          <Field label="Duração mínima (min)" error={Number(f.min_minutes) < 10 ? 'A duração mínima é de 10 minutos.' : undefined}><input type="number" min={10} step={1} value={String(f.min_minutes)} onChange={(e) => set('min_minutes', e.target.value.replace(/^-/, ''))} /></Field>
           <Field label="Duração máxima (min)"><input type="number" min={1} step={1} value={String(f.max_minutes)} onChange={(e) => set('max_minutes', e.target.value.replace(/^-/, ''))} /></Field>
         </div>
         <Field label="Descrição"><textarea maxLength={5000} value={String(f.description)} onChange={(e) => set('description', e.target.value)} /></Field>
@@ -156,7 +156,7 @@ export default function Games() {
           <button className="btn primary" disabled={busy} onClick={() => run(async () => {
             need((f.platform_codes as string[]).length, 'Marque pelo menos uma plataforma.');
             const body = gameRegistrationBody(f);
-            need(Number.isInteger(body.min_minutes) && Number.isInteger(body.max_minutes) && body.min_minutes > 0 && body.max_minutes >= body.min_minutes,
+            need(Number.isInteger(body.min_minutes) && Number.isInteger(body.max_minutes) && body.min_minutes >= 10 && body.max_minutes >= body.min_minutes,
               'Use minutos inteiros positivos. A duração máxima deve ser igual ou maior que a mínima.');
             if (editing) await patch(`/admin/games/${editing}`, body);
             else await post('/admin/games', body);

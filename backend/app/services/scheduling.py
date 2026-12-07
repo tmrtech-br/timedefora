@@ -15,6 +15,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ..config import settings as app_settings
+from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_minutes
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
@@ -468,6 +469,8 @@ def _owner_package(game, rate, minutes):
 
 
 def resolve_package(conn, game: dict, console_id, platform_id, minutes: int, at: datetime) -> dict | None:
+    if minutes < MINIMUM_BOOKING_MINUTES:
+        return None
     rate = _console_rate(conn, console_id)
     if rate and rate['owner_user_id'] is not None:
         return _owner_package(game, rate, minutes)
@@ -498,14 +501,14 @@ def offered_minutes(conn, game: dict) -> list[dict]:
            where active and (game_id is null or game_id=%s) and minutes between %s and %s
              and (valid_from is null or valid_from <= %s) and (valid_until is null or valid_until > %s)
            group by minutes order by minutes""",
-        (game['id'], game['min_minutes'], game['max_minutes'], n, n)).fetchall()
+        (game['id'], max(MINIMUM_BOOKING_MINUTES, game['min_minutes']), game['max_minutes'], n, n)).fetchall()
     offers = {r['minutes']: dict(r) for r in rows}
     owner_rates = conn.execute('''
         select min_minutes, max_minutes, rate_unit, rate_cents from owner_console_rates
         where not paused and console_id=any(%s)
     ''', ([console['id'] for console in eligible_consoles(conn, game['id'])],)).fetchall()
     for rate in owner_rates:
-        low = max(game['min_minutes'], rate['min_minutes'])
+        low = max(MINIMUM_BOOKING_MINUTES, game['min_minutes'], rate['min_minutes'])
         high = min(game['max_minutes'], rate['max_minutes'], 480)
         if low > high:
             continue
@@ -548,6 +551,7 @@ def _code() -> str:
 def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetime | None, coupon_code: str | None,
                        accept_policy: bool, console_id=None, ip: str | None = None, conn=None,
                        target_date: date | None = None) -> dict:
+    validate_booking_minutes(minutes)
     if mode not in ('queue', 'scheduled'):
         raise unprocessable('validation_error', 'Modo de reserva inválido.')
     if mode == 'scheduled':
