@@ -35,7 +35,8 @@
 .starVisual { position: relative; display: inline-flex; width: 32px; height: 32px; color: var(--muted); pointer-events: none; }
 .starVisual svg[data-on='true'], .readonly svg[data-on='true'] { color: var(--amber); fill: currentColor; }
 .halfStar { position: relative; display: inline-flex; flex-shrink: 0; }
-.halfFill { position: absolute; inset: 0 auto 0 0; width: 50%; overflow: hidden; display: inline-flex; }
+.halfFill { position: absolute; inset: 0; display: inline-flex; }
+.halfFill svg { flex-shrink: 0; clip-path: inset(0 50% 0 0); }
 .stars p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .comment { display: grid; gap: 6px; width: 100%; text-align: start; font-size: 13.5px; }
 .comment textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel); color: inherit; font: inherit; resize: vertical; }
