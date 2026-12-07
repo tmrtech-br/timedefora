@@ -40,7 +40,7 @@ def test_frases_longas_do_jogo_com_palavras_de_alerta_nao_bloqueiam(observe, fra
     assert observe([frase, 'Uso remoto conectado.']).title_id == 'PPSA12345'
 
 
-@pytest.mark.parametrize('titulo', ['Aviso', 'Atenção', 'Warning', 'Aviso!']  # 'Erro' sozinho é erro do jogo e passa (BUG-0095))
+@pytest.mark.parametrize('titulo', ['Aviso', 'Atenção', 'Warning', 'Aviso!'])  # 'Erro' sozinho é erro do jogo e passa (BUG-0095)
 def test_titulo_curto_de_dialogo_de_sistema_continua_bloqueando(observe, titulo):
     assert observe([titulo, 'OK', 'Uso remoto conectado.']) is None
 
