@@ -211,10 +211,14 @@ function touch() {
   const react = {
     useRef: value => { const ref = { current: value }; refs.push(ref); return ref; },
     useEffect: callback => effects.push(callback),
+    useState: value => [value, () => {}],
+    useCallback: fn => fn,
   };
   const jsx = (type, props) => ({ type, props });
   const module = load('components/TouchGamepad.tsx', { window, navigator: {}, Event }, {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
+    'lucide-react': { Mic: () => null, MicOff: () => null, X: () => null },
+    '@/lib/stick-curve': load('lib/stick-curve.ts'),
   });
   const sent = [];
   const send = c => sent.push(c);
