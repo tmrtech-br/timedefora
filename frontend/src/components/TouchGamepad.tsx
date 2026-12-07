@@ -1,13 +1,44 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, X } from 'lucide-react';
 import type { InputCommand } from '@/lib/gamebridge';
+import { mapStickAxes } from '@/lib/stick-curve';
 
 /**
- * Controle na tela para celular/tablet (estilo dos jogos mobile): gatilhos em cima, direcional à esquerda, botões
- * de ação à direita, analógicos embaixo e Share/Options na barra. Multitoque: cada dedo controla um botão.
- * Os comandos são os mesmos do controle físico (validados no servidor; PS/Touchpad continuam bloqueados).
+ * Controle na tela para celular/tablet no layout PS Remote Play:
+ * L2/L1 no canto superior esquerdo, R2/R1 no canto superior direito, D-pad à esquerda,
+ * △/□/○/✕ em losango à direita, analógicos translúcidos com L3/R3 dedicados e barra inferior discreta.
+ * Os comandos são os mesmos do controle físico (validados no servidor; Share/PS/Touchpad bloqueados).
  */
 type Send = (c: InputCommand) => void;
+type L3R3Name = 'l3' | 'r3';
+type L3R3Mode = 'hold' | 'toggle';
+type L3R3Modes = Record<L3R3Name, L3R3Mode>;
+
+const L3R3_MODE_KEY = 'tg-l3r3-mode';
+const DEFAULT_L3R3_MODES: L3R3Modes = { l3: 'hold', r3: 'hold' };
+
+function loadL3R3Modes(): L3R3Modes {
+  try {
+    const raw = localStorage.getItem(L3R3_MODE_KEY);
+    if (!raw) return DEFAULT_L3R3_MODES;
+    const parsed = JSON.parse(raw) as Partial<L3R3Modes>;
+    return {
+      l3: parsed.l3 === 'toggle' ? 'toggle' : 'hold',
+      r3: parsed.r3 === 'toggle' ? 'toggle' : 'hold',
+    };
+  } catch {
+    return DEFAULT_L3R3_MODES;
+  }
+}
+
+function saveL3R3Modes(modes: L3R3Modes): void {
+  try {
+    localStorage.setItem(L3R3_MODE_KEY, JSON.stringify(modes));
+  } catch {
+    /* armazenamento indisponível */
+  }
+}
 
 function Btn({ name, label, className, send }: { name: string; label: string; className: string; send: Send }) {
   const down = useRef(false);
@@ -34,6 +65,84 @@ function Btn({ name, label, className, send }: { name: string; label: string; cl
   );
 }
 
+function L3R3Btn({
+  name,
+  label,
+  mode,
+  onToggleMode,
+  send,
+}: {
+  name: L3R3Name;
+  label: string;
+  mode: L3R3Mode;
+  onToggleMode: () => void;
+  send: Send;
+}) {
+  const [active, setActive] = useState(false);
+  const activeRef = useRef(false);
+  const pointer = useRef<number | null>(null);
+
+  const setPressed = useCallback((next: boolean) => {
+    if (activeRef.current === next) return;
+    activeRef.current = next;
+    setActive(next);
+    if (next && navigator.vibrate) navigator.vibrate(8);
+    send({ type: 'button', name, pressed: next });
+  }, [name, send]);
+
+  useEffect(() => {
+    if (mode === 'hold' && activeRef.current) setPressed(false);
+  }, [mode, setPressed]);
+
+  useEffect(() => {
+    const release = () => { pointer.current = null; setPressed(false); };
+    window.addEventListener('locaplay-input-reset', release);
+    return () => { window.removeEventListener('locaplay-input-reset', release); release(); };
+  }, [setPressed]);
+
+  const releasePointer = (id: number) => {
+    if (pointer.current !== id) return;
+    pointer.current = null;
+    if (mode === 'hold') setPressed(false);
+  };
+
+  return (
+    <div className={`tg-l3r3-wrap tg-l3r3-${name}`}>
+      <button
+        type="button"
+        className={`tg-btn tg-l3r3${active ? ' tg-active' : ''}`}
+        aria-label={label}
+        aria-pressed={active}
+        data-mode={mode}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          if (pointer.current !== null) return;
+          pointer.current = e.pointerId;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setPressed(mode === 'toggle' ? !activeRef.current : true);
+        }}
+        onPointerUp={(e) => releasePointer(e.pointerId)}
+        onPointerCancel={(e) => releasePointer(e.pointerId)}
+        onLostPointerCapture={(e) => releasePointer(e.pointerId)}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {label}
+      </button>
+      <button
+        type="button"
+        className="tg-l3r3-mode"
+        data-mode={mode}
+        aria-label={`Modo ${label}: ${mode === 'hold' ? 'Segurar' : 'Alternar'}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={onToggleMode}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {mode === 'hold' ? 'SEG' : 'ALT'}
+      </button>
+    </div>
+  );
+}
+
 function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
   const base = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
@@ -47,10 +156,11 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
     let dx = (clientX - (r.left + radius)) / radius, dy = (clientY - (r.top + radius)) / radius;
     const len = Math.hypot(dx, dy);
     if (len > 1) { dx /= len; dy /= len; }
-    if (knob.current) knob.current.style.transform = `translate(${dx * radius * 0.6}px, ${dy * radius * 0.6}px)`;
+    if (knob.current) knob.current.style.transform = `translate(${dx * radius * 0.56}px, ${dy * radius * 0.56}px)`;
+    const [vx, vy] = mapStickAxes(side, dx, dy);
     // O transporte consolida os eixos; sempre guardar inclusive a última amostra.
-    send({ type: 'axis', name: axes[0], value: Math.round(dx * 100) / 100 });
-    send({ type: 'axis', name: axes[1], value: Math.round(dy * 100) / 100 });
+    send({ type: 'axis', name: axes[0], value: vx });
+    send({ type: 'axis', name: axes[1], value: vy });
   }
   function release() {
     pointer.current = null;
@@ -74,11 +184,42 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
   );
 }
 
-export default function TouchGamepad({ send, shareOn }: { send: Send; shareOn: boolean }) {
+export default function TouchGamepad({
+  send,
+  muted = true,
+  onToggleSound,
+  onClose,
+}: {
+  send: Send;
+  shareOn?: boolean;
+  muted?: boolean;
+  onToggleSound?: () => void;
+  onClose?: () => void;
+}) {
+  const [modes, setModes] = useState<L3R3Modes>(DEFAULT_L3R3_MODES);
+
+  useEffect(() => {
+    setModes(loadL3R3Modes());
+  }, []);
+
+  const toggleMode = useCallback((name: L3R3Name) => {
+    setModes((prev) => {
+      const next: L3R3Modes = { ...prev, [name]: prev[name] === 'hold' ? 'toggle' : 'hold' };
+      saveL3R3Modes(next);
+      return next;
+    });
+  }, []);
+
   return (
     <div className="touch-gamepad" aria-label="Controle na tela">
-      <div className="tg-shoulders tg-left"><Btn name="l2" label="L2" className="tg-trigger" send={send} /><Btn name="l1" label="L1" className="tg-trigger" send={send} /></div>
-      <div className="tg-shoulders tg-right"><Btn name="r2" label="R2" className="tg-trigger" send={send} /><Btn name="r1" label="R1" className="tg-trigger" send={send} /></div>
+      <div className="tg-shoulders tg-left">
+        <Btn name="l2" label="L2" className="tg-trigger" send={send} />
+        <Btn name="l1" label="L1" className="tg-trigger" send={send} />
+      </div>
+      <div className="tg-shoulders tg-right">
+        <Btn name="r2" label="R2" className="tg-trigger" send={send} />
+        <Btn name="r1" label="R1" className="tg-trigger" send={send} />
+      </div>
       <div className="tg-dpad">
         <Btn name="dpad_up" label="▲" className="tg-up" send={send} />
         <Btn name="dpad_left" label="◀" className="tg-left-btn" send={send} />
@@ -91,13 +232,34 @@ export default function TouchGamepad({ send, shareOn }: { send: Send; shareOn: b
         <Btn name="circle" label="○" className="tg-circle" send={send} />
         <Btn name="cross" label="✕" className="tg-cross" send={send} />
       </div>
-      <Stick side="left" send={send} />
-      <Stick side="right" send={send} />
+      <div className="tg-stick-unit tg-stick-unit-left">
+        <Stick side="left" send={send} />
+        <L3R3Btn name="l3" label="L3" mode={modes.l3} onToggleMode={() => toggleMode('l3')} send={send} />
+      </div>
+      <div className="tg-stick-unit tg-stick-unit-right">
+        <L3R3Btn name="r3" label="R3" mode={modes.r3} onToggleMode={() => toggleMode('r3')} send={send} />
+        <Stick side="right" send={send} />
+      </div>
       <div className="tg-bar">
-        {shareOn && <Btn name="share" label="SHARE" className="tg-small" send={send} />}
-        <Btn name="l3" label="L3" className="tg-small" send={send} />
-        <Btn name="r3" label="R3" className="tg-small" send={send} />
-        <Btn name="options" label="OPTIONS" className="tg-small" send={send} />
+        <button
+          type="button"
+          className={`tg-bar-btn${muted ? '' : ' tg-bar-btn-on'}`}
+          aria-label={muted ? 'Ativar microfone/áudio' : 'Silenciar microfone/áudio'}
+          aria-pressed={!muted}
+          onClick={onToggleSound}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {muted ? <MicOff size={16} aria-hidden /> : <Mic size={16} aria-hidden />}
+        </button>
+        <button
+          type="button"
+          className="tg-bar-btn"
+          aria-label="Fechar controle"
+          onClick={onClose}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <X size={16} aria-hidden />
+        </button>
       </div>
     </div>
   );

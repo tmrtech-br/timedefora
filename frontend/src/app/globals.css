@@ -924,31 +924,41 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   .admin-grid-collapsed .admin-nav { gap: 4px; }
 }
 
-/* ---- Controle na tela (celular/tablet), no estilo dos jogos mobile ---- */
-.touch-gamepad { position: absolute; inset: 0; z-index: 5; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* ---- Controle na tela (celular/tablet), layout PS Remote Play ---- */
+.touch-gamepad { position: absolute; inset: 0; z-index: 5; background: transparent; overflow: hidden; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 .touch-gamepad > * { pointer-events: auto; }
-.tg-btn { display: grid; place-items: center; border: 1.5px solid rgba(255, 255, 255, .5); background: rgba(255, 255, 255, .1);
-  color: #fff; font-weight: 700; backdrop-filter: blur(2px); -webkit-tap-highlight-color: transparent; touch-action: none; padding: 0; }
-.tg-btn:active { background: rgba(177, 60, 255, .55); border-color: #fff; }
-.tg-shoulders { position: absolute; top: 3%; display: flex; flex-direction: column; gap: 6px; }
-.tg-shoulders.tg-left { left: 3%; } .tg-shoulders.tg-right { right: 3%; }
-.tg-trigger { width: clamp(46px, 14vh, 70px); height: clamp(28px, 8.5vh, 40px); border-radius: 12px; font-size: 13px; }
-.tg-dpad { position: absolute; left: 3%; bottom: 27%; width: clamp(92px, 30vh, 150px); aspect-ratio: 1; display: grid;
+.tg-btn { display: grid; place-items: center; border: 1.5px solid rgba(255, 255, 255, .42); background: rgba(12, 14, 24, .24);
+  color: rgba(255, 255, 255, .92); font-weight: 700; backdrop-filter: blur(3px); -webkit-tap-highlight-color: transparent; touch-action: none; padding: 0; cursor: pointer; }
+.tg-btn:active, .tg-btn.tg-active { background: rgba(177, 60, 255, .48); border-color: #fff; box-shadow: 0 0 10px rgba(177, 60, 255, .45); }
+.tg-shoulders { position: absolute; top: max(8px, 3%); display: flex; flex-direction: column; gap: 6px; }
+.tg-shoulders.tg-left { left: max(8px, 2.5%); } .tg-shoulders.tg-right { right: max(8px, 2.5%); }
+.tg-trigger { width: clamp(48px, 13vw, 68px); height: clamp(28px, 8vh, 38px); border-radius: 12px; font-size: 12px; letter-spacing: .4px; }
+.tg-dpad { position: absolute; left: max(10px, 2.5%); bottom: 32%; width: clamp(84px, 27vh, 138px); aspect-ratio: 1; display: grid;
   grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr; gap: 3px; }
-.tg-dpad .tg-btn { border-radius: 10px; font-size: 15px; }
+.tg-dpad .tg-btn { border-radius: 9px; font-size: 14px; }
 .tg-up { grid-area: 1 / 2; } .tg-left-btn { grid-area: 2 / 1; } .tg-right-btn { grid-area: 2 / 3; } .tg-down { grid-area: 3 / 2; }
-.tg-face { position: absolute; right: 3%; bottom: 27%; width: clamp(100px, 32vh, 160px); aspect-ratio: 1; display: grid;
-  grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr; }
-.tg-face .tg-btn { border-radius: 50%; font-size: clamp(15px, 5vh, 24px); }
+.tg-face { position: absolute; right: max(10px, 2.5%); bottom: 32%; width: clamp(88px, 29vh, 144px); aspect-ratio: 1; display: grid;
+  grid-template: 1fr 1fr 1fr / 1fr 1fr 1fr; gap: 2px; }
+.tg-face .tg-btn { border-radius: 50%; font-size: clamp(14px, 4.5vh, 22px); }
 .tg-triangle { grid-area: 1 / 2; color: #6ee7c8; } .tg-square { grid-area: 2 / 1; color: #f0a6e8; }
 .tg-circle { grid-area: 2 / 3; color: #ff8a8a; } .tg-cross { grid-area: 3 / 2; color: #8fb4ff; }
-.tg-stick { position: absolute; bottom: 3%; width: clamp(76px, 25vh, 120px); aspect-ratio: 1; border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); display: grid; place-items: center; touch-action: none; }
-.tg-stick-left { left: 24%; } .tg-stick-right { right: 24%; }
-.tg-knob { width: 46%; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 255, 255, .45); border: 1.5px solid #fff; pointer-events: none; }
-.tg-bar { position: absolute; top: 4%; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
-.tg-small { height: clamp(24px, 7vh, 30px); padding: 0 10px; border-radius: 14px; font-size: 10px; letter-spacing: .5px; }
-.tg-exit { position: absolute; top: calc(3% + clamp(24px, 7vh, 30px) + 8px); left: 50%; transform: translateX(-50%); z-index: 6; width: 34px; height: 34px; border-radius: 50%;
+.tg-stick-unit { position: absolute; bottom: max(46px, 12%); display: flex; align-items: center; gap: 6px; touch-action: none; }
+.tg-stick-unit-left { left: 19%; } .tg-stick-unit-right { right: 19%; }
+.tg-stick { position: relative; width: clamp(64px, 21vh, 108px); aspect-ratio: 1; border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); display: grid; place-items: center; touch-action: none; flex-shrink: 0; }
+.tg-knob { width: 46%; aspect-ratio: 1; border-radius: 50%; background: rgba(255, 255, 255, .32); border: 1.5px solid rgba(255, 255, 255, .85); pointer-events: none; }
+.tg-l3r3-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; touch-action: none; }
+.tg-l3r3 { min-width: 44px; min-height: 44px; width: 44px; height: 44px; border-radius: 50%; font-size: 12px; letter-spacing: .3px; }
+.tg-l3r3-mode { min-width: 34px; height: 18px; padding: 0 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .35);
+  background: rgba(12, 14, 24, .45); color: rgba(255, 255, 255, .82); font-size: 9px; font-weight: 700; letter-spacing: .5px;
+  line-height: 1; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.tg-l3r3-mode[data-mode="toggle"] { border-color: rgba(199, 144, 252, .8); background: rgba(120, 45, 205, .45); color: #fff; }
+.tg-bar { position: absolute; bottom: max(8px, 2.5%); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(10, 12, 20, .35); backdrop-filter: blur(4px); }
+.tg-bar-btn { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .28);
+  background: rgba(255, 255, 255, .08); color: rgba(255, 255, 255, .88); cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.tg-bar-btn-on { border-color: rgba(110, 231, 200, .75); background: rgba(40, 202, 114, .22); color: #b7f7d8; }
+.tg-exit { position: absolute; bottom: max(8px, 2.5%); left: 50%; transform: translateX(-50%); z-index: 6; width: 34px; height: 34px; border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .5); color: #fff; }
 /* Tela cheia no celular: o jogo ocupa a tela inteira (inclusive no iPhone, que não deixa um <div> entrar em tela cheia). */
 .play-area.mobile-full { position: fixed; inset: 0; z-index: 1000; background: #000; padding: 0; gap: 0; grid-template-columns: 1fr !important; }
@@ -964,8 +974,13 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 @media (orientation: portrait) {
   .play-area.mobile-full { grid-template-rows: auto minmax(0, 1fr); }
   .play-area.mobile-full .player { height: 100%; }
-  .play-area.touch-device .touch-gamepad { display: none; }
   .play-rotate-guide { display: block; margin: 0; padding: 10px; color: #fff; text-align: center; }
+  .tg-dpad { bottom: 34%; width: clamp(84px, 27vw, 128px); }
+  .tg-face { bottom: 34%; width: clamp(88px, 28vw, 132px); }
+  .tg-stick-unit { bottom: 56px; }
+  .tg-stick-unit-left { left: 8px; }
+  .tg-stick-unit-right { right: 8px; }
+  .tg-stick { width: clamp(68px, 22vw, 100px); }
 }
 /* Portal do proprietário: passos da validação */
 .owner-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; color: var(--muted); }

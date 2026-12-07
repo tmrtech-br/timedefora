@@ -393,12 +393,20 @@ function Player() {
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
-              {touchMode && inputAllowed && !s.simulated && <TouchGamepad send={send} shareOn={shareOn} />}
+              {touchMode && inputAllowed && !s.simulated && (
+                <TouchGamepad
+                  send={send}
+                  shareOn={shareOn}
+                  muted={muted}
+                  onToggleSound={toggleSound}
+                  onClose={mobileFull ? fullScreen : () => { resetWebRtcControls(sessionId); window.dispatchEvent(new Event('locaplay-input-reset')); setTouchMode(false); }}
+                />
+              )}
               {bindings.show_stream_stats && token && !s.simulated && <div className="play-stream-stats">
                 <span>FPS medido {vstats?.fps ?? '—'}</span>
                 <span>RTT {vstats?.rtt_ms == null ? '—' : `${vstats.rtt_ms} ms`}</span>
               </div>}
-              {mobileFull && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
+              {mobileFull && !(touchMode && inputAllowed && !s.simulated) && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
               {bindings.mouse_look && token && vstats && (locked
                 ? <span className="mouse-hint locked" role="status">Mouse {bindings.mouse_sensitivity.toFixed(1)}× · <kbd>Esc</kbd> libera</span>
                 : <span className="mouse-hint">Clique na imagem para usar o mouse como câmera · <kbd>Esc</kbd> libera</span>)}
