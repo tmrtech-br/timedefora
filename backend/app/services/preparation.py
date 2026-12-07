@@ -75,11 +75,11 @@ def _cloud_pause_message(until: datetime | None = None) -> str:
 
 
 def _public_cloud_pause_message(until: datetime | None = None) -> str:
-    pause = (f'As tentativas automáticas estão pausadas até {timeutil.fmt(until)} (horário local).'
-             if until is not None
-             else 'As tentativas automáticas estão pausadas.')
-    return ('Não foi possível confirmar se o jogo abriu no console. '
-            f'{pause} A equipe foi avisada.')
+    """Texto aprovado pelo dono (MEL-0070): pausa de segurança, horário local e botão que volta sozinho."""
+    if until is None:
+        return 'O console está em uma pausa de segurança. A equipe foi avisada.'
+    return (f'O console está em uma pausa de segurança até {timeutil.fmt_time(until)}. '
+            'Tentar antes desse horário não funciona. O botão volta sozinho.')
 
 
 def public_message(message: str | None, *, retry_at: datetime | None = None) -> str:

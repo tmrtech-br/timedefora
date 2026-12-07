@@ -323,7 +323,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                             'deadline_at': limit.isoformat() if limit else None}
         paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None
         if paused_until:
-            v['preparation'].update(status='blocked', retry_at=paused_until.isoformat())
+            v['preparation'].update(status='blocked', retry_at=paused_until.isoformat(),
+                                    # MEL-0070: a pausa vai além do fim da reserva; o jogador não perde tempo.
+                                    ends_before_release=paused_until >= r['ends_at'])
         v['console_ready'] = ready
         if not paused_until and limit is not None and r['starts_at'] <= n < limit and (
                 (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
