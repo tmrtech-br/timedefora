@@ -8,6 +8,7 @@ import switchStyles from '@/app/configuracoes/settings.module.css';
 import { del, get, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
+import { recognizeGames, type RecognitionProgress } from '@/lib/recognizeGames';
 
 type RefImage = { png: string; width: number };
 type GameScript = { game_id: string; title: string; slug: string; steps: string[]; images: Record<string, RefImage>; updated_at: string | null;
@@ -502,6 +503,15 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   const data = useApi<ScriptList>(`${base}/launch-scripts`);
   const [editing, setEditing] = useState<string>();
   const [anyRunning, setAnyRunning] = useState(false);
+  const [batch, setBatch] = useState<RecognitionProgress[]>([]);
+  const batchRunning = useRef(false);
+  const batchLifetime = useRef({ stopped: false });
+  useEffect(() => {
+    const lifetime = { stopped: false };
+    batchLifetime.current = lifetime;
+    setBatch([]);
+    return () => { lifetime.stopped = true; };
+  }, [base]);
   const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -582,6 +592,35 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   if (!d) return null;
   const scrollable = d.games.length > 2;
   const jobLocked = anyRunning || cooldownSeconds > 0;
+  async function recognizeAll(failedOnly = false) {
+    if (batchRunning.current || jobLocked || !d) return;
+    batchRunning.current = true;
+    const lifetime = batchLifetime.current;
+    const prior = failedOnly ? batch.filter(row => row.state === 'saved') : [];
+    const failed = new Set(batch.filter(row => row.state === 'failed').map(row => row.game_id));
+    const games = d.games.filter(row => !failedOnly || failed.has(row.game_id));
+    handleJobStart();
+    try {
+      await recognizeGames(games, {
+        token: () => crypto.randomUUID(),
+        start: (g, token) => post<AgentResult>(`${base}/launch-scripts/${g.game_id}/detect`, { recognition_token: token }),
+        poll: () => get<AgentResult>(`${base}/launch-test`),
+        save: async (g, token, result) => {
+          await put(`${base}/launch-scripts/${g.game_id}/title`, {
+            recognition_token: token, from_detection: true,
+            title_id: result.data.title_id, title_name: result.data.title_name,
+          });
+        },
+        progress: rows => { if (!lifetime.stopped) setBatch([...prior, ...rows]); },
+        wait: () => new Promise(resolve => window.setTimeout(resolve, 2000)),
+        stopped: () => lifetime.stopped,
+      });
+      if (!lifetime.stopped) await handleSaved();
+    } finally {
+      batchRunning.current = false;
+      if (!lifetime.stopped) handleJobFinish();
+    }
+  }
   return <div className="stack">
     {!d.agent_ready && <Alert kind="info">Reconhecer e testar ficam disponíveis depois que o console for aprovado e a conexão for aplicada a um agente.</Alert>}
     {game ? <Editor key={game.game_id} base={base} game={game} buttons={d.buttons} onSaved={handleSaved} onClose={() => setEditing(undefined)} />
@@ -594,6 +633,16 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
         {cooldownSeconds > 0 && <p className="launch-cooldown small" role="status" aria-live="polite">
           Aguarde {cooldownSeconds} s para o próximo reconhecimento</p>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
+          <div className="stack">
+            <p className="small muted">Reconhecimento em manutenção, sem sessão, preparo ou reserva ativa. Cada jogo vinculado é aberto, confirmado e fechado. Capturas ficam no agente.</p>
+            <div className="row">
+              <button className="btn primary sm" disabled={jobLocked || !d.agent_ready} onClick={() => void recognizeAll()}>Reconhecer todos</button>
+              {batch.some(row => row.state === 'failed') && <button className="btn sm" disabled={jobLocked || !d.agent_ready}
+                onClick={() => void recognizeAll(true)}>Repetir somente os que falharam</button>}
+            </div>
+            {batch.length > 0 && <ul className="small" aria-live="polite">{batch.map(row => <li key={row.game_id}>
+              <b>{row.title}</b>: {row.message}</li>)}</ul>}
+          </div>
           {!staff && !understood && <p id="launch-locked-note" className="launch-locked-note small">Reconhecimento bloqueado até você confirmar como o console deve ficar.</p>}
           <div
             ref={listRef}

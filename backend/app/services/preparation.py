@@ -257,6 +257,13 @@ def _finish(conn, r, p, adapter, res, error, n):
         agent_capacity.lock_agent(conn, agent_id)
     limit = deadline(conn, r)
     ref = console_ref(conn, r['console_id'])
+    data = res.data if error is None and isinstance(res.data, dict) else {}
+    if data.get('review_required') is True:
+        conn.execute('''update game_launch_scripts set detection_approved_at=null,detection_approved_by=null,
+                        detection_submitted_at=null,detection_notes=%s where console_id=%s and game_id=%s''',
+                     ('Código divergente na abertura: refaça o reconhecimento e revise o vínculo.', r['console_id'], r['game_id']))
+        _fail(conn, r, p, 'Código do jogo divergente; liberação bloqueada para revisão.', completed_attempt=True)
+        return 'failed'
     if error is None and profile_guard.enabled(ref):
         check = res.data.get('profile_check') if isinstance(res.data, dict) else None
         generation = check.get('generation') if isinstance(check, dict) else None
@@ -286,7 +293,6 @@ def _finish(conn, r, p, adapter, res, error, n):
     else:
         msg, permanent = error.message, error.code in PERMANENT
     timed_out = n >= limit
-    data = res.data if error is None and isinstance(res.data, dict) else {}
     blocked = data.get('cloud_blocked_until')
     if (data.get('cloud_launch') and type(blocked) in (int, float) and math.isfinite(blocked)):
         try:
