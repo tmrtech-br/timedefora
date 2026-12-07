@@ -35,7 +35,8 @@ def test_limpar_notificacoes_oculta_sem_apagar_e_registra_auditoria():
         assert events == [{'details': {'count': initial_count + 2}}]
         snapshot = one(conn, """select new_data->>'body' as body from audit_logs where table_name='notifications'
                                 and record_id=%s and 'hidden_by_user_at' = any(changed_fields)""", (str(first['id']),))
-        assert snapshot == {'body': 'Conteúdo preservado'}
+        # Snapshots novos de auditoria não guardam texto livre (minimização LGPD, migração 093).
+        assert snapshot == {'body': '[REDACTED]'}
     assert [item['id'] for item in api.get('/me/notifications?unread=true').json()] == [str(new['id'])]
     assert api.post('/me/notifications/read-all').status_code == 200
     assert api.get('/me/session').json()['user']['unread_notifications'] == 0

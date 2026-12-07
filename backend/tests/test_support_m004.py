@@ -285,9 +285,13 @@ def test_retention_purge_retry_and_lgpd_export_deletion(freeze, tmp_path, monkey
     assert (tmp_path / row2['storage_key']).is_file()
     assert (tmp_path / row2_staff['storage_key']).is_file()
 
-    dr = api.post('/me/data-requests', json={'request_type': 'deletion', 'details': 'Excluir minha conta'}).json()['id']
-    res = adm.post(f'/admin/data-requests/{dr}/resolve', json={'status': 'completed', 'resolution': 'Conta excluída.'})
-    assert res.status_code == 200
+    from uuid import uuid4
+    from app.services.account_deletion import process_cleanup
+    res = api.post('/me/deletion', json={'current_password': u['password'],
+        'confirmed': True, 'idempotency_key': str(uuid4())})
+    assert res.status_code == 202, res.text
+    assert (tmp_path / row2['storage_key']).exists()  # Efeito externo só após commit.
+    process_cleanup()
     assert not (tmp_path / row2['storage_key']).exists()
     assert not (tmp_path / row2_staff['storage_key']).exists()
     with tx() as conn:

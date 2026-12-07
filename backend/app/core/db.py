@@ -67,7 +67,8 @@ def close_pool() -> None:
 
 
 @contextmanager
-def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False) -> Iterator[psycopg.Connection]:
+def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
+       exclusive_lifecycle: bool = False) -> Iterator[psycopg.Connection]:
     """Abre transação; define app.actor_id/app.actor_ip/app.request_id para os triggers de auditoria."""
     actions: list[Callable[[], None]] = []
     pool = get_heartbeat_pool() if heartbeat else get_pool()
@@ -80,8 +81,12 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False) -> Iterat
             if wait_ms >= _POOL_WAIT_WARN_MS:
                 log.warning('Espera no pool de conexões: %.1f ms (max_size=%s)', wait_ms, pool.max_size)
             with conn.transaction():
+                # Antes de qualquer lock de usuário/console/sessão. Operações normais
+                # compartilham a barreira; só a transação curta de exclusão é exclusiva.
+                lock = 'pg_advisory_xact_lock' if exclusive_lifecycle else 'pg_advisory_xact_lock_shared'
+                # Mesma consulta do set_config: a barreira não acrescenta ida ao banco por transação.
                 conn.execute(
-                    "select set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
+                    f"select {lock}(1052026), set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
                     "set_config('app.request_id', %s, true)",
                     (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '', request_id_var.get() or ''))
                 token = _commit_actions.set((conn, actions))

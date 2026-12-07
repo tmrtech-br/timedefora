@@ -22,7 +22,7 @@ const DR_LABEL: Record<string, string> = { access: 'Acesso aos meus dados', rect
 const DR_HELP: Record<string, string> = {
   access: 'Pede à equipe informações sobre os dados que temos sobre você.',
   rectification: 'Pede a correção de um dado errado. Diga qual nos detalhes.',
-  deletion: 'Pede a exclusão da sua conta e dos seus dados. A equipe analisa o pedido.',
+  deletion: 'A exclusão exige senha atual e MFA no perfil. Obrigações e registros sujeitos à retenção são preservados.',
   portability: 'Pede seus dados para levar a outro serviço.',
   consent_revocation: 'Retira uma autorização que você deu antes. Diga qual nos detalhes.',
 };
@@ -81,10 +81,7 @@ function Config() {
     }
   }
   async function sendRequest() {
-    if (dr.request_type === 'deletion' && !await sure({
-      title: 'Pedir a exclusão da conta?', confirm: 'Enviar pedido de exclusão', danger: true, compact: true,
-      message: 'O pedido será enviado à equipe para análise. A conta não é apagada na hora.',
-    })) return;
+    if (dr.request_type === 'deletion') { window.location.assign('/perfil#account-deletion-title'); return; }
     await run(async () => { await post('/me/data-requests', dr); setDr({ ...dr, details: '' }); drs.reload(); }, 'Solicitação registrada.');
   }
   const confirmMfa = () => run(async () => {

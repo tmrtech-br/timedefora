@@ -269,11 +269,11 @@ export function Lgpd() {
   const [ask, askDialog] = useAsk();
   return (
     <div className="stack">
-      <AdminHeader eyebrow="Atendimento" title="Solicitações LGPD" subtitle="Exclusão anonimiza dados pessoais e preserva registros financeiros obrigatórios." />
+      <AdminHeader eyebrow="Atendimento" title="Solicitações LGPD" subtitle="Exclusão exige confirmação do titular e preserva provas legais e contratuais sob acesso restrito." />
       {msg}
       <section className="card"><h2>Solicitações LGPD</h2><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => String(r.username)], ['Tipo', (r) => DATA_REQUEST_TYPE[String(r.request_type)] ?? 'Outro'], ['Detalhes', (r) => String(r.details)],
         ['Status', (r) => DATA_REQUEST_STATUS[String(r.status)] ?? 'Indefinido'], ['Criada', (r) => dateTime(String(r.created_at))],
-        ['', (r) => ['open', 'in_progress'].includes(String(r.status)) ? <div className="row">{(['in_progress', 'completed', 'rejected'] as const).map((s) => <button key={s} className="btn sm" onClick={async () => {
+        ['', (r) => ['open', 'in_progress'].includes(String(r.status)) && r.execution_state !== 'cleanup_pending' ? <div className="row">{(['in_progress', 'completed', 'rejected'] as const).filter((s) => r.request_type !== 'deletion' || s !== 'completed').map((s) => <button key={s} className="btn sm" onClick={async () => {
           const resolution = await ask({ title: `Solicitação LGPD: ${DR_STATUS_PT[s]}`, label: 'Registro da resolução', confirm: DR_STATUS_PT[s], danger: s === 'rejected' });
           if (resolution) run(async () => { await post(`/admin/data-requests/${r.id}/resolve`, { status: s, resolution }); list.reload(); }, 'Atualizado.');
         }}>{DR_STATUS_PT[s]}</button>)}</div> : String(r.resolution || '')]]} /></section>

@@ -18,6 +18,7 @@ from .services.consoles import console_ref
 from .services.settings_store import get_settings
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
 from .services.title_catalog import schedule_weekly_sync
+from .services.account_deletion import process_cleanup
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -281,6 +282,7 @@ def tick() -> dict:
     out['refunds_dispatched'] = payments.dispatch_refunds()
     out['reconciled'] = payments.reconcile_pending()
     out['support_attachments_purged'] = support_attachments.purge_expired(n)
+    out['account_deletion_cleanup'] = process_cleanup()
     out['title_catalog'] = schedule_weekly_sync()
     return out
 
