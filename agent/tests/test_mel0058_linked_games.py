@@ -94,7 +94,7 @@ def test_ps5_unknown_or_warning_sends_no_cross(monkeypatch,kind):
     from test_ps5_close_detect import Console as PS5Console
     c=PS5Console();c.kind=kind
     monkeypatch.setattr(vision,'read_text',c.ocr)
-    with pytest.raises(linked.FlowError):
+    with pytest.raises(linked.FlowError, match=r'Tela não reconhecida \(tipo=') as error:
         linked.open_linked_game(c,c,lambda:True,'','Gran Turismo 7',platform='PS5',detect=True,
             screen=c.image,read_screen=lambda:c.ocr(c.image()),sleep=c.sleep,clock=lambda:c.now)
     assert 'cross' not in c.calls
