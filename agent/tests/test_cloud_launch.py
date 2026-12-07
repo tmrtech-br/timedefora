@@ -858,7 +858,7 @@ def test_runtime_reuses_ps5_detect_code_on_safe_fallback(rig, runtime_rig, monke
     rig.settings['inventory'] = []
     monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
     seen = []
-    def detect(*args):
+    def detect(*args, **kwargs):
         seen.append(True)
         return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
     monkeypatch.setattr(r.flow, '_ps5_detect_code', detect)
