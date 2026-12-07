@@ -688,7 +688,11 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         else:
             log.info('ps5_cloud_observacao motivo=%s', reason)
         if diagnostic is not None:
-            diagnostic(reason, image)
+            import inspect
+            params = inspect.signature(diagnostic).parameters.values()
+            accepts_rule = (len(params) >= 3 or any(
+                p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for p in params))
+            diagnostic(reason, image, rule) if accepts_rule else diagnostic(reason, image)
         return None
 
     p = _app_read(app)

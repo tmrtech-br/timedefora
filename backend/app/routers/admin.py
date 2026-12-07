@@ -2108,6 +2108,22 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
                              + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200'))
 
 
+@router.get('/incidents/cloud')
+def cloud_incidents(limit: int = Query(100, ge=1, le=200), p: Principal = Depends(OPERATOR)):
+    with tx() as conn:
+        return jsonable(all_(conn, '''
+            select ci.id, ci.preparation_id, ci.reservation_id, ci.console_id, ci.game_id,
+                   ci.reason, ci.rule, ci.attempt, ci.outcome, ci.created_at,
+                   r.code reservation_code, c.name console_name, g.title game_title
+            from ps5_cloud_incidents ci
+            join reservations r on r.id=ci.reservation_id
+            join consoles c on c.id=ci.console_id
+            join games g on g.id=ci.game_id
+            order by ci.created_at desc
+            limit %s
+        ''', (limit,)))
+
+
 @router.post('/incidents', status_code=201)
 def create_incident(body: IncidentIn, p: Principal = Depends(OPERATOR)):
     with tx() as conn:
