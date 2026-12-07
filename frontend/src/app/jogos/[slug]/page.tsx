@@ -11,6 +11,7 @@ import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
 import { Alert, ErrorBox, Field, Skeleton } from '@/components/ui';
+import { toast } from '@/components/Toaster';
 import { ApiError, del, get, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
@@ -61,6 +62,7 @@ export default function GamePage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [fav, setFav] = useState(false);
+  const [favBusy, setFavBusy] = useState(false);
   const [failedArt, setFailedArt] = useState<string[]>([]);
   useEffect(() => { if (g) setFav(g.is_favorite); }, [g]);
   const now = useServerClock(g?.availability.server_time);
@@ -144,8 +146,18 @@ export default function GamePage() {
   }
   async function toggleFav() {
     if (!me) return router.push(`/entrar?proximo=/jogos/${slug}`);
-    await (fav ? del(`/me/favorites/${g!.id}`) : put(`/me/favorites/${g!.id}`));
-    setFav(!fav);
+    if (!g || favBusy) return;
+    const next = !fav;
+    setFavBusy(true);
+    try {
+      await (fav ? del(`/me/favorites/${g.id}`) : put(`/me/favorites/${g.id}`));
+      setFav(next);
+      toast('ok', next ? 'Jogo adicionado aos favoritos.' : 'Jogo removido dos favoritos.');
+    } catch (e) {
+      toast('error', e instanceof ApiError ? e.message : 'Não foi possível atualizar os favoritos. Tente novamente.');
+    } finally {
+      setFavBusy(false);
+    }
   }
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -172,7 +184,7 @@ export default function GamePage() {
           : <div className="game-art-placeholder" aria-hidden><Gamepad2 size={36} /></div>}
         <div className="stack">
           <div className="spread"><h1 style={{ margin: 0, fontSize: 32 }}>{g.title}</h1>
-            <button className="btn" onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#c13eff' : 'none'} />{fav ? 'Favorito' : 'Favoritar'}</button></div>
+            <button type="button" className="btn" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#c13eff' : 'none'} />{fav ? 'Favorito' : 'Favoritar'}</button></div>
           <div className="row">
             {g.platforms.map((p) => <span key={p.code} className="pill"><Gamepad2 size={13} />{p.name}</span>)}
             {g.genres.map((x) => <span key={x} className="pill purple">{x}</span>)}
@@ -220,7 +232,7 @@ export default function GamePage() {
         <span className="soon-ribbon static">Em breve</span>
         <h2 id="t-soon">{g.title} chega em breve à timedefora</h2>
         <p className="muted">Estamos preparando os consoles para este jogo. Favorite para acompanhar e ser um dos primeiros a jogar quando abrirmos as reservas.</p>
-        <div className="row"><button className="btn primary" onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</button>
+        <div className="row"><button type="button" className="btn primary" disabled={favBusy} onClick={toggleFav} aria-pressed={fav}><Heart size={16} fill={fav ? '#fff' : 'none'} />{fav ? 'Nos favoritos' : 'Favoritar e acompanhar'}</button>
           <Link className="btn" href="/jogos">Ver jogos disponíveis</Link></div>
       </section> : <div className="grid2">
         <section className="card" id="reservar" aria-labelledby="t-reservar">

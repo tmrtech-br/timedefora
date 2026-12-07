@@ -7,8 +7,11 @@
 .profileCards { display: grid; gap: 12px; }
 .profileCards > section { min-width: 0; }
 .stats > p, .stats > dl { margin: 0; }
-.actions, .linkForm { gap: 8px; }
-.linkForm > input { flex: 1 1 180px; min-width: 0; }
+.actions { gap: 8px; }
+.linkForm { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+.linkForm > :global(.field) { min-width: 0; }
+.linkForm > :global(.field) input, .linkForm > :global(.field) select { width: 100%; min-width: 0; }
+.linkForm > button { height: 42px; margin-top: 21px; }
 .linked :global(.spread) > span { min-width: 0; overflow-wrap: anywhere; }
 .linked :global(.spread) > button { flex-shrink: 0; }
 .linkedAccount { display: inline-flex; align-items: center; gap: 9px; }
@@ -92,4 +95,8 @@
 }
 @media (max-width: 900px) {
   .personal > .avatarButton { align-self: center; }
+}
+@media (max-width: 600px) {
+  .linkForm { grid-template-columns: minmax(0, 1fr); }
+  .linkForm > button { margin-top: 0; justify-self: start; }
 }
