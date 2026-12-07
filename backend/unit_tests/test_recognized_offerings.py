@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.services import owner_terms
+
 ROOT = Path(__file__).resolve().parents[1] / 'app'
 NOW = datetime(2026, 12, 2, tzinfo=timezone.utc)
 
@@ -38,6 +40,7 @@ class Database:
         self.db.create_function('btrim', 1, lambda value: None if value is None else str(value).strip())
         self.queries = []
         self.db.executescript('''
+            create table global_settings (key text, value);
             create table consoles (id text, code text, name text, platform_id text, owner_user_id text,
                 operating_starts_at text, operating_ends_at text, deleted_at text, is_published bool, status text);
             create table console_connection_configs (console_id text, method text, validated_at text);
@@ -62,6 +65,9 @@ class Database:
 
     def execute(self, sql, params=()):
         self.queries.append(sql)
+        # SQLite não possui advisory locks; a concorrência real é coberta na suíte PostgreSQL.
+        if sql == 'select pg_advisory_xact_lock_shared(%s)':
+            return self.db.execute('select 1')
         sql = re.sub(r' for (?:update|share)(?: of [a-z, ]+)?$', '', sql.strip(), flags=re.I)
         sql = sql.replace('=any(', '= any(')
         sql = sql.replace('::uuid', '').replace('= any(%s)', ' in (select value from json_each(%s))')
@@ -74,7 +80,7 @@ class Database:
 def inventory():
     db = Database()
     ns = {'timeutil': SimpleNamespace(now=lambda: NOW, local=lambda dt: dt.astimezone(ZoneInfo('America/Fortaleza'))),
-          'disabled_platforms': lambda conn: []}
+          'disabled_platforms': lambda conn: [], 'owner_terms': owner_terms}
     offerings = ROOT / 'services' / 'game_offerings.py'
     if offerings.exists():
         errors = {}

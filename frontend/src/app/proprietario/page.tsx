@@ -6,7 +6,7 @@ import RequireAuth from '@/components/RequireAuth';
 import OwnerInventory from '@/components/OwnerInventory';
 import { Alert } from '@/components/ui';
 import { get, setViewOwner } from '@/lib/api';
-import OwnerEnrollment, { ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
+import OwnerEnrollment, { OwnerTermsNotice, ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
 import { Field } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
 
@@ -47,6 +47,7 @@ function OwnerPortal() {
   const superadmin = me?.roles.includes('superadmin') === true;
   const staff = isStaff(me);
   const terms = useProgramTerms(!staff);
+  const [declined, setDeclined] = useState('');
   if (superadmin && (!me.mfa_enabled || !me.mfa_verified)) return <Alert inline kind="warn"><span>
     {me.mfa_enabled ? 'Confirme o segundo fator para visualizar o portal do proprietário. ' : 'Ative a autenticação em dois fatores para visualizar o portal do proprietário. '}
     <Link href="/mfa?proximo=/proprietario">{me.mfa_enabled ? 'Confirmar segundo fator' : 'Ativar autenticação em dois fatores'}</Link>
@@ -56,9 +57,14 @@ function OwnerPortal() {
   return (
     <section aria-labelledby="owner-title">
       <h1 id="owner-title">Portal do proprietário</h1>
-      <ProgramTermsState state={terms}>{(t) => t.is_owner && t.accepted_at
-        ? <OwnerInventory />
-        : <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }} />}</ProgramTermsState>
+      <ProgramTermsState state={terms}>{(t) => <>
+        {t.is_owner && <OwnerTermsNotice terms={t} />}
+        {!t.accepted_at && (declined === (t.text_hash || t.id) && declined
+          ? <button className="btn" onClick={() => setDeclined('')}>Reabrir termos para aceitar</button>
+          : <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }}
+              onDecline={t.notice?.active && t.is_owner ? () => setDeclined(t.text_hash || t.id) : undefined} />)}
+        {t.is_owner && (t.accepted_at || t.notice?.active) && <OwnerInventory />}
+      </>}</ProgramTermsState>
     </section>
   );
 }

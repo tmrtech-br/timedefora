@@ -1,5 +1,8 @@
 """Leitura de global_settings com valores padrão documentados."""
 DEFAULTS = {
+    'owner_terms_v21_enabled': False,         # MEL-0039: candidata privada; ativação explícita após revisão
+    'owner_terms_v21_starts_at': '',          # ISO 8601 com fuso, pelo menos 30 dias após o aviso
+    'owner_terms_v21_notice_at': '',          # preenchido pelo servidor ao habilitar/reagendar
     'console_error_guard_enabled': False,  # BUG-0042: evidência local do agente, opt-in
     'ps5_psn_enabled': False,                 # MEL-0068: produto; somente True literal libera a guarda PS5 PSN
     'screen_guard_enabled': False,           # F3: exige prova de tela do perfil aprovado (QA, adesão explícita)

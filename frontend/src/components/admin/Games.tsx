@@ -7,6 +7,7 @@ import AdminHeader from './AdminHeader';
 import TitleCombobox from '@/components/TitleCombobox';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
 
@@ -109,7 +110,37 @@ export function GameSummary({ game }: { game: Game }) {
   </section>)}</div>;
 }
 
+type CatalogSyncSummary = { source: string; read: number; inserted: number; updated: number; error: string | null };
+
+function TitleCatalogSync() {
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<CatalogSyncSummary | null>(null);
+  const [error, setError] = useState('');
+  async function sync() {
+    setBusy(true); setError(''); setSummary(null);
+    try {
+      setSummary(await post<CatalogSyncSummary>('/admin/games/title-catalog/sync'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível atualizar a lista.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="stack">
+    <div><button className="btn" disabled={busy} onClick={sync}>
+      {busy ? 'Atualizando lista de jogos…' : 'Atualizar lista de jogos da PSN'}
+    </button></div>
+    <div role="status" aria-live="polite">
+      {busy && <p>A atualização pode levar alguns minutos. A lista atual continua disponível.</p>}
+      {summary && <p>Fonte: {summary.source}. Lidos: {summary.read}. Inseridos: {summary.inserted}. Atualizados: {summary.updated}.
+        {summary.error ? ` Atualização incompleta (${summary.error}). Os nomes já salvos foram preservados.` : ' Lista atualizada.'}</p>}
+      {error && <p>{error}</p>}
+    </div>
+  </div>;
+}
+
 export default function Games() {
+  const { me } = useAuth();
   const list = useApi<Game[]>('/admin/games', 5000);
   const imageRights = useImageRights();
   const [f, setF] = useState<Record<string, unknown>>(EMPTY_GAME);
@@ -148,6 +179,7 @@ export default function Games() {
         : 'Cadastro independente de consoles. Direitos de imagem e licença comercial desligados em Parâmetros: a venda não exige licença.'} />
       {msg}
       {deletion.dialog}
+      {me?.roles.includes('superadmin') && <TitleCatalogSync />}
       <div><button className="btn primary" onClick={() => { setEditing(null); setF(EMPTY_GAME); setFormOpen(true); }}>Novo cadastro</button></div>
       {formOpen && <Modal title={editing ? 'Editar jogo' : 'Novo jogo'} onClose={() => setFormOpen(false)}>
       <div className="stack">

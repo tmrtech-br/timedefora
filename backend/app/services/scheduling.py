@@ -19,7 +19,7 @@ from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_mi
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, game_offerings, maintenance, notifications
+from . import agent_capacity, game_offerings, maintenance, notifications, owner_terms
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -116,6 +116,12 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
                          and a.status='active' and a.ends_at > %s and {game_offerings.recognized_sql()})
              and not exists (select 1 from platforms pl where pl.id=c.platform_id and pl.code = any(%s))"""
     params: list = [game_id, game_id, timeutil.now(), disabled_platforms(conn)]
+    policy_id = owner_terms.sale_policy_id(conn)
+    if policy_id is not None:
+        q += """ and (c.owner_user_id is null or exists (
+            select 1 from policy_acceptances pa where pa.user_id=c.owner_user_id
+            and pa.policy_id=%s and pa.context='owner_enrollment'))"""
+        params.append(policy_id)
     if console_id:
         q += ' and c.id=%s'
         params.append(console_id)
@@ -552,6 +558,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
                        accept_policy: bool, console_id=None, ip: str | None = None, conn=None,
                        target_date: date | None = None) -> dict:
     validate_booking_minutes(minutes)
+    owner_terms.lock(conn)
     if mode not in ('queue', 'scheduled'):
         raise unprocessable('validation_error', 'Modo de reserva inválido.')
     if mode == 'scheduled':
@@ -619,6 +626,7 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
     coupon, discount = apply_coupon(conn, coupon_code, user.user_id, game['id'], minutes, pkg['price_cents'])
     try:
         with conn.transaction():
+            owner_terms.require_sale_acceptance(conn, inventory['owner_user_id'])
             r = insert(conn, 'reservations', {
                 'code': _code(), 'user_id': user.user_id, 'game_id': game['id'], 'console_id': chosen.console_id,
                 'assignment_id': chosen.assignment_id, 'package_id': pkg['id'], 'coupon_id': coupon['id'] if coupon else None,
@@ -630,6 +638,10 @@ def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetim
                 'total_cents': pkg['price_cents'] - discount, 'hold_expires_at': n + timedelta(minutes=int(st['hold_minutes']))})
     except psycopg.errors.ExclusionViolation:
         raise conflict('slot_taken', 'Outro jogador acabou de reservar este horário. Tente novamente.')
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name == 'owner_terms_v21_acceptance':
+            raise conflict('owner_terms_required', 'Proprietário com aceite pendente. Escolha outro console.')
+        raise
     insert(conn, 'reservation_holds', {'reservation_id': r['id'], 'expires_at': r['hold_expires_at']})
     if coupon:
         insert(conn, 'coupon_redemptions', {'coupon_id': coupon['id'], 'user_id': user.user_id, 'reservation_id': r['id'],

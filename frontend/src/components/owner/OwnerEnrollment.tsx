@@ -11,10 +11,34 @@ import { useAuth } from '@/lib/auth';
 import { OWNER_RENTAL_ONLY_NOTICE } from './shared';
 
 export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
+  text_hash?: string; notice?: { version: string; starts_at: string; active: boolean; title: string; body: string } | null;
   accepted_at: string | null; is_owner: boolean; is_staff: boolean };
 
+/** Aviso privado, disponível desde o agendamento, com a íntegra da versão candidata. */
+export function OwnerTermsNotice({ terms }: { terms: ProgramTerms }) {
+  const notice = terms.notice;
+  if (!notice) return null;
+  const { intro, sections } = policySections(notice.body);
+  return <aside aria-label="Alteração dos termos do proprietário">
+    <Alert inline kind="warn"><span>Termos do proprietário: versão {notice.version}, início em{' '}
+      {new Date(notice.starts_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}.
+      {' '}A nova cláusula trata do uso exclusivo durante o preparo e a reserva.
+      {' '}A partir dessa data, novas reservas dos seus consoles dependem do novo aceite com senha.
+      {' '}Reservas e pagamentos já iniciados continuam. Histórico, extratos, suporte e retirada da oferta permanecem disponíveis.</span></Alert>
+    <details><summary>Ler a íntegra da versão {notice.version}</summary>
+      <div className="enroll-text">{intro.map((p, i) => <p key={i}>{p}</p>)}
+        {sections.map((s) => <section key={s.title}><h3>{s.title}</h3>{s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}</section>)}
+      </div>
+    </details>
+  </aside>;
+}
+
 /** Adesão ao programa de aluguel: lê e aceita cada cláusula, confirma com a senha e libera o portal do proprietário. */
-export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms; onDone: () => void }) {
+export default function OwnerEnrollment(props: { terms: ProgramTerms; onDone: () => void; onDecline?: () => void }) {
+  return <OwnerEnrollmentForm key={`${props.terms.id}:${props.terms.text_hash || props.terms.body}`} {...props} />;
+}
+
+function OwnerEnrollmentForm({ terms, onDone, onDecline }: { terms: ProgramTerms; onDone: () => void; onDecline?: () => void }) {
   const { refresh } = useAuth();
   const { intro, sections } = policySections(terms.body);
   const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
@@ -39,11 +63,13 @@ export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms
     if (!all || !password || busy) return;
     setBusy(true); setError('');
     try {
-      await post('/owner/self-enroll', { policy_version_id: terms.id, accepted_sections: accepted.map((_, i) => i), password });
+      await post('/owner/self-enroll', { policy_version_id: terms.id, text_hash: terms.text_hash,
+        accepted_sections: accepted.map((_, i) => i), password });
       await refresh();
       onDone();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível concluir a adesão.');
+      if (err instanceof ApiError && err.code === 'outdated_terms') onDone();
     } finally { setBusy(false); }
   }
   return <form className="enroll" onSubmit={submit}>
@@ -91,6 +117,7 @@ export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms
       <div className="row">
         <button className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{busy ? 'Confirmando…' : 'Aceitar e liberar o portal'}</button>
         <Link className="btn" href="/alugue-seu-console">Ver como funciona</Link>
+        {onDecline && <button className="btn" type="button" disabled={busy} onClick={onDecline}>Não aceitar agora</button>}
       </div>
     </section>
   </form>;

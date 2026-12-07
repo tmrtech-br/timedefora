@@ -85,7 +85,7 @@ function Checkout() {
         <dl className="kv">
           <dt>Jogo</dt><dd>{r.game.title}</dd>
           <dt>Console</dt><dd>{r.console_name}</dd>
-          <dt>Tempo</dt><dd>{r.minutes} minutos</dd>
+          <dt>Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
           <dt>{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
           <dt>Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
           <dt>Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>

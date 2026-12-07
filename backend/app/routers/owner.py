@@ -12,7 +12,7 @@ from dataclasses import replace
 from fastapi import APIRouter, Depends, Request
 from pydantic import ConfigDict, BaseModel, Field, StrictBool, ValidationError
 
-from ..services import connection_config
+from ..services import connection_config, owner_terms
 from ..core.context import actor_ip_var
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
@@ -51,17 +51,16 @@ def invited_owner(request: Request, p: Principal = Depends(verified_user)) -> Pr
 
 
 def current_terms(conn, lock: bool = False) -> dict:
-    query = "select id, version, title, body from policy_documents where kind='owner_terms' and is_current"
-    terms = one(conn, query + (' for share' if lock else ''))
-    if terms is None:
-        raise not_found()
-    return terms
+    if lock:
+        owner_terms.lock(conn)
+    return owner_program.current_terms(conn)
 
 
 class SelfEnrollIn(BaseModel):
     policy_version_id: UUID
     accepted_sections: list[int] = Field(max_length=50)
     password: str = Field(min_length=1, max_length=128)
+    text_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
 @router.get('/program-terms')
@@ -71,22 +70,29 @@ def program_terms(p: Principal = Depends(verified_user)):
         terms = owner_program.current_terms(conn)
         accepted = one(conn, '''select accepted_at from policy_acceptances
                                 where user_id=%s and policy_id=%s and context='owner_enrollment' ''', (p.user_id, terms['id']))
+        notice = owner_terms.notice(conn)
+        if notice:
+            candidate = one(conn, "select id, version, title, body, published_at from policy_documents where kind='owner_terms' and version=%s and not requires_legal_review",
+                            (owner_terms.VERSION,))
+            if candidate:
+                notice = {**notice, 'body': owner_program.legal.render(conn, candidate['body']), 'title': candidate['title']}
+            else:
+                notice = None
     return jsonable({**terms, 'accepted_at': accepted['accepted_at'] if accepted else None,
-                     'is_owner': 'owner' in p.roles, 'is_staff': p.is_staff})
+                     'notice': notice, 'is_owner': 'owner' in p.roles, 'is_staff': p.is_staff})
 
 
 @router.post('/self-enroll')
 def self_enroll(body: SelfEnrollIn, p: Principal = Depends(verified_user)):
     """Adesão ao programa: aceite de todas as cláusulas + senha. Libera o portal do proprietário."""
     with tx(p.user_id) as conn:
-        return owner_program.enroll(conn, p, body.policy_version_id, body.accepted_sections, body.password, actor_ip_var.get())
+        return owner_program.enroll(conn, p, body.policy_version_id, body.accepted_sections, body.password, actor_ip_var.get(), body.text_hash)
 
 
 @router.get('/terms')
 def terms(p: Principal = Depends(invited_owner)):
     with tx() as conn:
         policy = current_terms(conn)
-        policy = {**policy, 'body': owner_program.legal.render(conn, policy['body'])}
         accepted = one(conn, '''
             select accepted_at from policy_acceptances
             where user_id=%s and policy_id=%s and context='owner_enrollment'
@@ -94,8 +100,7 @@ def terms(p: Principal = Depends(invited_owner)):
     return jsonable({**policy, 'accepted_at': accepted['accepted_at'] if accepted else None})
 
 
-class EnrollmentIn(BaseModel):
-    policy_version_id: UUID
+class EnrollmentIn(SelfEnrollIn):
     accepted: StrictBool
 
 
@@ -104,30 +109,21 @@ def enroll(body: EnrollmentIn, p: Principal = Depends(invited_owner)):
     if not body.accepted:
         raise unprocessable('acceptance_required', 'Confirme explicitamente o aceite dos termos.')
     with tx(p.user_id) as conn:
-        policy = current_terms(conn, lock=True)
-        if body.policy_version_id != policy['id']:
-            raise conflict('outdated_terms', 'Recarregue a versão vigente dos termos.')
-        accepted = one(conn, '''
-            insert into policy_acceptances(user_id, policy_id, context, ip)
-            values (%s, %s, 'owner_enrollment', %s)
-            on conflict (user_id, policy_id) where context='owner_enrollment' do nothing
-            returning id
-        ''', (p.user_id, policy['id'], actor_ip_var.get()))
-        if accepted:
-            audit_event(conn, 'owner.terms_accepted', 'policy_acceptances', accepted['id'],
-                        details={'version': policy['version']})
-    return {'ok': True}
+        return owner_program.enroll(conn, p, body.policy_version_id, body.accepted_sections, body.password,
+                                    actor_ip_var.get(), body.text_hash)
 
 
 def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> Principal:
     if getattr(request.state, 'owner_view_by_staff', False):
         return p   # visualização somente leitura da equipe: não depende do aceite do proprietário
+    # Consulta de valores/histórico e retirada da oferta não podem depender de consentimento.
     with tx() as conn:
-        accepted = one(conn, '''
-            select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
-            where a.user_id=%s and a.context='owner_enrollment' and d.kind='owner_terms'
-              and d.is_current
-        ''', (p.user_id,))
+        plan = owner_terms.rollout(owner_terms.get_settings(conn), timeutil.now())
+        if plan and plan['active'] and (request.method == 'GET' or request.scope['route'].path.endswith('/unpublish')):
+            return p
+        policy = current_terms(conn)
+        accepted = one(conn, "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
+                       (p.user_id, policy['id']))
     if not accepted:
         raise forbidden('Aceite a versão vigente dos termos do proprietário para acessar o portal.')
     return p
@@ -498,8 +494,14 @@ class PauseAvailabilityIn(BaseModel):
 
 
 @router.patch('/consoles/{console_id}/availability')
-def pause_availability(console_id: UUID, body: PauseAvailabilityIn, p: Principal = Depends(enrolled_owner)):
+def pause_availability(console_id: UUID, body: PauseAvailabilityIn, p: Principal = Depends(invited_owner)):
     with tx(p.user_id) as conn:
+        plan = owner_terms.rollout(owner_terms.get_settings(conn), timeutil.now())
+        if not (body.paused and plan and plan['active']):
+            policy = current_terms(conn)
+            if not one(conn, "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
+                       (p.user_id, policy['id'])):
+                raise forbidden('Aceite a versão vigente dos termos do proprietário para retomar a oferta.')
         owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
         if not conn.execute('update owner_console_rates set paused=%s where console_id=%s',
                             (body.paused, console_id)).rowcount:

@@ -1,10 +1,11 @@
 """Programa de aluguel de console: interesse do usuário e adesão como proprietário (aceite por cláusula + senha)."""
+import psycopg
 from psycopg.types.json import Jsonb
 
 from ..core import security, timeutil
 from ..core.db import audit_event, one
 from ..core.errors import conflict, forbidden, unprocessable
-from . import legal, notifications
+from . import legal, notifications, owner_terms
 from .preparation import notify_staff
 from .settings_store import get_settings
 
@@ -40,36 +41,50 @@ def register_interest(conn, user_id: str, source: str) -> bool:
 
 
 def current_terms(conn) -> dict:
-    t = one(conn, "select id, version, title, body, published_at from policy_documents where kind='owner_terms' and is_current")
+    t = owner_terms.document(conn)
     if not t:
         raise unprocessable('no_terms', 'Termos do proprietário indisponíveis. Fale com o suporte.')
     body = legal.render(conn, t['body'])
-    return {**t, 'body': body, 'sections': legal.sections(body)}
+    result = {**t, 'body': body, 'sections': legal.sections(body)}
+    return {**result, 'text_hash': owner_terms.fingerprint(result)}
 
 
-def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: str) -> dict:
+def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: str, text_hash: str | None = None) -> dict:
     """Adesão: exige aceitar todas as cláusulas da versão vigente e confirmar a senha. Concede o papel de proprietário."""
     if p.is_staff:
         raise forbidden('Contas da equipe não podem ser proprietárias. Use uma conta pessoal.')
+    owner_terms.lock(conn)
+    # Serializa duas adesões do mesmo usuário, inclusive concessão do papel e notificações.
+    user = one(conn, 'select password_hash, full_name, username, email from users where id=%s for update', (p.user_id,))
     terms = current_terms(conn)
     if str(policy_id) != str(terms['id']):
         raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
     if sorted(set(accepted_sections)) != list(range(len(terms['sections']))):
         raise unprocessable('acceptance_required', 'Marque o aceite de todas as cláusulas para continuar.')
     security.rate_limit(f'owner_enroll:{p.user_id}', 8, 900)
-    user = one(conn, 'select password_hash, full_name, username, email from users where id=%s', (p.user_id,))
+    owner_terms.confirm_text(terms, text_hash)
     if not user or not security.verify_password(user['password_hash'], password):
         raise unprocessable('invalid_password', 'Senha incorreta. Digite a senha da sua conta para confirmar.',
                             fields={'password': 'Senha incorreta.'})
     now = timeutil.now()
+    # A data de início pode ter sido cruzada durante a verificação de senha.
+    latest = current_terms(conn)
+    if latest['text_hash'] != terms['text_hash']:
+        raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
     if not one(conn, '''select 1 from role_assignments ra join roles r on r.id=ra.role_id
                         where ra.user_id=%s and r.code='owner' and ra.revoked_at is null''', (p.user_id,)):
         conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='owner' on conflict do nothing",
                      (p.user_id,))
-    accepted = one(conn, '''insert into policy_acceptances(user_id, policy_id, context, ip, details) values (%s,%s,'owner_enrollment',%s,%s)
-                            on conflict (user_id, policy_id) where context='owner_enrollment' do nothing returning id''',
-                   (p.user_id, terms['id'], ip, Jsonb(
-                       {'sections': terms['sections'], 'password_confirmed': True, 'accepted_at': now.isoformat()})))
+    try:
+        accepted = one(conn, '''insert into policy_acceptances(user_id, policy_id, context, ip, details) values (%s,%s,'owner_enrollment',%s,%s)
+                                on conflict (user_id, policy_id) where context='owner_enrollment' do nothing returning id''',
+                       (p.user_id, terms['id'], ip, Jsonb(
+                           {'sections': terms['sections'], 'password_confirmed': True, 'accepted_at': now.isoformat(),
+                            'title': terms['title'], 'body': terms['body'], 'version': terms['version'], 'text_hash': terms['text_hash']})))
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name == 'owner_terms_v21_outdated':
+            raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
+        raise
     conn.execute('update users set owner_interest_at=coalesce(owner_interest_at, %s), owner_interest_source=coalesce(owner_interest_source, %s) where id=%s',
                  (now, 'portal', p.user_id))
     if accepted:

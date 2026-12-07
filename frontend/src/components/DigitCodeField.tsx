@@ -186,17 +186,20 @@ export default function DigitCodeField({
             onPaste={(e) => handlePaste(index, e)}
           />
         ))}
-        <button
-          type="button"
-          className={`icon-btn ${styles.paste}`}
-          aria-label="Colar código"
-          title="Colar código"
-          disabled={disabled}
-          onClick={() => void handlePasteButton()}
-        >
-          <ClipboardPaste size={18} aria-hidden />
-        </button>
       </div>
+      <button
+        type="button"
+        className={styles.paste}
+        aria-label="Colar código"
+        title="Colar código"
+        disabled={disabled}
+        onClick={() => void handlePasteButton()}
+      >
+        <span className={styles.pasteVisual}>
+          <ClipboardPaste size={13} aria-hidden />
+          <span>Colar</span>
+        </span>
+      </button>
       {hint && !error && <span id={`${id}-hint`} className="dim small">{hint}</span>}
       {error && <span id={`${id}-err`} className={styles.error} role="alert">{error}</span>}
     </div>

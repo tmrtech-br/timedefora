@@ -154,6 +154,8 @@ def test_migration_preserves_existing_overlaps(world):
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn, conn.transaction(force_rollback=True):
         # Reconstitui 061 apenas nesta transação do banco de teste.
+        # A 084 referencia a seleção da 075; remova a dependência antes dela.
+        conn.execute('drop table public.psapp_inventory_snapshots')
         # Dependências aditivas da 075 também não existiam no snapshot 061.
         for function in ['ps5_guard_selection()', 'ps5_clear_selection_references()',
                          'ps5_validate_selection_reference()', 'ps5_invalidate_context()']:
