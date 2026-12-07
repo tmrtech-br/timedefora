@@ -420,7 +420,7 @@ def test_preparacao_envia_ao_agente_o_codigo_e_o_nome_do_jogo(monkeypatch):
         sent.update(payload or {})
         return {'ok': True, 'message': 'ok'}
     monkeypatch.setattr(DirectRemotePlayAdapter, '_call', fake_call)
-    monkeypatch.setattr(DirectRemotePlayAdapter, '_res', lambda self, data: data)
+    # Keep the real AdapterResult conversion: prepare_console validates media evidence.
     ref = type('Ref', (), {'settings': {}})()
     game = {'id': 'g1', 'slug': 'ghost', 'title': 'Ghost Recon', 'title_id': 'CUSA02902',
             'title_name': "Tom Clancy's Ghost Recon® Wildlands", 'max_tiles': 5, 'settle_seconds': 30}

@@ -70,6 +70,32 @@ def prepare_session(conn, r: dict) -> dict:
     return s
 
 
+def _cancel_join_attempt(conn, session, connection_id, token, now):
+    """Reverte apenas a primeira ativação desta tentativa, sem desfazer outra aba."""
+    current = conn.execute('select * from game_sessions where id=%s for update',
+                           (session['id'],)).fetchone()
+    connection = conn.execute('select * from session_connections where id=%s',
+                              (connection_id,)).fetchone()
+    conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='stream_unconfirmed'
+                    where session_id=%s and token_hash=%s and revoked_at is null""",
+                 (now, session['id'], security.sha256(token)))
+    conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='stream_unconfirmed'
+                    where id=%s and disconnected_at is null""", (now, connection_id))
+    # O próximo join grava 'replaced' sob o mesmo lock. A limpeza preserva esse
+    # motivo para impedir que uma resposta atrasada reverta a entrada da nova aba.
+    if (session['first_connected_at'] is None and current and current['status'] == 'active'
+            and not current.get('profile_interrupted_at') and connection
+            and connection['disconnect_reason'] != 'replaced'
+            and not conn.execute('''select 1 from session_connections where session_id=%s
+                                    and id<>%s and disconnected_at is null''',
+                                 (session['id'], connection_id)).fetchone()):
+        conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null,
+                        console_down_since=null,console_reconnect_deadline=null,console_agent_video_at=null
+                        where id=%s""", (session['id'],))
+        conn.execute('delete from session_console_outages where session_id=%s and ended_at is null',
+                     (session['id'],))
+
+
 def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
     if input_device not in ('keyboard_mouse', 'gamepad'):
         raise AppError(422, 'validation_error', 'Escolha teclado e mouse ou controle.')
@@ -146,25 +172,13 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
             raise AdapterError('media_unconfirmed', 'O agente ainda não confirmou a transmissão do console.')
     except AdapterError as e:
         with tx() as conn:
-            # A tentativa não autorizada nunca inicia o relógio nem deixa controle aberto.
-            conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='stream_unconfirmed'
-                            where session_id=%s and token_hash=%s and revoked_at is null""",
-                         (timeutil.now(), s['id'], security.sha256(token)))
-            conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='stream_unconfirmed'
-                            where id=%s""", (timeutil.now(), connection['id']))
+            _cancel_join_attempt(conn, s, connection['id'], token, timeutil.now())
             if s.get('profile_guard_enabled'):
                 conn.execute("""update session_input_tokens set revoked_at=%s,revoke_reason='profile_unconfirmed'
                                 where session_id=%s and revoked_at is null""", (timeutil.now(), s['id']))
                 conn.execute('''update console_preparations set profile_check=null,
                                 last_message='Entrada bloqueada: refaça o preparo seguro do perfil.'
                                 where reservation_id=%s''', (s['reservation_id'],))
-                if s['status'] == 'ready':
-                    conn.execute("""update game_sessions set status='ready',first_connected_at=null,last_connected_at=null,
-                                    console_down_since=null,console_reconnect_deadline=null,console_agent_video_at=null
-                                    where id=%s and profile_interrupted_at is null""", (s['id'],))
-                    conn.execute("delete from session_console_outages where session_id=%s and ended_at is null", (s['id'],))
-                conn.execute("""update session_connections set disconnected_at=%s,disconnect_reason='profile_unconfirmed'
-                                where id=%s""", (timeutil.now(), connection['id']))
             _event(conn, s['id'], 'stream_error', {'code': e.code})
             insert(conn, 'service_incidents', {'console_id': r['console_id'], 'reservation_id': r['id'], 'kind': 'stream_failure',
                                                'description': f'Falha ao iniciar stream: {e.code}'})
@@ -182,9 +196,13 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         authorized = conn.execute('''select 1 from session_input_tokens where session_id=%s and token_hash=%s
                                      and revoked_at is null and expires_at>%s''',
                                   (s['id'], security.sha256(token), n)).fetchone()
-        if (not current or current['status'] not in ('ready', 'active') or not authorized
-                or current['contract_ends_at'] <= n or current.get('profile_interrupted_at')):
-            raise conflict('input_revoked', 'Entrada substituída ou sessão encerrada durante a conexão.')
+        rejected = (not current or current['status'] not in ('ready', 'active') or not authorized
+                    or current['contract_ends_at'] <= n or current.get('profile_interrupted_at'))
+        if rejected:
+            _cancel_join_attempt(conn, s, connection['id'], token, n)
+    # Confirma a limpeza antes de propagar o erro ao cliente.
+    if rejected:
+        raise conflict('input_revoked', 'Entrada substituída ou sessão encerrada durante a conexão.')
     return {'session_id': str(s['id']), 'input_token': token, 'connection_id': str(connection['id']), 'contract_ends_at': r['ends_at'].isoformat(),
             'server_time': n.isoformat(), 'simulated': adapter.simulated, 'stream': stream.to_dict()}
 
