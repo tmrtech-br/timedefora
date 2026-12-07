@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
+import QueueModalButton from '@/components/QueueModalButton';
 import DateFilter from '@/components/DateFilter';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -9,7 +10,6 @@ import PolicyConsent from '@/components/PolicyConsent';
 import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
-import QueueList from '@/components/QueueList';
 import { Alert, ErrorBox, Field, Skeleton } from '@/components/ui';
 import { ApiError, del, get, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -160,6 +160,7 @@ export default function GamePage() {
     ? g.rate_cents_per_minute * selectedMinutes : undefined;
   const rate = total !== undefined && selectedMinutes > 0 ? total / selectedMinutes : undefined;
   const artwork = [g.cover_url, g.banner_url].find((url) => url && !failedArt.includes(url));
+  const owners = [...new Set(g.availability.consoles.map((c) => c.owner_label?.trim()).filter((n): n is string => !!n))];
   const banner = g.banner_url && !failedArt.includes(g.banner_url) ? g.banner_url : null;
   return (
     <div className="stack">
@@ -182,6 +183,7 @@ export default function GamePage() {
                 <span>{g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
               </span>
             )}
+            {owners.map((name) => <span key={name} className="pill cyan" title={`Proprietário: ${name}`}><UserRound size={13} aria-hidden />Proprietário: {name}</span>)}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
           {g.description && <p style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
@@ -207,9 +209,7 @@ export default function GamePage() {
               {c.messages.length > 0 && <ul className="game-availability-notes small">
                 {c.messages.map((m) => <li key={m}>{m.startsWith('Atenção') ? <b><AlertTriangle size={12} /> {m}</b> : m}</li>)}
               </ul>}
-              {c.queue.length > 0 && <details className="game-queue-details"><summary>Ver fila</summary>
-                <QueueList items={c.queue} maxVisible={5} />
-              </details>}
+              {c.queue.length > 0 && <div className="game-queue-details"><QueueModalButton consoleName={c.console_name} items={c.queue} /></div>}
             </div>
           );
         })}
