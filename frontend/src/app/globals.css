@@ -799,6 +799,13 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
 .audit-details-button { min-height: 38px; height: auto; padding: 6px 12px; line-height: 1.25; white-space: nowrap; }
 @media (max-width: 650px) { .audit-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+.games-filters { gap: 10px; }
+.games-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+.games-filter-grid .field { gap: 4px; min-width: 0; }
+.games-filter-grid input, .games-filter-grid select { min-width: 0; width: 100%; }
+@media (max-width: 720px) { .games-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .games-filter-grid { grid-template-columns: 1fr; } }
+
 .operational-settings .table td, .operational-settings .table th { padding: 5px 8px; vertical-align: middle; }
 .operational-setting-value { width: min(165px, 100%); text-align: left; }
 .psn-filters { gap: 8px; }

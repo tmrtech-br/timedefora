@@ -206,6 +206,36 @@ def _game_view(conn, g: dict) -> dict:
     return out
 
 
+def _game_filter_facets(conn, game_ids: list) -> dict[str, dict[str, list[str]]]:
+    if not game_ids:
+        return {}
+    rows = all_(
+        conn,
+        """select a.game_id::text as game_id,
+                  c.name as console_name,
+                  c.owner_user_id,
+                  btrim(u.username) as owner_username
+           from console_game_assignments a
+           join consoles c on c.id = a.console_id
+           left join users u on u.id = c.owner_user_id and u.deleted_at is null
+           where a.game_id = any(%s::uuid[])
+             and a.status in ('active', 'pending_review')
+             and c.deleted_at is null
+           order by c.name""",
+        (game_ids,),
+    )
+    facets: dict[str, dict[str, list[str]]] = {}
+    for r in rows:
+        entry = facets.setdefault(r['game_id'], {'console_names': [], 'owner_names': []})
+        cname = r.get('console_name')
+        if cname and cname not in entry['console_names']:
+            entry['console_names'].append(cname)
+        owner = scheduling.console_owner_label(r)
+        if owner and owner not in entry['owner_names']:
+            entry['owner_names'].append(owner)
+    return facets
+
+
 def _owner_game_snapshot(conn, game: dict) -> dict:
     snapshot = _game_view(conn, game)
     snapshot['genres'].sort()
@@ -314,7 +344,15 @@ def sync_title_catalog(p: Principal = Depends(SUPER)):
 def list_games(p: Principal = Depends(OPERATOR), include_deleted: bool = False):
     with tx() as conn:
         rows = all_(conn, 'select * from games ' + ('' if include_deleted else 'where deleted_at is null ') + 'order by title')
-        return [_game_view(conn, g) for g in rows]
+        facets = _game_filter_facets(conn, [g['id'] for g in rows])
+        return [
+            {
+                **_game_view(conn, g),
+                'console_names': facets.get(str(g['id']), {}).get('console_names', []),
+                'owner_names': facets.get(str(g['id']), {}).get('owner_names', []),
+            }
+            for g in rows
+        ]
 
 
 @router.post('/games', status_code=201)
