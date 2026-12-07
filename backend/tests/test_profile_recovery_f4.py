@@ -240,6 +240,7 @@ def test_same_valid_profile_proof_keeps_browser_grace_and_generation(playing, fr
     assert state(w)['console_video_generation'] == generation
     assert state(w)['console_down_since'] is not None
     status(w, freeze(end + timedelta(seconds=20)), confirmed=True, streaming=True, profile_check=proof)
-    assert state(w)['console_down_since'] is None
+    # BUG-0040: sem video-ready não há crédito automático; o relógio segue parado.
+    assert state(w)['console_down_since'] is not None
     assert state(w)['console_video_generation'] == generation
-    assert state(w)['contract_ends_at'] == w['session']['contract_ends_at'] + timedelta(seconds=30)
+    assert state(w)['contract_ends_at'] == w['session']['contract_ends_at']

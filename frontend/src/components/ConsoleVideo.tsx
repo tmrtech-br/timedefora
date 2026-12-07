@@ -259,6 +259,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           // Navegadores antigos confirmam pelo loadeddata, com dimensões válidas.
           if (e.track.kind === 'video' && typeof v.requestVideoFrameCallback === 'function') {
             frameCallback = v.requestVideoFrameCallback(() => { frameCallback = null; void confirmFrame(); });
+          } else if (e.track.kind === 'video' && typeof v.addEventListener === 'function') {
+            const withImage = () => { if (v.videoWidth > 0) void confirmFrame(); };
+            v.addEventListener('loadeddata', withImage);
+            v.addEventListener('resize', withImage);
           }
         };
         conn.onconnectionstatechange = () => {
