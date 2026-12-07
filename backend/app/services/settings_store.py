@@ -1,5 +1,6 @@
 """Leitura de global_settings com valores padrão documentados."""
 DEFAULTS = {
+    'checkout_connection_consent_enabled': False,  # MEL-0015: minuta; ativação somente após revisão do dono
     'owner_terms_v21_enabled': False,         # MEL-0039: candidata privada; ativação explícita após revisão
     'owner_terms_v21_starts_at': '',          # ISO 8601 com fuso, pelo menos 30 dias após o aviso
     'owner_terms_v21_notice_at': '',          # preenchido pelo servidor ao habilitar/reagendar

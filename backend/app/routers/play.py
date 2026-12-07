@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
@@ -120,13 +120,15 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
             select d.title, d.body, d.version from policy_documents d
             join policy_acceptances a on a.policy_id=d.id
             where a.reservation_id=%s and a.user_id=%s and d.kind='cancellation'
+              and d.version<>%s
             order by a.accepted_at desc limit 1
-        ''', (rid, r['user_id']))
+        ''', (rid, r['user_id'], legal.CONNECTION_POLICY_VERSION))
         if not cp:
             cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
         if cp:
             cp = {**cp, 'body': legal.render(conn, cp['body'])}
         v['cancellation_policy'] = jsonable(cp)
+        v['connection_policy'] = jsonable(legal.checkout_connection_policy(conn))
         return v
 
 
@@ -167,14 +169,38 @@ def cancel(rid: uuid.UUID, body: CancelIn, background: BackgroundTasks, p: Princ
         return {'status': 'requested', 'message': 'Solicitação registrada. A equipe analisará conforme a política e a legislação aplicável.'}
 
 
+class NetworkTestIn(BaseModel):
+    status: Literal['good', 'poor', 'inconclusive']
+    download_mbps: float | None = Field(default=None, ge=0, le=10000)
+    rtt_ms: int | None = Field(default=None, ge=0, le=60000)
+    jitter_ms: int | None = Field(default=None, ge=0, le=60000)
+    source: Literal['checkout', 'waiting_room'] = 'waiting_room'
+    reason: str | None = Field(default=None, max_length=200)
+
+    @field_validator('download_mbps')
+    @classmethod
+    def _finite_download(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError('Valor inválido.')
+        return round(v, 1) if v is not None else None
+
+
+class ConnectionConsentIn(BaseModel):
+    accepted: StrictBool
+    connection_test: NetworkTestIn | None = None
+    version: str = Field(min_length=1, max_length=150)
+
+
 class CheckoutIn(BaseModel):
     method: str
+    connection_consent: ConnectionConsentIn | None = None
 
 
 @router.post('/reservations/{rid}/checkout')
 def checkout(rid: uuid.UUID, body: CheckoutIn, background: BackgroundTasks, p: Principal = Depends(verified_user)):
     security.rate_limit(f'checkout:{p.user_id}', 20, 600)
-    result = payments.start_checkout(p, rid, body.method)
+    result = payments.start_checkout(p, rid, body.method,
+                                     body.connection_consent.model_dump(exclude_unset=True) if body.connection_consent else None)
     if result.get('free'):
         background.add_task(preparation.refresh_due, rid)
     return result
@@ -249,22 +275,6 @@ async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_
 # ----------------------------------------------------------------- sessões
 class JoinIn(BaseModel):
     input_device: str
-
-
-class NetworkTestIn(BaseModel):
-    status: Literal['good', 'poor', 'inconclusive']
-    download_mbps: float | None = Field(default=None, ge=0, le=10000)
-    rtt_ms: int | None = Field(default=None, ge=0, le=60000)
-    jitter_ms: int | None = Field(default=None, ge=0, le=60000)
-    source: Literal['checkout', 'waiting_room'] = 'waiting_room'
-    reason: str | None = Field(default=None, max_length=200)
-
-    @field_validator('download_mbps')
-    @classmethod
-    def _finite_download(cls, v: float | None) -> float | None:
-        if v is not None and not math.isfinite(v):
-            raise ValueError('Valor inválido.')
-        return round(v, 1) if v is not None else None
 
 
 @router.post('/reservations/{rid}/network-test')

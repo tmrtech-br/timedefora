@@ -9,8 +9,8 @@ import { Switch } from './ui';
 const ICONS = [CalendarClock, Undo2, Clock3, Wrench, Hourglass, Coins, Gavel, Ticket];
 
 /** Aceite da política antes de reservar: documento em cartões numerados, rolagem até o fim e switch padrão. */
-export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
-  policy: { title: string; body: string }; action: string; onClose: () => void; onConfirm: () => void;
+export default function PolicyConsent({ policy, action, onClose, onConfirm, checkout = false }: {
+  policy: { title: string; body: string }; action: string; onClose: () => void; onConfirm: () => void; checkout?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const document = useRef<HTMLDivElement>(null);
@@ -37,7 +37,7 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
   return <dialog className="card policy-dialog" ref={dialog} aria-labelledby={title} onCancel={(e) => { e.preventDefault(); onClose(); }}>
     <header className="policy-dialog-head">
       <span className="policy-dialog-icon"><ShieldCheck size={24} aria-hidden /></span>
-      <div className="policy-dialog-title"><span className="legal-eyebrow">Antes de reservar</span><h2 id={title}>{policy.title}</h2></div>
+      <div className="policy-dialog-title"><span className="legal-eyebrow">{checkout ? 'Antes de pagar' : 'Antes de reservar'}</span><h2 id={title}>{policy.title}</h2></div>
       <button className="btn sm" type="button" onClick={onClose}>Fechar</button>
     </header>
     <div className="policy-read" aria-hidden><span style={{ width: `${progress}%` }} /></div>
@@ -55,7 +55,7 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm }: {
     <footer className="policy-dialog-foot">
       {!read && <p className="small muted policy-hint"><ArrowDown size={14} aria-hidden />Role até o fim do documento para liberar o aceite.</p>}
       <Switch checked={accepted} disabled={!read} onChange={setAccepted}
-        label="Li e aceito a política de agendamento, ausência, atraso, cancelamento e reembolso." />
+        label={checkout ? 'Li e aceito os requisitos de conexão e as condições de pagamento apresentados.' : 'Li e aceito a política de agendamento, ausência, atraso, cancelamento e reembolso.'} />
       <button type="button" className="btn primary" disabled={!accepted} onClick={onConfirm}>{action}</button>
     </footer>
   </dialog>;
