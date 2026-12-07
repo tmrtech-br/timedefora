@@ -50,6 +50,15 @@ Pop-Location
 Write-Host "`n== Firewall ==" -ForegroundColor Cyan
 Write-Host 'Na primeira execução, permita o Python em redes PRIVADAS quando o Windows perguntar (descoberta, acordar e vídeo WebRTC).'
 
+Write-Host "`n== Ícone e atalho do Painel ==" -ForegroundColor Cyan
+& $py (Join-Path $here 'gerar_icone_painel.py')
+if ($LASTEXITCODE -eq 0) {
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'painel\Criar-Atalho-Painel.ps1')
+  Write-Host 'OK: ícone (agent/painel/assets/painel.ico) e atalho do Painel atualizados'
+} else {
+  Write-Host 'Aviso: não foi possível gerar agent/painel/assets/painel.ico' -ForegroundColor Yellow
+}
+
 if ($pendente.Count) {
   Write-Host "`nFALTA FAZER:" -ForegroundColor Yellow
   $pendente | ForEach-Object { Write-Host " - $_" }

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 from . import instalacao, logs, recursos, services
 
 STATIC = Path(__file__).with_name('static')
+ASSETS = Path(__file__).with_name('assets')
 COOKIE = 'painel'
 MAX_BODY = 4096
 _verify_lock = threading.Lock()
@@ -88,6 +89,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (STATIC / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if not self._cookie_ok():
             return self._deny()
+        if url.path == '/favicon.ico':
+            ico = ASSETS / 'painel.ico'
+            if ico.is_file():
+                return self._send(200, ico.read_bytes(), 'image/x-icon')
+            svg = ASSETS / 'logo.svg'
+            if svg.is_file():
+                return self._send(200, svg.read_bytes(), 'image/svg+xml; charset=utf-8')
+            return self._send(404, b'', 'text/plain')
+        if url.path == '/logo.svg':
+            svg = ASSETS / 'logo.svg'
+            if svg.is_file():
+                return self._send(200, svg.read_bytes(), 'image/svg+xml; charset=utf-8')
+            return self._send(404, b'', 'text/plain')
         query = parse_qs(url.query)
         if url.path == '/api/estado':
             return self._json(200, services.snapshot())
@@ -181,7 +195,7 @@ def open_window(url: str) -> None:
                   for sub in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe')]
     for exe in candidates:
         if exe.is_file():
-            subprocess.Popen([str(exe), f'--app={url}', '--window-size=1180,820'], close_fds=True)
+            subprocess.Popen([str(exe), f'--app={url}', '--start-maximized'], close_fds=True)
             return
     import webbrowser
     webbrowser.open(url)
