@@ -321,6 +321,8 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
         raise conflict(error.code, error.message)
     result = jsonable(result)
     data = result.get('data') if isinstance(result.get('data'), dict) else {}
+    if recognition_token is not None and result.get('ok') is False and result.get('state') == 'error':
+        _log_recognition_failure(console_id, result, recognition_token)
     if (recognition_token is not None and result.get('ok') is False and result.get('state') == 'error'
             and data.get('recognition_token') != str(recognition_token)):
         # Agente atualizado carimba o token antes de iniciar a thread. Uma
@@ -406,6 +408,19 @@ def _probe_recognition(console_id: UUID, owner_id: str | None):
     return result, claim
 
 
+def _log_recognition_failure(console_id: UUID, result: dict, token) -> None:
+    """Guarda no banco (audit_logs) o motivo de uma falha de reconhecimento para consulta posterior."""
+    data = result.get('data') if isinstance(result.get('data'), dict) else {}
+    try:
+        with tx() as conn:
+            audit_event(conn, 'console.recognition_failed', 'consoles', console_id, details={
+                'game_id': data.get('game_id'), 'state': result.get('state'),
+                'message': str(result.get('message') or '')[:600], 'recognition_token': str(token) if token else None,
+                'safe_to_continue': data.get('safe_to_continue'), 'closed': data.get('closed')})
+    except Exception:  # o registro nunca pode atrapalhar o reconhecimento
+        pass
+
+
 def _status(console_id: UUID, owner_id: str | None):
     result, claim = _probe_recognition(console_id, owner_id)
     data = result.get('data') if isinstance(result.get('data'), dict) else {}
@@ -414,6 +429,8 @@ def _status(console_id: UUID, owner_id: str | None):
     terminal = matching and result.get('state') in ('streaming', 'error')
     abandoned = (token is not None and not matching and claim.get('recoverable') is True
                  and result.get('state') in ('stopped', 'idle', 'streaming', 'error'))
+    if terminal and result.get('ok') is False:
+        _log_recognition_failure(console_id, result, token)
     if terminal or abandoned:
         with tx() as conn:
             _console(conn, console_id, owner_id)

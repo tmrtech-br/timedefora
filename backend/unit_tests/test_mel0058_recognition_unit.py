@@ -189,3 +189,19 @@ def test_detect_other_status_errors_still_stop(monkeypatch):
     with pytest.raises(AppError) as error:
         router._detect('console', uuid4(), None, 'auto', uuid4())
     assert error.value.code == 'agent_unreachable'
+
+
+def test_recognition_failure_is_audited_without_breaking(monkeypatch):
+    from unittest.mock import Mock
+    conn, audit = Mock(), Mock()
+    monkeypatch.setattr(router, 'tx', lambda *a: nullcontext(conn))
+    monkeypatch.setattr(router, 'audit_event', audit)
+    token = uuid4()
+    router._log_recognition_failure('console', dict(ok=False, state='error', message='x' * 900,
+        data=dict(game_id='g', safe_to_continue=True)), token)
+    action, table, record = audit.call_args.args[1:4]
+    details = audit.call_args.kwargs['details']
+    assert (action, table, record) == ('console.recognition_failed', 'consoles', 'console')
+    assert len(details['message']) == 600 and details['recognition_token'] == str(token)
+    monkeypatch.setattr(router, 'tx', Mock(side_effect=RuntimeError('banco fora')))
+    router._log_recognition_failure('console', dict(ok=False, data={}), None)   # não propaga

@@ -170,3 +170,18 @@ def test_next_preparation_resumes_saved_game_already_running():
     result=run(c,'Far cry@ 5','CUSA05904',False)
     assert result.title_id=='CUSA05904' and c.running=='CUSA05904'
     assert c.presses.count('cross')==1 and c.opened==[]
+
+
+def test_refusal_message_tells_what_presence_was_read():
+    c = Console()
+    c.running = 'CUSA00411'                       # jogo ainda aberto no console
+    with pytest.raises(linked.FlowError) as error:
+        run(c)
+    text = str(error.value)
+    assert 'sem aplicativo aberto' in text and 'online com aplicativo aberto' in text and 'CUSA00411' in text
+
+def test_presence_summary_without_state_or_offline():
+    assert 'indisponível' in linked.presence_summary(None)
+    from types import SimpleNamespace as NS
+    assert 'offline' in linked.presence_summary(NS(online=False, title_id=None, title_name=None))
+    assert linked.presence_summary(NS(online=True, title_id=None, title_name=None)) == 'Presença: online.'
