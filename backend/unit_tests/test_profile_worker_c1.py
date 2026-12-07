@@ -29,6 +29,7 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
     for name in ('_resolve_maintenance_reservations', '_end_expired_sessions', '_remind_before_start',
                  '_session_warnings', '_console_health'):
         monkeypatch.setattr(worker, name, lambda *a: 0)
+    monkeypatch.setattr(worker, 'process_cleanup', lambda *a, **kw: 0)
     prepare, start = Mock(return_value=1), Mock(return_value=1)
     monkeypatch.setattr(worker, '_prepare_upcoming', prepare)
     monkeypatch.setattr(worker, '_start_due_sessions', start)

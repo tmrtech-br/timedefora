@@ -84,9 +84,9 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
                 # Antes de qualquer lock de usuário/console/sessão. Operações normais
                 # compartilham a barreira; só a transação curta de exclusão é exclusiva.
                 lock = 'pg_advisory_xact_lock' if exclusive_lifecycle else 'pg_advisory_xact_lock_shared'
-                conn.execute(f'select {lock}(1052026)')
+                # Mesma consulta do set_config: a barreira não acrescenta ida ao banco por transação.
                 conn.execute(
-                    "select set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
+                    f"select {lock}(1052026), set_config('app.actor_id', %s, true), set_config('app.actor_ip', %s, true), "
                     "set_config('app.request_id', %s, true)",
                     (str(actor_id or actor_id_var.get() or ''), actor_ip_var.get() or '', request_id_var.get() or ''))
                 token = _commit_actions.set((conn, actions))
