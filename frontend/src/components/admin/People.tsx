@@ -338,16 +338,31 @@ export function Audit() {
       </form>
       <section className="card audit-events">
         <h2>Eventos de auditoria</h2>
-        <DataTable rows={list.data} error={list.error?.message} cols={[
+        <DataTable mobileCards={false} rows={list.data} error={list.error?.message} cols={[
           ['Quando', (r) => <time className="audit-date" dateTime={String(r.occurred_at)}>{dateTime(String(r.occurred_at))}</time>],
-          ['Evento', (r) => <div className="audit-cell"><strong>{String(r.action)}</strong>
-            <span className="pill">{AUDIT_SOURCE[String(r.source)] ?? 'Outra'}</span></div>],
-          ['Registro', (r) => <div className="audit-cell"><strong>{String(r.table_name || '—')}</strong>
-            {r.record_id ? <code title={String(r.record_id)}>{String(r.record_id).slice(0, 8)}</code> : null}</div>],
-          ['Ator', (r) => String(r.actor_username || 'Sistema')],
-          ['Alterações', (r) => <div className="audit-cell">
-            <span>{((r.changed_fields as string[]) || []).join(', ') || '—'}</span>
-            {r.reason ? <span className="muted">{String(r.reason)}</span> : null}</div>],
+          ['Evento', (r) => {
+            const action = String(r.action);
+            const source = AUDIT_SOURCE[String(r.source)] ?? 'Outra';
+            return <div className="audit-cell"><strong className="audit-text" title={action}>{action}</strong>
+              <span className="pill" title={source}>{source}</span></div>;
+          }],
+          ['Registro', (r) => {
+            const tableName = String(r.table_name || '—');
+            const recordId = r.record_id ? String(r.record_id) : '';
+            return <div className="audit-cell"><strong className="audit-text" title={tableName}>{tableName}</strong>
+              {recordId ? <code title={recordId}>{recordId.slice(0, 8)}</code> : null}</div>;
+          }],
+          ['Ator', (r) => {
+            const actor = String(r.actor_username || 'Sistema');
+            return <span className="audit-text" title={actor}>{actor}</span>;
+          }],
+          ['Alterações', (r) => {
+            const changedFields = ((r.changed_fields as string[]) || []).join(', ') || '—';
+            const reason = r.reason ? String(r.reason) : '';
+            return <div className="audit-cell">
+              <span className="audit-text" title={changedFields}>{changedFields}</span>
+              {reason ? <span className="muted audit-text" title={reason}>{reason}</span> : null}</div>;
+          }],
           ['Detalhes', (r) => <button type="button" className="btn audit-details-button" onClick={() => {
             setCopied(false);
             setDetail({

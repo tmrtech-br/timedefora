@@ -56,8 +56,8 @@ export function useAction() {
   return { run, msg: view, busy };
 }
 
-export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, cols, empty = 'Nenhum registro encontrado.', error, limit = 10 }: {
-  rows: T[] | null; cols: [string, (r: T) => React.ReactNode][]; empty?: string; error?: string; limit?: number }) {
+export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, cols, empty = 'Nenhum registro encontrado.', error, limit = 10, mobileCards = true }: {
+  rows: T[] | null; cols: [string, (r: T) => React.ReactNode][]; empty?: string; error?: string; limit?: number; mobileCards?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = viewport.current;
@@ -81,7 +81,7 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
   if (!rows) return <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />;
   if (!rows.length) return <div className="empty">{empty}</div>;
   return (
-    <div className={`table-wrap scrollable-grid ${cards.cards}`} data-limited={rows.length > limit} ref={viewport} tabIndex={rows.length > limit ? 0 : undefined} aria-label={rows.length > limit ? 'Tabela com rolagem' : undefined}><table className="table" role="table"><thead><tr>{cols.map(([h]) => <th key={h}>{h || <span className="sr-only">Ações</span>}</th>)}</tr></thead>
+    <div className={`table-wrap scrollable-grid${mobileCards ? ` ${cards.cards}` : ''}`} data-limited={rows.length > limit} ref={viewport} tabIndex={rows.length > limit ? 0 : undefined} aria-label={rows.length > limit ? 'Tabela com rolagem' : undefined}><table className="table" role="table"><thead><tr>{cols.map(([h]) => <th key={h}>{h || <span className="sr-only">Ações</span>}</th>)}</tr></thead>
       <tbody>{rows.map((r, i) => <tr key={String(r.id ?? i)} role="row">{cols.map(([h, f]) => {
         // no celular cada célula leva o nome da coluna; as de ação ocupam a linha toda, sem rótulo
         const action = h === '' || h === 'Ações';
