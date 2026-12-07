@@ -5,6 +5,7 @@ import { Empty, ErrorBox, Field, Modal, StatusPill, Switch } from '@/components/
 import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
 import { DataTable, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
 
@@ -127,6 +128,10 @@ export function Sessions() {
   const inc = useApi<R[]>('/admin/incidents');
   const all = useApi<R[]>('/admin/incidents?open_only=false');
   const cloudInc = useApi<R[]>('/admin/incidents/cloud');
+  const solutions = useApi<R[]>('/admin/incidents/solutions');
+  const { me } = useAuth();
+  const canPropose = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin');
+  const isSuper = !!me?.roles.includes('superadmin');
   const resolved = all.data ? all.data.filter((r) => r.resolved_at) : null;
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
@@ -183,6 +188,32 @@ export function Sessions() {
           ['Regra', (r) => String(r.rule || '—')],
           ['Tentativa', (r) => String(r.attempt ?? '—')],
           ['Desfecho', (r) => <StatusPill status={String(r.outcome)} map={{ paused: 'Pausado', failed: 'Falhou' }} tone={r.outcome === 'failed' ? 'red' : 'amber'} />],
+          ['Solução aprovada', (r) => r.solution_guidance
+            ? <span className="small" style={{ display: 'block', maxWidth: 320 }}>{String(r.solution_guidance)}</span>
+            : canPropose
+              ? <button className="btn sm" onClick={async () => {
+                const guidance = await ask({ title: `Sugerir solução para ${String(r.game_title || 'o jogo')}`, label: 'Orientação para a equipe', minLength: 5, confirm: 'Enviar para aprovação',
+                  message: `Motivo: ${String(r.reason || '—')}${r.rule ? ` · Regra: ${String(r.rule)}` : ''}. A orientação só aparece nos próximos incidentes depois de aprovada por um superadministrador.` });
+                if (guidance) run(async () => {
+                  await post('/admin/incidents/solutions', { game_id: r.game_id, reason: r.reason, rule: r.rule || '', guidance });
+                  solutions.reload();
+                }, 'Solução enviada para aprovação.');
+              }}>Sugerir solução</button>
+              : <span className="small muted">—</span>],
+        ]} />
+      </section>
+      <section className="card stack"><h2>Soluções para incidentes de abertura</h2>
+        <p className="small muted" style={{ margin: 0 }}>Uma orientação aprovada por jogo, motivo e regra aparece na tabela acima nos próximos incidentes iguais.</p>
+        <DataTable limit={5} rows={solutions.data} error={solutions.error?.message} empty="Nenhuma solução cadastrada." cols={[
+          ['Jogo', (r) => String(r.game_title || '—')],
+          ['Motivo', (r) => String(r.reason || '—') + (r.rule ? ` · ${String(r.rule)}` : '')],
+          ['Orientação', (r) => <span className="small" style={{ display: 'block', maxWidth: 360 }}>{String(r.guidance)}</span>],
+          ['Situação', (r) => <StatusPill status={String(r.status)} map={{ pending: 'Pendente', approved: 'Aprovada', retired: 'Aposentada' }} tone={r.status === 'approved' ? 'green' : r.status === 'pending' ? 'amber' : 'gray'} />],
+          ['', (r) => isSuper && r.status === 'pending'
+            ? <button className="btn sm" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/approve`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aprovada.')}>Aprovar</button>
+            : isSuper && r.status === 'approved'
+              ? <button className="btn sm danger" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/retire`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aposentada.')}>Aposentar</button>
+              : null],
         ]} />
       </section>
       {res && (

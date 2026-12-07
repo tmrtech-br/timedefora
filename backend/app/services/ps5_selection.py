@@ -47,7 +47,9 @@ def persist_resolved_selection(duid, console_id, account_id, *, destination, con
         raise ValueError('Destino de seleção inválido.')
     try:
         with conn.transaction():
-            c = one(conn, 'select physical_device_id, owner_user_id from consoles where id=%s', (console_id,))
+            c = one(conn, 'select physical_device_id, owner_user_id from consoles where id=%s for update', (console_id,))
+            from .psapp_flow import guard_console_change
+            guard_console_change(conn, console_id)
             conn.execute('''update ps5_console_selections set invalidated_at=clock_timestamp()
                             where console_id=%s and invalidated_at is null''', (console_id,))
             row = one(conn, '''insert into ps5_console_selections

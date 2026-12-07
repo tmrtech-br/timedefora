@@ -64,7 +64,7 @@ BUSINESS_TABLES = ['operational_leases', 'session_events', 'session_input_tokens
                    'service_incidents', 'ps5_cloud_incidents', 'reservations', 'coupons', 'price_packages', 'blackout_windows', 'console_game_assignments',
                    'streaming_channels', 'console_operating_hours', 'console_connection_tests', 'console_health_samples',
                    'remote_play_pairings', 'console_method_changes', 'console_connection_configs', 'consoles', 'control_adapters',
-                   'capture_devices', 'console_agents', 'game_genres', 'game_platforms', 'favorites', 'games', 'notifications',
+                   'capture_devices', 'console_agents', 'game_genres', 'game_platforms', 'favorites', 'incident_solutions', 'games', 'notifications',
                    'notification_deliveries', 'dev_mailbox', 'support_attachments', 'support_messages', 'support_tickets', 'data_subject_requests',
                    'policy_acceptances', 'linked_accounts', 'oauth_states', 'mfa_recovery_codes', 'mfa_factors',
                    'password_reset_tokens', 'email_verification_codes', 'auth_sessions', 'role_assignments',
@@ -91,6 +91,8 @@ def clean(database, monkeypatch):
     with tx() as conn:
         seed.base(conn)
     from app.gamebridge.registry import _ADAPTERS
+    from app.services import scheduling
+    scheduling.clear_availability_cache()
     sim = _ADAPTERS['simulated']
     sim._streams.clear(); sim._revoked.clear(); sim.inputs.clear(); sim.fail_health.clear(); sim.fail_prepare.clear()
     yield

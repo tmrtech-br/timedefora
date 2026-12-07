@@ -883,6 +883,8 @@ def patch_console(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
         c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (cid,))
         if not c:
             raise not_found()
+        from ..services.psapp_flow import guard_console_change
+        guard_console_change(conn, cid)
         fields = CONSOLE_FIELDS
         if platform_code is not None:
             platform = one(conn, 'select id, manufacturer from platforms where code=%s', (platform_code,))
@@ -2161,17 +2163,93 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
 @router.get('/incidents/cloud')
 def cloud_incidents(limit: int = Query(100, ge=1, le=200), p: Principal = Depends(OPERATOR)):
     with tx() as conn:
+        # Só a solução aprovada do MESMO jogo + motivo + regra aparece; nunca por aproximação (MEL-0091).
         return jsonable(all_(conn, '''
             select ci.id, ci.preparation_id, ci.reservation_id, ci.console_id, ci.game_id,
                    ci.reason, ci.rule, ci.attempt, ci.outcome, ci.created_at,
-                   r.code reservation_code, c.name console_name, g.title game_title
+                   r.code reservation_code, c.name console_name, g.title game_title,
+                   sol.id solution_id, sol.guidance solution_guidance
             from ps5_cloud_incidents ci
             join reservations r on r.id=ci.reservation_id
             join consoles c on c.id=ci.console_id
             join games g on g.id=ci.game_id
+            left join incident_solutions sol on sol.game_id=ci.game_id and sol.platform='PS5'
+                 and sol.reason=ci.reason and sol.rule=ci.rule and sol.status='approved'
             order by ci.created_at desc
             limit %s
         ''', (limit,)))
+
+
+class IncidentSolutionIn(BaseModel):
+    game_id: uuid.UUID
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    rule: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ''
+    guidance: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=2000)]
+
+
+@router.get('/incidents/solutions')
+def incident_solutions(p: Principal = Depends(OPERATOR)):
+    with tx() as conn:
+        return jsonable(all_(conn, '''
+            select s.id, s.game_id, g.title game_title, s.platform, s.reason, s.rule, s.guidance, s.status,
+                   s.created_at, s.approved_at, s.retired_at,
+                   cu.username created_by_name, au.username approved_by_name
+            from incident_solutions s
+            join games g on g.id=s.game_id
+            left join users cu on cu.id=s.created_by
+            left join users au on au.id=s.approved_by
+            order by case s.status when 'pending' then 0 when 'approved' then 1 else 2 end, s.created_at desc
+            limit 300
+        '''))
+
+
+@router.post('/incidents/solutions', status_code=201)
+def create_incident_solution(body: IncidentSolutionIn, p: Principal = Depends(ADMIN)):
+    with tx() as conn:
+        if not one(conn, 'select 1 from games where id=%s and deleted_at is null', (body.game_id,)):
+            raise not_found('Jogo não encontrado.')
+        if one(conn, "select 1 from incident_solutions where game_id=%s and platform='PS5' and reason=%s and rule=%s "
+                     "and guidance=%s and status in ('pending','approved')", (body.game_id, body.reason, body.rule, body.guidance)):
+            raise conflict('duplicate_solution', 'Esta orientação já está cadastrada para este jogo e motivo.')
+        row = insert(conn, 'incident_solutions', {'game_id': body.game_id, 'reason': body.reason, 'rule': body.rule,
+                                                  'guidance': body.guidance, 'created_by': p.user_id})
+        audit_event(conn, 'incident_solution.created', 'incident_solutions', row['id'],
+                    details={'game_id': str(body.game_id), 'reason': body.reason, 'rule': body.rule})
+        return jsonable(row)
+
+
+@router.post('/incidents/solutions/{sid}/approve')
+def approve_incident_solution(sid: uuid.UUID, p: Principal = Depends(SUPER)):
+    with tx() as conn:
+        s = one(conn, 'select * from incident_solutions where id=%s for update', (sid,))
+        if not s:
+            raise not_found()
+        if s['status'] != 'pending':
+            raise conflict('solution_not_pending', 'Só orientações pendentes podem ser aprovadas.')
+        # A aprovada anterior do mesmo jogo + motivo + regra é aposentada na mesma transação.
+        conn.execute("update incident_solutions set status='retired', retired_by=%s, retired_at=now() "
+                     "where game_id=%s and platform=%s and reason=%s and rule=%s and status='approved'",
+                     (p.user_id, s['game_id'], s['platform'], s['reason'], s['rule']))
+        row = one(conn, "update incident_solutions set status='approved', approved_by=%s, approved_at=now() "
+                        "where id=%s returning *", (p.user_id, sid))
+        audit_event(conn, 'incident_solution.approved', 'incident_solutions', sid,
+                    details={'game_id': str(s['game_id']), 'reason': s['reason'], 'rule': s['rule']})
+        return jsonable(row)
+
+
+@router.post('/incidents/solutions/{sid}/retire')
+def retire_incident_solution(sid: uuid.UUID, p: Principal = Depends(SUPER)):
+    with tx() as conn:
+        s = one(conn, 'select * from incident_solutions where id=%s for update', (sid,))
+        if not s:
+            raise not_found()
+        if s['status'] == 'retired':
+            raise conflict('solution_retired', 'A orientação já foi aposentada.')
+        row = one(conn, "update incident_solutions set status='retired', retired_by=%s, retired_at=now() "
+                        "where id=%s returning *", (p.user_id, sid))
+        audit_event(conn, 'incident_solution.retired', 'incident_solutions', sid,
+                    details={'game_id': str(s['game_id']), 'previous_status': s['status']})
+        return jsonable(row)
 
 
 @router.post('/incidents', status_code=201)

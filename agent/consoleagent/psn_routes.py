@@ -304,4 +304,7 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
         except (AccountError, OAuthError, DeviceDiscoveryUnavailable, RuntimeError) as e:
             return error(422, 'psn_devices_failed', str(e))
 
+    from .psapp_routes import register
+    register(router, authorize, vault,
+             path.with_name(path.name + '.app') if data_path else None, protector)
     return router

@@ -19,6 +19,8 @@ def test_finish_preserves_cloud_quarantine_and_claim_does_not_resubmit(monkeypat
 
     class Conn:
         def execute(self, sql, args=None):
+            if sql == 'select key, value from global_settings':
+                return SimpleNamespace(fetchall=lambda: [])  # PS App desabilitado por padrão.
             if sql.startswith('update console_preparations set last_message='):
                 writes.append(args)
                 p.update(last_message=args[0], attempt_until=args[1])

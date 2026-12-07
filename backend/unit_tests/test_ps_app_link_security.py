@@ -273,6 +273,9 @@ def test_admin_endpoint_authentication_and_safe_response(env, monkeypatch, roles
     from fastapi.testclient import TestClient
     from app import main
     from app.services import ps_app_link as service
+    from app.services import psapp_flow
+    monkeypatch.setattr(psapp_flow, 'tx', service.tx)
+    monkeypatch.setattr(psapp_flow, 'require_enabled', lambda conn: None)
     env.p.roles = roles
     env.user['roles'] = list(roles)
     monkeypatch.setattr(main, 'load_principal', lambda _: env.p)
