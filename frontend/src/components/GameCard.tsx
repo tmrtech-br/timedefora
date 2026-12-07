@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { openWithCover } from '@/lib/coverTransition';
 import { Gamepad2, Heart, ListOrdered, UserRound } from 'lucide-react';
 import Stars from '@/components/Stars';
+import TiltSpotlight from '@/components/TiltSpotlight';
 import type { GameCard as G } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import { rememberGamePreview } from '@/lib/gamePreview';
@@ -19,7 +20,7 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
   const showRating = !g.coming_soon && g.rating != null && features?.catalog_ratings_enabled !== false;
   const ratingText = g.rating != null ? g.rating.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '';
   return (
-    <article className={`game-card${g.coming_soon ? ' coming-soon' : ''}`}>
+    <TiltSpotlight as="article" className={`game-card${g.coming_soon ? ' coming-soon' : ''}`}>
       {g.coming_soon && <span className="soon-ribbon">Em breve</span>}
       <div className="game-art" style={g.cover_url ? { backgroundImage: `url(${g.cover_url})` } : undefined}>
         {!g.cover_url && <span className="ph"><Gamepad2 size={34} aria-hidden /></span>}
@@ -50,6 +51,6 @@ export default function GameCard({ g, favorite, onFavorite }: { g: G; favorite?:
         )}
         <Link className="btn-card" href={`/jogos/${g.slug}`} onClick={(event) => { rememberGamePreview(g); openWithCover(event, `/jogos/${g.slug}`, (href) => router.push(href)); }} aria-label={`Ver detalhes de ${g.title}`}>Ver detalhes</Link>
       </div>
-    </article>
+    </TiltSpotlight>
   );
 }

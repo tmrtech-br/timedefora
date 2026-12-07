@@ -1,0 +1,54 @@
+/* Tilt 3D + cursor spotlight para cards, ativo apenas em ponteiro fino com movimento liberado. */
+.tiltCard {
+  position: relative;
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .tiltCard.tiltCard {
+    transform-style: preserve-3d;
+    will-change: transform;
+    transform: perspective(900px) rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg));
+    transition: transform 0.28s cubic-bezier(0.23, 1, 0.32, 1), border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  .tiltCard.tiltCard:hover {
+    transform: perspective(900px) translateY(-3px) rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg));
+  }
+
+  .tiltCard.tiltCard[data-tilting='true'] {
+    transition: transform 0.05s linear, border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+
+  .tiltCard::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 2;
+    opacity: 0;
+    background: radial-gradient(
+      260px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(177, 60, 255, 0.18),
+      rgba(199, 178, 255, 0.06) 45%,
+      transparent 72%
+    );
+    transition: opacity 0.22s ease;
+  }
+
+  .tiltCard[data-tilting='true']::after {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce), (hover: none), (pointer: coarse) {
+  .tiltCard.tiltCard,
+  .tiltCard.tiltCard:hover {
+    transform: none;
+    transition: none;
+  }
+
+  .tiltCard::after {
+    display: none;
+  }
+}
