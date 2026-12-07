@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronDown, RotateCcw, Save } from 'lucide-react';
 import { toast } from '@/components/Toaster';
@@ -123,31 +123,39 @@ export default function KeyBindingsEditor() {
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
         <div className="kb-groups">
           {groups.map((g) => (
-            <Group key={g} {...group(g)}>
-              {ACTIONS.filter((a) => a.group === g).map((a) => (
-                <div key={a.id} className="kb-row">
-                  <span><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> {a.label}</span>
-                  <button type="button" className={`btn sm kb-key${listening === a.id ? ' listening' : ''}${keys[a.id] !== DEFAULT_KEYS[a.id] ? ' changed' : ''}`}
-                    onClick={() => setListening(listening === a.id ? null : a.id)} aria-label={`${a.label}: ${codeLabel(keys[a.id])}. Clique para trocar.`}>
-                    {listening === a.id ? 'Pressione…' : codeLabel(keys[a.id])}</button>
-                </div>))}
-            </Group>))}
-          <Group {...group('Mouse')}>
-            <Switch label="Mover o mouse controla a câmera (analógico direito)" checked={look} onChange={setLook} />
-            <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
-              <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / (MOUSE_SENSITIVITY_MAX - 0.1) } as CSSProperties} min={0.1} max={MOUSE_SENSITIVITY_MAX} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
-            <label className="small" style={{ display: 'grid', gap: 4 }}><span>Resposta do mouse (curva)</span>
-              <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
-                <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
-            <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
-              <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
-            <Switch label="Giro contínuo: arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
-            <p className="small dim" style={{ margin: 0 }}>Curva, zona morta e giro contínuo ficam salvos neste navegador. No giro contínuo, mova o mouse para o lado oposto para parar ou recentrar; Esc também zera.</p>
-            <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
-          </Group>
+            <Fragment key={g}>
+              <Group {...group(g)}>
+                {g === 'Gatilhos' && <p className="small dim" style={{ margin: 0 }}>L3 e R3 são o clique de apertar os analógicos (esquerdo e direito). No celular, usam os botões L3 e R3 ao lado dos analógicos.</p>}
+                {ACTIONS.filter((a) => a.group === g).map((a) => (
+                  <div key={a.id} className="kb-row">
+                    <span><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> {a.label}</span>
+                    <button type="button" className={`btn sm kb-key${listening === a.id ? ' listening' : ''}${keys[a.id] !== DEFAULT_KEYS[a.id] ? ' changed' : ''}`}
+                      onClick={() => setListening(listening === a.id ? null : a.id)} aria-label={`${a.label}: ${codeLabel(keys[a.id])}. Clique para trocar.`}>
+                      {listening === a.id ? 'Pressione…' : codeLabel(keys[a.id])}</button>
+                  </div>))}
+              </Group>
+              {g === 'Analógico direito (câmera)' && (
+                <Group {...group('Mouse (câmera)')}>
+                  <Switch label="Mover o mouse controla a câmera (analógico direito)" checked={look} onChange={setLook} />
+                  <h4 className={styles.sub}>Sensibilidade e resposta</h4>
+                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
+                    <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / (MOUSE_SENSITIVITY_MAX - 0.1) } as CSSProperties} min={0.1} max={MOUSE_SENSITIVITY_MAX} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
+                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Resposta do mouse (curva)</span>
+                    <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
+                      <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
+                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
+                    <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
+                  <h4 className={styles.sub}>Giro contínuo</h4>
+                  <Switch label="Arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
+                  <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar, mova o mouse para o lado oposto; Esc também zera. Curva, zona morta e giro contínuo ficam salvos neste navegador.</p>
+                  <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
+                </Group>)}
+            </Fragment>))}
           <Group {...group('Durante a partida')}>
             <Switch label="Exibir FPS e latência na tela" checked={stats} onChange={setStats} />
-            <p className="small muted" style={{ margin: 0 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd> Som · <kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd> Tela cheia</p>
+            <h4 className={styles.sub}>Atalhos fixos</h4>
+            <div className="kb-row"><span>Ligar/desligar o som</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd></span></div>
+            <div className="kb-row"><span>Tela cheia</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd></span></div>
           </Group>
         </div>)}
       {listening && <p className="small" role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b>… <button type="button" className="btn sm kb-cancel" onClick={() => setListening(null)}>Cancelar</button></p>}

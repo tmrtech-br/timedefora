@@ -6,7 +6,7 @@ import RequireAuth from '@/components/RequireAuth';
 import OwnerInventory from '@/components/OwnerInventory';
 import { Alert } from '@/components/ui';
 import { get, setViewOwner } from '@/lib/api';
-import OwnerEnrollment, { OwnerTermsNotice, ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
+import OwnerEnrollment, { ProgramTermsState, useProgramTerms } from '@/components/owner/OwnerEnrollment';
 import { Field } from '@/components/ui';
 import { isStaff, useAuth } from '@/lib/auth';
 
@@ -58,7 +58,6 @@ function OwnerPortal() {
     <section aria-labelledby="owner-title">
       <h1 id="owner-title">Portal do proprietário</h1>
       <ProgramTermsState state={terms}>{(t) => <>
-        {t.is_owner && <OwnerTermsNotice terms={t} />}
         {!t.accepted_at && (declined === (t.text_hash || t.id) && declined
           ? <button className="btn" onClick={() => setDeclined('')}>Reabrir termos para aceitar</button>
           : <OwnerEnrollment terms={t} onDone={() => { void terms.reload(); }}
