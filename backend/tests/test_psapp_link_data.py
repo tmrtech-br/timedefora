@@ -184,7 +184,8 @@ def test_inventory_snapshot_separates_empty_failure_and_stale_revision(link_worl
     w = link_world
     _, initial = activate(w)
     with tx() as conn:
-        selection = ps5_selection.persist_resolved_selection('synthetic-device-identity',
+        # DUID no formato usado nos testes PS5; o cipher deve ter >=100 caracteres (075).
+        selection = ps5_selection.persist_resolved_selection('ab' * 32,
             w['console']['id'], w['account']['id'], destination='configuration', conn=conn)
         def snapshot(result, codes, revision=initial['revision'], selection_revision=None):
             return insert(conn, 'psapp_inventory_snapshots', {
