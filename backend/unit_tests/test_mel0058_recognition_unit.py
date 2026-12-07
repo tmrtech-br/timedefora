@@ -167,3 +167,25 @@ def test_divergent_code_revokes_approval_and_never_marks_ready(monkeypatch,ok):
     assert prep._finish(conn,{'id':'reservation','console_id':'console','game_id':'game'},{'id':'prep'},NS(simulated=False),res,None,n)=='failed'
     assert failed==[True]
     assert 'detection_approved_at=null' in conn.execute.call_args.args[0]
+
+
+def test_detect_without_lease_treats_precheck_as_idle(monkeypatch):
+    """PS5/PSN sem concessão não tem trabalho em andamento: a pré-checagem não pode derrubar a fila."""
+    from unittest.mock import Mock
+    def no_lease(*a):
+        raise AppError(409, 'operation_lease_required', 'Leitura indisponível sem concessão operacional PS5 vigente.')
+    monkeypatch.setattr(router, '_status', no_lease)
+    stop = RuntimeError('chegou depois da pré-checagem')
+    monkeypatch.setattr(router, 'tx', Mock(side_effect=stop))
+    with pytest.raises(RuntimeError) as reached:
+        router._detect('console', uuid4(), None, 'auto', uuid4())
+    assert reached.value is stop
+
+
+def test_detect_other_status_errors_still_stop(monkeypatch):
+    def unreachable(*a):
+        raise AppError(409, 'agent_unreachable', 'Sem resposta.')
+    monkeypatch.setattr(router, '_status', unreachable)
+    with pytest.raises(AppError) as error:
+        router._detect('console', uuid4(), None, 'auto', uuid4())
+    assert error.value.code == 'agent_unreachable'
