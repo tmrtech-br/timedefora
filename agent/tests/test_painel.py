@@ -444,7 +444,9 @@ def test_index_html_has_brand_icon_and_maximized_logs_layout():
     from pathlib import Path
     html = (Path(server.__file__).parent / 'static' / 'index.html').read_text(encoding='utf-8')
     assert 'href="/favicon.ico"' in html and 'href="/logo.svg"' in html
-    assert 'min-height: 100vh' in html
+    # altura fixa na janela: o registro rola dentro do card em vez de esticar a página
+    assert 'height: 100vh; min-height: 620px' in html
+    assert 'window.resizeTo(screen.availWidth' in html
     assert '#vista-geral { grid-template-rows: auto auto auto minmax(240px, 1fr);' in html
     assert '.logs {' in html and 'height: 100%;' in html
 
@@ -458,6 +460,13 @@ def test_gerar_icone_painel_creates_multisize_ico(tmp_path):
     data = out.read_bytes()
     reserved, img_type, count = struct.unpack('<HHH', data[:6])
     assert (reserved, img_type, count) == (0, 1, len(gip.SIZES))
+
+
+def test_painel_ico_is_shipped_multisize():
+    from pathlib import Path
+    ico = Path(server.__file__).parent / 'assets' / 'painel.ico'
+    assert ico.is_file() and ico.read_bytes()[:4] == b'\x00\x00\x01\x00'
+    assert int.from_bytes(ico.read_bytes()[4:6], 'little') >= 6
 
 
 def test_run_script_does_not_wait_for_background_children(tmp_path):
