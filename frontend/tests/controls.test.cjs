@@ -217,7 +217,7 @@ function touch() {
   const jsx = (type, props) => ({ type, props });
   const module = load('components/TouchGamepad.tsx', { window, navigator: {}, Event }, {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
-    'lucide-react': { Mic: () => null, MicOff: () => null, X: () => null },
+    'lucide-react': { Mic: () => null, MicOff: () => null, X: () => null, HelpCircle: () => null },
     '@/lib/stick-curve': load('lib/stick-curve.ts'),
   });
   const sent = [];

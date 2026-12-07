@@ -1414,3 +1414,9 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   3% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 30%, transparent), 0 0 34px 8px var(--c); }
   12%, 100% { box-shadow: 0 0 18px color-mix(in srgb, var(--c) 45%, transparent); }
 }
+
+/* ajuda do controle na tela */
+.tg-help { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; width: min(92%, 420px); max-height: 86%; overflow: auto; padding: 14px 16px; border-radius: 14px;
+  background: rgba(14, 10, 30, .94); border: 1px solid rgba(199, 144, 252, .5); color: #f2eefc; font-size: 13px; line-height: 1.45; touch-action: auto; }
+.tg-help p { margin: 0 0 8px; }
+.tg-help-close { min-height: 40px; width: 100%; border-radius: 10px; border: 0; background: var(--purple2, #8f3df0); color: #fff; font-weight: 700; }

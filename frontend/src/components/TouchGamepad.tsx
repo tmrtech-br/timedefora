@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, X } from 'lucide-react';
+import { Mic, MicOff, X, HelpCircle } from 'lucide-react';
 import type { InputCommand } from '@/lib/gamebridge';
 import { mapStickAxes } from '@/lib/stick-curve';
 
@@ -40,20 +40,30 @@ function saveL3R3Modes(modes: L3R3Modes): void {
   }
 }
 
+
+/** Mantém a última função de envio sem recriar os efeitos: trocar `send` não pode soltar um botão apertado. */
+function useLatest<T>(value: T) {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
 function Btn({ name, label, className, send }: { name: string; label: string; className: string; send: Send }) {
   const down = useRef(false);
   const pointer = useRef<number | null>(null);
+  const sendRef = useLatest(send);
   const press = (pressed: boolean) => {
     if (down.current === pressed) return;
     down.current = pressed;
     if (pressed && navigator.vibrate) navigator.vibrate(8);
-    send({ type: 'button', name, pressed });
+    sendRef.current({ type: 'button', name, pressed });
   };
   useEffect(() => {
     const release = () => { pointer.current = null; press(false); };
     window.addEventListener('locaplay-input-reset', release);
     return () => { window.removeEventListener('locaplay-input-reset', release); release(); };
-  }, [send, name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name]);
   const releasePointer = (id: number) => { if (pointer.current === id) { pointer.current = null; press(false); } };
   return (
     <button type="button" className={`tg-btn ${className}`} aria-label={label}
@@ -81,14 +91,15 @@ function L3R3Btn({
   const [active, setActive] = useState(false);
   const activeRef = useRef(false);
   const pointer = useRef<number | null>(null);
+  const sendRef = useLatest(send);
 
   const setPressed = useCallback((next: boolean) => {
     if (activeRef.current === next) return;
     activeRef.current = next;
     setActive(next);
     if (next && navigator.vibrate) navigator.vibrate(8);
-    send({ type: 'button', name, pressed: next });
-  }, [name, send]);
+    sendRef.current({ type: 'button', name, pressed: next });
+  }, [name, sendRef]);
 
   useEffect(() => {
     if (mode === 'hold' && activeRef.current) setPressed(false);
@@ -148,6 +159,7 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
   const knob = useRef<HTMLDivElement>(null);
   const pointer = useRef<number | null>(null);
   const axes = side === 'left' ? (['left_x', 'left_y'] as const) : (['right_x', 'right_y'] as const);
+  const sendRef = useLatest(send);
   function move(clientX: number, clientY: number) {
     const el = base.current;
     if (!el) return;
@@ -159,19 +171,20 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
     if (knob.current) knob.current.style.transform = `translate(${dx * radius * 0.56}px, ${dy * radius * 0.56}px)`;
     const [vx, vy] = mapStickAxes(side, dx, dy);
     // O transporte consolida os eixos; sempre guardar inclusive a última amostra.
-    send({ type: 'axis', name: axes[0], value: vx });
-    send({ type: 'axis', name: axes[1], value: vy });
+    sendRef.current({ type: 'axis', name: axes[0], value: vx });
+    sendRef.current({ type: 'axis', name: axes[1], value: vy });
   }
   function release() {
     pointer.current = null;
     if (knob.current) knob.current.style.transform = '';
-    send({ type: 'axis', name: axes[0], value: 0 });
-    send({ type: 'axis', name: axes[1], value: 0 });
+    sendRef.current({ type: 'axis', name: axes[0], value: 0 });
+    sendRef.current({ type: 'axis', name: axes[1], value: 0 });
   }
   useEffect(() => {
     window.addEventListener('locaplay-input-reset', release);
     return () => { window.removeEventListener('locaplay-input-reset', release); release(); };
-  }, [send, side]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side]);
   const releasePointer = (id: number) => { if (pointer.current === id) release(); };
   return (
     <div ref={base} className={`tg-stick tg-stick-${side}`} role="slider" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`}
@@ -197,6 +210,7 @@ export default function TouchGamepad({
   onClose?: () => void;
 }) {
   const [modes, setModes] = useState<L3R3Modes>(DEFAULT_L3R3_MODES);
+  const [help, setHelp] = useState(false);
 
   useEffect(() => {
     setModes(loadL3R3Modes());
@@ -240,7 +254,15 @@ export default function TouchGamepad({
         <L3R3Btn name="r3" label="R3" mode={modes.r3} onToggleMode={() => toggleMode('r3')} send={send} />
         <Stick side="right" send={send} />
       </div>
+      {help && <div className="tg-help" role="dialog" aria-label="Como usar o controle na tela" onPointerDown={(e) => e.stopPropagation()}>
+        <p><b>Analógico</b>: toque e arraste. Quanto mais longe do centro, mais forte o movimento. Esquerdo = andar; direito = câmera.</p>
+        <p><b>L3 / R3</b>: é apertar o analógico (clicar). Toque no botão L3 (esquerdo) ou R3 (direito). No PC são as teclas C e V.</p>
+        <p><b>SEG / ALT</b> (embaixo de L3/R3): SEG aperta só enquanto você segura o botão; ALT liga ao tocar e desliga no próximo toque (bom para correr).</p>
+        <button type="button" className="tg-help-close" onClick={() => setHelp(false)}>Entendi</button>
+      </div>}
       <div className="tg-bar">
+        <button type="button" className={`tg-bar-btn${help ? ' tg-bar-btn-on' : ''}`} aria-label="Ajuda do controle" aria-expanded={help}
+          onClick={() => setHelp((v) => !v)} onContextMenu={(e) => e.preventDefault()}><HelpCircle size={16} aria-hidden /></button>
         <button
           type="button"
           className={`tg-bar-btn${muted ? '' : ' tg-bar-btn-on'}`}
