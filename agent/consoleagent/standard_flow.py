@@ -713,6 +713,7 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         focus, lines = focused_name(image, 'PS5'), read_text(image)
         observation_lines = ps5_cloud_without_connection_notice(lines)
         has_notice = observation_lines != lines
+        unmasked_text = normalize(' '.join(observation_lines))
         observation_lines = ps5_mask_narrative_words(observation_lines)
         text = normalize(' '.join(observation_lines))
         if (ps5_screen(image, focus, lines) != 'other'
@@ -730,6 +731,10 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         ps_error = re.search(r'(?<!\w)(?:ce|ws|np|su|nw|wv) \d{5,}', text)
         if ps_error:
             return reject('palavra_bloqueada', image, 'codigo de erro do console')
+        # A máscara de palavras narrativas não pode apagar 'erro' de uma frase de falha do próprio PS5.
+        app_failure = next((phrase for phrase in explicit_blocks[-5:] if phrase in unmasked_text), None)
+        if app_failure:
+            return reject('palavra_bloqueada', image, app_failure)
         if has_notice:
             game_words = {'erro', 'error'}
             rule = next((word for word in (*PS5_HOME_BLOCKED, *explicit_blocks)
