@@ -9,8 +9,10 @@ import { Switch } from './ui';
 const ICONS = [CalendarClock, Undo2, Clock3, Wrench, Hourglass, Coins, Gavel, Ticket];
 
 /** Aceite da política antes de reservar: documento em cartões numerados, rolagem até o fim e switch padrão. */
-export default function PolicyConsent({ policy, action, onClose, onConfirm, checkout = false }: {
+export default function PolicyConsent({ policy, action, onClose, onConfirm, checkout = false, extra }: {
   policy: { title: string; body: string }; action: string; onClose: () => void; onConfirm: () => void; checkout?: boolean;
+  /** Conteúdo opcional dentro do termo, antes do aceite (ex.: teste de conexão sob demanda). */
+  extra?: React.ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const document = useRef<HTMLDivElement>(null);
@@ -50,6 +52,7 @@ export default function PolicyConsent({ policy, action, onClose, onConfirm, chec
           {s.paragraphs.map((p, j) => <p key={j}>{p}</p>)}
         </section>;
       })}
+      {extra && <section className="policy-extra">{extra}</section>}
       <p className="small muted policy-link">Versão completa em <Link className="link-purple" href="/politica-cancelamento" target="_blank">Política de cancelamento e reembolso</Link>.</p>
     </div>
     <footer className="policy-dialog-foot">
