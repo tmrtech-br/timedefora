@@ -30,6 +30,7 @@
   "remoteplay_native_ctr": false,
   "stream_audio": true,
   "screen_guard_enabled": false,
+  "console_error_guard_enabled": false,
   "ps4_direct_launch_enabled": false,
   "ps5_cloud_launch_enabled": false,
   "ps5_cloud_observation_seconds": 60,

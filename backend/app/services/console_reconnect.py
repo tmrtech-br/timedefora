@@ -89,7 +89,27 @@ def used_seconds(conn, s, n):
 def apply_console_status(session_id, data, observed_at):
     """Inclui quedas já recuperadas entre duas consultas, sem repetir crédito."""
     from . import profile_guard
+    from .console_error_guard import report_inconclusive
+    report_inconclusive(session_id, data)
     with tx() as conn:
+        error_guard = get_settings(conn).get('console_error_guard_enabled') is True
+        if error_guard:
+            from .console_error_guard import billing_status
+            s = lock_session(conn, session_id, skip_locked=True)
+            if not s or not isinstance(data, dict) or data.get('session_id') != str(session_id) or data.get('session_active') is not True:
+                return
+            if s['status'] not in ('ready', 'active') or (s.get('console_observed_at') and observed_at <= s['console_observed_at']):
+                return
+            if s.get('profile_guard_enabled'):
+                profile_guard.apply_status(conn, s, data, observed_at)
+            evidence = data.get('console_error')
+            if (isinstance(evidence, dict) and evidence.get('result') in ('erro_confirmado', 'ok', 'inconclusivo')
+                    and isinstance(evidence.get('outages'), list)):
+                apply_guarded_history(conn, s, evidence['outages'], observed_at)
+            status = billing_status(data, session_id)
+            if status is not None:
+                _apply_status(session_id, status, observed_at, existing_conn=conn)
+            return
         hint = conn.execute('select profile_guard_enabled from game_sessions where id=%s', (session_id,)).fetchone()
         if hint and hint['profile_guard_enabled']:
             s = lock_session(conn, session_id, skip_locked=True)
@@ -413,7 +433,10 @@ def _fetch(ref, session_id, method):
         res = adapter.get_stream_status(ref, str(session_id))
         observed_at = timeutil.now()
         data = res.data if not res.simulated else None
-        if profile_guard.enabled(ref) and not res.ok:
+        if profile_guard.enabled(ref) and not res.ok and not (
+                (ref.settings or {}).get('console_error_guard_enabled') is True
+                and isinstance(data, dict) and data.get('session_id') == str(session_id)
+                and data.get('session_active') is True and isinstance(data.get('console_error'), dict)):
             data = None
         if profile_guard.enabled(ref) and isinstance(data, dict):
             # Consulta dirigida à sessão: runtime vazio significa reinício, nunca autorização.

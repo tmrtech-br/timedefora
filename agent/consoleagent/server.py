@@ -172,6 +172,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
+        if cfg.console_error_guard_enabled:
+            capabilities.append('console_error_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
     @app.post('/v1/cloud-suspensions/{console_id}/{action}')
