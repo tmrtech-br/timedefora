@@ -120,8 +120,15 @@ function Config() {
           <p className="muted small">Protege o acesso ao painel administrativo.</p>
           {me.mfa_enabled ? <>
             <div><span className="pill green">Ativa</span></div>
-            <Field label="Código atual para desativar"><input maxLength={20} value={code} onChange={(e) => setCode(e.target.value)} /></Field>
-            <button className="btn danger" onClick={() => run(async () => { await post('/me/mfa/disable', { code }); setCode(''); await refresh(); }, 'Autenticação em dois fatores desativada.')}>Desativar</button>
+            <DigitCodeField
+              label="Código atual para desativar (6 dígitos)"
+              length={6}
+              autoComplete="one-time-code"
+              value={code}
+              onError={(message) => toast('error', message)}
+              onChange={setCode}
+            />
+            <button className="btn danger" disabled={code.length !== 6} onClick={() => run(async () => { await post('/me/mfa/disable', { code }); setCode(''); await refresh(); }, 'Autenticação em dois fatores desativada.')}>Desativar</button>
           </> : !mfa ? <button className="btn primary" onClick={() => run(async () => setMfa(await post('/me/mfa/setup')), 'Escaneie ou digite a chave no seu app autenticador.', 'info')}>Ativar</button> : <>
             <div className="mfa-qr">
               <p className="small" style={{ margin: 0 }}>Escaneie o QR code com o aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy…):</p>
