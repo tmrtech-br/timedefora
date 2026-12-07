@@ -137,7 +137,7 @@ def test_action_rejects_unknown_service_or_action():
 def test_stop_or_restart_blocked_during_session_unless_forced(monkeypatch, service, action):
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': True, 'medicao': None, 'ultima_medicao_s': 1})
     called = []
-    monkeypatch.setattr(services.subprocess, 'run', lambda *a, **k: called.append(a) or type('R', (), {'returncode': 0, 'stdout': 'ok\n', 'stderr': ''})())
+    monkeypatch.setattr(services, '_run_script', lambda *a, **k: called.append(a) or type('R', (), {'returncode': 0, 'stdout': 'ok\n', 'stderr': ''})())
     blocked = services.run_action(service, action)
     assert not blocked['ok'] and blocked['sessao_ativa'] and not called
     forced = services.run_action(service, action, force=True)
@@ -146,13 +146,13 @@ def test_stop_or_restart_blocked_during_session_unless_forced(monkeypatch, servi
 
 def test_start_is_allowed_during_session(monkeypatch):
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': True, 'medicao': None, 'ultima_medicao_s': 1})
-    monkeypatch.setattr(services.subprocess, 'run', lambda *a, **k: type('R', (), {'returncode': 0, 'stdout': 'Iniciado.\n', 'stderr': ''})())
+    monkeypatch.setattr(services, '_run_script', lambda *a, **k: type('R', (), {'returncode': 0, 'stdout': 'Iniciado.\n', 'stderr': ''})())
     assert services.run_action('agente', 'iniciar')['ok']
 
 
 def test_action_failure_returns_script_message_redacted(monkeypatch):
     monkeypatch.setattr(services, 'session_state', lambda: {'ativa': False, 'medicao': None, 'ultima_medicao_s': None})
-    monkeypatch.setattr(services.subprocess, 'run', lambda *a, **k: type('R', (), {'returncode': 1, 'stdout': '', 'stderr': 'falhou token=abc123456789\n'})())
+    monkeypatch.setattr(services, '_run_script', lambda *a, **k: type('R', (), {'returncode': 1, 'stdout': '', 'stderr': 'falhou token=abc123456789\n'})())
     r = services.run_action('tunel', 'iniciar')
     assert not r['ok'] and 'abc123456789' not in r['mensagem']
 
@@ -458,3 +458,15 @@ def test_gerar_icone_painel_creates_multisize_ico(tmp_path):
     data = out.read_bytes()
     reserved, img_type, count = struct.unpack('<HHH', data[:6])
     assert (reserved, img_type, count) == (0, 1, len(gip.SIZES))
+
+
+def test_run_script_does_not_wait_for_background_children(tmp_path):
+    """Script que deixa filho em segundo plano (como Iniciar) volta logo, sem esperar o filho fechar os pipes."""
+    import sys
+    import time
+    code = ("import subprocess, sys; "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']); print('Iniciado.')")
+    started = time.time()
+    done = services._run_script([sys.executable, '-c', code], 15)
+    assert done.returncode == 0 and done.stdout.strip() == 'Iniciado.'
+    assert time.time() - started < 10
