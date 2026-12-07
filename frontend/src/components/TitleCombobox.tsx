@@ -97,7 +97,7 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
     <input {...aria} id={id} type="text" role="combobox" autoComplete="off" disabled={disabled} maxLength={maxLength}
       aria-expanded={showList} aria-controls={`${id}-list`} aria-autocomplete="list"
       aria-activedescendant={showList && active >= 0 ? `${id}-opt-${active}` : undefined}
-      placeholder="Digite para buscar ou escolha na lista" value={value}
+      placeholder="Buscar ou digitar o título" value={value}
       onChange={(e) => { onChange(e.target.value); setOpen(true); setActive(-1); }} onInvalid={onInvalid}
       onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={(e) => { setOpen(false); onBlur?.(e); }}
       onKeyDown={(e) => {

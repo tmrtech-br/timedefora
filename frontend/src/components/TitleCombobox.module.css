@@ -1,4 +1,5 @@
-.root { position: relative; }
+.root { position: relative; width: 100%; min-width: 0; }
+.root input { width: 100%; min-width: 0; }
 .list {
   position: absolute;
   inset-inline: 0;
