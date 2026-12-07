@@ -21,7 +21,8 @@ env:
     grep -vE '^(vgamepad|pycaw)' agent/requirements.txt > "$RUNNER_TEMP/agent-requirements.txt" &&
     pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/agent-requirements.txt"
   UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests --junitxml=test-results/unit.xml
-  INTEGRATION_CMD: pytest -q --tb=short backend/tests --junitxml=test-results/integration.xml
+  # Cada bloco da integração roda uma parte dos arquivos de teste (ver SHARD_FILES no job), com banco próprio.
+  INTEGRATION_CMD: pytest -q --tb=short $SHARD_FILES --junitxml=test-results/integration-$SHARD.xml
   LINT_CMD: npm run lint
   BUILD_CMD: npm run build
 
@@ -37,6 +38,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-dev.txt
+            agent/requirements.txt
       - name: Instalar referencia independente FEC
         run: sudo apt-get update && sudo apt-get install -y libjerasure-dev
       - run: eval "$INSTALL_CMD"
@@ -49,8 +54,12 @@ jobs:
           if-no-files-found: warn
 
   integration:
-    name: Testes de integração
+    name: Testes de integração (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -71,13 +80,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-dev.txt
+            agent/requirements.txt
       - run: eval "$INSTALL_CMD"
+      - name: Escolher os arquivos deste bloco
+        run: |
+          # Rodízio sobre a lista ordenada: todo arquivo cai em exatamente um bloco e nenhum teste é removido.
+          files=$(ls backend/tests/test_*.py | sort | awk -v n="${{ matrix.shard }}" 'NR % 3 == n % 3')
+          echo "SHARD=${{ matrix.shard }}" >> "$GITHUB_ENV"
+          echo "SHARD_FILES=$(echo $files)" >> "$GITHUB_ENV"
+          echo "Bloco ${{ matrix.shard }}/3: $(echo $files | wc -w) arquivos"
       - run: eval "$INTEGRATION_CMD"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: junit-integration
-          path: test-results/integration.xml
+          name: junit-integration-${{ matrix.shard }}
+          path: test-results/integration-${{ matrix.shard }}.xml
           if-no-files-found: warn
 
   frontend:
@@ -91,6 +111,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: eval "$LINT_CMD"
       - run: eval "$BUILD_CMD"
