@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import LaunchScripts from '@/components/LaunchScripts';
+import DigitCodeField from '@/components/DigitCodeField';
 import { Alert, Field, FieldHelp, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { del, get, patch, post, put, type ApiError } from '@/lib/api';
@@ -62,7 +63,6 @@ const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
 const EMPTY_WINDOW = { game_id: '', starts_at: '', ends_at: '' };
 const localInput = (value?: string | null) => value ? new Date(Date.parse(value) - 10800000).toISOString().slice(0, 16) : '';
-const sanitizePin = (value: string) => value.replace(/\D/g, '').slice(0, 8);
 
 /** Aba ativa do assistente de console (null = layout antigo em seções recolhíveis). */
 const ActiveTab = createContext<string | null>(null);
@@ -497,42 +497,25 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {nativePsnRoute && <p className="small muted">O registro remoto é realizado automaticamente no teste de conexão.</p>}
         {needsPin && (
           <div className="field console-pin-field">
-            <div className="field-label">
-              <label htmlFor={pinId}>PIN de registro (8 dígitos)</label>
-            </div>
-            <div className="console-pin-control">
-              <input
-                id={pinId}
-                className="console-pin-input"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="one-time-code"
-                autoCapitalize="none"
-                spellCheck={false}
-                disabled={pinLocked}
-                value={pairCode}
-                aria-describedby={`${pinId}-count ${pinId}-hint`}
-                placeholder="12345678"
-                onChange={(e) => setPairCode(sanitizePin(e.target.value))}
-                onPaste={(e) => {
-                  const pasted = e.clipboardData?.getData('text');
-                  if (pasted == null) return;
-                  e.preventDefault();
-                  const start = e.currentTarget.selectionStart ?? pairCode.length;
-                  const end = e.currentTarget.selectionEnd ?? pairCode.length;
-                  setPairCode(sanitizePin(pairCode.slice(0, start) + pasted + pairCode.slice(end)));
-                }}
-              />
-              <span
-                id={`${pinId}-count`}
-                className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
-                aria-live="polite"
-                aria-atomic="true"
-              >
-                {pairCode.length}/8
-              </span>
-            </div>
+            <DigitCodeField
+              label="PIN de registro (8 dígitos)"
+              length={8}
+              centered
+              disabled={pinLocked}
+              value={pairCode}
+              describedBy={`${pinId}-count ${pinId}-hint`}
+              onError={(message) => setDiagNotice({ kind: 'error', text: message })}
+              onChange={setPairCode}
+              onSubmit={() => { if (!testsDisabled) queueDiagnostic(); }}
+            />
+            <span
+              id={`${pinId}-count`}
+              className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {pairCode.length}/8
+            </span>
             {pinLocked ? (
               <div className="row">
                 <span id={`${pinId}-hint`} className="dim small console-pin-hint">
@@ -626,7 +609,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
         <p className="small muted" style={{ margin: 0 }}>O sistema abre cada jogo vinculado pelo menu do console e só libera o jogador quando o próprio console
           confirma o código do jogo (presença PSN ou rede local). O print do reconhecimento fica salvo para conferência.</p>
-        <LaunchScripts base={`/admin/consoles/${c.id}`} />
+        <LaunchScripts base={`/admin/consoles/${c.id}`} onChange={onChange} />
       </ConsoleSection>
       {!onboarding && <ConsoleSection group={group} title="Manutenção / status" summary={c.status === 'maintenance' ? 'Em manutenção' : 'Sem manutenção'}>
           
@@ -671,14 +654,22 @@ type Tab = { title: string; icon: LucideIcon; hint: string; done?: boolean };
 
 export function consoleTabs(c: AdminConsole | null, { onboarding = false, publication = true, deletable = false } = {}): Tab[] {
   const conn = c?.connection;
+  const hasAssignments = Boolean(
+    c?.current_assignments?.length ||
+    c?.current_assignment ||
+    c?.publication_games?.offered_count ||
+    c?.publication_games?.excluded_games?.length,
+  );
+  const hasHours = Boolean(c?.hours?.length || c?.operating_starts_at);
+  const hasApprovedDetection = (c?.publication_games?.offered_count ?? 0) > 0;
   const tabs: (Tab | false)[] = [
     { title: 'Dados do console', icon: Gamepad2, hint: c ? `${c.code} · ${c.platform_code}` : 'Código, nome e plataforma', done: !!c },
     { title: 'Método de conexão e transmissão', icon: Radio, hint: conn && conn.method !== 'unconfigured' ? conn.method_label ?? 'Configurado' : 'Não configurado',
       done: !!conn && conn.method !== 'unconfigured' },
-    { title: 'Vínculo de jogos', icon: Link2, hint: c ? `Agora: ${currentGames(c)}` : 'Jogos e períodos' },
-    { title: 'Horário de funcionamento', icon: CalendarClock, hint: c?.hours?.length || c?.operating_starts_at ? 'Configurado' : 'Sem restrição' },
+    { title: 'Vínculo de jogos', icon: Link2, hint: c ? `Agora: ${currentGames(c)}` : 'Jogos e períodos', done: hasAssignments },
+    { title: 'Horário de funcionamento', icon: CalendarClock, hint: hasHours ? 'Configurado' : 'Sem restrição', done: hasHours },
     { title: 'Testes e diagnóstico', icon: FlaskConical, hint: conn?.validated_at ? 'Validado' : 'Pendente', done: !!conn?.validated_at },
-    { title: 'Detectar jogo no console', icon: ScanSearch, hint: 'Código e print' },
+    { title: 'Detectar jogo no console', icon: ScanSearch, hint: 'Código e print', done: hasApprovedDetection },
     !onboarding && { title: 'Manutenção / status', icon: Wrench, hint: c?.status === 'maintenance' ? 'Em manutenção' : 'Em operação' },
     !onboarding && { title: 'Histórico de métodos (rollback)', icon: History, hint: `${c?.method_history?.length ?? 0} alterações` },
     publication && { title: 'Publicação', icon: Rocket, hint: c?.is_published ? 'Publicado' : 'Não publicado', done: !!c?.is_published },

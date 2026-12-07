@@ -1,0 +1,70 @@
+export type ConnectionBannerText = {
+  title: string;
+  body: string;
+};
+
+export type VideoOverlayText = {
+  title: string;
+  body: string;
+};
+
+/**
+ * Texto do aviso no topo da tela de jogo durante espera/reconexão de vídeo.
+ * Separa primeira conexão (sem queda nem contagem) de queda real após vídeo já exibido.
+ */
+export function connectionBannerText(opts: {
+  hadVideo: boolean;
+  reopeningGame?: boolean;
+  reconnectSeconds: number;
+}): ConnectionBannerText {
+  if (!opts.hadVideo) {
+    return {
+      title: 'Conectando ao console',
+      body: 'Aguarde o vídeo iniciar.',
+    };
+  }
+  return {
+    title: opts.reopeningGame ? 'Reabrindo o jogo contratado' : 'Reconectando ao console',
+    body: `Estamos tentando recuperar a conexão por mais ${opts.reconnectSeconds} segundos. Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.`,
+  };
+}
+
+/**
+ * Texto do quadro de vídeo quando pausado ou em nova tentativa de conexão.
+ */
+export function videoOverlayText(opts: {
+  mode: 'paused' | 'retrying';
+  hadVideo: boolean;
+  reconnectSeconds?: number;
+  attempt?: number;
+  maxAttempts?: number;
+}): VideoOverlayText {
+  if (opts.mode === 'paused') {
+    if (opts.reconnectSeconds === undefined) {
+      return {
+        title: 'Vídeo e controles pausados',
+        body: 'A sessão está em outra aba ou aparelho.',
+      };
+    }
+    if (!opts.hadVideo) {
+      return {
+        title: 'Conectando ao console…',
+        body: 'Aguarde o vídeo iniciar.',
+      };
+    }
+    return {
+      title: 'Reconectando ao console',
+      body: `Tentaremos reconectar por mais ${opts.reconnectSeconds} segundos. Os controles estão pausados.`,
+    };
+  }
+  if (!opts.hadVideo) {
+    return {
+      title: 'Conectando ao console…',
+      body: 'Aguarde o vídeo iniciar.',
+    };
+  }
+  return {
+    title: 'Reconectando ao console…',
+    body: `A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa ${opts.attempt ?? 1} de ${opts.maxAttempts ?? 8})`,
+  };
+}

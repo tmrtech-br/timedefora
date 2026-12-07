@@ -61,7 +61,7 @@ def database():
 
 BUSINESS_TABLES = ['operational_leases', 'session_events', 'session_input_tokens', 'session_connections', 'game_sessions', 'refunds', 'payment_events',
                    'payments', 'webhook_events', 'queue_entries', 'reservation_holds', 'coupon_redemptions', 'cancellation_requests',
-                   'service_incidents', 'reservations', 'coupons', 'price_packages', 'blackout_windows', 'console_game_assignments',
+                   'service_incidents', 'ps5_cloud_incidents', 'reservations', 'coupons', 'price_packages', 'blackout_windows', 'console_game_assignments',
                    'streaming_channels', 'console_operating_hours', 'console_connection_tests', 'console_health_samples',
                    'remote_play_pairings', 'console_method_changes', 'console_connection_configs', 'consoles', 'control_adapters',
                    'capture_devices', 'console_agents', 'game_genres', 'game_platforms', 'favorites', 'games', 'notifications',
@@ -69,7 +69,7 @@ BUSINESS_TABLES = ['operational_leases', 'session_events', 'session_input_tokens
                    'policy_acceptances', 'linked_accounts', 'oauth_states', 'mfa_recovery_codes', 'mfa_factors',
                    'password_reset_tokens', 'email_verification_codes', 'auth_sessions', 'role_assignments',
                    'notification_preferences', 'users', 'rate_limit_buckets', 'global_settings', 'physical_console_devices',
-                   'ai_provider_config']
+                   'ai_provider_config', 'turn_reports', 'turn_session_usage', 'turn_usage']
 
 
 @pytest.fixture(autouse=True)

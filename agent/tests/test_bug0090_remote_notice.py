@@ -38,12 +38,19 @@ def test_game_with_exact_connection_notice_is_confirmed(observe, notice):
 
 @pytest.mark.parametrize('notice', NOTICES)
 @pytest.mark.parametrize('block', [
-    *vision.PS5_HOME_BLOCKED, 'Ocorreu um erro.', 'Menu do PS5',
+    # BUG-0095 (decisão do dono, 05/12): "erro" sozinho pode ser do jogo e não bloqueia.
+    *(w for w in vision.PS5_HOME_BLOCKED if w not in ('erro', 'error')),
+    'Algo deu errado com este jogo.', 'CE-108255-1', 'Menu do PS5',
     'Não é possível usar esse recurso enquanto outro usuário usa o Uso remoto.',
     'Controle sem fio', 'licença', 'Selecionar perfil',
 ])
 def test_notice_never_masks_other_blockers(observe, notice, block):
     assert observe([*notice, block, 'OK']) is None
+
+
+@pytest.mark.parametrize('notice', NOTICES)
+def test_game_error_with_connection_notice_is_accepted(observe, notice):
+    assert observe([*notice, 'Erro de conexão com os servidores.', 'OK']) is not None
 
 
 @pytest.mark.parametrize('text', [

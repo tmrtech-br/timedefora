@@ -37,9 +37,35 @@ def test_cloud_accepts_generic_words_after_matching_presence(observe, text):
     assert observe([text]) is not None
 
 
-def test_cloud_generic_ps5_error_dialog_is_accepted(observe):
-    # Efeito conhecido da decisão: sem outra assinatura, o diálogo também passa.
-    assert observe(['Ocorreu um erro.', 'Tente novamente.', 'OK']) is not None
+def test_cloud_generic_ps5_error_dialog_is_rejected(observe):
+    # BUG-0095 (decisão do dono, 05/12): erro genérico pode ser do jogo e passa;
+    # o aviso do PS5, reconhecido pela frase completa, continua reprovado.
+    assert observe(['Algo deu errado com este jogo ou aplicativo.', 'OK']) is None
+
+
+@pytest.mark.parametrize('lines', [
+    ['Fechar Rainbow Six?'],
+    ['Deseja fechar Rainbow Six?', 'Cancelar', 'OK'],
+    ['Excluir Rainbow Six?', 'Cancelar', 'OK'],
+    ['Sair de Rainbow Six?'],
+    ['Sair do jogo', 'Cancelar', 'OK'],
+    ['Fechar', 'Cancelar'],
+    ['Excluir', 'OK'],
+    ['Não foi possível verificar a licença de Rainbow Six.', 'OK'],
+])
+def test_cloud_rejects_system_dialogs_even_with_game_name_discounted(observe, lines):
+    assert observe(lines) is None
+
+
+@pytest.mark.parametrize('lines', [
+    ['Configurações'],
+    ['Settings'],
+    ['Confirmar'],
+    ['Cancelar'],
+    ['Configurações', 'Confirmar', 'Cancelar'],
+])
+def test_cloud_accepts_isolated_game_menu_words(observe, lines):
+    assert observe(lines) is not None
 
 
 @pytest.mark.parametrize('text', sorted(set(vision.PS5_HOME_BLOCKED) - GENERIC_WORDS - GAME_MENU_WORDS))

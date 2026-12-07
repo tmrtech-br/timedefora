@@ -15,6 +15,8 @@ import logging
 import queue
 import threading
 import time
+from contextvars import ContextVar
+from functools import wraps
 from collections import deque
 from collections.abc import Callable
 
@@ -23,6 +25,31 @@ from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, tr
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
+_turn_logs = ContextVar('turn_logs', default=False)
+_log_factory_installed = False
+
+
+def _private_turn_transport(fn):
+    @wraps(fn)
+    async def wrapped(*args, **kwargs):
+        global _log_factory_installed
+        if not _log_factory_installed:
+            previous = logging.getLogRecordFactory()
+            def factory(*a, **kw):
+                record = previous(*a, **kw)
+                if _turn_logs.get() and record.name.startswith(('aiortc', 'aioice')):
+                    record.msg, record.args = 'Diagnóstico de transporte TURN omitido.', ()
+                    record.exc_info = record.exc_text = record.stack_info = None
+                return record
+            logging.setLogRecordFactory(factory)
+            _log_factory_installed = True
+        offer = args[3] if len(args) > 3 else kwargs.get('offer', {})
+        token = _turn_logs.set(bool(offer.get('ice_servers')))
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            _turn_logs.reset(token)
+    return wrapped
 
 
 class WebRtcUnavailable(Exception):
@@ -99,6 +126,7 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             self._source = None
             self._black = None
             self.frame_rate = source_rate
+            self.max_width = max_width
             self.sent = deque(maxlen=181)           # janela de 3 s também a 60 FPS
 
         async def arrival_timestamp(self):
@@ -147,9 +175,9 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
                     self._black = av.VideoFrame.from_ndarray(np.zeros((720, 1280, 3), dtype=np.uint8), format='rgb24')
                 return self._black, False
             if isinstance(src, av.VideoFrame):      # quadro decodificado do console: sem conversão extra
-                if src.width > max_width:
+                if src.width > self.max_width:
                     started = time.perf_counter() if diagnostics is not None else None
-                    src = src.reformat(width=max_width, height=round(src.height * max_width / src.width) // 2 * 2)
+                    src = src.reformat(width=self.max_width, height=round(src.height * self.max_width / src.width) // 2 * 2)
                     if diagnostics is not None:
                         diagnostics.timing('scale', time.perf_counter() - started)
                 return src, True
@@ -157,9 +185,9 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
             arr = src
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
             result = av.VideoFrame.from_ndarray(arr, format='rgb24')
-            if result.width > max_width:
-                result = result.reformat(width=max_width,
-                                         height=round(result.height * max_width / result.width) // 2 * 2,
+            if result.width > self.max_width:
+                result = result.reformat(width=self.max_width,
+                                         height=round(result.height * self.max_width / result.width) // 2 * 2,
                                          interpolation='AREA')
             if diagnostics is not None:
                 diagnostics.timing('scale', time.perf_counter() - started)
@@ -359,11 +387,14 @@ def make_audio_track():
 
 
 def connect_passthrough_feedback(sender, track):
-    from aiortc.rtp import RTCP_PSFB_APP, RtcpPsfbPacket, unpack_remb_fci
+    from aiortc.rtp import (RTCP_PSFB_APP, RTCP_PSFB_PLI, RTCP_RTPFB_NACK,
+                           RtcpPsfbPacket, RtcpRrPacket, RtcpSrPacket, RtcpRtpfbPacket,
+                           unpack_remb_fci)
     from remoteplay.media.encoded_h264 import log_repasse
 
     handle_feedback = sender._handle_rtcp_packet
     send_keyframe = sender._send_keyframe
+    track.on_fallback_frame = send_keyframe
 
     def keyframe():
         if not track.fallback:
@@ -371,7 +402,18 @@ def connect_passthrough_feedback(sender, track):
         send_keyframe()
 
     async def feedback(packet):
-        if not track.fallback and isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_APP:
+        if getattr(track, 'tolerant_enabled', False):
+            if isinstance(packet, (RtcpRrPacket, RtcpSrPacket)):
+                if any(r.ssrc == sender._ssrc and r.fraction_lost > 0 for r in packet.reports):
+                    track.report_damage('perda')
+            elif (isinstance(packet, RtcpRtpfbPacket) and packet.fmt == RTCP_RTPFB_NACK
+                  and packet.media_ssrc == sender._ssrc and packet.lost):
+                track.report_damage('nack')
+            elif (isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_PLI
+                  and packet.media_ssrc == sender._ssrc):
+                track.report_damage('pli')
+        if ((not track.fallback or getattr(track, 'tolerant_enabled', False))
+                and isinstance(packet, RtcpPsfbPacket) and packet.fmt == RTCP_PSFB_APP):
             try:
                 bitrate, ssrcs = unpack_remb_fci(packet.fci)
             except ValueError:
@@ -387,10 +429,16 @@ def connect_passthrough_feedback(sender, track):
     next_frame = getattr(sender, '_next_encoded_frame', None)
     if next_frame is not None:
         installed = False
+        last_timestamp = -1
 
         async def observed_frame(codec, source_track):
-            nonlocal installed
+            nonlocal installed, last_timestamp
             result = await next_frame(codec, source_track)
+            if getattr(track, 'tolerant_enabled', False) and result and result.payloads:
+                # libx264 rounds input PTS to its frame clock; Packet uses 90 kHz.
+                # Keep that rounding from moving RTP backwards at a mode change.
+                result.timestamp = max(last_timestamp + 1, result.timestamp)
+                last_timestamp = result.timestamp
             if not installed and not track.fallback and result and result.payloads:
                 # BUNDLE pode trocar o transporte durante a negociação da oferta.
                 transport = sender.transport
@@ -412,19 +460,48 @@ def connect_passthrough_feedback(sender, track):
         sender._next_encoded_frame = observed_frame
 
 
+def connection_ice_servers(offer: dict, fallback: list) -> list:
+    """Config efêmera só para este peer; origem autenticada pela API do agente."""
+    servers = offer.get('ice_servers')
+    if not isinstance(servers, list) or not 1 <= len(servers) <= 16:
+        return fallback
+    for server in servers:
+        if not isinstance(server, dict):
+            return fallback
+        urls = server.get('urls')
+        urls = [urls] if isinstance(urls, str) else urls
+        if not isinstance(urls, list) or not 1 <= len(urls) <= 16:
+            return fallback
+        for url in urls:
+            if not isinstance(url, str) or not url.startswith(('stun:', 'turn:', 'turns:')):
+                return fallback
+            if url.startswith(('turn:', 'turns:')) and any(
+                not isinstance(server.get(k), str) or not server[k] for k in ('username', 'credential')
+            ):
+                return fallback
+    return servers
+
+
 class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
     def __init__(self, ice_servers: list | None = None, max_width: int = 1280, audio: bool = True,
                  max_kbps: int = 6000, *, experimental_h264_passthrough: bool = False,
+                 video_h264_passthrough_tolerant_enabled: bool = False,
+                 video_h264_passthrough_low_seconds: float = 3.0,
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
                  video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
-                 video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False):
+                 video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
+                 performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None):
+        self.performance_diagnostics_enabled = performance_diagnostics_enabled
+        self.performance_diagnostics_dir = performance_diagnostics_dir
         self.video_diagnostics_enabled = video_diagnostics_enabled
         self.video_frame_driven_enabled = video_frame_driven_enabled
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
+        self.video_h264_passthrough_tolerant_enabled = video_h264_passthrough_tolerant_enabled
+        self.video_h264_passthrough_low_seconds = video_h264_passthrough_low_seconds
         self.video_h264_preset = video_h264_preset
         self.video_h264_hardware = video_h264_hardware
         self.video_h264_limit_bitrate = video_h264_limit_bitrate
@@ -434,7 +511,7 @@ class WebRtcHub:
         self._negotiating: dict[str, asyncio.Lock] = {}
         self.max_kbps = max_kbps
 
-    async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None) -> tuple[dict, str]:
+    async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
         """Uma negociação por console de cada vez.
 
         Antes, a oferta nova fechava a anterior no meio da negociação: a anterior morria com CancelledError (503 no
@@ -444,28 +521,54 @@ class WebRtcHub:
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
             try:
+                extra = {'console_name': console_name} if console_name else {}
                 if media_allowed is None:
-                    return await self._answer(console_id, session_id, offer, link, on_input)
-                return await self._answer(console_id, session_id, offer, link, on_input, media_allowed)
+                    return await self._answer(console_id, session_id, offer, link, on_input, **extra)
+                return await self._answer(console_id, session_id, offer, link, on_input, media_allowed, **extra)
             except (Exception, asyncio.CancelledError):
                 await self.close(console_id, session_id)
                 raise
 
-    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None) -> tuple[dict, str]:
+    @_private_turn_transport
+    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 
         await self.close(console_id)                            # não bloqueia: o fechamento da anterior roda em segundo plano
-        servers = [RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential')) for s in self.ice]
+        servers = [RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential'))
+                   for s in connection_ice_servers(offer, self.ice)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
         self.peers[console_id] = entry
+        performance = None
+        if self.performance_diagnostics_enabled:
+            from .perf_diagnostics import start_performance
+            from .config import DEFAULT_PATH
+            receiver = getattr(link, 'receiver', None)
+            platform = str(getattr(link, '_video_platform', None) or
+                           getattr(getattr(receiver, '_session', None), 'type', '')).lower()
+            performance = start_performance(True, self.performance_diagnostics_dir or DEFAULT_PATH.parent / 'diagnostics',
+                platform, asyncio.get_running_loop(), receiver, flags={
+                    'native_ctr': bool(getattr(link, '_native_ctr', False)),
+                    'fec': bool(getattr(link, '_fec_enabled', True)),
+                    'passthrough': self.experimental_h264_passthrough,
+                    'frame_driven': self.video_frame_driven_enabled,
+                    'video_diagnostics': self.video_diagnostics_enabled,
+                    'prefer_h264': self.prefer_h264, 'limit_bitrate': self.video_h264_limit_bitrate,
+                    'audio': self.audio, 'hardware_nvenc': self.video_h264_hardware == 'nvenc',
+                    'hardware_qsv': self.video_h264_hardware == 'qsv'})
+            entry['performance'] = performance
+            if performance is not None:
+                controller = getattr(link, '_controller', None) or getattr(getattr(link, 'device', None), 'controller', None)
+                if controller is not None:
+                    performance.attach_controller(controller)
         if on_input is not None:
             import json
             from remoteplay.media.webrtc_control import ControlChannel
             trace = _control_trace_for_link(link)
-            entry['control'] = ControlChannel(on_input, control_trace=trace).start()
+            control_options = {'performance': performance} if performance is not None else {}
+            entry['control'] = ControlChannel(on_input, control_trace=trace, **control_options).start()
             @pc.on('datachannel')
             def _datachannel(channel):
                 if channel.label != 'locaplay-controls':
@@ -490,6 +593,8 @@ class WebRtcHub:
                             channel.send(json.dumps({'pong': int(stamp)}))
                         return
                     entry['control'].submit(payload)
+                    if performance is not None:
+                        performance.safe('maximum', 'control_buffered_max_bytes', getattr(channel, 'bufferedAmount', None))
                     if entry['control'].closed:
                         channel.close()
 
@@ -520,7 +625,12 @@ class WebRtcHub:
         # O método consulta o receiver atual; nunca retransmitir o último quadro de um link morto.
         # Repasse H.264 prende o receiver: o cliente refaz a oferta ao mudar video_generation.
         diagnostics = None
-        if self.video_diagnostics_enabled:
+        if performance is not None:
+            diagnostics = performance
+            attach = getattr(getattr(link, 'receiver', None), 'attach_performance', None)
+            if attach is not None:
+                attach(performance)
+        elif self.video_diagnostics_enabled:
             from .media_telemetry import VideoDiagnostics, report_video_diagnostics
             diagnostics = getattr(link, 'video_diagnostics', None)
             if diagnostics is None:
@@ -530,14 +640,19 @@ class WebRtcHub:
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
+        ps5_h264 = ps5_1080p and self.prefer_h264
+        if ps5_h264:
+            decoded.frame_rate = 30
         encoded = None
-        if self.experimental_h264_passthrough and hasattr(link, 'encoded_video_track'):
+        if self.experimental_h264_passthrough and not ps5_h264 and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
-        elif self.experimental_h264_passthrough:
+        elif self.experimental_h264_passthrough and not ps5_h264:
             from remoteplay.media.encoded_h264 import log_repasse
             log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
         if encoded is not None:
+            if self.video_h264_passthrough_tolerant_enabled:
+                encoded.configure_tolerance(True, self.video_h264_passthrough_low_seconds)
             encoded.video_diagnostics = diagnostics
             guard_track(encoded, media_allowed)
         entry['video'] = encoded or decoded
@@ -546,12 +661,21 @@ class WebRtcHub:
         metrics = VideoTelemetry()
         metrics.source = decoded.source_metrics
         metrics.diagnostics = diagnostics
+        if performance is not None:
+            metrics.performance = performance
+            performance._sender = video_sender
         from .video_encoder import encoder_for
         max_kbps = offer.get('max_kbps', self.max_kbps)
+        if ps5_h264:
+            try:
+                max_kbps = min(int(max_kbps), self.max_kbps)
+            except (ValueError, TypeError, OverflowError):
+                max_kbps = self.max_kbps
+            max_kbps = max(1, max_kbps)
         observed = observe_sender(video_sender, metrics,
                                   lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
                                                             hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
-                                                            experimental_main=self.experimental_h264_passthrough))
+                                                            experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264))
         if encoded is not None:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)
@@ -568,12 +692,23 @@ class WebRtcHub:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
             # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 1080p30/720p60 sem
             # prometer um nível H.264 que o navegador não negociou.
-            if ps5_1080p or (decoded.frame_rate == 60 and encoded is None):
+            if not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None)):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
             else:
-                transceiver.setCodecPreferences(h264 + [c for c in capabilities if c not in h264])
-        if encoded is not None and observed:
+                transceiver.setCodecPreferences(h264 if ps5_h264 else h264 + [c for c in capabilities if c not in h264])
+        if ps5_h264:
+            if not observed:
+                raise WebRtcUnavailable('Observador necessario para H.264 PS5 seguro.')
+            from .h264_negotiation import enable_main_for_connection
+            cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True)
+            if cause == 'negociacao_indisponivel':
+                raise WebRtcUnavailable('Negociacao H.264 PS5 indisponivel nesta versao.')
+            if cause:
+                decoded.max_width = min(decoded.max_width, 1280)
+                if encoded is not None:
+                    encoded.use_fallback()
+        elif encoded is not None and observed:
             from .h264_negotiation import enable_main_for_connection
             from remoteplay.media.encoded_h264 import log_repasse
             cause = enable_main_for_connection(pc, offer['sdp'])
@@ -588,6 +723,8 @@ class WebRtcHub:
                 guard_track(a, media_allowed)
                 entry['audio'] = a
                 audio_sender = pc.addTrack(a)
+                if performance is not None:
+                    performance.audio_sender = audio_sender
                 guard_transport(audio_sender.transport, media_allowed)
                 note += ' e áudio'
             else:
@@ -595,11 +732,14 @@ class WebRtcHub:
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
+        if ps5_h264 and (video.port == 0 or not video.rtp.codecs
+                         or video.rtp.codecs[0].mimeType.lower() != 'video/h264'):
+            raise WebRtcUnavailable('A oferta nao permite H.264 720p30 ou 1080p30 seguro.')
         if ps5_1080p:
             codec = video.rtp.codecs[0]
-            log.info('ps5_psn_video navegador_codec=%s profile_level_id=%s largura_max=1920',
-                     codec.mimeType, codec.parameters.get('profile-level-id', 'na'))
-            if codec.mimeType.lower() == 'video/h264':
+            log.info('ps5_psn_video navegador_codec=%s profile_level_id=%s largura_max=%s',
+                     codec.mimeType, codec.parameters.get('profile-level-id', 'na'), decoded.max_width)
+            if codec.mimeType.lower() == 'video/h264' and not ps5_h264:
                 log.warning('ps5_psn_video limite_h264=720p30 acao=1080p_sem_garantia_no_navegador')
         warning = ''
         if decoded.frame_rate == 60 and video.rtp.codecs[0].mimeType.lower() == 'video/h264' and encoded is None:
@@ -608,11 +748,13 @@ class WebRtcHub:
         elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':
             warning = 'Limitado a 30 FPS: a captura do chiaki-ng não aplica a configuração de 60 FPS.'
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
+        if performance is not None:
+            await performance.network_sample()
         if observed:
             family = offer.get('device_family')
             if family not in ('ios', 'android', 'desktop'):
                 family = None
-            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family))
+            entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family, console_id, console_name))
         message = f'Transmissão de {note} iniciada.'
         if warning:
             message = f'{warning} {message}'
@@ -623,6 +765,8 @@ class WebRtcHub:
         e = self.peers.get(console_id)
         if not e or (session_id and e['session_id'] != session_id):
             return
+        if e.get('performance') is not None:
+            e['performance'].close()
         if e.get('video_diagnostics_task') is not None:
             e['video_diagnostics_task'].cancel()
         if e.get('telemetry') is not None:

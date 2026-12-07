@@ -858,7 +858,7 @@ def test_runtime_reuses_ps5_detect_code_on_safe_fallback(rig, runtime_rig, monke
     rig.settings['inventory'] = []
     monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: 'existing-pad')
     seen = []
-    def detect(*args):
+    def detect(*args, **kwargs):
         seen.append(True)
         return r.flow.FlowResult(TITLE, 'Original', 'menu PS5', 1, 'original')
     monkeypatch.setattr(r.flow, '_ps5_detect_code', detect)
@@ -1087,3 +1087,42 @@ def test_pending_command_blocks_even_when_cloud_path_is_ineligible(rig, runtime_
         r.runtime._open_game(r.target, r.job, r.game)
     assert r.job.data['cloud_launch'] == 'pending'
     assert len(rig.calls) == calls_before
+
+
+def test_inconclusive_cloud_launch_returns_cloud_rule_without_ocr_or_identifiers(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    monkeypatch.setattr(r.vision, 'read_text', lambda image: ['Texto secreto da tela', 'Algo deu errado com este jogo'])
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'unconfirmed'
+    assert r.job.data['cloud_blocked_until'] > 0
+    assert r.job.data['cloud_rule'] == {
+        'reason': 'palavra_bloqueada',
+        'rule': 'algo deu errado com este jogo',
+    }
+    serialized = json.dumps(r.job.data)
+    assert 'Texto secreto' not in serialized
+    assert DUID not in serialized
+
+
+def test_inconclusive_cloud_launch_returns_cloud_rule_without_rule_for_home_screen(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    monkeypatch.setattr(r.vision, 'ps5_screen', lambda *a: 'home')
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'unconfirmed'
+    assert r.job.data['cloud_rule'] == {'reason': 'tela_home', 'rule': None}
+
+
+def test_pending_journal_without_observation_does_not_set_cloud_rule(rig, runtime_rig):
+    from consoleagent.runtime import Fail
+    rig.settings['post'] = 'timeout'
+    with pytest.raises(CloudLaunchError):
+        run(rig)
+    r = runtime_rig
+    with pytest.raises(Fail, match='tentativas automáticas estão suspensas'):
+        r.runtime._open_game(r.target, r.job, r.game)
+    assert r.job.data['cloud_launch'] == 'pending'
+    assert 'cloud_rule' not in r.job.data

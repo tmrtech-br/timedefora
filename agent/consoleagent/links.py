@@ -278,6 +278,52 @@ class DirectPad:
             pass
 
 
+class _IdrLimiter:
+    """One admission gate for loss recovery and browser PLI, across threads."""
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._pending = None
+        self._last = float('-inf')
+        self._next = float('-inf')
+        self._last_loss = float('-inf')
+        self._interval = 1.0
+
+    def admit(self, now, loss):
+        with self._lock:
+            if now - self._last_loss >= 16:
+                self._interval = 1.0
+                self._next = min(self._next, self._last + 1)
+            if loss:
+                self._last_loss = now
+            if now < self._next:
+                return False
+            self._last = now
+            self._next = now + self._interval
+            if loss:
+                self._interval = min(8.0, self._interval * 2)
+            return True
+
+    def queue(self, now, loss):
+        with self._lock:
+            # Keep recording losses even while a loop callback is pending.
+            if self._pending is not None:
+                if loss:
+                    self._last_loss = now
+                return False
+            if not self.admit(now, loss):
+                return False
+            self._pending = now
+            return True
+
+    def dispatched(self, now):
+        with self._lock:
+            # Gate the actual send time as well, in case the loop was delayed.
+            if self._pending is not None:
+                self._next += max(0, now - self._pending)
+                self._last = now
+                self._pending = None
+
+
 class DirectLink:
     """Uma sessão Remote Play por console, num laço asyncio próprio (thread dedicada)."""
 
@@ -285,11 +331,13 @@ class DirectLink:
     path = 'Remote Play direto (pyremoteplay incorporada)'
     SESSION_TIMEOUT = 30.0
 
-    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, video_diagnostics_enabled=False):
+    def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, video_diagnostics_enabled=False, fec_enabled=True, idr_on_loss_enabled=True):
         from .media_telemetry import VideoDiagnostics
         self.video_diagnostics = VideoDiagnostics() if video_diagnostics_enabled else None
         self._passthrough = experimental_h264_passthrough
         self._native_ctr = native_ctr
+        self._fec_enabled = fec_enabled
+        self._idr_on_loss_enabled = idr_on_loss_enabled is True
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self.device = None
@@ -507,7 +555,7 @@ class DirectLink:
         user = self._user_for(dev, t, profiles)
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True))
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -611,30 +659,56 @@ class DirectLink:
             log_repasse(fallback_track, cause, 'codec_origem=%s acao=trilha_nao_criada', codec_label)
             return None
 
+        if not hasattr(receiver, 'idr_limiter'):
+            receiver.idr_limiter = _IdrLimiter()
+
         def request_idr():
-            from remoteplay.media.idr import send_idr_request
-
-            def send():
-                now = time.monotonic()
-                if (self.receiver is receiver and session.stream and not session.is_stopped
-                        and now - receiver.last_idr_request >= 1):
-                    receiver.last_idr_request = now
-                    try:
-                        send_idr_request(session.stream)
-                    except Exception:
-                        track.record_idr_request('erro')
-                    else:
-                        track.record_idr_request('enviado')
-                else:
-                    track.record_idr_request('ignorado')
-
-            if self._loop and self._loop.is_running():
-                self._loop.call_soon_threadsafe(send)
-                return 'agendado'
-            return 'ignorado'
+            return self._request_idr(receiver, report=lambda result: track.record_idr_request(result))
 
         track = receiver.encoded.make_track(request_idr, fallback_track)
         return track
+
+    def _request_idr(self, receiver, *, loss=False, report=None):
+        diagnostics = self.video_diagnostics
+        def count(name):
+            if diagnostics is not None:
+                diagnostics.increment('idr_' + name)
+        if loss:
+            count('loss_notifications')
+            if not self._idr_on_loss_enabled:
+                count('disabled')
+                return 'ignorado'
+        session = getattr(receiver, '_session', None)
+        loop = self._loop
+        if session is None or loop is None or not loop.is_running():
+            count('inactive')
+            return 'ignorado'
+        # Admission is synchronous: a burst from the AV thread queues at most one send.
+        if not receiver.idr_limiter.queue(time.monotonic(), loss):
+            count('limited')
+            return 'ignorado'
+
+        def send():
+            receiver.idr_limiter.dispatched(time.monotonic())
+            result = 'ignorado'
+            if (self.receiver is receiver and getattr(receiver, '_session', None) is session
+                    and not session.is_stopped and session.stream):
+                from remoteplay.media.idr import send_idr_request
+                try:
+                    send_idr_request(session.stream)
+                    result = 'enviado'
+                except Exception:
+                    result = 'erro'
+            count(result)
+            if report is not None:
+                report(result)
+        try:
+            loop.call_soon_threadsafe(send)
+        except RuntimeError:
+            receiver.idr_limiter.dispatched(time.monotonic())
+            count('inactive')
+            return 'ignorado'
+        return 'agendado'
 
     def video_frame(self):
         return self.receiver.latest_video if self.receiver else None
@@ -704,9 +778,10 @@ class PsnLink(DirectLink):
     path = 'Remote Play do PS4 pela PSN'
 
     def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, ps5_psn_native_enabled=False,
-                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False, ps5_psn_720p_high_enabled=False):
+                 ps5_psn_1080p_enabled=False, video_diagnostics_enabled=False, ps5_psn_720p_high_enabled=False, fec_enabled=True, idr_on_loss_enabled=True):
         super().__init__(experimental_h264_passthrough=experimental_h264_passthrough, native_ctr=native_ctr,
-                         video_diagnostics_enabled=video_diagnostics_enabled)
+                         video_diagnostics_enabled=video_diagnostics_enabled, fec_enabled=fec_enabled,
+                         idr_on_loss_enabled=idr_on_loss_enabled)
         self._ps5_enabled = ps5_psn_native_enabled is True
         self._ps5_1080p = ps5_psn_1080p_enabled is True
         self._ps5_720p_high = ps5_psn_720p_high_enabled is True
@@ -743,7 +818,7 @@ class PsnLink(DirectLink):
         if t.platform not in ('PS4', 'PS5') or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics)
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True))
         self.error = ''
         self._connection_error = ''
         try:
@@ -1047,7 +1122,7 @@ def _slice_audio(frame, start, stop):
     return result
 
 
-def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None):
+def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None, fec_enabled=True, on_video_loss=None):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
 
@@ -1056,6 +1131,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             from remoteplay.media.encoded_h264 import EncodedH264Buffer
             self.encoded = EncodedH264Buffer() if passthrough else None
             self.native_ctr = native_ctr
+            self.fec_enabled = fec_enabled
             self.video_diagnostics = diagnostics
             self.video_format = 'yuv420p'
             from .media_telemetry import trace_enabled
@@ -1065,7 +1141,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self.video_frames = 0
             self._video_listeners = ()                  # avisados a cada quadro decodificado
             self.video_access_units = 0
-            self.last_idr_request = float('-inf')
+            self.idr_limiter = _IdrLimiter()
             self.last_video_at = 0.0
             self.created_at = time.monotonic()
             self._audio = deque(maxlen=50)
@@ -1085,16 +1161,40 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                 self.encoded.push(buf)
             super().handle_video_data(buf)
 
+        def attach_performance(self, performance):
+            # Only this receiver/handler instance is observed. Restore at close.
+            try:
+                performance._replace(self, 'video_diagnostics', performance)
+                original = self.handle_video_data
+                def video_data(buf):
+                    performance.safe('received', len(buf))
+                    return original(buf)
+                performance._replace(self, 'handle_video_data', video_data)
+                performance._replace(self, 'decode_video_frame',
+                                     performance._timed_video_decode(self.decode_video_frame))
+                performance._attach_receiver()
+            except Exception:
+                performance.count('erros_coletor_n')
+
         if diagnostics is not None:
             def decode_video_frame(self, buf):
                 start = time.perf_counter()
                 try:
                     frame = super().decode_video_frame(buf)
+                    if frame is None:
+                        diagnostics.discard('decode')
                     if frame is not None and getattr(frame, 'key_frame', False):
                         diagnostics.source_keyframe(len(buf))
                     return frame
+                except Exception:
+                    diagnostics.discard('decode')
+                    raise
                 finally:
                     diagnostics.timing('decode', time.perf_counter() - start)
+
+        def video_loss(self):
+            if on_video_loss is not None:
+                on_video_loss(self)
 
         def video_discontinuity(self):
             if self.encoded is not None:

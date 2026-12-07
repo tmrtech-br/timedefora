@@ -215,6 +215,7 @@ class ConsoleRuntime:
     REOPEN_ANCHOR_INTERVAL = 2.0
 
     def __init__(self, cfg: AgentConfig, deps: Deps):
+        self._ps_prompt_at: float | None = None
         self.cfg, self.d = cfg, deps
         self.pad = None
         self.session_id: str | None = None
@@ -1195,10 +1196,12 @@ class ConsoleRuntime:
             # protegida apenas pelo OCR PS4, nem desligar a guarda para prosseguir.
             self._cloud_failure(j, CloudLaunchError('profile_proof_unavailable'))
 
-    def _cloud_failure(self, j, error):
+    def _cloud_failure(self, j, error, cloud_rule=None):
         j.data['cloud_launch'] = error.reason
         if error.blocked_until is not None:
             j.data['cloud_blocked_until'] = error.blocked_until
+            if cloud_rule is not None:
+                j.data['cloud_rule'] = cloud_rule
             from datetime import datetime, timezone
             until = datetime.fromtimestamp(error.blocked_until, timezone.utc).astimezone()
             raise Fail(
@@ -1386,7 +1389,7 @@ class ConsoleRuntime:
                 from .standard_flow import FlowResult, ps5_cloud_observation
                 app = app or AppPresence(t.psn_account_id)
                 launcher = self._cloud_launcher(t, app)
-                last_rejection = [None, None]
+                last_rejection = [None, None, None]
                 generation = self.video_generation
                 identity = self._connection_identity(t)
                 cloud_duid = t.ps5_cloud_duid
@@ -1409,8 +1412,8 @@ class ConsoleRuntime:
                     last_frame[0] = stamp
                     return fresh and authorized()
 
-                def diagnostic(reason, image):
-                    last_rejection[:] = [reason, image]
+                def diagnostic(reason, image, rule=None):
+                    last_rejection[:] = [reason, image, rule]
 
                 try:
                     p = launcher.open(str(game.get('title_id') or ''),
@@ -1421,10 +1424,11 @@ class ConsoleRuntime:
                             verify_profile=lambda: self._verify_menu_profile(t),
                             require_name=game.get('detect') is True, diagnostic=diagnostic), progress=progress)
                 except CloudLaunchError as error:
+                    reason, image, rule = last_rejection
                     if error.sent and error.reason != 'pending':
-                        reason, image = last_rejection
                         self._save_cloud_diagnostic(reason or 'inconclusivo', image)
-                    self._cloud_failure(j, error)
+                    cloud_rule = {'reason': reason, 'rule': rule} if reason else None
+                    self._cloud_failure(j, error, cloud_rule=cloud_rule)
                 if p is not None:
                     if not authorized():
                         self._cloud_failure(j, CloudLaunchError('unauthorized', sent=True))
@@ -1434,6 +1438,15 @@ class ConsoleRuntime:
                 else:
                     progress('cloud sem envio; usando abertura pela tela')
             if r is None:
+                def can_send_ps_prompt() -> bool:
+                    self._check_cancelled()
+                    with self._lock:
+                        return (t.platform == 'PS5' and t.route == 'internet_psn'
+                                and j.kind == 'prepare' and not self.session_id
+                                and not j.reconnect_session and not j.activation_session
+                                and getattr(self.link, 'kind', '') != 'chiaki'
+                                and self.claim_ps_prompt())
+
                 r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
                           woke=self.woke, detect=by_name, sleep=self._sleep, progress=progress,
                           settle=0 if game.get('detect') else settle, trace=trace,
@@ -1447,7 +1460,8 @@ class ConsoleRuntime:
                           app_presence_enabled=app_enabled, app_presence=app,
                           screen_timeout=getattr(self.cfg, 'ps5_screen_timeout_seconds', 120.0),
                           game_references=references,
-                          verify_profile=lambda: self._verify_menu_profile(t))
+                          verify_profile=lambda: self._verify_menu_profile(t),
+                          can_send_ps_prompt=can_send_ps_prompt)
         except FlowError as e:
             if hasattr(self.link, 'check_connection'):
                 self.link.check_connection()
@@ -1527,6 +1541,17 @@ class ConsoleRuntime:
             return png_base64(img)
         except Exception:
             return None
+
+    def claim_ps_prompt(self) -> bool:
+        """Reserva o toque no PS: nunca com jogador, e no máximo um a cada 10 min (preparo e teste somados)."""
+        with self._lock:
+            j, now = self.job, time.monotonic()
+            if self.session_id or (j and (j.activation_session or j.reconnect_session)):
+                return False
+            if self._ps_prompt_at is not None and now - self._ps_prompt_at < 600:
+                return False
+            self._ps_prompt_at = now
+            return True
 
     # ------------------------------------------------------------ sessão do jogador
     def start_stream(self, target: Target, session_id: str) -> tuple[bool, str]:

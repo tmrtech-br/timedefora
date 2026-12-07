@@ -40,28 +40,32 @@ class MaskAddresses(logging.Filter):
             return True
         if masked != text:
             record.msg, record.args = masked, ()
+        for field in ('exc_text', 'stack_info'):
+            value = getattr(record, field, None)
+            if value:
+                setattr(record, field, _ADDRESS.sub(_mask, value))
         return True
 
 
-def configure_logging():
-    from .telemetry import configure_file_logging, configure_technical_file_logging
+def configure_logging(*, queue_size=10000):
+    from .telemetry import configure_queued_logging
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler) for h in root.handlers):
-        console = logging.StreamHandler()
-        console.setLevel(logging.INFO)
-        console.setFormatter(FriendlyConsoleFormatter())
-        root.addHandler(console)
-    configure_file_logging()
-    configure_technical_file_logging()
-    for handler in root.handlers:
-        handler.addFilter(MaskAddresses())
+    configure_queued_logging(MaskAddresses(), FriendlyConsoleFormatter(), queue_size=queue_size)
     # Em INFO, o aioice lista os endereços de quem conecta; o httpx repete o sinal de vida a cada 30 s.
     for name in ('aioice', 'httpx'):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def main() -> int:
+    from .telemetry import shutdown_logging
+    try:
+        return _main()
+    finally:
+        shutdown_logging()
+
+
+def _main() -> int:
     ap = argparse.ArgumentParser(prog='consoleagent', description='LocaPlay ConsoleAgent')
     ap.add_argument('--config', help='caminho do config.json (padrão: agent/config.json)')
     ap.add_argument('--discover', metavar='IP', help='só procura o console (IP ou "broadcast") e sai; não precisa de config')

@@ -21,7 +21,7 @@ from collections.abc import Callable
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from . import VERSION, discovery
 from .config import AgentConfig
@@ -86,11 +86,15 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+        video_h264_passthrough_tolerant_enabled=cfg.video_h264_passthrough_tolerant_enabled,
+        video_h264_passthrough_low_seconds=cfg.video_h264_passthrough_low_seconds,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
         video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
         video_diagnostics_enabled=cfg.video_diagnostics_enabled,
         video_frame_driven_enabled=cfg.video_frame_driven_enabled,
+        performance_diagnostics_enabled=cfg.performance_diagnostics_enabled,
+        performance_diagnostics_dir=cfg.performance_diagnostics_dir,
     )
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn
@@ -134,12 +138,16 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva a sessao ativa; start_job recusa a troca
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                               fec_enabled=cfg.remoteplay_fec_enabled,
+                               idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
                                ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled,
                                ps5_psn_720p_high_enabled=cfg.ps5_psn_720p_high_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                                  fec_enabled=cfg.remoteplay_fec_enabled,
+                               idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                   video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                   native_ctr=cfg.remoteplay_native_ctr)
             else:
@@ -288,7 +296,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if offer.get('type') != 'offer' or not isinstance(offer.get('sdp'), str):
             return _error(400, 'invalid_offer', 'Oferta de vídeo inválida.')
         mk = body.get('video_max_kbps')                       # parâmetro do painel (sobrepõe o config.json)
-        offer = {k: offer[k] for k in ('type', 'sdp', 'device_family') if k in offer}
+        offer = {k: offer[k] for k in ('type', 'sdp', 'device_family', 'ice_servers') if k in offer}
         if isinstance(mk, (int, float)) and 500 <= mk <= 20000:
             offer['max_kbps'] = int(mk)
         try:
@@ -302,6 +310,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if not r.media_allowed(sid, generation):
                     return _error(403, 'input_revoked', 'Sessão interrompida: refaça o preparo seguro.')
                 options['media_allowed'] = lambda: r.media_allowed(sid, generation)
+            target = getattr(r, '_target', None)
+            name = (getattr(target, 'nickname', '') or getattr(target, 'identifier', '') or '').strip()
+            if name:
+                options['console_name'] = name[:60]
             policy = body.get('input_policy')
             share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
             on_input = r.bind_input_channel(sid, share_button_enabled=share_enabled,
@@ -513,6 +525,18 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         finally:
             lease_tasks.pop(console_id, None)
 
+    @app.on_event('startup')
+    async def start_loop_watchdog():
+        if cfg.loop_watchdog_enabled:
+            from .loop_watchdog import LoopWatchdog
+            app.state.loop_watchdog = LoopWatchdog(cfg.loop_watchdog_dir).start(asyncio.get_running_loop())
+
+    @app.on_event('shutdown')
+    async def stop_loop_watchdog():
+        watchdog = getattr(app.state, 'loop_watchdog', None)
+        if watchdog is not None:
+            watchdog.stop()
+
     @app.on_event('shutdown')
     async def stop_lease_watchers():
         tasks = list(lease_tasks.values())
@@ -520,6 +544,25 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
+
+    @app.get('/v1/consoles/{console_id}/preview.jpg')
+    def preview(console_id: str, request: Request):
+        """Quadro atual (JPEG pequeno) para o painel do PC. Só lê o que já está sendo recebido: nunca conecta o console."""
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        with runtime_lock:
+            r = runtimes.get(console_id)
+        if r is None or not r.streaming:
+            return _error(404, 'no_stream', 'Console sem transmissão no momento.')
+        from .preview import PreviewUnavailable, jpeg_preview
+        try:
+            data = jpeg_preview(console_id, r.link.video_frame)
+        except PreviewUnavailable as e:
+            return _error(404, 'no_frame', str(e))
+        except Exception:  # prévia é auxiliar: nunca derruba o agente
+            log.warning('Falha ao montar a prévia do console.')
+            return _error(500, 'preview_failed', 'Não foi possível montar a imagem.')
+        return Response(content=data, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
 
     @app.post('/v1/consoles/{console_id}/{action:path}')
     async def command(console_id: str, action: str, request: Request):
@@ -692,12 +735,21 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
     except GamepadUnavailable as e:
         return _result(False, str(e), 'degraded')
     from .media import motion
-    from .vision import PS5_CONTROL_REGION, normalize, read_text
+    from .vision import PS5_CONTROL_REGION, asks_ps_button_lines, read_text
 
     # PS4: fileira e título. PS5: somente título (ícones animam em repouso).
     # A barra superior (perfil/relógio) e o feed inferior não são prova de controle.
     connected = getattr(r, '_target', None)
-    platform = getattr(target or connected, 'platform', 'PS4')
+    effective_target = target or connected
+    platform = getattr(effective_target, 'platform', 'PS4')
+    route = getattr(effective_target, 'route', '')
+    can_dismiss_ps_prompt = (
+        platform == 'PS5'
+        and route == 'internet_psn'
+        and not r.session_id
+        and getattr(r.link, 'kind', '') != 'chiaki'
+    )
+    ps_prompt_sent = False
     region = PS5_CONTROL_REGION if platform == 'PS5' else (0.04, 0.20, 0.98, 0.60)
     change_floor = PS5_CONTROL_CHANGE_FLOOR if platform == 'PS5' else PS4_CONTROL_CHANGE_FLOOR
     data = {'control_result': 'inconclusive', 'observed_profile': None,
@@ -712,14 +764,18 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
         if capture is None or capture.image is None:
             return False
         try:
-            text = normalize(' '.join(read_text(capture.image)))
+            return asks_ps_button_lines(read_text(capture.image))
         except Exception:
             return False
-        has_ps_button = 'botao ps' in text or 'ps button' in text
-        has_prompt = any(word in text for word in (
-            'pressione', 'aperte', 'press', 'usar', 'assumir', 'use', 'controle', 'controller'
-        ))
-        return has_ps_button and has_prompt
+
+    def try_dismiss_ps_prompt() -> bool:
+        nonlocal ps_prompt_sent
+        if ps_prompt_sent or not can_dismiss_ps_prompt or not r.claim_ps_prompt():
+            return False
+        ps_prompt_sent = True
+        pad.press('ps', 0.15)
+        time.sleep(1.5)
+        return True
 
     if platform not in ('PS4', 'PS5') or (connected and connected.platform != platform):
         return inconclusive('a plataforma conectada não corresponde ao teste.')
@@ -782,91 +838,114 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = 
             save_failure_evidence([('antes', before)], failed_conditions=['captura'])
             return inconclusive('não foi possível capturar a imagem inicial da tela.')
         if asks_ps_button(before):
-            save_failure_evidence([('antes', before)], failed_conditions=['botao_ps'])
-            return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
-
-        time.sleep(0.9)
-        idle = r.link.frame()
-        noise = motion(before, idle, region, edges=True) if idle.ok and idle.image is not None else None
-        if not idle.ok or idle.image is None or noise is None:
-            data['idle_motion'] = noise
-            log.warning('teste de controle inconclusivo antes do comando (%s): noise=%s idle_ok=%s',
-                        platform, noise, bool(idle.ok))
-            save_failure_evidence([('antes', before), ('repouso', idle)],
-                                  noise=noise, failed_conditions=['captura'])
-            return inconclusive('não foi possível capturar a imagem de repouso.')
-
-        ref = idle
-        for _ in range(1 if platform == 'PS5' else 2):
-            after = restored = None
-            changed = returned = None
-            try:
-                # Mesmo se captura falhar, o comando oposto é enviado no finally.
-                pad.press(btn, 0.15)
-                time.sleep(0.9)
-                after = r.link.frame()
-                changed = motion(ref, after, region, edges=True) if after.ok and after.image is not None else None
-            finally:
-                pad.press(back, 0.15)
-                time.sleep(0.9)
-            restored = r.link.frame()
-            returned = (motion(ref, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
-                        if restored.ok and restored.image is not None else None)
-            sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned}
-            data['samples'].append(sample)
-            moved_ok = (after.ok and after.image is not None
-                        and changed is not None and changed > max(change_floor, noise * 3))
-            return_ok = (restored.ok and restored.image is not None
-                         and returned is not None and changed is not None
-                         and returned <= changed * CONTROL_RETURN_MAX_RATIO)
-            if platform == 'PS5':
-                sample['return_motion_method'] = 'light_text_gt_170'
-                sample['return_recaptures'] = 0
-                deadline = time.monotonic() + 3.0
-                # Apenas observar o redesenho da tela; nunca reenviar comandos.
-                for _ in range(6):
-                    if return_ok or not restored.ok or restored.image is None or returned is None or changed is None:
-                        break
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    time.sleep(min(0.5, remaining))
-                    sample['return_recaptures'] += 1
-                    restored = r.link.frame()
-                    returned = (motion(ref, restored, region, light_text=True)
-                                if restored.ok and restored.image is not None else None)
-                    sample['return_motion'] = returned
-                    return_ok = (restored.ok and restored.image is not None
-                                 and returned is not None
-                                 and returned <= changed * CONTROL_RETURN_MAX_RATIO)
-
-            if asks_ps_button(after) or asks_ps_button(restored):
-                save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
-                                      noise=noise, changed=changed, returned=returned,
-                                      failed_conditions=['botao_ps'])
+            if try_dismiss_ps_prompt():
+                before = r.link.frame()
+                if not before.ok or before.image is None:
+                    save_failure_evidence([('antes', before)], failed_conditions=['captura'])
+                    return inconclusive('não foi possível capturar a imagem inicial da tela.')
+            if asks_ps_button(before):
+                save_failure_evidence([('antes', before)], failed_conditions=['botao_ps'])
                 return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
 
-            if not moved_ok or not return_ok:
-                failed = []
-                if not after.ok or after.image is None or changed is None:
-                    failed.append('captura_depois')
-                elif changed <= max(change_floor, noise * 3):
-                    failed.append('sem_mudanca')
-                if not restored.ok or restored.image is None or returned is None:
-                    failed.append('captura_volta')
-                elif changed is not None and returned > changed * CONTROL_RETURN_MAX_RATIO:
-                    failed.append('nao_voltou')
-                extra = {'return_motion_method': sample['return_motion_method']} if platform == 'PS5' else None
-                save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
-                                      noise=noise, changed=changed, returned=returned,
-                                      failed_conditions=failed, extra=extra)
-                if 'captura_depois' in failed or 'captura_volta' in failed:
-                    return inconclusive('não foi possível capturar ou medir o movimento na tela.')
-                if 'sem_mudanca' in failed:
-                    return inconclusive('não foi detectada mudança suficiente na imagem após o comando.')
-                return inconclusive('a imagem não retornou ao estado inicial após o comando contrário.')
+        while True:
+            time.sleep(0.9)
+            idle = r.link.frame()
+            noise = motion(before, idle, region, edges=True) if idle.ok and idle.image is not None else None
+            if not idle.ok or idle.image is None or noise is None:
+                data['idle_motion'] = noise
+                log.warning('teste de controle inconclusivo antes do comando (%s): noise=%s idle_ok=%s',
+                            platform, noise, bool(idle.ok))
+                save_failure_evidence([('antes', before), ('repouso', idle)],
+                                      noise=noise, failed_conditions=['captura'])
+                return inconclusive('não foi possível capturar a imagem de repouso.')
 
-            ref = restored
+            ref = idle
+            retry_after_ps = False
+            for _ in range(1 if platform == 'PS5' else 2):
+                after = restored = None
+                changed = returned = None
+                try:
+                    # Mesmo se captura falhar, o comando oposto é enviado no finally.
+                    pad.press(btn, 0.15)
+                    time.sleep(0.9)
+                    after = r.link.frame()
+                    changed = motion(ref, after, region, edges=True) if after.ok and after.image is not None else None
+                finally:
+                    pad.press(back, 0.15)
+                    time.sleep(0.9)
+                restored = r.link.frame()
+                returned = (motion(ref, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
+                            if restored.ok and restored.image is not None else None)
+                sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned}
+                data['samples'].append(sample)
+                moved_ok = (after.ok and after.image is not None
+                            and changed is not None and changed > max(change_floor, noise * 3))
+                return_ok = (restored.ok and restored.image is not None
+                             and returned is not None and changed is not None
+                             and returned <= changed * CONTROL_RETURN_MAX_RATIO)
+                if platform == 'PS5':
+                    sample['return_motion_method'] = 'light_text_gt_170'
+                    sample['return_recaptures'] = 0
+                    deadline = time.monotonic() + 3.0
+                    # Apenas observar o redesenho da tela; nunca reenviar comandos.
+                    for _ in range(6):
+                        if return_ok or not restored.ok or restored.image is None or returned is None or changed is None:
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(0.5, remaining))
+                        sample['return_recaptures'] += 1
+                        restored = r.link.frame()
+                        returned = (motion(ref, restored, region, light_text=True)
+                                    if restored.ok and restored.image is not None else None)
+                        sample['return_motion'] = returned
+                        return_ok = (restored.ok and restored.image is not None
+                                     and returned is not None
+                                     and returned <= changed * CONTROL_RETURN_MAX_RATIO)
+
+                if asks_ps_button(after) or asks_ps_button(restored):
+                    if asks_ps_button(restored) and try_dismiss_ps_prompt():
+                        recheck = r.link.frame()
+                        if not recheck.ok or recheck.image is None:
+                            save_failure_evidence([('antes', ref), ('depois', after), ('volta', recheck)],
+                                                  noise=noise, changed=changed, returned=returned,
+                                                  failed_conditions=['captura'])
+                            return inconclusive('não foi possível capturar a imagem inicial da tela.')
+                        if not asks_ps_button(recheck):
+                            before = recheck
+                            data['samples'].clear()
+                            retry_after_ps = True
+                            break
+                        restored = recheck
+                    save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                                          noise=noise, changed=changed, returned=returned,
+                                          failed_conditions=['botao_ps'])
+                    return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
+
+                if not moved_ok or not return_ok:
+                    failed = []
+                    if not after.ok or after.image is None or changed is None:
+                        failed.append('captura_depois')
+                    elif changed <= max(change_floor, noise * 3):
+                        failed.append('sem_mudanca')
+                    if not restored.ok or restored.image is None or returned is None:
+                        failed.append('captura_volta')
+                    elif changed is not None and returned > changed * CONTROL_RETURN_MAX_RATIO:
+                        failed.append('nao_voltou')
+                    extra = {'return_motion_method': sample['return_motion_method']} if platform == 'PS5' else None
+                    save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                                          noise=noise, changed=changed, returned=returned,
+                                          failed_conditions=failed, extra=extra)
+                    if 'captura_depois' in failed or 'captura_volta' in failed:
+                        return inconclusive('não foi possível capturar ou medir o movimento na tela.')
+                    if 'sem_mudanca' in failed:
+                        return inconclusive('não foi detectada mudança suficiente na imagem após o comando.')
+                    return inconclusive('a imagem não retornou ao estado inicial após o comando contrário.')
+
+                ref = restored
+            if not retry_after_ps:
+                break
         data['control_result'] = 'passed'
         repetitions = 'um ciclo' if platform == 'PS5' else 'duas repetições'
         return _result(True, f'Controle aprovado: a imagem mudou e voltou ao ponto inicial em {repetitions}. '

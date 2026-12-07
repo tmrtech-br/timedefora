@@ -140,6 +140,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .game-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e2ddf0; }
 .game-meta span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .game-meta svg { width: 13px; height: 13px; }
+.game-rating { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #f6e7bd; line-height: 1.2; }
+.game-rating-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 .btn-card { margin-top: 6px; height: 26px; border: 1px solid #8c4fe0; border-radius: 4px; background: rgba(50, 20, 90, .35); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
 .btn-card:hover { background: rgba(120, 50, 200, .45); }
 
@@ -196,31 +198,22 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .card { background: linear-gradient(180deg, rgba(24, 19, 46, .92), rgba(18, 14, 36, .92)); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 .card h2 { margin: 0 0 12px; font-size: 18px; } .card h3 { margin: 0 0 10px; font-size: 16px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.waiting-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-areas:
-    'countdown live'
-    'prep policy';
-  gap: 16px;
-  align-items: stretch;
-}
-.waiting-grid > .card { min-width: 0; overflow-wrap: anywhere; }
-.waiting-grid .player { width: 100%; max-width: 100%; }
-.waiting-grid .player:has(.sim-screen) { aspect-ratio: auto; min-height: 180px; }
-.waiting-card-countdown { grid-area: countdown; display: flex; flex-direction: column; }
-.waiting-card-prep { grid-area: prep; }
+.waiting-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.waiting-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.waiting-col > .card { min-width: 0; overflow-wrap: anywhere; }
+.waiting-grid .player { width: 100%; max-width: 100%; aspect-ratio: 16 / 9; min-height: 180px; }
+.waiting-card-countdown { text-align: center; }
 .waiting-card-prep > h2,
 .waiting-card-prep .stack > p { margin: 0; }
-.waiting-card-live { grid-area: live; display: flex; flex-direction: column; }
-.waiting-card-policy { grid-area: policy; display: flex; flex-direction: column; gap: 14px; }
+.waiting-card-live > p:last-child { margin: 12px 0 0; }
+.waiting-card-policy { display: flex; flex-direction: column; gap: 14px; }
 .waiting-section { display: flex; flex-direction: column; gap: 8px; }
 .waiting-section + .waiting-section { padding-top: 12px; border-top: 1px solid var(--line); }
 .waiting-section h3 { margin: 0; font-size: 15px; }
 .waiting-summary { margin: 0; }
 .waiting-policy-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--muted); line-height: 1.45; }
 .waiting-help-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.waiting-cancel-footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.waiting-cancel-footer { padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
 .waiting-cancel-footer p { margin: 0; }
 .waiting-cancel-footer .field input { width: 100%; min-width: 0; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
@@ -290,6 +283,10 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 .queue-row.me { border-color: rgba(255, 152, 56, .75); background: rgba(255, 140, 40, .16); }
 .queue-row.me .num { background: #ff8a26; color: #1a0f05; }
 .queue-row.me .pill { background: rgba(255, 140, 40, .22); color: #ffb366; border-color: rgba(255, 152, 56, .6); }
+.waiting-queue .queue-list { margin: 0; padding: 0; list-style: none; }
+.waiting-queue h2 { margin: 0; }
+.waiting-queue p { margin: 0; }
+.waiting-queue .queue-row:not(.me) { background: transparent; border-radius: 0; border-bottom-color: var(--line); }
 .waiting-queue { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; text-align: left; }
 /* lista com limite de linhas visíveis: 44px por linha + 6px de espaço; o resto rola */
 .queue-list.scroll { max-height: calc(var(--rows, 5) * 44px + (var(--rows, 5) - 1) * 6px); overflow-y: auto; padding-right: 4px !important; }
@@ -395,14 +392,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
   .slogan { border-right: 0; white-space: normal; font-size: 19px; }
   .footer-item { border-right: 0; padding: 0; width: 50%; }
   .grid2, .grid3 { grid-template-columns: 1fr; }
-  .waiting-grid {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'countdown'
-      'prep'
-      'live'
-      'policy';
-  }
+  .waiting-grid { grid-template-columns: minmax(0, 1fr); }
   .countdown { font-size: 38px; }
 }
 @media (max-width: 560px) {
@@ -468,7 +458,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .net-test-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .net-test .pill { white-space: normal; max-width: 100%; line-height: 1.3; padding-block: 4px; }
 .net-test-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
-.net-test-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); overflow-wrap: anywhere; }
+.net-test-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 2px 0; overflow-wrap: anywhere; }
 .net-test-metric span { font-size: 11.5px; line-height: 1.25; }
 .net-test-metric b { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--text); }
 .net-test-note { font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -626,6 +616,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* ---------------------------------------------------------------- vídeo do console (WebRTC) */
 .console-video { position: absolute; inset: 0; background: #000; }
 .console-video video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+.console-video video.cv-native-video { position: absolute; inset: 0; margin: auto; max-width: var(--native-video-width); max-height: var(--native-video-height); }
 .cv-fps-warning { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; padding: 6px 10px; background: rgba(10, 8, 22, .85); color: #fff; font-size: 12px; pointer-events: none; }
 .cv-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; color: var(--muted); background: rgba(5, 4, 9, .82); }
 .cv-overlay p { margin: 0; max-width: 520px; }

@@ -215,6 +215,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('resultado ótimo no checkout e sala de espera, com reteste manual', async ({ page }) => {
       const m = await setupMocks(page, 'good');
       await page.goto(`/checkout/${RES_ID}`);
+      await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect(page.getByText(/Perda de pacotes: não medida/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
@@ -257,6 +258,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('ótimo com latência alta simulada não vira "poor"', async ({ page }) => {
       const m = await setupMocks(page, 'high_latency');
       await page.goto(`/checkout/${RES_ID}`);
+      await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto');
       await expect(page.getByText(/inclui o servidor/i)).toBeVisible();
       await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
@@ -272,6 +274,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('resultado ruim pede confirmação e nunca bloqueia o pagamento', async ({ page }) => {
       const m = await setupMocks(page, 'poor');
       await page.goto(`/checkout/${RES_ID}`);
+      await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Abaixo do recomendado');
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
@@ -291,6 +294,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test('teste inconclusivo avisa impacto e permite compra direta', async ({ page }) => {
       const m = await setupMocks(page, 'inconclusive');
       await page.goto(`/checkout/${RES_ID}`);
+      await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
       await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
 
@@ -411,6 +415,7 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
 
     const m = await setupMocks(page, 'good', { mockDownload: false });
     await page.goto(`/checkout/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
     const downloadMetric = page.locator('.net-test-metric').first();
     await expect(downloadMetric).toContainText('Download');
@@ -438,7 +443,8 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
             for (const delay of delays) {
               setTimeout(() => {
                 try {
-                  controller.enqueue(new Uint8Array(1_000_000));
+                  // Mantém o cenário sem teto também quando os fluxos são repostos.
+                  controller.enqueue(new Uint8Array(500_000));
                 } catch {
                   // Stream abortado.
                 }
@@ -460,6 +466,7 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
 
     await setupMocks(page, 'good', { mockDownload: false });
     await page.goto(`/checkout/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
     const downloadMetric = page.locator('.net-test-metric').first();
     await expect(downloadMetric).toContainText('Download');
@@ -467,5 +474,53 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
     await expect(downloadMetric).not.toContainText(/mais de/i);
     await expect(page.getByText(/mais de \d+(?:\.\d+)? Mbps/)).toHaveCount(0);
     await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toHaveCount(0);
+  });
+});
+
+test.describe('BUG-0099: falhas independentes na sala de espera', () => {
+  test('ping 429 não apaga download confiável e identifica etapa', async ({ page }) => {
+    await setupMocks(page, 'good');
+    await page.route('**/api/net/ping?*', route => route.fulfill({ status: 429 }));
+    await page.goto(`/sessoes/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+    await expect(page.locator('.net-test-metric').first()).toContainText(/\d+(\.\d+)? Mbps/);
+    await expect(page.locator('.net-test')).toContainText('Latência: HTTP 429');
+    await expect(page.locator('.net-test')).toContainText('Não medido');
+  });
+  test('download bloqueado informa etapa e preserva ping', async ({ page }) => {
+    await setupMocks(page, 'inconclusive');
+    await page.route('**/api/net/ping?*', route => route.fulfill({ status: 204 }));
+    await page.goto(`/sessoes/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
+    await expect(page.locator('.net-test')).toContainText('Download:');
+    await expect(page.locator('.net-test-metric').nth(1)).toContainText(/\d+ ms/);
+    await expect(page.locator('.net-test')).not.toContainText('Abaixo do recomendado');
+  });
+  test('falha ao salvar não altera medição e informa etapa', async ({ page }) => {
+    await setupMocks(page, 'good');
+    await page.route('**/api/reservations/*/network-test', route => route.fulfill({ status: 429, json: { detail: 'Limite' } }));
+    await page.goto(`/sessoes/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+    await expect(page.locator('.net-test')).toContainText('Envio do resultado:');
+    await expect(page.locator('.net-test-metric').first()).toContainText('Mbps');
+  });
+  test('ping pendente tem prazo e download ainda é medido', async ({ page }) => {
+    await setupMocks(page, 'good');
+    await page.addInitScript(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (String(input).startsWith('/api/net/ping')) {
+          return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+        }
+        return original(input, init);
+      };
+    });
+    await page.goto(`/sessoes/${RES_ID}`);
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar', { timeout: 20000 });
+    await expect(page.locator('.net-test')).toContainText('Latência: tempo limite');
   });
 });

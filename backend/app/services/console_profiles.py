@@ -5,7 +5,7 @@ from psycopg.errors import ExclusionViolation
 from ..core import security, timeutil
 from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found, unprocessable
-from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced, validate_profile_name
+from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced, validate_profile_name, validate_rejection_reason
 
 log = logging.getLogger('locaplay.profiles')
 
@@ -71,7 +71,8 @@ def propose(conn, console_id, owner_id, name, account_id, expected_version, psn_
     return public_profile(row)
 
 
-def review(conn, console_id, profile_id, version, actor_id, action):
+def review(conn, console_id, profile_id, version, actor_id, action, reason=None):
+    reason = validate_rejection_reason(reason) if action == 'recusar' else None
     device = device_for_console(conn, console_id)
     # Não trava conta depois do aparelho: o snapshot é conferido sem FOR UPDATE;
     # relogin posterior é serializado no mesmo aparelho e revoga a aprovação.
@@ -91,13 +92,24 @@ def review(conn, console_id, profile_id, version, actor_id, action):
             raise conflict('profile_account_changed', 'A conta mudou. Solicite uma nova proposta.')
         conn.execute("update console_profiles set state='aprovado_para_teste',approved_by=%s,approved_at=%s where id=%s",
                      (actor_id, timeutil.now(), profile_id))
+    elif action == 'recusar':
+        if row['state'] != 'proposto':
+            raise conflict('profile_reviewed', 'Esta proposta já foi analisada.')
+        # A proposta já invalidou o necessário. Recusar não troca a versão nem o material.
+        conn.execute("""update console_profiles set state='recusado',rejection_reason=%s,
+                        rejected_by=%s,rejected_at=%s where id=%s""",
+                     (reason, actor_id, timeutil.now(), profile_id))
+        from . import notifications
+        notifications.notify(conn, str(device['owner_user_id']), 'profile_rejected',
+                             {'motivo': reason, 'versao': version},
+                             dedupe=f'profile-rejected:{profile_id}:{version}', link='/proprietario#cadastro')
     elif action in ('suspender', 'retirar'):
         conn.execute('select public.invalidate_profile_device(%s)', (device['id'],))
         conn.execute('update console_profiles set state=%s where id=%s',
                      ('suspenso' if action == 'suspender' else 'retirado', profile_id))
     else:
         raise unprocessable('profile_action', 'Ação de perfil inválida.')
-    audit_event(conn, 'profile.' + action, 'console_profiles', profile_id, details={'version': version})
+    audit_event(conn, 'profile.' + action, 'console_profiles', profile_id, reason=reason, details={'version': version})
     return public_profile(one(conn, 'select * from console_profiles where id=%s', (profile_id,)))
 
 

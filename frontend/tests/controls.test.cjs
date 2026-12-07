@@ -8,6 +8,8 @@ const ts = require('typescript');
 function load(file, globals = {}, imports = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
   const context = { exports: {}, require: name => {
+    if (name === '@/lib/ice-diagnostics') return load('lib/ice-diagnostics.ts');
+    if (name === '@/lib/video-diagnostics') return load('lib/video-diagnostics.ts');
     if (name in imports) return imports[name];
     throw Error(`Unexpected import ${name}`);
   }, ...globals };
@@ -390,6 +392,7 @@ test('FPS60: indicador usa getStats e quadros decodificados; limite recebido do 
     performance: { now: () => now },
     fetch: async () => ({ ok: true, json: async () => ({ ice_servers: [], answer: {}, message: warning }) }),
     setInterval: fn => { tick = fn; return 1; }, clearInterval() {}, clearTimeout() {},
+    setTimeout(fn, ms) { assert.ok([20000, 35000].includes(ms), 'prazo de sinalização/primeiro quadro'); return 1; },
   }, {
     react: {
       useRef: current => ({ current }), useCallback: fn => fn,

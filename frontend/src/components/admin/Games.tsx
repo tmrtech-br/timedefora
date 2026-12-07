@@ -4,6 +4,7 @@ import switchStyles from '@/app/configuracoes/settings.module.css';
 import { useEffect, useState } from 'react';
 import { Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
+import TitleCombobox from '@/components/TitleCombobox';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useFeatures } from '@/lib/features';
@@ -53,7 +54,7 @@ export function GameRegistrationFields({ f, set, owner = false, identityLocked =
   const imageRights = useImageRights();
   return <>
         <div className="grid3">
-          <Field label="Título"><input disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(e) => set('title', e.target.value)} /></Field>
+          <Field label="Título"><TitleCombobox disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(v) => set('title', v)} /></Field>
           <Field label="Slug (URL)"><input disabled={identityLocked} maxLength={100} value={String(f.slug)} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} /></Field>
           <Field label="Frase de destaque"><input maxLength={140} value={String(f.short_description)} onChange={(e) => set('short_description', e.target.value)} /></Field>
           <Field label="Capa (URL)"><input maxLength={500} value={String(f.cover_url)} onChange={(e) => set('cover_url', e.target.value)} /></Field>

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Wifi } from 'lucide-react';
 import { post } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
-import { classifyDownload, type DownloadChunk, windowedMbps, type WindowedMbpsResult } from '@/lib/networkMeasure';
+import { classifyDownload } from '@/lib/networkMeasure';
+import { canRunExtendedDownload, getConnection, measureDownload, EXTENDED_FAST_CAP_MS, EXTENDED_MAX_TOTAL_BYTES } from '@/lib/networkDownload';
 import { Alert } from './ui';
 
 export type NetworkTestStatus = 'idle' | 'running' | 'good' | 'poor' | 'inconclusive';
@@ -17,51 +18,8 @@ export type NetworkTestResult = {
   reason?: string;
 };
 
-const SPEED_CDN = 'https://speed.cloudflare.com';
-const MAX_TOTAL_BYTES = 40_000_000;
-const EXTENDED_MAX_TOTAL_BYTES = 100_000_000;
-const EXTENDED_FAST_CAP_MS = 1000;
-const WARMUP_MS = 500;
-const BUCKET_MS = 250;
-const USEFUL_WINDOW_MS = 3000;
-const MAX_DURATION_MS = 8000;
-const CACHE_KEY = 'locaplay_network_test_v1';
+const CACHE_KEY = 'locaplay_network_test_v2';
 const CACHE_TTL_MS = 10 * 60 * 1000;
-
-type ConnectionLike = {
-  saveData?: boolean;
-  effectiveType?: string;
-  type?: string;
-};
-
-type DownloadProfile = {
-  streams: number;
-  streamBytes: number;
-  maxTotalBytes: number;
-};
-
-function getConnection(): ConnectionLike | undefined {
-  if (typeof navigator === 'undefined') return undefined;
-  return (navigator as Navigator & { connection?: ConnectionLike }).connection;
-}
-
-function canRunExtendedDownload(): boolean {
-  const conn = getConnection();
-  if (!conn || conn.saveData) return false;
-  if (typeof conn.type !== 'string') return false;
-  return conn.type !== 'cellular' && conn.type !== 'none' && conn.type !== 'unknown';
-}
-
-function getDownloadProfile(): DownloadProfile {
-  const effectiveType = getConnection()?.effectiveType;
-  if (effectiveType === 'slow-2g' || effectiveType === '2g') {
-    return { streams: 2, streamBytes: 1_000_000, maxTotalBytes: 2_000_000 };
-  }
-  if (effectiveType === '3g') {
-    return { streams: 2, streamBytes: 3_000_000, maxTotalBytes: 6_000_000 };
-  }
-  return { streams: 4, streamBytes: 10_000_000, maxTotalBytes: MAX_TOTAL_BYTES };
-}
 
 function readCachedResult(): NetworkTestResult | null {
   try {
@@ -70,6 +28,7 @@ function readCachedResult(): NetworkTestResult | null {
     const parsed = JSON.parse(raw) as { result?: NetworkTestResult; savedAt?: number };
     if (!parsed?.result || typeof parsed.savedAt !== 'number') return null;
     if (Date.now() - parsed.savedAt > CACHE_TTL_MS) return null;
+    if (parsed.result.status === 'inconclusive' || parsed.result.rttMs === null) return null;
     return parsed.result;
   } catch {
     return null;
@@ -86,11 +45,19 @@ function writeCachedResult(result: NetworkTestResult): void {
 
 async function measureLatency(): Promise<{ rttMs: number; jitterMs: number }> {
   const rtts: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    const t = performance.now();
-    const res = await fetch(`/api/net/ping?t=${Date.now()}-${i}`, { cache: 'no-store' });
-    if (!res.ok) throw new Error('ping_failed');
-    rtts.push(performance.now() - t);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    for (let i = 0; i < 6; i++) {
+      const t = performance.now();
+      const res = await fetch(`/api/net/ping?t=${Date.now()}-${i}`, {
+        cache: 'no-store', signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      rtts.push(performance.now() - t);
+    }
+  } finally {
+    window.clearTimeout(timer);
   }
   rtts.shift(); // descarta o primeiro (abertura de conexão)
   const avg = rtts.reduce((a, b) => a + b, 0) / rtts.length;
@@ -98,75 +65,13 @@ async function measureLatency(): Promise<{ rttMs: number; jitterMs: number }> {
   return { rttMs: Math.round(avg), jitterMs: Math.round(jitter) };
 }
 
-async function measureDownload(
-  profile: DownloadProfile = getDownloadProfile(),
-): Promise<WindowedMbpsResult & { elapsedFromFirstByteMs: number }> {
-  const { streams, streamBytes, maxTotalBytes } = profile;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), MAX_DURATION_MS);
-  const chunks: DownloadChunk[] = [];
-  let firstByteAt: number | null = null;
-  let lastByteAt: number | null = null;
-  let totalBytes = 0;
-  let capReached = false;
-
-  const recordChunk = (len: number): boolean => {
-    if (len <= 0) return false;
-    const now = performance.now();
-    if (firstByteAt === null) firstByteAt = now;
-    lastByteAt = now;
-    totalBytes += len;
-    chunks.push({ t: now, bytes: len });
-    const usefulElapsed = now - (firstByteAt + WARMUP_MS);
-    if (totalBytes >= maxTotalBytes) {
-      capReached = usefulElapsed < USEFUL_WINDOW_MS;
-      controller.abort();
-      return true;
-    }
-    if (usefulElapsed >= USEFUL_WINDOW_MS) {
-      controller.abort();
-      return true;
-    }
-    return false;
-  };
-
-  try {
-    await Promise.all(
-      Array.from({ length: streams }, async (_, idx) => {
-        const res = await fetch(`${SPEED_CDN}/__down?bytes=${streamBytes}&r=${Date.now()}-${idx}-${Math.random()}`, {
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error('download_status');
-        const reader = res.body?.getReader();
-        if (!reader) {
-          const buf = await res.arrayBuffer();
-          recordChunk(buf.byteLength);
-          return;
-        }
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (recordChunk(value.byteLength)) break;
-          }
-        } catch (err) {
-          if ((err as Error)?.name !== 'AbortError') throw err;
-        }
-      }),
-    );
-  } catch (err) {
-    if ((err as Error)?.name !== 'AbortError' || totalBytes === 0) throw err;
-  } finally {
-    window.clearTimeout(timer);
-  }
-
-  const elapsedFromFirstByteMs =
-    firstByteAt !== null && lastByteAt !== null ? Math.max(0, lastByteAt - firstByteAt) : 0;
-  return {
-    ...windowedMbps(chunks, firstByteAt, WARMUP_MS, BUCKET_MS, capReached),
-    elapsedFromFirstByteMs,
-  };
+function stageFailure(stage: string, err: unknown): string {
+  const error = err as Error;
+  const http = error?.message?.match(/^(?:HTTP |download_status_)([45]\d{2})$/);
+  const detail = http ? `HTTP ${http[1]}. Tente novamente.`
+    : error?.name === 'AbortError' ? 'tempo limite excedido. Tente novamente.'
+    : 'não foi possível acessar o serviço de medição (rede ou bloqueio do navegador). Tente novamente.';
+  return `${stage}: ${detail}`;
 }
 
 export default function NetworkTest({
@@ -187,6 +92,7 @@ export default function NetworkTest({
 
   const [status, setStatus] = useState<NetworkTestStatus>('idle');
   const [result, setResult] = useState<NetworkTestResult | null>(null);
+  const [saveWarning, setSaveWarning] = useState<string | null>(null);
   const autoStarted = useRef(false);
   const onStatusRef = useRef(onStatusChange);
   onStatusRef.current = onStatusChange;
@@ -201,10 +107,10 @@ export default function NetworkTest({
           rtt_ms: res.rttMs,
           jitter_ms: res.jitterMs,
           source,
-          reason: res.reason ?? null,
+          reason: res.reason?.slice(0, 200) ?? null,
         });
       } catch {
-        // Falha ao salvar referência para suporte não deve bloquear o usuário.
+        setSaveWarning('Envio do resultado: não foi possível salvar a referência para suporte. A medição continua válida e você pode jogar.');
       }
     },
     [reservationId, source],
@@ -212,16 +118,24 @@ export default function NetworkTest({
 
   const run = useCallback(async () => {
     setStatus('running');
+    setSaveWarning(null);
     onStatusRef.current?.('running', null);
     let next: NetworkTestResult;
+    let rttMs: number | null = null;
+    let jitterMs: number | null = null;
+    let latencyReason: string | undefined;
     try {
-      const { rttMs, jitterMs } = await measureLatency();
+      ({ rttMs, jitterMs } = await measureLatency());
+    } catch (err) {
+      latencyReason = stageFailure('Latência', err);
+    }
+    try {
       let dl = await measureDownload();
-      if (dl.capReached && dl.elapsedFromFirstByteMs < EXTENDED_FAST_CAP_MS && canRunExtendedDownload()) {
+      if (dl.capReached && (dl.elapsedFromFirstByteMs < EXTENDED_FAST_CAP_MS || classifyDownload(dl, minDownload) === 'inconclusive') && canRunExtendedDownload()) {
         try {
           const extended = await measureDownload({
             streams: 4,
-            streamBytes: 25_000_000,
+            streamBytes: 5_000_000,
             maxTotalBytes: EXTENDED_MAX_TOTAL_BYTES,
           });
           if (extended.mbps !== null && classifyDownload(extended, minDownload) !== 'inconclusive') {
@@ -236,31 +150,30 @@ export default function NetworkTest({
         next = {
           status: 'inconclusive',
           mbps: null,
-          rttMs: null,
-          jitterMs: null,
-          reason: 'Não foi possível concluir a medição com segurança.',
+          rttMs,
+          jitterMs,
+          reason: [latencyReason, 'Download: amostra insuficiente ou instável para medir com segurança. Tente novamente.'].filter(Boolean).join(' '),
         };
       } else {
         const downloadOk = classification === 'good';
-        const latencyHigh = rttMs > maxRtt || jitterMs > maxJitter;
+        const latencyHigh = (rttMs !== null && rttMs > maxRtt) || (jitterMs !== null && jitterMs > maxJitter);
         next = {
           status: classification,
           mbps: dl.mbps,
           rttMs,
           jitterMs,
           capReached: dl.capReached,
-          ...(downloadOk && latencyHigh
-            ? { reason: 'Tempo de resposta do servidor ou variação acima do recomendado.' }
-            : {}),
+          reason: latencyReason ?? (downloadOk && latencyHigh
+            ? 'Tempo de resposta do servidor ou variação acima do recomendado.' : undefined),
         };
       }
-    } catch {
+    } catch (err) {
       next = {
         status: 'inconclusive',
         mbps: null,
-        rttMs: null,
-        jitterMs: null,
-        reason: 'Não foi possível concluir a medição com segurança.',
+        rttMs,
+        jitterMs,
+        reason: [latencyReason, stageFailure('Download', err)].filter(Boolean).join(' '),
       };
     }
     writeCachedResult(next);
@@ -309,19 +222,19 @@ export default function NetworkTest({
             <span className={`pill ${pill.tone}`}>{pill.text}</span>
           </div>
         )}
-        {result && !busy && result.status !== 'inconclusive' && (
+        {result && !busy && (
           <div className="net-test-metrics small">
             <div className="net-test-metric">
               <span className="muted">Download</span>
-              <b>{result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b>
+              <b>{result.mbps === null ? 'Não medido' : result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b>
             </div>
             <div className="net-test-metric">
               <span className="muted">Tempo de resposta do servidor</span>
-              <b>{result.rttMs} ms</b>
+              <b>{result.rttMs === null ? 'Não medido' : `${result.rttMs} ms`}</b>
             </div>
             <div className="net-test-metric">
               <span className="muted">Variação</span>
-              <b>{result.jitterMs} ms</b>
+              <b>{result.jitterMs === null ? 'Não medido' : `${result.jitterMs} ms`}</b>
             </div>
           </div>
         )}
@@ -352,10 +265,14 @@ export default function NetworkTest({
         {result?.status === 'inconclusive' && !busy && (
           <div className="net-test-alert">
             <Alert inline kind="warn">
-              Não foi possível concluir o teste de conexão (isso não significa que sua internet esteja ruim). Você pode jogar mesmo assim, mas se a conexão estiver abaixo de {minDownload} Mbps ou instável, a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, prefira cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads.
+              Não foi possível concluir o teste de conexão (isso não significa que sua internet esteja ruim). Você pode jogar mesmo assim. {result.reason}
             </Alert>
           </div>
         )}
+        {result?.reason && result.status !== 'inconclusive' && !busy && (
+          <div className="net-test-note small dim">{result.reason}</div>
+        )}
+        {saveWarning && !busy && <div className="net-test-note small dim">{saveWarning}</div>}
       </div>
 
       <div className="net-test-recs small dim">

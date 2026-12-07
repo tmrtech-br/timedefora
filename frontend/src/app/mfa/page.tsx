@@ -3,6 +3,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
 import CodeField from '@/components/CodeField';
+import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
 import { ApiError, post } from '@/lib/api';
 import { isStaff, safeNextPath, useAuth } from '@/lib/auth';
@@ -11,6 +12,7 @@ function Mfa() {
   const router = useRouter();
   const { me, loading, refresh, logout } = useAuth();
   const [code, setCode] = useState('');
+  const [useRecovery, setUseRecovery] = useState(false);
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [enrollment, setEnrollment] = useState<{ secret: string; otpauth_uri: string }>();
@@ -67,9 +69,30 @@ function Mfa() {
           <QrCode value={enrollment.otpauth_uri} label="QR code para configurar o aplicativo autenticador" />
           <p>Chave para configuração manual <code style={{ overflowWrap: 'anywhere' }}>{enrollment.secret}</code></p>
         </div>}
-        <CodeField label="Código" maxLength={20} value={code} error={error} onError={setError}
-          onChange={(value) => { setCode(value.trim()); setError(''); }} fromClipboard={(copied) => copied.slice(0, 20)} />
-        <button className="btn primary block" disabled={code.length < 6 || sending}>{sending ? 'Confirmando…' : 'Confirmar'}</button>
+        {setupRequired || !useRecovery ? (
+          <DigitCodeField
+            label="Código de 6 dígitos"
+            length={6}
+            autoComplete="one-time-code"
+            value={code}
+            error={error}
+            onError={setError}
+            onChange={(value) => { setCode(value); setError(''); }}
+          />
+        ) : (
+          <CodeField label="Código de recuperação" maxLength={20} value={code} error={error} onError={setError}
+            onChange={(value) => { setCode(value.trim()); setError(''); }} fromClipboard={(copied) => copied.slice(0, 20)} />
+        )}
+        <button className="btn primary block" disabled={(setupRequired || !useRecovery ? code.length !== 6 : code.length < 6) || sending}>{sending ? 'Confirmando…' : 'Confirmar'}</button>
+        {!setupRequired && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => { setUseRecovery((v) => !v); setCode(''); setError(''); }}
+          >
+            {useRecovery ? 'Voltar ao código de 6 dígitos' : 'Usar código de recuperação'}
+          </button>
+        )}
       </form>}
       <button type="button" className="link-btn" onClick={() => void switchAccount()}>Sair e entrar com outra conta</button>
     </AuthCard>

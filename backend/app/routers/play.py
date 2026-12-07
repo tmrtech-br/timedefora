@@ -2,7 +2,7 @@
 import json
 import math
 import uuid
-from datetime import date as DateType, datetime
+from datetime import date as DateType, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
+from .. import turn
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
@@ -322,7 +323,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                             'deadline_at': limit.isoformat() if limit else None}
         paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None
         if paused_until:
-            v['preparation'].update(status='blocked', retry_at=paused_until.isoformat())
+            v['preparation'].update(status='blocked', retry_at=paused_until.isoformat(),
+                                    # MEL-0070: a pausa vai além do fim da reserva; o jogador não perde tempo.
+                                    ends_before_release=paused_until >= r['ends_at'])
         v['console_ready'] = ready
         if not paused_until and limit is not None and r['starts_at'] <= n < limit and (
                 (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
@@ -397,11 +400,33 @@ def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(def
 
 
 @router.get('/sessions/{sid}/webrtc-config')
-def session_webrtc_config(sid: uuid.UUID, x_input_token: str = Header(default='')):
+def session_webrtc_config(sid: uuid.UUID, response: Response, x_input_token: str = Header(default='')):
     """Servidores STUN/TURN para o navegador do jogador (exige o token de controle da sessão)."""
     with tx() as conn:
         sessions._token_session(conn, sid, x_input_token, recovery=True)
-    return {'ice_servers': settings.webrtc_ice_servers}
+        session = one(conn, 'select user_id, contract_ends_at from game_sessions where id=%s', (sid,))
+        result = turn.configuration(conn, sid, session)
+    response.headers['Cache-Control'] = 'no-store'
+    return result
+
+
+class TurnUsageIn(BaseModel):
+    via_relay: bool = Field(strict=True)
+    bytes: int = Field(ge=0, le=10**12, strict=True)
+
+
+@router.post('/sessions/{sid}/turn-usage')
+def session_turn_usage(sid: uuid.UUID, body: TurnUsageIn, x_input_token: str = Header(default=''),
+                       x_turn_report_id: str = Header(default='')):
+    with tx() as conn:
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
+        try:
+            report_id = uuid.UUID(x_turn_report_id)
+        except ValueError:
+            raise bad_request('invalid_turn_report', 'Identificador de relatório inválido.')
+        security.rate_limit(f'turn-usage:{sid}', 30, 60)
+        turn.report_usage(conn, sid, report_id, body.via_relay, body.bytes)
+    return {'via_relay': body.via_relay}
 
 
 class WebRtcOfferIn(BaseModel):
@@ -449,8 +474,15 @@ def sessions_history(p: Principal = Depends(current_user)):
 
 
 class FeedbackIn(BaseModel):
-    rating: int = Field(ge=1, le=5)
+    rating: float = Field(ge=1, le=5)
     comment: str = Field(default='', max_length=1000)
+
+    @field_validator('rating')
+    @classmethod
+    def _half_step(cls, v: float) -> float:
+        if not math.isfinite(v) or round(v * 2) != v * 2:
+            raise ValueError('A nota deve ser de 1 a 5 em passos de 0,5.')
+        return round(v, 1)
 
 
 @router.get('/sessions/{sid}/feedback')
@@ -661,6 +693,47 @@ def renew_operational_lease(body: LeaseRenewalIn, authorization: str = Header(de
         raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
     grant = operational_leases.renew_for_agent(agent['id'], body.model_dump(), body.operation.model_dump())
     return {'operational_lease': grant}
+
+
+FLEET_ONLINE_SECONDS = 120  # o agente envia sinal a cada ~30 s
+
+
+@router.get('/agents/fleet')
+def agent_fleet(authorization: str = Header(default='')):
+    """Agentes e o PC de cada um, para o painel local do PC do agente (MEL-0097). Só com token de agente.
+    Devolve apenas nome, PC cadastrado, versão, estado e contagens: nunca credenciais, endereços nem dados de clientes."""
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    n = timeutil.now()
+    with tx() as conn:
+        me = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+        if not me:
+            raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+        rows = all_(conn, """select a.id, a.name, a.host_name, a.agent_version, a.status, a.last_heartbeat_at,
+                                    a.max_simultaneous_consoles,
+                                    (select count(*) from console_connection_configs c where c.agent_id=a.id) as consoles,
+                                    (select count(*) from console_connection_configs c
+                                      where c.agent_id=a.id and c.last_check_at >= %s
+                                        and coalesce((select s.status from console_health_samples s where s.console_id=c.console_id
+                                                       order by s.checked_at desc limit 1), 'offline') in ('online', 'degraded')) as consoles_online
+                               from console_agents a
+                              where not a.is_simulated
+                              order by a.created_at, a.name""", (n - timedelta(seconds=FLEET_ONLINE_SECONDS),))
+    agents = []
+    for r in rows:
+        beat = r['last_heartbeat_at']
+        if beat is None:
+            state = 'unknown'
+        elif r['status'] == 'online' and (n - beat).total_seconds() <= FLEET_ONLINE_SECONDS:
+            state = 'online'
+        else:
+            state = 'offline'
+        agents.append({'name': r['name'], 'host_name': r['host_name'], 'agent_version': r['agent_version'], 'status': state,
+                       'last_heartbeat_at': beat.isoformat() if beat else None, 'consoles': r['consoles'],
+                       'consoles_online': r['consoles_online'] if state == 'online' else 0,
+                       'max_simultaneous_consoles': r['max_simultaneous_consoles'], 'self': r['id'] == me['id']})
+    return {'agents': agents}
 
 
 class HeartbeatIn(BaseModel):

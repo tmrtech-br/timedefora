@@ -67,7 +67,8 @@ class ControlChannel:
     completos renovam o lease de 350 ms e reparam perda/reordenação UDP.
     Clientes legados mantêm transições de botão na fila limitada.
     """
-    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None):
+    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None, performance=None):
+        self.performance = performance
         self.control_trace = control_trace
         self.trace_export_error = False
         if control_trace is not None:
@@ -105,6 +106,8 @@ class ControlChannel:
         if self.closed:
             return False
         now = time.monotonic()
+        if self.performance is not None:
+            self.performance.safe('control_received', now, self.queue.qsize(), None)
         if now - self.window >= 1:
             self.window, self.ingress = now, 0
         self.ingress += 1
@@ -146,6 +149,8 @@ class ControlChannel:
                 # Overflow tem no máximo um último valor por controle válido.
                 self.pending[key] = command
         self.accepted += 1
+        if self.performance is not None:
+            self.performance.safe('maximum', 'control_queue_max_n', self.queue.qsize())
         return True
 
     def _write(self, command):
@@ -159,8 +164,13 @@ class ControlChannel:
             if self.control_trace is not None:
                 self.control_trace.context.origin = getattr(self, '_trace_origin', None)
             try:
+                if self.performance is not None:
+                    received = self.control_received.get(key)
+                    self.performance.safe('control_dispatch', received)
                 self.callback(command)
             finally:
+                if self.performance is not None:
+                    self.performance.safe('control_dispatched', received)
                 if self.control_trace is not None:
                     self.control_trace.context.origin = None
             self.dirty.discard(key)

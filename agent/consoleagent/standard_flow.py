@@ -14,6 +14,7 @@ espera a imagem assentar antes de liberar o jogador.
 """
 from __future__ import annotations
 
+import re
 import time
 import logging
 from collections.abc import Callable
@@ -173,7 +174,8 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               title_name: str = '', safe_screen: bool = False,
               verify_profile: Callable[[], bool] | None = None, platform: str = 'PS4',
               app_presence_enabled: bool = False, app_presence=None,
-              screen_timeout: float = 120.0, game_references=()) -> FlowResult:
+              screen_timeout: float = 120.0, game_references=(),
+              can_send_ps_prompt: Callable[[], bool] | None = None) -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). No reconhecimento PS4, código informado prevalece
     sobre o nome; sem código, mantém a busca por nome e, sem nome, aceita o 1º jogo."""
     global _trace
@@ -191,7 +193,7 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         return _ps5_open(pad, state, frame_ok, expected, expected_name if detect else (title_name or expected_name),
                          screen, sleep, clock, progress, max_tiles, settle, launch_timeout, detect,
                          safe_screen, verify_profile, app_presence_enabled, app_presence,
-                         screen_timeout, game_references)
+                         screen_timeout, game_references, can_send_ps_prompt=can_send_ps_prompt)
 
     if safe_screen:
         return _safe_open(pad, state, frame_ok, expected, title_name or expected_name,
@@ -352,9 +354,9 @@ def is_app(name: str) -> bool:
 MAX_APPS = 10            # aplicativos entre os jogos do menu que podem ser pulados numa varredura
 
 
-def _ps5_read_screen(screen, sleep, clock):
+def _ps5_read_screen(screen, sleep, clock, *, on_ps_prompt=None):
     """Aguarda só o toast de conexão: releituras em 2 s, sem tocar no controle."""
-    from .vision import focused_name, read_text, ps5_remote_connection_notice
+    from .vision import focused_name, read_text, ps5_remote_connection_notice, asks_ps_button_lines
 
     started = clock()
     waiting = False
@@ -362,6 +364,8 @@ def _ps5_read_screen(screen, sleep, clock):
         image = screen()
         focus = focused_name(image, 'PS5') if image is not None else ''
         lines = read_text(image) if image is not None else []
+        if on_ps_prompt is not None and asks_ps_button_lines(lines) and on_ps_prompt():
+            continue
         if not ps5_remote_connection_notice(focus, lines):
             return image, focus, lines, clock() - started if waiting else 0
         if clock() >= started + 20:
@@ -373,11 +377,11 @@ def _ps5_read_screen(screen, sleep, clock):
 PS5_HOME_HOLD_SECONDS = 1.5
 
 
-def _ps5_snapshot(screen, sleep, clock):
+def _ps5_snapshot(screen, sleep, clock, *, on_ps_prompt=None):
     from .vision import ps5_screen
     image = None
     try:
-        image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock)
+        image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
         if image is not None:
             return ps5_screen(image, focus, lines), focus, image
     except FlowError:
@@ -387,8 +391,8 @@ def _ps5_snapshot(screen, sleep, clock):
     raise PS5FlowError('PS5: tela inicial de Jogos e foco não reconhecidos.', image)
 
 
-def _ps5_home(screen, sleep, clock):
-    kind, focus, image = _ps5_snapshot(screen, sleep, clock)
+def _ps5_home(screen, sleep, clock, *, on_ps_prompt=None):
+    kind, focus, image = _ps5_snapshot(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
     if kind != 'home':
         raise PS5FlowError('PS5: tela inicial de Jogos e foco não reconhecidos.', image)
     return focus
@@ -433,19 +437,20 @@ def close_ps5_game(pad, app, target, screen, *, sleep=time.sleep, clock=time.mon
 
 
 def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
-                     progress, max_tiles, launch_timeout, screen_timeout, settle, references):
+                     progress, max_tiles, launch_timeout, screen_timeout, settle, references,
+                     *, on_ps_prompt=None):
     from .vision import normalize, ps5_title_matches
     seen = []
     limit = max(1, min(15, max_tiles))
     steps = limit + MAX_APPS
 
     def anchor():
-        focus = _ps5_home(screen, sleep, clock)
+        focus = _ps5_home(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
         repeats = 0
         for _ in range(steps):
             previous = normalize(focus)
             _tap(pad, 'dpad_left', sleep)
-            focus = _ps5_home(screen, sleep, clock)
+            focus = _ps5_home(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
             repeats = repeats + 1 if normalize(focus) == previous else 0
             if repeats >= 2:
                 if normalize(focus) in {'playstation plus', 'playstation store', 'ps plus', 'ps store', 'store'}:
@@ -470,13 +475,13 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
         before = empty_presence()
         if before.title_id or before.title_name:
             close_ps5_game(pad, app, before.title_name, screen, sleep=sleep, clock=clock, timeout=launch_timeout)
-        kind, _, _ = _ps5_snapshot(screen, sleep, clock)
+        kind, _, _ = _ps5_snapshot(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
         if kind == 'control':
             _tap(pad, 'circle', sleep, 1)
         anchor()
         candidates, visited = [], set()
         for _ in range(steps):
-            focus = _ps5_home(screen, sleep, clock)
+            focus = _ps5_home(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
             name = normalize(focus)
             if name in visited:
                 break
@@ -490,7 +495,7 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
         for tile, candidate in enumerate(candidates, 1):
             anchor()
             for _ in range(steps):
-                if ps5_title_matches(_ps5_home(screen, sleep, clock), candidate):
+                if ps5_title_matches(_ps5_home(screen, sleep, clock, on_ps_prompt=on_ps_prompt), candidate):
                     break
                 _tap(pad, 'dpad_right', sleep)
             else:
@@ -498,7 +503,7 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
             before = empty_presence()
             if before.title_id or before.title_name:
                 raise PS5FlowError('PS5: aplicativo aberto antes do reconhecimento; busca interrompida.')
-            if not ps5_title_matches(_ps5_home(screen, sleep, clock), candidate) or blocked(candidate):
+            if not ps5_title_matches(_ps5_home(screen, sleep, clock, on_ps_prompt=on_ps_prompt), candidate) or blocked(candidate):
                 raise PS5FlowError('PS5: foco mudou antes da abertura por código.')
             progress(f'reconhecendo jogo pelo código (ícone {tile})')
             _tap(pad, 'cross', sleep, 2)
@@ -516,7 +521,7 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
             if opened.title_id == expected:
                 result = _ps5_confirm(pad, app, before, frame_ok, expected, opened.title_name, screen,
                                       sleep, clock, progress, tile, settle, launch_timeout,
-                                      screen_timeout, False, references)
+                                      screen_timeout, False, references, on_ps_prompt=on_ps_prompt)
                 result.seen = seen
                 return result
             close_ps5_game(pad, app, opened.title_name, screen, sleep=sleep, clock=clock, timeout=launch_timeout)
@@ -528,13 +533,14 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
 
 def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, progress,
               max_tiles, settle, launch_timeout, detect, safe_screen, verify_profile,
-              app_presence_enabled=False, app_presence=None, screen_timeout=120.0, game_references=()):
+              app_presence_enabled=False, app_presence=None, screen_timeout=120.0, game_references=(),
+              *, can_send_ps_prompt=None):
     """PS5: círculo fecha Central; fileira reconhecida, título inteiro e um único X.
 
     Nunca usa o PS curto/âncora Novidades/fallback por posição do PS4. Jogo,
     perfil ou diálogo desconhecido exige voltar manualmente à tela inicial.
     """
-    from .vision import (ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED,
+    from .vision import (ps5_screen, ps5_title_matches, normalize, PS5_HOME_BLOCKED, ps5_mask_narrative_words,
                          PS5_ROW_END_APPS)
     from .screen_guard import classify_screen
 
@@ -548,14 +554,26 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
     if safe_screen and (detect or verify_profile is None):
         raise PS5FlowError('Inconclusivo: confirme o perfil exclusivo antes de abrir o jogo no PS5.')
 
+    ps_prompt_sent = [False]
+
+    def on_ps_prompt() -> bool:
+        if ps_prompt_sent[0] or can_send_ps_prompt is None or not can_send_ps_prompt():
+            return False
+        ps_prompt_sent[0] = True
+        pad.press('ps', HOLD)
+        sleep(1.5)
+        _trace('ps')
+        return True
+
     if detect and expected and app_presence_enabled:
         return _ps5_detect_code(pad, app_presence, expected, target, screen, frame_ok, sleep, clock,
-                                progress, max_tiles, launch_timeout, screen_timeout, settle, game_references)
+                                progress, max_tiles, launch_timeout, screen_timeout, settle, game_references,
+                                on_ps_prompt=on_ps_prompt)
 
     def snapshot():
         image = None
         try:
-            image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock)
+            image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
             if image is None:
                 raise PS5FlowError('PS5: tela não reconhecida; sem imagem do console.')
             kind = ps5_screen(image, focus, lines)
@@ -579,12 +597,12 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         # A presença pode continuar informando o jogo enquanto o menu/aviso
         # está aberto. Exigir saída da fileira/Central, sem confirmação de aviso.
         try:
-            image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock)
+            image, focus, lines, _ = _ps5_read_screen(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
             if image is None:
                 return False
             if ps5_screen(image, focus, lines) != 'other':
                 return False
-            if any(word in normalize(' '.join(lines)) for word in PS5_HOME_BLOCKED):
+            if any(word in normalize(' '.join(ps5_mask_narrative_words(lines))) for word in PS5_HOME_BLOCKED):
                 return False
             kind = classify_screen(lines, target)
             return kind == 'JOGO_ESPERADO' if safe_screen else kind != 'TELA_DE_SISTEMA'
@@ -639,7 +657,8 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
             if app_presence_enabled:
                 return _ps5_confirm(pad, app_presence, p, frame_ok, expected, target, screen,
                                     sleep, clock, progress, tile, settle, launch_timeout,
-                                    screen_timeout, detect, game_references, safe_screen, verify_profile)
+                                    screen_timeout, detect, game_references, safe_screen, verify_profile,
+                                    on_ps_prompt=on_ps_prompt)
             deadline = clock() + launch_timeout
             while clock() < deadline:
                 p = state.read()
@@ -677,13 +696,21 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
                           verify_profile=None, require_name=False, diagnostic=None):
     """Um check passivo de presença + tela; nunca envia X/PS nem cai em confirmação só visual."""
     from .vision import (focused_name, read_text, ps5_screen, normalize,
-                         PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice)
-    from .screen_guard import classify_screen
+                         PS5_HOME_BLOCKED, ps5_cloud_without_connection_notice, ps5_mask_narrative_words)
+    from .screen_guard import SYSTEM_PHRASES, classify_screen
 
-    def reject(reason, image=None):
-        log.info('ps5_cloud_observacao motivo=%s', reason)
+    def reject(reason, image=None, rule=None):
+        # `rule` é um termo das nossas listas, nunca o texto lido na tela.
+        if rule:
+            log.info('ps5_cloud_observacao motivo=%s regra=%s', reason, rule)
+        else:
+            log.info('ps5_cloud_observacao motivo=%s', reason)
         if diagnostic is not None:
-            diagnostic(reason, image)
+            import inspect
+            params = inspect.signature(diagnostic).parameters.values()
+            accepts_rule = (len(params) >= 3 or any(
+                p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for p in params))
+            diagnostic(reason, image, rule) if accepts_rule else diagnostic(reason, image)
         return None
 
     p = _app_read(app)
@@ -708,22 +735,119 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
         focus, lines = focused_name(image, 'PS5'), read_text(image)
         observation_lines = ps5_cloud_without_connection_notice(lines)
         has_notice = observation_lines != lines
+        unmasked_text = normalize(' '.join(observation_lines))
+        observation_lines = ps5_mask_narrative_words(observation_lines)
         text = normalize(' '.join(observation_lines))
         if (ps5_screen(image, focus, lines) != 'other'
                 or (has_notice and ps5_screen(image, focus, observation_lines) != 'other')):
             return reject('tela_home', image)
-        # A presença já confirmou o título. Menus e legendas do jogo usam estes
-        # termos; a lista conservadora da home continua intacta nos demais usos.
-        game_menu_words = {'configuracoes', 'settings', 'confirmar', 'confirm', 'cancelar', 'cancel',
-                           'aviso', 'warning', 'erro', 'error', 'atencao', 'attention'}
-        # Com toast, qualquer outro aviso/erro continua impedindo confirmação.
-        # A exceção remove apenas a frase de conexão, nunca a lista de bloqueios.
-        if (any(word in text for word in PS5_HOME_BLOCKED
-                if has_notice or word not in game_menu_words)
-                or any(word in text for word in ('licenca', 'license', 'playstation store', 'biblioteca',
-                                                 'game library', 'selecionar perfil', 'switch user'))
-                or classify_screen(lines, target, platform='PS5') == 'TELA_DE_SISTEMA'):
-            return reject('palavra_bloqueada', image)
+        explicit_blocks = (
+            'licenca', 'licencas', 'license', 'licenses',
+            'playstation store', 'biblioteca', 'game library',
+            'selecionar perfil', 'switch user',
+            # Falha de aplicativo do PS5 (BUG-0095): vale também com o aviso na tela.
+            'erro no seguinte aplicativo', 'algo deu errado com este jogo',
+            'something went wrong with this game', 'algo deu errado com este aplicativo', 'erro no software do sistema',
+        )
+        # BUG-0095: erro do próprio jogo não bloqueia; código de erro do PS5 sim.
+        ps_error = re.search(r'(?<!\w)(?:ce|ws|np|su|nw|wv) \d{5,}', text)
+        if ps_error:
+            return reject('palavra_bloqueada', image, 'codigo de erro do console')
+        # A máscara de palavras narrativas não pode apagar 'erro' de uma frase de falha do próprio PS5.
+        app_failure = next((phrase for phrase in explicit_blocks[-5:] if phrase in unmasked_text), None)
+        if app_failure:
+            return reject('palavra_bloqueada', image, app_failure)
+        if has_notice:
+            game_words = {'erro', 'error'}
+            rule = next((word for word in (*PS5_HOME_BLOCKED, *explicit_blocks)
+                         if word not in game_words and word in text), None)
+            if rule is None and classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA':
+                rule = 'tela de sistema'
+            if rule:
+                return reject('palavra_bloqueada', image, rule)
+        else:
+            # Com o título confirmado pela PSN, bloqueia telas/diálogos de sistema
+            # por frase inteira ou conjunto (verbo + jogo/botões, erro + botões, licença),
+            # não palavras comuns isoladas de menu do jogo.
+            system_phrases = (
+                'selecionar usuario', 'selecao de usuario', 'selecione um usuario',
+                'quem esta usando este controle', 'switch user', 'selecionar perfil', 'log out',
+                'seja bem vindo', 'welcome', 'sera fechado', 'will be closed',
+                'conecte um controle', 'controle sem fio', 'connect a wireless controller',
+                'nao e possivel usar esse recurso', 'uso remoto',
+                'centro de controle', 'central de controle', 'control center',
+                'desligar', 'turn off', 'modo de repouso',
+                'licenca', 'licencas', 'license', 'licenses',
+                'verificar a licenca', 'restaurar licencas', 'restore licenses',
+                'nao foi possivel usar o conteudo', 'cannot use the content',
+                'playstation store', 'biblioteca', 'game library',
+                'erro no seguinte aplicativo', 'algo deu errado com este jogo',
+                'something went wrong with this game', 'algo deu errado com este aplicativo', 'erro no software do sistema',
+                'fechar jogo', 'fechar o jogo', 'fechar aplicativo', 'fechar o aplicativo',
+                'close game', 'close the game', 'close application', 'close the application',
+                'sair do jogo', 'sair deste jogo', 'exit game', 'exit the game',
+                'quit game', 'quit the game',
+                'excluir jogo', 'excluir o jogo', 'delete game', 'delete the game',
+                # Telas de sistema apontadas na revisão: dados salvos, listas e grupos.
+                'dados salvos', 'dados guardados', 'saved data', 'excluir tudo', 'delete all',
+                'excluindo', 'deleting', 'data deleted', 'application closed', 'aplicativo foi fechado',
+                'sair da party', 'sair do grupo', 'leave party',
+                'nao e possivel usar o conteudo', 'logout', 'fazer logout',
+                'trocar de usuario', 'adicionar usuario', 'add user',
+                'confirmar compra', 'confirm purchase', 'finalizar compra', 'saldo da carteira',
+                'wallet balance', 'adicionar fundos', 'add funds',
+                'software do sistema', 'system software', 'data e hora', 'date and time',
+                'economia de energia', 'power saving',
+            )
+            system_elements = (
+                set(SYSTEM_PHRASES) | set(PS5_HOME_BLOCKED) | set(system_phrases)
+                | {'ok', 'energia', 'menu inicial', 'menu do ps4', 'menu do ps5',
+                   'menu rapido', 'trofeus', 'jogos', 'midia',
+                   'games', 'media', 'uso remoto conectado'}
+            )
+            raw_text = text
+            psn_title = normalize(p.title_name)
+            discounted_title = False
+            # Não desconta quando o nome é parte de uma frase de sistema presente na tela
+            # (ex.: jogo "Control" e "Control Center").
+            part_of_system = any(
+                phrase != psn_title
+                and re.search(r'(?<!\w)' + re.escape(psn_title) + r'(?!\w)', phrase)
+                and re.search(r'(?<!\w)' + re.escape(phrase) + r'(?!\w)', text)
+                for phrase in system_phrases)
+            if psn_title and psn_title not in system_elements and not part_of_system:
+                new_text, count = re.subn(
+                    r'(?<!\w)' + re.escape(psn_title) + r'(?!\w)', ' ', text, count=1)
+                if count:
+                    discounted_title = True
+                    text = ' '.join(new_text.split())
+            if not discounted_title:
+                target_norm = normalize(target)
+                if target_norm and target_norm not in system_elements:
+                    discounted_title = bool(re.search(
+                        r'(?<!\w)' + re.escape(target_norm) + r'(?!\w)', raw_text))
+
+            def has_phrase(phrase: str) -> bool:
+                return bool(re.search(r'(?<!\w)' + re.escape(phrase) + r'(?!\w)', text))
+
+            dialog_verbs = ('fechar', 'close', 'excluir', 'delete', 'sair', 'exit', 'quit')
+            dialog_buttons = ('ok', 'cancelar', 'cancel', 'confirmar', 'confirm', 'sim', 'yes', 'nao', 'no')
+            has_dialog = any(has_phrase(v) for v in dialog_verbs) and (
+                discounted_title or any(has_phrase(b) for b in dialog_buttons))
+
+            # Aplicativo ou lista do console junto de verbo de saída/exclusão.
+            has_system_list = any(has_phrase(v) for v in dialog_verbs) and any(
+                has_phrase(a) for a in ('notificacoes', 'notifications', 'youtube', 'netflix', 'party'))
+
+            rule = next((phrase for phrase in system_phrases if has_phrase(phrase)), None)
+            if rule is None and has_system_list:
+                rule = 'lista do console'
+            if rule is None and has_dialog:
+                rule = 'dialogo de fechar, excluir ou sair'
+            if rule is None and classify_screen(observation_lines, target, platform='PS5') == 'TELA_DE_SISTEMA':
+                rule = 'tela de sistema'
+            if rule:
+                return reject('palavra_bloqueada', image, rule)
         # Mesma prova de perfil do preparo protegido, conferida DEPOIS da abertura.
         stage = 'perfil'
         if safe_screen and (verify_profile is None or not verify_profile()):
@@ -736,8 +860,8 @@ def ps5_cloud_observation(app, expected, target, screen, frame_ok, *, safe_scree
 
 def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, clock,
                  progress, tile, settle, app_timeout, screen_timeout, detect, references,
-                 safe_screen=False, verify_profile=None):
-    from .vision import (ps5_screen, normalize, PS5_HOME_BLOCKED,
+                 safe_screen=False, verify_profile=None, *, on_ps_prompt=None):
+    from .vision import (ps5_screen, normalize, PS5_HOME_BLOCKED, ps5_mask_narrative_words,
                          ps5_game_title_matches, match_score, MATCH_THRESHOLD)
     from .screen_guard import classify_screen
     from PIL import ImageStat
@@ -792,10 +916,10 @@ def _ps5_confirm(pad, app, before, frame_ok, expected, target, screen, sleep, cl
         if clock() >= deadline:
             fail('PS5: abertura não confirmada; prazo de confirmação esgotado.', last_image)
         try:
-            image, focus, lines, waited = _ps5_read_screen(screen, sleep, clock)
+            image, focus, lines, waited = _ps5_read_screen(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
             deadline += waited
             last_image = image
-            text = normalize(' '.join(lines))
+            text = normalize(' '.join(ps5_mask_narrative_words(lines)))
             clean = (image is not None and frame_ok()
                      and ps5_screen(image, focus, lines) == 'other'
                      and not any(word in text for word in PS5_HOME_BLOCKED)

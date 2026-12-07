@@ -73,6 +73,8 @@ T = {  # code: (subject/title, text, include_email)
     'reservation_cancelled': ('Reserva cancelada', 'A reserva {codigo} foi cancelada. Se houve pagamento, o reembolso foi solicitado.', True),
     'schedule_changed': ('Alteração na sua reserva', 'A reserva {codigo} foi alterada pela operação. Motivo: {motivo}. Acompanhe: {link}', True),
     'needs_resolution': ('Pagamento recebido após expiração', 'Recebemos o pagamento da reserva {codigo} após a expiração e o horário não estava mais disponível. Iniciamos o reembolso automático; você pode fazer uma nova reserva.', True),
+    'profile_rejected': ('Proposta de perfil recusada (versão {versao})',
+        'Motivo da recusa: {motivo}. Ajuste o perfil e envie uma nova proposta: {link}', True),
     'profile_adequacy_expired': ('Reserva aguardando análise da equipe',
         'O prazo de adequação do aparelho da reserva {codigo} encerrou. A equipe analisará a disponibilidade e os próximos passos. Nenhum reembolso foi iniciado automaticamente.', True),
     'refund_completed': ('Reembolso processado', 'O reembolso de {valor} referente à reserva {codigo} foi processado.', True),
@@ -117,6 +119,8 @@ def base(conn) -> None:
     conn.execute((MIGRATIONS_DIR / '049_emails_tema_claro.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '066_email_incidente.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '069_email_alteracao_jogo.sql').read_text(encoding='utf-8'))
+    conn.execute((MIGRATIONS_DIR / '072_console_profile_rejection.sql').read_text(encoding='utf-8')
+                 .split('-- Template visual (também usado pelo seed).', 1)[1])
 
 
 def admin(conn) -> None:

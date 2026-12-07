@@ -4,13 +4,18 @@
  *  ?semsinc=1 volta a separar os stream ids de áudio/vídeo no SDP.
  *  Mouse a cada 16 ms ligado por padrão; ?mouserapido=off restaura 32 ms,
  *  ?mouserapido=1 religa. A escolha fica gravada neste navegador. */
-export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean; fastMouse: boolean };
+/** MEL-0078: ?videonativo=1 liga; ?videonativo=off desliga (padrão).
+ * Escolha persistida em lp_tuning_videonativo. Limite em pixels fisicos:
+ * dimensoes recebidas / devicePixelRatio, evitando ampliar também em telas Retina.
+ * CSS mantem contain para permitir reducao e centralizacao sobre fundo preto. */
+export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean; fastMouse: boolean; nativeVideo: boolean };
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const JITTER = 'lp_tuning_atraso';
 const RAW = 'lp_tuning_mousedireto';
 const SEPARATE_AUDIO = 'lp_tuning_semsinc';
 const FAST_MOUSE = 'lp_tuning_mouserapido';
+const NATIVE_VIDEO = 'lp_tuning_videonativo';
 
 export function readTuning(search: string, store: Store | null): Tuning {
   const query = new URLSearchParams(search);
@@ -32,11 +37,12 @@ export function readTuning(search: string, store: Store | null): Tuning {
     rawMouse: rawMouse === null || rawMouse === '1',
     separateAudio: separateAudio === null || separateAudio === '1',
     fastMouse: fastMouse === null || fastMouse === '1',
+    nativeVideo: read('videonativo', NATIVE_VIDEO) === '1',
   };
 }
 
 export function currentTuning(): Tuning {
-  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false };
+  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false, nativeVideo: false };
   let store: Store | null = null;
   try { store = window.localStorage; } catch { /* navegação privada */ }
   return readTuning(window.location.search, store);
@@ -104,4 +110,11 @@ export function lockPointer(element: Element | null, raw: boolean): void {
     const result = request({ unadjustedMovement: true });
     if (result instanceof Promise) result.catch((error: Error) => { if (error.name === 'NotSupportedError') request(); });
   } catch { request(); }
+}
+
+/** Limite CSS para um pixel recebido por pixel fisico; sem metadados, aguarda em preto. */
+export function nativeVideoSize(width: number, height: number, devicePixelRatio: number) {
+  const ratio = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  return { maxWidth: (Number.isFinite(width) && width > 0 ? width / ratio : 0) + 'px',
+    maxHeight: (Number.isFinite(height) && height > 0 ? height / ratio : 0) + 'px' };
 }

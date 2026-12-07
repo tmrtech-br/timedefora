@@ -88,6 +88,49 @@ def ps5_remote_connection_notice(focus: str, lines: list[str]) -> bool:
     return False
 
 
+# Palavras de alerta que também aparecem em falas e tutoriais de jogos ("Tá vendo o aviso?").
+# Num diálogo de sistema elas ficam em linha curta (título); em frase longa são texto do jogo.
+PS5_NARRATIVE_WORDS = ('aviso', 'warning', 'erro', 'error', 'atencao', 'attention')
+PS5_NARRATIVE_MAX_WORDS = 4
+
+
+def ps5_mask_narrative_words(lines: list[str]) -> list[str]:
+    """Tira as palavras de alerta ambíguas das linhas longas; linhas curtas (títulos de diálogo) ficam intactas."""
+    pattern = re.compile(r'(?<!\w)(?:' + '|'.join(PS5_NARRATIVE_WORDS) + r')(?!\w)')
+    out = []
+    for line in lines:
+        norm = normalize(line)
+        if len(norm.split()) > PS5_NARRATIVE_MAX_WORDS and pattern.search(norm):
+            line = pattern.sub(' ', norm)
+        out.append(line)
+    return out
+
+
+def asks_ps_button_text(text: str) -> bool:
+    """Só a frase do aviso: pedir o botão PS E dizer que é para o controle. Palavras soltas não valem."""
+    if not text:
+        return False
+    asks = re.search(r'\b(pressione|aperte|press)( o| no| the)? (botao ps|ps button)\b', text)
+    return bool(asks and re.search(r'\b(controle|controller|assumir)\b', text))
+
+
+def asks_ps_button_lines(lines: list[str]) -> bool:
+    """Mesma detecção de `asks_ps_button` sobre linhas já lidas por OCR."""
+    if not lines:
+        return False
+    return asks_ps_button_text(normalize(' '.join(lines)))
+
+
+def asks_ps_button(image) -> bool:
+    """Detecta em imagem o aviso pedindo o botão PS para assumir o controle."""
+    if image is None:
+        return False
+    try:
+        return asks_ps_button_lines(read_text(image))
+    except Exception:
+        return False
+
+
 def ps5_cloud_without_connection_notice(lines: list[str]) -> list[str]:
     """Remove só frases completas do aviso, para observação passiva pós-abertura.
 

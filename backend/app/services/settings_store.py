@@ -51,6 +51,8 @@ DEFAULTS = {
     'game_detect_max_tiles': 5,               # abrir o jogo pelo menu: quantos ícones (últimos jogos usados) percorrer no máximo
     # ---- Jogos: direitos de imagem e licença comercial. Desligado (padrão): campos ocultos e a venda não exige licença.
     'game_image_rights_enabled': False,
+    # ---- Catálogo: média de avaliações nos cards e na página do jogo.
+    'catalog_ratings_enabled': True,
     # ---- Empresa e contato (usados nos termos, na política de privacidade e no rodapé).
     'company_legal_name': 'timedefora',       # razão social exibida nos termos
     'company_document': '',                   # CNPJ (ou CPF) da operadora
@@ -65,7 +67,7 @@ DEFAULTS = {
 PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
                 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
-                'game_image_rights_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
+                'game_image_rights_enabled', 'catalog_ratings_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
                 'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct')
 
 

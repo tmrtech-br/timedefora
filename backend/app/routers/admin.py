@@ -2032,7 +2032,7 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         if payment and one(conn, """select 1 from refunds where payment_id=%s
                                    and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
             raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
-        slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid)
+        slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid, today_only=False)
         if not slots:
             raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
         sl = slots[0]
@@ -2106,6 +2106,22 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
                              'from service_incidents i left join consoles c on c.id=i.console_id '
                              'left join reservations r on r.id=i.reservation_id'
                              + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200'))
+
+
+@router.get('/incidents/cloud')
+def cloud_incidents(limit: int = Query(100, ge=1, le=200), p: Principal = Depends(OPERATOR)):
+    with tx() as conn:
+        return jsonable(all_(conn, '''
+            select ci.id, ci.preparation_id, ci.reservation_id, ci.console_id, ci.game_id,
+                   ci.reason, ci.rule, ci.attempt, ci.outcome, ci.created_at,
+                   r.code reservation_code, c.name console_name, g.title game_title
+            from ps5_cloud_incidents ci
+            join reservations r on r.id=ci.reservation_id
+            join consoles c on c.id=ci.console_id
+            join games g on g.id=ci.game_id
+            order by ci.created_at desc
+            limit %s
+        ''', (limit,)))
 
 
 @router.post('/incidents', status_code=201)
@@ -2730,10 +2746,21 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
 
 
 @router.get('/feedback')
-def feedback_report(rating: int | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
+def feedback_report(rating: float | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
                     p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         return jsonable(session_feedback.report(conn, rating, with_comment))
+
+
+class ModerateFeedbackIn(BaseModel):
+    hidden: bool
+    reason: str = Field(default='', max_length=500)
+
+
+@router.patch('/feedback/{fid}')
+def moderate_feedback(fid: uuid.UUID, body: ModerateFeedbackIn, p: Principal = Depends(OPERATOR)):
+    with tx(p.user_id) as conn:
+        return jsonable(session_feedback.moderate(conn, fid, body.hidden, p.user_id, body.reason))
 
 
 @router.get('/data-requests')

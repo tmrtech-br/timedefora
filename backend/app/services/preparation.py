@@ -75,11 +75,11 @@ def _cloud_pause_message(until: datetime | None = None) -> str:
 
 
 def _public_cloud_pause_message(until: datetime | None = None) -> str:
-    pause = (f'As tentativas automáticas estão pausadas até {timeutil.fmt(until)} (horário local).'
-             if until is not None
-             else 'As tentativas automáticas estão pausadas.')
-    return ('Não foi possível confirmar se o jogo abriu no console. '
-            f'{pause} A equipe foi avisada.')
+    """Texto aprovado pelo dono (MEL-0070): pausa de segurança, horário local e botão que volta sozinho."""
+    if until is None:
+        return 'O console está em uma pausa de segurança. A equipe foi avisada.'
+    return (f'O console está em uma pausa de segurança até {timeutil.fmt_time(until)}. '
+            'Tentar antes desse horário não funciona. O botão volta sozinho.')
 
 
 def public_message(message: str | None, *, retry_at: datetime | None = None) -> str:
@@ -297,6 +297,31 @@ def _finish(conn, r, p, adapter, res, error, n):
                          (msg, until, p['id']))
             notify_staff(conn, 'staff_incident', {'incidente': 'Abertura cloud inconclusiva', 'detalhe': msg},
                          dedupe=f"cloud_preparation:{p['id']}:{until.isoformat()}", link='/admin/sessoes')
+            cloud_rule = data.get('cloud_rule')
+            repeated_fail = False
+            if isinstance(cloud_rule, dict) and isinstance(cloud_rule.get('reason'), str) and cloud_rule['reason'].strip():
+                reason = cloud_rule['reason'].strip()[:100]
+                rule = str(cloud_rule.get('rule') or '').strip()[:200]
+                prior = conn.execute(
+                    'select count(*) c from ps5_cloud_incidents where preparation_id=%s and reason=%s and rule=%s',
+                    (p['id'], reason, rule)).fetchone()['c']
+                repeated_fail = (prior + 1) >= 3
+                outcome = 'failed' if (timed_out or repeated_fail) else 'paused'
+                insert(conn, 'ps5_cloud_incidents', {
+                    'preparation_id': p['id'],
+                    'reservation_id': r['id'],
+                    'console_id': r['console_id'],
+                    'game_id': r['game_id'],
+                    'reason': reason,
+                    'rule': rule,
+                    'attempt': max(1, int(p.get('attempts') or 1)),
+                    'outcome': outcome,
+                    'created_at': n,
+                })
+                if repeated_fail and not timed_out:
+                    fail_msg = f'Abertura cloud falhou após 3 recusas repetidas ({reason}' + (f': {rule}' if rule else '') + ').'
+                    _fail(conn, r, p, fail_msg, completed_attempt=False)
+                    return 'failed'
             if timed_out:
                 _fail(conn, r, p, _timeout_message({**p, 'last_message': msg}), completed_attempt=False)
                 return 'failed'

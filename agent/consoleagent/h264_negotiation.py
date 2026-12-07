@@ -1,4 +1,4 @@
-"""Main L4.0 opt-in por conexão para aiortc 1.17.0, sem alterar globais.
+"""H.264 L4.0 opt-in por conexão para aiortc 1.17.0, sem alterar globais.
 
 RFC 6184 §8.2.2: perfil/packetization simétricos; níveis assimétricos somente
 quando ambos sinalizam level-asymmetry-allowed=1. Nunca reescreve SPS.
@@ -12,12 +12,21 @@ from aiortc.rtcrtpparameters import RTCRtpCodecCapability
 from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id
 
 
-def enable_main_for_connection(pc, offer_sdp):
+def _allows_size(params, macroblocks, rate):
+    try:
+        return (int(params.get('max-fs', macroblocks)) >= macroblocks
+                and int(params.get('max-mbps', macroblocks * rate)) >= macroblocks * rate)
+    except (TypeError, ValueError):
+        return False
+
+
+def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
     """Retorna causa de fallback ou None; chamar antes de setRemoteDescription.
 
     O aiortc consulta CODECS globais na negociação e rejeita capacidades extras
     em setCodecPreferences. Vinculamos uma cópia da função à instância, com um
     resolvedor local; a rotina de SDP/DTLS/RTP da biblioteca permanece intacta.
+    allow_baseline inclui Baseline/Constrained Baseline e protege o fallback 3.1.
     Acesso privado é restrito à versão auditada e falha fechado nas demais.
     """
     original = getattr(pc.setRemoteDescription, '__func__', None)
@@ -40,20 +49,42 @@ def enable_main_for_connection(pc, offer_sdp):
             profile, level = parse_h264_profile_level_id(params.get('profile-level-id', ''))
         except (ValueError, TypeError):
             continue
-        if (profile == H264Profile.PROFILE_MAIN
+        if ((profile == H264Profile.PROFILE_MAIN or (allow_baseline and profile in (H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE)))
                 and str(params.get('packetization-mode', '0')) == '1'
+                and (not allow_baseline or _allows_size(params, 8160, 30))
                 and (level.value >= 40 or str(params.get('level-asymmetry-allowed', '0')) == '1')):
             selected = codec
             break
-    if selected is None:
+    selected_level = 40
+    if selected is None and allow_baseline:
+        selected_level = 31
+        for candidate in videos[0].rtp.codecs:
+            if candidate.mimeType.lower() != 'video/h264' or candidate.clockRate != 90000:
+                continue
+            params = candidate.parameters
+            try:
+                profile, level = parse_h264_profile_level_id(params.get('profile-level-id', '42e01f'))
+            except (ValueError, TypeError):
+                continue
+            if (profile in (H264Profile.PROFILE_MAIN, H264Profile.PROFILE_BASELINE,
+                            H264Profile.PROFILE_CONSTRAINED_BASELINE)
+                    and str(params.get('packetization-mode', '0')) == '1'
+                    and _allows_size(params, 3600, 30)
+                    and (level.value >= 31 or str(params.get('level-asymmetry-allowed', '0')) == '1')):
+                selected = candidate
+                break
+    if selected is None and not allow_baseline:
         return 'oferta_main_incompativel'
-    codec = copy.deepcopy(selected)
-    codec.parameters = {'profile-level-id': '4d4028', 'packetization-mode': '1',
-                        'level-asymmetry-allowed': int(str(selected.parameters.get('level-asymmetry-allowed', '0')) == '1')}
-    # Somente feedback realmente implementado pelo sender e oferecido pelo cliente.
-    from aiortc.codecs import CODECS
-    template = next(c for c in CODECS['video'] if c.mimeType.lower() == 'video/h264')
-    codec.rtcpFeedback = copy.deepcopy(template.rtcpFeedback)
+    codec = None
+    if selected is not None:
+        codec = copy.deepcopy(selected)
+        profile_id = selected.parameters.get('profile-level-id', '42e01f')[:4] if allow_baseline else '4d40'
+        codec.parameters = {'profile-level-id': profile_id + ('28' if selected_level == 40 else '1f'), 'packetization-mode': '1',
+                            'level-asymmetry-allowed': int(str(selected.parameters.get('level-asymmetry-allowed', '0')) == '1')}
+        # Somente feedback realmente implementado pelo sender e oferecido pelo cliente.
+        from aiortc.codecs import CODECS
+        template = next(c for c in CODECS['video'] if c.mimeType.lower() == 'video/h264')
+        codec.rtcpFeedback = copy.deepcopy(template.rtcpFeedback)
     common = original.__globals__['find_common_codecs']
 
     def common_for_connection(local, remote):
@@ -61,21 +92,36 @@ def enable_main_for_connection(pc, offer_sdp):
         # compara perfil, mas ignora nível. Mantém os codecs normais como fallback.
         safe = []
         for c in remote:
+            if allow_baseline and c.mimeType.lower() == 'video/h264':
+                try:
+                    _, remote_level = parse_h264_profile_level_id(c.parameters.get('profile-level-id', '42e01f'))
+                except (ValueError, TypeError):
+                    continue
+                is_selected = selected is not None and c.payloadType == selected.payloadType
+                if selected is not None and not is_selected:
+                    continue
+                if not is_selected and (not _allows_size(c.parameters, 3600, 30)
+                        or (remote_level.value < 31 and str(c.parameters.get('level-asymmetry-allowed', '0')) != '1')):
+                    continue
             if c.mimeType.lower() == 'video/h264':
                 try:
                     is_main = parse_h264_profile_level_id(c.parameters.get('profile-level-id', ''))[0] == H264Profile.PROFILE_MAIN
                 except (ValueError, TypeError):
                     is_main = False
-                if is_main and c.payloadType != selected.payloadType:
+                if is_main and (selected is None or c.payloadType != selected.payloadType):
                     continue
             safe.append(c)
-        return common([codec] + list(local), safe)
+        candidates = list(local)
+        if allow_baseline and any(c.mimeType.lower().startswith('video/') for c in candidates):
+            candidates = [c for c in candidates if c.mimeType.lower() == 'video/h264']
+        return common(([codec] if codec is not None else []) + candidates, safe)
 
     scope = dict(original.__globals__, find_common_codecs=common_for_connection)
     scoped = FunctionType(original.__code__, scope, original.__name__, original.__defaults__, original.__closure__)
     pc.setRemoteDescription = MethodType(scoped, pc)
     transceiver = transceivers[0]
     preferences = transceiver._preferred_codecs or RTCRtpSender.getCapabilities('video').codecs
-    transceiver._preferred_codecs = [RTCRtpCodecCapability(mimeType=codec.mimeType,
-        clockRate=codec.clockRate, parameters=copy.deepcopy(codec.parameters))] + list(preferences)
-    return None
+    if codec is not None:
+        transceiver._preferred_codecs = [RTCRtpCodecCapability(mimeType=codec.mimeType,
+            clockRate=codec.clockRate, parameters=copy.deepcopy(codec.parameters))] + list(preferences)
+    return None if selected is not None and selected_level == 40 else 'oferta_main_incompativel'

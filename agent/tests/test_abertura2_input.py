@@ -295,7 +295,8 @@ class TrustedPolicy(unittest.IsolatedAsyncioTestCase):
                       get_settings=lambda conn: {'share_button_enabled': enabled},
                       security=SimpleNamespace(rate_limit=Mock()), AdapterError=AdapterError,
                       AppError=AppError, validate_command=validate_command,
-                      get_adapter=lambda method: SimpleNamespace(webrtc_offer=forward, send_input=forward))
+                      get_adapter=lambda method: SimpleNamespace(webrtc_offer=forward, send_input=forward),
+                      turn=SimpleNamespace(offer_servers=lambda sid, ticket: None))
             offer = production_function('backend/app/services/sessions.py', 'webrtc_offer', ns)
             offer('session', 'token', {'type': 'offer', 'sdp': 'fake',
                                      'input_policy': {'share_button_enabled': not enabled}})

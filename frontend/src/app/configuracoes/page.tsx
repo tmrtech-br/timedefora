@@ -4,6 +4,7 @@ import Link from 'next/link';
 import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
+import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
 import { toast } from '@/components/Toaster';
 import { Alert, Empty, ErrorBox, Field, PageHeader, Skeleton } from '@/components/ui';
@@ -86,6 +87,13 @@ function Config() {
     })) return;
     await run(async () => { await post('/me/data-requests', dr); setDr({ ...dr, details: '' }); drs.reload(); }, 'Solicitação registrada.');
   }
+  const confirmMfa = () => run(async () => {
+    const r = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code });
+    setRecovery(r.recovery_codes);
+    setMfa(null);
+    setCode('');
+    await refresh();
+  }, 'Autenticação em dois fatores ativada.');
   if (!me) return null;
   const p = prefs.data;
   return (
@@ -120,8 +128,16 @@ function Config() {
               <QrCode value={mfa.otpauth_uri} label="QR code para configurar o aplicativo autenticador" />
               <p className="small" style={{ margin: 0 }}>Ou digite a chave manualmente:<br /><code style={{ wordBreak: 'break-all' }}>{mfa.secret}</code></p>
             </div>
-            <Field label="Código de 6 dígitos"><input maxLength={6} inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
-            <button className="btn primary" onClick={() => run(async () => { const r = await post<{ recovery_codes: string[] }>('/me/mfa/confirm', { code }); setRecovery(r.recovery_codes); setMfa(null); setCode(''); await refresh(); }, 'Autenticação em dois fatores ativada.')}>Confirmar</button>
+            <DigitCodeField
+              label="Código de 6 dígitos"
+              length={6}
+              autoComplete="one-time-code"
+              value={code}
+              onError={(message) => toast('error', message)}
+              onChange={setCode}
+              onSubmit={() => { if (code.length === 6) void confirmMfa(); }}
+            />
+            <button className="btn primary" onClick={() => void confirmMfa()}>Confirmar</button>
           </>}
           {mfaError && <Alert kind="warn" dismissible={false}><span>{mfaError.message}{' '}
             {mfaError.code === 'recent_login_required' && <Link href="/entrar?proximo=/configuracoes">Entrar novamente</Link>}

@@ -31,11 +31,14 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: backend:agent
+      REQUIRE_JERASURE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - name: Instalar referencia independente FEC
+        run: sudo apt-get update && sudo apt-get install -y libjerasure-dev
       - run: eval "$INSTALL_CMD"
       - run: eval "$UNIT_CMD"
       - uses: actions/upload-artifact@v4

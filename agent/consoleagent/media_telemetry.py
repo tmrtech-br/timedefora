@@ -13,6 +13,72 @@ from collections import deque
 log = logging.getLogger(__name__)
 
 
+def observe_encoder_context(encoder, diagnostics, frame):
+    """Observe actual context assignments, including resets inside hardware fallback."""
+    if not getattr(encoder, '_diagnostic_context_observer', False):
+        base = type(encoder)
+
+        class ContextObserver(base):
+            def __setattr__(self, name, value):
+                try:
+                    self._observe_assignment(name, value)
+                except Exception:
+                    log.debug('Context observation unavailable.', exc_info=True)
+                super().__setattr__(name, value)
+
+            def _observe_assignment(self, name, value):
+                if name == 'hardware' and value is None and getattr(self, 'hardware', None):
+                    self._diagnostic_reason = 'hardware_fallback'
+                if name == 'codec' and value is not None:
+                    diagnostics.increment('encoder_created_' + self._diagnostic_reason)
+                    if getattr(self, '_diagnostic_created', False):
+                        diagnostics.increment('encoder_recreated_' + self._diagnostic_reason)
+                    self._diagnostic_created = True
+
+        encoder.__class__ = ContextObserver
+        encoder._diagnostic_context_observer = True
+    context = getattr(encoder, 'codec', None)
+    dimensions = (getattr(context, 'width', None), getattr(context, 'height', None))
+    bitrate = getattr(context, 'bit_rate', None)
+    target = getattr(encoder, 'target_bitrate', None)
+    reason = 'initial' if context is None else 'other'
+    if all(isinstance(v, int) for v in dimensions) and dimensions != (
+            getattr(frame, 'width', None), getattr(frame, 'height', None)):
+        reason = 'resolution'
+    elif (isinstance(bitrate, (int, float)) and bitrate > 0
+            and isinstance(target, (int, float)) and abs(target - bitrate) > bitrate / 10):
+        reason = 'bitrate'
+    encoder._diagnostic_reason = reason
+
+
+def observe_video_transport(sender, diagnostics):
+    """Transport may be shared with audio: filter RTP by this video's SSRCs."""
+    transport = sender.transport
+    original = transport._send_rtp
+    ssrcs = (sender._ssrc, getattr(sender, '_rtx_ssrc', None))
+
+    async def send(data):
+        from aiortc.rtp import is_rtcp
+        video = (len(data) >= 12 and not is_rtcp(data)
+                 and int.from_bytes(data[8:12], 'big') in ssrcs)
+        started = time.monotonic() if video else None
+        try:
+            await original(data)
+        except Exception:
+            if video:
+                diagnostics.discard('send_packet')
+            raise
+        if video:
+            try:
+                diagnostics.rtp_sent(len(data), timestamp=int.from_bytes(data[4:8], 'big'),
+                                     marker=bool(data[1] & 0x80), started=started,
+                                     retransmission=int.from_bytes(data[8:12], 'big') != sender._ssrc)
+            except Exception:
+                log.debug('Video send measurement unavailable.', exc_info=True)
+
+    transport._send_rtp = send
+
+
 class NetworkTelemetry:
     """Rede vista pelo aparelho do jogador, a partir dos relatórios RTCP do navegador. Só números agregados."""
 
@@ -90,6 +156,23 @@ def observe_network(sender, metrics):
     metrics.rtt_source = lambda: getattr(sender, '_RTCRtpSender__rtt', None)
 
     async def handle(packet):
+        diagnostics = getattr(metrics, 'diagnostics', None)
+        if diagnostics is not None:
+            from aiortc import rtp
+            if isinstance(packet, rtp.RtcpPsfbPacket) and packet.fmt == rtp.RTCP_PSFB_APP:
+                try:
+                    bitrate, ssrcs = rtp.unpack_remb_fci(packet.fci)
+                    if ssrc in ssrcs:
+                        diagnostics.remb(bitrate)
+                except (ValueError, TypeError):
+                    pass
+            if isinstance(packet, (rtp.RtcpRrPacket, rtp.RtcpSrPacket)):
+                for report in packet.reports:
+                    if (report.ssrc == ssrc and report.dlsr
+                            and getattr(sender, '_RTCRtpSender__lsr', None) == report.lsr):
+                        sent = getattr(sender, '_RTCRtpSender__lsr_time', None)
+                        if sent is not None:
+                            diagnostics.raw_rtt(time.monotonic() - sent - report.dlsr / 65536)
         await original(packet)
         try:
             metrics.network.record(packet)
@@ -246,6 +329,7 @@ class ObservedEncoder:
     def __init__(self, encoder, metrics):
         self.encoder, self.metrics = encoder, metrics
         self.diagnostics = getattr(metrics, 'diagnostics', None)
+        self.performance = getattr(metrics, 'performance', None)
 
     def __getattr__(self, name):
         return getattr(self.encoder, name)
@@ -259,26 +343,42 @@ class ObservedEncoder:
         self.encoder.target_bitrate = value
 
     def encode(self, frame, force_keyframe=False):
+        if self.diagnostics is not None:
+            try:
+                observe_encoder_context(self.encoder, self.diagnostics, frame)
+            except Exception:
+                log.debug('Context observation unavailable.', exc_info=True)
         start = time.perf_counter()
+        cpu_start = time.thread_time() if self.performance is not None else None
         answer = self.encoder.encode(frame, force_keyframe)
         elapsed = time.perf_counter() - start
-        self.metrics.record_encode(elapsed, frame.width, frame.height)
-        if self.diagnostics is not None:
-            self.diagnostics.timing('encode', elapsed)
-        context = getattr(self.encoder, 'codec', None)
-        self.metrics.encoder = context.name if context else type(self.encoder).__name__
-        if self.diagnostics is not None:
-            self.diagnostics.encoder(self.metrics.encoder)
-        self.metrics.target = getattr(self.encoder, 'target_bitrate', None)
-        if self.metrics.encoder == 'libx264':
-            self.metrics.preset = getattr(self.encoder, 'preset', 'medium')
-        self.metrics.limit_bitrate = bool(self.metrics.encoder == 'libx264' and getattr(self.encoder, 'limit_bitrate', False))
+        try:
+            if self.performance is not None:
+                self.performance.encoded(elapsed, time.thread_time() - cpu_start,
+                                         getattr(getattr(self.encoder, 'codec', None), 'thread_count', None))
+            self.metrics.record_encode(elapsed, frame.width, frame.height)
+            if self.diagnostics is not None:
+                self.diagnostics.timing('encode', elapsed)
+                self.diagnostics.generated_keyframe(answer[0], self.metrics.codec)
+            context = getattr(self.encoder, 'codec', None)
+            self.metrics.encoder = context.name if context else type(self.encoder).__name__
+            if self.diagnostics is not None:
+                self.diagnostics.encoder(self.metrics.encoder)
+            self.metrics.target = getattr(self.encoder, 'target_bitrate', None)
+            if self.metrics.encoder == 'libx264':
+                self.metrics.preset = getattr(self.encoder, 'preset', 'medium')
+            self.metrics.limit_bitrate = bool(self.metrics.encoder == 'libx264' and getattr(self.encoder, 'limit_bitrate', False))
+        except Exception:
+            log.debug('Encoder measurement unavailable.', exc_info=True)
         return answer
 
     def pack(self, packet):
-        if self.diagnostics is not None:
-            self.diagnostics.encoder('passthrough')
-        self.metrics.encoder = 'passthrough'
+        try:
+            if self.diagnostics is not None:
+                self.diagnostics.encoder('passthrough')
+            self.metrics.encoder = 'passthrough'
+        except Exception:
+            log.debug('Packet measurement unavailable.', exc_info=True)
         return self.encoder.pack(packet)
 
 
@@ -304,15 +404,19 @@ def observe_sender(sender, metrics, encoder_factory=None):
             encoder = (encoder_factory or get_encoder)(codec)
             setattr(sender, slot, ObservedEncoder(encoder, metrics))
         result = await original(codec, track)
+        if getattr(metrics, 'diagnostics', None) is not None and result is None:
+            metrics.diagnostics.discard('send')
         metrics.record_output(result.payloads if result else ())
         return result
 
     sender._next_encoded_frame = next_frame
     observe_network(sender, metrics)
+    if getattr(metrics, 'diagnostics', None) is not None:
+        observe_video_transport(sender, metrics.diagnostics)
     return True
 
 
-async def report_video(metrics, sender, link, family):
+async def report_video(metrics, sender, link, family, console_id=None, console_name=None):
     start = time.monotonic()
     previous_receiver = getattr(link, 'receiver', None)
     previous_frames = getattr(previous_receiver, 'video_access_units', 0)
@@ -325,6 +429,7 @@ async def report_video(metrics, sender, link, family):
         decoder = getattr(receiver, 'video_decoder', None)
         row = metrics.snapshot(elapsed)
         row.update(
+            console_id=console_id, console_nome=console_name,
             aparelho=family,
             decoder=getattr(decoder, 'name', None),
             ctr_nativo=bool(getattr(receiver, 'native_ctr', False)),
@@ -333,6 +438,10 @@ async def report_video(metrics, sender, link, family):
             rota_ice=ice_route(sender.transport.transport),
         )
         previous_receiver, previous_frames = receiver, frames
+        performance = getattr(metrics, 'performance', None)
+        if performance is not None:
+            performance.safe('video_report', row)
+            await performance.network_sample()
         log.info('video_metrics %s', json.dumps(row, separators=(',', ':')))
 
 
@@ -356,14 +465,25 @@ class VideoDiagnostics:
         self._lock = threading.Lock()
         self._pending = False
         self._previous = None
+        self._bursts = [deque(), deque(), deque()]
+        self._burst_sums = [0, 0, 0]
+        self._rtp_last_at = None
+        self._rtp_frame = None
+        self._remb_previous = None
         self._reset()
 
     def _reset(self):
         self._source_started = time.monotonic()
         self._source_bytes = self._source_frames = 0
         self._source_key_bytes = self._source_keys = 0
+        self._extra = {}
+        self._burst_max = [0, 0, 0]
+        self._burst_packet_max = [0, 0, 0]
+        self._rtp_frames = deque(maxlen=900)
+        self._remb_events = deque(maxlen=900)
+        self._queue_events = deque(maxlen=900)
         self._values = dict.fromkeys(self._counts)
-        self._times = {name: deque(maxlen=900) for name in ('decode', 'scale', 'encode')}
+        self._times = {name: deque(maxlen=900) for name in ('decode', 'scale', 'encode', 'queue_age', 'rtp_gap', 'rtp_frame_send')}
         self._metadata = dict.fromkeys(('fallback', 'source_codec', 'source_size',
                                         'source_profile', 'source_level', 'source_color', 'encoder'))
 
@@ -408,7 +528,119 @@ class VideoDiagnostics:
         with self._lock:
             self._group(('frames_discarded',))
             self._values['frames_discarded'] += int(bool(self._pending))
+            if self._pending:
+                self._extra['discard_relay'] = self._extra.get('discard_relay', 0) + 1
             self._pending = source
+
+    def increment(self, name):
+        with self._lock:
+            self._extra[name] = self._extra.get(name, 0) + 1
+
+    def discard(self, stage):
+        self.increment('discard_' + stage)
+
+    def raw_rtt(self, seconds):
+        with self._lock:
+            self._extra['rtt_raw_last_ms'] = seconds * 1000
+            if seconds < 0:
+                self._extra['rtt_invalid_raw_last_ms'] = seconds * 1000
+                self._extra['rtt_invalid_negative'] = self._extra.get('rtt_invalid_negative', 0) + 1
+
+    def rtp_sent(self, size, *, timestamp=None, marker=False, started=None, retransmission=False):
+        """Successful video RTP sends (including RTX); frames exclude retransmissions.
+
+        Frame duration includes awaits in the transport, from the first packet's
+        call to the marker packet's completion. All instants use monotonic seconds.
+        Sliding byte/packet windows retain at most 100 ms; samples retain 900 rows.
+        """
+        now = time.monotonic()
+        clock = time.monotonic_ns()
+        with self._lock:
+            gap = None if self._rtp_last_at is None else max(0, now - self._rtp_last_at) * 1000
+            if gap is not None:
+                self._times['rtp_gap'].append(gap)
+            self._rtp_last_at = now
+            for i, window in enumerate((5_000_000, 20_000_000, 100_000_000)):
+                queue = self._bursts[i]
+                while queue and queue[0][0] <= clock - window:
+                    self._burst_sums[i] -= queue.popleft()[1]
+                queue.append((clock, size))
+                self._burst_sums[i] += size
+                self._burst_max[i] = max(self._burst_max[i], self._burst_sums[i])
+                self._burst_packet_max[i] = max(self._burst_packet_max[i], len(queue))
+            if timestamp is not None and not retransmission:
+                if self._rtp_frame is None or self._rtp_frame[0] != timestamp:
+                    if self._rtp_frame is not None:
+                        self._extra['rtp_frames_unfinished'] = self._extra.get('rtp_frames_unfinished', 0) + 1
+                    self._rtp_frame = [timestamp, now if started is None else started, 0, 0, None, 0.0, 0.0, 0]
+                frame = self._rtp_frame
+                frame[2] += 1
+                frame[3] += size
+                if gap is not None:
+                    frame[4] = gap if frame[4] is None else min(frame[4], gap)
+                    frame[5] = max(frame[5], gap)
+                    frame[6] += gap
+                    frame[7] += 1
+                if marker:
+                    duration = max(0, now - frame[1]) * 1000
+                    self._times['rtp_frame_send'].append(duration)
+                    if len(self._rtp_frames) == self._rtp_frames.maxlen:
+                        self._extra['rtp_frames_overflow'] = self._extra.get('rtp_frames_overflow', 0) + 1
+                    self._rtp_frames.append(dict(start_s=frame[1], end_s=now,
+                                                 duration_ms=round(duration, 3), packets=frame[2], bytes=frame[3],
+                                                 gap_min_ms=frame[4], gap_max_ms=frame[5] if frame[7] else None,
+                                                 gap_mean_ms=frame[6] / frame[7] if frame[7] else None))
+                    self._rtp_frame = None
+
+    def remb(self, bitrate):
+        """Each REMB at receipt, with source rate over the current source window.
+
+        A sharp drop means <=70% of the preceding REMB, even across windows.
+        This is observation only: no encoder target or fallback policy is changed.
+        """
+        now = time.monotonic()
+        with self._lock:
+            elapsed = now - self._source_started
+            source = round(self._source_bytes * 8 / elapsed) if self._source_frames and elapsed > 0 else None
+            event = dict(at_s=now, bps=bitrate, source_bps=source,
+                         source_window_start_s=self._source_started,
+                         rtp_last_at_s=self._rtp_last_at)
+            for i, ms in enumerate((5, 20, 100)):
+                cutoff = round(now * 1e9) - ms * 1_000_000
+                recent = [size for clock, size in self._bursts[i] if clock > cutoff]
+                event[f'rtp_bytes_{ms}ms'] = sum(recent)
+                event[f'rtp_packets_{ms}ms'] = len(recent)
+            if len(self._remb_events) == self._remb_events.maxlen:
+                self._extra['remb_events_overflow'] = self._extra.get('remb_events_overflow', 0) + 1
+            self._remb_events.append(event)
+            previous, self._remb_previous = self._remb_previous, bitrate
+        if previous is not None and previous > 0 and bitrate <= previous * .7:
+            log.info('video_remb_drop %s', json.dumps(dict(event, previous_bps=previous), separators=(',', ':')))
+
+    def generated_keyframe(self, payloads, codec):
+        key = False
+        if payloads and codec and codec.lower() == 'video/vp8':
+            from aiortc.codecs.vpx import VpxPayloadDescriptor
+            _, data = VpxPayloadDescriptor.parse(payloads[0])
+            key = bool(data) and not data[0] & 1
+        elif codec and codec.lower() == 'video/h264':
+            for payload in payloads:
+                if not payload:
+                    continue
+                kind = payload[0] & 31
+                if kind == 5 or (kind == 28 and len(payload) > 1 and payload[1] & 31 == 5):
+                    key = True
+                    break
+                if kind == 24:
+                    pos = 1
+                    while pos + 2 < len(payload):
+                        size = int.from_bytes(payload[pos:pos + 2], 'big')
+                        pos += 2
+                        if size and payload[pos] & 31 == 5:
+                            key = True
+                        pos += max(size, 1)
+        if key:
+            self.increment('encoder_keyframes_generated')
 
     def consume(self, source):
         if source is None:
@@ -420,6 +652,13 @@ class VideoDiagnostics:
             self._previous = current
             if current == self._pending:
                 self._pending = False
+            if len(source) >= 3:
+                age = time.monotonic() - source[2]
+                if math.isfinite(age) and age >= 0:
+                    self._times['queue_age'].append(age * 1000)
+                    if len(self._queue_events) == self._queue_events.maxlen:
+                        self._extra['queue_events_overflow'] = self._extra.get('queue_events_overflow', 0) + 1
+                    self._queue_events.append(dict(at_s=time.monotonic(), age_ms=round(age * 1000, 3)))
 
     def timing(self, stage, seconds):
         if stage not in self._times or not math.isfinite(seconds) or seconds < 0:
@@ -458,7 +697,22 @@ class VideoDiagnostics:
     def snapshot(self):
         with self._lock:
             row = dict(self._values, **self._metadata)
-            elapsed = time.monotonic() - self._source_started
+            row.update(self._extra)
+            if any(self._burst_max):
+                row.update({f'rtp_burst_max_bytes_{ms}ms': self._burst_max[i]
+                            for i, ms in enumerate((5, 20, 100))})
+                row.update({f'rtp_burst_max_packets_{ms}ms': self._burst_packet_max[i]
+                            for i, ms in enumerate((5, 20, 100))})
+            now = time.monotonic()
+            if self._remb_events or self._rtp_frames or self._queue_events or any(self._burst_max) or self._source_frames:
+                row.update(window_start_s=self._source_started, window_end_s=now)
+            if self._remb_events:
+                row['remb_events'] = list(self._remb_events)
+            if self._rtp_frames:
+                row['rtp_frames'] = list(self._rtp_frames)
+            if self._queue_events:
+                row['queue_events'] = list(self._queue_events)
+            elapsed = now - self._source_started
             measured = self._source_frames > 0 and elapsed > 0
             row.update(
                 source_bitrate_bps=round(self._source_bytes * 8 / elapsed) if measured else None,
@@ -476,7 +730,36 @@ class VideoDiagnostics:
         return row
 
 
+def summarize_video_diagnostics(row):
+    """Keep the periodic log compact: 100 ms bins, with every REMB unchanged.
+
+    Individual frames still feed percentiles; numeric bins preserve their timing
+    alongside REMB receipt instants without logging a line per frame or packet.
+    """
+    row = dict(row)
+    for key, clock, fields in (
+            ('rtp_frames', 'start_s', ('duration_ms', 'packets', 'bytes', 'gap_max_ms')),
+            ('queue_events', 'at_s', ('age_ms',))):
+        events = row.pop(key, ())
+        bins = {}
+        for event in events:
+            bucket = math.floor(event[clock] * 10) / 10
+            bins.setdefault(bucket, []).append(event)
+        if bins:
+            summary = []
+            for bucket, events in bins.items():
+                item = dict(at_s=bucket, count=len(events))
+                for field in fields:
+                    values = [e[field] for e in events if e.get(field) is not None]
+                    if values:
+                        item[field + '_max'] = round(max(values), 3)
+                        item[field + '_mean'] = round(sum(values) / len(values), 3)
+                summary.append(item)
+            row[key + '_100ms'] = summary
+    return row
+
+
 async def report_video_diagnostics(metrics):
     while True:
         await asyncio.sleep(10)
-        log.info('video_diagnostics %s', json.dumps(metrics.snapshot(), separators=(',', ':')))
+        log.info('video_diagnostics %s', json.dumps(summarize_video_diagnostics(metrics.snapshot()), separators=(',', ':')))

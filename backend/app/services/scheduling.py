@@ -277,9 +277,16 @@ def _first_free_start(t, end, minutes, setup, extra, hours, busy):
     return None
 
 
+def _today_bounds(n: datetime, horizon: datetime) -> tuple[datetime, datetime]:
+    """Início (00:00) e fim (00:00 do dia seguinte, limitado ao horizonte) do dia atual no fuso local."""
+    local_n = timeutil.local(n)
+    day_start = local_n.replace(hour=0, minute=0, second=0, microsecond=0)
+    return day_start, min(day_start + timedelta(days=1), horizon)
+
+
 def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None = None, console_id=None,
                lock: bool = False, exclude_reservation=None, consoles=None, target_date: date | None = None,
-               daily: bool = False) -> list[Slot]:
+               daily: bool = False, today_only: bool = True) -> list[Slot]:
     """Retorna opções viáveis ordenadas (menor início, depois código do console) — regra transparente."""
     st = get_settings(conn)
     n = timeutil.now()
@@ -287,10 +294,11 @@ def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None
     bonus = join_bonus(st)
     block = timedelta(minutes=minutes + setup) + bonus        # jogo + tempo extra + preparação do próximo
     horizon = n + timedelta(days=int(st['booking_horizon_days']))
+    today_start, today_end = _today_bounds(n, horizon)
     restrict_day = daily or target_date is not None
     if restrict_day:
         local_n = timeutil.local(n)
-        day_start = (local_n.replace(hour=0, minute=0, second=0, microsecond=0) if target_date is None else
+        day_start = (today_start if target_date is None else
                      local_n.replace(year=target_date.year, month=target_date.month, day=target_date.day,
                                      hour=0, minute=0, second=0, microsecond=0))
         day_end = min(day_start + timedelta(days=1), horizon)
@@ -309,7 +317,10 @@ def find_slots(conn, game_id, minutes: int, mode: str, start_at: datetime | None
         for w in windows:
             if mode == 'scheduled':
                 s = start_at
-                if s is None or not fits_window(s, minutes, w['starts_at'], w['ends_at']):
+                # Cliente só marca horário fixo no dia atual; a remarcação pela equipe não tem esse limite.
+                if s is None or (today_only and not fits_window(s, minutes, today_start, today_end)):
+                    continue
+                if not fits_window(s, minutes, w['starts_at'], w['ends_at']):
                     continue
                 if c['operating_starts_at'] and not fits_window(s, minutes, c['operating_starts_at'], c['operating_ends_at']):
                     continue
@@ -352,11 +363,14 @@ def max_scheduled_minutes(conn, game_id, start: datetime) -> int:
     if not slots:
         return 0
     st = get_settings(conn)
+    n = timeutil.now()
+    _, today_end = _today_bounds(n, n + timedelta(days=int(st['booking_horizon_days'])))
     gap = timedelta(minutes=int(st['setup_minutes'])) + join_bonus(st)
     best = 0
     for sl in slots:
+        window_end = min(sl.window_end, today_end)
         if _hours(conn, sl.console_id):
-            low, high = 1, int((sl.window_end - start).total_seconds() // 60)
+            low, high = 1, int((window_end - start).total_seconds() // 60)
             while low < high:
                 middle = (low + high + 1) // 2
                 if find_slots(conn, game_id, middle, 'scheduled', start, console_id=sl.console_id):
@@ -365,7 +379,7 @@ def max_scheduled_minutes(conn, game_id, start: datetime) -> int:
                     high = middle - 1
             best = max(best, low)
             continue
-        end = sl.window_end
+        end = window_end
         bounds = conn.execute('select operating_ends_at from consoles where id=%s', (sl.console_id,)).fetchone()
         if bounds and bounds['operating_ends_at']:
             end = min(end, bounds['operating_ends_at'])
@@ -391,7 +405,10 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
     consoles = eligible_consoles(conn, game_id)
     if not consoles:
         return 'Nenhum console está oferecendo este jogo no momento.'
-    queue = find_slots(conn, game_id, minutes, 'queue', target_date=target_date, daily=daily)
+    horizon = n + timedelta(days=int(st['booking_horizon_days']))
+    today_start, today_end = _today_bounds(n, horizon)
+    queue = find_slots(conn, game_id, minutes, 'queue', target_date=target_date,
+                       daily=daily or mode == 'scheduled')
     first = f' Primeiro horário livre para {minutes} min: {_hm(queue[0].start)}.' if queue else ''
     if mode != 'scheduled' or start_at is None:
         if daily or target_date is not None:
@@ -401,8 +418,14 @@ def explain_unavailable(conn, game_id, minutes: int, mode: str, start_at: dateti
     lead = int(st['scheduled_lead_minutes'])
     if start_at < n + timedelta(minutes=lead):
         earliest = n + timedelta(minutes=lead)
+        if earliest >= today_end:
+            return 'Não há mais horário disponível para hoje (horário de Brasília).'
         return (f'O horário fixo precisa ser marcado com pelo menos {lead} minutos de antecedência: escolha a partir de '
                 f'{_hm(_ceil_minute(earliest))}. Para jogar agora, use "Entrar na fila".')
+    if start_at < today_start or start_at >= today_end:
+        return 'Para horário fixo, escolha apenas horários do dia atual (horário de Brasília).'
+    if start_at + timedelta(minutes=minutes) > today_end:
+        return 'A reserva com horário fixo precisa terminar até o fim do dia atual (horário de Brasília).'
     reasons = []
     for c in consoles:
         windows = conn.execute("""select starts_at, ends_at from console_game_assignments where console_id=%s and game_id=%s
@@ -886,19 +909,23 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
         info = {'console_id': str(c['id']), 'console_name': c['name'], 'console_code': c['code'],
                 'owner_label': console_owner_label(c), 'messages': [],
                 'current_window': None, 'next_window': None, 'packages': []}
+        today_start, today_end = _today_bounds(n, horizon)
         info['scheduled_windows'] = []
         scheduled_lead = _ceil_minute(n + timedelta(minutes=int(st['scheduled_lead_minutes'])))
         for window in windows:
-            if window['starts_at'] >= horizon:
+            if window['starts_at'] >= today_end:
                 break
-            start = max(window['starts_at'], scheduled_lead, c['operating_starts_at'] or scheduled_lead)
-            end = min(window['ends_at'], c['operating_ends_at'] or window['ends_at'])
+            if window['ends_at'] <= today_start:
+                continue
+            start = max(window['starts_at'], today_start, scheduled_lead, c['operating_starts_at'] or scheduled_lead)
+            end = min(window['ends_at'], today_end, c['operating_ends_at'] or today_end)
             if end - start >= timedelta(minutes=1):
                 info['scheduled_windows'].append({'starts_at': start.isoformat(), 'ends_at': end.isoformat()})
-        q = public_queue(conn, c['id'], viewer_id)
+        full_q = public_queue(conn, c['id'], viewer_id)
+        q = public_queue(conn, c['id'], viewer_id, game_id=game['id'])
         info['queue'] = q
         info['queue_size'] = len(q)
-        info['playing_now'] = next((x['username'] for x in q if x['status'] == 'playing'), None)
+        info['playing_now'] = next((x['username'] for x in full_q if x['status'] == 'playing'), None)
         if cur:
             remaining = int((cur['ends_at'] - n).total_seconds() // 60)
             info['current_window'] = {'starts_at': cur['starts_at'].isoformat(), 'ends_at': cur['ends_at'].isoformat(),

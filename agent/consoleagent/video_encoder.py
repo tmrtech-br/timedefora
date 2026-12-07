@@ -142,9 +142,20 @@ class MainH264(PresetH264):
     level = '40'
 
 
-def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False):
+def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False, ps5_h264=False):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
+            if ps5_h264:
+                from aiortc.sdp import H264Profile, parse_h264_profile_level_id
+                profile, level = parse_h264_profile_level_id(codec.parameters.get('profile-level-id', '42001f'))
+                encoder = PresetH264(max_kbps, preset or 'medium', True)
+                # Preserve even ceilings below the legacy 1 Mbps floor.
+                encoder.max_bitrate = max(1, int(max_kbps)) * 1000
+                encoder.min_bitrate = 1
+                encoder.target_bitrate = 2_500_000
+                encoder.profile = 'Main' if profile == H264Profile.PROFILE_MAIN else 'Baseline'
+                encoder.level = str(min(40, level.value))
+                return encoder
             if experimental_main and codec.parameters.get('profile-level-id') == '4d4028':
                 # Fallback Main validado em software; não herdar Baseline do
                 # encoder padrão nem de um encoder de hardware não auditado.
