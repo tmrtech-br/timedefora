@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import LaunchScripts from '@/components/LaunchScripts';
+import DigitCodeField from '@/components/DigitCodeField';
 import { Alert, Field, FieldHelp, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { del, get, patch, post, put, type ApiError } from '@/lib/api';
@@ -62,7 +63,6 @@ const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
 const EMPTY_WINDOW = { game_id: '', starts_at: '', ends_at: '' };
 const localInput = (value?: string | null) => value ? new Date(Date.parse(value) - 10800000).toISOString().slice(0, 16) : '';
-const sanitizePin = (value: string) => value.replace(/\D/g, '').slice(0, 8);
 
 /** Aba ativa do assistente de console (null = layout antigo em seções recolhíveis). */
 const ActiveTab = createContext<string | null>(null);
@@ -497,42 +497,25 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {nativePsnRoute && <p className="small muted">O registro remoto é realizado automaticamente no teste de conexão.</p>}
         {needsPin && (
           <div className="field console-pin-field">
-            <div className="field-label">
-              <label htmlFor={pinId}>PIN de registro (8 dígitos)</label>
-            </div>
-            <div className="console-pin-control">
-              <input
-                id={pinId}
-                className="console-pin-input"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="one-time-code"
-                autoCapitalize="none"
-                spellCheck={false}
-                disabled={pinLocked}
-                value={pairCode}
-                aria-describedby={`${pinId}-count ${pinId}-hint`}
-                placeholder="12345678"
-                onChange={(e) => setPairCode(sanitizePin(e.target.value))}
-                onPaste={(e) => {
-                  const pasted = e.clipboardData?.getData('text');
-                  if (pasted == null) return;
-                  e.preventDefault();
-                  const start = e.currentTarget.selectionStart ?? pairCode.length;
-                  const end = e.currentTarget.selectionEnd ?? pairCode.length;
-                  setPairCode(sanitizePin(pairCode.slice(0, start) + pasted + pairCode.slice(end)));
-                }}
-              />
-              <span
-                id={`${pinId}-count`}
-                className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
-                aria-live="polite"
-                aria-atomic="true"
-              >
-                {pairCode.length}/8
-              </span>
-            </div>
+            <DigitCodeField
+              label="PIN de registro (8 dígitos)"
+              length={8}
+              centered
+              disabled={pinLocked}
+              value={pairCode}
+              describedBy={`${pinId}-count ${pinId}-hint`}
+              onError={(message) => setDiagNotice({ kind: 'error', text: message })}
+              onChange={setPairCode}
+              onSubmit={() => { if (!testsDisabled) queueDiagnostic(); }}
+            />
+            <span
+              id={`${pinId}-count`}
+              className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {pairCode.length}/8
+            </span>
             {pinLocked ? (
               <div className="row">
                 <span id={`${pinId}-hint`} className="dim small console-pin-hint">
