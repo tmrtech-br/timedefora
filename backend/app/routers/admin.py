@@ -883,6 +883,8 @@ def patch_console(cid: uuid.UUID, body: dict, p: Principal = Depends(ADMIN)):
         c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (cid,))
         if not c:
             raise not_found()
+        from ..services.psapp_flow import guard_console_change
+        guard_console_change(conn, cid)
         fields = CONSOLE_FIELDS
         if platform_code is not None:
             platform = one(conn, 'select id, manufacturer from platforms where code=%s', (platform_code,))

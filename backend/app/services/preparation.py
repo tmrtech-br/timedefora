@@ -165,6 +165,8 @@ def _claim(conn, reservation_id, n):
     if p['status'] == 'pending' and n >= deadline(conn, r):
         _fail(conn, r, p, _timeout_message(p))
         return 'failed'
+    from .psapp_flow import require_console_link
+    require_console_link(conn, r['console_id'])
     if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and agent_cleanup_pending
                        union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
                        and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():

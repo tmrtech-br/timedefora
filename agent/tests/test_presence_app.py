@@ -101,11 +101,11 @@ def test_link_ignores_normal_read_interval(setup):
         if r.url.path.endswith('/token'):
             return httpx.Response(200, json={'access_token': 'fake-linked', 'refresh_token': 'fake-r', 'expires_in': 3600})
         if r.url.path.endswith('/me'):
-            return httpx.Response(200, json={'accountId': '123456'})
+            return httpx.Response(200, json={'accountId': '123456', 'onlineId': 'Player_1'})
         return httpx.Response(200, json=payload())
     p = reader(setup, handler, clock=clock, sleep=clock.sleep)
     assert p.read() is not None
-    assert p.link('fake-npsso')
+    assert p.link('fake-npsso', confirm_identity=lambda identity: identity == {'account_id': '123456', 'online_id': 'Player_1'})
     assert len(calls) == 4 and clock.sleeps == []
 
 
@@ -175,9 +175,9 @@ def test_link_identity(setup, account, ok):
                 'com.scee.psxandroid.scecompcall://redirect?code=fake-code'})
         if r.url.path.endswith('/token'):
             return httpx.Response(200, json={'access_token': 'fake-linked', 'refresh_token': 'fake-r', 'expires_in': 3600})
-        return httpx.Response(200, json={'accountId': account})
+        return httpx.Response(200, json={'accountId': account, 'onlineId': 'Player_1'})
     p = reader(setup, handler)
-    assert p.link('fake-npsso') is ok
+    assert p.link('fake-npsso', confirm_identity=lambda identity: True) is ok
     assert setup[1].get('record')['account_id'] == before['account_id']
     if not ok:
         assert setup[0].get('record') == before
@@ -300,10 +300,11 @@ def test_cli_link_and_remove_only_app_vault(setup, monkeypatch, capsys):
             return httpx.Response(302, headers={'Location': REDIRECT_FOR_TEST})
         if r.url.path.endswith('/token'):
             return httpx.Response(200, json={'access_token': 'fake-linked', 'refresh_token': 'fake-r', 'expires_in': 3600})
-        return httpx.Response(200, json={'accountId': '123456'})
+        return httpx.Response(200, json={'accountId': '123456', 'onlineId': 'Player_1'})
     p = reader(setup, handler)
     monkeypatch.setattr(presence_app, 'AppPresence', lambda record: p)
     monkeypatch.setattr(presence_app, '_clipboard', lambda: 'fake-npsso')
+    monkeypatch.setattr('builtins.input', lambda prompt: 'SIM')
     assert main(['link', 'record', '--clipboard']) == 0
     raw = setup[0].path.read_bytes()
     assert b'fake-linked' not in raw and b'fake-r' not in raw
@@ -393,3 +394,15 @@ except Exception:
     assert result.stdout.strip() == 'busy'
     with p._vault_lock():
         pass  # A trava é liberada mesmo sem remover o arquivo de coordenação.
+
+
+def test_link_missing_online_id_never_writes_vault(setup):
+    before = setup[0].path.read_bytes()
+    def handler(r):
+        if r.url.path.endswith('/authorize'):
+            return httpx.Response(302, headers={'Location': REDIRECT_FOR_TEST})
+        if r.url.path.endswith('/token'):
+            return httpx.Response(200, json={'access_token': 'fake-new', 'refresh_token': 'fake-r', 'expires_in': 3600})
+        return httpx.Response(200, json={'accountId': '123456', 'onlineId': ''})
+    assert not reader(setup, handler).link('fake-npsso')
+    assert setup[0].path.read_bytes() == before
