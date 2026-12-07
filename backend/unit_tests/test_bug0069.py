@@ -76,7 +76,8 @@ def test_pause_expires_and_does_not_confuse_running_attempt():
     assert preparation.cloud_pause_until({**p, 'last_message': 'Em andamento'}, now) is None
 
 
-def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
+@pytest.mark.parametrize('reservation_minutes, ends_before_release', [(30, False), (5, True)])
+def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch, reservation_minutes, ends_before_release):
     from contextlib import contextmanager
     from fastapi import BackgroundTasks
     from app.routers import play
@@ -84,7 +85,7 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
     now = datetime(2026, 12, 3, 18, tzinfo=timezone.utc)
     until = now + timedelta(minutes=10)
     r = dict(id='r', user_id='u', console_id='c', game_id='g', status='confirmed', starts_at=now,
-             ends_at=now + timedelta(minutes=30))
+             ends_at=now + timedelta(minutes=reservation_minutes))
     prep = dict(status='pending', last_message=preparation.CLOUD_PAUSED, created_at=now, attempt_until=until)
     @contextmanager
     def tx():
@@ -110,6 +111,7 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch):
     result = play.waiting_room('r', background, SimpleNamespace(user_id='u'))
     assert result['preparation']['status'] == 'blocked'
     assert result['preparation']['retry_at'] == until.isoformat()
+    assert result['preparation']['ends_before_release'] is ends_before_release   # MEL-0070
     message = result['preparation']['message']
     # MEL-0070: texto aprovado pelo dono, com o horário local (HH:MM) em que o botão volta.
     assert message == ('O console está em uma pausa de segurança até 15:10. '
