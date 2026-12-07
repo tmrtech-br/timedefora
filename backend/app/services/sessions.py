@@ -15,6 +15,7 @@ from ..core.db import audit_event, insert, tx
 from ..core.errors import AppError, conflict, forbidden, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..gamebridge.contract import validate_command
+from .. import turn
 from . import agent_audit, console_power, notifications, owner_settlements, preparation, scheduling, profile_guard
 from .consoles import console_ref
 from .settings_store import get_settings, require_enabled
@@ -201,7 +202,6 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         max_kbps = int(policy.get('player_video_max_kbps') or 4000)   # Parâmetros do painel
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
-    from .. import turn
     ice_servers = turn.offer_servers(session_id, offer.get('turn_ticket'))
     if ice_servers:
         agent_offer['ice_servers'] = ice_servers
