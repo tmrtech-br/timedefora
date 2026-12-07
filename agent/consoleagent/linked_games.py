@@ -49,6 +49,7 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
         if platform == 'PS5':
             kind, focus, _ = _ps5_snapshot(screen, sleep, clock)
             valid = kind == 'home'
+            seen = f"tipo={kind}, foco={str(focus or '')[:40]!r}"
         else:
             if row_snapshot is not None:
                 focus, lines = row_snapshot()
@@ -61,8 +62,9 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
             valid = valid and not any(word in text for word in (
                 'atualiza', 'update', 'instalar', 'install', 'comprar', 'purchase',
                 'termos', 'terms', 'aceitar', 'accept', 'licenca', 'license'))
+            seen = f"foco={str(focus or '')[:40]!r}, linhas={len(lines)}"
         if not valid or not focus:
-            raise FlowError('Tela não reconhecida; fila interrompida sem confirmar avisos.')
+            raise FlowError(f'Tela não reconhecida ({seen}); fila interrompida sem confirmar avisos.')
         if verify_profile is not None and not verify_profile():
             raise FlowError('Perfil exclusivo não confirmado; abertura interrompida.')
         return focus
