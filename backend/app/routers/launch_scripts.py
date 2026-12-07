@@ -276,6 +276,12 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
             if error.code != 'operation_lease_required':
                 raise
             previous = {}
+            # Sem concessão vigente nenhum job nosso pode estar rodando: reivindicação antiga
+            # (job que falhou sem limpar) não pode travar o aparelho para sempre.
+            with tx() as conn:
+                conn.execute('''update physical_console_devices set recognition_token=null, recognition_claimed_at=null
+                    where id=(select physical_device_id from consoles where id=%s) and recognition_token is not null
+                      and recognition_claimed_at < clock_timestamp() - interval '10 seconds' ''', (console_id,))
         if previous.get('state') == 'connecting':
             raise conflict('recognition_in_progress', 'Há outro trabalho em andamento neste console.')
     with tx() as conn:
@@ -313,7 +319,8 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
         result = adapter.script_test(ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
                                          'detect': True, **payload, 'start': start})
     except AdapterError as error:
-        if recognition_token is not None and error.code in ('not_implemented', 'not_supported', 'session_active'):
+        if recognition_token is not None and (error.code in ('not_implemented', 'not_supported', 'session_active')
+                                         or error.code.startswith('operation_')):
             # Recusa de capability ocorre antes do despacho. Timeout é ambíguo
             # e mantém o fence até resultado correspondente, nunca por prazo.
             with tx() as conn:
