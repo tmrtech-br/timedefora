@@ -179,7 +179,8 @@ def test_external_error_is_sanitized(env, monkeypatch, caplog):
     ('operator', 'admin', False), ('owner', 'admin', False),
     ('owner', 'owner', True), ('operator', 'owner', False), ('admin', 'owner', False),
 ])
-def test_routes_enforce_roles(env, monkeypatch, role, path, allowed):
+@pytest.mark.parametrize('enrolled', [True, False])
+def test_routes_enforce_roles(env, monkeypatch, role, path, allowed, enrolled):
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
     from fastapi.testclient import TestClient
@@ -192,7 +193,10 @@ def test_routes_enforce_roles(env, monkeypatch, role, path, allowed):
                           roles={role}, mfa_enabled=True, mfa_verified=True)
     app.dependency_overrides[current_user] = lambda: principal
     monkeypatch.setattr(owner, 'tx', service.tx)
-    monkeypatch.setattr(owner, 'one', lambda *args: {'accepted': True})
+    monkeypatch.setattr(owner.owner_terms, 'get_settings', lambda conn: {'owner_terms_v21_enabled': False})
+    monkeypatch.setattr(owner, 'current_terms', lambda conn: {'id': 'synthetic-policy'})
+    monkeypatch.setattr(owner, 'one', lambda *args: {'accepted': True} if enrolled else None)
+    allowed = allowed and (path != 'owner' or enrolled)
     calls = []
     monkeypatch.setattr(service, 'discover', lambda *args, **kwargs: calls.append(kwargs) or {'options': []})
 
