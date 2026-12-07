@@ -946,7 +946,7 @@ class FeedbackState(PacketSection):
             pack_into(
                 "!hB",
                 buf,
-                FeedbackState.LENGTH - 3,
+                FeedbackHeader.LENGTH + FeedbackState.LENGTH - 3,  # fim do corpo, nao sobre a orientacao
                 0,
                 1,  # 1 DS4; 0 DualSense
             )
@@ -1043,7 +1043,7 @@ class FeedbackPacket(AbstractPacket):
             self.chunk = FeedbackState(FeedbackState.Type.STATE, **kwargs)
         self.params = kwargs
 
-    def bytes(self, cipher=None, encrypt=False, advance_by=0) -> bytes:
+    def bytes(self, cipher=None, encrypt=False, advance_by=0, control_trace=None) -> bytes:
         """Pack compiled bytes."""
         data_length = (
             len(self.data)
@@ -1057,6 +1057,10 @@ class FeedbackPacket(AbstractPacket):
             pack_into(f"!{data_length}s", buf, FeedbackHeader.LENGTH, self.data)
         else:
             self.chunk.pack(buf)
+
+        metadata = None
+        if control_trace is not None and self.chunk is not None:
+            metadata = (self.header.sequence, *unpack_from("!hhhh", buf, 29))
 
         if cipher is not None:  # Should always require cipher.
             payload = buf[FeedbackHeader.LENGTH :]
@@ -1072,6 +1076,8 @@ class FeedbackPacket(AbstractPacket):
             self.header.gmac = gmac
             self.header.pack(buf)
             cipher.advance_key_pos(advance_by)
+        if metadata is not None:
+            return control_trace.wrap(buf, metadata)
         return bytes(buf)
 
 

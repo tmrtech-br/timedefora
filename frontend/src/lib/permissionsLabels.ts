@@ -11,6 +11,7 @@ const RESOURCES: Record<string, [string, string]> = {
   settings: ['parâmetros', 'parâmetro'], refunds: ['estornos', 'estorno'], webhooks: ['webhooks', 'webhook'],
   'permission-profiles': ['perfis de permissão', 'perfil de permissão'],
   queues: ['filas', 'fila'], 'cancellation-requests': ['solicitações de cancelamento', 'solicitação de cancelamento'],
+  ai: ['assistente de IA', 'assistente de IA'],
 };
 const LABELS: Record<string, string> = {
   'GET /admin/overview': 'Consultar visão geral',
@@ -42,6 +43,7 @@ const LABELS: Record<string, string> = {
   'POST /admin/psn-accounts/{account_id}/devices/ps4-lan': 'Buscar PS4 na rede local',
   'POST /admin/psn-accounts/{account_id}/diagnose/ps4-psn': 'Diagnosticar PS4 via PSN',
   'POST /admin/psn-accounts/{account_id}/import/chiaki': 'Importar credencial Chiaki',
+  'POST /admin/psn-accounts/{account_id}/app-link/start': 'Autorizar vínculo PS App',
   'GET /admin/psn-accounts/options': 'Consultar opções de contas PSN',
   'POST /admin/agents/{aid}/rotate-credentials': 'Rotacionar credenciais do agente',
   'POST /admin/payments/{pid}/refund': 'Reembolsar pagamento',
@@ -55,11 +57,15 @@ const LABELS: Record<string, string> = {
   'POST /admin/notification-deliveries/{did}/retry': 'Reenviar notificação',
   'POST /admin/games/{gid}/license': 'Registrar licença comercial do jogo',
   'POST /admin/incidents/{iid}/resolve': 'Resolver incidente',
+  'GET /admin/incidents/cloud': 'Listar incidentes de abertura cloud',
   'POST /admin/console-onboardings/{cid}/publish': 'Publicar cadastro de console',
   'PUT /admin/console-onboardings/{cid}/owner-agent': 'Autorizar agente do proprietário',
   'GET /admin/support/tickets': 'Listar chamados de suporte',
   'GET /admin/feedback': 'Consultar avaliações das partidas',
+  'PATCH /admin/feedback/{fid}': 'Moderar avaliação de partida',
   'PATCH /admin/support/tickets/{tid}': 'Atualizar chamado de suporte',
+  'GET /admin/ai/config': 'Consultar configuração do assistente de IA',
+  'PUT /admin/ai/config': 'Alterar configuração do assistente de IA',
 };
 
 export function permissionLabel(route: string): string {

@@ -4,10 +4,12 @@ import { selectQueueMinutes, SHOTS } from './helpers';
 test.describe('Página inicial e navegação', () => {
   test('home desktop apresenta marca, destaque e catálogo sem overflow', async ({ page }) => {
     await page.setViewportSize({ width: 1536, height: 864 });
+    const home = await (await page.request.get('/api/catalog/home')).json();
+    expect(home.featured?.title).toBeTruthy();
     await page.goto('/');
     const hero = page.locator('.hero');
     await expect(hero.getByRole('heading', { level: 1 })).toHaveText('timedefora');
-    await expect(hero.locator('.hero-feature')).toContainText('GTA VI');
+    await expect(hero.locator('.hero-feature')).toContainText(home.featured.title);
     await expect(page.locator('.hero-panel .price-line')).toHaveCount(2);
     await expect(page.locator('.hero-panel')).toContainText('10 min — R$ 30');
     await expect(page.locator('.hero-panel')).toContainText('30 min — R$ 50');

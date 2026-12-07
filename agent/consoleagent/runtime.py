@@ -12,12 +12,12 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import discovery
 from .chiaki import ChiakiError
 from .config import AgentConfig
-from .gamepad import GamepadUnavailable
+from .gamepad import GamepadUnavailable, PLAYER_BLOCKED
 from .links import LinkError
 from .telemetry import event
 from .input_timing import InputTiming
@@ -27,6 +27,7 @@ log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
 PSN_NO_SESSION_SECONDS = 45      # chiaki-ng aberto sem sessão nenhuma após isso = tentativa perdida
 PSN_RETRY_GAP_SECONDS = 15
+JOB_STOP_TIMEOUT_SECONDS = 5
 
 
 @dataclass
@@ -57,6 +58,12 @@ class Target:
     expected_profile_name: str = field(default='', repr=False)
     profile_version: int = 0
     profile_name_unique: bool = False
+    ps5_cloud_duid: str = field(default='', repr=False)
+    psn_device_uid: str = field(default='', repr=False)
+    ps5_psn_authorized: bool = field(default=False, repr=False)
+    psn_expected_account: str = field(default='', repr=False)
+    ps5_association_revision: tuple = field(default=(), repr=False)
+    ps5_lifecycle_enabled: bool = False
 
     @property
     def direct(self) -> bool:
@@ -70,6 +77,30 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     route = t.get('route') or settings.get('network_route') or body.get('route') or 'lan'
     ident = (t.get('console_identifier') or settings.get('console_identifier') or body.get('console_identifier') or '').strip()
     entry = cfg.consoles.get(ident) or cfg.consoles.get(console_id) or {}
+    platform = t.get('platform_code') or body.get('platform_code') or entry.get('platform') or 'PS4'
+    native_duid, native_account, canonical_account, association_revision = '', '', '', ()
+    if platform == 'PS5' and route == 'internet_psn':
+        from remoteplay.psn.native import normalize_duid
+        if cfg.ps5_psn_native_enabled is not True:
+            raise ValueError('Protótipo PS5 PSN desabilitado na configuração local.')
+        association = t.get('ps5_association')
+        if association is not None:
+            from remoteplay.psn.native import validate_backend_association
+            native_duid, native_account, canonical_account, association_revision = validate_backend_association(
+                console_id, t, body.get('operational_lease'))
+        elif entry.get('platform') != 'PS5':
+            raise ValueError('Plataforma PS5 exige autorização local explícita.')
+        else:
+            native_duid = normalize_duid(entry.get('psn_device_uid'))
+            native_account = entry.get('psn_account_id')
+        if not isinstance(native_account, str) or not native_account.strip():
+            raise ValueError('Conta PSN exige vínculo local explícito.')
+        for source in (t, settings):
+            if ('psn_device_uid' in source and not (association is not None and source['psn_device_uid'] is None)
+                    and normalize_duid(source['psn_device_uid']) != native_duid):
+                raise ValueError('DUID divergente da autorização local.')
+            if 'psn_account_id' in source and source['psn_account_id'] != native_account:
+                raise ValueError('Conta PSN divergente da autorização local.')
     for source in (entry, t, settings):
         if 'protected_identity' in source and type(source['protected_identity']) is not bool:
             identity.reject('modo protegido deve ser booleano explícito')
@@ -88,6 +119,8 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     host = entry.get('host') or t.get('host') or body.get('host')
     if not host and route == 'internet_port_forward':
         host = settings.get('public_host')
+    if native_duid:
+        host = None  # PSN nunca usa endereço LAN antigo como fallback.
     try:
         fps = int(t.get('fps') or settings.get('fps') or 30)
     except (TypeError, ValueError):
@@ -99,6 +132,11 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
     except (TypeError, ValueError):
         bitrate = 0
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
+                  ps5_lifecycle_enabled=t.get('ps5_lifecycle_enabled') is True,
+                  psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
+                  ps5_psn_authorized=bool(native_duid),
+                  psn_expected_account=canonical_account, ps5_association_revision=association_revision,
+                  ps5_cloud_duid=str(entry.get('ps5_cloud_duid') or ''),
                   expected_profile_name=str(t.get('expected_profile_name') or ''),
                   profile_version=t.get('profile_version', 0),
                   profile_name_unique=t.get('profile_name_unique') is True,
@@ -110,10 +148,10 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
                   regist_key=str(entry.get('regist_key') or ''), passcode=str(entry.get('passcode') or ''),
                   profile=str(entry.get('profile') or ''), psn_gui_steps=list(entry.get('psn_gui_steps') or []),
                   games=dict(entry.get('games') or {}), psn_user=str(entry.get('psn_user') or ''),
-                  psn_account_id=str(t.get('psn_account_id') or settings.get('psn_account_id') or ''),
+                  psn_account_id=native_account or str(t.get('psn_account_id') or settings.get('psn_account_id') or ''),
                   mac=str(entry.get('mac') or ''), resolution=str(t.get('resolution') or settings.get('resolution') or '720p'),
                   fps=fps, codec=str(t.get('codec') or settings.get('codec') or 'h264'), bitrate_kbps=max(0, bitrate),
-                  local_host=str(entry.get('host') or t.get('local_host') or (host if route in DIRECT_ROUTES else '') or '').strip())
+                  local_host='' if native_duid else str(entry.get('host') or t.get('local_host') or (host if route in DIRECT_ROUTES else '') or '').strip())
 
 
 @dataclass
@@ -165,6 +203,8 @@ class Job:
 
 class ConsoleRuntime:
     PANEL_CONNECTION_SECONDS = 15.0
+    BUSY_SESSION_WAIT_SECONDS = 20.0
+    BUSY_SESSION_RETRY_INTERVAL = 3.0
     MONITOR_INTERVAL = 1.0
     RECONNECT_INTERVAL = 5.0
     RECONNECT_LIMIT = 360.0  # teto local mesmo se a API deixar de responder
@@ -175,6 +215,7 @@ class ConsoleRuntime:
     REOPEN_ANCHOR_INTERVAL = 2.0
 
     def __init__(self, cfg: AgentConfig, deps: Deps):
+        self._ps_prompt_at: float | None = None
         self.cfg, self.d = cfg, deps
         self.pad = None
         self._console_error = None
@@ -200,6 +241,7 @@ class ConsoleRuntime:
         self._down_since = None
         self._retry_at = 0.0
         self.video_generation = 0
+        self._input_connection = None
         self._retired_sessions: dict[str, None] = {}
         self._outages: list[dict] = []
         self._outage_sequence = uuid.uuid4().int & ((1 << 62) - 1)
@@ -216,7 +258,8 @@ class ConsoleRuntime:
     def media_allowed(self, session_id, generation):
         """Cada track fica preso à sessão e geração que negociou, inclusive repasse."""
         with self._lock:
-            return (session_id == self.session_id and self.link.running and
+            lease_valid = getattr(self, 'operational_lease_valid', None)
+            return ((lease_valid is None or lease_valid()) and session_id == self.session_id and self.link.running and
                     (not self.cfg.screen_guard_enabled or (
                         self._profile_confirmed and not self._screen_interrupted and
                         generation == self.video_generation)))
@@ -228,6 +271,10 @@ class ConsoleRuntime:
                 'profile_version': t.profile_version if t else 0}
 
     def _verify_menu_profile(self, t):
+        if t.platform == 'PS5':
+            # O recorte abaixo é exclusivo do menu PS4, nunca prova um perfil PS5.
+            self._profile_verdict = 'inconclusivo'
+            return False
         from .screen_guard import profile_verdict
         from .vision import read_text, ps4_home_screen
         from .telemetry import profile_observed
@@ -450,11 +497,13 @@ class ConsoleRuntime:
 
     @staticmethod
     def _connection_identity(t: Target) -> tuple:
+        native = (t.psn_device_uid, t.ps5_psn_authorized, t.psn_expected_account,
+                  t.ps5_association_revision) if t.platform == 'PS5' and t.route == 'internet_psn' else ()
         return (t.console_id, t.route, t.host, t.platform, t.identifier,
                 t.profile, t.psn_user, t.psn_account_id, t.regist_key, t.passcode, t.local_host,
                 t.resolution, t.fps, t.codec, t.bitrate_kbps,
                 t.protected_identity, t.expected_account_id, t.approved_mac, t.approved_duid,
-                t.expected_profile_name, t.profile_version, t.profile_name_unique)
+                t.expected_profile_name, t.profile_version, t.profile_name_unique, *native)
 
     @classmethod
     def _identity(cls, t: Target, kind: str, game: dict) -> tuple:
@@ -504,6 +553,9 @@ class ConsoleRuntime:
         slug, identity = game.get('slug'), self._identity(t, kind, game)
         with self._lock:
             j = self.job
+            if (self._cloud_enabled(t) and not self.cfg.screen_guard_enabled
+                    and kind == 'prepare' and self.session_id):
+                return Job(kind, slug, 'failed', 'ocupado', 'Abertura cloud proibida durante sessão de jogador.')
             connection_identity = self._connection_identity(t)
             recovery_session = game.get('recovery_session_id')
             if 'profile_generation_floor' in game and recovery_session is None:
@@ -631,6 +683,11 @@ class ConsoleRuntime:
             self._current.job = j
             try:
                 self._check_cancelled()
+                if self._cloud_enabled(t) and j.kind == 'prepare':
+                    self._cloud_preflight(t, j, game or {})
+                elif self._cloud_enabled(t) and j.kind == 'connect' and not self.session_id:
+                    # A conexão por GUI também pode executar passos de navegação.
+                    self._cloud_launcher(t).check_pending()
                 if self.cfg.screen_guard_enabled:
                     with self._lock:
                         self._profile_confirmed = False
@@ -648,6 +705,8 @@ class ConsoleRuntime:
                 j.message = self._bringup(t, j)
                 self._check_cancelled()
                 if j.kind == 'prepare':
+                    with self._lock:
+                        self.ready_game = self.ready_identity = None
                     j.message += ' ' + self._open_game(t, j, game or {})
                 elif j.reconnect_session:
                     j.message += ' ' + self._resume_game(t, j)
@@ -694,7 +753,12 @@ class ConsoleRuntime:
                             'divergente' if self._profile_verdict == 'divergente' else 'inconclusivo', t)
                         self._profile_check = j.data['profile_check']
                 j.message = f'{j.step}: {e}'
-                log.warning('preparação falhou console=%s erro=%s', t.console_id, type(e).__name__)
+                if j.data.get('cloud_launch'):
+                    log.warning('preparação falhou cloud motivo=%s blocked_until=%s',
+                                j.data['cloud_launch'], j.data.get('cloud_blocked_until'))
+                else:
+                    log.warning('preparação falhou console=%s erro=%s motivo=%s', t.console_id, type(e).__name__,
+                                getattr(e, 'diagnostic_message', 'detalhes omitidos'))
                 self._release_after_failure()
                 if (game or {}).get('force'):
                     self._end_panel_test()
@@ -802,7 +866,7 @@ class ConsoleRuntime:
                 self._job_event('connection.requested', j)
                 if identity.enabled(t):
                     self._paired_identity = None
-                started = link.start(t, self._sleep)
+                started = self._start_link(t, j, psn, attempt, attempts)
                 # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
                 link.video_fps = t.fps if link.kind != 'chiaki' else 30
                 link.requested_fps = t.fps
@@ -814,7 +878,25 @@ class ConsoleRuntime:
                 if not psn or attempt >= attempts or not getattr(e, 'retryable', True):
                     raise
                 why = str(e)
-                log.info('rota PSN: tentativa %s falhou (%s); tentando de novo', attempt, why)
+                from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
+                stage = getattr(e, 'stage', None)
+                reason = getattr(e, 'reason', None)
+                http_status = getattr(e, 'http_status', 0)
+                members = getattr(e, 'members', 0)
+                ignored_platform = getattr(e, 'ignored_platform', 0)
+                ignored_duid = getattr(e, 'ignored_duid', 0)
+                log.info(
+                    'rota PSN: tentativa=%s falhou (%s) etapa=%s motivo=%s '
+                    'http_status=%s members=%s ignored_platform=%s ignored_duid=%s; tentando de novo',
+                    attempt,
+                    why,
+                    stage if stage in STAGE_LABELS else '-',
+                    reason if reason in REASONS else '-',
+                    http_status if type(http_status) is int and http_status >= 0 else 0,
+                    members if type(members) is int and members >= 0 else 0,
+                    ignored_platform if type(ignored_platform) is int and ignored_platform >= 0 else 0,
+                    ignored_duid if type(ignored_duid) is int and ignored_duid >= 0 else 0,
+                )
                 link.stop()
                 self._sleep(PSN_RETRY_GAP_SECONDS)
                 continue
@@ -853,6 +935,42 @@ class ConsoleRuntime:
                 self._sleep(PSN_RETRY_GAP_SECONDS)
         raise Fail(why)
 
+    @staticmethod
+    def _is_busy_session_error(exc: Exception) -> bool:
+        if getattr(exc, 'busy_session', False):
+            return True
+        msg = str(exc)
+        return ('Another Remote Play session is connected to host' in msg
+                or 'Remote Play busy on host' in msg
+                or 'outra sessão de Uso Remoto aberta' in msg
+                or 'não liberou a sessão de Uso Remoto anterior' in msg)
+
+    def _start_link(self, t: Target, j: Job, psn: bool, attempt: int, attempts: int):
+        if psn and hasattr(self.link, 'set_attempt'):
+            self.link.set_attempt(attempt)
+        try:
+            return self.link.start(t, self._sleep)
+        except LinkError as first_error:
+            if psn or not self._is_busy_session_error(first_error):
+                raise
+            last_error = first_error
+            deadline = time.monotonic() + self.BUSY_SESSION_WAIT_SECONDS
+            max_retries = max(1, int(self.BUSY_SESSION_WAIT_SECONDS / self.BUSY_SESSION_RETRY_INTERVAL))
+            for _ in range(max_retries):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise last_error
+                j.step = 'aguardando liberação da sessão anterior no console'
+                self._sleep(min(self.BUSY_SESSION_RETRY_INTERVAL, remaining))
+                j.step = 'conectando ao console' + (f' (tentativa {attempt} de {attempts})' if attempts > 1 else '')
+                try:
+                    return self.link.start(t, self._sleep)
+                except LinkError as retry_error:
+                    if not self._is_busy_session_error(retry_error):
+                        raise
+                    last_error = retry_error
+            raise last_error
+
     def _wake(self, t: Target, j: Job) -> str:
         j.step = 'procurando o console'
         found = self.d.discover(t.host, t.platform, self.cfg.discovery_timeout_seconds)
@@ -864,7 +982,12 @@ class ConsoleRuntime:
         state = found[0].state if found else None
         if state == 'ligado':
             return 'Console ligado.'
-        key = self.link.regist_key(t)
+        # A descoberta LAN identifica o aparelho mesmo sem MAC no cadastro.
+        # Use uma cópia apenas na consulta; não altere a identidade do alvo.
+        key_target = t
+        if not identity.enabled(t) and found and found[0].host_id:
+            key_target = replace(t, mac=found[0].host_id)
+        key = self.link.regist_key(key_target)
         if not key:
             if state == 'em repouso':
                 raise Fail('Console em repouso e sem chave de registro para acordá-lo (pareie o console ou preencha "regist_key").')
@@ -882,6 +1005,8 @@ class ConsoleRuntime:
         raise Fail('O console não ligou após o comando de acordar (confira "Ativar ligar o console pela rede" e a chave de registro).')
 
     def _open_game(self, t: Target, j: Job, game: dict) -> str:
+        if self._cloud_enabled(t):
+            self._cloud_preflight(t, j, game)
         if self.cfg.screen_guard_enabled:
             if (type(t.profile_version) is not int or t.profile_version <= 0 or
                     not t.expected_profile_name or not t.profile_name_unique or
@@ -1084,15 +1209,212 @@ class ConsoleRuntime:
                 raise Fail('Vídeo perdido durante a reabertura.')
             return 'Reabertura interrompida; vídeo e controle devolvidos ao jogador.'
 
+    def _cloud_enabled(self, t):
+        return t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False) is True
+
+    def ps5_launch_readiness(self, t):
+        """Configuração independente; 'configured' não atesta login, jogo ou perfil.
+
+        Não consulta Sony nem deduz a identidade cloud da associação Remote Play.
+        """
+        if t.platform != 'PS5':
+            return dict(presence='unsupported', cloud='unsupported', profile_proof='unsupported')
+        return dict(
+            presence=('disabled' if getattr(self.cfg, 'ps5_app_presence_enabled', False) is not True
+                      else 'configured' if t.psn_account_id else 'unavailable'),
+            cloud=('disabled' if not self._cloud_enabled(t)
+                   else 'configured' if t.psn_account_id and t.ps5_cloud_duid else 'unavailable'),
+            profile_proof='unavailable' if self.cfg.screen_guard_enabled else 'disabled')
+
+    def _cloud_authorized(self, j, game):
+        with self._lock:
+            return (self.job is j and j.kind == 'prepare' and not j.cancelled.is_set()
+                    and not self.session_id and not j.activation_session and not j.reconnect_session
+                    and not game.get('recovery_session_id')
+                    and (bool(j.reservation_id) and not game.get('force')
+                         or game.get('detect') is True and game.get('force') is True))
+
+    def _cloud_launcher(self, t, app=None):
+        from .cloud_launch import CloudLauncher
+        from .presence_app import AppPresence
+        return CloudLauncher(app or AppPresence(t.psn_account_id), t.ps5_cloud_duid,
+                             observation_seconds=self.cfg.ps5_cloud_observation_seconds,
+                             inconclusive_seconds=self.cfg.ps5_cloud_inconclusive_seconds,
+                             sleep=self._sleep)
+
+    def _cloud_preflight(self, t, j, game):
+        from .cloud_launch import CloudLaunchError
+        will_launch = not self.cfg.screen_guard_enabled and bool(game.get('title_id') or game.get('detect'))
+        if will_launch and not self._cloud_authorized(j, game):
+            raise Fail('PS5: abertura cloud exige preparo pago ou Reconhecer jogo, sem sessão ativa.')
+        try:
+            self._cloud_launcher(t).check_pending()
+        except CloudLaunchError as error:
+            self._cloud_failure(j, error)
+        j.data['ps5_readiness'] = self.ps5_launch_readiness(t)
+        if self.cfg.screen_guard_enabled:
+            # Sem prova PS5 dentro do jogo: não substituir cloud por navegação
+            # protegida apenas pelo OCR PS4, nem desligar a guarda para prosseguir.
+            self._cloud_failure(j, CloudLaunchError('profile_proof_unavailable'))
+
+    def _cloud_failure(self, j, error, cloud_rule=None):
+        j.data['cloud_launch'] = error.reason
+        if error.blocked_until is not None:
+            j.data['cloud_blocked_until'] = error.blocked_until
+            if cloud_rule is not None:
+                j.data['cloud_rule'] = cloud_rule
+            from datetime import datetime, timezone
+            until = datetime.fromtimestamp(error.blocked_until, timezone.utc).astimezone()
+            raise Fail(
+                'Não foi possível confirmar se o jogo abriu no PS5. '
+                'A equipe deve verificar a tela do console. '
+                f'As tentativas automáticas estão suspensas até {until:%d/%m/%Y às %H:%M} '
+                '(horário local). Aguarde esse horário antes de tentar novamente.'
+            ) from None
+        raise Fail(str(error)) from None
+
+    def _save_cloud_diagnostic(self, reason, image):
+        """Captura local no padrão flow, sem OCR ou identificadores no nome/log."""
+        from pathlib import Path
+        import uuid
+        try:
+            if image is None:
+                image = self.link.frame().image
+            if image is not None:
+                folder = Path(__file__).resolve().parents[1] / 'logs' / (
+                    time.strftime('flow-%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
+                folder.mkdir(parents=True, exist_ok=True)
+                image.save(folder / f'01-{time.strftime("%H%M%S")}-cloud-{reason}.png')
+                log.info('ps5_cloud_captura salva na pasta de logs')
+        except Exception:
+            log.warning('ps5_cloud_captura indisponivel')
+
+    def _ps4_direct(self, t, j, game, state, lan, progress):
+        from ipaddress import IPv4Address, IPv4Network
+        from .ps4_direct import load_credential, launch
+        from .presence import StateReader
+        from .standard_flow import FlowResult, _ready
+        import re
+
+        if t.platform != 'PS4':
+            return None
+
+        def skip(reason: str) -> None:
+            log.info('abertura direta PS4: não tentada (%s)', reason)
+            return None
+
+        code = str(game.get('title_id') or '')
+        if not getattr(self.cfg, 'ps4_direct_launch_enabled', False):
+            return skip('chave desligada')
+        if self.cfg.screen_guard_enabled:
+            return skip('proteção de tela ligada')
+        if self.woke:
+            return skip('console acabou de ser acordado')
+        if lan is None:
+            return skip('console sem IP local')
+        if not re.fullmatch(r'CUSA[0-9]{5}', code):
+            return skip('sem código CUSA')
+        self._check_cancelled()
+        if not self._cloud_authorized(j, game):
+            return skip('preparo sem autorização')
+        local_networks = ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16), (0xA9FE0000, 16))
+
+        def local_address(host):
+            try:
+                address = IPv4Address(host)
+            except ValueError:
+                return False
+            return any(address in IPv4Network(network) for network in local_networks)
+
+        # Não iniciar descoberta unicast para um endereço externo cadastrado.
+        if t.local_host and not local_address(t.local_host):
+            return skip('endereço fora da rede privada')
+        initial = state.read()
+        if initial is None:
+            return skip('estado ilegível')
+        if initial.title_id:
+            return skip('outro jogo ou o mesmo jogo aberto')
+        credential = load_credential()
+        if credential is None:
+            return skip('credencial ausente')
+        try:
+            host, _ = lan.host()
+        except Fail:
+            return skip('console não respondeu na rede local')
+        if not local_address(host):
+            return skip('endereço fora da rede privada')
+        # Uma presença PSN atrasada não pode esconder outro jogo na rede local.
+        local_state = StateReader(lan=lan)
+        local = local_state.read()
+        if local is None:
+            return skip('estado ilegível')
+        if local.title_id:
+            return skip('outro jogo ou o mesmo jogo aberto')
+
+        def authorized():
+            self._check_cancelled()
+            if not self._cloud_authorized(j, game):
+                raise Fail('PS4: abertura direta exige preparo pago ou Reconhecer jogo, sem sessão ativa.')
+
+        progress('abrindo pelo código no PS4')
+        started = time.monotonic()
+        outcome = launch(host, credential, code, before_send=authorized)
+        log.info('abertura direta PS4: %s (%.2fs)', outcome, time.monotonic() - started)
+        if outcome == 'not_sent':
+            return None
+        deadline = time.monotonic() + 45
+        while True:
+            authorized()
+            current = state.read()
+            if current is None or current.title_id != code:
+                current = local_state.read()
+            if current is not None and current.title_id == code:
+                configured = game.get('settle_seconds')
+                settle = float(self.cfg.game_settle_seconds if configured is None else configured)
+                result = FlowResult(code, current.title_name or str(game.get('title') or ''),
+                                    'direto PS4', 0, 'PS4 aberto pelo código; estado e imagem confirmados.',
+                                    [{'title_id': code, 'title_name': current.title_name}])
+                return _ready(lambda: self.link.frame().ok, self._sleep,
+                              0 if game.get('detect') else settle, result)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Fail('PS4: abertura direta sem confirmação do jogo; preparo interrompido.')
+            self._sleep(min(2, remaining))
+
     def _standard_open(self, t: Target, j: Job, game: dict, title: str) -> str:
         """Fluxo padrão (sem roteiro): estado pela presença PSN e/ou DDP, perfil → menu → ícone do jogo → confirmação."""
         from .presence import PsnPresence, StateReader
-        from .standard_flow import FlowError, open_game
+        from .standard_flow import FlowError, PS5FlowError, open_game
+        # O preflight recusa explicitamente a combinação com guarda sem prova PS5.
+        cloud_enabled = (t.platform == 'PS5' and getattr(self.cfg, 'ps5_cloud_launch_enabled', False) is True
+                         and not self.cfg.screen_guard_enabled
+                         and bool(game.get('title_id') or game.get('detect')))
         lan = System(t, self.d.discover) if (t.local_host or t.direct) else None
         state = StateReader(PsnPresence(t.psn_account_id) if t.psn_account_id else None, lan)
+        app_enabled = t.platform == 'PS5' and getattr(self.cfg, 'ps5_app_presence_enabled', False) is True
+        app = None
+        references = []
+        if app_enabled:
+            from .presence_app import AppPresence
+            from .vision import decode_reference
+            app = AppPresence(t.psn_account_id)
+            for name, data in ((game.get('launch') or {}).get('images') or {}).items():
+                try:
+                    references.append(decode_reference(name, data))
+                except Exception:
+                    raise Fail('PS5: imagem de referência inválida; revise o cadastro.') from None
 
         def progress(step: str) -> None:
             j.step = f'"{title}": {step}'
+
+        def screen():
+            if hasattr(self.link, 'check_connection'):
+                try:
+                    self.link.check_connection()
+                except LinkError as error:
+                    raise FlowError(str(error)) from error
+            frame = self.link.frame()
+            return frame.image if t.platform != 'PS5' or frame.ok else None
 
         trace = None
         if game.get('force') and not self.cfg.screen_guard_enabled:  # F3 não grava nomes em capturas
@@ -1101,12 +1423,13 @@ class ConsoleRuntime:
             folder.mkdir(parents=True, exist_ok=True)
             count = [0]
 
-            def trace(label: str) -> None:
+            def trace(label: str, image=None) -> None:
                 count[0] += 1
                 try:
-                    f = self.link.frame()
-                    if f.image is not None:
-                        f.image.save(folder / f'{count[0]:02d}-{time.strftime("%H%M%S")}-{label}.png')
+                    if image is None:
+                        image = self.link.frame().image
+                    if image is not None:
+                        image.save(folder / f'{count[0]:02d}-{time.strftime("%H%M%S")}-{label}.png')
                 except Exception:
                     pass
             log.info('diagnóstico do fluxo em %s', folder)
@@ -1114,20 +1437,119 @@ class ConsoleRuntime:
             configured_settle = game.get('settle_seconds')
             settle = float(self.cfg.game_settle_seconds if configured_settle is None else configured_settle)
             by_name = bool(game.get('detect') or game.get('by_name'))
-            r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
+            r = None
+            if t.platform == 'PS4':
+                if getattr(self.cfg, 'ps4_direct_launch_enabled', False):
+                    r = self._ps4_direct(t, j, game, state, lan, progress)
+                else:
+                    log.info('abertura direta PS4: não tentada (chave desligada)')
+            if cloud_enabled:
+                from .cloud_launch import CloudLaunchError
+                from .presence_app import AppPresence
+                from .presence import normalize_title
+                from .standard_flow import FlowResult, ps5_cloud_observation
+                app = app or AppPresence(t.psn_account_id)
+                launcher = self._cloud_launcher(t, app)
+                last_rejection = [None, None, None]
+                generation = self.video_generation
+                identity = self._connection_identity(t)
+                cloud_duid = t.ps5_cloud_duid
+                last_frame = [None]
+
+                def authorized():
+                    with self._lock:
+                        lease_valid = getattr(self, 'operational_lease_valid', None)
+                        return (self._cloud_enabled(t) and not self.cfg.screen_guard_enabled
+                                and self.video_generation == generation
+                                and self._connection_identity(t) == identity
+                                and t.ps5_cloud_duid == cloud_duid
+                                and (lease_valid is None or lease_valid())
+                                and self._cloud_authorized(j, game))
+
+                def frame_ok():
+                    # frame.ok sozinho também aceita um último quadro congelado.
+                    stamp = getattr(self.link, 'last_video_at', 0.0)
+                    fresh = self._fresh_screen() and (last_frame[0] is None or stamp > last_frame[0])
+                    last_frame[0] = stamp
+                    return fresh and authorized()
+
+                def diagnostic(reason, image, rule=None):
+                    last_rejection[:] = [reason, image, rule]
+
+                try:
+                    p = launcher.open(str(game.get('title_id') or ''),
+                        reservation_id=j.reservation_id or f'recognize-{j.started}',
+                        authorized=authorized,
+                        observe=lambda: ps5_cloud_observation(app, normalize_title(game.get('title_id') or ''), title,
+                            screen, frame_ok, safe_screen=self.cfg.screen_guard_enabled,
+                            verify_profile=lambda: self._verify_menu_profile(t),
+                            require_name=game.get('detect') is True, diagnostic=diagnostic), progress=progress)
+                except CloudLaunchError as error:
+                    reason, image, rule = last_rejection
+                    if error.sent and error.reason != 'pending':
+                        self._save_cloud_diagnostic(reason or 'inconclusivo', image)
+                    cloud_rule = {'reason': reason, 'rule': rule} if reason else None
+                    self._cloud_failure(j, error, cloud_rule=cloud_rule)
+                if p is not None:
+                    if not authorized():
+                        self._cloud_failure(j, CloudLaunchError('unauthorized', sent=True))
+                    r = FlowResult(p.title_id, p.title_name or title, 'cloud PS5', 0,
+                                   'PS5 aberto pelo código; presença e tela confirmadas.',
+                                   [{'title_id': p.title_id, 'title_name': p.title_name}], 'psn+tela', '')
+                else:
+                    progress('cloud sem envio; usando abertura pela tela')
+            if r is None:
+                def can_send_ps_prompt() -> bool:
+                    self._check_cancelled()
+                    with self._lock:
+                        return (t.platform == 'PS5' and t.route == 'internet_psn'
+                                and j.kind == 'prepare' and not self.session_id
+                                and not j.reconnect_session and not j.activation_session
+                                and getattr(self.link, 'kind', '') != 'chiaki'
+                                and self.claim_ps_prompt())
+
+                r = open_game(self.ensure_pad(), state, lambda: self.link.frame().ok, str(game.get('title_id') or ''),
                           woke=self.woke, detect=by_name, sleep=self._sleep, progress=progress,
                           settle=0 if game.get('detect') else settle, trace=trace,
                           max_tiles=max(1, min(15, int(game.get('max_tiles') or 5))),
                           expected_name=str(game.get('title') or '') if by_name else '',
                           start=str(game.get('start') or 'auto') if game.get('start') in ('auto', 'welcome', 'menu') else 'auto',
-                          screen=lambda: self.link.frame().image, read_name=self._focused_name, read_screen=self._screen_text,
+                          screen=screen, read_name=self._focused_name, read_screen=self._screen_text,
                           title_name=str(game.get('title_name') or game.get('title') or ''),
+                          platform=t.platform,
                           safe_screen=self.cfg.screen_guard_enabled,
-                          verify_profile=lambda: self._verify_menu_profile(t))
+                          app_presence_enabled=app_enabled, app_presence=app,
+                          screen_timeout=getattr(self.cfg, 'ps5_screen_timeout_seconds', 120.0),
+                          game_references=references,
+                          verify_profile=lambda: self._verify_menu_profile(t),
+                          can_send_ps_prompt=can_send_ps_prompt)
         except FlowError as e:
+            if hasattr(self.link, 'check_connection'):
+                self.link.check_connection()
             j.data = {'seen': e.seen}
-            raise Fail(str(e))
+            if app_enabled:
+                j.data.update(confirmation_source=getattr(e, 'confirmation_source', ''),
+                              fallback_reason=getattr(e, 'fallback_reason', ''))
+                if game.get('detect'):
+                    from .vision import png_base64
+                    image = getattr(e, 'image', None)
+                    if image is not None:
+                        image = image.copy()
+                        image.thumbnail((640, 360))
+                        j.data['screenshot'] = png_base64(image)
+                    else:
+                        j.data['screenshot'] = self._evidence()
+            failure = Fail(str(e))
+            if isinstance(e, PS5FlowError):
+                failure.diagnostic_message = str(e)
+                if trace is not None and e.image is not None:
+                    trace('unrecognized', e.image)
+            raise failure from e
         j.data = {'title_id': r.title_id, 'title_name': r.title_name, 'path': r.path, 'tile': r.tile, 'seen': r.seen or []}
+        if app_enabled or (cloud_enabled and r.path == 'cloud PS5'):
+            j.data.update(confirmation_source=r.confirmation_source, fallback_reason=r.fallback_reason)
+        if cloud_enabled:
+            j.data['ps5_readiness'] = self.ps5_launch_readiness(t)
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
             self._sleep(8)                      # o jogo sai da tela preta de carregamento
@@ -1180,6 +1602,17 @@ class ConsoleRuntime:
             return png_base64(img)
         except Exception:
             return None
+
+    def claim_ps_prompt(self) -> bool:
+        """Reserva o toque no PS: nunca com jogador, e no máximo um a cada 10 min (preparo e teste somados)."""
+        with self._lock:
+            j, now = self.job, time.monotonic()
+            if self.session_id or (j and (j.activation_session or j.reconnect_session)):
+                return False
+            if self._ps_prompt_at is not None and now - self._ps_prompt_at < 600:
+                return False
+            self._ps_prompt_at = now
+            return True
 
     # ------------------------------------------------------------ sessão do jogador
     def start_stream(self, target: Target, session_id: str) -> tuple[bool, str]:
@@ -1245,13 +1678,35 @@ class ConsoleRuntime:
             self._job_event('session.started', result='active')
             return True, f'Sessão liberada. {f.message}'
 
-    def input(self, session_id: str, command: dict, generation=None) -> None:
+    def bind_input_channel(self, session_id: str, *, share_button_enabled=False, generation=None):
+        """Fence independente do guard visual; troca e reset usam o lock do pad."""
+        with self._lock:
+            if not session_id or session_id != self.session_id:
+                raise PermissionError('Controle revogado.')
+            generation = self.video_generation if generation is None else generation
+            if self.cfg.screen_guard_enabled and not self.media_allowed(session_id, generation):
+                raise PermissionError('Controle revogado.')
+            script_owns_pad = self.job and self.job.reconnect_session and self.job.state == 'running'
+            if self.pad is not None and not script_owns_pad:
+                self.pad.reset()
+            connection = object()
+            self._input_connection = connection
+        return lambda command: self.input(session_id, command, generation=generation,
+                                          connection=connection, share_button_enabled=share_button_enabled)
+
+    def input(self, session_id: str, command: dict, generation=None, *,
+              connection=None, share_button_enabled=False) -> None:
         waiting_at = time.monotonic()
         try:
             with self._lock:
                 waited_ms = (time.monotonic() - waiting_at) * 1000
+                lease_valid = getattr(self, 'operational_lease_valid', None)
+                if lease_valid is not None and not lease_valid():
+                    raise PermissionError('Concessão operacional expirada; controle revogado.')
                 if not session_id or session_id != self.session_id:
                     raise PermissionError('Controle revogado ou sessão diferente da ativa neste console.')
+                if connection is not None and connection is not self._input_connection:
+                    return
                 if self.cfg.screen_guard_enabled:
                     if type(generation) is not int or generation != self.video_generation:
                         return  # canal antigo não altera nem neutraliza o controle da geração nova
@@ -1263,8 +1718,24 @@ class ConsoleRuntime:
                 if not self.streaming:
                     self._drop_pad()
                     return
+                from remoteplay.media.webrtc_control import validate_command, BUTTONS
+                if (isinstance(command, dict) and command.get('type') == 'button'
+                        and isinstance(command.get('name'), str)
+                        and command['name'].lower() in PLAYER_BLOCKED):
+                    raise PermissionError('Comando bloqueado por segurança.')
+                command = validate_command(command)
+                if share_button_enabled is not True and (command.get('name') == 'share' or
+                        'share' in command.get('buttons', ())):
+                    raise PermissionError('Botão Share bloqueado nesta plataforma.')
                 try:
-                    self.ensure_pad().apply(command)
+                    pad = self.ensure_pad()
+                    if command['type'] == 'state':
+                        for name in sorted(BUTTONS):
+                            pad.apply({'type': 'button', 'name': name, 'pressed': name in command['buttons']})
+                        for name, value in command['axes'].items():
+                            pad.apply({'type': 'axis', 'name': name, 'value': value})
+                    else:
+                        pad.apply(command)
                 except PermissionError:
                     raise
                 except (LinkError, GamepadUnavailable, OSError, RuntimeError):
@@ -1314,6 +1785,7 @@ class ConsoleRuntime:
             self._console_error_session = None
             self._console_error_since = None
             self._console_error_outages = []
+            self._input_connection = None
             if self.pad is not None:
                 try:
                     self.pad.reset()
@@ -1345,7 +1817,9 @@ class ConsoleRuntime:
         if preparation_only and reservation_id and j is None:
             return True  # preparo já descartado; não tocar numa conexão sem esse trabalho
         if j and j.thread:
-            j.thread.join()
+            j.thread.join(JOB_STOP_TIMEOUT_SECONDS)
+            if j.thread.is_alive():
+                raise TimeoutError('Encerramento do trabalho pendente; aguarde nova tentativa.')
         with self._operations, self._lock:
             if self.session_id or self.job is not j:
                 return False
@@ -1364,7 +1838,9 @@ class ConsoleRuntime:
         if not allowed:
             return False, 'Console ocupado por outra operação ou sessão de jogador.'
         if j and j.thread:
-            j.thread.join()
+            j.thread.join(JOB_STOP_TIMEOUT_SECONDS)
+            if j.thread.is_alive():
+                raise TimeoutError('Encerramento do trabalho pendente; aguarde nova tentativa.')
         with self._operations, self._lock:
             if self.session_id or self.job is not j:
                 return False, 'Outro trabalho passou a usar o console.'
@@ -1455,6 +1931,8 @@ class Screen:
         self.last_text = ''
 
     def _image(self):
+        if hasattr(self.link, 'check_connection'):
+            self.link.check_connection()
         f = self.link.frame()
         if f.image is None:
             raise Fail(f'Sem imagem do console para conferir a tela: {f.message}')

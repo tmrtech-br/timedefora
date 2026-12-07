@@ -55,7 +55,7 @@ def test_initial_registration_and_review_respect_existing_bookings_without_remov
 
 @pytest.mark.parametrize('proposal', ['none', 'before', 'during'])
 @pytest.mark.parametrize('minutes_before,allowed', [(30, True), (29, False), (0, False)])
-def test_new_commitment_must_fit_entirely_before_initial_deadline(owned, proposal, minutes_before, allowed):
+def test_new_commitment_must_fit_entirely_before_initial_deadline(owned, freeze, proposal, minutes_before, allowed):
     if proposal == 'before':
         propose(owned)
     activate(owned)
@@ -64,6 +64,8 @@ def test_new_commitment_must_fit_entirely_before_initial_deadline(owned, proposa
     with tx() as conn:
         due = profiles.current(conn, owned['console']['id'])['deadline']
         conn.execute("update console_game_assignments set ends_at=ends_at+interval '8 days'")
+    # Horário fixo só vale no dia atual: o relógio vai para o dia do prazo.
+    freeze(due - timedelta(hours=2))
     api = login(make_user('deadline_boundary'))
     response = book(api, owned, start=due-timedelta(minutes=minutes_before), minutes=30)
     assert response.status_code == (201 if allowed else 409), response.text

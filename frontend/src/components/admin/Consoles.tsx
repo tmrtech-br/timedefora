@@ -1,4 +1,6 @@
 'use client';
+import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
+import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { CONSOLE_TESTS as TESTS, ProgressModal } from '@/components/admin/ProgressModal';
@@ -8,26 +10,32 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import LaunchScripts from '@/components/LaunchScripts';
+import DigitCodeField from '@/components/DigitCodeField';
 import { Alert, Field, FieldHelp, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { del, get, patch, post, put } from '@/lib/api';
+import { del, get, patch, post, put, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import { DataTable, fromLocalInput, useAction, useConfirm } from './common';
+import { DataTable, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
+function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
+  return c.current_assignments?.map((a) => a.title).join(', ') || c.current_assignment?.title || '—';
+}
+
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
+  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[] };
   owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
-  last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; active_session: { id: string } | null;
+  last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
   pairing: { status: string } | null; method_history?: { id: string; from_method: string; to_method: string; reason: string; created_at: string }[];
   operating_starts_at?: string | null; operating_ends_at?: string | null;
   hours?: { weekday: number; opens_at: string; closes_at: string }[] };
 type Agent = { id: string; name: string; is_simulated: boolean };
-type PsnAccount = { id: string; label: string; agent_id: string; owner_user_id?: string | null; status: string };
+type PsnAccount = { id: string; label?: string; agent_id: string; owner_user_id?: string | null; status: string };
 type Dev = { id: string; agent_id: string; manufacturer: string; model: string; device_identifier?: string; identifier?: string; input_port?: string; used_by_console: string | null; authorized?: boolean };
 type Diagnostic = { id: string; status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed'; test_type?: string; error?: string; results: { test_type: string; result: string; message: string }[] };
 
@@ -55,7 +63,6 @@ const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
 const EMPTY_WINDOW = { game_id: '', starts_at: '', ends_at: '' };
 const localInput = (value?: string | null) => value ? new Date(Date.parse(value) - 10800000).toISOString().slice(0, 16) : '';
-const sanitizePin = (value: string) => value.replace(/\D/g, '').slice(0, 8);
 
 /** Aba ativa do assistente de console (null = layout antigo em seções recolhíveis). */
 const ActiveTab = createContext<string | null>(null);
@@ -115,16 +122,28 @@ function ConsoleDateTime({ label, value, min, onChange }: {
   </div>;
 }
 
+function formatAssignmentError(error: unknown): string {
+  const apiError = error as Partial<ApiError>;
+  const message = apiError.message || 'Não foi possível vincular o jogo.';
+  const fields = apiError.fields && Object.keys(apiError.fields).length
+    ? ' Corrija: ' + Object.entries(apiError.fields).map(([k, v]) => `${FIELD_LABELS[k] || k} (${String(v).replace(/^Valor inválido\.?$/, 'valor inválido ou não preenchido').replace(/^Campo obrigatório\.?$/, 'obrigatório')})`).join(' · ') + '.'
+    : '';
+  return message + fields;
+}
+
 function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string; onChange: () => void }) {
   const { me } = useAuth();
   const [confirm, confirmDialog] = useConfirm();
   const [window, setWindow] = useState(EMPTY_WINDOW);
   // Remonta o formulário após salvar: zera o estado "tocado" dos campos obrigatórios.
   const [formKey, setFormKey] = useState(0);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
-  const assignments = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
+  const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
   const { run, msg, busy } = useAction();
+  useEffect(() => { setLinkError(null); }, [c.id]);
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
@@ -132,17 +151,24 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   return <ConsoleSection group={group} title="Vínculo de jogos" summary={assignments.data?.length ? `${assignments.data.length} vínculo(s)` : 'Sem vínculos'}>
     {confirmDialog}
     {msg}
-    <form key={formKey} className="stack" onSubmit={(e) => {
+    <form key={formKey} className="stack" onSubmit={async (e) => {
       e.preventDefault();
-      if (!validWindow) return;
-      void run(async () => {
+      if (!validWindow || linking) return;
+      setLinking(true);
+      setLinkError(null);
+      try {
         await post('/admin/assignments', { console_id: c.id, game_id: window.game_id,
           starts_at: fromLocalInput(window.starts_at), ends_at: fromLocalInput(window.ends_at) });
         setWindow(EMPTY_WINDOW);
         setFormKey((k) => k + 1);
         void assignments.reload();
         onChange();
-      }, 'Jogo vinculado.');
+        void run(async () => {}, 'Jogo vinculado.');
+      } catch (error) {
+        setLinkError(formatAssignmentError(error));
+      } finally {
+        setLinking(false);
+      }
     }}>
       <div className="stack">
         <Field label="Jogo" required><select required value={window.game_id} onChange={(e) => setWindow({ ...window, game_id: e.target.value })}>
@@ -151,11 +177,12 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
         <ConsoleDateTime label="inicial" value={window.starts_at} onChange={(starts_at) => setWindow({ ...window, starts_at })} />
         <ConsoleDateTime label="final" value={window.ends_at} min={window.starts_at || undefined} onChange={(ends_at) => setWindow({ ...window, ends_at })} />
       </div>
-      <div><button className="btn primary" disabled={busy || !window.game_id || !validWindow}>Vincular jogo</button></div>
+      <div><button className="btn primary" disabled={busy || linking || !window.game_id || !validWindow}>Vincular jogo</button></div>
+      {linkError && <Alert inline kind="error">{linkError}</Alert>}
     </form>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
       cols={[[ 'Jogo', (r) => r.game_title ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
-        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy}
+        ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy || linking}
           aria-label={`Excluir vínculo de ${r.game_title} no console ${c.name}`} onClick={async () => {
             if (!await confirm({ title: 'Excluir vínculo de jogo', danger: true, confirm: 'Excluir vínculo',
               message: <>Excluir o vínculo de <strong>{r.game_title}</strong> no console <strong>{c.name}</strong> ({c.code}),
@@ -173,6 +200,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   c: AdminConsole; onChange: () => void; onDelete?: () => void; onboarding?: boolean; publication?: boolean;
 }) {
   const { me } = useAuth();
+  const enabled = useFeatures()?.ps5_psn_enabled === true;
   const methods = useApi<Method[]>(`/admin/connection-methods?platform=${c.platform_code}`).data;
   const agents = useApi<Agent[]>('/admin/agents').data;
   const psnAccounts = useApi<PsnAccount[]>('/admin/psn-accounts').data;
@@ -183,6 +211,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const pinId = useId();
   const [basic, setBasic] = useState({ platform_code: c.platform_code, name: c.name, model: c.model, serial_number: c.serial_number || '', location: c.location, description: c.description });
   const [pairCode, setPairCode] = useState('');
+  const [rePair, setRePair] = useState(false);
   const [runId, setRunId] = useState<string>();
   const [requestedTest, setRequestedTest] = useState<string>();
   const [cancelRequested, setCancelRequested] = useState(false);
@@ -205,6 +234,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const openingValid = !Object.values(opening).some(Boolean) || Boolean(openingStart && openingEnd && openingStart < openingEnd);
   useEffect(() => {
     setDiagNotice(undefined);
+    setPairCode('');
+    setRePair(false);
   }, [c.id]);
   useEffect(() => {
     if (!activeRun || !['completed', 'failed', 'cancelled'].includes(activeRun.status)) return;
@@ -235,6 +266,10 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       standby_after_session: x.standby_after_session ?? true, keep_awake_minutes: x.keep_awake_minutes ?? 15, reason: '' });
   }, [c]);
   const m = String(cfg.method || 'unconfigured');
+  const selectionContext = `${c.id}/${c.platform_code}/${m}/${cfg.network_route}/${cfg.psn_account_id}/${cfg.agent_id}`;
+  const savedContext = `${c.id}/${c.platform_code}/${c.connection.method}/${c.connection.network_route || 'lan'}/${c.connection.psn_account_id || c.owner_requested_psn_account_id || ''}/${c.connection.agent_id || c.owner_onboarding_agent_id || ''}`;
+  const [optionId, selectOption, savedSelection] = useNativeSelection(selectionContext, String(c.connection.ps5_selection_id || ''), savedContext);
+  const needsOption = enabled && c.platform_code === 'PS5' && m === 'remote_play_native' && cfg.network_route === 'internet_psn';
   const savedMethod = c.connection.method;
   const queueDiagnostic = (test_type?: string) => {
     if (c.active_session) {
@@ -245,7 +280,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     setDiagNotice(undefined);
     void run(async () => {
       try {
-        const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code: pairCode || null, test_type });
+        const code = pinLocked ? null : (pairCode || null);
+        const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code, test_type });
         setRequestedTest(test_type);
         setCancelError(undefined);
         setFinishedRun(undefined);
@@ -265,7 +301,15 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const needsPin = savedMethod === 'remote_play_direct' ||
     (savedMethod === 'remote_play_native' && savedRoute === 'lan') ||
     (savedMethod === 'remote_play_chiaki' && !usesPsn);
-  const testsDisabled = busy || Boolean(runId) || savedMethod === 'unconfigured' || (needsPin && pairCode.length !== 8);
+  const paired = c.pairing?.status !== 'revoked' && (
+    c.pairing?.status === 'paired' ||
+    c.connection.connection_status === 'online' ||
+    Boolean(c.connection.validated_at) ||
+    Boolean(c.tests?.some((t) => t.test_type === 'connection' && t.result === 'passed'))
+  );
+  const pinLocked = needsPin && paired && !rePair;
+  const pinRequired = needsPin && (!paired || rePair);
+  const testsDisabled = busy || Boolean(runId) || savedMethod === 'unconfigured' || (pinRequired && pairCode.length !== 8);
   const canSetOwnerAgent = Boolean(c.owner_user_id && !c.is_published && me?.roles.includes('superadmin'));
   const info = methods?.find((x) => x.method === m);
   const set = (k: string, v: unknown) => setCfg({ ...cfg, [k]: v });
@@ -276,7 +320,15 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
     if (!body.psn_account_id) body.psn_account_id = null;
     if (c.platform_code === 'PS4' && body.method === 'remote_play_native') body.psn_device_uid = null;
     for (const k of ['agent_id', 'capture_device_id', 'control_adapter_id', 'internal_host', 'console_identifier', 'video_encoder', 'capture_color_space', 'public_host']) if (!body[k]) body[k] = null;
-    await put(`/admin/consoles/${c.id}/connection`, body); onChange();
+    const payload = enabled && m === 'remote_play_native' ? nativePayload(c.platform_code, { ...body, ps5_selection_id: savedSelection }, optionId) : body;
+    if (enabled) payload.expected_version = c.connection.version;
+    try {
+      await put(`/admin/consoles/${c.id}/connection`, payload);
+    } catch (error) {
+      if (needsOption) selectOption('');
+      throw error;
+    }
+    onChange();
   }, 'Configuração salva. Execute os testes para validar novamente.');
   const unlinkPsn = async () => {
     const confirmed = await sure({
@@ -360,12 +412,18 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             <Field label="Identificação do console" help="Nome ou identificador usado pelo agente para localizar o console." required hint='Mesmo nome usado em "consoles" no config.json do agente (ex.: PS4-118).'>
               <input maxLength={120} value={String(cfg.console_identifier)} onChange={(e) => set('console_identifier', e.target.value)} /></Field>
           </>}
-          {m === 'remote_play_native' && <>
+          {m === 'remote_play_native' && enabled && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin"
+            value={{ ...cfg, ps5_selection_id: savedSelection, ps5_display_name: c.connection.ps5_display_name }} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
+            accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
+            lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
+              address={String(cfg.internal_host || '')} label="IP / hostname LAN do console" help="Endereço do console na mesma rede do agente."
+              onSelect={address => setCfg({ ...cfg, internal_host: address, discovery_mode: 'manual' })} />} />}
+          {m === 'remote_play_native' && !enabled && <>
             <Field label="Rota de rede" help="Escolhe o acesso direto pela LAN ou via conta PSN."><select value={String(cfg.network_route || 'lan')} onChange={(e) => set('network_route', e.target.value)}>
               <option value="lan">Mesma rede (LAN)</option>
               <option value="internet_psn" disabled={c.platform_code !== 'PS4'}>Outra rede (PSN) — PS4</option>
             </select></Field>
-            <Field label="Identificação do console" help="Identificação local do console. Pela PSN, o acesso é feito ao PS4 principal da conta vinculada.">
+            <Field label="Identificação do console" help={c.platform_code === 'PS5' ? 'Identificação local do console PS5.' : 'Identificação local do console. Pela PSN, o acesso é feito ao PS4 principal da conta vinculada.'}>
               <input maxLength={120} value={String(cfg.console_identifier || '')} onChange={(e) => set('console_identifier', e.target.value)} />
             </Field>
             {cfg.network_route === 'lan' ? <>
@@ -375,16 +433,16 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               <Field label="Conta PSN do console" help="A conta escolhida precisa estar logada no console."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Seleção automática (comportamento atual)</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
-                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </> : <>
-              <Field label="Conta PSN vinculada" help="Conta que possui o PS4 principal para uso remoto via internet."><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
+              <Field label="Conta PSN vinculada" help={c.platform_code === 'PS5' ? 'Conta vinculada ao console PS5.' : 'Conta que possui o PS4 principal para uso remoto via internet.'}><select value={String(cfg.psn_account_id || '')} onChange={(e) => set('psn_account_id', e.target.value)}>
                 <option value="">Selecione uma conta</option>
                 {psnAccounts?.filter((a) => a.agent_id === cfg.agent_id && a.status === 'linked' &&
-                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                  (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </>}
-              <ConnectionSwitch label="Hibernar ao terminar (rota PSN do PS4)" help="Coloca o PS4 em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
+              <ConnectionSwitch label="Colocar em repouso ao terminar" help="Coloca o console em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
               checked={!!cfg.standby_after_session} onChange={(checked) => set('standby_after_session', checked)} />
             <Field label="Manter acordado se houver reserva em X minutos" help="Tempo em que o console permanece ligado entre reservas próximas."><input type="number" min={0} max={240} value={Number(cfg.keep_awake_minutes ?? 15)} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field>
           </>}
@@ -395,10 +453,12 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               {ctls?.filter((d) => d.agent_id === cfg.agent_id).map((d) => <option key={d.id} value={d.id} disabled={!d.authorized || (!!d.used_by_console && d.used_by_console !== c.id)}>{d.identifier}{!d.authorized ? ' (não autorizado)' : ''}</option>)}</select></Field>
             <Field label="Encoder de vídeo" help="Codificador de vídeo a ser usado no agente."><input value={String(cfg.video_encoder)} onChange={(e) => set('video_encoder', e.target.value)} placeholder="ex.: NVENC / x264" /></Field>
           </>}
+          {!(enabled && m === 'remote_play_native') && <>
           <Field label="Resolução" help="Dimensões da imagem transmitida."><select value={String(cfg.resolution)} onChange={(e) => set('resolution', e.target.value)}><option>720p</option><option>1080p</option></select></Field>
           <Field label="FPS" help="Aplicado na próxima conexão. Até 60 FPS quando console e codec suportarem; captura via chiaki-ng limitada a 30 FPS."><select value={String(cfg.fps)} onChange={(e) => set('fps', e.target.value)}><option>30</option><option value="60">Até 60</option></select></Field>
           <Field label="Codec" help="Formato de compressão do vídeo."><select value={String(cfg.codec)} onChange={(e) => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>
           <Field label="Bitrate (kbps)" help="Taxa alvo de transmissão. Em novos consoles o padrão é 6000 kbps."><input type="number" value={String(cfg.bitrate_kbps)} onChange={(e) => set('bitrate_kbps', e.target.value)} /></Field>
+          </>}
           <ConnectionSwitch label="Perfil de baixa latência" help="Prioriza resposta rápida aos comandos durante o jogo."
             checked={!!cfg.low_latency} onChange={(checked) => set('low_latency', checked)} />
           <ConnectionSwitch label="Áudio" help="Ativa o canal de som do console na transmissão."
@@ -406,7 +466,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
-        <div className="row"><button className="btn primary" disabled={busy || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
+        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId && !savedSelection || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>
@@ -437,44 +497,55 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {nativePsnRoute && <p className="small muted">O registro remoto é realizado automaticamente no teste de conexão.</p>}
         {needsPin && (
           <div className="field console-pin-field">
-            <div className="field-label">
-              <label htmlFor={pinId}>PIN de registro (8 dígitos)</label>
-            </div>
-            <div className="console-pin-control">
-              <input
-                id={pinId}
-                className="console-pin-input"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="one-time-code"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={pairCode}
-                aria-describedby={`${pinId}-count ${pinId}-hint`}
-                placeholder="12345678"
-                onChange={(e) => setPairCode(sanitizePin(e.target.value))}
-                onPaste={(e) => {
-                  const pasted = e.clipboardData?.getData('text');
-                  if (pasted == null) return;
-                  e.preventDefault();
-                  const start = e.currentTarget.selectionStart ?? pairCode.length;
-                  const end = e.currentTarget.selectionEnd ?? pairCode.length;
-                  setPairCode(sanitizePin(pairCode.slice(0, start) + pasted + pairCode.slice(end)));
-                }}
-              />
-              <span
-                id={`${pinId}-count`}
-                className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
-                aria-live="polite"
-                aria-atomic="true"
-              >
-                {pairCode.length}/8
-              </span>
-            </div>
-            <span id={`${pinId}-hint`} className="dim small console-pin-hint">
-              No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.
+            <DigitCodeField
+              label="PIN de registro (8 dígitos)"
+              length={8}
+              centered
+              disabled={pinLocked}
+              value={pairCode}
+              describedBy={`${pinId}-count ${pinId}-hint`}
+              onError={(message) => setDiagNotice({ kind: 'error', text: message })}
+              onChange={setPairCode}
+              onSubmit={() => { if (!testsDisabled) queueDiagnostic(); }}
+            />
+            <span
+              id={`${pinId}-count`}
+              className={`counter console-pin-counter${pairCode.length === 8 ? ' complete' : ''}`}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {pairCode.length}/8
             </span>
+            {pinLocked ? (
+              <div className="row">
+                <span id={`${pinId}-hint`} className="dim small console-pin-hint">
+                  Console já pareado. Os testes estão liberados sem PIN.
+                </span>
+                <button type="button" className="btn sm" onClick={() => setRePair(true)}>
+                  Parear novamente
+                </button>
+              </div>
+            ) : (
+              <div className="row">
+                <span id={`${pinId}-hint`} className="dim small console-pin-hint">
+                  {paired
+                    ? 'No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. Digite o PIN e clique em Parear.'
+                    : 'No console: Configurações → Configurações da Conexão de Uso Remoto → Adicionar Dispositivo. O PIN é necessário para liberar os testes.'}
+                </span>
+                {paired && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      setRePair(false);
+                      setPairCode('');
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
         <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
@@ -509,7 +580,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </li>)}</ul>
         </details>}
         <div className="row">{TESTS.filter(([test]) => test !== 'psn_auth' || usesPsn).map(([t, l]) =>
-          <button key={t} className="btn sm" disabled={testsDisabled || (t === 'pair' && usesPsn)}
+          <button key={t} className="btn sm" disabled={testsDisabled || (t === 'pair' && (usesPsn || pinLocked))}
             onClick={() => queueDiagnostic(t)}>{l}</button>)}</div>
         <div className="spread"><h3 style={{ margin: 0 }}>Histórico de testes</h3>
           <button className="btn sm" disabled={busy || (!c.tests?.length && !finishedRun)} title="Apaga o histórico exibido e preserva as validações"
@@ -532,13 +603,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         )], ['Resultado', (r) => <StatusPill status={String(r.result)} />],
           ['Simulado', (r) => (r.simulated ? 'sim' : 'não')], ['Mensagem', (r) => String(r.message)], ['Quando', (r) => dateTime(String(r.run_at))]]} />
         <p className="small muted">Telemetria: {c.last_health ? `${c.last_health.status} · FPS ${c.last_health.fps ?? 'não disponível'} · RTT ${c.last_health.rtt_ms ?? 'não disponível'} · bitrate ${c.last_health.bitrate_kbps ?? 'não disponível'} · ${dateTime(String(c.last_health.checked_at))}${c.last_health.simulated ? ' (simulado)' : ''}` : 'sem amostras'}</p>
-        <p className="small muted">Jogo vinculado agora: {c.current_assignment ? `${c.current_assignment.title} até ${dateTime(c.current_assignment.ends_at)}` : 'nenhum'} · Sessão ativa: {c.active_session ? 'sim' : 'não'} · Pareamento: {c.pairing?.status || '—'}</p>
+        <p className="small muted">Jogos vinculados agora: {currentGames(c)} · Sessão ativa: {c.active_session ? 'sim' : 'não'} · Pareamento: {c.pairing?.status || '—'}</p>
       </ConsoleSection>
 
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
         <p className="small muted" style={{ margin: 0 }}>O sistema abre cada jogo vinculado pelo menu do console e só libera o jogador quando o próprio console
           confirma o código do jogo (presença PSN ou rede local). O print do reconhecimento fica salvo para conferência.</p>
-        <LaunchScripts base={`/admin/consoles/${c.id}`} />
+        <LaunchScripts base={`/admin/consoles/${c.id}`} onChange={onChange} />
       </ConsoleSection>
       {!onboarding && <ConsoleSection group={group} title="Manutenção / status" summary={c.status === 'maintenance' ? 'Em manutenção' : 'Sem manutenção'}>
           
@@ -567,7 +638,10 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {onDelete && <div><button className="btn danger" onClick={onDelete}>Excluir este console</button></div>}
       </ConsoleSection>}
         {publication && <ConsoleSection group={group} title="Publicação" summary={c.is_published ? 'Publicado' : 'Não publicado'}>
-          <p className="small muted" style={{ margin: 0 }}>Publicar coloca o console à venda. Exige conexão validada nos testes e pelo menos um jogo vinculado.</p>
+          <p className="small muted" style={{ margin: 0 }}>Publicar exige conexão validada e pelo menos um jogo com reconhecimento aprovado neste console. Simulados são dispensados do reconhecimento.</p>
+          {!!c.publication_games?.excluded_games.length && <p className="small muted" style={{ margin: 0 }}>
+            Jogos ocultos ao cliente por falta de reconhecimento aprovado: {c.publication_games.excluded_games.map((g) => g.title).join(', ')}.
+            {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
           <div className="row">
           <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
           <button className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</button>
@@ -580,14 +654,22 @@ type Tab = { title: string; icon: LucideIcon; hint: string; done?: boolean };
 
 export function consoleTabs(c: AdminConsole | null, { onboarding = false, publication = true, deletable = false } = {}): Tab[] {
   const conn = c?.connection;
+  const hasAssignments = Boolean(
+    c?.current_assignments?.length ||
+    c?.current_assignment ||
+    c?.publication_games?.offered_count ||
+    c?.publication_games?.excluded_games?.length,
+  );
+  const hasHours = Boolean(c?.hours?.length || c?.operating_starts_at);
+  const hasApprovedDetection = (c?.publication_games?.offered_count ?? 0) > 0;
   const tabs: (Tab | false)[] = [
     { title: 'Dados do console', icon: Gamepad2, hint: c ? `${c.code} · ${c.platform_code}` : 'Código, nome e plataforma', done: !!c },
     { title: 'Método de conexão e transmissão', icon: Radio, hint: conn && conn.method !== 'unconfigured' ? conn.method_label ?? 'Configurado' : 'Não configurado',
       done: !!conn && conn.method !== 'unconfigured' },
-    { title: 'Vínculo de jogos', icon: Link2, hint: c?.current_assignment ? `Agora: ${c.current_assignment.title}` : 'Jogos e períodos' },
-    { title: 'Horário de funcionamento', icon: CalendarClock, hint: c?.hours?.length || c?.operating_starts_at ? 'Configurado' : 'Sem restrição' },
+    { title: 'Vínculo de jogos', icon: Link2, hint: c ? `Agora: ${currentGames(c)}` : 'Jogos e períodos', done: hasAssignments },
+    { title: 'Horário de funcionamento', icon: CalendarClock, hint: hasHours ? 'Configurado' : 'Sem restrição', done: hasHours },
     { title: 'Testes e diagnóstico', icon: FlaskConical, hint: conn?.validated_at ? 'Validado' : 'Pendente', done: !!conn?.validated_at },
-    { title: 'Detectar jogo no console', icon: ScanSearch, hint: 'Código e print' },
+    { title: 'Detectar jogo no console', icon: ScanSearch, hint: 'Código e print', done: hasApprovedDetection },
     !onboarding && { title: 'Manutenção / status', icon: Wrench, hint: c?.status === 'maintenance' ? 'Em manutenção' : 'Em operação' },
     !onboarding && { title: 'Histórico de métodos (rollback)', icon: History, hint: `${c?.method_history?.length ?? 0} alterações` },
     publication && { title: 'Publicação', icon: Rocket, hint: c?.is_published ? 'Publicado' : 'Não publicado', done: !!c?.is_published },
@@ -697,7 +779,7 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
       ['Áudio', connection.audio_enabled ? 'Ativado' : 'Desativado'], ['Baixa latência', connection.low_latency ? 'Ativada' : 'Desativada'],
     ] },
     { title: 'Disponibilidade e diagnóstico', rows: [
-      ['Jogo vinculado agora', c.current_assignment?.title ?? '—'], ['Sessão ativa', c.active_session ? 'Sim' : 'Não'],
+      ['Jogos vinculados agora', currentGames(c)], ['Sessão ativa', c.active_session ? 'Sim' : 'Não'],
       ['Período de operação', c.operating_starts_at && c.operating_ends_at
         ? `${dateTime(c.operating_starts_at)} a ${dateTime(c.operating_ends_at)}` : 'Sem período específico'],
       ['Última validação', dateTime(connection.validated_at)],
@@ -712,7 +794,65 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   </div>;
 }
 
+function CloudSuspension({ console: c, onChange }: {
+  console: { id: string; name: string }; onChange: () => void;
+}) {
+  const path = `/admin/consoles/${c.id}/cloud-suspension`;
+  const suspension = useApi<{ active: boolean; blocked_until: string | null }>(path, 20000);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const { run, msg, busy } = useAction();
+  const until = suspension.data?.blocked_until;
+  const active = !suspension.error && suspension.data?.active && !!until && Date.parse(until) > now;
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const validReason = reason.trim().length >= 10 && reason.trim().length <= 500;
+  async function release() {
+    if (!active || !validReason || busy) return;
+    const ok = await run(async () => {
+      await post(`${path}/release`, { reason: reason.trim() });
+      return true;
+    }, 'Suspensão cloud liberada.');
+    if (ok) {
+      setOpen(false);
+      suspension.setData({ active: false, blocked_until: null });
+      onChange();
+    }
+    void suspension.reload();
+  }
+  const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
+  if (!suspension.error && !active && !open && !msg) return null;
+  return <div className="console-cloud-suspension">
+    {suspension.error && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {suspension.error.message}</span>}
+    {active && <>
+      <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
+      <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
+    </>}
+    {!open && msg}
+    {open && <Modal title={`Liberar suspensão de ${c.name}`} onClose={() => { if (!busy) setOpen(false); }}>
+      <div className="stack">
+        <Alert inline kind="warn">Confira o console antes de liberar: o envio pela nuvem pode ter sido executado sem confirmação.</Alert>
+        <p style={{ margin: 0 }}>Abertura pela nuvem suspensa até {localUntil} (horário local). Confirma a liberação?</p>
+        {!active && <Alert inline kind="warn">A suspensão expirou ou não pôde ser confirmada. Consulte novamente.</Alert>}
+        <Field label="Motivo da liberação da suspensão" required>
+          <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        <div className="row console-cloud-modal-actions">
+          <button type="button" className="btn primary" disabled={busy || !active || !validReason} onClick={() => void release()}>Confirmar liberação da suspensão</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button>
+        </div>
+        {msg}
+      </div>
+    </Modal>}
+  </div>;
+}
+
 export default function Consoles({ registration = false }: { registration?: boolean }) {
+  const { me } = useAuth();
+  const isSuperadmin = Boolean(me?.roles.includes('superadmin'));
   const list = useApi<AdminConsole[]>('/admin/consoles', 20000);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminConsole | null>(null);
@@ -731,21 +871,45 @@ export default function Consoles({ registration = false }: { registration?: bool
     if (ok) { if (sel === delC.id) { setSel(null); setDetail(null); } setDelC(null); list.reload(); }
   }
   const askDelete = (x: { id: string; code: string; name: string }) => { setDelTyped(''); setDeleteReason(''); setDelC(x); };
+  const [releaseC, setReleaseC] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [releaseReason, setReleaseReason] = useState('');
+  const release_ = useAction();
+  async function confirmRelease() {
+    if (!releaseC || releaseReason.trim().length < 10) return;
+    const ok = await release_.run(
+      async () => {
+        await post(`/admin/consoles/${releaseC.id}/release`, { reason: releaseReason.trim() });
+        return true;
+      },
+      `Console ${releaseC.name} liberado.`,
+    );
+    if (ok) {
+      if (detail && detail.id === releaseC.id) void load(releaseC.id);
+      setReleaseC(null);
+      list.reload();
+    }
+  }
+  const askRelease = (x: { id: string; code: string; name: string }) => { setReleaseReason(''); setReleaseC(x); };
   useEffect(() => { if (sel) load(sel); }, [sel]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
       {msg}
       {!delC && del_.msg}
+      {!releaseC && release_.msg}
       <div><button type="button" className="btn primary" onClick={() => { setCreating(true); setSel(null); setDetail(null); }}>Novo cadastro</button></div>
       <section className="card"><h2>Consoles cadastrados</h2><DataTable rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
-        ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogo agora', (r) => String((r.current_assignment as { title?: string })?.title || '—')],
-        ['Ações', (r) => <div className="row">
-          <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
-          <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
-          <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
+        ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
+        ['Ações', (r) => <div className="console-actions">
+          <div className="row console-actions-buttons">
+            <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
+            <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
+            {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
+            <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
+          </div>
+          {isSuperadmin && r.platform_code === 'PS5' && <CloudSuspension console={{ id: String(r.id), name: String(r.name) }} onChange={() => { void list.reload(); }} />}
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />
@@ -765,6 +929,20 @@ export default function Consoles({ registration = false }: { registration?: bool
             <div className="row"><button className="btn danger" disabled={del_.busy || delTyped !== delC.code || deleteReason.trim().length < 3} onClick={confirmDelete}>Excluir console</button>
               <button className="btn" onClick={() => setDelC(null)}>Cancelar</button></div>
             {del_.msg}
+          </div>
+        </Modal>)}
+      {releaseC && (
+        <Modal title="Liberar console" onClose={() => setReleaseC(null)}>
+          <div className="stack">
+            <p style={{ margin: 0 }}>Confirmar liberação de conexão e trava operacional de <b>{releaseC.name}</b> ({releaseC.code})? Só prossegue se não houver sessão de jogo em andamento e se o agente confirmar o encerramento.</p>
+            <Field label="Motivo da liberação (10 a 500 caracteres)" required>
+              <textarea minLength={10} maxLength={500} value={releaseReason} onChange={(e) => setReleaseReason(e.target.value)} />
+            </Field>
+            <div className="row">
+              <button type="button" className="btn primary" disabled={release_.busy || releaseReason.trim().length < 10} onClick={confirmRelease}>Confirmar liberação</button>
+              <button type="button" className="btn" disabled={release_.busy} onClick={() => setReleaseC(null)}>Cancelar</button>
+            </div>
+            {release_.msg}
           </div>
         </Modal>)}
     </div>

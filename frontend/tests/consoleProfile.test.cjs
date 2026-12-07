@@ -9,7 +9,12 @@ const context = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/consoleProfile.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText, context);
-const { normalizeProfileName, profileNameError } = context.exports;
+const { normalizeProfileName, profileNameError, rejectionReasonError } = context.exports;
+
+test('recusa exige 10 a 1000 pontos Unicode após strip, sem controles inválidos', () => {
+  for (const value of ['', '   ', 'curto', 'x'.repeat(1001), 'Nome\x00invalido']) assert.ok(rejectionReasonError(value));
+  for (const value of ['  ' + 'x'.repeat(10) + '  ', '😀'.repeat(1000), 'Corrija o nome.\nConfira a barra.']) assert.equal(rejectionReasonError(value), undefined);
+});
 
 test('rejeita nomes vazios e apenas espaços conforme strip da API', () => {
   for (const value of ['', ' ', '\t\n', '\u0085', '\u001c\u001f', '\u3000']) assert.equal(profileNameError(value), 'Preencha este campo.');

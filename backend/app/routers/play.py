@@ -2,7 +2,7 @@
 import json
 import math
 import uuid
-from datetime import datetime
+from datetime import date as DateType, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
+from .. import turn
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
@@ -41,6 +42,7 @@ class ReservationIn(BaseModel):
     coupon_code: str | None = Field(default=None, max_length=30)
     accept_policy: bool = False
     console_id: uuid.UUID | None = None
+    date: DateType | None = None
 
 
 def _reservation_view(conn, r: dict) -> dict:
@@ -64,7 +66,7 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
     security.rate_limit(f'reserve:{p.user_id}', 20, 600)
     with tx() as conn:
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,
-                                          body.accept_policy, body.console_id, client_ip(request), conn)
+                                          body.accept_policy, body.console_id, client_ip(request), conn, target_date=body.date)
         out = _reservation_view(conn, r)
     return out
 
@@ -203,19 +205,32 @@ def simulated_notify(pid: uuid.UUID, body: SimOutcomeIn, p: Principal = Depends(
 
 @router.post('/webhooks/mercadopago')
 async def mp_webhook(request: Request, x_signature: str = Header(default=''), x_request_id: str = Header(default='')):
-    raw = await request.body()
     try:
-        payload = json.loads(raw or b'{}')
-    except ValueError:
-        raise bad_request('invalid_json', 'Payload inválido.')
-    data_id = request.query_params.get('data.id') or str((payload.get('data') or {}).get('id') or '')
-    topic = request.query_params.get('type') or payload.get('type') or payload.get('topic')
-    valid, ts = verify_mp_signature(x_signature, x_request_id, data_id, settings.mp_webhook_secret)
+        # Conte os bytes efetivos, inclusive sem Content-Length ou com valor falso.
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 64 * 1024:
+                raise AppError(413, 'payload_too_large', 'Payload excede o limite de 64 KiB.')
+            raw.extend(chunk)
+        try:
+            payload = json.loads(raw or b'{}')
+        except (ValueError, RecursionError):
+            raise bad_request('invalid_json', 'Payload inválido.')
+        if not isinstance(payload, dict) or (payload.get('data') is not None and not isinstance(payload['data'], dict)):
+            raise bad_request('invalid_json', 'Payload inválido.')
+        data_id = request.query_params.get('data.id') or str((payload.get('data') or {}).get('id') or '')
+        topic = request.query_params.get('type') or payload.get('type') or payload.get('topic')
+        valid, ts = verify_mp_signature(x_signature, x_request_id, data_id, settings.mp_webhook_secret)
+        if not valid:
+            raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
+    except AppError:
+        # Só entradas rejeitadas consomem a cota: o IP pode ser de um proxy
+        # compartilhado (BUG-0043); notificações válidas não podem ser bloqueadas.
+        await run_in_threadpool(security.rate_limit, f'mp-webhook:{client_ip(request)}', 60, 60)
+        raise
     with tx() as conn:
         ev = payments.record_webhook(conn, 'mercadopago', f"{x_request_id or ''}:{data_id}:{payload.get('action', '')}",
                                      payload, valid, topic, data_id, ts)
-    if not valid:
-        raise AppError(401, 'invalid_signature', 'Assinatura inválida.')
     if ev is None:
         return {'status': 'duplicate'}
     if topic != 'payment' or not data_id:
@@ -281,7 +296,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
         n = timeutil.now()
-        prep = one(conn, 'select status, last_message, created_at from console_preparations where reservation_id=%s', (r['id'],))
+        prep = one(conn, 'select status, last_message, created_at, attempt_until from console_preparations where reservation_id=%s', (r['id'],))
         session = one(conn, "select 1 from game_sessions where reservation_id=%s and status in ('ready','active')", (r['id'],))
         # Console pronto = preparação concluída (acordado e jogo aberto) ou sessão já liberada (reconexão).
         ready = bool(session) or bool(prep and prep['status'] == 'ready')
@@ -298,16 +313,21 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         limit = preparation.deadline(conn, r) if not ready and r['status'] == 'confirmed' else None
         if limit is not None and n >= limit and preparation.expire_due(conn, r['id'], n):
             r = one(conn, 'select * from reservations where id=%s', (r['id'],))
-            prep = one(conn, 'select status, last_message, created_at from console_preparations where reservation_id=%s', (r['id'],))
+            prep = one(conn, 'select status, last_message, created_at, attempt_until from console_preparations where reservation_id=%s', (r['id'],))
         v = _reservation_view(conn, r)
-        v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id)
+        v['public_queue'] = scheduling.public_queue(conn, r['console_id'], p.user_id, game_id=r['game_id'])
         v['seconds_to_start'] = max(0, int((r['starts_at'] - n).total_seconds()))
         v['preparation'] = {'status': 'ready' if ready else ('pending' if prep and prep['status'] == 'ready' else (prep['status'] if prep else 'waiting')),
-                            'message': (prep['last_message'] or '')[:300] if prep and not ready else '',
+                            'message': preparation.public_message(prep['last_message'], retry_at=prep.get('attempt_until')) if prep and not ready else '',
                             'started_at': prep['created_at'].isoformat() if prep else None,
                             'deadline_at': limit.isoformat() if limit else None}
+        paused_until = preparation.cloud_pause_until(prep, n) if not ready and prep and prep['status'] == 'pending' else None
+        if paused_until:
+            v['preparation'].update(status='blocked', retry_at=paused_until.isoformat(),
+                                    # MEL-0070: a pausa vai além do fim da reserva; o jogador não perde tempo.
+                                    ends_before_release=paused_until >= r['ends_at'])
         v['console_ready'] = ready
-        if limit is not None and r['starts_at'] <= n < limit and (
+        if not paused_until and limit is not None and r['starts_at'] <= n < limit and (
                 (prep is None and n < r['ends_at']) or (prep and prep['status'] == 'pending')):
             background.add_task(preparation.refresh_due, r['id'])
         el = recovery.eligibility(conn, r)              # falha da plataforma: oferece remarcar ou estorno
@@ -364,6 +384,15 @@ class InputIn(BaseModel):
     command: dict
 
 
+class VideoReadyIn(BaseModel):
+    video_generation: int = Field(ge=0, le=2**63-1, strict=True)
+
+
+@router.post('/sessions/{sid}/video-ready')
+def session_video_ready(sid: uuid.UUID, body: VideoReadyIn, x_input_token: str = Header(default='')):
+    return sessions.video_ready(sid, x_input_token, body.video_generation)
+
+
 @router.post('/sessions/{sid}/input')
 def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(default='')):
     """Autorização exclusivamente pelo token efêmero da sessão (verificado no servidor a cada comando)."""
@@ -371,11 +400,33 @@ def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(def
 
 
 @router.get('/sessions/{sid}/webrtc-config')
-def session_webrtc_config(sid: uuid.UUID, x_input_token: str = Header(default='')):
+def session_webrtc_config(sid: uuid.UUID, response: Response, x_input_token: str = Header(default='')):
     """Servidores STUN/TURN para o navegador do jogador (exige o token de controle da sessão)."""
     with tx() as conn:
-        sessions._token_session(conn, sid, x_input_token)
-    return {'ice_servers': settings.webrtc_ice_servers}
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
+        session = one(conn, 'select user_id, contract_ends_at from game_sessions where id=%s', (sid,))
+        result = turn.configuration(conn, sid, session)
+    response.headers['Cache-Control'] = 'no-store'
+    return result
+
+
+class TurnUsageIn(BaseModel):
+    via_relay: bool = Field(strict=True)
+    bytes: int = Field(ge=0, le=10**12, strict=True)
+
+
+@router.post('/sessions/{sid}/turn-usage')
+def session_turn_usage(sid: uuid.UUID, body: TurnUsageIn, x_input_token: str = Header(default=''),
+                       x_turn_report_id: str = Header(default='')):
+    with tx() as conn:
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
+        try:
+            report_id = uuid.UUID(x_turn_report_id)
+        except ValueError:
+            raise bad_request('invalid_turn_report', 'Identificador de relatório inválido.')
+        security.rate_limit(f'turn-usage:{sid}', 30, 60)
+        turn.report_usage(conn, sid, report_id, body.via_relay, body.bytes)
+    return {'via_relay': body.via_relay}
 
 
 class WebRtcOfferIn(BaseModel):
@@ -423,8 +474,15 @@ def sessions_history(p: Principal = Depends(current_user)):
 
 
 class FeedbackIn(BaseModel):
-    rating: int = Field(ge=1, le=5)
+    rating: float = Field(ge=1, le=5)
     comment: str = Field(default='', max_length=1000)
+
+    @field_validator('rating')
+    @classmethod
+    def _half_step(cls, v: float) -> float:
+        if not math.isfinite(v) or round(v * 2) != v * 2:
+            raise ValueError('A nota deve ser de 1 a 5 em passos de 0,5.')
+        return round(v, 1)
 
 
 @router.get('/sessions/{sid}/feedback')
@@ -611,6 +669,74 @@ def reply(tid: uuid.UUID, body: SupportMessageIn, p: Principal = Depends(current
 
 
 # ----------------------------------------------------------------- ConsoleAgent
+class LeaseOperationIn(BaseModel):
+    session_id: uuid.UUID | None = None
+    reservation_id: uuid.UUID | None = None
+    job_running: bool = False
+
+
+class LeaseRenewalIn(BaseModel):
+    generation: int = Field(gt=0)
+    console_id: uuid.UUID
+    binding: str = Field(pattern=r'^[0-9a-f]{64}$')
+    operation: LeaseOperationIn
+
+
+@router.post('/agents/operational-leases/renew')
+def renew_operational_lease(body: LeaseRenewalIn, authorization: str = Header(default='')):
+    from ..services import operational_leases
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    with tx() as conn:
+        agent = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+    if not agent:
+        raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+    grant = operational_leases.renew_for_agent(agent['id'], body.model_dump(), body.operation.model_dump())
+    return {'operational_lease': grant}
+
+
+FLEET_ONLINE_SECONDS = 120  # o agente envia sinal a cada ~30 s
+
+
+@router.get('/agents/fleet')
+def agent_fleet(authorization: str = Header(default='')):
+    """Agentes e o PC de cada um, para o painel local do PC do agente (MEL-0097). Só com token de agente.
+    Devolve apenas nome, PC cadastrado, versão, estado e contagens: nunca credenciais, endereços nem dados de clientes."""
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    n = timeutil.now()
+    with tx() as conn:
+        me = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+        if not me:
+            raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+        rows = all_(conn, """select a.id, a.name, a.host_name, a.agent_version, a.status, a.last_heartbeat_at,
+                                    a.max_simultaneous_consoles,
+                                    (select count(*) from console_connection_configs c where c.agent_id=a.id) as consoles,
+                                    (select count(*) from console_connection_configs c
+                                      where c.agent_id=a.id and c.last_check_at >= %s
+                                        and coalesce((select s.status from console_health_samples s where s.console_id=c.console_id
+                                                       order by s.checked_at desc limit 1), 'offline') in ('online', 'degraded')) as consoles_online
+                               from console_agents a
+                              where not a.is_simulated
+                              order by a.created_at, a.name""", (n - timedelta(seconds=FLEET_ONLINE_SECONDS),))
+    agents = []
+    for r in rows:
+        beat = r['last_heartbeat_at']
+        if beat is None:
+            state = 'unknown'
+        elif r['status'] == 'online' and (n - beat).total_seconds() <= FLEET_ONLINE_SECONDS:
+            state = 'online'
+        else:
+            state = 'offline'
+        agents.append({'name': r['name'], 'host_name': r['host_name'], 'agent_version': r['agent_version'], 'status': state,
+                       'last_heartbeat_at': beat.isoformat() if beat else None, 'consoles': r['consoles'],
+                       'consoles_online': r['consoles_online'] if state == 'online' else 0,
+                       'max_simultaneous_consoles': r['max_simultaneous_consoles'], 'self': r['id'] == me['id']})
+    return {'agents': agents}
+
+
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
     consoles: list[dict] = []

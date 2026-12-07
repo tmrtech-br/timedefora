@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const longGameTitle = "Tom Clancy's Ghost Recon Wildlands Edição Especial";
-const longAltGameTitle = 'Horizon Forbidden West Complete Edition';
 const longConsole = 'TESTEPROPRIETARIO_CONSOLE_SEM_ESPACO_MUITO_LONGO_01';
 const longAltConsole = 'CONSOLE_SECUNDARIO_SEM_ESPACO_MUITO_LONGO_02';
 
@@ -96,8 +95,8 @@ async function openRecoveryRoom(page: Page) {
             console_id: 'console-1',
           },
           {
-            game_id: 'game-2',
-            title: longAltGameTitle,
+            game_id: 'game-1',
+            title: longGameTitle,
             starts_at: '2026-12-01T18:00:00Z',
             console: longAltConsole,
             console_id: 'console-2',
@@ -125,8 +124,9 @@ for (const viewport of [
       await openRecoveryRoom(page);
 
       const panel = page.getByRole('region', { name: 'Tivemos um problema técnico. Como prefere seguir?' });
-      const firstReschedule = panel.getByRole('button', { name: new RegExp(`Remarcar ${longGameTitle}`) });
-      const secondReschedule = panel.getByRole('button', { name: new RegExp(`Remarcar ${longAltGameTitle}`) });
+      const rescheduleButtons = panel.getByRole('button', { name: new RegExp(`Remarcar ${longGameTitle}`) });
+      const firstReschedule = rescheduleButtons.nth(0);
+      const secondReschedule = rescheduleButtons.nth(1);
       const refundButton = panel.getByRole('button', { name: /Prefiro o estorno de R\$\s*15 via Pix/ });
 
       await expect(firstReschedule).toBeVisible();

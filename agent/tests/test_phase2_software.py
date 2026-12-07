@@ -13,7 +13,7 @@ def test_configured_preset_is_reported_after_remb_and_reconnection(tmp_path, mon
     from consoleagent import webrtc
     summaries = []
 
-    async def collect(metrics, sender, link, family):
+    async def collect(metrics, sender, link, family, console_id=None, console_name=None):
         while True:
             await asyncio.sleep(.01)
             if metrics.encode_ms:

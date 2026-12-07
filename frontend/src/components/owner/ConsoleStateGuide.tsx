@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Bell, Gamepad2, Info, LayoutGrid, Moon, Newspaper, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
+import { Bell, Gamepad2, Home, Info, LayoutGrid, Moon, Newspaper, Search, Settings, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
 import { ModalShell } from '@/components/ui';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 
@@ -61,6 +61,37 @@ function MenuIllustration() {
   </figure>;
 }
 
+function Ps5MenuIllustration() {
+  return <figure className="csg-scene csg-menu csg-ps5" aria-label="Ilustração: tela inicial do PS5 na aba Jogos com Boas-vindas em destaque">
+    <div className="csg-ps5-topbar">
+      <div className="csg-ps5-nav" aria-label="Abas da tela inicial do PS5">
+        <span className="csg-ps5-tab active">Jogos</span>
+        <span className="csg-ps5-tab">Mídia</span>
+      </div>
+      <div className="csg-ps5-status">
+        <Search size={14} aria-hidden />
+        <Settings size={14} aria-hidden />
+        <span className="csg-profile"><span className="csg-avatar">TF</span><span><b>Time de Fora</b><small><i /> Online</small></span></span>
+        <span className="csg-clock">20:34</span>
+      </div>
+    </div>
+    <div className="csg-ps5-tiles">
+      <div className="csg-tile csg-welcome"><Home size={26} aria-hidden /><span>Boas-vindas</span></div>
+      <div className="csg-tile csg-store"><ShoppingBag size={22} aria-hidden /></div>
+      {DEMO_GAMES.map((g, i) => <div key={g.name} className={`csg-tile csg-game${i >= 2 ? ' csg-ps5-extra' : ''}`} style={{ background: g.art }}>
+        <span className="csg-glyph" aria-hidden>{g.glyph}</span><b>{g.name}</b></div>)}
+      <div className="csg-tile csg-library"><LayoutGrid size={20} aria-hidden /></div>
+    </div>
+    <div className="csg-feed-title"><b>Boas-vindas</b><small>Tela inicial na aba Jogos</small></div>
+    <div className="csg-ps5-widgets">
+      <div><span className="csg-ps5-whead"><Users size={13} aria-hidden /><b>Amigos</b></span><p>3 conectados agora</p><i style={{ background: DEMO_GAMES[3].art }} /></div>
+      <div><span className="csg-ps5-whead"><Gamepad2 size={13} aria-hidden /><b>Último jogo</b></span><p>{DEMO_GAMES[0].name}</p><i style={{ background: DEMO_GAMES[0].art }} /></div>
+      <div><span className="csg-ps5-whead"><Trophy size={13} aria-hidden /><b>Troféus</b></span><p>{DEMO_GAMES[1].name}</p><i style={{ background: DEMO_GAMES[1].art }} /></div>
+    </div>
+    <figcaption>A aba <b>Jogos</b> com o quadro <b>Boas-vindas</b> (o primeiro à esquerda) em destaque e o perfil <b>Online</b>.</figcaption>
+  </figure>;
+}
+
 const REST_STEPS = [
   { title: 'Ative a Reprodução Remota', text: 'Configurações › Configurações da conexão de Reprodução Remota › marque “Ativar Reprodução Remota”.' },
   { title: 'Deixe o console ligar pela rede', text: 'Configurações › Configurações de economia de energia › Definir recursos disponíveis no modo de repouso › marque “Permanecer conectado à Internet” e “Ativar a ligação do sistema PS4 pela rede”.' },
@@ -75,15 +106,33 @@ const MENU_STEPS = [
   { title: 'Selecione “Novidades”', text: 'Na tela inicial, aperte ← até o quadro Novidades (o primeiro à esquerda) ficar em destaque.' },
   { title: 'Deixe o controle parado', text: 'Não abra menus nem jogos: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
 ];
+const REST_STEPS_PS5 = [
+  { title: 'Ative o Uso remoto', text: 'Configurações › Sistema › Uso remoto › marque “Habilitar Uso remoto”.' },
+  { title: 'Deixe o console ligar pela rede', text: 'Configurações › Sistema › Economia de energia › Recursos disponíveis no modo de repouso › ative “Continuar conectado à Internet” e “Habilitar opção de ligar o PS5 a partir da rede”.' },
+  { title: 'Ative o compartilhamento do console', text: 'Configurações › Usuários e contas › Outro › Compartilhamento do console e jogo offline › Habilitar (com a conta PSN vinculada no cadastro).' },
+  { title: 'Entre no modo de repouso', text: 'Aperte o botão PS uma vez para abrir a Central de Controle › Energia › “Entrar no modo de repouso”. Espere a luz ficar laranja.' },
+  { title: 'Não desligue da tomada', text: 'Nunca use “Desligar o PS5”: com o console desligado (luz apagada) o sistema não consegue acordá-lo.' },
+];
+const MENU_STEPS_PS5 = [
+  { title: 'Ligue e entre no perfil', text: 'Ligue o PS5 e entre no perfil da conta PSN vinculada ao cadastro.' },
+  { title: 'Deixe o perfil Online', text: 'Na tela inicial (aba Jogos), abra o seu Perfil no topo › Status online › Online. Não use “Aparecer offline”.' },
+  { title: 'Abra o jogo uma vez', text: 'Abra o jogo cadastrado, volte à tela inicial (segure o botão PS enquanto o jogo estiver aberto) e aperte Options sobre o jogo › “Fechar jogo”. Ele passa a ser o primeiro da aba Jogos.' },
+  { title: 'Selecione “Boas-vindas”', text: 'Já na tela inicial (aba Jogos), aperte ← até o quadro “Boas-vindas” (o primeiro à esquerda) ficar em destaque. Não aperte o botão PS estando na tela inicial, pois ele abre a Central de Controle.' },
+  { title: 'Deixe o controle parado', text: 'Com a tela inicial limpa (sem a Central de Controle nem menus abertos), deixe o controle parado: o sistema assume dali, abre o jogo do aluguel e confirma pelo próprio console.' },
+];
 
-/** Botão + janela que mostra como o console deve ficar (em repouso ou no menu Novidades) e o passo a passo. */
-export default function ConsoleStateGuide({ label = 'Como deixar o console', acknowledged, onAcknowledge }: {
-  label?: string; acknowledged?: boolean; onAcknowledge?: (value: boolean) => void;
+/** Botão + janela que mostra como o console deve ficar (em repouso ou na tela inicial) e o passo a passo. */
+export default function ConsoleStateGuide({ label = 'Como deixar o console', acknowledged, onAcknowledge, platformCode }: {
+  label?: string; acknowledged?: boolean; onAcknowledge?: (value: boolean) => void; platformCode?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'rest' | 'menu'>('rest');
   const [checked, setChecked] = useState(false);
-  const steps = tab === 'rest' ? REST_STEPS : MENU_STEPS;
+  const isPs5 = platformCode?.toUpperCase() === 'PS5';
+  const menuName = isPs5 ? 'Boas-vindas' : 'Novidades';
+  const steps = tab === 'rest'
+    ? (isPs5 ? REST_STEPS_PS5 : REST_STEPS)
+    : (isPs5 ? MENU_STEPS_PS5 : MENU_STEPS);
   function openGuide() {
     setChecked(false);
     setOpen(true);
@@ -104,10 +153,11 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
         <p className="small muted" style={{ margin: 0 }}>O sistema funciona com o console em uma destas duas situações. Escolha uma e siga o passo a passo.</p>
         <div className="csg-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'rest'} onClick={() => setTab('rest')}><Moon size={16} aria-hidden /> Em repouso <small>recomendado</small></button>
-          <button type="button" role="tab" aria-selected={tab === 'menu'} onClick={() => setTab('menu')}><Newspaper size={16} aria-hidden /> Menu “Novidades”</button>
+          <button type="button" role="tab" aria-selected={tab === 'menu'} onClick={() => setTab('menu')}>
+            {isPs5 ? <Home size={16} aria-hidden /> : <Newspaper size={16} aria-hidden />} Menu “{menuName}”</button>
         </div>
-        <div className="csg-body" key={tab}>
-          {tab === 'rest' ? <RestIllustration /> : <MenuIllustration />}
+        <div className="csg-body" key={`${tab}-${isPs5 ? 'ps5' : 'ps4'}`}>
+          {tab === 'rest' ? <RestIllustration /> : isPs5 ? <Ps5MenuIllustration /> : <MenuIllustration />}
           <ol className="csg-steps">{steps.map((s, i) => <li key={s.title} style={{ animationDelay: `${i * 70}ms` }}>
             <span>{i + 1}</span><div><b>{s.title}</b><p>{s.text}</p></div></li>)}</ol>
         </div>
@@ -115,7 +165,7 @@ export default function ConsoleStateGuide({ label = 'Como deixar o console', ack
           <label className={`${switchStyles.switchRow} owner-switch-row`}>
             <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={checked}
               onChange={(e) => setChecked(e.target.checked)} />
-            Li e entendi como o console deve ficar (em repouso ou no menu “Novidades”)</label>
+            Li e entendi como o console deve ficar (em repouso ou no menu “{menuName}”)</label>
           <button type="button" className="btn primary" disabled={!checked} onClick={confirmGuide}>Entendi, reconhecer jogos</button>
         </div>}
       </div>

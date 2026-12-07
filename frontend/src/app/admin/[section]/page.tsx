@@ -13,12 +13,13 @@ import OwnerReviews from '@/components/admin/OwnerReviews';
 import OwnerPayouts from '@/components/admin/OwnerPayouts';
 import Pricing from '@/components/admin/Pricing';
 import AdminScripts from '@/components/admin/AdminScripts';
+import AiConfig from '@/components/admin/AiConfig';
 import PaymentLab from '@/components/admin/PaymentLab';
 import { Alert } from '@/components/ui';
 
 const MAP: Record<string, React.ComponentType> = { consoles: Consoles, jogos: Games, agenda: Agenda, agentes: Agents, precos: Pricing, filas: Queues,
   reservas: Reservations, sessoes: Sessions, transmissoes: Channels, financeiro: Finance, usuarios: Users, notificacoes: Notifications,
-  suporte: Support, avaliacoes: Feedback, lgpd: Lgpd, auditoria: Audit, parametros: Params, aprovacoes: OwnerReviews, repasses: OwnerPayouts, configuracoes: Settings, roteiros: AdminScripts, 'simulador-pagamentos': PaymentLab };
+  suporte: Support, avaliacoes: Feedback, lgpd: Lgpd, auditoria: Audit, parametros: Params, aprovacoes: OwnerReviews, repasses: OwnerPayouts, configuracoes: Settings, roteiros: AdminScripts, 'simulador-pagamentos': PaymentLab, ia: AiConfig };
 
 export default function Section() {
   const { section } = useParams<{ section: string }>();

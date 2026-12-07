@@ -76,6 +76,8 @@ T = {  # code: (subject/title, text, include_email)
     'reservation_cancelled': ('Reserva cancelada', 'A reserva {codigo} foi cancelada. Se houve pagamento, o reembolso foi solicitado.', True),
     'schedule_changed': ('Alteração na sua reserva', 'A reserva {codigo} foi alterada pela operação. Motivo: {motivo}. Acompanhe: {link}', True),
     'needs_resolution': ('Pagamento recebido após expiração', 'Recebemos o pagamento da reserva {codigo} após a expiração e o horário não estava mais disponível. Iniciamos o reembolso automático; você pode fazer uma nova reserva.', True),
+    'profile_rejected': ('Proposta de perfil recusada (versão {versao})',
+        'Motivo da recusa: {motivo}. Ajuste o perfil e envie uma nova proposta: {link}', True),
     'profile_adequacy_expired': ('Reserva aguardando análise da equipe',
         'O prazo de adequação do aparelho da reserva {codigo} encerrou. A equipe analisará a disponibilidade e os próximos passos. Nenhum reembolso foi iniciado automaticamente.', True),
     'refund_completed': ('Reembolso processado', 'O reembolso de {valor} referente à reserva {codigo} foi processado.', True),
@@ -120,6 +122,8 @@ def base(conn) -> None:
     conn.execute((MIGRATIONS_DIR / '049_emails_tema_claro.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '066_email_incidente.sql').read_text(encoding='utf-8'))
     conn.execute((MIGRATIONS_DIR / '069_email_alteracao_jogo.sql').read_text(encoding='utf-8'))
+    conn.execute((MIGRATIONS_DIR / '072_console_profile_rejection.sql').read_text(encoding='utf-8')
+                 .split('-- Template visual (também usado pelo seed).', 1)[1])
 
 
 def admin(conn) -> None:
@@ -181,7 +185,7 @@ def demo(conn) -> None:
                                                       'message': 'Validação SIMULADA no seed de demonstração.'})
         conn.execute('update consoles set is_published=true where id=%s', (c['id'],))
     for slug, title, plat, genres, img, desc, short, console_code, rank in DEMO_GAMES:
-        g = one(conn, 'select id from games where slug=%s', (slug,))
+        g = one(conn, 'select id, is_coming_soon from games where slug=%s', (slug,))
         if not g:
             g = insert(conn, 'games', {'slug': slug, 'title': title, 'short_description': short, 'description': desc,
                                        'cover_url': img, 'banner_url': '/assets/hero-characters.webp' if slug == 'gta-vi' else img,
@@ -195,13 +199,20 @@ def demo(conn) -> None:
                 gid = one(conn, '''insert into genres(slug, name) values (%s,%s) on conflict (slug) do update set name=genres.name returning id''',
                           (gn.lower().replace(' ', '-'), gn))['id']
                 conn.execute('insert into game_genres(game_id, genre_id) values (%s,%s) on conflict do nothing', (g['id'], gid))
+        elif g['is_coming_soon']:
+            conn.execute("update games set is_coming_soon=false, status='published', is_demo=true, "
+                         "featured_manual=%s, featured_rank=%s, banner_url=%s where id=%s",
+                         (slug == 'gta-vi', rank, '/assets/hero-characters.webp' if slug == 'gta-vi' else img, g['id']))
+            pl = one(conn, 'select id from platforms where code=%s', (plat,))
+            if not one(conn, 'select 1 from game_platforms where game_id=%s and platform_id=%s', (g['id'], pl['id'])):
+                insert(conn, 'game_platforms', {'game_id': g['id'], 'platform_id': pl['id']})
         c = one(conn, 'select id from consoles where code=%s', (console_code,))
-        # Janelas diárias 08:00–23:59 (Fortaleza) por 7 dias a partir de hoje
+        # Janelas diárias 00:00–24:00 (Fortaleza) por 7 dias a partir de hoje (inclui madrugada)
         today = timeutil.local(n).date()
         for d in range(0, 7):
             day = today + timedelta(days=d)
-            s = datetime.combine(day, time(8, 0), tzinfo=timeutil.TZ)
-            e = datetime.combine(day, time(23, 59), tzinfo=timeutil.TZ)
+            s = datetime.combine(day, time(0, 0), tzinfo=timeutil.TZ)
+            e = datetime.combine(day + timedelta(days=1), time(0, 0), tzinfo=timeutil.TZ)
             if d == 0 and n > s:
                 s = timeutil.local(n).replace(second=0, microsecond=0)
             if not one(conn, "select 1 from console_game_assignments where console_id=%s and status='active' and starts_at < %s and ends_at > %s", (c['id'], e, s)):

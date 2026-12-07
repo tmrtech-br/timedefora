@@ -34,6 +34,8 @@ const POWER: { key: string; title: string; desc: string }[] = [
 
 /** Cadastro de jogos. */
 const GAMES: { key: string; title: string; desc: string }[] = [
+  { key: 'catalog_ratings_enabled', title: 'Média de avaliações no catálogo',
+    desc: 'Ligado (padrão): exibe a média de estrelas por jogo e proprietário nos cards do catálogo e na página do jogo (5 estrelas até 10 avaliações válidas; média real a partir da 11ª). Desligado: oculta as notas no catálogo.' },
   { key: 'game_image_rights_enabled', title: 'Direitos de imagem e licença comercial dos jogos',
     desc: 'Ligado: o cadastro de jogo (equipe e proprietário) exibe "Trailer licenciado", "Direitos de imagem / observações" e o licenciamento comercial, e a venda só é liberada com a licença autorizada. Desligado (padrão): esses campos ficam ocultos e a venda não exige licença.' },
   { key: 'owner_sale_email_enabled', title: 'E-mail ao proprietário a cada venda concluída',

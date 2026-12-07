@@ -135,7 +135,7 @@ export default function Agenda() {
             <DateFilter label="Dia" value={day} onChange={(value) => { if (value) setDay(value); }} />
             <button className="btn" onClick={() => setDay(new Date(to.getTime() + 3 * 3600e3).toISOString().slice(0, 10))} aria-label="Próximo dia">›</button></div></div>
         <div className="cal2-legend">
-          <span><i className="assignment" />Jogo vinculado (faixa de cima: qual jogo o console oferece)</span>
+          <span><i className="assignment" />Jogos vinculados (faixas de cima: jogos que o console oferece)</span>
           <span><i className="reservation" />Reserva paga (faixas de baixo)</span>
           <span><i className="reservation pending" />Aguardando pagamento</span>
           <span><i className="reservation cancel-req" />Cancelamento solicitado</span>
@@ -149,7 +149,8 @@ export default function Agenda() {
             // Altura fixa das 5 primeiras linhas: acima disso a lista ganha barra de rolagem própria.
             const rows = (cal.data?.consoles ?? []).map((c) => {
               const lanes = laneOf(cal.data!.events.filter((e) => e.console_id === c.id && e.kind === 'reservation'));
-              return 30 + Math.max(1, ...Array.from(lanes.values()).map((x) => x + 1)) * 24;
+              const offers = laneOf(cal.data!.events.filter((e) => e.console_id === c.id && e.kind === 'assignment'));
+              return Math.max(1, offers.size ? Math.max(...offers.values()) + 1 : 1) * 24 + 6 + Math.max(1, ...Array.from(lanes.values()).map((x) => x + 1)) * 24;
             });
             const limit = rows.length > 5 ? rows.slice(0, 5).reduce((a, h) => a + h + 8, 0) : undefined;
             return <div className="cal2-scroll" role="region" aria-label="Consoles no calendário do dia" tabIndex={limit ? 0 : undefined}
@@ -157,17 +158,19 @@ export default function Agenda() {
           {(cal.data?.consoles ?? []).map((c) => {
             const evs = cal.data!.events.filter((e) => e.console_id === c.id);
             const lanes = laneOf(evs.filter((e) => e.kind === 'reservation'));
+            const offers = laneOf(evs.filter((e) => e.kind === 'assignment'));
+            const offerHeight = Math.max(1, ...Array.from(offers.values()).map((x) => x + 1)) * 24 + 6;
             const nLanes = Math.max(1, ...Array.from(lanes.values()).map((x) => x + 1));
             return (
               <div key={c.id} className="cal2-row">
                 <div className="cal2-name">{c.name}<small>{c.code}{!c.is_published ? ' · não publicado' : ''}</small></div>
-                <div className="cal2-track" role="list" aria-label={`Agenda de ${c.name}`} style={{ height: 30 + nLanes * 24 }}>
+                <div className="cal2-track" role="list" aria-label={`Agenda de ${c.name}`} style={{ height: offerHeight + nLanes * 24 }}>
                   {evs.map((e) => {
                     const left = pct(e.starts_at), width = Math.max(0.5, pct(e.ends_at) - left);
                     const range = `${time(e.starts_at)}–${time(e.ends_at)}`;
                     const tip = `${KIND_LABEL[e.kind]}: ${e.title} · ${range} (${minutesLabel(mins(e.starts_at, e.ends_at))})${e.status ? ' · ' + (RES_STATUS[e.status] || e.status) : ''}${e.cancel_requested ? ' · cancelamento solicitado' : ''}`;
                     const extra = e.kind === 'reservation' ? `${e.status === 'pending_payment' ? ' pending' : ''}${e.cancel_requested ? ' cancel-req' : ''}${['completed', 'no_show'].includes(e.status || '') ? ' past' : ''}` : '';
-                    const top = e.kind === 'reservation' ? { top: 27 + (lanes.get(e.id) || 0) * 24 } : {};
+                    const top = e.kind === 'reservation' ? { top: offerHeight - 3 + (lanes.get(e.id) || 0) * 24 } : e.kind === 'assignment' ? { top: 3 + (offers.get(e.id) || 0) * 24 } : {};
                     return <span key={e.kind + e.id} role="listitem" className={`cal2-ev ${e.kind}${extra}`} style={{ left: `${left}%`, width: `${width}%`, ...top }} title={tip} aria-label={tip}>
                       {width > 7 ? `${e.title} · ${range}` : width > 3 ? e.title : ''}</span>;
                   })}

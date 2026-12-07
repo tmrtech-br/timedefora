@@ -2,11 +2,61 @@
 from datetime import timedelta
 
 from ..core import timeutil
-from . import scheduling
+from . import game_offerings, scheduling
 from .settings_store import disabled_platforms, get_settings
 
 STATUS_LABEL = {'available': 'Disponível', 'in_use': 'Em uso', 'queue_open': 'Fila aberta', 'scheduled': 'Agendado',
                 'unavailable': 'Indisponível', 'maintenance': 'Manutenção', 'closed': 'Encerrado'}
+MIN_REVIEWS_FOR_REAL_AVG = 11
+
+
+def ratings_by_game_owner(conn, game_ids: list) -> dict[tuple[str, str | None], tuple[int, float]]:
+    """Busca em lote (1 consulta) a contagem e a média real de avaliações visíveis por (jogo, proprietário)."""
+    if not game_ids:
+        return {}
+    rows = conn.execute(
+        """select r.game_id::text as game_id,
+                  c.owner_user_id::text as owner_user_id,
+                  count(*)::int as count,
+                  avg(f.rating)::float as avg_rating
+           from session_feedback f
+           join game_sessions s on s.id = f.session_id
+           join reservations r on r.id = s.reservation_id
+           join consoles c on c.id = s.console_id
+           where f.hidden_at is null
+             and r.game_id = any(%s::uuid[])
+           group by r.game_id, c.owner_user_id""",
+        (game_ids,),
+    ).fetchall()
+    return {(row['game_id'], row['owner_user_id']): (int(row['count']), float(row['avg_rating'])) for row in rows}
+
+
+def _effective_rating(count: int, real_avg: float) -> float:
+    return 5.0 if count < MIN_REVIEWS_FOR_REAL_AVG else round(real_avg, 1)
+
+
+def game_rating_summary(consoles: list[dict], game_id: str, ratings_map: dict, owner_filter: str = '') -> tuple[float, int]:
+    """Calcula a nota exibida no card a partir das médias por (jogo, proprietário).
+    Quando há filtro de proprietário ativo, usa apenas os consoles dele.
+    Quando o card reúne vários proprietários, calcula a média simples das notas efetivas de cada proprietário."""
+    pool = consoles
+    if owner_filter.strip():
+        target = owner_filter.strip().lower()
+        matched = [c for c in consoles if (scheduling.console_owner_label(c) or '').lower() == target]
+        if matched:
+            pool = matched
+    owners = list(dict.fromkeys(str(c['owner_user_id']) if c.get('owner_user_id') is not None else None for c in pool))
+    if not owners:
+        return 5.0, 0
+    effs: list[float] = []
+    total_count = 0
+    for oid in owners:
+        cnt, avg = ratings_map.get((str(game_id), oid), (0, 5.0))
+        effs.append(_effective_rating(cnt, avg))
+        total_count += cnt
+    if len(effs) == 1:
+        return effs[0], total_count
+    return round(sum(effs) / len(effs), 1), total_count
 
 
 def platform_labels(conn, game_id) -> list[dict]:
@@ -19,11 +69,13 @@ def genre_labels(conn, game_id) -> list[str]:
                                                where gg.game_id=%s order by g.name''', (game_id,)).fetchall()]
 
 
-def game_live(conn, game: dict) -> dict:
+def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
+              owner_filter: str = '') -> dict:
     """Status, fila e estimativa calculados a partir de dados reais."""
     n = timeutil.now()
     if game['status'] != 'published' or game['deleted_at']:
-        return {'status': 'closed', 'status_label': STATUS_LABEL['closed'], 'queue_size': 0, 'estimated_wait_minutes': None}
+        return {'status': 'closed', 'status_label': STATUS_LABEL['closed'], 'queue_size': 0, 'estimated_wait_minutes': None,
+                'owner_label': None, 'rating': None, 'rating_count': None}
     consoles = scheduling.eligible_consoles(conn, game['id'])
     queue_size = 0
     playing = False
@@ -34,7 +86,8 @@ def game_live(conn, game: dict) -> dict:
         queue_size += q['waiting'] + q['playing']
         playing = playing or q['playing'] > 0
     offers = scheduling.offered_minutes(conn, game)
-    rate = get_settings(conn)['booking_rate_cents_per_minute']
+    st = get_settings(conn)
+    rate = st['booking_rate_cents_per_minute']
     if rate and any(c['owner_user_id'] is None for c in consoles):
         offers = [{'minutes': 1, 'price_cents': rate}]
     wait = None
@@ -59,9 +112,17 @@ def game_live(conn, game: dict) -> dict:
         key = 'in_use'
     else:
         key = 'queue_open'
+    show_ratings = bool(st.get('catalog_ratings_enabled', True)) if ratings_enabled is None else ratings_enabled
+    if show_ratings and not game.get('is_coming_soon'):
+        rmap = ratings_map if ratings_map is not None else ratings_by_game_owner(conn, [game['id']])
+        rating, rating_count = game_rating_summary(consoles, str(game['id']), rmap, owner_filter=owner_filter)
+    else:
+        rating, rating_count = None, None
     return {'status': key, 'status_label': STATUS_LABEL[key], 'queue_size': queue_size, 'estimated_wait_minutes': wait,
             'next_start_at': start.isoformat() if start else None,
-            'starting_price_cents': min((o['price_cents'] for o in offers), default=None)}
+            'starting_price_cents': min((o['price_cents'] for o in offers), default=None),
+            'owner_label': scheduling.game_owner_label(consoles),
+            'rating': rating, 'rating_count': rating_count}
 
 
 def popularity(conn, days: int, metric: str) -> dict:
@@ -78,8 +139,9 @@ def popularity(conn, days: int, metric: str) -> dict:
     return {str(r['game_id']): float(r['v'] or 0) for r in conn.execute(q, (since,)).fetchall()}
 
 
-def card(conn, g: dict) -> dict:
-    live = game_live(conn, g)
+def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
+         owner_filter: str = '') -> dict:
+    live = game_live(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter)
     plats = platform_labels(conn, g['id'])
     return {'id': str(g['id']), 'slug': g['slug'], 'title': g['title'], 'cover_url': g['cover_url'],
             'banner_url': g['banner_url'], 'short_description': g['short_description'],
@@ -87,7 +149,7 @@ def card(conn, g: dict) -> dict:
             'genres': genre_labels(conn, g['id']), 'release_date': g['release_date'].isoformat() if g['release_date'] else None,
             'is_demo': g['is_demo'], **live,
             **({'status': 'coming_soon', 'status_label': 'Em breve', 'queue_size': 0, 'estimated_wait_minutes': None,
-                'next_start_at': None} if g.get('is_coming_soon') else {}),
+                'next_start_at': None, 'owner_label': None, 'rating': None, 'rating_count': None} if g.get('is_coming_soon') else {}),
             'coming_soon': bool(g.get('is_coming_soon'))}
 
 
@@ -96,10 +158,69 @@ PLATFORM_ON = """(not exists (select 1 from game_platforms gp where gp.game_id=g
                               where gp.game_id=games.id and not (pl.code = any(%s))))"""
 
 
-def published_games(conn) -> list[dict]:
+def visible_sql() -> str:
+    # Só o reconhecimento controla a visibilidade. Publicação e estado operacional
+    # continuam sendo requisitos de venda em eligible_consoles.
+    return f"""(not exists (select 1 from console_game_assignments a join consoles c on c.id=a.console_id
+                           where a.game_id=games.id and a.status in ('active','pending_review')
+                             and a.ends_at>clock_timestamp() and c.deleted_at is null)
+                or exists (select 1 from console_game_assignments a join consoles c on c.id=a.console_id
+                           where a.game_id=games.id and a.status in ('active','pending_review') and a.ends_at>clock_timestamp()
+                             and c.deleted_at is null
+                             and {game_offerings.recognized_sql()}))"""
+
+
+def registered_owners(conn) -> list[str]:
+    """Nomes públicos de todos os proprietários cadastrados (sem e-mail, documento ou ID interno)."""
+    rows = conn.execute(
+        """select btrim(u.username) as username
+           from users u
+           join role_assignments ra on ra.user_id = u.id and ra.revoked_at is null
+           join roles r on r.id = ra.role_id and r.code = 'owner'
+           where u.deleted_at is null
+             and u.status = 'active'
+             and nullif(btrim(u.username), '') is not null
+           group by btrim(u.username)
+           order by lower(btrim(u.username)), btrim(u.username)"""
+    ).fetchall()
+    return [r['username'] for r in rows]
+
+
+def published_games(conn, owner: str = '') -> list[dict]:
     """Jogos publicados, exceto os que só existem em plataformas desligadas nos Parâmetros."""
-    return conn.execute(f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} "
-                        "order by is_coming_soon, featured_rank nulls last, title", (disabled_platforms(conn),)).fetchall()
+    off = disabled_platforms(conn)
+    owner_q = owner.strip()
+    owner_sql = ''
+    params: list = [off]
+    if owner_q:
+        owner_sql = f""" and not coalesce(is_coming_soon, false)
+            and exists (
+                select 1
+                from console_game_assignments a
+                join consoles c on c.id = a.console_id
+                join users u on u.id = c.owner_user_id
+                where a.game_id = games.id
+                  and a.status = 'active'
+                  and a.ends_at > %s
+                  and {game_offerings.recognized_sql()}
+                  and c.deleted_at is null
+                  and c.is_published
+                  and not exists (select 1 from platforms pl where pl.id = c.platform_id and pl.code = any(%s))
+                  and u.deleted_at is null
+                  and u.status = 'active'
+                  and lower(btrim(u.username)) = lower(%s)
+                  and exists (
+                      select 1 from role_assignments ra
+                      join roles r on r.id = ra.role_id
+                      where ra.user_id = u.id and ra.revoked_at is null and r.code = 'owner'
+                  )
+            )"""
+        params.extend([timeutil.now(), off, owner_q])
+    return conn.execute(
+        f"select * from games where status='published' and deleted_at is null and {PLATFORM_ON} and {visible_sql()}{owner_sql} "
+        "order by is_coming_soon, featured_rank nulls last, title",
+        params,
+    ).fetchall()
 
 
 def featured(conn, games: list[dict]) -> tuple[dict | None, str]:

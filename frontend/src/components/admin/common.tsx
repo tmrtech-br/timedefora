@@ -21,6 +21,8 @@ export const FIELD_LABELS: Record<string, string> = {
   is_coming_soon: 'Em breve (vitrine)', genres: 'Gêneros',
   internal_host: 'IP ou nome de rede do console', console_identifier: 'Identificação do console',
   date_from: 'Data inicial', date_to: 'Data final', amount_cents: 'Valor',
+  endpoint: 'Endpoint', system_prompt: 'Prompt de sistema', api_key: 'Chave de API',
+  retention_days: 'Retenção de conversas', daily_message_limit: 'Limite diário por usuário',
 };
 
 /** Validação no navegador: interrompe a ação com uma mensagem clara (exibida pelo useAction). */

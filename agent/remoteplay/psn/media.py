@@ -19,8 +19,19 @@ PS4_RESOLUTIONS = ('360p', '540p', '720p')
 DEFAULT_PSN_KBPS = int(Quality.MEDIUM)          # 6 Mbps: equilíbrio para a subida doméstica da casa do console
 
 
-def stream_options(resolution: str | None, fps, bitrate_kbps) -> dict:
+class MediaNegotiationError(RemotePlaySessionError):
+    """Falha de abertura da mídia; permite repetir com perfil conservador."""
+
+
+def stream_options(resolution: str | None, fps, bitrate_kbps, *, platform='PS4', ps5_1080p=False,
+                   ps5_720p_high=False) -> dict:
     """Converte o cadastro do console nos parâmetros aceitos pelo PS4 (720p no máximo no PS4 comum)."""
+    if platform == 'PS5':
+        if ps5_1080p is True:
+            return {'resolution': '1080p', 'fps': 30, 'quality': 'very_high'}
+        return {'resolution': '720p', 'fps': 30, 'quality': 'high' if ps5_720p_high is True else 'medium'}
+    if platform != 'PS4':
+        raise ValueError('Plataforma de mídia inválida.')
     res = str(resolution or '720p').lower()
     res = res if res in PS4_RESOLUTIONS else '720p'
     try:
@@ -40,51 +51,101 @@ def stream_options(resolution: str | None, fps, bitrate_kbps) -> dict:
 class _MediaTransport:
     def __init__(self, transport):
         self._transport = transport
-        self._loop = asyncio.get_running_loop()
+        self._closed = False
+
+    def is_closing(self):
+        return self._closed or self._transport is None or self._transport.is_closing()
+
+    def get_extra_info(self, name, default=None):
+        if self._transport is None:
+            return default
+        return self._transport.get_extra_info(name, default)
 
     def sendto(self, data, endpoint):
-        self._loop.call_soon_threadsafe(self._transport.sendto, data, endpoint)
+        # Protocol.on_loop já executa no loop dono. O envio e suas exceções
+        # precisam concluir antes de devolver o controle ao protocolo.
+        if self.is_closing():
+            raise ConnectionError('Transporte de mídia PSN fechado.')
+        self._transport.sendto(data, endpoint)
 
     def close(self):
         # O contexto STUN/PSN é dono do socket.
-        pass
+        self._closed = True
 
 
 @asynccontextmanager
 async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receiver, *,
-                         resolution='720p', fps=30, quality='medium', timeout=10):
-    # A sessão de vídeo pode começar mesmo quando o PS4 não manda o ID pelo controle.
+                         resolution='720p', fps=30, quality='medium', timeout=10, platform='PS4', progress=None):
+    if platform not in ('PS4', 'PS5'):
+        raise ValueError('Plataforma de mídia inválida.')
+    if platform == 'PS5':
+        # Apenas as entradas explícitas das chaves locais (1080p ou 720p alta) são aceitas.
+        options = stream_options(None, None, None, platform='PS5', ps5_1080p=resolution == '1080p',
+                                 ps5_720p_high=quality == 'high')
+        resolution, fps, quality = options['resolution'], options['fps'], options['quality']
+    # PS4 e PS5 usam o mesmo substituto quando o controle não fornece um ID válido.
     if not identifier:
         identifier = str(int(time.monotonic())).encode() + base64.b64encode(secrets.token_bytes(48))
     endpoint = selected['addr'], selected['port']
     session = Session(endpoint[0], {}, loop=asyncio.get_running_loop(), receiver=receiver,
                       resolution=resolution, fps=fps, quality=quality, codec='h264')
-    respond = control_probe_responder(udp, own, remote, selected)
+    executor = session._thread_executor
+    transport = _MediaTransport(udp.transport)
 
     async def receive():
-        while not session.is_stopped:
-            data, source = await udp.receive_peer_packet()
-            if source != endpoint or not data:
-                continue
-            if len(data) == 88 and data[:4] in (REQUEST, RESPONSE):
-                respond(data, source)
-            else:
-                session.stream.handle(data)
+        try:
+            while not session.is_stopped:
+                # O dispatcher STUN recebe connection_lost, não o Protocol de
+                # mídia. Sua fila pode continuar vazia após a perda do socket.
+                if transport.is_closing():
+                    raise ConnectionError('Transporte de mídia PSN fechado.')
+                try:
+                    data, source = await asyncio.wait_for(udp.receive_peer_packet(), .25)
+                except TimeoutError:
+                    continue
+                if session.is_stopped:
+                    return
+                if source != endpoint or not data:
+                    continue
+                if len(data) == 88 and data[:4] in (REQUEST, RESPONSE):
+                    respond(data, source)
+                else:
+                    session.stream.handle(data)
+        except Exception:
+            # Não expor payloads ou detalhes de socket no diagnóstico público.
+            session.error = 'Queda de conexão Remote Play: transporte de mídia PSN indisponível.'
+            session.stop()
 
     reader = None
     try:
-        await session.start_negotiated_stream(_MediaTransport(udp.transport), endpoint, cipher, identifier)
+        respond = control_probe_responder(udp, own, remote, selected)
+        kwargs = {'host_type': platform} if platform == 'PS5' else {}
+        await session.start_negotiated_stream(transport, endpoint, cipher, identifier, **kwargs)
         reader = asyncio.create_task(receive())
         async with asyncio.timeout(timeout):
             while receiver.latest_video is None:
                 if session.is_stopped or reader.done():
-                    raise RemotePlaySessionError(session.error or 'O canal de mídia foi encerrado.')
+                    raise MediaNegotiationError(session.error or 'O canal de mídia foi encerrado.')
                 await asyncio.sleep(0.05)
+            if platform == 'PS5':
+                if progress:
+                    progress('media_video', 'Vídeo H.264 decodificado.')
+                while not receiver.audio_snapshot():
+                    if session.is_stopped or reader.done():
+                        raise MediaNegotiationError('Canal encerrado antes do áudio.')
+                    await asyncio.sleep(0.05)
+                if progress:
+                    progress('media_audio', 'Áudio decodificado recebido.')
         yield session
     except TimeoutError as exc:
-        raise RemotePlaySessionError('Nenhum quadro foi decodificado pelo canal de mídia dentro do prazo.') from exc
+        message = ('Vídeo e áudio não foram decodificados dentro do prazo.' if platform == 'PS5'
+                   else 'Nenhum quadro foi decodificado pelo canal de mídia dentro do prazo.')
+        raise MediaNegotiationError(message) from exc
     finally:
         if reader:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
         session.stop()
+        transport.close()
+        # Workers podem aguardar Protocol.on_loop: nunca fazer join no loop dono.
+        await asyncio.to_thread(executor.shutdown, wait=True)

@@ -1,4 +1,5 @@
 """Configuração por variáveis de ambiente. Nenhum segredo tem valor padrão de produção."""
+import ipaddress
 import os
 from dataclasses import dataclass, field
 
@@ -22,6 +23,23 @@ def _json_list(name: str, default: list) -> list:
     return v
 
 
+def _trusted_proxy_ips(raw: str) -> list[str]:
+    """Extrai IPs/CIDRs explícitos de proxies confiáveis, ignorando curingas e entradas inválidas."""
+    result: list[str] = []
+    for part in raw.split(','):
+        token = part.strip()
+        if not token or '*' in token:
+            continue
+        try:
+            net = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            continue
+        if net.prefixlen == 0:
+            continue
+        result.append(str(net.network_address) if net.num_addresses == 1 else str(net))
+    return result
+
+
 @dataclass
 class Settings:
     env: str = field(default_factory=lambda: os.getenv('APP_ENV', 'development'))
@@ -31,6 +49,7 @@ class Settings:
     frontend_url: str = field(default_factory=lambda: os.getenv('FRONTEND_URL', 'http://localhost:3000'))
     api_public_url: str = field(default_factory=lambda: os.getenv('API_PUBLIC_URL', 'http://localhost:8000'))
     cors_origins: list[str] = field(default_factory=lambda: [o.strip() for o in os.getenv('CORS_ORIGINS', 'http://localhost:3000').split(',') if o.strip()])
+    trusted_proxy_ips: list[str] = field(default_factory=lambda: _trusted_proxy_ips(os.getenv('TRUSTED_PROXY_IPS', '')))
     cookie_secure: bool = field(default_factory=lambda: _bool('COOKIE_SECURE', False))
     cookie_domain: str | None = field(default_factory=lambda: os.getenv('COOKIE_DOMAIN') or None)
     session_days: int = field(default_factory=lambda: int(os.getenv('SESSION_DAYS', '14')))
@@ -59,6 +78,13 @@ class Settings:
     # Vídeo do console no navegador (WebRTC): servidores STUN/TURN entregues ao navegador do jogador (JSON no formato
     # RTCIceServer[]). Em produção, inclua um TURN (ex.: coturn) para jogadores/agentes atrás de NAT restritivo.
     webrtc_ice_servers: list = field(default_factory=lambda: _json_list('WEBRTC_ICE_SERVERS', [{'urls': 'stun:stun.l.google.com:19302'}]))
+    turn_enabled: bool = field(default_factory=lambda: _bool('TURN_ENABLED', False))
+    cloudflare_turn_key_id: str = field(default_factory=lambda: os.getenv('CLOUDFLARE_TURN_KEY_ID', '').strip(), repr=False)
+    cloudflare_turn_api_token: str = field(default_factory=lambda: os.getenv('CLOUDFLARE_TURN_API_TOKEN', '').strip(), repr=False)
+    turn_credential_ttl_s: int = field(default_factory=lambda: max(60, min(3600, int(os.getenv('TURN_CREDENTIAL_TTL_S') or '300'))))
+    turn_monthly_limit_gb: int = field(default_factory=lambda: max(0, int(os.getenv('TURN_MONTHLY_LIMIT_GB') or '800')))
+    turn_cred_rate_per_min: int = field(default_factory=lambda: max(1, int(os.getenv('TURN_CRED_RATE_PER_MIN') or '30')))
+    turn_reserve_gb_per_hour: int = field(default_factory=lambda: max(1, min(48, int(os.getenv('TURN_RESERVE_GB_PER_HOUR') or '6'))))
     # Armazenamento privado de anexos do suporte (Supabase Storage, bucket privado; nunca expor no frontend/logs)
     supabase_url: str = field(default_factory=lambda: os.getenv('SUPABASE_URL', '').rstrip('/'))
     supabase_service_role_key: str = field(default_factory=lambda: os.getenv('SUPABASE_SERVICE_ROLE_KEY', ''))

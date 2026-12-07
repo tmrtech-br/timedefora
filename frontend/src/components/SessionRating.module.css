@@ -11,20 +11,43 @@
 }
 .stars { margin: 0; padding: 0; border: 0; text-align: center; }
 .stars legend { width: 100%; padding: 0 0 6px; font-size: 16px; font-weight: 600; }
-.stars > div { display: flex; justify-content: center; gap: 2px; }
-.stars label { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 10px; color: var(--muted); cursor: pointer; }
-.stars label[data-on='true'] { color: var(--amber); }
-.stars label[data-on='true'] svg { fill: currentColor; }
-.stars label:focus-within { outline: 2px solid var(--purple); outline-offset: -2px; }
+.starRow { display: flex; justify-content: center; gap: 4px; }
+.starSlot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  touch-action: manipulation;
+}
+.starSlot:has(input:focus-visible) { outline: 2px solid var(--purple); outline-offset: -2px; }
+.fullHit, .halfLeft, .halfRight {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  cursor: pointer;
+}
+.fullHit { inset: 0; }
+.halfLeft { left: 0; width: 50%; }
+.halfRight { right: 0; width: 50%; }
+.starVisual { position: relative; display: inline-flex; width: 32px; height: 32px; color: var(--muted); pointer-events: none; }
+.starVisual svg[data-on='true'], .readonly svg[data-on='true'] { color: var(--amber); fill: currentColor; }
+.halfStar { position: relative; display: inline-flex; flex-shrink: 0; }
+.halfFill { position: absolute; inset: 0; display: inline-flex; }
+.halfFill svg { flex-shrink: 0; clip-path: inset(0 50% 0 0); }
 .stars p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .comment { display: grid; gap: 6px; width: 100%; text-align: start; font-size: 13.5px; }
 .comment textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel); color: inherit; font: inherit; resize: vertical; }
 .comment small { justify-self: end; color: var(--muted); font-size: 11.5px; }
 .error { margin: 0; color: #ff9aa4; font-size: 13px; }
-.readonly { display: inline-flex; gap: 2px; color: var(--muted); white-space: nowrap; }
-.readonly svg[data-on='true'] { color: var(--amber); fill: currentColor; }
+.readonly { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); white-space: nowrap; }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .stars label svg { transition: transform .12s ease-out; }
-  .stars label:hover svg { transform: scale(1.12); }
+  .starSlot svg { transition: transform .12s ease-out; }
+  .starSlot:hover svg { transform: scale(1.1); }
+}
+@media (max-width: 560px) {
+  .starSlot { width: 52px; height: 48px; }
 }

@@ -3,7 +3,7 @@
 import { createContext, useContext, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 export type DraftFields = Record<string, unknown>;
-export type RegistrationDraft = { version?: 2; step: number; furthest: number; fields: DraftFields };
+export type RegistrationDraft = { version?: 2; accountFirst?: boolean; step: number; furthest: number; fields: DraftFields };
 export type RegistrationDrafts = Record<string, RegistrationDraft>;
 
 export const DraftFieldsContext = createContext<DraftFields | null>(null);

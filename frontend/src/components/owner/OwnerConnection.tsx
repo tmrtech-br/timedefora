@@ -1,5 +1,7 @@
 'use client';
-import { useEffect } from 'react';
+import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
+import { useFeatures } from '@/lib/features';
+import { useEffect, useMemo } from 'react';
 import { CheckCircle2, Wifi } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
 import { put } from '@/lib/api';
@@ -11,7 +13,8 @@ import { useDraftValue } from './registrationDraft';
 
 type Settings = { method: 'remote_play_native' | 'remote_play_chiaki'; network_route: 'lan' | 'internet_psn' | 'internet_port_forward';
   console_identifier: string; internal_host: string; public_host: string; public_port: number | null; resolution: '720p' | '1080p';
-  fps: 30 | 60; bitrate_kbps: number; standby_after_session: boolean; keep_awake_minutes: number };
+  fps: 30 | 60; bitrate_kbps: number; standby_after_session: boolean; keep_awake_minutes: number; version?: number;
+  ps5_selection_id?: string; ps5_display_name?: string | null };
 export type ConnectionSettings = Partial<Omit<Settings, 'method' | 'network_route' | 'resolution' | 'fps'>> & {
   method?: string; network_route?: string; resolution?: string; fps?: number;
 };
@@ -89,22 +92,35 @@ export function ConnectionPendingNotice({ pending, current, reviewStatus, onGoTo
 export default function OwnerConnection({ console: c, onSaved, wizard = false, onGoToTest }: {
   console: OwnerConsole; onSaved: () => void; wizard?: boolean; onGoToTest?: () => void;
 }) {
+  const enabled = useFeatures()?.ps5_psn_enabled === true;
   const data = useApi<{ current: (Omit<Partial<Settings>, 'method'> & { method: string }) | null; pending: Settings | null }>(`/owner/consoles/${c.id}/connection-settings`);
-  const [s, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
+  const [stored, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
+  const s = { ...DEFAULT, ...stored };
   const { run, msg, busy } = useAction();
   useEffect(() => {
     const src = data.data?.pending ?? (data.data?.current && data.data.current.method !== 'unconfigured' ? data.data.current : null);
     if (src && !cached) setS({ ...DEFAULT, ...src, console_identifier: src.console_identifier ?? '', internal_host: src.internal_host ?? '', public_host: src.public_host ?? '' } as Settings);
   }, [data.data, cached]);
-  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((x) => ({ ...x, [k]: v }));
+  const set = (k: string, v: unknown) => setS((x) => ({ ...DEFAULT, ...x, [k]: v }));
   const locked = c.review_status === 'submitted';
   const isPs4 = c.platform_code === 'PS4';
+  const accountId = c.owner_requested_psn_account_id ?? c.psn_account_id ?? '';
+  // Vincula os metadados à resposta autorizada, nunca ao rascunho local.
+  const saved = useMemo(() => {
+    const src = data.data?.pending ?? data.data?.current;
+    return { id: src?.ps5_selection_id || '', name: src?.ps5_display_name,
+      context: `${c.id}/${c.platform_code}/${src?.network_route}/${accountId}/${c.agent_id}` };
+  }, [data.data]);
+  const [optionId, selectOption, savedSelection] = useNativeSelection(`${c.id}/${c.platform_code}/${s.network_route}/${accountId}/${c.agent_id}`, saved.id, saved.context);
+  const needsOption = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
 
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
     <p className="small muted" style={{ margin: 0 }}>Defina como o agente se conecta ao console e a qualidade da imagem enviada ao jogador.</p>
     {msg}
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
+    {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
+      accountId={accountId} optionId={optionId} onSelect={selectOption} disabled={locked || busy} /> : <>
     {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
     <div className="stack" style={{ gap: 6 }}>
       <span className="small muted">Tipo de conexão</span>
@@ -126,10 +142,21 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} disabled={locked} checked={s.standby_after_session}
         onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
-    <div><button className="btn primary" disabled={busy || locked || !isPs4} onClick={() => run(async () => {
-      await put(`/owner/consoles/${c.id}/connection-settings`, { method: 'remote_play_native', network_route: 'internet_psn',
+    </>}
+    <div><button className="btn primary" disabled={busy || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+      const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
-        standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes });
+        standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };
+      const payload = enabled ? nativePayload(c.platform_code, { ...body, network_route: s.network_route, internal_host: s.internal_host || null, ps5_selection_id: savedSelection }, optionId) : body;
+      if (enabled && data.data?.current?.version) (payload as Record<string, unknown>).expected_version = data.data.current.version;
+      // O endpoint do proprietário não aceita codec nem campos administrativos.
+      delete (payload as Record<string, unknown>).codec;
+      try {
+        await put(`/owner/consoles/${c.id}/connection-settings`, payload);
+      } catch (error) {
+        if (needsOption) selectOption('');
+        throw error;
+      }
       data.reload(); onSaved();
     }, 'Configuração de conexão salva.')}>{wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
   </div>;

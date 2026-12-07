@@ -29,7 +29,7 @@ const STEPS = [
   { title: 'Teste', icon: FlaskConical },
   { title: 'Detectar jogo', icon: ScanSearch },
 ];
-const [DATA, CONNECTION, USE, GAMES, PRICE, AVAILABILITY, REVIEW, TEST, DETECT] = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
+const [DATA, GAMES, PRICE, AVAILABILITY, REVIEW, TEST, DETECT] = [0, 3, 4, 5, 6, 7, 8] as const;
 export const EMPTY_CONSOLE = { code: '', name: '', platform_code: 'PS4', model: '', serial_number: '', location: '', description: '' };
 type ConsoleFields = typeof EMPTY_CONSOLE;
 type Review = { status: string; missing: string[]; tests_validated?: boolean; setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
@@ -124,12 +124,13 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
   </form>;
 }
 
-function availableStep(review?: Review | null) {
+function availableStep(review: Review | null | undefined, accountFirst = false) {
   if (!review) return DATA;
   if (['approved', 'submitted', 'rejected'].includes(review.status)) return REVIEW;
   const setup = review.setup;
-  if (!setup?.connection) return CONNECTION;
-  if (!setup.psn) return USE;
+  if (accountFirst && !setup?.psn) return 1;
+  if (!setup?.connection) return accountFirst ? 2 : 1;
+  if (!setup.psn) return accountFirst ? 1 : 2;
   if (!setup.games) return GAMES;
   if (!setup.price) return PRICE;
   return setup.availability ? REVIEW : AVAILABILITY;
@@ -140,6 +141,15 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   draftKey: string; startAt?: number; reload: () => Promise<void>; reloadAccounts: () => Promise<void>;
   onSave: (id: string, draft: RegistrationDraft, migrateFrom?: string) => boolean; onClose: () => void; onSupport: () => void;
 }) {
+  const featureState = useApi<{ ps5_psn_enabled?: boolean }>('/features', 60000);
+  const features = featureState.data;
+  const accountFirst = features?.ps5_psn_enabled === true;
+  const steps = accountFirst ? [STEPS[0], STEPS[2], STEPS[1], ...STEPS.slice(3)] : STEPS;
+  const CONNECTION = accountFirst ? 2 : 1;
+  const USE = accountFirst ? 1 : 2;
+  const draftStep = draft?.accountFirst === accountFirst || !accountFirst && !draft?.accountFirst ? draft?.step
+    : draft?.step === 1 ? 2 : draft?.step === 2 ? 1 : draft?.step;
+  const draftFurthest = draft?.furthest === 1 && draft?.accountFirst !== accountFirst ? 2 : draft?.furthest;
   const [created, setCreated] = useState<OwnerConsole>();
   const id = initial?.id ?? created?.id;
   const current = records?.find((item) => item.id === id) ?? created ?? initial;
@@ -147,23 +157,23 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const review = useApi<Review>(path && path + '/review', 8000);
   const fields = useRef({ ...draft?.fields }).current;
   const [step, setStep] = useState<number>();
-  const [visited, setVisited] = useState(draft?.furthest ?? 0);
+  const [visited, setVisited] = useState<number>();
   const [advancing, setAdvancing] = useState(false);
   const [scriptsKey, setScriptsKey] = useState(0);
   const tabsRef = useRef<HTMLElement>(null);
-  const allowedFromServer = availableStep(review.data);
+  const allowedFromServer = availableStep(review.data, accountFirst);
   const canTest = review.data?.status === 'approved';
   const canDetect = canTest && !!review.data?.tests_validated;
-  const max = Math.min(REVIEW, Math.max(visited, allowedFromServer));
+  const max = Math.min(REVIEW, Math.max(visited ?? draftFurthest ?? 0, allowedFromServer));
   const defaultStep = review.data?.status === 'submitted' || review.data?.status === 'rejected' ? REVIEW
-    : canTest && (draft?.step ?? REVIEW) >= REVIEW ? (canDetect && draft?.step === DETECT ? DETECT : TEST) : draft?.step ?? allowedFromServer;
+    : canTest && (draftStep ?? REVIEW) >= REVIEW ? (canDetect && draftStep === DETECT ? DETECT : TEST) : draftStep ?? allowedFromServer;
   const index = Math.min(step ?? startAt ?? defaultStep, canDetect ? DETECT : canTest ? TEST : max);
-  const config = STEPS[index];
+  const config = steps[index];
   const EditorIcon = config.icon;
   const pending = current?.review_status === 'submitted';
   useEffect(() => {
-    if (step == null && (!id || review.data)) setStep(index);
-  }, [step, id, review.data, index]);
+    if (!featureState.loading && step == null && (!id || review.data)) setStep(index);
+  }, [step, id, review.data, index, featureState.loading]);
   useEffect(() => {
     const tabs = tabsRef.current;
     const selected = tabs?.querySelector('[aria-current="step"]');
@@ -175,7 +185,11 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   }, [index]);
 
   function persist(next = index, furthest = max, consoleId = id ?? draftKey, migrateFrom?: string) {
-    return onSave(consoleId, { version: 2, step: next, furthest, fields: { ...fields } }, migrateFrom);
+    if (fields.connection && typeof fields.connection === 'object') {
+      const { ps5_option_id: _option, ps5_selection_id: _selection, psn_device_uid: _uid, ...safe } = fields.connection as Record<string, unknown>;
+      fields.connection = safe;
+    }
+    return onSave(consoleId, { version: 2, accountFirst, step: next, furthest, fields: { ...fields } }, migrateFrom);
   }
   function move(next: number, furthest = max) {
     if (next >= DETECT && !canDetect) return;
@@ -221,7 +235,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
     } finally { setAdvancing(false); }
   }
 
-  const shownSteps = canTest ? STEPS : STEPS.slice(0, TEST);   // Teste e Detectar jogo só depois da aprovação
+  const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Teste e Detectar jogo só depois da aprovação
   function navigation(vertical: boolean) {
     return <nav ref={vertical ? undefined : tabsRef} className={vertical ? 'owner-wizard-rail' : 'owner-wizard-tabs'} aria-label={vertical ? 'Etapas do cadastro' : 'Progresso do cadastro'}>
       {shownSteps.map(({ title }, position) => {
@@ -241,6 +255,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const validateButton = <button type="button" className="btn primary" disabled={advancing} onClick={() => void validateAndAdvance()}>
     Salvar e continuar <ArrowRight size={16} aria-hidden /></button>;
   const nextButton = <button type="button" className="btn primary" onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>;
+  if (featureState.loading) return <Loading />;
   return <DraftFieldsContext.Provider value={fields}>
     <section className="owner-wizard stack" aria-labelledby="owner-wizard-title">
       <div className="spread">
@@ -283,7 +298,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               </div></>}
             {current && index === DETECT && canDetect && <>
               <p className="small muted" style={{ margin: 0 }}>Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código pelo próprio
-                console e tira um print. Depois envie o reconhecimento para a equipe conferir: a publicação só é liberada com todos os jogos aprovados.</p>
+                console e tira um print. Envie o reconhecimento para a equipe conferir: basta um jogo aprovado para publicar. Os jogos sem reconhecimento aprovado ficam ocultos ao cliente.</p>
               <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
                 onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} />
               <LaunchScripts key={scriptsKey} base={`/owner/consoles/${current.id}`} /></>}

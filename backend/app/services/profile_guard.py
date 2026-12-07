@@ -165,7 +165,8 @@ def apply_status(conn, s, data, observed_at):
         conn.execute('update game_sessions set profile_generation_floor=greatest(profile_generation_floor,%s) where id=%s',
                      (generation, s['id']))
     # Uma prova antiga não encerra nem mesmo uma queda que começou só por falta de vídeo.
-    streaming = available and data.get('streaming') is True and (not s.get('console_down_since') or fresh)
+    streaming = available and data.get('streaming') is True and (
+        not s.get('console_down_since') or fresh or bool(s.get('console_agent_video_at')))
     from .settings_store import get_settings
     error_guard = get_settings(conn).get('console_error_guard_enabled') is True
     if not error_guard and streaming and (fresh or same) and isinstance(data.get('outages'), list):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +29,7 @@ class AgentConfig:
     #   {"nickname": apelido no chiaki-ng, "regist_key": chave de registro (hex) para acordar,
     #    "passcode": senha de 4 dígitos do console (opcional), "profile": perfil do chiaki-ng (opcional),
     #    "host": endereço (opcional; sobrepõe o do painel), "psn_gui_steps": roteiro de teclas (rota PSN),
+    #    "ps5_cloud_duid": identificador cloud PS5 escolhido explicitamente (nunca vindo do jogador),
     #    "games": {"slug-do-jogo": ["ps", "wait:2", "dpad_right", "cross"]}}
     consoles: dict = field(default_factory=dict)
     wake_timeout_seconds: float = 60.0
@@ -42,7 +44,17 @@ class AgentConfig:
     ice_servers: list = field(default_factory=lambda: [{'urls': 'stun:stun.l.google.com:19302'}])
     video_max_width: int = 1280                # largura máxima enviada (menos = menos banda e CPU)
     video_max_kbps: int = 6000                 # teto da taxa de vídeo ao navegador (o navegador regula abaixo disso)
+    video_diagnostics_enabled: bool = False   # MEL-0081: video only, independent of control trace
+    performance_diagnostics_enabled: bool = False
+    performance_diagnostics_dir: str | None = None
+    loop_watchdog_enabled: bool = False       # diagnóstico das travadas do event loop; só observa
+    loop_watchdog_dir: str | None = None
+    video_frame_driven_enabled: bool = False  # MEL-0082: envia o quadro quando chega do console
     experimental_h264_passthrough: bool = False
+    video_h264_passthrough_tolerant_enabled: bool = False
+    video_h264_passthrough_low_seconds: float = 3.0
+    remoteplay_idr_on_loss_enabled: bool = True  # IDR apos perda confirmada de video
+    remoteplay_fec_enabled: bool = True      # recuperacao FEC de video; false desliga
     remoteplay_native_ctr: bool = False      # descriptografia Takion de recepção
     video_h264_preset: str | None = None       # null preserva o caminho original
     video_h264_hardware: str | None = None    # nvenc ou qsv, somente em sessões H.264
@@ -51,6 +63,15 @@ class AgentConfig:
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
     console_error_guard_enabled: bool = False  # BUG-0042: OCR local e pausa por evidência
+    ps5_app_presence_enabled: bool = False     # preparo/reconhecimento PS5; PS4 e retomada preservados
+    ps5_screen_timeout_seconds: float = 120.0  # prazo próprio da confirmação visual de reserva
+    ps4_direct_launch_enabled: bool = False
+    ps5_cloud_launch_enabled: bool = False
+    ps5_psn_native_enabled: bool = False      # protótipo local MEL-0068; opt-in explícito
+    ps5_psn_1080p_enabled: bool = False       # MEL-0079: PS5 PSN em 1080p30, opt-in local
+    ps5_psn_720p_high_enabled: bool = False   # MEL-0083: pede 720p em qualidade alta (10 Mbps)
+    ps5_cloud_observation_seconds: float = 60.0
+    ps5_cloud_inconclusive_seconds: float = 600.0
     extra: dict = field(default_factory=dict)
 
     @property
@@ -76,8 +97,57 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg.api_url = cfg.api_url.rstrip('/')
     if type(cfg.console_error_guard_enabled) is not bool:
         raise ConfigError('console_error_guard_enabled deve ser booleano.')
+    if type(cfg.performance_diagnostics_enabled) is not bool:
+        raise ConfigError('performance_diagnostics_enabled deve ser booleano.')
+    if cfg.performance_diagnostics_dir is not None and (
+            not isinstance(cfg.performance_diagnostics_dir, str)
+            or not cfg.performance_diagnostics_dir.strip()
+            or '\0' in cfg.performance_diagnostics_dir):
+        raise ConfigError('performance_diagnostics_dir deve ser um caminho ou null.')
+    # Resolve against the actual config file, including LOCAPLAY_AGENT_CONFIG.
+    if cfg.performance_diagnostics_enabled and cfg.performance_diagnostics_dir is None:
+        cfg.performance_diagnostics_dir = str(p.resolve().parent / 'diagnostics')
+    if type(cfg.loop_watchdog_enabled) is not bool:
+        raise ConfigError('loop_watchdog_enabled deve ser booleano.')
+    if cfg.loop_watchdog_dir is not None and (not isinstance(cfg.loop_watchdog_dir, str)
+                                              or not cfg.loop_watchdog_dir.strip() or '\0' in cfg.loop_watchdog_dir):
+        raise ConfigError('loop_watchdog_dir deve ser um caminho ou null.')
+    if cfg.loop_watchdog_enabled and cfg.loop_watchdog_dir is None:
+        cfg.loop_watchdog_dir = str(p.resolve().parent / 'diagnostics')
+    if type(cfg.remoteplay_idr_on_loss_enabled) is not bool:
+        raise ConfigError('remoteplay_idr_on_loss_enabled deve ser booleano.')
+    if type(cfg.remoteplay_fec_enabled) is not bool:
+        raise ConfigError('remoteplay_fec_enabled deve ser booleano.')
+    if type(cfg.video_diagnostics_enabled) is not bool:
+        raise ConfigError('video_diagnostics_enabled deve ser booleano.')
+    if type(cfg.video_frame_driven_enabled) is not bool:
+        raise ConfigError('video_frame_driven_enabled deve ser booleano.')
+    if type(cfg.video_h264_passthrough_tolerant_enabled) is not bool:
+        raise ConfigError('video_h264_passthrough_tolerant_enabled deve ser booleano.')
+    value = cfg.video_h264_passthrough_low_seconds
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 3:
+        raise ConfigError('video_h264_passthrough_low_seconds deve ser finito e >= 3.')
+    if type(cfg.ps5_psn_native_enabled) is not bool:
+        raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
+    if type(cfg.ps5_psn_720p_high_enabled) is not bool:
+        raise ConfigError('ps5_psn_720p_high_enabled deve ser booleano.')
+    if type(cfg.ps5_psn_1080p_enabled) is not bool:
+        raise ConfigError('ps5_psn_1080p_enabled deve ser booleano.')
     if type(cfg.screen_guard_enabled) is not bool:
         raise ConfigError('screen_guard_enabled deve ser booleano.')
+    if type(cfg.ps5_app_presence_enabled) is not bool:
+        raise ConfigError('ps5_app_presence_enabled deve ser booleano.')
+    if type(cfg.ps5_cloud_launch_enabled) is not bool:
+        raise ConfigError('ps5_cloud_launch_enabled deve ser booleano.')
+    if type(cfg.ps4_direct_launch_enabled) is not bool:
+        raise ConfigError('ps4_direct_launch_enabled deve ser booleano.')
+    for name, minimum in (('ps5_cloud_observation_seconds', 60), ('ps5_cloud_inconclusive_seconds', 1)):
+        value = getattr(cfg, name)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < minimum:
+            raise ConfigError(f'{name} deve ser um número finito >= {minimum}.')
+    if (type(cfg.ps5_screen_timeout_seconds) not in (int, float)
+            or not math.isfinite(cfg.ps5_screen_timeout_seconds) or cfg.ps5_screen_timeout_seconds <= 0):
+        raise ConfigError('ps5_screen_timeout_seconds deve ser um número finito maior que zero.')
     if cfg.video_h264_hardware not in (None, 'nvenc', 'qsv'):
         raise ConfigError('video_h264_hardware deve ser null, nvenc ou qsv.')
     if cfg.video_h264_preset not in (None, 'medium', 'veryfast', 'superfast', 'ultrafast'):
@@ -89,6 +159,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     if not isinstance(cfg.consoles, dict) or not all(isinstance(v, dict) for v in cfg.consoles.values()):
         raise ConfigError('"consoles" deve ser um objeto: {"PS4-118": {"nickname": ..., "regist_key": ...}}.')
     for name, c in cfg.consoles.items():
+        duid = c.get('ps5_cloud_duid', '')
+        if not isinstance(duid, str) or (duid and (len(duid) > 256 or not all(
+                ch.isascii() and (ch.isalnum() or ch in '_-') for ch in duid))):
+            raise ConfigError(f'consoles.{name}.ps5_cloud_duid inválido.')
         key = str(c.get('regist_key') or '').strip().lower()
         if key and (len(key) > 16 or any(ch not in '0123456789abcdef' for ch in key)):
             raise ConfigError(f'consoles.{name}.regist_key inválida (texto hexadecimal, ex.: 2ebf539d).')

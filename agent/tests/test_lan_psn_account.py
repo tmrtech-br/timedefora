@@ -134,3 +134,95 @@ def test_no_selection_does_not_open_vault_for_wake(lan):
     profiles['Primeira']['hosts'] = {'aabbccddeeff': {'type': 'PS5', 'data': {'RegistKey': b'1111'.hex(), 'RP-Key': 'aa'}}}
     assert link.regist_key(target) == '1111'
     store.get.assert_not_called()
+
+
+@pytest.fixture
+def two_console_keys(lan):
+    link, target, profiles, _, _ = lan
+    for name in ['Primeira', 'Escolhida']:
+        profiles[name]['hosts'] = {
+            '001122334455': {'type': 'PS5', 'data': {'RegistKey': b'1111'.hex(), 'RP-Key': 'aa'}},
+            'aabbccddeeff': {'type': 'PS5', 'data': {'RegistKey': b'2222'.hex(), 'RP-Key': 'bb'}},
+        }
+    return link, target, profiles
+
+
+@pytest.mark.parametrize('platform', ['PS4', 'PS5'])
+@pytest.mark.parametrize('selected', [False, True])
+def test_wake_selects_second_host_by_discovered_mac(two_console_keys, platform, selected):
+    from consoleagent.config import AgentConfig
+    from consoleagent.discovery import ConsoleInfo
+    from consoleagent.runtime import ConsoleRuntime, Deps, Job
+
+    link, target, _ = two_console_keys
+    target.platform = platform
+    if not selected:
+        target.psn_account_id = ''
+    discover = Mock(side_effect=[
+        [ConsoleInfo(target.host, 'em repouso', '620', host_id='AABBCCDDEEFF')],
+        [ConsoleInfo(target.host, 'ligado', '200', host_id='AABBCCDDEEFF')],
+    ])
+    wake = Mock()
+    runtime = ConsoleRuntime(AgentConfig('x', 'a', 'b'), Deps(
+        link=link, discover=discover, wake=wake, sleep=lambda _: None))
+    assert runtime._wake(target, Job('connect', None)) == 'Console acordado.'
+    wake.assert_called_once_with(target.host, '2222', platform)
+    assert target.mac == ''
+
+
+@pytest.mark.parametrize('selected', [False, True])
+def test_wake_key_without_mac_rejects_multiple_hosts(two_console_keys, selected):
+    link, target, _ = two_console_keys
+    if not selected:
+        target.psn_account_id = ''
+    target.regist_key = 'unsafe-fallback'
+    with pytest.raises(links.LinkError, match='MAC.*mais de um'):
+        link.regist_key(target)
+
+
+@pytest.mark.parametrize('selected', [False, True])
+def test_wake_key_never_uses_another_console(two_console_keys, selected):
+    link, target, _ = two_console_keys
+    if not selected:
+        target.psn_account_id = ''
+    target.mac = 'ffeeddccbbaa'
+    target.regist_key = 'unsafe-fallback'
+    with pytest.raises(links.LinkError, match='registro'):
+        link.regist_key(target)
+
+
+@pytest.mark.parametrize('selected', [False, True])
+@pytest.mark.parametrize('mac', ['', 'AA:BB:CC:DD:EE:FF'])
+def test_single_console_key_keeps_legacy_selection(two_console_keys, selected, mac):
+    link, target, profiles = two_console_keys
+    if not selected:
+        target.psn_account_id = ''
+    for name in ['Primeira', 'Escolhida']:
+        del profiles[name]['hosts']['001122334455']
+    target.mac = mac
+    assert link.regist_key(target) == '2222'
+
+
+def test_selected_account_never_uses_other_accounts_target_key(two_console_keys):
+    link, target, profiles = two_console_keys
+    del profiles['Escolhida']['hosts']['aabbccddeeff']
+    target.mac = 'aabbccddeeff'
+    target.regist_key = 'unsafe-fallback'
+    with pytest.raises(links.LinkError, match='registro'):
+        link.regist_key(target)
+
+
+@pytest.mark.parametrize('host_id', ['', None])
+def test_wake_without_discovered_mac_never_sends_ambiguous_key(two_console_keys, host_id):
+    from consoleagent.config import AgentConfig
+    from consoleagent.discovery import ConsoleInfo
+    from consoleagent.runtime import ConsoleRuntime, Deps, Job
+
+    link, target, _ = two_console_keys
+    wake = Mock()
+    runtime = ConsoleRuntime(AgentConfig('x', 'a', 'b'), Deps(
+        link=link, wake=wake, sleep=lambda _: None,
+        discover=lambda *args: [ConsoleInfo(target.host, 'em repouso', '620', host_id=host_id)]))
+    with pytest.raises(links.LinkError, match='MAC.*mais de um'):
+        runtime._wake(target, Job('connect', None))
+    wake.assert_not_called()
