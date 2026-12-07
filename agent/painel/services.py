@@ -5,8 +5,10 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -359,6 +361,27 @@ def snapshot() -> dict:
 _LABEL = {'rodando': 'funcionando', 'parado': 'parado', 'sem_resposta': 'sem resposta', 'atencao': 'precisa de atenção'}
 
 
+def _run_script(cmd: list[str], timeout: float):
+    """Roda o script e devolve returncode/stdout/stderr.
+
+    A saída vai para arquivos temporários, não para pipes: o script inicia serviços em segundo plano (túnel, API,
+    agente) e esses filhos herdam os handles. Com pipe, subprocess.run esperaria o fim do filho (o EOF nunca chega)
+    e a ação "Iniciar" estouraria o tempo mesmo com o serviço no ar."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+        out.seek(0)
+        err.seek(0)
+        return types.SimpleNamespace(returncode=proc.returncode, stdout=out.read().decode('utf-8', 'replace'),
+                                     stderr=err.read().decode('utf-8', 'replace'))
+
+
 def run_action(service: str, action: str, force: bool = False) -> dict:
     """Executa iniciar/parar/reiniciar pelo script PowerShell. Uma ação por vez; avisa se há jogador em sessão."""
     if service not in SERVICES or action not in ACTIONS:
@@ -371,9 +394,8 @@ def run_action(service: str, action: str, force: bool = False) -> dict:
     try:
         started = time.time()
         try:
-            done = subprocess.run(
-                ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(SCRIPT), '-Servico', service, '-Acao', action],
-                capture_output=True, text=True, timeout=90, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            done = _run_script(
+                ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(SCRIPT), '-Servico', service, '-Acao', action], 90)
             ok = done.returncode == 0
             message = (done.stdout.strip().splitlines() or [''])[-1] if ok else (done.stderr.strip().splitlines() or done.stdout.strip().splitlines() or ['Falhou sem mensagem.'])[-1]
         except subprocess.TimeoutExpired:
