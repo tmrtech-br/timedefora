@@ -12,7 +12,7 @@ from .core.deps import Principal
 from .core.errors import AppError, forbidden
 from .core.permissions import action_key, effective_permissions_sql, is_allowed
 from .routers.admin import PairIn, run_diagnostic_batch
-from .services import agent_capacity
+from .services import agent_capacity, operational_leases
 
 log = logging.getLogger('locaplay.diagnostics')
 
@@ -31,6 +31,7 @@ def _claim():
               finished_at=%s, error='O prazo de espera na fila do diagnóstico venceu. Inicie um novo diagnóstico.'
             where status='queued' and created_at <= %s
         ''', (now, now - timedelta(minutes=20)))
+    operational_leases.recover_diagnostics()
     while True:
         with tx() as conn:
             job = one(conn, '''
@@ -65,7 +66,7 @@ def _claim():
             ''', (now, job['id']))
 
 
-def _principal(conn, actor_id, console_id=None) -> Principal:
+def _principal(conn, actor_id, console_id=None, *, staff_level='admin', permission=None) -> Principal:
     row = one(conn, '''
         select u.*, ''' + effective_permissions_sql('u.id') + ''' overrides,
           coalesce((select array_agg(r.code) from role_assignments ra join roles r on r.id=ra.role_id
@@ -77,8 +78,8 @@ def _principal(conn, actor_id, console_id=None) -> Principal:
         raise forbidden()
     p = Principal(str(actor_id), '', row['username'], row['full_name'], row['email'], row['status'],
                   bool(row['email_verified_at']), roles=set(row['roles']), permissions=row['overrides'])
-    if p.has('admin') and is_allowed(p.permissions, 'level:admin', 'menu:consoles',
-                                     action_key('POST', '/admin/consoles/{cid}/diagnostic-runs')):
+    if p.has(staff_level) and is_allowed(p.permissions, 'level:'+staff_level, 'menu:consoles',
+                                       permission or action_key('POST', '/admin/consoles/{cid}/diagnostic-runs')):
         return p
     # Proprietário testando o próprio console depois da aprovação da equipe.
     if console_id and one(conn, '''select 1 from consoles where id=%s and owner_user_id=%s and owner_approved_at is not null
@@ -124,6 +125,7 @@ def process_one() -> bool:
         if finished:
             audit_event(conn, 'console.diagnostics_finished', 'console_diagnostic_runs', job['id'],
                         details={'status': finished['status'], 'console_id': str(job['console_id'])})
+    operational_leases.cleanup_diagnostic(job['id'])
     return True
 
 

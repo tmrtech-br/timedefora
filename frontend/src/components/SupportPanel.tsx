@@ -229,6 +229,19 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
                     </li>
                   ))}
                 </ul>
+                {diag.videoDiagnosticItems && (
+                  <div className={styles.diagVideo} aria-label="Diagnóstico local de vídeo">
+                    <strong className={styles.diagVideoTitle}>Vídeo (local)</strong>
+                    <ul className={styles.diagAxes}>
+                      {diag.videoDiagnosticItems.map((item) => (
+                        <li key={item.label} className={styles.diagVideoRow}>
+                          <strong>{item.label}</strong>
+                          <span>{item.value}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <p className={styles.diagAdvice}>
                   <b>Causa provável:</b> {diag.cause}<br />
                   <b>O que fazer:</b> {diag.action}

@@ -2,6 +2,7 @@
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from time import monotonic
 
 from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
@@ -16,19 +17,21 @@ from .core.context import actor_id_var, actor_ip_var, request_id_var
 from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
 from .core.errors import AppError
+from .core.security import consteq
 from .gamebridge import CONTRACT_VERSION
-from .routers import admin, auth, catalog, console_profiles, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts
+from .routers import admin, ai_admin, auth, catalog, console_profiles, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, title_suggestions
 from .routers.me import MEDIA_DIR
 from .services import maintenance
 
 log = logging.getLogger('locaplay')
+SLOW_REQUEST_SECONDS = 1.0
 CSRF_EXEMPT_PREFIXES = ('/webhooks/', '/agents/')
 
 MAINTENANCE_OPEN = {
     ('POST', '/auth/login'), ('POST', '/auth/logout'), ('POST', '/auth/mfa/verify'),
     ('GET', '/auth/google/status'), ('GET', '/auth/google/start'), ('GET', '/auth/google/callback'),
     ('GET', '/maintenance'), ('GET', '/health'), ('GET', '/net/ping'),
-    ('POST', '/webhooks/mercadopago'), ('POST', '/agents/heartbeat'),
+    ('POST', '/webhooks/mercadopago'), ('POST', '/agents/heartbeat'), ('POST', '/agents/operational-leases/renew'),
 }
 
 
@@ -75,7 +78,7 @@ async def security_middleware(request: Request, call_next):
             return JSONResponse({'detail': 'Origem não permitida.', 'code': 'bad_origin'}, status_code=403)
         if token:
             header, cookie = request.headers.get('x-csrf-token'), request.cookies.get(CSRF_COOKIE)
-            if not header or not cookie or header != cookie:
+            if not header or not cookie or not consteq(header, cookie):
                 return JSONResponse({'detail': 'Falha na verificação CSRF. Recarregue a página.', 'code': 'csrf'}, status_code=403)
     if token and not is_net_ping:
         p = load_principal(token)
@@ -115,6 +118,24 @@ async def security_middleware(request: Request, call_next):
     if settings.cookie_secure:
         response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     return response
+
+
+# Registrado depois do security_middleware para ficar por fora e medir a requisição inteira.
+# Só registra método, modelo da rota, status e duração: nada de URL real, IP ou cabeçalhos.
+@app.middleware('http')
+async def slow_request_middleware(request: Request, call_next):
+    started = monotonic()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        elapsed = monotonic() - started
+        if elapsed >= SLOW_REQUEST_SECONDS:
+            route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
+            log.warning('Requisição lenta: method=%s route=%s status=%d duration_ms=%d',
+                        request.method, route, status, round(elapsed * 1000))
 
 
 def _record_capacity_rejection(path, error):
@@ -177,9 +198,9 @@ def health():
             'real_consoles_validated': False}
 
 
-for r in (auth.router, me.router, catalog.router, play.router, admin.router, psn_accounts.router, owner.router,
+for r in (auth.router, me.router, catalog.router, play.router, admin.router, ai_admin.router, psn_accounts.router, owner.router,
           launch_scripts.owner_router, launch_scripts.admin_router, console_profiles.owner_router,
-          console_profiles.admin_router, maintenance_routes.router):
+          console_profiles.admin_router, maintenance_routes.router, title_suggestions.router):
     app.include_router(r)
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)

@@ -10,14 +10,15 @@ from psycopg.types.json import Jsonb
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field, StrictBool, ValidationError
+from pydantic import ConfigDict, BaseModel, Field, StrictBool, ValidationError
 
+from ..services import connection_config
 from ..core.context import actor_ip_var
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, owners as owner_program
+from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -141,6 +142,12 @@ def accounts(p: Principal = Depends(enrolled_owner)):
         ''', (p.user_id,)))
 
 
+@router.post('/psn-accounts/{account_id}/app-link/start')
+def start_app_link(account_id: UUID, body: ps_app_link.StartIn,
+                   p: Principal = Depends(enrolled_owner)):
+    return ps_app_link.start(p, account_id, body, owner_scope=True)
+
+
 @router.get('/consoles')
 def consoles(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
@@ -182,7 +189,8 @@ def create_console(body: ConsoleIn, p: Principal = Depends(enrolled_owner)):
 def owned_console(conn, console_id: UUID, owner_id: str, *, edit: bool = False, allow_published: bool = False):
     row = one(conn, '''
         select c.id, c.name, c.is_published, c.platform_id, p.code platform_code, c.owner_review_status, c.owner_approved_at,
-               c.owner_pending, coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id
+               c.owner_pending, coalesce(c.owner_requested_psn_account_id, cfg.psn_account_id) requested_account,
+               coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id
         from consoles c join console_connection_configs cfg on cfg.console_id=c.id
         join platforms p on p.id=c.platform_id
         where c.id=%s and c.owner_user_id=%s and c.deleted_at is null
@@ -694,6 +702,7 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                                          'network_upload_mbps': net['upload_mbps']})}
         return jsonable({**c, 'missing': list(issues.values()), 'pending_windows': pending_windows,
                          'network': network, 'detections': detections,
+                         'publication_games': game_offerings.publication_games(conn, console_id),
                          'tests_validated': tests_validated,
                          'setup': {'connection': 'connection' not in issues, 'psn': 'psn' not in issues,
                                    'games': 'games' not in issues, 'price': 'rate' not in issues, 'availability': hours_saved},
@@ -734,7 +743,7 @@ def withdraw_review(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 @router.post('/consoles/{console_id}/publish')
 def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        row = owned_console(conn, console_id, p.user_id, allow_published=True)
+        row = owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
         if row['owner_approved_at'] is None:
             raise conflict('not_approved', 'A equipe precisa validar o console e vincular o agente antes da publicação.')
         if row['owner_review_status'] != 'approved':
@@ -743,26 +752,9 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                 raise conflict('assignment_pending_review', 'A equipe precisa aprovar o período do jogo antes da publicação.')
             raise conflict('not_approved', 'Aguarde a aprovação das alterações antes de publicar o console.')
         require_connection_tested(conn, console_id)
-        missing = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
-                                left join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
-                                where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
-                                  and g.deleted_at is null and s.title_id is null order by g.title''', (console_id, timeutil.now()))
-        if missing:
-            raise conflict('game_not_detected', 'Detecte o jogo no console antes de publicar (aba Detectar jogo): '
-                           + ', '.join(m['title'] for m in missing) + '.')
-        unapproved = all_(conn, '''select distinct g.title from console_game_assignments a join games g on g.id=a.game_id
-                                   join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
-                                   where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at>%s
-                                     and g.deleted_at is null and s.detection_approved_at is null order by g.title''',
-                          (console_id, timeutil.now()))
-        if unapproved:
-            raise conflict('detection_not_approved', 'A equipe precisa aprovar o reconhecimento antes da publicação: '
-                           + ', '.join(m['title'] for m in unapproved) + '.')
         net = one(conn, 'select network_download_mbps, network_upload_mbps, network_tested_at from consoles where id=%s', (console_id,))
-        if not network_ok(net):
-            raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
-                           f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
-    return admin._publish_console(console_id)
+        require_network_test(net)
+        return admin._publish_console(console_id, conn=conn)
 
 
 # Internet mínima do local do console. O vídeo do Remote Play sai do console (upload); o download pedido pela operação
@@ -780,6 +772,12 @@ class NetworkTestIn(BaseModel):
 def network_ok(row) -> bool:
     return bool(row and row.get('network_tested_at') and float(row['network_download_mbps'] or 0) >= NETWORK_MIN_DOWNLOAD_MBPS
                 and float(row['network_upload_mbps'] or 0) >= NETWORK_MIN_UPLOAD_MBPS)
+
+
+def require_network_test(row) -> None:
+    if not network_ok(row):
+        raise conflict('network_too_slow', f'Faça o teste de internet na aba Teste: mínimo de {NETWORK_MIN_DOWNLOAD_MBPS} Mbps de download '
+                       f'e {NETWORK_MIN_UPLOAD_MBPS} Mbps de upload.')
 
 
 @router.post('/consoles/{console_id}/network-test')
@@ -1037,9 +1035,13 @@ def owner_report(date_from: str | None = None, date_to: str | None = None, conso
 
 # ------------------------------------------------------------------ conexão/transmissão proposta + testes após aprovação
 class ConnectionSettingsIn(BaseModel):
-    # Proprietário: somente Remote Play pela internet (PSN) — o console fica na casa dele, longe do agente.
+    model_config = ConfigDict(extra='forbid')
+    ps5_option_id: str | None = Field(default=None, max_length=8192)
+    ps5_selection_id: UUID | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+    # LAN é uma proposta sob a chave da etapa 7; nunca permite escolher agente.
     method: Literal['remote_play_native'] = 'remote_play_native'
-    network_route: Literal['internet_psn'] = 'internet_psn'
+    network_route: Literal['lan', 'internet_psn'] = 'internet_psn'
     console_identifier: str | None = Field(default=None, max_length=80)
     internal_host: str | None = Field(default=None, max_length=120)
     public_host: str | None = Field(default=None, max_length=253)
@@ -1051,26 +1053,45 @@ class ConnectionSettingsIn(BaseModel):
     keep_awake_minutes: int = Field(default=15, ge=0, le=240)
 
 
+@router.post('/consoles/{console_id}/ps5-options')
+def discover_ps5_options(console_id: UUID, body: admin.Ps5DiscoveryIn,
+                         p: Principal = Depends(enrolled_owner)):
+    from ..services.ps5_discovery import discover
+    return discover(console_id, body.account_id, owner_user_id=p.user_id)
+
+
 @router.get('/consoles/{console_id}/connection-settings')
 def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         row = owned_console(conn, console_id, p.user_id)
         cfg = one(conn, '''select method, network_route, console_identifier, internal_host, public_host, public_port, resolution, fps,
                            bitrate_kbps, standby_after_session, keep_awake_minutes, validated_at, video_validated_at, audio_validated_at,
-                           control_validated_at, heartbeat_validated_at, connection_status
+                           control_validated_at, heartbeat_validated_at, connection_status, version, ps5_selection_id,
+                           psn_account_id
                            from console_connection_configs where console_id=%s''', (console_id,))
-        return jsonable({'current': cfg, 'pending': (row['owner_pending'] or {}).get('connection')})
+        pending = (row['owner_pending'] or {}).get('connection')
+        if cfg:
+            account = cfg.pop('psn_account_id', None)
+            ref = cfg.pop('ps5_selection_id', None)
+            cfg.update(connection_config.ps5_selection.selection_summary(conn, console_id, ref, account))
+        if pending:
+            pending = dict(pending)
+            ref = pending.pop('ps5_selection_id', None)
+            pending.update(connection_config.ps5_selection.selection_summary(
+                conn, console_id, ref, row.get('requested_account')))
+        return jsonable({'current': cfg, 'pending': pending})
 
 
 @router.put('/consoles/{console_id}/connection-settings')
 def put_connection_settings(console_id: UUID, body: ConnectionSettingsIn, p: Principal = Depends(enrolled_owner)):
     """Proposta do proprietário: aplicada (com o agente) depois que a equipe aprovar, no botão "Aplicar e testar"."""
-    body.internal_host, body.public_host, body.public_port = None, None, None
-    data = body.model_dump()
+    if body.network_route != 'lan':
+        body.internal_host = None
+    body.public_host, body.public_port = None, None
     with tx(p.user_id) as conn:
         row = owned_console(conn, console_id, p.user_id, edit=True)
-        if row['platform_code'] != 'PS4':
-            raise unprocessable('validation_error', 'Por enquanto o aluguel pela internet (PSN) funciona só com PS4.')
+        data = connection_config.validate_proposal(conn, console_id, row, body,
+                                                   row.get('requested_account'), p.user_id)
         current = (row['owner_pending'] or {}).get('connection') or one(conn, '''
             select method, network_route, console_identifier, internal_host, public_host, public_port,
                    resolution, fps, bitrate_kbps, standby_after_session, keep_awake_minutes
@@ -1087,10 +1108,11 @@ def put_connection_settings(console_id: UUID, body: ConnectionSettingsIn, p: Pri
     return {**data, 'pending': True}
 
 
-def _psn_for(conn, console_id) -> dict | None:
+def _psn_for(conn, console_id, *, lock=False) -> dict | None:
     c = one(conn, '''select coalesce(c.owner_requested_psn_account_id, cfg.psn_account_id) acc from consoles c
                      left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,))
-    return one(conn, 'select * from psn_accounts where id=%s', (c['acc'],)) if c and c['acc'] else None
+    return one(conn, 'select * from psn_accounts where id=%s' + (' for share' if lock else ''),
+               (c['acc'],)) if c and c['acc'] else None
 
 
 @router.post('/consoles/{console_id}/diagnostics', status_code=202)
@@ -1102,10 +1124,14 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
             raise conflict('not_approved', 'Os testes ficam liberados depois que a equipe aprovar e vincular o agente.')
         if row['owner_review_status'] != 'approved':
             raise conflict('configuration_pending_review', 'Aguarde a aprovação das alterações antes de testar o console.')
+        admin.require_no_active_session(conn, console_id)
         pending = (row['owner_pending'] or {}).get('connection')
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s', (console_id,))
         acc = _psn_for(conn, console_id)
         needs_psn = (pending or cfg or {}).get('network_route') == 'internet_psn'
+        ps5_psn = row['platform_code'] == 'PS5' and needs_psn
+        if ps5_psn:
+            connection_config.require_ps5_psn(conn, connection_config.ps5_discovery._CONTRACT)
         if needs_psn and (not acc or acc['status'] != 'linked'):
             raise conflict('psn_login_required', 'Faça o login Sony da conta PSN do console (menu Contas PSN) antes de testar.')
         if not pending and (not cfg or cfg['method'] == 'unconfigured'):
@@ -1120,21 +1146,37 @@ def owner_run_diagnostics(console_id: UUID, p: Principal = Depends(enrolled_owne
         psn_accounts.push_server_credentials(acc['id'])
     target_psn = acc['id'] if acc and needs_psn else None
     psn_changed = bool(cfg and needs_psn and target_psn and str(cfg['psn_account_id'] or '') != str(target_psn))
-    if pending or psn_changed:
+    applied = False
+    if pending or psn_changed or ps5_psn:
         # A proposta só contém os campos editáveis pelo proprietário. Preserve as demais
         # opções aplicadas pela equipe, inclusive quando apenas a conta PSN mudou.
-        data = {k: cfg[k] for k in admin.ConnectionIn.model_fields if cfg and k in cfg and k != 'reason'}
+        data = {k: cfg[k] for k in connection_config.ConnectionIn.model_fields if cfg and k in cfg and k != 'reason'}
         data.update(pending or {})
+        if data.get('network_route') == 'lan':
+            # Uma proposta LAN não reutiliza a associação privada da rota PSN.
+            data.pop('ps5_selection_id', None)
+            data.pop('psn_device_uid', None)
         data.update(agent_id=row['agent_id'], psn_account_id=target_psn,
                     reason='Configuração enviada pelo proprietário e aprovada pela equipe.')
-        conn_in = admin.ConnectionIn(**data)
-        changed = not cfg or any(cfg.get(k) != v for k, v in conn_in.model_dump(exclude={'reason'}).items())
-        if changed:
-            admin.set_connection(console_id, conn_in, p)
-        if pending:
-            with tx(p.user_id) as conn:
-                conn.execute("update consoles set owner_pending = owner_pending - 'connection' where id=%s", (console_id,))
+        data['expected_version'] = cfg['version']
+        conn_in = connection_config.ConnectionIn(**data)
+        result = connection_config.apply_connection(console_id, conn_in, p, owner_user_id=p.user_id,
+                                                    approved_proposal=pending, only_if_changed=True)
+        applied = result['applied']
     with tx(p.user_id) as conn:
+        current = owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
+        latest = one(conn, 'select version from console_connection_configs where console_id=%s', (console_id,))
+        current_account = _psn_for(conn, console_id, lock=True) if needs_psn else None
+        if needs_psn and (not current_account or str(current_account['id']) != str(target_psn)
+                          or current_account['status'] != 'linked'
+                          or str(current_account['agent_id']) != str(row['agent_id'])):
+            raise conflict('psn_login_required', 'A conta PSN mudou. Valide a conta antes de testar.')
+        expected = cfg['version'] + int(applied)
+        if (current['owner_review_status'] != 'approved' or not current['owner_approved_at']
+                or str(current['agent_id']) != str(row['agent_id']) or latest['version'] != expected
+                or (current['owner_pending'] or {}).get('connection')):
+            raise conflict('configuration_pending_review', 'A configuração mudou. Recarregue antes de testar.')
+        admin.require_no_active_session(conn, console_id)
         active = one(conn, "select id, status from console_diagnostic_runs where console_id=%s and status in ('queued','running','cancelling')",
                      (console_id,))
         if active:

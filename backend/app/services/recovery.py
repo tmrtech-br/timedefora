@@ -1,6 +1,6 @@
 """Recuperação de reservas afetadas por falha da PLATAFORMA (console não ficou pronto, queda durante a sessão).
 
-O cliente escolhe: remarcar (próximo horário livre do mesmo jogo, ou outro jogo com a mesma duração) ou estorno.
+O cliente escolhe: remarcar (próximo horário livre do mesmo jogo) ou estorno.
 - Remarcar não cobra nada: a nova reserva já nasce confirmada com o valor pago como crédito (total 0) e aponta para a
   original (rescheduled_from), que guarda o pagamento.
 - Falha no meio da sessão: o crédito são os minutos NÃO usados (arredondado para cima a favor do cliente).
@@ -87,7 +87,8 @@ def options(conn, r: dict) -> dict:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação ou estorno disponível.')
     minutes = el['minutes']
     slots = scheduling.recovery_queue_slots(conn, minutes) if minutes else []
-    slots.sort(key=lambda pair: (str(pair[0]['game_id']) != str(r['game_id']), pair[1].start, pair[1].console_code, pair[0]['title']))
+    slots = [(game, slot) for game, slot in slots if str(game['game_id']) == str(r['game_id'])]
+    slots.sort(key=lambda pair: (pair[1].start, pair[1].console_code, pair[0]['title']))
     selected, counts = [], {}
     for game, slot in slots:
         key = str(game['game_id'])
@@ -114,7 +115,9 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     el = eligibility(conn, r)
     if not el or el['minutes'] <= 0:
         raise conflict('not_recoverable', 'Esta reserva não tem remarcação disponível.')
-    game_id = game_id or r['game_id']
+    if game_id is not None and str(game_id) != str(r['game_id']):
+        raise conflict('recovery_game_mismatch', 'A remarcação deve manter o jogo da reserva original.')
+    game_id = r['game_id']
     game = conn.execute("select * from games where id=%s and status='published' and deleted_at is null", (game_id,)).fetchone()
     if not game:
         if console_id is not None or expected_starts_at is not None:
@@ -130,7 +133,7 @@ def reschedule(conn, user, r: dict, game_id=None, console_id=None, expected_star
     if s is None:
         if console_id is not None or expected_starts_at is not None:
             raise conflict('recovery_slot_changed', 'Esta vaga mudou. Confira as sugestões atualizadas e escolha novamente.')
-        raise conflict('no_availability', 'Não há horário livre agora para esta duração. Escolha outro jogo ou o estorno.')
+        raise conflict('no_availability', 'Não há horário livre agora para esta duração. Escolha o estorno.')
     inventory = conn.execute('select owner_user_id from consoles where id=%s', (s.console_id,)).fetchone()
     n = timeutil.now()
     new = insert(conn, 'reservations', {

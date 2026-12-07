@@ -1,4 +1,5 @@
 """Rotas públicas: home/dashboard, catálogo, página do jogo, filas públicas, políticas."""
+from datetime import date, datetime
 import os
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -19,8 +20,10 @@ def home(p: Principal | None = Depends(optional_user)):
     with tx() as conn:
         games = catalog.published_games(conn)
         feat, label = catalog.featured(conn, games)
-        cards = [catalog.card(conn, g) for g in games]
         st = get_settings(conn)
+        ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games]) if ratings_enabled else {}
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled) for g in games]
         out = {'server_time': timeutil.now().isoformat(), 'demo_mode': any(g['is_demo'] for g in games),
                'sales_paused': bool(st['sales_paused']), 'support_hours_text': st['support_hours_text'],
                'featured': None, 'featured_games': cards[:6], 'live_queue': None, 'sections': {}}
@@ -78,10 +81,13 @@ def home(p: Principal | None = Depends(optional_user)):
 
 
 @router.get('/catalog/games')
-def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', max_price_cents: int | None = None,
+def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', owner: str = '', max_price_cents: int | None = None,
           sort: str = Query('popularity', pattern='^(popularity|price|title|release)$')):
     with tx() as conn:
-        cards = [catalog.card(conn, g) for g in catalog.published_games(conn)]
+        games_list = catalog.published_games(conn, owner=owner)
+        ratings_enabled = bool(get_settings(conn).get('catalog_ratings_enabled', True))
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games_list]) if ratings_enabled else {}
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner) for g in games_list]
         pop = catalog.popularity(conn, 30, 'minutes_played')
     ql = q.strip().lower()
     if ql:
@@ -123,6 +129,7 @@ def features():
     with tx() as conn:
         st = get_settings(conn)
     out = {k: st[k] for k in PUBLIC_FLAGS}
+    out['ps5_psn_enabled'] = st.get('ps5_psn_enabled') is True
     out['support_attachments_enabled'] = support_attachments.attachments_enabled()
     return out
 
@@ -137,17 +144,21 @@ def filters():
         off = disabled_platforms(conn)
         return {'platforms': jsonable(all_(conn, 'select code, name, family from platforms where not (code = any(%s)) order by name', (off,))),
                 'genres': [r['name'] for r in all_(conn, 'select name from genres order by name')],
-                'statuses': catalog.STATUS_LABEL}
+                'statuses': catalog.STATUS_LABEL,
+                'owners': catalog.registered_owners(conn)}
 
 
 @router.get('/catalog/games/{slug}')
-def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
+def game_detail(slug: str, date: date | None = None, p: Principal | None = Depends(optional_user)):
     with tx() as conn:
-        g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON}",
+        g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
                 (slug, disabled_platforms(conn)))
         if not g:
             raise not_found('Jogo não encontrado.')
-        out = catalog.card(conn, g)
+        st = get_settings(conn)
+        ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
+        ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
+        out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled)
         out.update({'description': g['description'], 'age_rating': g['age_rating'], 'requirements': g['requirements'],
                     'trailer_url': g['trailer_url'] if g['trailer_licensed'] or not get_settings(conn).get('game_image_rights_enabled') else None,
                     'min_minutes': g['min_minutes'], 'max_minutes': g['max_minutes'],
@@ -155,7 +166,7 @@ def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
         offers = scheduling.offered_minutes(conn, g)
         out['packages'] = [{'minutes': x['minutes'], 'price_cents': x['price_cents'], 'promotion': x['promo']} for x in offers]
         out['rate_cents_per_minute'] = get_settings(conn)['booking_rate_cents_per_minute']
-        out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None)
+        out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None, target_date=date)
         ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
                           where status<>'disabled' and (game_id=%s or console_id in
                           (select console_id from console_game_assignments where game_id=%s and status='active'
@@ -172,9 +183,8 @@ def game_detail(slug: str, p: Principal | None = Depends(optional_user)):
 
 
 @router.get('/catalog/games/{slug}/quote')
-def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MINUTES), mode: str = 'queue', start_at: str | None = None, duration_limit: bool = False):
+def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MINUTES), mode: str = 'queue', start_at: str | None = None, duration_limit: bool = False, date: date | None = None):
     """Cotação servidor: início estimado/confirmável e preço para o pacote escolhido."""
-    from datetime import datetime
     with tx() as conn:
         g = one(conn, "select * from games where slug=%s and deleted_at is null and status='published'", (slug,))
         if not g:
@@ -191,9 +201,9 @@ def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MI
         if duration_limit and mode == 'scheduled':
             # A duração é contínua até a primeira reserva, bloqueio ou fechamento (cálculo direto: era lento).
             return {'start_at': start_at, 'max_minutes': scheduling.max_scheduled_minutes(conn, g['id'], s), 'timezone': str(timeutil.TZ)}
-        slots = scheduling.find_slots(conn, g['id'], minutes, mode, s)
+        slots = scheduling.find_slots(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue'))
         if not slots:
-            return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s), 'timezone': str(timeutil.TZ)}
+            return {'available': False, 'message': scheduling.explain_unavailable(conn, g['id'], minutes, mode, s, target_date=date, daily=(mode == 'queue')), 'timezone': str(timeutil.TZ)}
         for sl in slots:
             plat = one(conn, 'select platform_id from consoles where id=%s', (sl.console_id,))['platform_id']
             pkg = scheduling.resolve_package(conn, g, sl.console_id, plat, minutes, sl.start)

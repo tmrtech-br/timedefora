@@ -9,23 +9,25 @@ import struct
 import asyncio
 from collections import deque
 
-from pyremoteplay.const import OS_TYPE, RP_VERSION_PS4, TYPE_PS4, USER_AGENT
+from pyremoteplay.const import OS_TYPE, USER_AGENT
 from pyremoteplay.crypt import SessionCipher
 from pyremoteplay.session import _gen_did, _get_aes_key, _get_rp_nonce, _get_session_headers
+from .profiles import profile_for
 
 
 class RemotePlaySessionError(ConnectionError):
     pass
 
 
-async def initialize_ps4_session(channel, registration) -> bytes:
+async def initialize_ps4_session(channel, registration, *, platform='PS4') -> bytes:
+    profile = profile_for(platform)
     address, port = channel.peer
     host = ipaddress.IPv4Address(address)
     request = (
-        'GET /sie/ps4/rp/sess/init HTTP/1.1\r\n'
+        f'GET {profile.path("init")} HTTP/1.1\r\n'
         f'Host: {host}:{port}\r\nUser-Agent: {USER_AGENT}\r\n'
         'Connection: close\r\nContent-Length: 0\r\n'
-        f'RP-Registkey: {registration.registration_key.hex()}\r\nRp-Version: {RP_VERSION_PS4}\r\n\r\n'
+        f'RP-Registkey: {registration.registration_key.hex()}\r\nRp-Version: {profile.version}\r\n\r\n'
     ).encode('ascii')
     try:
         counter = await channel.negotiate_cookie()
@@ -44,18 +46,28 @@ async def initialize_ps4_session(channel, registration) -> bytes:
     return nonce
 
 
-async def authenticate_ps4_control(channel, registration, nonce: bytes):
+async def authenticate_ps4_control(channel, registration, nonce: bytes, *, platform='PS4'):
+    profile = profile_for(platform)
+    if len(nonce) != 16 or len(registration.session_key) != 16:
+        raise RemotePlaySessionError('Contexto de autenticação Remote Play inválido.')
     address, port = channel.peer
-    cipher = SessionCipher(TYPE_PS4, _get_aes_key(TYPE_PS4, nonce, registration.session_key),
-                           _get_rp_nonce(TYPE_PS4, nonce))
+    cipher = SessionCipher(platform, _get_aes_key(platform, nonce, registration.session_key),
+                           _get_rp_nonce(platform, nonce))
     auth, did, os_type, bitrate = (
         base64.b64encode(cipher.encrypt(value)).decode('ascii')
         for value in (registration.registration_key.ljust(16, b'\0'), _gen_did(),
                       OS_TYPE.encode('ascii') + b'\0', bytes(4))
     )
-    headers = _get_session_headers(TYPE_PS4, address, auth, did, os_type, bitrate, '')
+    streaming_type = ''
+    if platform == 'PS5':
+        streaming_type = base64.b64encode(cipher.encrypt(struct.pack('<I', 1))).decode('ascii')
+    headers = _get_session_headers(platform, address, auth, did, os_type, bitrate, streaming_type)
+    if platform == 'PS5':
+        headers['RP-PadProcNo'] = '3'
+        # chiaki-ng ctrl_connect: avanço adicional PS5 sobre RUDP após os cabeçalhos.
+        cipher.encrypt(b'')
     headers['Host'] = f'{address}:{port}'
-    request = ('GET /sie/ps4/rp/sess/ctrl HTTP/1.1\r\n' +
+    request = (f'GET {profile.path("ctrl")} HTTP/1.1\r\n' +
                ''.join(f'{key}: {value}\r\n' for key, value in headers.items()) + '\r\n').encode('ascii')
     try:
         counter = await channel.negotiate_cookie()

@@ -8,6 +8,7 @@ import { policySections } from '@/components/PolicyPage';
 import { ApiError, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
+import { OWNER_RENTAL_ONLY_NOTICE } from './shared';
 
 export type ProgramTerms = { id: string; version: string; title: string; body: string; published_at: string; sections: string[];
   accepted_at: string | null; is_owner: boolean; is_staff: boolean };
@@ -17,12 +18,22 @@ export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms
   const { refresh } = useAuth();
   const { intro, sections } = policySections(terms.body);
   const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
+  const [rentalOnlyAck, setRentalOnlyAck] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const total = sections.length;
   const done = accepted.filter(Boolean).length;
-  const all = done === total && total > 0;
+  const allClauses = done === total && total > 0;
+  const all = allClauses && rentalOnlyAck;
+  const remaining = total - done;
+  const confirmHint = all
+    ? 'Digite a senha da sua conta para registrar o aceite eletrônico (data, hora e IP ficam guardados).'
+    : !allClauses && !rentalOnlyAck
+      ? `Aceite as ${remaining} cláusula(s) restante(s) e confirme o aviso de uso exclusivo para aluguel para continuar.`
+      : !allClauses
+        ? `Aceite as ${remaining} cláusula(s) restante(s) para continuar.`
+        : 'Confirme o aviso de uso exclusivo para aluguel para continuar.';
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!all || !password || busy) return;
@@ -65,10 +76,14 @@ export default function OwnerEnrollment({ terms, onDone }: { terms: ProgramTerms
         </li>;
       })}
     </ol>
+    <div className={`enroll-item${rentalOnlyAck ? ' ok' : ''}`}>
+      <Switch className="enroll-accept" checked={rentalOnlyAck} onChange={setRentalOnlyAck}
+        label={OWNER_RENTAL_ONLY_NOTICE} />
+    </div>
     <section className={`enroll-confirm${all ? ' ready' : ''}`}>
       <div className="enroll-confirm-head"><span>{all ? <KeyRound size={20} aria-hidden /> : <LockKeyhole size={20} aria-hidden />}</span>
         <div><h3>Confirme que é você</h3>
-          <p>{all ? 'Digite a senha da sua conta para registrar o aceite eletrônico (data, hora e IP ficam guardados).' : `Aceite as ${total - done} cláusula(s) restante(s) para continuar.`}</p></div></div>
+          <p>{confirmHint}</p></div></div>
       <fieldset disabled={!all || busy} className="enroll-confirm-fields">
         <PasswordField label="Senha da conta" value={password} onChange={setPassword} autoComplete="current-password" />
       </fieldset>

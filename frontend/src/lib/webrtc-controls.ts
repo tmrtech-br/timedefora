@@ -7,20 +7,20 @@ export function resetWebRtcControls(sessionId: string): void {
   if (entry) { entry.state.reset(performance.now()); entry.flush(); }
 }
 
-export function registerWebRtcControls(sessionId: string, channel: RTCDataChannel): () => void {
+export function registerWebRtcControls(sessionId: string, channel: RTCDataChannel, fastMouse = false): () => void {
   const state = new ControlState(performance.now());
   let congested = false;
   const resetLocal = () => {
     state.reset(performance.now());
     window.dispatchEvent(new Event('locaplay-input-reset'));
   };
-  const flush = (sampleMouse = false) => {
+  const flush = (sampleMouse = false, mouseOnly = false) => {
     if (channel.readyState !== 'open') return false;
     if (channel.bufferedAmount > 1024) {
       if (!congested) { congested = true; resetLocal(); }
       return false;
     }
-    try { channel.send(state.packet(performance.now(), sampleMouse)); congested = false; return true; }
+    try { channel.send(state.packet(performance.now(), sampleMouse, mouseOnly)); congested = false; return true; }
     catch { resetLocal(); return false; }
   };
   channels.set(sessionId, { channel, state, flush });
@@ -29,7 +29,12 @@ export function registerWebRtcControls(sessionId: string, channel: RTCDataChanne
   channel.addEventListener('open', opened);
   channel.addEventListener('close', closed);
   channel.addEventListener('error', closed);
-  const timer = setInterval(() => flush(true), CONTROL_SAMPLE_MS); // 31,25 estados/s, incluindo heartbeat neutro
+  let intermediate = false;
+  const timer = setInterval(() => {
+    intermediate = fastMouse && !intermediate;
+    if (!intermediate) flush(true); // mantém heartbeat e outros eixos em 32 ms
+    else if (state.hasMouse()) flush(true, true);
+  }, fastMouse ? CONTROL_SAMPLE_MS / 2 : CONTROL_SAMPLE_MS);
   if (channel.readyState === 'open') opened();
   return () => {
     state.reset(performance.now()); flush();

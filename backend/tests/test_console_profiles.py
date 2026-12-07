@@ -21,7 +21,9 @@ from test_physical_console import sibling, book
 def owned(world):
     owner = make_user('profile_owner', roles=('owner',))
     with tx() as conn:
-        conn.execute('update consoles set owner_user_id=%s where id=%s', (owner['id'], world['console']['id']))
+        conn.execute('''update consoles set owner_user_id=%s, network_tested_at=%s,
+                        network_download_mbps=50, network_upload_mbps=15 where id=%s''',
+                     (owner['id'], timeutil.now(), world['console']['id']))
         insert(conn, 'owner_console_rates', {'console_id': world['console']['id'], 'min_minutes': 10,
                          'max_minutes': 120, 'rate_unit': 'minute', 'rate_cents': 100})
         account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'owner_user_id': owner['id'],

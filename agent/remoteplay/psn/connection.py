@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Ciclo de vida da conexão com o PS4, da sinalização à mídia decodificada."""
+"""Ciclo PSN PS4 e protótipo PS5 opt-in, da sinalização à mídia decodificada."""
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from threading import Lock
 
@@ -15,6 +15,7 @@ from consoleagent import identity
 
 
 _reserved_accounts = set()
+_reserved_devices = set()
 _reservation_lock = Lock()
 
 
@@ -31,60 +32,107 @@ def reserve_ps4_account(account_id):
             _reserved_accounts.discard(account_id)
 
 
+@contextmanager
+def reserve_psn_identity(account_id, duid, *, record_id=None):
+    from .native import normalize_duid
+    device = normalize_duid(duid)
+    accounts = {account_id, record_id} - {None}
+    with _reservation_lock:
+        if accounts & _reserved_accounts or device in _reserved_devices:
+            raise ConnectionError('Conta ou dispositivo PSN já em uso.')
+        _reserved_accounts.update(accounts)
+        _reserved_devices.add(device)
+    try:
+        from .lease import reserve_process_keys
+        with reserve_process_keys([f'account:{a}' for a in accounts] + [f'device:{device}']):
+            yield
+    finally:
+        with _reservation_lock:
+            _reserved_accounts.difference_update(accounts)
+            _reserved_devices.discard(device)
+
+
 @asynccontextmanager
 async def open_ps4_connection(client, token, receiver, progress, *, resolution='720p', fps=30, quality='medium',
                               identity_target=None):
+    async with open_psn_connection(client, token, receiver, progress, resolution=resolution,
+                                   fps=fps, quality=quality, identity_target=identity_target) as session:
+        yield session
+
+
+@asynccontextmanager
+async def open_psn_connection(client, token, receiver, progress, *, platform='PS4', duid=None,
+                              enabled=False, expected_account=None, resolution='720p', fps=30,
+                              quality='medium', identity_target=None):
+    if platform not in ('PS4', 'PS5'):
+        raise ValueError('Plataforma PSN inválida.')
+    if platform == 'PS5':
+        from .native import normalize_duid, require_device
+        from .devices import list_psn_devices
+        if enabled is not True or not expected_account:
+            raise ValueError('Protótipo PS5 PSN sem autorização explícita.')
+        duid = normalize_duid(duid)
+        require_device(await list_psn_devices(client, token), duid)
+        progress('device_validated', 'Dispositivo autorizado encontrado na conta.')
+    profile = {'platform': platform} if platform == 'PS5' else {}
     async with AsyncExitStack() as stack:
-        peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, 'PS4'))
+        if platform == 'PS5':
+            from .private_logs import private_ps5_logs
+            stack.enter_context(private_ps5_logs())
+        peer_args = {'duid': duid, 'progress': progress, 'expected_account': expected_account} if platform == 'PS5' else {}
+        peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, platform, **peer_args))
+        if platform == 'PS5' and (peer.duid.lower() != duid or peer.session.account_id != expected_account):
+            raise ValueError('Identidade da sessão PSN divergente da autorização local.')
         if identity_target is not None:
             check_identity(identity_target, account=peer.session.account_id, duid=peer.duid)
-        progress('console_join', 'O PS4 entrou na sessão PSN e enviou o DUID.',
-                 None if identity_target is not None else peer.duid)
-        offer = await confirm_control_offer(client, token, peer, 'PS4', notifications)
+        progress('console_join', f'O {platform} entrou na sessão PSN e enviou o DUID.',
+                 None if identity_target is not None or platform == 'PS5' else peer.duid)
+        offer = await confirm_control_offer(client, token, peer, platform, notifications)
         count = len(offer.request['connRequest']['candidate'])
         progress('control_ack', f'Oferta de controle com {count} candidato(s) confirmada.')
         udp, message = await stack.enter_async_context(
-            open_control_candidates(client, token, peer, 'PS4', notifications, offer)
+            open_control_candidates(client, token, peer, platform, notifications, offer)
         )
         own, remote = message['connRequest'], offer.request['connRequest']
         selected = await select_control_candidate(udp, own, remote)
         kind = selected.get('type')
         kind = kind if kind in ('LOCAL', 'STATIC', 'STUN', 'DERIVED') else 'desconhecido'
-        progress('control_udp', f'O PS4 respondeu ao desafio UDP ({kind}).')
-        await accept_control_candidate(client, token, peer, 'PS4', notifications, udp, message, remote, selected)
-        progress('control_accept', 'O PS4 confirmou o endereço UDP de controle.')
+        progress('control_udp', f'O {platform} respondeu ao desafio UDP ({kind}).')
+        await accept_control_candidate(client, token, peer, platform, notifications, udp, message, remote, selected)
+        progress('control_accept', f'O {platform} confirmou o endereço UDP de controle.')
         channel, counter = await stack.enter_async_context(open_control_rudp(udp, selected, own, remote))
-        progress('control_rudp', 'O PS4 confirmou a abertura do canal RUDP.')
+        progress('control_rudp', f'O {platform} confirmou a abertura do canal RUDP.')
         local = next(item['addr'] for item in own['candidate'] if item['type'] == 'LOCAL')
-        registration = await register_ps4(channel, counter, peer, offer.custom_data, local)
+        registration = await register_ps4(channel, counter, peer, offer.custom_data, local, **profile)
         if identity_target is not None:
             check_identity(identity_target, account=peer.session.account_id, duid=peer.duid, mac=registration.mac)
-        progress('remote_registration', 'O PS4 aceitou o registro remoto.')
-        nonce = await initialize_ps4_session(channel, registration)
-        progress('remote_session_init', 'O PS4 aceitou a abertura da sessão Remote Play.')
-        cipher, initial = await authenticate_ps4_control(channel, registration, nonce)
+        progress('remote_registration', f'O {platform} aceitou o registro remoto.')
+        nonce = await initialize_ps4_session(channel, registration, **profile)
+        progress('remote_session_init', f'O {platform} aceitou a abertura da sessão Remote Play.')
+        cipher, initial = await authenticate_ps4_control(channel, registration, nonce, **profile)
         control = Ps4Control(channel, cipher, initial)
         stack.push_async_callback(control.close)
-        progress('control_authenticated', 'O PS4 autenticou o canal de controle.')
+        progress('control_authenticated', f'O {platform} autenticou o canal de controle.')
 
-        media_offer = await wait_for_media_offer(client, token, peer, notifications, offer)
+        media_offer = await wait_for_media_offer(client, token, peer, notifications, offer, **profile)
         media_udp, media_message = await stack.enter_async_context(
-            open_control_candidates(client, token, peer, 'PS4', notifications, media_offer, local_identity=own)
+            open_control_candidates(client, token, peer, platform, notifications, media_offer, local_identity=own)
         )
         media_own, media_remote = media_message['connRequest'], media_offer.request['connRequest']
         media_selected = await select_control_candidate(media_udp, media_own, media_remote)
         await accept_control_candidate(
-            client, token, peer, 'PS4', notifications, media_udp, media_message, media_remote, media_selected,
+            client, token, peer, platform, notifications, media_udp, media_message, media_remote, media_selected,
         )
-        progress('media_udp', 'O PS4 confirmou o endereço UDP de mídia.')
+        progress('media_udp', f'O {platform} confirmou o endereço UDP de mídia.')
         await control.switch_to_media()
         session = await stack.enter_async_context(open_ps4_media(
             media_udp, media_selected, media_own, media_remote, cipher, control.identifier, receiver,
             resolution=resolution, fps=fps, quality=quality,
+            **(dict(platform=platform, progress=progress) if platform == 'PS5' else {}),
         ))
         session.ps4_control = control          # canal de controle RUDP (repouso ao fim da sessão)
         frame = receiver.latest_video
-        progress('media_video', f'O ConsoleAgent decodificou vídeo real do PS4 ({frame.width}×{frame.height}).')
+        progress('media_video', f'O ConsoleAgent decodificou vídeo real do {platform} ({frame.width}×{frame.height}).')
         yield session
 
 

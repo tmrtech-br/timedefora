@@ -662,9 +662,12 @@ class Session:
             self._start_stream()
         return True
 
-    async def start_negotiated_stream(self, transport, peer, cipher, session_id):
+    async def start_negotiated_stream(self, transport, peer, cipher, session_id, *, host_type=TYPE_PS4):
         """Start media after control and UDP negotiation were performed by the caller."""
-        self._type = TYPE_PS4
+        if host_type not in (TYPE_PS4, TYPE_PS5):
+            raise ValueError('Invalid negotiated Remote Play platform')
+        self._type = host_type
+        self.ps5_psn_native = host_type == TYPE_PS5
         self._cipher = cipher
         self._session_id = session_id
         self._stop_event = asyncio.Event()
@@ -689,7 +692,8 @@ class Session:
             for task in self._tasks:
                 task.cancel()
         if self._thread_executor:
-            self._thread_executor.shutdown()
+            # Workers may be waiting for a stream write on this very loop.
+            self._thread_executor.shutdown(wait=False, cancel_futures=True)
         if self._protocol:
             self._protocol.close()
         if self.events:

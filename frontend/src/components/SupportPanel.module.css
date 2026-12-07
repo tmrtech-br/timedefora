@@ -46,6 +46,36 @@
 .diagAxis[data-status='warn'] strong { color: var(--amber); }
 .diagAxis[data-status='ok'] strong { color: var(--green); }
 
+.diagVideo {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.diagVideoTitle {
+  color: var(--text);
+  font-size: .8rem;
+}
+
+.diagVideoRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diagVideoRow strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.diagVideoRow span {
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 .diagAdvice {
   margin: 0;
   padding-top: 6px;

@@ -10,7 +10,7 @@ from app.core.db import insert, one, tx
 from app.gamebridge import AdapterError, AdapterResult
 from app.services import console_reconnect as reconnect, sessions
 from conftest import at
-from test_console_reconnect import active, observe, row
+from test_console_reconnect import active, confirm_video, observe, row
 
 
 def wait_for(predicate, timeout=2):
@@ -87,7 +87,7 @@ def test_pending_observation_prevents_early_time_up_but_is_bounded(world, freeze
 
 
 def test_recovery_response_requested_before_deadline_is_applied_before_failure(world, freeze, monkeypatch):
-    _, _, sid = active(world, freeze)
+    api, _, sid = active(world, freeze)
     n = freeze(at(2, 8, 5))
     observe(sid, n, seconds=0)
     deadline = row(sid)['console_reconnect_deadline']
@@ -109,6 +109,7 @@ def test_recovery_response_requested_before_deadline_is_applied_before_failure(w
         for future in pending:
             future.result(2)
         reconnect.poll_console_sessions(deadline + timedelta(seconds=1))
+        confirm_video(api, sid)
         assert row(sid)['console_down_since'] is None
         assert row(sid)['end_reason'] is None
     finally:

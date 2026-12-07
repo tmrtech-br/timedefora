@@ -265,8 +265,8 @@ def test_refusal_messages_are_actionable():
     from pyremoteplay.errors import RPErrorHandler
 
     busy = RPErrorHandler()(0x80108B13)
-    assert 'reinicie o PS4' in _explain_refusal(busy)
-    assert 'outra sessão' in _explain_refusal(RPErrorHandler()(0x80108B10))
+    assert 'reinicie o PS4' in _explain_refusal(busy, 'PS4')
+    assert 'outra sessão' in _explain_refusal(RPErrorHandler()(0x80108B10), 'PS4')
 
 
 @pytest.mark.asyncio
@@ -277,7 +277,7 @@ async def test_webrtc_offers_for_same_console_are_serialized():
     hub = WebRtcHub()
     running, order = 0, []
 
-    async def fake_answer(console_id, session_id, offer, link, on_input=None):
+    async def fake_answer(console_id, session_id, offer, link, on_input=None, **_):
         nonlocal running
         running += 1
         assert running == 1, 'negociações simultâneas no mesmo console'

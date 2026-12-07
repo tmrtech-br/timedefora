@@ -8,10 +8,23 @@ import styles from './SessionRating.module.css';
 
 type State = { can_rate: boolean; feedback: { rating: number; comment: string } | null };
 
-const LABELS = ['Muito ruim', 'Ruim', 'Regular', 'Boa', 'Excelente'];
+const RATING_LABELS: Record<number, string> = {
+  1: 'Muito ruim',
+  1.5: 'Muito ruim / Ruim',
+  2: 'Ruim',
+  2.5: 'Ruim / Regular',
+  3: 'Regular',
+  3.5: 'Regular / Boa',
+  4: 'Boa',
+  4.5: 'Boa / Excelente',
+  5: 'Excelente',
+};
+
+const fmtRating = (v: number) => (Number.isInteger(v) ? String(v) : v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
 
 /**
- * Avaliação no fim da partida. É opcional: os botões da tela continuam disponíveis.
+ * Avaliação no fim da partida (1 a 5 estrelas, permitindo meia estrela).
+ * É opcional: os botões da tela continuam disponíveis.
  * Se a consulta falhar, nada aparece, para não atrapalhar o encerramento.
  */
 export default function SessionRating({ sessionId }: { sessionId: string }) {
@@ -49,20 +62,46 @@ export default function SessionRating({ sessionId }: { sessionId: string }) {
     <form className={styles.form} onSubmit={submit}>
       <fieldset className={styles.stars}>
         <legend>Como foi a sua partida?</legend>
-        <div>
-          {LABELS.map((label, index) => {
-            const value = index + 1;
+        <div className={styles.starRow}>
+          {[1, 2, 3, 4, 5].map((n) => {
+            const half = n - 0.5;
+            const full = rating >= n;
+            const isHalf = !full && rating >= half;
             return (
-              <label key={value} data-on={value <= rating} title={label}>
-                <input type="radio" className="sr-only" name={name} value={value} checked={rating === value}
-                  onChange={() => { setRating(value); setError(''); }} />
-                <Star size={32} aria-hidden />
-                <span className="sr-only">{value} de 5: {label}</span>
-              </label>
+              <div key={n} className={styles.starSlot}>
+                {n === 1 ? (
+                  <label className={styles.fullHit} title={`1 de 5: ${RATING_LABELS[1]}`}>
+                    <input type="radio" className="sr-only" name={name} value={1} checked={rating === 1}
+                      onChange={() => { setRating(1); setError(''); }} />
+                    <span className="sr-only">1 de 5 estrelas: {RATING_LABELS[1]}</span>
+                  </label>
+                ) : (
+                  <>
+                    <label className={styles.halfLeft} title={`${fmtRating(half)} de 5: ${RATING_LABELS[half]}`}>
+                      <input type="radio" className="sr-only" name={name} value={half} checked={rating === half}
+                        onChange={() => { setRating(half); setError(''); }} />
+                      <span className="sr-only">{fmtRating(half)} de 5 estrelas: {RATING_LABELS[half]}</span>
+                    </label>
+                    <label className={styles.halfRight} title={`${n} de 5: ${RATING_LABELS[n]}`}>
+                      <input type="radio" className="sr-only" name={name} value={n} checked={rating === n}
+                        onChange={() => { setRating(n); setError(''); }} />
+                      <span className="sr-only">{n} de 5 estrelas: {RATING_LABELS[n]}</span>
+                    </label>
+                  </>
+                )}
+                <span className={styles.starVisual} aria-hidden>
+                  <Star size={32} data-on={full ? 'true' : 'false'} />
+                  {isHalf && (
+                    <span className={styles.halfFill}>
+                      <Star size={32} data-on="true" />
+                    </span>
+                  )}
+                </span>
+              </div>
             );
           })}
         </div>
-        <p aria-live="polite">{rating ? LABELS[rating - 1] : 'Toque em uma estrela'}</p>
+        <p aria-live="polite">{rating ? `${fmtRating(rating)} de 5 · ${RATING_LABELS[rating]}` : 'Toque em uma estrela (esquerda para meia estrela)'}</p>
       </fieldset>
       {rating > 0 && <>
         <label className={styles.comment}>

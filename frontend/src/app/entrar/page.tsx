@@ -7,7 +7,7 @@ import GoogleButton from '@/components/GoogleButton';
 import { PasswordField } from '@/components/PasswordFields';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { safeNextPath, useAuth } from '@/lib/auth';
 
 const GOOGLE_ERR: Record<string, string> = {
   cadastro_desativado: 'Novos cadastros estão desativados no momento.',
@@ -19,7 +19,7 @@ const GOOGLE_ERR: Record<string, string> = {
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = params.get('proximo') || '/';
+  const destination = safeNextPath(params.get('proximo'));
   const { refresh } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,9 +31,9 @@ function LoginForm() {
     try {
       const r = await post<{ mfa_required: boolean; email_verified: boolean }>('/auth/login', { email, password });
       await refresh();
-      if (r.mfa_required) router.push(`/mfa?proximo=${encodeURIComponent(next)}`);
+      if (r.mfa_required) router.push(`/mfa?proximo=${encodeURIComponent(destination)}`);
       else if (!r.email_verified) router.push('/verificar-email');
-      else router.push(next.startsWith('/') ? next : '/');
+      else router.push(destination);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro ao entrar.');
     } finally { setBusy(false); }

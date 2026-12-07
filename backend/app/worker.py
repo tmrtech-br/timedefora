@@ -13,7 +13,7 @@ from .core import timeutil
 from .core.db import get_pool, insert, tx
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
-from .services import console_power, console_profiles, maintenance, notifications, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
+from .services import console_power, console_profiles, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
 from .services.consoles import console_ref
 from .services.settings_store import get_settings
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
@@ -244,6 +244,11 @@ def tick() -> dict:
         with tx() as conn:
             out['sessions_ended'] = _end_expired_sessions(conn, n)
     sessions.dispatch_agent_cleanup()
+    try:
+        operational_leases.recover_preparations()
+    except Exception:
+        log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')
+        out['preparation_cleanup_error'] = True
     for console_id in freed:
         console_power.standby_after_cancel(console_id)
     out['consoles_prepared'] = _prepare_upcoming(n)

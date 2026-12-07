@@ -2,7 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
-import CodeField from '@/components/CodeField';
+import DigitCodeField from '@/components/DigitCodeField';
 import StatusPanel from '@/components/StatusPanel';
 import { Alert } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
@@ -51,8 +51,15 @@ export default function Verificar() {
     <AuthCard title="Confirme seu e-mail" subtitle={me ? `Enviamos um código de 6 dígitos para ${me.email}. Ele expira em 10 minutos.` : ''}>
       {sent && <Alert kind="ok">{sent}</Alert>}
       <form className="stack" onSubmit={verify}>
-        <CodeField label="Código de verificação" numeric maxLength={6} value={code} error={error} onError={setError}
-          onChange={(value) => { setCode(value.replace(/\D/g, '')); setError(''); }} fromClipboard={(copied) => copied.match(/\b\d{6}\b/)?.[0] ?? ''} />
+        <DigitCodeField
+          label="Código de verificação"
+          length={6}
+          autoComplete="one-time-code"
+          value={code}
+          error={error}
+          onError={setError}
+          onChange={(value) => { setCode(value); setError(''); }}
+        />
         <button className="btn primary block" disabled={code.length !== 6 || sending}>{sending ? 'Confirmando…' : 'Confirmar'}</button>
       </form>
       <button type="button" className="btn block" onClick={resend} disabled={cooldown > 0}>{cooldown > 0 ? `Reenviar em ${cooldown}s` : 'Reenviar código'}</button>

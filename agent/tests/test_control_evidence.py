@@ -11,6 +11,13 @@ from consoleagent.config import AgentConfig
 from consoleagent.media import Frame
 
 
+@pytest.fixture(autouse=True)
+def control_logs(monkeypatch, tmp_path):
+    root = tmp_path / 'control-logs'
+    monkeypatch.setattr(server, 'CONTROL_LOG_ROOT', root)
+    return root
+
+
 def picture(kind='still', tick=0, selected=False):
     arr = np.full((360, 640), 35, dtype=np.uint8)
     arr[90:150, 40:120] = 130
@@ -18,6 +25,9 @@ def picture(kind='still', tick=0, selected=False):
     x = 150 if selected else 40
     arr[85:90, x:x + 80] = 255
     arr[150:155, x:x + 80] = 255
+    # Listras: dão contorno suficiente para a mudança passar do piso do PS4, como numa tela real.
+    for offset in range(0, 80, 8):
+        arr[160:190, x + offset:x + offset + 4] = 255
     if kind == 'clock':
         arr[5:50, 500:630] = (tick * 40) % 255
     if kind == 'animation':
@@ -51,7 +61,8 @@ def test_unrelated_motion_never_approves(monkeypatch, kind):
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), r)
     assert result['ok'] is False
     assert result['data']['control_result'] == 'inconclusive'
-    assert 'menu' in result['message'].lower() and 'novamente' in result['message'].lower()
+    assert 'novamente' in result['message'].lower()
+    assert 'menu' not in result['message'].lower()
     assert result['data']['observed_profile'] == 'PERFIL-B'
     assert not state.selected
 
@@ -66,12 +77,53 @@ def test_repeated_selection_movement_and_return_approves(monkeypatch, kind):
     assert not state.selected
 
 
-def test_game_screen_never_receives_test_input(monkeypatch):
+def test_ps4_approves_without_menu_text_or_focus_name(monkeypatch):
     r, state = runtime(monkeypatch, responds=True)
     r._screen_text = lambda image: ['Cena de jogo']
+    r._focused_name = lambda image: ''
     result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), r)
-    assert not result['ok'] and result['data']['control_result'] == 'inconclusive'
-    assert state.calls == []
+    assert result['ok'] is True
+    assert result['data']['control_result'] == 'passed'
+    assert state.calls == ['dpad_right', 'dpad_left'] * 2
+
+
+def test_ps4_approves_with_idle_noise_and_return_within_25_percent(monkeypatch):
+    from consoleagent import media
+    r, state = runtime(monkeypatch, responds=True)
+    measurements = iter([0.65, 15.76, 2.81, 15.76, 2.81])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), r)
+    assert result['ok'] is True, result
+    assert result['data']['control_result'] == 'passed'
+    assert state.calls == ['dpad_right', 'dpad_left'] * 2
+    assert len(result['data']['samples']) == 2
+
+
+@pytest.mark.parametrize('noise,changed,returned,expected_fail', [
+    (0.2, 2.9, 0.1, 'sem_mudanca'),       # abaixo do piso PS4 (3.0)
+    (2.0, 5.5, 0.1, 'sem_mudanca'),       # apenas animacao de fundo (changed <= noise * 3)
+    (0.65, 15.76, 3.95, 'nao_voltou'),    # retorno > 25% de changed (3.94)
+])
+def test_ps4_rejects_insufficient_change_or_return_and_saves_evidence(
+    monkeypatch, control_logs, noise, changed, returned, expected_fail
+):
+    import json
+    from consoleagent import media
+    r, state = runtime(monkeypatch, responds=True)
+    measurements = iter([noise, changed, returned])
+    monkeypatch.setattr(media, 'motion', lambda *args, **kwargs: next(measurements))
+    result = server._test_controls(AgentConfig('', '', '', control_test_button='dpad_right'), r)
+    assert result['ok'] is False
+    assert result['data']['control_result'] == 'inconclusive'
+    assert state.calls == ['dpad_right', 'dpad_left']
+    folders = list(control_logs.iterdir())
+    assert len(folders) == 1
+    info = json.loads((folders[0] / 'info.json').read_text(encoding='utf-8'))
+    assert info['noise'] == noise
+    assert info['changed'] == changed
+    assert info['returned'] == returned
+    assert expected_fail in info['failed_conditions']
+    assert {'antes.png', 'depois.png', 'volta.png', 'info.json'} <= {p.name for p in folders[0].iterdir()}
 
 
 def test_non_reversible_button_is_inconclusive_without_input(monkeypatch):

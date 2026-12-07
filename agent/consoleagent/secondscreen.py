@@ -13,6 +13,7 @@ import hashlib
 import socket
 import struct
 import time
+from collections.abc import Callable
 
 DDP_PORT, TCP_PORT, DDP_VERSION = 987, 997, '00020020'
 PUBLIC_KEY = (b'-----BEGIN PUBLIC KEY-----\n'
@@ -62,11 +63,14 @@ class Session:
     """Uma conexão logada com o PS4. Use como contexto: with Session(host, cred) as s: s.boot('CUSA05904')."""
 
     def __init__(self, host: str, credential: str, pin: str = '', passcode: str = '', timeout: float = 10.0,
-                 model: str = 'timedefora'):
+                 model: str = 'timedefora', launch_only: bool = False):
         self.host, self.credential, self.pin, self.passcode = host, credential, pin, passcode
         self.timeout, self.model = timeout, model
         self.sock: socket.socket | None = None
         self._enc = self._dec = None
+        self.launch_only = launch_only
+        self.request_sent = False
+        self.boot_code: int | None = None
 
     # ------------------------------------------------------------ transporte
     def _recv_exact(self, n: int) -> bytes:
@@ -110,7 +114,7 @@ class Session:
         from cryptography.hazmat.primitives.asymmetric import padding
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:  # pede ao PS4 para abrir a porta 997
-            for kind in ('WAKEUP', 'LAUNCH'):
+            for kind in (('LAUNCH',) if self.launch_only else ('WAKEUP', 'LAUNCH')):
                 udp.sendto(_ddp(kind, self.credential), (self.host, DDP_PORT))
         time.sleep(0.6)
         try:
@@ -142,12 +146,20 @@ class Session:
         self._send(_packet(STATUS, struct.pack('<i', 0)))
         return self
 
-    def boot(self, title_id: str) -> None:
+    def boot(self, title_id: str, before_send: Callable[[], None] | None = None) -> None:
         """Abre o jogo pelo código (ex.: CUSA05904). Se outro jogo estiver aberto, o PS4 pede para fechá-lo."""
-        self._send(_packet(BOOT, _field(title_id.strip().upper(), 16)))
-        result = struct.unpack_from('<i', self._expect(BOOT_RESULT, 30), 8)[0]
-        if result != 0:
-            raise SecondScreenError(f'O PS4 não abriu o jogo {title_id} (código {result}). O jogo está instalado neste console?')
+        if self.request_sent:
+            raise SecondScreenError('Pedido já enviado.')
+        request = _packet(BOOT, _field(title_id.strip().upper(), 16))
+        self.sock.settimeout(30)
+        if before_send is not None:
+            before_send()
+        # sendall pode falhar após envio parcial: não repetir em nenhuma hipótese.
+        self.request_sent = True
+        self._send(request)
+        self.boot_code = struct.unpack_from('<i', self._expect(BOOT_RESULT, 30), 8)[0]
+        if self.boot_code != 0:
+            raise SecondScreenError(f'O PS4 não abriu o jogo {title_id} (código {self.boot_code}). O jogo está instalado neste console?')
 
     def close(self) -> None:
         if self.sock is not None:

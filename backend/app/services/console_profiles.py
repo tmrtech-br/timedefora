@@ -5,7 +5,7 @@ from psycopg.errors import ExclusionViolation
 from ..core import security, timeutil
 from ..core.db import audit_event, one
 from ..core.errors import conflict, not_found, unprocessable
-from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced, validate_profile_name
+from .profile_policy import normalize_account, deadline, public_profile, require_testable, require_current_material, requirement_enforced, validate_profile_name, validate_rejection_reason
 
 log = logging.getLogger('locaplay.profiles')
 
@@ -71,7 +71,8 @@ def propose(conn, console_id, owner_id, name, account_id, expected_version, psn_
     return public_profile(row)
 
 
-def review(conn, console_id, profile_id, version, actor_id, action):
+def review(conn, console_id, profile_id, version, actor_id, action, reason=None):
+    reason = validate_rejection_reason(reason) if action == 'recusar' else None
     device = device_for_console(conn, console_id)
     # Não trava conta depois do aparelho: o snapshot é conferido sem FOR UPDATE;
     # relogin posterior é serializado no mesmo aparelho e revoga a aprovação.
@@ -91,13 +92,24 @@ def review(conn, console_id, profile_id, version, actor_id, action):
             raise conflict('profile_account_changed', 'A conta mudou. Solicite uma nova proposta.')
         conn.execute("update console_profiles set state='aprovado_para_teste',approved_by=%s,approved_at=%s where id=%s",
                      (actor_id, timeutil.now(), profile_id))
+    elif action == 'recusar':
+        if row['state'] != 'proposto':
+            raise conflict('profile_reviewed', 'Esta proposta já foi analisada.')
+        # A proposta já invalidou o necessário. Recusar não troca a versão nem o material.
+        conn.execute("""update console_profiles set state='recusado',rejection_reason=%s,
+                        rejected_by=%s,rejected_at=%s where id=%s""",
+                     (reason, actor_id, timeutil.now(), profile_id))
+        from . import notifications
+        notifications.notify(conn, str(device['owner_user_id']), 'profile_rejected',
+                             {'motivo': reason, 'versao': version},
+                             dedupe=f'profile-rejected:{profile_id}:{version}', link='/proprietario#cadastro')
     elif action in ('suspender', 'retirar'):
         conn.execute('select public.invalidate_profile_device(%s)', (device['id'],))
         conn.execute('update console_profiles set state=%s where id=%s',
                      ('suspenso' if action == 'suspender' else 'retirado', profile_id))
     else:
         raise unprocessable('profile_action', 'Ação de perfil inválida.')
-    audit_event(conn, 'profile.' + action, 'console_profiles', profile_id, details={'version': version})
+    audit_event(conn, 'profile.' + action, 'console_profiles', profile_id, reason=reason, details={'version': version})
     return public_profile(one(conn, 'select * from console_profiles where id=%s', (profile_id,)))
 
 
@@ -121,6 +133,8 @@ def activate_deadline(conn, console_id):
 
 
 def deactivate_requirement(conn, console_id):
+    from ..routers.owner import NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS
+
     device = device_for_console(conn, console_id)
     conn.execute('update physical_console_devices set revision=revision+1 where id=%s', (device['id'],))
     if one(conn, '''select 1 from physical_console_devices d where d.id=%s and
@@ -139,10 +153,13 @@ def deactivate_requirement(conn, console_id):
                         and cfg.audio_validated_at is not null and cfg.control_validated_at is not null
                         and cfg.heartbeat_validated_at is not null
                         and (c.owner_user_id is null or (
-                            exists(select 1 from owner_console_rates rate where rate.console_id=c.id)
+                            c.network_tested_at is not null
+                            and c.network_download_mbps >= %s and c.network_upload_mbps >= %s
+                            and exists(select 1 from owner_console_rates rate where rate.console_id=c.id)
                             and exists(select 1 from console_game_assignments a join games g on g.id=a.game_id
                                        where a.console_id=c.id and a.status='active' and a.ends_at>%s
-                                       and g.deleted_at is null and g.status='published')))''', (device['id'], timeutil.now()))
+                                       and g.deleted_at is null and g.status='published')))''',
+                     (device['id'], NETWORK_MIN_DOWNLOAD_MBPS, NETWORK_MIN_UPLOAD_MBPS, timeutil.now()))
         conn.execute('update consoles set profile_unpublished_revision=null where physical_device_id=%s', (device['id'],))
         audit_event(conn, 'profile.requirement_disabled', 'physical_console_devices', device['id'])
     return current(conn, console_id)

@@ -66,7 +66,7 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
       {!opts && !err && <p className="small muted" role="status">Procurando o horário livre mais próximo…</p>}
       {opts && <>
         {!opts.same_game && opts.minutes > 0 && <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
-          {opts.other_games.length ? ' Você pode usar o crédito em outro jogo:' : ''}</Alert>}
+          Você pode solicitar o estorno abaixo.</Alert>}
         {opts.suggestions.map((g, i) => (
           <button key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} disabled={busy} onClick={() => reschedule(g)}>
             {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}

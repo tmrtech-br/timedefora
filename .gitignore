@@ -18,6 +18,7 @@ frontend/playwright-report/
 frontend/e2e/screenshots/
 agent/config.json
 agent/logs/
+diagnostics/
 agent/data/
 /agent/data/
 

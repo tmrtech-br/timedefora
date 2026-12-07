@@ -22,6 +22,27 @@ Se você opera o PC no dia a dia (sem mexer em código):
                                                └─ testes reais: captura da janela + medidor de áudio do Windows
 ```
 
+## Abertura direta do PS4 (opcional)
+
+`ps4_direct_launch_enabled` é booleano e vem desligado (`false`). Quando habilitado,
+o preparo pago e o **Reconhecer jogo**, sem sessão ativa, podem abrir um título
+`CUSA` pelo Second Screen na rede local. O console deve estar ligado, no menu e
+já registrado. A credencial fica em
+`%LOCALAPPDATA%\Timedefora\ps4-second-screen\credencial.dpapi`, protegida por DPAPI;
+o agente deve rodar com o mesmo usuário Windows da captura. Não copie esse arquivo
+para o repositório nem compartilhe seu conteúdo. Não há pedido de PIN no preparo.
+
+Sem credencial válida ou console local disponível, com proteção de tela ligada,
+após acordar o console ou com jogo já aberto, segue a navegação existente. Uma
+recusa explícita também permite navegar. Se o pedido foi enviado e não houve
+resposta legível, ele nunca é repetido: o agente observa o código do jogo por até
+45 segundos e exige imagem antes de liberar; sem confirmação, o preparo falha
+sem navegar. A LAN confirma mesmo com a presença PSN atrasada ou offline.
+
+O PS5, a retomada de sessão, os passos `boot:` de roteiros e o registro por PIN
+continuam nos fluxos existentes. Para desabilitar a abertura direta, defina a
+chave como `false`. A validação em console real fica para bancada com o dono.
+
 ## O que a versão 0.2 (Parte 2) faz
 
 | Função | Situação |
@@ -180,3 +201,15 @@ Integração real API ⇄ agente: `backend/tests/test_console_agent_integracao.p
 ## Licença e uso
 O agente **executa** o chiaki-ng (AGPL-3.0) como programa separado, sem incorporar o código. Antes de uso comercial:
 análise da licença e dos termos da PlayStation sobre Remote Play.
+
+### Recuperação FEC de vídeo (PS4/PS5)
+
+`remoteplay_fec_enabled` está ligada por padrão em `config.example.json`. Use
+`"remoteplay_fec_enabled": false` para desligar a recuperação na recepção direta
+ou PSN. A opção exige um booleano e vale para novas sessões. O decodificador
+é Python puro, sem pyjerasure ou dependência adicional; não altera o caminho
+de áudio. Os totais de `AVStream.fec_counters` distinguem `attempts`, `recovered`,
+`failed` e `insufficient_parity`; o diagnóstico opcional também publica esses
+resultados (com prefixo `fec_`). A ausência do decodificador ou a chave desligada
+gera um aviso por stream. Quadros incompletos só são contabilizados quando
+fechados pela política de montagem.

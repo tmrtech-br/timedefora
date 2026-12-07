@@ -7,13 +7,13 @@ import re
 import time as time_mod
 import uuid
 from datetime import date, datetime, time, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
+from pydantic import BaseModel, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from ..config import settings
 from ..core import security, timeutil
@@ -21,9 +21,10 @@ from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
-from ..services import agent_capacity, console_power, maintenance, session_feedback
+from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
 from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
+from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
@@ -695,11 +696,16 @@ CONSOLE_FIELDS = {'code', 'name', 'manufacturer', 'model', 'serial_number', 'des
 
 def _console_view(conn, c: dict) -> dict:
     out = jsonable(c)
+    out['publication_games'] = game_offerings.publication_games(conn, c['id'])
     cfg = one(conn, '''select cfg.*, ag.name agent_name from console_connection_configs cfg
                        left join console_agents ag on ag.id=cfg.agent_id where cfg.console_id=%s''', (c['id'],))
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
     out['connection'] = jsonable(cfg)
     if cfg:
+        if cfg.get('ps5_selection_id'):
+            out['connection'].pop('ps5_selection_id', None)
+            out['connection'].update(jsonable(connection_config.ps5_selection.selection_summary(
+                conn, c['id'], cfg['ps5_selection_id'], cfg.get('psn_account_id'))))
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
     out['tests'] = jsonable(all_(conn, '''
@@ -710,9 +716,10 @@ def _console_view(conn, c: dict) -> dict:
         from console_connection_tests where console_id=%s order by run_at desc limit 20
     ''', (c['id'],)))
     out['last_health'] = jsonable(one(conn, 'select * from console_health_samples where console_id=%s order by checked_at desc limit 1', (c['id'],)))
-    out['current_assignment'] = jsonable(one(conn, '''select a.id, g.title, a.starts_at, a.ends_at from console_game_assignments a join games g on g.id=a.game_id
-                                                      where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s''',
+    out['current_assignments'] = jsonable(all_(conn, '''select a.id, g.title, a.starts_at, a.ends_at from console_game_assignments a join games g on g.id=a.game_id
+                                                      where a.console_id=%s and a.status='active' and a.starts_at <= %s and a.ends_at > %s order by g.title, a.id''',
                                              (c['id'], timeutil.now(), timeutil.now())))
+    out['current_assignment'] = next(iter(out['current_assignments']), None)  # compatibilidade
     out['pairing'] = jsonable(one(conn, '''select p.id,
         case when public.profile_requirement_enforced(d.id,clock_timestamp()) and p.profile_version<>d.profile_version then 'revoked' else p.status end status,
         p.paired_at,p.pairing_code_expires_at from remote_play_pairings p
@@ -934,164 +941,69 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
     return {'ok': True}
 
 
-class ConnectionIn(BaseModel):
-    method: str
-    agent_id: uuid.UUID | None = None
-    internal_host: str | None = Field(default=None, max_length=120)
-    console_identifier: str | None = None
-    discovery_mode: str = 'manual'
-    network_route: str = 'lan'               # lan | internet_psn | internet_port_forward
-    psn_account_id: uuid.UUID | None = None
-    psn_device_uid: str | None = Field(default=None, max_length=160)
-    standby_after_session: bool = True
-    keep_awake_minutes: int = Field(default=15, ge=0, le=240)
-    public_host: str | None = Field(default=None, max_length=253)
-    public_port: int | None = Field(default=None, ge=1, le=65535)
-    resolution: str = '1080p'
-    fps: int = 60
-    codec: str = 'h264'
-    bitrate_kbps: int = 6000
-    low_latency: bool = True
-    audio_enabled: bool = True
-    capture_device_id: uuid.UUID | None = None
-    capture_color_space: str | None = None
-    video_encoder: str | None = None
-    control_adapter_id: uuid.UUID | None = None
-    reason: str = ''
+class ReleaseConsoleIn(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
 
 
-HOST_RE = re.compile(r'^(?:\d{1,3}\.){3}\d{1,3}$|^[A-Za-z0-9.-]{1,120}$')
+@router.get('/consoles/{cid}/cloud-suspension')
+def cloud_suspension_status(cid: uuid.UUID, p: Principal = Depends(SUPER)):
+    from ..services import cloud_suspension
+    return cloud_suspension.status(cid)
+
+
+@router.post('/consoles/{cid}/cloud-suspension/release')
+def release_cloud_suspension(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
+    from ..services import cloud_suspension
+    return cloud_suspension.release(cid, body.reason, p)
+
+
+@router.post('/consoles/{cid}/release')
+def release_console(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depends(SUPER)):
+    with tx(p.user_id) as conn:
+        if not one(conn, 'select id from consoles where id=%s and deleted_at is null', (cid,)):
+            raise not_found('Console não encontrado.')
+        if one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,)):
+            raise conflict('active_session', 'Não é possível liberar: há uma sessão de jogo em andamento neste console.')
+        ref = console_ref(conn, cid)
+    try:
+        result = get_adapter(ref.method).disconnect(ref)
+    except AdapterError as error:
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                        details={'actor_user_id': p.user_id, 'result': 'failed',
+                                 'error_code': error.code, 'message': error.message})
+        raise AppError(502, error.code or 'agent_unavailable', error.message or 'Agente indisponível para liberar o console.')
+    if not getattr(result, 'ok', False):
+        msg = getattr(result, 'message', '') or 'O agente não confirmou a liberação do console.'
+        with tx(p.user_id) as conn:
+            audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                        details={'actor_user_id': p.user_id, 'result': 'failed', 'message': msg})
+        raise AppError(502, 'release_failed', msg)
+    with tx(p.user_id) as conn:
+        audit_event(conn, 'console.released', 'consoles', cid, reason=body.reason,
+                    details={'actor_user_id': p.user_id, 'result': 'ok',
+                             'message': result.message, 'simulated': bool(result.simulated)})
+    return {'ok': True, 'message': result.message or 'Console liberado.', 'simulated': bool(result.simulated)}
+
+
+class Ps5DiscoveryIn(BaseModel):
+    account_id: uuid.UUID
+
+
+@router.post('/consoles/{cid}/ps5-options')
+def discover_ps5_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = Depends(ADMIN)):
+    from ..core.deps import authorize_staff
+    from ..services.ps5_discovery import discover
+    # Preservar também a permissão de escrita já usada pelo cadastro.
+    authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
+    return discover(cid, body.account_id)
 
 
 @router.put('/consoles/{cid}/connection')
 def set_connection(cid: uuid.UUID, body: ConnectionIn, p: Principal = Depends(ADMIN)):
-    if body.method not in ('unconfigured', 'remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'native_remote_play', 'hdmi_capture', 'simulated'):
-        raise unprocessable('validation_error', 'Método de conexão inválido.')
-    errors = {}
+    connection_config.apply_connection(cid, body, p)
     with tx() as conn:
-        c = one(conn, 'select c.*, p.code platform_code from consoles c join platforms p on p.id=c.platform_id where c.id=%s for update of c', (cid,))
-        if not c:
-            raise not_found()
-        cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
-        info = method_info(body.method)
-        if body.method != 'unconfigured' and info['platforms'] and c['platform_code'] not in info['platforms']:
-            errors['method'] = f"{info['label']} não é aplicável a {c['platform_code']}."
-        if body.method in ('remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'hdmi_capture', 'native_remote_play') and not body.agent_id:
-            errors['agent_id'] = 'Selecione o agente local.'
-        if body.network_route not in ('lan', 'internet_psn', 'internet_port_forward'):
-            errors['network_route'] = 'Rota de rede inválida.'
-        elif body.method == 'remote_play_direct' and body.network_route != 'lan':
-            errors['network_route'] = 'O Remote Play direto funciona só na rede local: o PC do agente fica no mesmo lugar do console.'
-        elif body.method not in ('remote_play_chiaki', 'remote_play_native') and body.network_route != 'lan':
-            errors['network_route'] = 'Acesso pela internet só se aplica ao Remote Play.'
-        if body.method == 'remote_play_direct':
-            if not (body.internal_host and HOST_RE.match(body.internal_host)):
-                errors['internal_host'] = 'Informe o IP do console na rede local (fixe o IP no roteador).'
-            if not (body.console_identifier or '').strip():
-                errors['console_identifier'] = 'Informe a identificação do console (a mesma usada no config.json do agente, ex.: PS4-118).'
-        if body.method == 'remote_play_native':
-            if body.network_route == 'internet_port_forward':
-                errors['network_route'] = 'Remote Play nativo suporta as rotas LAN e PSN.'
-            elif body.network_route == 'lan':
-                if not (body.internal_host and HOST_RE.match(body.internal_host)):
-                    errors['internal_host'] = 'Informe o IP/hostname do console na rede local.'
-                if not (body.console_identifier or '').strip():
-                    errors['console_identifier'] = 'Informe a identificação local do console.'
-            elif body.network_route == 'internet_psn':
-                if not body.psn_account_id:
-                    errors['psn_account_id'] = 'Selecione uma conta PSN vinculada ao agente.'
-                else:
-                    account = one(conn, 'select agent_id, status, owner_user_id from psn_accounts where id=%s', (body.psn_account_id,))
-                    if not account or str(account['agent_id']) != str(body.agent_id) or account['status'] != 'linked':
-                        errors['psn_account_id'] = 'Conta PSN deve estar vinculada e pertencer ao agente selecionado.'
-                    elif account['owner_user_id'] != c['owner_user_id']:
-                        errors['psn_account_id'] = 'A conta PSN e o console precisam ter o mesmo titular.'
-                    elif c['platform_code'] == 'PS4' and one(conn, '''select 1 from console_connection_configs cc
-                        join consoles cx on cx.id=cc.console_id join platforms pp on pp.id=cx.platform_id
-                        where cc.psn_account_id=%s and cc.network_route='internet_psn'
-                        and cc.method='remote_play_native' and pp.code='PS4' and cc.console_id<>%s
-                        and cx.deleted_at is null''',
-                        (body.psn_account_id, cid)):
-                        errors['psn_account_id'] = 'Esta conta já está associada a outro PS4 pela internet.'
-                if c['platform_code'] == 'PS4':
-                    body.psn_device_uid = None
-                else:
-                    # O agente só negocia PS4 pela PSN: salvar PS5 aqui deixaria um console que nunca conecta.
-                    errors['network_route'] = ('Remote Play nativo pela PSN ainda funciona só com PS4. '
-                                               'Use a rota "Mesma rede" para o PS5.')
-        if body.method == 'remote_play_chiaki':
-            if body.network_route == 'lan':
-                if not (body.internal_host and HOST_RE.match(body.internal_host)) and body.discovery_mode == 'manual':
-                    errors['internal_host'] = 'Informe o IP/hostname interno ou use descoberta na LAN.'
-            elif body.network_route == 'internet_port_forward':
-                if not (body.public_host and HOST_RE.match(body.public_host)):
-                    errors['public_host'] = 'Informe o IP público ou o endereço DDNS do roteador onde o console está.'
-            elif body.network_route == 'internet_psn' and not (body.console_identifier or '').strip():
-                errors['console_identifier'] = 'Informe a identificação do console (nome ou ID exibido no pareamento PSN).'
-        if body.method != 'remote_play_native':
-            body.psn_account_id = None
-            body.psn_device_uid = None
-        if body.network_route != 'lan':
-            body.discovery_mode = 'manual'   # descoberta automática só funciona na rede local
-        if body.network_route != 'internet_port_forward':
-            body.public_host, body.public_port = None, None
-        if body.network_route != 'internet_psn':
-            body.psn_account_id, body.psn_device_uid = None, None
-        if body.method == 'hdmi_capture':
-            if not body.capture_device_id:
-                errors['capture_device_id'] = 'Selecione a capturadora/entrada HDMI.'
-            if not body.control_adapter_id:
-                errors['control_adapter_id'] = 'HDMI não controla o console: selecione um canal de controle separado.'
-        if body.agent_id:
-            ag = one(conn, 'select * from console_agents where id=%s', (body.agent_id,))
-            if not ag:
-                errors['agent_id'] = 'Agente inexistente.'
-            elif body.method != 'simulated' and ag['is_simulated']:
-                errors['agent_id'] = 'Agente simulado só pode ser usado com o método Simulador.'
-        for fk, table in (('capture_device_id', 'capture_devices'), ('control_adapter_id', 'control_adapters')):
-            v = getattr(body, fk)
-            if v:
-                row = one(conn, f'select * from {table} where id=%s', (v,))
-                if not row or (body.agent_id and str(row['agent_id']) != str(body.agent_id)):
-                    errors[fk] = 'Dispositivo inexistente ou pertencente a outro agente.'
-                used = one(conn, f'select console_id from console_connection_configs where {fk}=%s and console_id<>%s', (v, cid))
-                if used:
-                    errors[fk] = 'Já em uso por outro console (canal físico exclusivo).'
-                if fk == 'control_adapter_id' and row and not row['authorized']:
-                    errors[fk] = 'Adaptador de controle não marcado como autorizado/compatível.'
-        if errors:
-            raise unprocessable('validation_error', 'Verifique a configuração.', fields=errors)
-        data = body.model_dump(exclude={'reason'})
-        connection_fields = ('method', 'agent_id', 'network_route', 'internal_host', 'console_identifier', 'psn_account_id')
-        connection_changed = any(str(cfg.get(k) or '') != str(data.get(k) or '') for k in connection_fields)
-        if connection_changed:
-            active = one(conn, "select 1 from game_sessions where console_id=%s and status in ('ready','active')", (cid,))
-            if active:
-                raise conflict('active_session', 'Não é possível alterar a conexão durante uma sessão de jogo.')
-        if cfg['method'] != body.method:
-            fut = _future_paid(conn, console_id=cid)
-            if fut:
-                raise conflict('affected_reservations', f'{len(fut)} reserva(s) futura(s) neste console. Coloque em manutenção '
-                               '(com resolução das reservas) antes de trocar o método.',
-                               reservations=[{'code': r['code'], 'starts_at': r['starts_at'].isoformat()} for r in fut])
-            insert(conn, 'console_method_changes', {'console_id': cid, 'from_method': cfg['method'], 'to_method': body.method,
-                                                    'config_snapshot': Jsonb(jsonable(cfg)), 'reason': body.reason, 'changed_by': p.user_id})
-        previous = console_ref(conn, cid) if connection_changed else None
-        data['connection_status'] = 'unconfigured' if body.method == 'unconfigured' else 'offline'
-        # Qualquer alteração exige nova validação completa.
-        data.update({'video_validated_at': None, 'audio_validated_at': None, 'control_validated_at': None,
-                     'heartbeat_validated_at': None, 'validated_at': None, 'validated_by': None, 'version': cfg['version'] + 1})
-        if connection_changed and body.agent_id != cfg['agent_id']:
-            for agent_id in sorted({cfg['agent_id'], body.agent_id} - {None}):
-                agent_capacity.lock_agent(conn, agent_id)
-            if body.agent_id:
-                agent_capacity.validate(conn, body.agent_id, candidate=cid)
-        update(conn, 'console_connection_configs', cfg['id'], data)
-        conn.execute("update consoles set is_published=false, status=%s where id=%s",
-                     ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
-        view = _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
-    _release_agent_connection(previous)
-    return view
+        return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
 
 @router.post('/consoles/{cid}/connection/rollback/{change_id}')
@@ -1116,6 +1028,9 @@ class PairIn(BaseModel):
 
 
 def _manual_diagnostic(cid, principal, execute):
+    from ..services import operational_leases
+    if not operational_leases.recover_diagnostics(cid):
+        raise conflict('operation_cleanup_pending', 'Aguarde a limpeza confirmada do diagnóstico anterior.')
     with tx() as conn:
         if not one(conn, 'select id from consoles where id=%s and deleted_at is null for update', (cid,)):
             raise not_found()
@@ -1145,6 +1060,7 @@ def _manual_diagnostic(cid, principal, execute):
             conn.execute("""update console_diagnostic_runs set status=case when status='cancelling' then 'cancelled' else %s end,
                             finished_at=%s, pairing_code_enc=null where id=%s and status in ('running','cancelling')""",
                          (status, timeutil.now(), run['id']))
+        operational_leases.cleanup_diagnostic(run['id'])
 
 
 @router.post('/consoles/{cid}/diagnostics/run-all')
@@ -1159,6 +1075,9 @@ def run_diagnostic_batch(cid: uuid.UUID, body: PairIn | None, p: Principal, on_r
     if run_id is None:
         return _manual_diagnostic(cid, p, lambda claimed: run_diagnostic_batch(
             cid, body, p, on_result, test_type=test_type, run_id=claimed))
+    from ..services import operational_leases
+    if not operational_leases.recover_diagnostics(cid):
+        raise conflict('operation_cleanup_pending', 'Aguarde a limpeza confirmada do diagnóstico anterior.')
     with tx() as conn:
         config = one(conn, '''
             select cfg.method, cfg.network_route from consoles c
@@ -1203,6 +1122,11 @@ class DiagnosticIn(PairIn):
     test_type: str | None = None
 
 
+def require_no_active_session(conn, cid: uuid.UUID, message: str = 'Há uma sessão em andamento neste console.') -> None:
+    if one(conn, "select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and status in ('ready','active')", (cid,)):
+        raise conflict('active_session', message)
+
+
 @router.post('/consoles/{cid}/diagnostic-runs', status_code=202)
 def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: Principal = Depends(ADMIN)):
     if not is_allowed(p.permissions, action_key('POST', '/admin/consoles/{cid}/tests/{test_type}')):
@@ -1218,6 +1142,7 @@ def enqueue_diagnostic_run(cid: uuid.UUID, body: DiagnosticIn | None = None, p: 
             raise not_found()
         if configuration['method'] == 'unconfigured':
             raise conflict('not_configured', 'Configure o método de conexão antes de testar.')
+        require_no_active_session(conn, cid)
         active = one(conn, '''
             select id, status from console_diagnostic_runs
             where console_id=%s and status in ('queued','running','cancelling')
@@ -1326,6 +1251,16 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
     reported_simulated = in_progress = False
     try:
         if test_type == 'discover':
+            # Explicit diagnostics own their operation; status polling never does.
+            # _manual_diagnostic/worker always clean the run's grant on completion.
+            from ..services import operational_leases
+            _require_running_diagnostic(run_id)
+            try:
+                grant = operational_leases.acquire(ref)
+            except AppError as exc:
+                raise AdapterError(exc.code, exc.message) from None
+            if grant:
+                ref.settings['central_exclusion_generation'] = grant['generation']
             r = adapter.discover_console(ref)
         elif test_type == 'pair':
             r = adapter.pair_console(ref, body.code if body else None)
@@ -1372,7 +1307,7 @@ def _run_test(cid: uuid.UUID, test_type: str, body: PairIn | None, p: Principal,
             in_progress, result = True, 'not_available'
             message = f'{message} Clique em "Testar" de novo em alguns segundos para ver o resultado.'
     except AdapterError as e:
-        result = 'not_available' if e.code == 'not_implemented' else 'failed'
+        result = 'not_available' if e.code in ('not_implemented', 'operation_lease_required') else 'failed'
         message = e.message
     except AppError as e:
         if test_type != 'psn_auth':
@@ -1469,46 +1404,59 @@ def set_owner_agent(cid: uuid.UUID, body: OwnerAgentIn, p: Principal = Depends(S
     return {'ok': True}
 
 
-def _publish_console(cid: uuid.UUID, require_assignment: bool = False):
+def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=None):
+    # O proprietário já validou os requisitos na transação que mantém a trava.
     try:
+        if conn is not None:
+            return _publish_console_in_transaction(conn, cid, require_assignment)
         with tx() as conn:
-            console = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null for update', (cid,))
-            if not console:
-                raise not_found()
-            if console['owner_user_id'] and not one(conn, 'select 1 from owner_console_rates where console_id=%s', (cid,)):
-                raise conflict('rate_required', 'Configure a tarifa e a duração das sessões antes de publicar.')
-            if (require_assignment or console['owner_user_id']) and not one(conn, '''
-                select 1 from console_game_assignments a join games g on g.id=a.game_id
-                where a.console_id=%s and a.status='active' and a.ends_at>%s
-                  and g.deleted_at is null and g.status='published'
-                for share of a, g
-            ''', (cid, timeutil.now())):
-                window = one(conn, '''
-                    select a.status, g.status game_status from console_game_assignments a
-                    join games g on g.id=a.game_id
-                    where a.console_id=%s and a.status in ('active','pending_review')
-                      and a.ends_at>%s and g.deleted_at is null and g.status in ('published','draft')
-                    order by (g.status='published') desc, a.starts_at limit 1
-                ''', (cid, timeutil.now()))
-                if window and window['game_status'] == 'published':
-                    raise conflict('assignment_pending_review', 'O jogo já está vinculado. A equipe precisa aprovar o período antes da publicação.')
-                if window and window['game_status'] == 'draft':
-                    raise conflict('game_pending_review', 'O jogo vinculado ainda está em revisão. Aguarde a publicação do jogo pela equipe.')
-                raise conflict('assignment_required', 'Vincule um jogo publicado a um período que ainda não terminou.')
-            current_agent = agent_capacity.for_console(conn, cid)
-            cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
-            target = (cfg and cfg['agent_id']) or current_agent
-            for agent_id in sorted({current_agent, target} - {None}):
-                agent_capacity.lock_agent(conn, agent_id)
-            previous = agent_capacity.snapshot(conn, current_agent)
-            conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
-            published_agent = agent_capacity.for_console(conn, cid)
-            agent_capacity.validate(conn, published_agent,
-                                    previous=previous if current_agent == published_agent else None)
-            audit_event(conn, 'console.published', 'consoles', cid)
-            return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
+            return _publish_console_in_transaction(conn, cid, require_assignment)
     except psycopg.errors.CheckViolation:
         raise conflict('not_validated', 'Publicação bloqueada: valide vídeo, áudio, controle, heartbeat e conexão primeiro.')
+
+
+def _publish_console_in_transaction(conn, cid, require_assignment=False):
+    console = one(conn, '''select owner_user_id, network_download_mbps, network_upload_mbps, network_tested_at
+                           from consoles where id=%s and deleted_at is null for update''', (cid,))
+    if not console:
+        raise not_found()
+    if console['owner_user_id']:
+        # Importação local: owner usa os contratos de admin durante a inicialização.
+        from .owner import require_network_test
+        require_network_test(console)
+    if console['owner_user_id'] and not one(conn, 'select 1 from owner_console_rates where console_id=%s', (cid,)):
+        raise conflict('rate_required', 'Configure a tarifa e a duração das sessões antes de publicar.')
+    if (require_assignment or console['owner_user_id']) and not one(conn, '''
+        select 1 from console_game_assignments a join games g on g.id=a.game_id
+        where a.console_id=%s and a.status='active' and a.ends_at>%s
+          and g.deleted_at is null and g.status='published'
+        for share of a, g
+    ''', (cid, timeutil.now())):
+        window = one(conn, '''
+            select a.status, g.status game_status from console_game_assignments a
+            join games g on g.id=a.game_id
+            where a.console_id=%s and a.status in ('active','pending_review')
+              and a.ends_at>%s and g.deleted_at is null and g.status in ('published','draft')
+            order by (g.status='published') desc, a.starts_at limit 1
+        ''', (cid, timeutil.now()))
+        if window and window['game_status'] == 'published':
+            raise conflict('assignment_pending_review', 'O jogo já está vinculado. A equipe precisa aprovar o período antes da publicação.')
+        if window and window['game_status'] == 'draft':
+            raise conflict('game_pending_review', 'O jogo vinculado ainda está em revisão. Aguarde a publicação do jogo pela equipe.')
+        raise conflict('assignment_required', 'Vincule um jogo publicado a um período que ainda não terminou.')
+    game_offerings.require_publishable(conn, cid)
+    current_agent = agent_capacity.for_console(conn, cid)
+    cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
+    target = (cfg and cfg['agent_id']) or current_agent
+    for agent_id in sorted({current_agent, target} - {None}):
+        agent_capacity.lock_agent(conn, agent_id)
+    previous = agent_capacity.snapshot(conn, current_agent)
+    conn.execute('update consoles set is_published=true, agent_capacity_released=false where id=%s', (cid,))
+    published_agent = agent_capacity.for_console(conn, cid)
+    agent_capacity.validate(conn, published_agent,
+                            previous=previous if current_agent == published_agent else None)
+    audit_event(conn, 'console.published', 'consoles', cid)
+    return _console_view(conn, one(conn, 'select * from consoles where id=%s', (cid,)))
 
 
 @router.post('/consoles/{cid}/unpublish')
@@ -1637,7 +1585,7 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
             agent_capacity.validate(conn, agent, previous=previous,
                                     candidate=body.console_id if status == 'pending_review' else None)
     except psycopg.errors.ExclusionViolation:
-        raise conflict('overlap', 'Conflito: este console já possui um jogo vinculado em parte deste período.')
+        raise conflict('overlap', 'Conflito: este jogo já possui uma janela neste console em parte deste período.')
     return jsonable(created if count > 1 else created[0])
 
 
@@ -1671,7 +1619,7 @@ def patch_assignment(aid: uuid.UUID, body: AssignmentPatch, p: Principal = Depen
             audit_event(conn, 'assignment.changed', 'console_game_assignments', aid, reason=body.reason)
             return jsonable(row)
     except psycopg.errors.ExclusionViolation:
-        raise conflict('overlap', 'Conflito com outra janela deste console.')
+        raise conflict('overlap', 'Conflito com outra janela deste jogo no mesmo console.')
 
 
 class ReasonIn(BaseModel):
@@ -2084,7 +2032,7 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
         if payment and one(conn, """select 1 from refunds where payment_id=%s
                                    and status in ('requested','processing','completed') limit 1""", (payment['id'],)):
             raise conflict('refund_in_progress', 'Um estorno já comprometeu o crédito desta reserva.')
-        slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid)
+        slots = scheduling.find_slots(conn, r['game_id'], r['minutes'], 'scheduled', body.start_at, lock=True, exclude_reservation=rid, today_only=False)
         if not slots:
             raise conflict('slot_unavailable', 'Horário indisponível para remarcação.')
         sl = slots[0]
@@ -2158,6 +2106,22 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
                              'from service_incidents i left join consoles c on c.id=i.console_id '
                              'left join reservations r on r.id=i.reservation_id'
                              + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200'))
+
+
+@router.get('/incidents/cloud')
+def cloud_incidents(limit: int = Query(100, ge=1, le=200), p: Principal = Depends(OPERATOR)):
+    with tx() as conn:
+        return jsonable(all_(conn, '''
+            select ci.id, ci.preparation_id, ci.reservation_id, ci.console_id, ci.game_id,
+                   ci.reason, ci.rule, ci.attempt, ci.outcome, ci.created_at,
+                   r.code reservation_code, c.name console_name, g.title game_title
+            from ps5_cloud_incidents ci
+            join reservations r on r.id=ci.reservation_id
+            join consoles c on c.id=ci.console_id
+            join games g on g.id=ci.game_id
+            order by ci.created_at desc
+            limit %s
+        ''', (limit,)))
 
 
 @router.post('/incidents', status_code=201)
@@ -2782,10 +2746,21 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
 
 
 @router.get('/feedback')
-def feedback_report(rating: int | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
+def feedback_report(rating: float | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
                     p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         return jsonable(session_feedback.report(conn, rating, with_comment))
+
+
+class ModerateFeedbackIn(BaseModel):
+    hidden: bool
+    reason: str = Field(default='', max_length=500)
+
+
+@router.patch('/feedback/{fid}')
+def moderate_feedback(fid: uuid.UUID, body: ModerateFeedbackIn, p: Principal = Depends(OPERATOR)):
+    with tx(p.user_id) as conn:
+        return jsonable(session_feedback.moderate(conn, fid, body.hidden, p.user_id, body.reason))
 
 
 @router.get('/data-requests')
@@ -3101,7 +3076,7 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
             audit_event(conn, 'owner.console_approved', 'consoles', cid, reason=body.notes, details={'agent_id': str(agent)})
             _notify_owner_review(conn, cid, True, body.notes)
     except psycopg.errors.ExclusionViolation:
-        raise conflict('overlap', 'Uma janela pedida pelo proprietário conflita com outra já ativa neste console. Recuse e peça ajuste.')
+        raise conflict('overlap', 'Uma janela pedida pelo proprietário conflita com outra do mesmo jogo já ativa neste console. Recuse e peça ajuste.')
     return {'ok': True}
 
 

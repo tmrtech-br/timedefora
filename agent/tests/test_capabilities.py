@@ -24,8 +24,8 @@ def agent_client(guard):
 
 
 @pytest.mark.parametrize('guard,capabilities', [
-    (False, ['strict_pairing_v1', 'media_readiness_v1']),
-    (True, ['strict_pairing_v1', 'media_readiness_v1', 'screen_guard']),
+    (False, ['strict_pairing_v1', 'ps5_psn_v1', 'operational_lease_v1', 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1']),
+    (True, ['strict_pairing_v1', 'ps5_psn_v1', 'operational_lease_v1', 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'screen_guard']),
 ])
 def test_root_capabilities_follow_local_config(guard, capabilities):
     with agent_client(guard) as client:
@@ -35,6 +35,24 @@ def test_root_capabilities_follow_local_config(guard, capabilities):
         'service': 'LocaPlay ConsoleAgent', 'version': VERSION,
         'capabilities': capabilities,
     }
+
+
+@pytest.mark.parametrize('bench_enabled', [False, True])
+def test_ps5_psn_contract_is_announced_independently_of_bench(bench_enabled):
+    cfg = AgentConfig('offline', 'test-heartbeat', 'test-command',
+                      ps5_psn_native_enabled=bench_enabled)
+    with TestClient(create_app(cfg)) as client:
+        assert 'ps5_psn_v1' in client.get('/').json()['capabilities']
+        response = client.post('/v1/consoles/qa/connect',
+            headers={'Authorization': 'Bearer test-command'},
+            json={'method': 'remote_play_native', 'target': {
+                'route': 'internet_psn', 'platform_code': 'PS5',
+                'psn_account_id': 'synthetic-account', 'psn_device_uid': 'ab' * 32,
+            }})
+    # O anúncio não autoriza destinos nem altera as guardas do protótipo.
+    assert response.status_code == (422 if bench_enabled else 501)
+    assert response.json()['code'] == (
+        'ps5_association_required' if bench_enabled else 'psn_transport_pending')
 
 
 @pytest.mark.parametrize('explicit_backend', [False, True])

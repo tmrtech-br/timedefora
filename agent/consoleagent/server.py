@@ -7,17 +7,21 @@ O corpo traz "target": {route, host, platform_code, console_identifier} enviado 
 from __future__ import annotations
 
 import hmac
+import asyncio
 import threading
 from .telemetry import event
 import importlib.util
 import logging
+import json
 import time
+from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 from collections.abc import Callable
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from . import VERSION, discovery
 from .config import AgentConfig
@@ -27,8 +31,11 @@ from .runtime import ConsoleRuntime, Deps, Target, target_from
 from .identity import CAPABILITY, IdentityError
 from .psn_routes import create_psn_router
 from .webrtc import WebRtcHub, WebRtcUnavailable
+from .operational_lease import LeaseGuard, LeaseRejected, CAPABILITY as LEASE_CAPABILITY
+from .lease_renewal import refresh_once, RENEW_INTERVAL_SECONDS
 
 log = logging.getLogger('consoleagent')
+CONTROL_LOG_ROOT = Path(__file__).resolve().parents[1] / 'logs'
 
 
 def _result(ok: bool, message: str, state: str | None = None, data: dict | None = None) -> dict:
@@ -47,6 +54,9 @@ def _has(module: str) -> bool:
 
 
 DIRECT_METHODS = {'remote_play_direct', 'remote_play_native'}
+# Contrato anunciado independentemente da autorização local do protótipo.
+# Deve coincidir com backend/app/services/ps5_psn.py; não habilita operações.
+PS5_PSN_CAPABILITY = 'ps5_psn_v1'
 
 
 def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, deps: Deps | None = None) -> FastAPI:
@@ -62,15 +72,43 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     physical_runtimes: dict[str, ConsoleRuntime] = {}
     kinds: dict[str, str] = {}
     runtime_lock = threading.RLock()
+    lease_guard = LeaseGuard()
+    lease_commands = {}
+    def lease_command_lock(console_id):
+        return lease_commands.setdefault(console_id, asyncio.Lock())
+    lease_tasks = {}
+    app.state.operational_leases = lease_guard
+    def detach_lease(grant):
+        r = runtimes.get(grant['console_id'])
+        if r is not None:
+            r.operational_lease_valid = None
+    lease_guard.on_finish = detach_lease
     hub = WebRtcHub(
         cfg.ice_servers, int(cfg.video_max_width), bool(cfg.stream_audio), int(cfg.video_max_kbps),
         experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+        video_h264_passthrough_tolerant_enabled=cfg.video_h264_passthrough_tolerant_enabled,
+        video_h264_passthrough_low_seconds=cfg.video_h264_passthrough_low_seconds,
         video_h264_preset=cfg.video_h264_preset, prefer_h264=cfg.prefer_h264,
         video_h264_hardware=cfg.video_h264_hardware,
         video_h264_limit_bitrate=cfg.video_h264_limit_bitrate,
+        video_diagnostics_enabled=cfg.video_diagnostics_enabled,
+        video_frame_driven_enabled=cfg.video_frame_driven_enabled,
+        performance_diagnostics_enabled=cfg.performance_diagnostics_enabled,
+        performance_diagnostics_dir=cfg.performance_diagnostics_dir,
     )
     app.state.webrtc = hub
     discover = deps.discover if deps else discover_fn
+
+    def existing_rt(console_id: str, body: dict) -> ConsoleRuntime | None:
+        """Resolve a posse fisica existente sem criar transporte ou reautorizar abertura."""
+        with runtime_lock:
+            physical_id = (body.get('target') or {}).get('physical_device_id')
+            physical_id = str(UUID(str(physical_id))) if physical_id else None
+            r = physical_runtimes.get(physical_id) if physical_id else None
+            r = r or runtimes.get(console_id)
+            if r is not None:
+                runtimes[console_id] = r
+            return r
 
     def rt(console_id: str, body: dict, *, reuse_existing: bool = False) -> ConsoleRuntime:
         method = body.get('method')
@@ -89,6 +127,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if physical_id:
                     physical_runtimes[physical_id] = r
             if r is not None and (reuse_existing or deps is not None or kinds.get(console_id) == kind or not method):
+                r.operational_lease_valid = lease_guard.validator(console_id)
                 return r
             if r is not None:                                     # método do console mudou no painel: troca o link
                 game = body.get('game') or {}
@@ -99,13 +138,22 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva a sessao ativa; start_job recusa a troca
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
-                               native_ctr=cfg.remoteplay_native_ctr)
+                               fec_enabled=cfg.remoteplay_fec_enabled,
+                               idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
+                               video_diagnostics_enabled=cfg.video_diagnostics_enabled,
+                               native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
+                               ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled,
+                               ps5_psn_720p_high_enabled=cfg.ps5_psn_720p_high_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                                  fec_enabled=cfg.remoteplay_fec_enabled,
+                               idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
+                                  video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                   native_ctr=cfg.remoteplay_native_ctr)
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
+            runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
             if physical_id:
                 physical_runtimes[physical_id] = runtimes[console_id]
             if r is not None:
@@ -121,13 +169,40 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, 'media_readiness_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
 
-    @app.post('/v1/consoles/{console_id}/{action:path}')
-    async def command(console_id: str, action: str, request: Request):
+    @app.post('/v1/cloud-suspensions/{console_id}/{action}')
+    async def cloud_suspension(console_id: str, action: str, request: Request):
+        # Rota de journal separada dos comandos de transporte/concessão operacional.
+        from .cloud_launch import suspension, CloudLaunchError
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action not in ('status', 'release'):
+            return _error(404, 'not_found', 'Ação desconhecida.')
+        try:
+            body = await request.json()
+            target = body.get('target') or {}
+            ident = target.get('console_identifier') or ''
+            if not isinstance(ident, str):
+                raise ValueError()
+            entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
+            duid = entry.get('ps5_cloud_duid')
+            if not duid or (action == 'release' and not isinstance(body.get('expected'), dict)):
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            return _error(422, 'invalid_target', 'Console sem vínculo cloud local válido.')
+        try:
+            data = await run_in_threadpool(suspension, duid,
+                **({'expected': body['expected'], 'request_id': body.get('request_id')} if action == 'release' else {}))
+        except CloudLaunchError as exc:
+            status = 409 if exc.reason in ('pending', 'suspension_changed') else 502
+            return _error(status, exc.reason, 'Não foi possível reconciliar a suspensão local do console.')
+        return _result(True, 'Journal consultado.' if action == 'status' else 'Suspensão liberada.', data=data)
+
+    async def execute_command(console_id: str, action: str, request: Request):
         auth = (request.headers.get('authorization') or '').encode()
         if not hmac.compare_digest(auth, expected):
             log.warning('comando recusado: credencial inválida (ação %s)', action)
@@ -146,14 +221,29 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 UUID(str(target['physical_device_id']))
             except (ValueError, TypeError, AttributeError):
                 return _error(422, 'invalid_target', 'Identidade física inválida.')
-            rt(console_id, body, reuse_existing=True)
         if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
-        if body.get('method') == 'remote_play_native' and (body.get('target') or {}).get('route') == 'internet_psn':
-            target = body['target']
-            if action != 'health' and target.get('platform_code', 'PS4') != 'PS4':
-                return _error(501, 'psn_transport_pending', 'O transporte nativo via PSN está disponível para PS4.')
+        settings = body.get('settings') or {}
+        if not isinstance(settings, dict):
+            return _error(422, 'invalid_target', 'Configuração de destino inválida.')
+        ident = target.get('console_identifier') or settings.get('console_identifier') or body.get('console_identifier') or ''
+        if not isinstance(ident, str):
+            return _error(422, 'invalid_target', 'Destino inválido.')
+        entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
+        route = target.get('route') or settings.get('network_route') or body.get('route') or 'lan'
+        platform = target.get('platform_code') or body.get('platform_code') or entry.get('platform') or 'PS4'
+        if (body.get('method') == 'remote_play_native' or platform == 'PS5') and route == 'internet_psn':
+            if action != 'health' and platform != 'PS4':
+                if action not in ('disconnect', 'stream/stop', 'input/revoke'):
+                    if platform != 'PS5' or cfg.ps5_psn_native_enabled is not True:
+                        return _error(501, 'psn_transport_pending', 'O transporte nativo via PSN está disponível para PS4.')
+                    try:
+                        if not target.get('ps5_association'):
+                            raise ValueError('Associação backend obrigatória.')
+                        target_from(cfg, console_id, body)
+                    except ValueError:
+                        return _error(422, 'ps5_association_required', 'Destino PS5 PSN sem associação backend válida.')
             if action in ('discover', 'pair', 'connect', 'console/prepare') and not target.get('psn_account_id'):
                 return _error(422, 'psn_account_required', 'Vincule uma conta PSN ao PS4 antes de conectar.')
         if action == 'stream/webrtc':
@@ -162,7 +252,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         peer = hub.peers.get(console_id) if action == 'disconnect' else None
         stop_context = None
         if action in ('stream/stop', 'disconnect'):
-            current = runtimes.get(console_id)
+            current = existing_rt(console_id, body)
             job = current.job if current else None
             stop_context = dict(console_id=console_id, slug=job.game_slug if job else '',
                                 reservation_id=body.get('reservation_id') or (job.reservation_id if job else ''),
@@ -177,10 +267,21 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             res = _result(False, 'Não foi possível confirmar o encerramento da conexão remota.', 'error')
         if stop_context is not None:
             event('stop.finished', **stop_context, result='ok' if res['ok'] else 'refused')
-        if action in ('input/revoke', 'stream/stop') and res['ok']:
-            await hub.close(console_id, sid or None)          # vídeo acompanha o controle
-        elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
-            await hub.close(console_id)
+        try:
+            if action in ('input/revoke', 'stream/stop') and res['ok']:
+                await hub.close(console_id, sid or None)          # vídeo acompanha o controle
+            elif action == 'disconnect' and res['ok'] and peer is not None and hub.peers.get(console_id) is peer:
+                await hub.close(console_id)
+        except Exception:
+            res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
+        if action in ('stream/stop', 'disconnect') and res['ok']:
+            try:
+                current = existing_rt(console_id, body)
+                for alias, runtime in list(runtimes.items()):
+                    if runtime is current:
+                        await hub.confirm_closed(alias, sid or None)
+            except Exception:
+                res = _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
         return res
 
     async def _webrtc(console_id: str, sid: str, offer: dict, body: dict):
@@ -195,17 +296,28 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if offer.get('type') != 'offer' or not isinstance(offer.get('sdp'), str):
             return _error(400, 'invalid_offer', 'Oferta de vídeo inválida.')
         mk = body.get('video_max_kbps')                       # parâmetro do painel (sobrepõe o config.json)
-        offer = {k: offer[k] for k in ('type', 'sdp', 'device_family') if k in offer}
+        offer = {k: offer[k] for k in ('type', 'sdp', 'device_family', 'ice_servers') if k in offer}
         if isinstance(mk, (int, float)) and 500 <= mk <= 20000:
             offer['max_kbps'] = int(mk)
         try:
             options = {}
+            generation = r.video_generation
+            if getattr(r, 'operational_lease_valid', None):
+                lease_valid = r.operational_lease_valid
+                options['media_allowed'] = lambda: lease_valid() and r.session_id == sid
             if r.cfg.screen_guard_enabled:
                 generation = r.video_generation
                 if not r.media_allowed(sid, generation):
                     return _error(403, 'input_revoked', 'Sessão interrompida: refaça o preparo seguro.')
                 options['media_allowed'] = lambda: r.media_allowed(sid, generation)
-            on_input = (lambda cmd: r.input(sid, cmd, generation=generation)) if options else (lambda cmd: r.input(sid, cmd))
+            target = getattr(r, '_target', None)
+            name = (getattr(target, 'nickname', '') or getattr(target, 'identifier', '') or '').strip()
+            if name:
+                options['console_name'] = name[:60]
+            policy = body.get('input_policy')
+            share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
+            on_input = r.bind_input_channel(sid, share_button_enabled=share_enabled,
+                                            generation=generation if options else None)
             answer, msg = await hub.answer(console_id, sid, offer, r.link,
                                            on_input=on_input, **options)
         except WebRtcUnavailable as e:
@@ -217,7 +329,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
 
     def handle(console_id: str, action: str, body: dict):
         if action == 'disconnect':
-            current = runtimes.get(console_id)
+            current = existing_rt(console_id, body)
             if current is not None and not current.disconnect_if_idle():
                 return _result(False, 'Há uma sessão de jogo em andamento neste console.', 'streaming')
             return _result(True, 'Conexão com o console encerrada e controle removido.', 'stopped')
@@ -233,9 +345,19 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(True, 'Pesquisa na rede local concluída.', data={
                 'devices': [{'address': item.address, 'name': item.host_name or ''} for item in found],
             })
-        t = target_from(cfg, console_id, body)
-        r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
-               and body.get('preparation_only') and body.get('reservation_id')))
+        stopping_ps5 = (action in ('stream/stop', 'input/revoke', 'health') and (body.get('target') or {}).get('platform_code') == 'PS5'
+                        and (body.get('target') or {}).get('route') == 'internet_psn')
+        if stopping_ps5 or action in ('stream/stop', 'input/revoke'):
+            r = existing_rt(console_id, body)
+            if r is None:
+                if action == 'health':
+                    return _result(True, 'Agente online; transporte PS5 PSN não iniciado.')
+                return _result(True, 'Conexão já encerrada.', 'stopped')
+            t = None  # encerramento usa a posse existente, sem reautorizar novas aberturas
+        else:
+            t = target_from(cfg, console_id, body)
+            r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
+                   and body.get('preparation_only') and body.get('reservation_id')))
         sid = str(body.get('session_id') or '')
 
         if action == 'health':
@@ -286,10 +408,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                            'streaming' if state['streaming'] else 'stopped', state)
         if action == 'input':
             try:
-                if cfg.screen_guard_enabled:
-                    r.input(sid, body.get('command') or {}, generation=body.get('generation'))
-                else:
-                    r.input(sid, body.get('command') or {})
+                policy = body.get('input_policy')
+                share_enabled = isinstance(policy, dict) and policy.get('share_button_enabled') is True
+                r.input(sid, body.get('command') or {}, generation=body.get('generation'),
+                        share_button_enabled=share_enabled)
             except PermissionError as e:
                 code = 'blocked_command' if 'bloqueado' in str(e) else 'input_revoked'
                 return _error(403, code, str(e))
@@ -337,13 +459,172 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 if r.session_id or (job and job.is_protected()):
                     return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
                 try:
-                    result = _test_controls(cfg, r)
+                    result = _test_controls(cfg, r, t)
                 finally:
                     released = r.release_unowned_connection(job)
                 if not released:
                     return _result(False, 'Falha ao encerrar a conexão após o teste.', 'error')
                 return result
         return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
+
+    async def expire_operation(console_id):
+        """Falha fechada: cancela trabalho, revoga entrada e fecha mídia/transportes.
+        Mesmo com sucesso, mantém a concessão local até recibo ao backend.
+        """
+        r = runtimes.get(console_id)
+        if r is None:
+            await hub.confirm_closed(console_id)
+            return True
+        def stop():
+            with r._lock:
+                if r.job:
+                    r.job.protected = False
+                    r.job.cancelled.set()
+            r.revoke()
+            return r.disconnect_if_idle()
+        stopped = await run_in_threadpool(stop)
+        for alias, current in list(runtimes.items()):
+            if current is r:
+                await hub.confirm_closed(alias)
+        return stopped is True
+
+    async def watch_lease(console_id):
+        next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
+        cleanup_retry_delay = 1
+        try:
+            while console_id in lease_guard.slots:
+                await asyncio.sleep(0.25)
+                if time.monotonic() >= next_renewal and lease_guard.live(console_id):
+                    next_renewal = time.monotonic() + RENEW_INTERVAL_SECONDS
+                    r = runtimes.get(console_id)
+                    job = r.job if r else None
+                    operation = {
+                        'session_id': (r.session_id if r else None) or (job.activation_session or job.reconnect_session if job else None),
+                        'reservation_id': job.reservation_id if job and job.reservation_id else None,
+                        'job_running': bool(job and job.state == 'running' and not job.cancelled.is_set()),
+                    }
+                    await refresh_once(cfg, lease_guard, console_id, operation)
+                if not lease_guard.live(console_id):
+                    retry_cleanup = False
+                    async with lease_command_lock(console_id):
+                        if console_id in lease_guard.slots and not lease_guard.live(console_id):
+                            try:
+                                if await expire_operation(console_id) is True:
+                                    # O fence permanece até recibo ao backend.
+                                    return
+                            except Exception:
+                                pass
+                            if cleanup_retry_delay == 1:
+                                log.warning('Limpeza de concessão expirada pendente; repetindo com espera crescente (máximo 60s).')
+                            retry_cleanup = True
+                    if retry_cleanup:
+                        # Fora do lock: o backend pode confirmar a limpeza
+                        # enquanto aguardamos a próxima tentativa local.
+                        await asyncio.sleep(cleanup_retry_delay)
+                        cleanup_retry_delay = min(cleanup_retry_delay * 2, 60)
+        finally:
+            lease_tasks.pop(console_id, None)
+
+    @app.on_event('startup')
+    async def start_loop_watchdog():
+        if cfg.loop_watchdog_enabled:
+            from .loop_watchdog import LoopWatchdog
+            app.state.loop_watchdog = LoopWatchdog(cfg.loop_watchdog_dir).start(asyncio.get_running_loop())
+
+    @app.on_event('shutdown')
+    async def stop_loop_watchdog():
+        watchdog = getattr(app.state, 'loop_watchdog', None)
+        if watchdog is not None:
+            watchdog.stop()
+
+    @app.on_event('shutdown')
+    async def stop_lease_watchers():
+        tasks = list(lease_tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
+
+    @app.get('/v1/consoles/{console_id}/preview.jpg')
+    def preview(console_id: str, request: Request):
+        """Quadro atual (JPEG pequeno) para o painel do PC. Só lê o que já está sendo recebido: nunca conecta o console."""
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        with runtime_lock:
+            r = runtimes.get(console_id)
+        if r is None or not r.streaming:
+            return _error(404, 'no_stream', 'Console sem transmissão no momento.')
+        from .preview import PreviewUnavailable, jpeg_preview
+        try:
+            data = jpeg_preview(console_id, r.link.video_frame)
+        except PreviewUnavailable as e:
+            return _error(404, 'no_frame', str(e))
+        except Exception:  # prévia é auxiliar: nunca derruba o agente
+            log.warning('Falha ao montar a prévia do console.')
+            return _error(500, 'preview_failed', 'Não foi possível montar a imagem.')
+        return Response(content=data, media_type='image/jpeg', headers={'Cache-Control': 'no-store'})
+
+    @app.post('/v1/consoles/{console_id}/{action:path}')
+    async def command(console_id: str, action: str, request: Request):
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            log.warning('comando recusado: credencial inválida (ação %s)', action)
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        target = body.get('target') or {}
+        if not isinstance(target, dict):
+            return _error(422, 'invalid_target', 'Destino inválido.')
+        grant = body.get('operational_lease')
+        if grant is None:
+            if lease_guard.conflicts(console_id, target.get('physical_device_id')):
+                return _error(409, 'operation_busy', 'Concessão operacional obrigatória para esta operação.')
+            return await execute_command(console_id, action, request)
+        async with lease_command_lock(console_id):
+            cleanup = action in ('disconnect', 'stream/stop')
+            try:
+                lease_guard._validate(grant)
+                if grant['console_id'] != console_id or 'physical:'+str(target.get('physical_device_id')) not in grant['resources']:
+                    raise LeaseRejected('Destino divergente da concessão.')
+                if cleanup and lease_guard.completed(grant):
+                    return _result(True, 'Limpeza já confirmada.', 'stopped', {'operational_cleanup': {
+                        'generation': grant['generation'], 'binding': grant['binding']}})
+                lease_guard.accept(grant, cleanup=cleanup)
+            except LeaseRejected:
+                return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
+            diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
+            preparation_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
+                                   and bool(body.get('reservation_id')) and not body.get('standby')
+                                   and not body.get('session_id'))
+            if console_id not in lease_tasks and not cleanup:
+                lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
+            if cleanup:
+                existing_rt(console_id, body)
+            if cleanup and not diagnostic_cleanup and not preparation_cleanup and not lease_guard.live(console_id):
+                try:
+                    await expire_operation(console_id)
+                except Exception:
+                    return _result(False, 'Limpeza da concessão pendente.', 'error')
+            result = await execute_command(console_id, action, request)
+            if cleanup and isinstance(result, dict) and result.get('ok') is True:
+                r = existing_rt(console_id, body)
+                job = r.job if r else None
+                confirmed = not r or (not r.session_id and not r.streaming
+                                       and not (job and job.thread and job.thread.is_alive()))
+                if confirmed:
+                    try:
+                        for alias, current in list(runtimes.items()):
+                            if current is r:
+                                await hub.confirm_closed(alias)
+                    except Exception:
+                        return _result(False, 'Fechamento do vídeo pendente; aguarde nova tentativa.', 'error')
+                    if lease_guard.finish(grant, confirmed=True):
+                        result.setdefault('data', {})['operational_cleanup'] = {
+                            'generation': grant['generation'], 'binding': grant['binding']}
+            return result
 
     app.include_router(create_psn_router(cfg.api_to_agent_token, discover=discover))
     return app
@@ -439,7 +720,12 @@ def _test_video_audio(r: ConsoleRuntime) -> dict:
                    {'video': b.to_dict(), 'motion': mv, 'audio_peak': peak, 'video_ok': video_ok, 'audio_ok': audio_ok})
 
 
-def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
+PS4_CONTROL_CHANGE_FLOOR = 3.0
+PS5_CONTROL_CHANGE_FLOOR = 0.5
+CONTROL_RETURN_MAX_RATIO = 0.25
+
+
+def _test_controls(cfg: AgentConfig, r: ConsoleRuntime, target: Target | None = None) -> dict:
     if not r.streaming:
         return _result(False, 'Console não conectado: use "Conectar" antes do teste de controles.', 'stopped')
     if r.session_id:
@@ -449,25 +735,95 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
     except GamepadUnavailable as e:
         return _result(False, str(e), 'degraded')
     from .media import motion
-    from .vision import normalize, ps4_home_screen, read_text
+    from .vision import PS5_CONTROL_REGION, asks_ps_button_lines, read_text
 
-    # Região da fileira de ícones e do nome em foco no menu PS4.
+    # PS4: fileira e título. PS5: somente título (ícones animam em repouso).
     # A barra superior (perfil/relógio) e o feed inferior não são prova de controle.
-    region = (0.04, 0.20, 0.98, 0.60)
+    connected = getattr(r, '_target', None)
+    effective_target = target or connected
+    platform = getattr(effective_target, 'platform', 'PS4')
+    route = getattr(effective_target, 'route', '')
+    can_dismiss_ps_prompt = (
+        platform == 'PS5'
+        and route == 'internet_psn'
+        and not r.session_id
+        and getattr(r.link, 'kind', '') != 'chiaki'
+    )
+    ps_prompt_sent = False
+    region = PS5_CONTROL_REGION if platform == 'PS5' else (0.04, 0.20, 0.98, 0.60)
+    change_floor = PS5_CONTROL_CHANGE_FLOOR if platform == 'PS5' else PS4_CONTROL_CHANGE_FLOOR
     data = {'control_result': 'inconclusive', 'observed_profile': None,
             'profile_ocr_error': None, 'region': region, 'samples': []}
-    guidance = (' Abra o menu inicial do PS4, deixe uma seleção que possa ir e voltar, '
+    guidance = (f' Deixe o {platform} em uma tela onde a seleção possa ir e voltar, '
                 'não mexa no controle físico e teste novamente.')
 
     def inconclusive(reason):
         return _result(False, 'Controle inconclusivo: ' + reason + guidance, 'streaming', data)
 
+    def asks_ps_button(capture) -> bool:
+        if capture is None or capture.image is None:
+            return False
+        try:
+            return asks_ps_button_lines(read_text(capture.image))
+        except Exception:
+            return False
+
+    def try_dismiss_ps_prompt() -> bool:
+        nonlocal ps_prompt_sent
+        if ps_prompt_sent or not can_dismiss_ps_prompt or not r.claim_ps_prompt():
+            return False
+        ps_prompt_sent = True
+        pad.press('ps', 0.15)
+        time.sleep(1.5)
+        return True
+
+    if platform not in ('PS4', 'PS5') or (connected and connected.platform != platform):
+        return inconclusive('a plataforma conectada não corresponde ao teste.')
+
+    def save_evidence(captures_by_filename, info):
+        # Evidência auxiliar: nunca altera a medição, os comandos ou a resposta.
+        # Mesmas coordenadas inteiras de media.motion; nunca persistir o quadro inteiro.
+        try:
+            left, top, right, bottom = region
+            crops = {}
+            for filename, capture in captures_by_filename:
+                if capture is None or capture.image is None:
+                    continue
+                w, h = capture.image.size
+                crops[filename] = capture.image.crop((int(left * w), int(top * h),
+                                                      int(right * w), int(bottom * h)))
+            folder = CONTROL_LOG_ROOT / datetime.now().strftime('control-%Y%m%d-%H%M%S')
+            folder.mkdir(parents=True, exist_ok=False)
+            for filename, crop in crops.items():
+                crop.save(folder / f'{filename}.png', format='PNG')
+            (folder / 'info.json').write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding='utf-8')
+        except Exception:
+            pass  # Disco indisponível não pode mudar o diagnóstico.
+
     btn = (cfg.control_test_button or '').strip().lower()
     back = {'dpad_left': 'dpad_right', 'dpad_right': 'dpad_left'}.get(btn)
     data['button'] = btn
+
+    def save_failure_evidence(captures, *, noise=None, changed=None, returned=None,
+                              failed_conditions=(), extra=None):
+        info = {
+            'noise': noise,
+            'changed': changed,
+            'returned': returned,
+            'failed_conditions': list(failed_conditions),
+            'platform': platform,
+            'button': btn,
+            'region': region,
+        }
+        if extra:
+            info.update(extra)
+        save_evidence(captures, info)
+
+    before = idle = after = restored = None
+    noise = changed = returned = None
     try:
         before = r.link.frame()
-        if before.image is not None:
+        if before.image is not None and platform == 'PS4':
             w, h = before.image.size
             try:
                 # Recorte do nome do usuário na barra superior, sem o relógio.
@@ -479,44 +835,127 @@ def _test_controls(cfg: AgentConfig, r: ConsoleRuntime) -> dict:
             return inconclusive('configure "control_test_button" como "dpad_right" ou "dpad_left" '
                                 '(somente deslocamentos horizontais reversíveis).')
         if not before.ok or before.image is None:
-            return inconclusive('não foi possível capturar a seleção.')
-        focus = normalize(r._focused_name(before.image))
-        if not ps4_home_screen(focus, r._screen_text(before.image)):
-            return inconclusive('o menu inicial não foi reconhecido com segurança.')
-        time.sleep(0.9)
-        idle = r.link.frame()
-        noise = motion(before, idle, region, edges=True)
-        if not idle.ok or noise is None or noise > 0.5 or normalize(r._focused_name(idle.image)) != focus:
-            return inconclusive('a região da seleção não está estável em repouso.')
-        moved_focus = None
-        for _ in range(2):
-            try:
-                # Mesmo se captura/OCR falhar, o comando oposto é enviado no finally.
-                pad.press(btn, 0.15)
-                time.sleep(0.9)
-                after = r.link.frame()
-                changed = motion(idle, after, region, edges=True)
-                name = normalize(r._focused_name(after.image)) if after.ok and after.image is not None else ''
-                menu = bool(name and ps4_home_screen(name, r._screen_text(after.image)))
-            finally:
-                pad.press(back, 0.15)
-                time.sleep(0.9)
-            restored = r.link.frame()
-            returned = motion(idle, restored, region, edges=True)
-            data['samples'].append({'idle_motion': noise, 'button_motion': changed, 'return_motion': returned,
-                                    'focus_before': focus, 'focus_after': name})
-            if (not after.ok or not restored.ok or changed is None or returned is None
-                    or changed <= max(0.5, noise * 3) or returned > 0.5 or not menu
-                    or not name or name == focus or normalize(r._focused_name(restored.image)) != focus
-                    or (moved_focus is not None and name != moved_focus)):
-                return inconclusive('não houve deslocamento repetível da seleção com retorno ao ponto inicial.')
-            moved_focus = name
-            idle = restored
+            save_failure_evidence([('antes', before)], failed_conditions=['captura'])
+            return inconclusive('não foi possível capturar a imagem inicial da tela.')
+        if asks_ps_button(before):
+            if try_dismiss_ps_prompt():
+                before = r.link.frame()
+                if not before.ok or before.image is None:
+                    save_failure_evidence([('antes', before)], failed_conditions=['captura'])
+                    return inconclusive('não foi possível capturar a imagem inicial da tela.')
+            if asks_ps_button(before):
+                save_failure_evidence([('antes', before)], failed_conditions=['botao_ps'])
+                return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
+
+        while True:
+            time.sleep(0.9)
+            idle = r.link.frame()
+            noise = motion(before, idle, region, edges=True) if idle.ok and idle.image is not None else None
+            if not idle.ok or idle.image is None or noise is None:
+                data['idle_motion'] = noise
+                log.warning('teste de controle inconclusivo antes do comando (%s): noise=%s idle_ok=%s',
+                            platform, noise, bool(idle.ok))
+                save_failure_evidence([('antes', before), ('repouso', idle)],
+                                      noise=noise, failed_conditions=['captura'])
+                return inconclusive('não foi possível capturar a imagem de repouso.')
+
+            ref = idle
+            retry_after_ps = False
+            for _ in range(1 if platform == 'PS5' else 2):
+                after = restored = None
+                changed = returned = None
+                try:
+                    # Mesmo se captura falhar, o comando oposto é enviado no finally.
+                    pad.press(btn, 0.15)
+                    time.sleep(0.9)
+                    after = r.link.frame()
+                    changed = motion(ref, after, region, edges=True) if after.ok and after.image is not None else None
+                finally:
+                    pad.press(back, 0.15)
+                    time.sleep(0.9)
+                restored = r.link.frame()
+                returned = (motion(ref, restored, region, edges=platform != 'PS5', light_text=platform == 'PS5')
+                            if restored.ok and restored.image is not None else None)
+                sample = {'idle_motion': noise, 'button_motion': changed, 'return_motion': returned}
+                data['samples'].append(sample)
+                moved_ok = (after.ok and after.image is not None
+                            and changed is not None and changed > max(change_floor, noise * 3))
+                return_ok = (restored.ok and restored.image is not None
+                             and returned is not None and changed is not None
+                             and returned <= changed * CONTROL_RETURN_MAX_RATIO)
+                if platform == 'PS5':
+                    sample['return_motion_method'] = 'light_text_gt_170'
+                    sample['return_recaptures'] = 0
+                    deadline = time.monotonic() + 3.0
+                    # Apenas observar o redesenho da tela; nunca reenviar comandos.
+                    for _ in range(6):
+                        if return_ok or not restored.ok or restored.image is None or returned is None or changed is None:
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(0.5, remaining))
+                        sample['return_recaptures'] += 1
+                        restored = r.link.frame()
+                        returned = (motion(ref, restored, region, light_text=True)
+                                    if restored.ok and restored.image is not None else None)
+                        sample['return_motion'] = returned
+                        return_ok = (restored.ok and restored.image is not None
+                                     and returned is not None
+                                     and returned <= changed * CONTROL_RETURN_MAX_RATIO)
+
+                if asks_ps_button(after) or asks_ps_button(restored):
+                    if asks_ps_button(restored) and try_dismiss_ps_prompt():
+                        recheck = r.link.frame()
+                        if not recheck.ok or recheck.image is None:
+                            save_failure_evidence([('antes', ref), ('depois', after), ('volta', recheck)],
+                                                  noise=noise, changed=changed, returned=returned,
+                                                  failed_conditions=['captura'])
+                            return inconclusive('não foi possível capturar a imagem inicial da tela.')
+                        if not asks_ps_button(recheck):
+                            before = recheck
+                            data['samples'].clear()
+                            retry_after_ps = True
+                            break
+                        restored = recheck
+                    save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                                          noise=noise, changed=changed, returned=returned,
+                                          failed_conditions=['botao_ps'])
+                    return inconclusive('a tela está pedindo para pressionar o botão PS para assumir o controle.')
+
+                if not moved_ok or not return_ok:
+                    failed = []
+                    if not after.ok or after.image is None or changed is None:
+                        failed.append('captura_depois')
+                    elif changed <= max(change_floor, noise * 3):
+                        failed.append('sem_mudanca')
+                    if not restored.ok or restored.image is None or returned is None:
+                        failed.append('captura_volta')
+                    elif changed is not None and returned > changed * CONTROL_RETURN_MAX_RATIO:
+                        failed.append('nao_voltou')
+                    extra = {'return_motion_method': sample['return_motion_method']} if platform == 'PS5' else None
+                    save_failure_evidence([('antes', ref), ('depois', after), ('volta', restored)],
+                                          noise=noise, changed=changed, returned=returned,
+                                          failed_conditions=failed, extra=extra)
+                    if 'captura_depois' in failed or 'captura_volta' in failed:
+                        return inconclusive('não foi possível capturar ou medir o movimento na tela.')
+                    if 'sem_mudanca' in failed:
+                        return inconclusive('não foi detectada mudança suficiente na imagem após o comando.')
+                    return inconclusive('a imagem não retornou ao estado inicial após o comando contrário.')
+
+                ref = restored
+            if not retry_after_ps:
+                break
         data['control_result'] = 'passed'
-        return _result(True, 'Controle aprovado: a seleção mudou e voltou ao ponto inicial em duas repetições. '
+        repetitions = 'um ciclo' if platform == 'PS5' else 'duas repetições'
+        return _result(True, f'Controle aprovado: a imagem mudou e voltou ao ponto inicial em {repetitions}. '
                        'O perfil observado é apenas informativo; este teste não valida a identidade.', 'streaming', data)
     except Exception:
-        return inconclusive('não foi possível concluir a medição ou confirmar o retorno da seleção.')
+        captures = ([('antes', ref if 'ref' in locals() else before), ('depois', after), ('volta', restored)]
+                    if idle is not None else [('antes', before), ('repouso', idle)])
+        save_failure_evidence(captures, noise=noise, changed=changed, returned=returned,
+                              failed_conditions=['erro'])
+        return inconclusive('não foi possível concluir a medição ou confirmar o retorno na imagem.')
 
 
 def _discover(cfg: AgentConfig, body: dict, t: Target, r: ConsoleRuntime, discover_fn: Callable) -> dict:

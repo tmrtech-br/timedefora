@@ -100,7 +100,7 @@ def test_expiration_does_not_stop_sibling(world, freeze, monkeypatch, state):
 
 
 def test_extension_cannot_cross_sibling(world, freeze):
-    from test_console_reconnect import active, observe, row
+    from test_console_reconnect import active, confirm_video, observe, row
     other = sibling(world)
     api, rid, sid = active(world, freeze)
     next_api = login(make_user('nextplayer'))
@@ -110,6 +110,7 @@ def test_extension_cannot_cross_sibling(world, freeze):
     n = freeze(at(2, 8, 5))
     observe(sid, n, seconds=10)
     observe(sid, freeze(n + timedelta(seconds=80)), streaming=True)
+    confirm_video(api, sid)
     assert row(sid)['contract_ends_at'] == at(2, 8, 31)
     with tx() as conn:
         with pytest.raises(psycopg.errors.ExclusionViolation), conn.transaction():
@@ -122,10 +123,22 @@ def test_legacy_overlap_preserved_and_preparation_does_not_interrupt(world, free
     a, b = login(make_user('first')), login(make_user('second'))
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn:
+        conn.execute("update reservations set created_at=created_at-interval '1 second' where id=%s", (first['id'],))
         conn.execute('update consoles set physical_device_id=%s where id=%s',
                      (world['console']['physical_device_id'], other['console']['id']))
+    rejected = b.post(f"/reservations/{second['id']}/checkout", json={'method': 'pix'})
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'slot_taken'
     assert pay(a, first['id']).status_code == 200
-    assert pay(b, second['id']).status_code == 200
+    # Reconstitui também o legado já confirmado em cadastros antes independentes,
+    # para manter a regressão de preparo sem permitir pagamento do hold perdedor.
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (second['id'],))['status'] == 'pending_payment'
+        assert one(conn, 'select count(*) n from payments where reservation_id=%s', (second['id'],))['n'] == 0
+        conn.execute('update consoles set physical_device_id=%s where id=%s',
+                     (other['console']['physical_device_id'], other['console']['id']))
+        assert scheduling.confirm_reservation(conn, second['id'], 'legacy_fixture') == 'confirmed'
+        conn.execute('update consoles set physical_device_id=%s where id=%s',
+                     (world['console']['physical_device_id'], other['console']['id']))
     freeze(at(2, 8))
     joined = a.post(f"/reservations/{first['id']}/join", json={'input_device': 'gamepad'})
     assert joined.status_code == 200
@@ -141,6 +154,13 @@ def test_migration_preserves_existing_overlaps(world):
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn, conn.transaction(force_rollback=True):
         # Reconstitui 061 apenas nesta transação do banco de teste.
+        # Dependências aditivas da 075 também não existiam no snapshot 061.
+        for function in ['ps5_guard_selection()', 'ps5_clear_selection_references()',
+                         'ps5_validate_selection_reference()', 'ps5_invalidate_context()']:
+            conn.execute('drop function public.' + function + ' cascade')
+        conn.execute('alter table consoles drop column owner_ps5_selection_id')
+        conn.execute('alter table console_connection_configs drop column ps5_selection_id')
+        conn.execute('drop table public.ps5_console_selections')
         conn.execute('drop table public.console_profiles')  # dependência aditiva da 070
         conn.execute('drop function public.guard_profile_reassociation() cascade')
         for function in ['set_console_physical_device()', 'guard_physical_reservation()',
