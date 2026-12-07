@@ -10,6 +10,7 @@ import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import SupportPanel from '@/components/SupportPanel';
 import SessionRating from '@/components/SessionRating';
+import SessionClock from '@/components/SessionClock';
 import RecoveryPanel from '@/components/RecoveryPanel';
 import RotateHint from '@/components/RotateHint';
 import { GAMEPAD_BUTTONS } from '@/components/InputTester';
@@ -17,7 +18,7 @@ import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
 import { api, ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
-import { sessionSecondsLeft } from '@/lib/sessionClock';
+import { sessionSecondsLeft, sessionTimeWarning } from '@/lib/sessionClock';
 import { connectionBannerText } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
@@ -45,15 +46,6 @@ const STICK_KEYS: Partial<Record<Action, [AxisName, number]>> = {
 };
 const END_REASON: Record<string, string> = { time_up: 'O tempo contratado terminou.', user_ended: 'Você encerrou a sessão.', admin: 'A sessão foi encerrada pela equipe.',
   failure: 'A sessão foi encerrada por uma falha da plataforma — o tempo perdido será compensado conforme a política.', no_show: 'A sessão terminou por ausência.' };
-
-/** Aviso de tempo coerente com o cronômetro (antes: "Restam 5 minutos" aparecia até faltar 1 minuto). */
-function timeWarning(left: number): string {
-  if (left <= 0) return '';
-  if (left <= 30) return `Restam ${Math.ceil(left)} segundos!`;
-  if (left <= 60) return 'Falta menos de 1 minuto.';
-  if (left <= 600) return `Faltam menos de ${Math.ceil(left / 60)} minutos.`;
-  return '';
-}
 
 function Player() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -337,7 +329,7 @@ function Player() {
   const hadVideo = Boolean(s.console_connection?.had_video);
   const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
-  const warn = ended || reconnecting ? '' : timeWarning(left);
+  const warn = ended || reconnecting ? '' : sessionTimeWarning(left);
 
   async function endNow() {
     setEnding(true);
@@ -349,7 +341,7 @@ function Player() {
   return (
     <div className="stack">
       <div className="spread"><h1 style={{ margin: 0 }}>{s.game} <span className="small muted">· {s.console}</span></h1>
-        <div className={`countdown${!ended && left <= 60 ? ' urgent' : ''}`} style={{ fontSize: 34 }} aria-live="polite">{duration(left)}</div></div>
+        <SessionClock secondsLeft={left} ended={ended} /></div>
       <RotateHint active={!ended} />
       {s.simulated && <Alert kind="warn">Sessão <b>SIMULADA</b>: não há vídeo de console real. Os comandos são validados pelo servidor e aceitos pelo simulador GameBridge.</Alert>}
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}

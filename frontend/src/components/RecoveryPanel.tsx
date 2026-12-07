@@ -67,13 +67,15 @@ export default function RecoveryPanel({ reservationId, gameTitle }: { reservatio
       {opts && <>
         {!opts.same_game && opts.minutes > 0 && <Alert kind="info">Não há horário livre agora para {gameTitle} com {opts.minutes} min.
           Você pode solicitar o estorno abaixo.</Alert>}
-        {opts.suggestions.map((g, i) => (
-          <button key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} disabled={busy} onClick={() => reschedule(g)}>
-            {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
-            <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
-          </button>))}
-        {opts.refund_cents > 0 && <button className="btn" disabled={busy} onClick={refund}>
-          <Undo2 size={16} aria-hidden /><span>Prefiro o estorno de {money(opts.refund_cents)} via Pix</span></button>}
+        <div className="recovery-actions">
+          {opts.suggestions.map((g, i) => (
+            <button key={`${g.game_id}:${g.console_id}`} className={`btn${i === 0 ? ' primary' : ''}`} disabled={busy} onClick={() => reschedule(g)}>
+              {i === 0 ? <CalendarClock size={16} aria-hidden /> : <Gamepad2 size={16} aria-hidden />}
+              <span>Remarcar {g.title}: {dateTime(g.starts_at)} ({opts.minutes} min, {g.console})</span>
+            </button>))}
+          {opts.refund_cents > 0 && <button className="btn" disabled={busy} onClick={refund}>
+            <Undo2 size={16} aria-hidden /><span>Prefiro o estorno de {money(opts.refund_cents)} via Pix</span></button>}
+        </div>
       </>}
     </section>
   );

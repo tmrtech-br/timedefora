@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../src/lib/sessionClock.ts'), 'utf8');
 const context = { exports: {} };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, context);
-const { sessionSecondsLeft } = context.exports;
+const { sessionSecondsLeft, sessionClockUrgency, sessionTimeWarning } = context.exports;
 const end = '2026-12-02T12:30:00Z';
 const now = Date.parse('2026-12-02T12:00:00Z');
 
@@ -31,4 +31,21 @@ test('perfil sem confirmação congela o saldo durante toda a espera', () => {
   assert.equal(sessionSecondsLeft('active', end, now + 1200000, since), 1200);
   assert.equal(sessionSecondsLeft('ended', end, now + 1200000, since), 0);
   assert.equal(sessionSecondsLeft('active', end, now + 1200000, 'invalid'), 600);
+});
+test('nível de urgência do relógio da sessão segue os limiares de 1 min e 30 s', () => {
+  assert.equal(sessionClockUrgency(120, false), 'normal');
+  assert.equal(sessionClockUrgency(61, false), 'normal');
+  assert.equal(sessionClockUrgency(60, false), 'warn');
+  assert.equal(sessionClockUrgency(31, false), 'warn');
+  assert.equal(sessionClockUrgency(30, false), 'critical');
+  assert.equal(sessionClockUrgency(1, false), 'critical');
+  assert.equal(sessionClockUrgency(0, true), 'ended');
+});
+test('aviso de tempo não exibe mensagem regressiva nos últimos 30 segundos', () => {
+  assert.equal(sessionTimeWarning(90), 'Faltam menos de 2 minutos.');
+  assert.equal(sessionTimeWarning(60), 'Falta menos de 1 minuto.');
+  assert.equal(sessionTimeWarning(31), 'Falta menos de 1 minuto.');
+  assert.equal(sessionTimeWarning(30), '');
+  assert.equal(sessionTimeWarning(15), '');
+  assert.equal(sessionTimeWarning(0), '');
 });
