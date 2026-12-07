@@ -29,7 +29,7 @@ from pathlib import Path
 from . import media, winutil
 from .chiaki import ChiakiDriver, ChiakiError
 from .gamepad import PLAYER_BLOCKED, GamepadUnavailable, VirtualPad
-from . import identity
+from . import connection_errors, identity
 
 log = logging.getLogger('consoleagent.links')
 DATA_DIR = Path(__file__).resolve().parent.parent / 'data'
@@ -1090,9 +1090,10 @@ def _platform_label(platform: str | None) -> str:
 
 def _explain_refusal(reason: str, platform: str | None = None) -> str:
     template = _REFUSALS.get(reason)
-    if template is None:
-        return reason
-    return template.format(console=_platform_label(platform))
+    if template is not None:
+        explained = template.format(console=_platform_label(platform))
+        return f'{explained} ({reason})' if reason and reason not in explained else explained
+    return connection_errors.enrich_message(reason)
 
 
 def _log_psn_end(task: asyncio.Task) -> None:

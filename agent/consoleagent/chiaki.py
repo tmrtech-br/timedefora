@@ -22,7 +22,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import winutil
+from . import connection_errors, winutil
 
 log = logging.getLogger('consoleagent.chiaki')
 NO_WINDOW = 0x08000000 if sys.platform == 'win32' else 0       # CREATE_NO_WINDOW
@@ -244,7 +244,9 @@ class ChiakiDriver:
             return 'o chiaki-ng está conectando pela PSN (acordando o console/atravessando os roteadores)'
         if st == 'quit':
             err = self.session_log.last_error if self.session_log else ''
-            return 'a sessão do chiaki-ng terminou sem transmitir' + (f' (último erro: {err})' if err else '')
+            return 'a sessão do chiaki-ng terminou sem transmitir' + (
+                f' (último erro: {connection_errors.enrich_message(err)})' if err else ''
+            )
         return 'transmitindo'
 
     @property
