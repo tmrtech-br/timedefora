@@ -1,5 +1,9 @@
 """Consultas de catálogo: status do jogo, popularidade real, destaque e seções do dashboard."""
-from datetime import timedelta
+import copy
+import json
+import threading
+import time
+from datetime import datetime, timedelta
 
 from ..core import timeutil
 from . import game_offerings, scheduling
@@ -8,6 +12,14 @@ from .settings_store import disabled_platforms, get_settings
 STATUS_LABEL = {'available': 'Disponível', 'in_use': 'Em uso', 'queue_open': 'Fila aberta', 'scheduled': 'Agendado',
                 'unavailable': 'Indisponível', 'maintenance': 'Manutenção', 'closed': 'Encerrado'}
 MIN_REVIEWS_FOR_REAL_AVG = 11
+_card_cache: dict[tuple, tuple[float, datetime, dict]] = {}
+_card_cache_lock = threading.Lock()
+_CARD_CACHE_MAX_ENTRIES = 512
+
+
+def clear_card_cache() -> None:
+    with _card_cache_lock:
+        _card_cache.clear()
 
 
 def ratings_by_game_owner(conn, game_ids: list) -> dict[tuple[str, str | None], tuple[int, float]]:
@@ -79,12 +91,13 @@ def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enab
     consoles = scheduling.eligible_consoles(conn, game['id'])
     queue_size = 0
     playing = False
-    for c in consoles:
+    if consoles:
         q = conn.execute("""select count(*) filter (where status in ('next','waiting')) waiting,
                                    count(*) filter (where status='playing') playing
-                            from queue_entries where console_id=%s and status in ('playing','next','waiting')""", (c['id'],)).fetchone()
-        queue_size += q['waiting'] + q['playing']
-        playing = playing or q['playing'] > 0
+                            from queue_entries where console_id = any(%s) and status in ('playing','next','waiting')""",
+                         ([c['id'] for c in consoles],)).fetchone()
+        queue_size = q['waiting'] + q['playing']
+        playing = q['playing'] > 0
     offers = scheduling.offered_minutes(conn, game)
     st = get_settings(conn)
     rate = st['booking_rate_cents_per_minute']
@@ -141,6 +154,31 @@ def popularity(conn, days: int, metric: str) -> dict:
 
 def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
          owner_filter: str = '') -> dict:
+    # Só dados públicos. Filtro e avaliações participam da chave; cópias impedem
+    # que a resposta de um chamador altere a de outro. Escritas usam TTL curto.
+    ratings_key = None if ratings_map is None else tuple(sorted(
+        (str(owner), count, avg) for (gid, owner), (count, avg) in ratings_map.items()
+        if gid == str(g['id'])
+    ))
+    key = (json.dumps(g, sort_keys=True, default=str), ratings_enabled, ratings_key, owner_filter)
+    n, mono = timeutil.now(), time.monotonic()
+    with _card_cache_lock:
+        entry = _card_cache.get(key)
+    if entry is not None:
+        cached_mono, cached_now, payload = entry
+        if (mono - cached_mono < scheduling.AVAILABILITY_CACHE_TTL_SECONDS
+                and abs((n - cached_now).total_seconds()) < scheduling.AVAILABILITY_CACHE_TTL_SECONDS):
+            return copy.deepcopy(payload)
+    payload = _card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter)
+    with _card_cache_lock:
+        if len(_card_cache) >= _CARD_CACHE_MAX_ENTRIES:
+            _card_cache.pop(next(iter(_card_cache)))
+        _card_cache[key] = (mono, n, payload)
+    return copy.deepcopy(payload)
+
+
+def _card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
+          owner_filter: str = '') -> dict:
     live = game_live(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter)
     plats = platform_labels(conn, g['id'])
     return {'id': str(g['id']), 'slug': g['slug'], 'title': g['title'], 'cover_url': g['cover_url'],

@@ -47,6 +47,9 @@ class Settings:
     # Tamanho máximo do pool de conexões PostgreSQL (psycopg_pool.ConnectionPool).
     # Padrão 10; ajuste via DB_POOL_MAX_SIZE conforme o limite de conexões do banco/pooler.
     db_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_POOL_MAX_SIZE', '10'))))
+    # 10 gerais + 2 reservadas por processo: reduzir consultas antes de elevar o total.
+    # Dimensionar ambos considerando workers e o limite de conexões do banco/pooler.
+    db_heartbeat_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_HEARTBEAT_POOL_MAX_SIZE', '2'))))
     # Chave usada para HMAC de códigos e criptografia AES-GCM de segredos (32+ bytes, base64 ou texto).
     secret_key: str = field(default_factory=lambda: os.getenv('APP_SECRET_KEY', ''))
     frontend_url: str = field(default_factory=lambda: os.getenv('FRONTEND_URL', 'http://localhost:3000'))
