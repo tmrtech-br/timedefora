@@ -298,7 +298,7 @@ KEY_CODE = re.compile(r'^(?:[A-Z][A-Za-z0-9]{1,23}|Mouse[0-4])$')     # Keyboard
 class BindingsIn(BaseModel):
     keys: dict[str, str] = Field(default_factory=dict)
     mouse_look: bool = True
-    mouse_sensitivity: float = Field(default=1.0, ge=0.1, le=3.0)
+    mouse_sensitivity: float = Field(default=1.0, ge=0.1, le=6.0)
     show_stream_stats: bool = False
 
 

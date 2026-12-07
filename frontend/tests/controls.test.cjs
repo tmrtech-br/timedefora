@@ -707,3 +707,39 @@ test('R4: callbacks minúsculos acumulam pixels, amostram aos 8 ms e centram no 
   assert.equal(channel.packets.at(-1).axes.right_x, 0);
   dispose();
 });
+
+test('MEL-0116: curva, zona morta e ganho do mouse', () => {
+  const { mouseAxis, stickResponse, normalizeMouseMode, MOUSE_SENSITIVITY_MAX } = stateModule;
+  assert.equal(MOUSE_SENSITIVITY_MAX, 6);
+  // 10 px em 16 ms a 1x passa de 0,6; a 3x quase satura
+  assert(mouseAxis(10, 1, 16) > .6);
+  assert(mouseAxis(10, 3, 16) > .9);
+  assert.equal(mouseAxis(3200, 6, 32), 1);
+  const mode = normalizeMouseMode({ curve: 'padrao', deadzone: .2 });
+  assert.equal(stickResponse(0, mode), 0);
+  assert(stickResponse(.01, mode) >= .2, 'antideadzone vence a zona morta do jogo');
+  assert.equal(stickResponse(1, mode), 1);
+  const prec = normalizeMouseMode({ curve: 'precisao', deadzone: .1 }), fast = normalizeMouseMode({ curve: 'rapida', deadzone: .1 });
+  assert(stickResponse(.5, prec) < stickResponse(.5, fast));
+  assert.deepEqual({ ...normalizeMouseMode({ curve: 'x', deadzone: 9, continuous: 'sim' }) }, { curve: 'padrao', deadzone: .25, continuous: false });
+});
+
+test('MEL-0116: giro contínuo mantém a câmera até recentrar, reset zera', () => {
+  const { ControlState, configureMouse } = stateModule;
+  try {
+    const state = new ControlState(0);
+    configureMouse({ curve: 'padrao', deadzone: .12, continuous: true });
+    state.addMouse(125, 0, 1);               // metade da deflexão (250 px a 1x)
+    const first = JSON.parse(state.packet(32)).axes.right_x;
+    assert(first > .12 && first < 1);
+    const held = JSON.parse(state.packet(64)).axes.right_x;   // sem novo movimento: continua girando
+    assert.equal(held, first);
+    assert.equal(state.hasMouse(), true);
+    state.addMouse(-125, 0, 1);              // lado oposto recentraliza
+    assert.equal(JSON.parse(state.packet(96)).axes.right_x, 0);
+    state.addMouse(300, 0, 1);               // satura em 1
+    assert.equal(JSON.parse(state.packet(128)).axes.right_x, 1);
+    state.reset(160);
+    assert.equal(JSON.parse(state.packet(192)).axes.right_x, 0);
+  } finally { configureMouse(null); }
+});

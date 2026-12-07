@@ -37,6 +37,9 @@ def test_teclas_personalizadas_salvam_validam_e_resetam():
     assert ok.status_code == 200 and ok.json()['keys']['cross'] == 'ControlLeft'
     assert api.get('/me/input-bindings').json()['mouse_sensitivity'] == 1.5
     assert api.get('/me/input-bindings').json()['show_stream_stats'] is True
+    # MEL-0116: teto da sensibilidade do mouse subiu para 6,0
+    assert api.put('/me/input-bindings', json={'mouse_sensitivity': 6.0}).status_code == 200
+    assert api.put('/me/input-bindings', json={'mouse_sensitivity': 6.1}).status_code == 422
     dup = api.put('/me/input-bindings', json={'keys': {'cross': 'Space', 'circle': 'Space'}})
     assert dup.status_code == 422 and 'keys' in dup.json()['fields']
     bad = api.put('/me/input-bindings', json={'keys': {'ps': 'KeyP'}})       # botão PS nunca é mapeável
