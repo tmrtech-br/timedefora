@@ -14,7 +14,7 @@ import pyotp
 
 from app.core import timeutil
 from app.core.db import insert, tx
-from tests.conftest import Api, admin_api, at, login, make_user, reserve
+from conftest import Api, admin_api, at, login, make_user, reserve
 
 
 def _activate_session(api: Api, world, freeze, *, username_prefix: str = 'sess'):
