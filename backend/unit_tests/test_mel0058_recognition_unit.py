@@ -205,3 +205,11 @@ def test_recognition_failure_is_audited_without_breaking(monkeypatch):
     assert len(details['message']) == 600 and details['recognition_token'] == str(token)
     monkeypatch.setattr(router, 'tx', Mock(side_effect=RuntimeError('banco fora')))
     router._log_recognition_failure('console', dict(ok=False, data={}), None)   # não propaga
+
+
+def test_cleanup_pending_tells_user_to_release_console():
+    error = router._adapter_conflict(AdapterError('operation_cleanup_pending', 'Console ou conta ocupado.'))
+    assert error.code == 'operation_cleanup_pending'
+    assert 'Liberar console' in error.message
+    other = router._adapter_conflict(AdapterError('agent_error', 'falhou'))
+    assert other.message == 'falhou'

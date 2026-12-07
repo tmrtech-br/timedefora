@@ -318,7 +318,7 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
             # e mantém o fence até resultado correspondente, nunca por prazo.
             with tx() as conn:
                 _release_recognition(conn, console_id, recognition_token)
-        raise conflict(error.code, error.message)
+        raise _adapter_conflict(error)
     result = jsonable(result)
     data = result.get('data') if isinstance(result.get('data'), dict) else {}
     if recognition_token is not None and result.get('ok') is False and result.get('state') == 'error':
@@ -361,11 +361,22 @@ def _agent(conn, console_id: UUID, action: str):
     return adapter, ref
 
 
+CLEANUP_PENDING_HINT = ('Operação anterior deste console não foi encerrada. '
+                        'Um super-administrador deve usar "Liberar console" neste console (Admin > Consoles) e tentar de novo.')
+
+
+def _adapter_conflict(error):
+    """Converte falha do adaptador; trava de limpeza pendente ganha instrução para o usuário."""
+    if error.code == 'operation_cleanup_pending':
+        return conflict(error.code, CLEANUP_PENDING_HINT)
+    return conflict(error.code, error.message)
+
+
 def _call(fn, *args):
     try:
         return jsonable(fn(*args))
     except AdapterError as e:
-        raise conflict(e.code, e.message)
+        raise _adapter_conflict(e)
 
 
 def _test(console_id: UUID, game_id: UUID, body: TestIn, owner_id: str | None):
