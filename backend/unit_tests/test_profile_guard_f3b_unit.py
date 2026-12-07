@@ -42,11 +42,22 @@ def test_unapproved_profile_has_empty_target(state):
 
 def test_approved_profile_preserves_exact_name_and_rejects_stale_version():
     row = dict(state='aprovado_para_teste', version=2, profile_version=2, is_current=True,
-               approved_at=NOW, approved_by='qa', display_name='Nome exato')
+               approved_at=NOW, approved_by='qa', display_name='Nome exato',
+               name_unique_attested_by='qa', name_unique_attested_at=NOW, name_unique_attested_version=2)
     assert profile_guard.profile_target(row)['expected_profile_name'] == 'Nome exato'
     assert profile_guard.profile_target(row)['profile_name_unique'] is True
     assert profile_guard.profile_target({**row, 'profile_version': 3})['profile_name_unique'] is False
     assert profile_guard.profile_target({**row, 'profile_expired_at': NOW})['profile_name_unique'] is False
+
+
+@pytest.mark.parametrize('evidence', [dict(), dict(name_unique_attested_by='qa'),
+    dict(name_unique_attested_by='qa', name_unique_attested_at=NOW, name_unique_attested_version=1),
+    dict(name_unique_attested_by=None, name_unique_attested_at=NOW, name_unique_attested_version=2),
+    dict(name_unique_attested_by='qa', name_unique_attested_at=None, name_unique_attested_version=2)])
+def test_generic_approval_never_attests_name_exclusivity(evidence):
+    row = dict(state='aprovado_para_teste', version=2, profile_version=2, is_current=True,
+               approved_at=NOW, approved_by='qa', display_name='Nome exato', **evidence)
+    assert profile_guard.profile_target(row)['profile_name_unique'] is False
 
 
 def ref(enabled=True):

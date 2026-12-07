@@ -17,7 +17,7 @@ from test_console_profiles import owned, propose, review  # noqa: F401
 @pytest.fixture
 def guarded(owned, freeze):
     profile = propose(owned)
-    review(owned, profile)
+    review(owned, profile, name_unique_attested=True)
     user = make_user('guard_player')
     api = login(user)
     response = book(api, owned)

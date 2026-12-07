@@ -75,6 +75,21 @@ def test_api_identity_required_and_local_qa_allowlist():
         target_from(cfg, 'other', {'target': {'console_identifier': 'QA', 'expected_account_id': '42'}})
 
 
+def test_screen_guard_cannot_use_unprotected_identity():
+    cfg = AgentConfig('offline', 'a', 'b', screen_guard_enabled=True)
+    with pytest.raises(ValueError, match='identidade'):
+        target_from(cfg, 'qa', {'target': {'protected_identity': False}})
+
+
+def test_screen_guard_requires_expected_snapshot_even_with_local_authorization():
+    cfg = AgentConfig('offline', 'a', 'b', screen_guard_enabled=True,
+                      consoles={'qa': {'protected_identity': True, 'qa_console_id': 'qa', 'mac': MAC}})
+    with pytest.raises(ValueError, match='identidade'):
+        target_from(cfg, 'qa', {'target': {}})
+    t = target_from(cfg, 'qa', {'target': {'protected_identity': True, 'expected_account_id': '42'}})
+    assert t.protected_identity and t.expected_account_id == '42'
+
+
 def test_chiaki_profile_mismatch_blocks_without_opening(monkeypatch):
     link = links.ChiakiLink('unused')
     seen = []

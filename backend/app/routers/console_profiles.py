@@ -1,9 +1,9 @@
-"""F2A: proposta do titular e revisão da equipe; sem API de atestado físico."""
+"""F2A: proposta e revisão, com atestado humano de nome exclusivo; sem prova de mídia."""
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from ..core.db import tx
 from ..core.deps import Principal, require_role
@@ -30,6 +30,7 @@ class ReviewIn(BaseModel):
     version: int = Field(ge=1)
     action: Literal['aprovar', 'recusar', 'suspender', 'retirar']
     reason: str | None = None
+    name_unique_attested: StrictBool = False
 
 
 @owner_router.get('')
@@ -54,7 +55,8 @@ def admin_get(console_id: UUID, p: Principal = Depends(ADMIN)):
 @admin_router.post('/review')
 def admin_review(console_id: UUID, body: ReviewIn, p: Principal = Depends(ADMIN)):
     with tx(p.user_id) as conn:
-        return jsonable(profiles.review(conn, console_id, body.profile_id, body.version, p.user_id, body.action, body.reason))
+        return jsonable(profiles.review(conn, console_id, body.profile_id, body.version, p.user_id, body.action, body.reason,
+                                       name_unique_attested=body.name_unique_attested))
 
 
 @admin_router.post('/adequacy')
