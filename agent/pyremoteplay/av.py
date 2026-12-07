@@ -1,6 +1,7 @@
 """AV for pyremoteplay."""
 from __future__ import annotations
 import logging
+import os
 import time
 from collections import deque
 from typing import TYPE_CHECKING, Callable
@@ -13,6 +14,34 @@ if TYPE_CHECKING:
     from pyremoteplay.receiver import AVReceiver
 
 _LOGGER = logging.getLogger(__name__)
+# Mesmo logger dos demais resumos de mídia, para a linha chegar ao registro do agente.
+_METRICS = logging.getLogger("consoleagent.media_telemetry")
+
+
+class QueueEvidence:
+    """Só observa a fila de pacotes antes de decodificar (CONTROL_TRACE_ENABLED=true)."""
+
+    WINDOW = 10
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.start = clock()
+        self.packets = self.depth_max = 0
+        self.wait_total = self.wait_max = 0.0
+
+    def record(self, queued_at, depth):
+        now = self.clock()
+        wait = 0.0 if queued_at is None else max(0.0, now - queued_at) * 1000
+        self.packets += 1
+        self.depth_max = max(self.depth_max, depth)
+        self.wait_total += wait
+        self.wait_max = max(self.wait_max, wait)
+        if now - self.start >= self.WINDOW:
+            _METRICS.info(
+                "av_queue_metrics pacotes=%d fila_max=%d espera_media_ms=%.1f espera_max_ms=%.1f",
+                self.packets, self.depth_max, self.wait_total / self.packets, self.wait_max,
+            )
+            self.__init__(self.clock)
 
 
 class AVHandler:
@@ -29,6 +58,9 @@ class AVHandler:
         self._cipher = None
         self._queue = deque(maxlen=5000)
         self._worker = None
+        self._evidence = (QueueEvidence() if os.environ.get("CONTROL_TRACE_ENABLED", "false").lower() == "true"
+                          else None)
+        self._queued_at = deque()
         self._last_congestion = 0
         self._waiting = False
 
@@ -84,6 +116,8 @@ class AVHandler:
         if self._waiting and packet.unit_index == 0:
             self._waiting = False
         if not self._waiting:
+            if self._evidence is not None:
+                self._queued_at.append(time.monotonic())
             self._queue.append(packet)
 
     def process_packet(self):
@@ -93,6 +127,9 @@ class AVHandler:
         except IndexError:
             time.sleep(0.0001)
             return
+        if self._evidence is not None:
+            queued_at = self._queued_at.popleft() if self._queued_at else None
+            self._evidence.record(queued_at, len(self._queue) + 1)
         packet.decrypt(self._cipher)
         self._handle(packet)
 
