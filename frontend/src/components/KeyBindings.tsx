@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { ACTIONS, type Action, type Bindings, DEFAULT_KEYS, RESERVED, SESSION_SHORTCUTS, codeLabel, useBindings } from '@/lib/keymap';
 import { Switch } from './ui';
+import { MOUSE_SENSITIVITY_MAX, type MouseCurve, type MouseMode, readMousePrefs, saveMousePrefs } from '@/lib/input-state';
 import styles from './KeyBindings.module.css';
 
 /** Legenda das teclas do jogador (sala de espera e painel "Ver comandos" do jogo). */
@@ -61,6 +62,8 @@ export default function KeyBindingsEditor() {
   const [look, setLook] = useState(true);
   const [sens, setSens] = useState(1);
   const [stats, setStats] = useState(false);
+  const [mouseMode, setMouseMode] = useState<MouseMode>(() => readMousePrefs());
+  const changeMode = (patch: Partial<MouseMode>) => setMouseMode(saveMousePrefs({ ...mouseMode, ...patch }));
   const [listening, setListening] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const compact = useCompact();
@@ -132,7 +135,14 @@ export default function KeyBindingsEditor() {
           <Group {...group('Mouse')}>
             <Switch label="Mover o mouse controla a câmera (analógico direito)" checked={look} onChange={setLook} />
             <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
-              <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / 2.9 } as CSSProperties} min={0.1} max={3} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
+              <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / (MOUSE_SENSITIVITY_MAX - 0.1) } as CSSProperties} min={0.1} max={MOUSE_SENSITIVITY_MAX} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
+            <label className="small" style={{ display: 'grid', gap: 4 }}><span>Resposta do mouse (curva)</span>
+              <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
+                <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
+            <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
+              <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
+            <Switch label="Giro contínuo: arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
+            <p className="small dim" style={{ margin: 0 }}>Curva, zona morta e giro contínuo ficam salvos neste navegador. No giro contínuo, mova o mouse para o lado oposto para parar ou recentrar; Esc também zera.</p>
             <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
           </Group>
           <Group {...group('Durante a partida')}>

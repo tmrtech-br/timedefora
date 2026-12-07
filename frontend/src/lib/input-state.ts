@@ -10,12 +10,54 @@ export function isPlayerButtonBlocked(name: string, shareOn: boolean): boolean {
   return ['ps', 'home', 'guide', 'touchpad', 'touchpad_settings'].includes(name) || (name === 'share' && !shareOn);
 }
 
+/** MEL-0116: ajustes do mouse (analógico direito). Valem por navegador; o protocolo não muda. */
+export type MouseCurve = 'padrao' | 'precisao' | 'rapida';
+export type MouseMode = { curve: MouseCurve; deadzone: number; continuous: boolean };
+export const MOUSE_SENSITIVITY_MAX = 6;
+export const DEFAULT_MOUSE_MODE: MouseMode = { curve: 'padrao', deadzone: .12, continuous: false };
+let mouseMode: MouseMode = DEFAULT_MOUSE_MODE;
+export function normalizeMouseMode(raw: Partial<MouseMode> | null | undefined): MouseMode {
+  const curve = raw?.curve === 'precisao' || raw?.curve === 'rapida' ? raw.curve : 'padrao';
+  const dz = Number(raw?.deadzone);
+  return { curve, deadzone: Number.isFinite(dz) ? Math.max(0, Math.min(.25, dz)) : DEFAULT_MOUSE_MODE.deadzone, continuous: raw?.continuous === true };
+}
+export function configureMouse(raw: Partial<MouseMode> | null | undefined): void { mouseMode = normalizeMouseMode(raw); }
+export const MOUSE_PREFS_KEY = 'lp_mouse_prefs';
+/** Lê as preferências deste navegador (sem armazenamento: padrão). */
+export function readMousePrefs(): MouseMode {
+  try { return normalizeMouseMode(JSON.parse(localStorage.getItem(MOUSE_PREFS_KEY) || 'null')); }
+  catch { return DEFAULT_MOUSE_MODE; }
+}
+export function saveMousePrefs(raw: Partial<MouseMode>): MouseMode {
+  const mode = normalizeMouseMode(raw);
+  try { localStorage.setItem(MOUSE_PREFS_KEY, JSON.stringify(mode)); } catch { /* armazenamento indisponível */ }
+  configureMouse(mode);
+  return mode;
+}
+
+/** Forma 0..1 -> 0..1: precisão achata o início (mira fina), rápida o acentua. */
+function shape(x: number, curve: MouseCurve): number {
+  return curve === 'precisao' ? x ** 1.5 : curve === 'rapida' ? x ** .75 : x;
+}
+/** Magnitude 0..1 já com antideadzone (vence a zona morta do jogo) e curva. */
+export function stickResponse(magnitude: number, mode: MouseMode = mouseMode): number {
+  const m = Math.max(0, Math.min(1, magnitude));
+  return m === 0 ? 0 : mode.deadzone + (1 - mode.deadzone) * shape(m, mode.curve);
+}
+
+// Ganho dobrado em relação à curva antiga (0,768): 10 px em 16 ms a 1× já passa de 0,6 e 3× satura fácil.
+const MOUSE_GAIN = 1.536;
 export function mouseAxis(pixels: number, sensitivity: number, duration: number): number {
-  // Ganho temporal da curva antiga com reserva de 25% para atingir 1,0.
-  // Sensibilidade altera o ganho, sem reduzir o limite físico do DS4.
   const speed = Math.abs(pixels) / Math.max(.001, duration);
-  const movement = .768 * speed * Math.max(.1, Math.min(3, sensitivity));
-  return Math.sign(pixels) * (.12 + .88 * Math.min(1, 1.25 * movement / (1 + movement)));
+  const movement = MOUSE_GAIN * speed * Math.max(.1, Math.min(MOUSE_SENSITIVITY_MAX, sensitivity));
+  return Math.sign(pixels) * stickResponse(Math.min(1, 1.25 * movement / (1 + movement)));
+}
+
+/** Giro contínuo: pixels viram posição de um stick virtual (250 px a 1× = deflexão total) que se mantém até recentrar. */
+const CONTINUOUS_PIXELS = 250;
+export function continuousPosition(position: number, pixels: number, sensitivity: number): number {
+  const gain = Math.max(.1, Math.min(MOUSE_SENSITIVITY_MAX, sensitivity)) / CONTINUOUS_PIXELS;
+  return Math.max(-1, Math.min(1, position + pixels * gain));
 }
 
 export class ControlState {
@@ -25,12 +67,13 @@ export class ControlState {
   private sampledAt: number;
   private pulse: Record<string, number> = {};
   private mouse = { dx: 0, dy: 0, sensitivity: 1 };
+  private virtual = { x: 0, y: 0 };
   private mouseAxes: Record<'right_x' | 'right_y', number | null> = { right_x: null, right_y: null };
   private publishedAxes = { ...this.axes };
   private publishedButtons: string[] = [];
-  constructor(now = 0) { this.sampledAt = now; }
+  constructor(now = 0) { this.sampledAt = now; configureMouse(readMousePrefs()); }
   hasMouse(): boolean {
-    return !!(this.mouse.dx || this.mouse.dy || this.mouseAxes.right_x !== null || this.mouseAxes.right_y !== null);
+    return !!(this.mouse.dx || this.mouse.dy || this.virtual.x || this.virtual.y || this.mouseAxes.right_x !== null || this.mouseAxes.right_y !== null);
   }
   addMouse(dx: number, dy: number, sensitivity: number) {
     if (![dx, dy, sensitivity].every(Number.isFinite)) return;
@@ -51,7 +94,7 @@ export class ControlState {
   reset(now = this.sampledAt) {
     this.sampledAt = now;
     this.pulse = {};
-    this.mouse.dx = 0; this.mouse.dy = 0;
+    this.mouse.dx = 0; this.mouse.dy = 0; this.virtual = { x: 0, y: 0 };
     this.mouseAxes = { right_x: null, right_y: null };
     this.buttons.clear();
     for (const name of CONTROL_AXES) this.axes[name] = 0;
@@ -76,8 +119,16 @@ export class ControlState {
     // o último resultado, mesmo quando há relatórios novos pendentes.
     const duration = now - this.sampledAt;
     if (sampleMouse && duration >= MIN_MOUSE_WINDOW_MS) {
-      this.mouseAxes.right_x = this.mouse.dx ? mouseAxis(this.mouse.dx, this.mouse.sensitivity, duration) : null;
-      this.mouseAxes.right_y = this.mouse.dy ? mouseAxis(this.mouse.dy, this.mouse.sensitivity, duration) : null;
+      if (mouseMode.continuous) {
+        this.virtual.x = continuousPosition(this.virtual.x, this.mouse.dx, this.mouse.sensitivity);
+        this.virtual.y = continuousPosition(this.virtual.y, this.mouse.dy, this.mouse.sensitivity);
+        this.mouseAxes.right_x = this.virtual.x ? Math.sign(this.virtual.x) * stickResponse(Math.abs(this.virtual.x)) : null;
+        this.mouseAxes.right_y = this.virtual.y ? Math.sign(this.virtual.y) * stickResponse(Math.abs(this.virtual.y)) : null;
+      } else {
+        this.virtual = { x: 0, y: 0 };
+        this.mouseAxes.right_x = this.mouse.dx ? mouseAxis(this.mouse.dx, this.mouse.sensitivity, duration) : null;
+        this.mouseAxes.right_y = this.mouse.dy ? mouseAxis(this.mouse.dy, this.mouse.sensitivity, duration) : null;
+      }
       this.mouse.dx = 0; this.mouse.dy = 0;
       this.sampledAt = now;
     }
