@@ -214,7 +214,7 @@ def _real_console(world, monkeypatch):
     class RealStub:
         simulated = False
         def start_stream(self, ref, session_id):
-            return type('Stream', (), {'to_dict': lambda self: {'mode': 'webrtc'}})()
+            return type('Stream', (), {'ok': True, 'simulated': False, 'to_dict': lambda self: {'mode': 'webrtc'}})()
         def get_metrics(self, ref, session_id):
             return StreamMetrics()
         def revoke_input(self, ref, session_id):

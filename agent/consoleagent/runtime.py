@@ -27,6 +27,8 @@ log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
 PSN_NO_SESSION_SECONDS = 45      # chiaki-ng aberto sem sessão nenhuma após isso = tentativa perdida
 PSN_RETRY_GAP_SECONDS = 15
+MEDIA_INCONCLUSIVE = ('Inconclusivo: sem quadro atual do console no agente. '
+                      'Peça ao dono para conferir a rede/IP e o registro do console e refazer o preparo.')
 JOB_STOP_TIMEOUT_SECONDS = 5
 
 
@@ -415,6 +417,24 @@ class ConsoleRuntime:
     def streaming(self) -> bool:
         return self.link.running
 
+    def media_ready(self) -> bool:
+        """Prova local atual; socket aberto e quadro antigo não bastam.
+
+        No transporte nativo, preto/carregamento também é quadro decodificado.
+        Chiaki/transportes antigos preservam a validação da captura existente.
+        Não altera a detecção de queda de sessões em andamento.
+        """
+        try:
+            if not self.streaming:
+                return False
+            stamp = getattr(self.link, 'last_video_at', None)
+            if stamp is not None:
+                return bool(stamp > 0 and 0 <= time.monotonic() - stamp <= 3
+                            and self.link.video_frame() is not None)
+            return bool(self.link.frame().ok)
+        except Exception:
+            return False
+
     def ensure_pad(self):
         self._check_cancelled()
         if self.pad is None:
@@ -454,6 +474,7 @@ class ConsoleRuntime:
                 if not (self.job and self.job.reconnect_session and self.job.state == 'running'):
                     self._drop_pad()
             return {'session_active': bool(self.session_id), 'session_id': self.session_id, 'streaming': streaming,
+                    'media_readiness_v1': self.media_ready(),
                     'remote_connected': bool(self.link.running),
                     'reopening_game': bool(self.job and self.job.reopening_game and self.job.state == 'running'),
                     'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
@@ -630,7 +651,7 @@ class ConsoleRuntime:
                 if reusable and j.state == 'running':
                     return j
                 ready_valid = kind != 'prepare' or (self.ready_game == slug and self.ready_identity == identity)
-                if reusable and j.state == 'ok' and self.streaming and ready_valid and not game.get('force'):
+                if reusable and j.state == 'ok' and self.media_ready() and ready_valid and not game.get('force'):
                     return j
                 reset_connection = bool(j and (
                     j.connection_identity != connection_identity or j.game_slug != slug
@@ -711,10 +732,14 @@ class ConsoleRuntime:
                 elif j.reconnect_session:
                     j.message += ' ' + self._resume_game(t, j)
                 self._check_cancelled()
-                if (game or {}).get('force'):
-                    self._end_panel_test()
                 with self._lock:
                     self._check_cancelled()
+                    media_ready = self.media_ready()
+                    if not j.reconnect_session and not media_ready:
+                        raise Fail(MEDIA_INCONCLUSIVE)
+                    j.data['media_readiness_v1'] = media_ready
+                    if (game or {}).get('force'):
+                        self._end_panel_test()
                     if j.kind == 'prepare':
                         self._console_error_title = str((game or {}).get('title_name') or (game or {}).get('title') or '')
                     if self.cfg.screen_guard_enabled:
@@ -753,6 +778,8 @@ class ConsoleRuntime:
                             'divergente' if self._profile_verdict == 'divergente' else 'inconclusivo', t)
                         self._profile_check = j.data['profile_check']
                 j.message = f'{j.step}: {e}'
+                if j.kind == 'prepare' and not self.session_id and not self.media_ready() and str(e) != MEDIA_INCONCLUSIVE:
+                    j.message = f'{MEDIA_INCONCLUSIVE} {j.message}'
                 if j.data.get('cloud_launch'):
                     log.warning('preparação falhou cloud motivo=%s blocked_until=%s',
                                 j.data['cloud_launch'], j.data.get('cloud_blocked_until'))
@@ -1615,19 +1642,19 @@ class ConsoleRuntime:
             return True
 
     # ------------------------------------------------------------ sessão do jogador
-    def start_stream(self, target: Target, session_id: str) -> tuple[bool, str]:
+    def start_stream(self, target: Target, session_id: str, *, require_media: bool = False) -> tuple[bool, str]:
         with self._lock:
             if identity.enabled(target) and getattr(self, '_paired_identity', None) != self._connection_identity(target):
                 return False, 'Conclua o pareamento protegido para esta conta e aparelho de QA.'
             if self.session_retired(session_id):
                 return False, 'Sessão encerrada neste console.'
-            ok, message = self.start_session(session_id)
+            ok, message = self.start_session(session_id, require_media=require_media)
             if not ok and not (self.job and self.job.state == 'running'):
                 job = self.start_job(target, 'connect', wait=0)
                 job.activation_session = session_id
             return ok, message
 
-    def start_session(self, session_id: str) -> tuple[bool, str]:
+    def start_session(self, session_id: str, *, require_media: bool = False) -> tuple[bool, str]:
         with self._lock:
             if self.cfg.screen_guard_enabled and (
                     not self._profile_confirmed or self._screen_interrupted or
@@ -1641,6 +1668,9 @@ class ConsoleRuntime:
                 return False, 'Há outra sessão de jogador ativa.'
             if not self.streaming:
                 return False, 'Console não está conectado (a preparação não terminou).'
+            if (self.session_id != session_id or require_media) and not self.media_ready():
+                self._drop_pad()
+                return False, MEDIA_INCONCLUSIVE
             if self.cfg.screen_guard_enabled and self.session_id != session_id:
                 from .screen_guard import classify_screen
                 if (self._screen_monitor is None or classify_screen(
@@ -1651,8 +1681,7 @@ class ConsoleRuntime:
                     self._profile_check = self._profile_result('inconclusivo', self._profile_target)
                     self._drop_pad()
                     return False, 'Inconclusivo: tela de sistema ou jogo não confirmado; refaça o preparo.'
-            # A conexão com o console basta: tela preta/carregando/aviso aberto no momento não pode travar o jogador
-            # (a imagem foi validada na preparação; aqui ela é só informativa).
+            # Conteúdo preto/carregando é permitido quando há quadro decodificado recente.
             f = self.link.frame()
             pad = self.ensure_pad()
             pad.reset()

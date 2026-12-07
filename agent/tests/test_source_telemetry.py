@@ -115,8 +115,9 @@ async def test_quality_diagnostic_measures_source_before_scaling(monkeypatch, en
     track.next_timestamp = timestamp
     try:
         result = await track.recv()
-        # Preserve both existing resize paths; the diagnostic must not alter pixels or timing.
-        assert (result.width, result.height) == ((960, 540) if rgb else (1280, 720))
+        # MEL-0078 replaces RGB subsampling with AREA down to max_width.
+        # Telemetry still observes the original source, independently of its format.
+        assert (result.width, result.height) == (1280, 720)
         assert result.pts == 123 and result.time_base == Fraction(1, 90000)
         if enabled:
             assert track.source_metrics.snapshot(10)['origem_resolucao'] == [1920, 1080]

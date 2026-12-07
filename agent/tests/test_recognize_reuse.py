@@ -1,5 +1,6 @@
 """BUG-0066: dois pedidos seguidos (ex.: preparo/diagnóstico -> Reconhecer jogo) sem conflito de sessão."""
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,6 +62,8 @@ class FakeLink:
             self.busy_failures -= 1
             _raise_refusal('O console recusou a conexão: ', 'Another Remote Play session is connected to host', t.platform)
         self.running = True
+        # Native readiness requires a current decoded frame, not just a socket.
+        self.last_video_at = time.monotonic()
         self.active_sessions += 1
         self.max_active_sessions = max(self.max_active_sessions, self.active_sessions)
         return ''
@@ -75,6 +78,12 @@ class FakeLink:
         if not self.running:
             return Frame(False, 'desconectado')
         return Frame(True, 'ok', std=10.0, image=SimpleNamespace(size=(640, 360), copy=lambda: None))
+
+    def video_frame(self):
+        if not self.running:
+            return None
+        self.last_video_at = time.monotonic()
+        return object()
 
     def new_pad(self):
         return FakePad()

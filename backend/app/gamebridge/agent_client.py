@@ -230,7 +230,10 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     def start_stream(self, ref, session_id):
         from ..services.profile_guard import require_live, enabled
         require_live(self, ref, session_id, starting=True)
-        res = self._res(self._call(ref, 'stream/start', {'session_id': session_id}))
+        payload = {'session_id': session_id}
+        if ref.settings.get('require_media') is True:
+            payload['require_media'] = True
+        res = self._res(self._call(ref, 'stream/start', payload))
         if enabled(ref):
             if not res.ok or res.simulated:
                 raise AdapterError('profile_unconfirmed', 'O agente não liberou a sessão protegida.')
@@ -286,8 +289,17 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         if game.get('reservation_id'):
             ref.settings[key] = str(game['reservation_id'])
         try:
-            return self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
-                                                                'settings': ref.settings}))
+            res = self._res(self._call(ref, 'console/prepare', {'game': {k: game.get(k) for k in keys if k in game},
+                                                               'settings': ref.settings}))
+            # Agentes antigos não publicam a prova: preserva o protocolo anterior.
+            if res.ok and isinstance(res.data, dict) and 'media_readiness_v1' in res.data:
+                current = self.get_stream_status(ref, '')
+                data = current.data if isinstance(current.data, dict) else {}
+                if (res.simulated or current.simulated or not current.ok
+                        or res.data['media_readiness_v1'] is not True or data.get('media_readiness_v1') is not True):
+                    raise AdapterError('media_unconfirmed', 'Inconclusivo: sem quadro atual do console no agente. '
+                                       'Peça ao dono para conferir a rede/IP e o registro e refazer o preparo.')
+            return res
         finally:
             # O vínculo pertence ao dispatch, não à configuração comparada em
             # _persist_attempt. Preservar a geração efetivamente adquirida.
