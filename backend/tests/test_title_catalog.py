@@ -44,11 +44,11 @@ def test_public_route_system_first_and_catalog_beyond_5000():
             select 'Game '||lpad(i::text,5,'0'), 'game '||lpad(i::text,5,'0'),
                    'igdb',i::text,array['PS5'] from generate_series(1,6000) i''')
     first = user_api.get('/games/title-suggestions?limit=3').json()
-    assert first == {'titles': ['Pokémon', 'System', 'Game 00001'], 'total': 6002, 'has_more': True}
+    assert first == {'titles': ['Pokémon', 'System', 'Game 00001'], 'total': 6002, 'has_more': True, 'system_total': 2}
     assert user_api.get('/games/title-suggestions?limit=2&offset=1').json()['titles'] == ['System', 'Game 00001']
     assert user_api.get('/games/title-suggestions?limit=2&offset=5500').json()['titles'] == ['Game 05499', 'Game 05500']
     assert user_api.get('/games/title-suggestions?limit=50&offset=6000').json() == {
-        'titles': ['Game 05999', 'Game 06000'], 'total': 6002, 'has_more': False}
+        'titles': ['Game 05999', 'Game 06000'], 'total': 6002, 'has_more': False, 'system_total': 2}
     assert user_api.get('/games/title-suggestions?limit=51').status_code == 422
     assert user_api.get('/games/title-suggestions?offset=-1').status_code == 422
 
@@ -60,7 +60,7 @@ def test_public_route_empty_catalog_and_auth_unchanged():
         insert(conn, 'games', {'slug': 'god-of-war', 'title': 'God of War'})
     response = user_api.get('/games/title-suggestions?q=war')
     assert response.status_code == 200
-    assert response.json() == {'titles': ['God of War'], 'total': 1, 'has_more': False}
+    assert response.json() == {'titles': ['God of War'], 'total': 1, 'has_more': False, 'system_total': 1}
 
 
 def test_postgres_sync_idempotency_update_and_partial_failure(monkeypatch):

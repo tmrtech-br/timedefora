@@ -53,7 +53,7 @@ class CatalogTests(unittest.TestCase):
         def empty(q, limit, offset, exclude):
             return {'titles': [], 'total': 0, 'has_more': False}
         self.assertEqual(catalog.combined_suggestions(['War'], 'war', 30, 0, empty),
-                         {'titles': ['War'], 'total': 1, 'has_more': False})
+                         {'titles': ['War'], 'total': 1, 'has_more': False, 'system_total': 1})
 
     def test_sync_idempotent_and_update(self):
         store = MemoryStore()
