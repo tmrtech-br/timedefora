@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { CreditCard, QrCode } from 'lucide-react';
@@ -31,6 +32,7 @@ function Checkout() {
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const cardEnabled = useFeatures()?.card_payments_enabled === true;
+  if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   const left = r.hold_expires_at ? (new Date(r.hold_expires_at).getTime() - now()) / 1000 : 0;

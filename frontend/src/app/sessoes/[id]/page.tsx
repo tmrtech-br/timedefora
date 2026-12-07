@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Gamepad2, Keyboard, Volume2 } from 'lucide-react';
@@ -52,6 +53,7 @@ function Room() {
   const endedWhileOpen = ended && r.id === liveReservationId && r.preparation?.status !== 'failed';
   useEffect(() => { if (r && !ended) setLiveReservationId(r.id); }, [r, ended]);
   useEffect(() => { if (endedWhileOpen && r) router.replace(`/sessoes?encerrada=${r.id}`); }, [endedWhileOpen, r, router]);
+  if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
   if (ended && !endedWhileOpen) return <div className="stack">
