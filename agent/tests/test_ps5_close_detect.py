@@ -271,3 +271,46 @@ def test_connection_notice_in_close_and_code_detect(monkeypatch, operation, phas
     assert all(calls == polls[0][1] for _, calls in polls)
     if phase == 'entry':
         assert polls[0][1] == []
+
+
+class SlowHome(Console):
+    """Depois do PS longo o jogo ainda ocupa a tela por `delay` segundos."""
+    delay = 5
+
+    def press(self, button, hold):
+        if button == 'ps' and hold >= 1:
+            self.holds.append((button, hold))
+            self.calls.append(button)
+            self.ps_at, self.kind = self.now, 'leaving'
+            return
+        super().press(button, hold)
+
+    def image(self):
+        if self.kind == 'leaving':
+            if self.now >= self.ps_at + self.delay:
+                self.kind = 'home'
+            else:
+                return Image.new('L', (1280, 720), 50)
+        return super().image()
+
+    def ocr(self, img):
+        if self.kind == 'leaving':
+            return [self.name()]
+        return super().ocr(img)
+
+
+def test_close_waits_for_slow_home_after_long_ps(monkeypatch):
+    console = SlowHome()
+    console.running, console.kind = 'PPSA11111', 'game'
+    close(monkeypatch, console)
+    assert console.calls == ['ps', 'options', 'cross']          # um único PS, sem toques extras
+    assert not console.running
+
+
+def test_close_gives_up_if_home_never_appears_without_extra_buttons(monkeypatch):
+    console = SlowHome()
+    console.delay = 999
+    console.running, console.kind = 'PPSA11111', 'game'
+    with pytest.raises(flow.PS5FlowError, match='tela inicial'):
+        close(monkeypatch, console)
+    assert console.calls == ['ps']
