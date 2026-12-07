@@ -7,12 +7,14 @@ import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { DataTable, NewRecord, useAction, useDelete } from './common';
 import { dateTime } from '@/lib/format';
+import PsAppLinkWizard, { APP_LINK_LABEL } from '@/components/PsAppLinkWizard';
+import { useFeatures } from '@/lib/features';
 
 type Platform = 'PS4' | 'PS5';
 type Account = Record<string, unknown> & {
   id: string; agent_id: string | null; agent_name: string | null; label: string; status: string;
   online_id: string | null; last_check_at: string | null; last_error: string; platforms?: Platform[];
-  agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null;
+  agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null; app_link_status?: string;
 };
 type Agent = { id: string; name: string; is_simulated: boolean };
 type PsnDevice = { platform: string; duid: string; name: string; remoteplay_enabled: boolean };
@@ -33,6 +35,8 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
   const [loginUrl, setLoginUrl] = useState('');
   const [redirect, setRedirect] = useState('');
   const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [appLink, setAppLink] = useState<'link' | 'revoke'>();
+  const appLinkOn = useFeatures()?.psapp_link_enabled === true;
   const path = `/admin/psn-accounts/${account.id}`;
   const canTest = Boolean(account.agent_id && account.status !== 'disabled');
 
@@ -84,6 +88,9 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
             return <div className="stack"><span>{response.message}</span>{response.duid && <span>DUID <code>{response.duid}</code></span>}</div>;
           })}>Diagnosticar PS4 via PSN</button>
         </>}
+        {platform === 'PS5' && appLinkOn && (account.app_link_status === 'active'
+          ? <button className="btn" disabled={busy} onClick={() => setAppLink('revoke')}>Desvincular PlayStation App</button>
+          : <button className="btn primary" disabled={busy || account.status === 'disabled'} onClick={() => setAppLink('link')}>Vincular PlayStation App</button>)}
         {platform === 'PS5' && <button className="btn" disabled={busy || account.status !== 'linked'} onClick={() => execute('Consultar PS5', async () => {
           const response = await post<{ devices: PsnDevice[] }>(path + '/devices');
           return <DataTable rows={response.devices} empty="Nenhum PS5 retornado pela Sony." cols={[
@@ -113,6 +120,7 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
           setLoginUrl(''); setRedirect(''); onChange();
           return 'Conta vinculada à PSN.';
         })} />}
+      {appLink && <PsAppLinkWizard base={path} accountLabel={account.label} mode={appLink} onClose={() => setAppLink(undefined)} onChanged={onChange} />}
       {busy && <p role="status">Executando ação…</p>}
       {result && <section className="card stack psn-action-result" role={result.error ? 'alert' : 'status'}>
         <h3>{result.label}</h3><div className={result.error ? 'err' : undefined}>{result.content}</div>
@@ -125,6 +133,7 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
   onAccountsChanged?: () => void; initialPlatform?: string;
 } = {}) {
   const accounts = useApi<Account[]>('/admin/psn-accounts', 5000);
+  const appLinkOn = useFeatures()?.psapp_link_enabled === true;
   const options = useApi<{ chiaki_import_enabled: boolean }>('/admin/psn-accounts/options');
   const agents = useApi<Agent[]>('/admin/agents');
   const [newLabel, setNewLabel] = useState('');
@@ -183,6 +192,8 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
         <DataTable<Account> rows={rows} error={accounts.error?.message} cols={[
           ['Rótulo', (a) => <b>{a.label}</b>], ['Agente', (a) => a.agent_name ?? 'Aguardando agente'],
           ['PSN ID', (a) => a.online_id || '—'], ['Plataforma', (a) => a.platforms?.join(', ') || '—'],
+          ...(appLinkOn ? [['PlayStation App', (a: Account) => a.platforms?.includes('PS5')
+            ? <StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL} tone={a.app_link_status === 'active' ? 'green' : 'amber'} /> : '—'] as [string, (a: Account) => ReactNode]] : []),
           ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} />
             {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.

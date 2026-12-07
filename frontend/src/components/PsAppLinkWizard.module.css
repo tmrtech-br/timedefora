@@ -1,0 +1,18 @@
+.wiz { display: grid; gap: 14px; max-width: 560px; }
+.h { margin: 0; font-size: 1.1rem; outline: none; }
+.art { width: 100%; max-height: 120px; color: var(--violet); background: linear-gradient(160deg, rgba(177, 60, 255, .12), rgba(41, 214, 240, .06)); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; }
+.dots { display: flex; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.dots li { flex: 1; height: 6px; border-radius: 3px; background: var(--line); position: relative; }
+.dots li span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.dots .done { background: var(--purple2); }
+.dots .now { background: var(--violet); box-shadow: 0 0 8px rgba(196, 91, 255, .6); }
+.facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; color: var(--muted); }
+.facts li { display: flex; gap: 8px; align-items: flex-start; }
+.facts svg { color: var(--green); flex: none; margin-top: 2px; }
+.notice { margin: 0; padding: 12px 14px; border-left: 3px solid var(--amber); background: var(--panel2); border-radius: 0 var(--radius) var(--radius) 0; overflow-wrap: anywhere; }
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+.steps code { overflow-wrap: anywhere; }
+.who { font-size: 1.5rem; text-align: center; margin: 0; padding: 14px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel2); overflow-wrap: anywhere; }
+.ok { display: flex; gap: 8px; align-items: center; color: var(--green); margin: 0; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 480px) { .actions .btn { flex: 1 1 100%; } .who { font-size: 1.2rem; } }

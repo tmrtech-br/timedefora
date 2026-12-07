@@ -133,9 +133,16 @@ def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> P
 def accounts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         return jsonable(all_(conn, '''
-            select id, label, online_id, status, last_check_at, agent_id from psn_accounts
-            where owner_user_id=%s order by label
+            select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id,
+                   coalesce(l.state,'incomplete') app_link_status from psn_accounts a
+            left join psapp_links l on l.psn_account_id=a.id
+            where a.owner_user_id=%s order by a.label
         ''', (p.user_id,)))
+
+
+@router.get('/psn-accounts/{account_id}/app-link/notice')
+def app_link_notice(account_id: UUID, p: Principal = Depends(enrolled_owner)):
+    return psapp_flow.notice_for(p, account_id, owner_scope=True)
 
 
 @router.post('/psn-accounts/{account_id}/app-link/start')

@@ -46,6 +46,17 @@ def start(p, account_id, body, *, owner_scope=False):
     return authorization.start(p, account_id, body, owner_scope=owner_scope)
 
 
+def notice_for(p, account_id, *, owner_scope=False):
+    """Texto do aviso (público por natureza) para a tela mostrar ANTES da senha; só confere escopo."""
+    with tx(p.user_id) as conn:
+        require_enabled(conn)
+        if not one(conn, 'select 1 from psn_accounts where id=%s' + (' and owner_user_id=%s' if owner_scope else ''),
+                   (account_id, p.user_id) if owner_scope else (account_id,)):
+            raise not_found()
+        _scope_consoles(conn, p, account_id, owner_scope)
+    return data.notice()
+
+
 def _identity(identity, expected):
     try:
         account, online = data._identity(identity.get('account_id'), identity.get('online_id'))

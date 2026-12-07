@@ -10,7 +10,7 @@ export type OwnerConsole = {
     connection?: Record<string, unknown>;
   };
 };
-export type PsnAccount = { id: string; label: string; online_id: string | null; status: string; agent_id: string | null };
+export type PsnAccount = { id: string; label: string; online_id: string | null; status: string; agent_id: string | null; app_link_status?: string };
 
 export const REVIEW_LABEL: Record<string, string> = {
   draft: 'Rascunho', submitted: 'Em análise', approved: 'Aprovado', changes_pending: 'Alterações não enviadas', rejected: 'Reprovado',

@@ -131,6 +131,7 @@ def features():
         st = get_settings(conn)
     out = {k: st[k] for k in PUBLIC_FLAGS}
     out['ps5_psn_enabled'] = st.get('ps5_psn_enabled') is True
+    out['psapp_link_enabled'] = st.get('psapp_link_enabled') is True      # MEL-0074: só esconde/mostra o vínculo na interface
     out['support_attachments_enabled'] = support_attachments.attachments_enabled()
     return out
 

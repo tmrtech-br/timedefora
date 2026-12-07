@@ -66,3 +66,55 @@ def test_secrets_masked_and_extra_fields_rejected():
     assert 'synthetic-npsso' not in repr(body) + body.model_dump_json()
     with pytest.raises(ValidationError):
         IdentifyIn(authorization='synthetic-password-proof', revision=1, npsso='synthetic-npsso', owner_id='other')
+
+
+def _notice_env(monkeypatch, *, enabled=True, found=True):
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+    from app.services import psapp_flow as s
+    seen = {}
+
+    @contextmanager
+    def fake_tx(actor=None):
+        yield MagicMock()
+
+    monkeypatch.setattr(s, 'tx', fake_tx)
+    monkeypatch.setattr(s, 'get_settings', lambda c: {'psapp_link_enabled': enabled})
+
+    def fake_one(conn, sql, params):
+        seen['sql'], seen['params'] = sql, params
+        return {'x': 1} if found else None
+
+    monkeypatch.setattr(s, 'one', fake_one)
+    monkeypatch.setattr(s, '_scope_consoles', lambda *a, **k: seen.setdefault('scoped', True))
+    monkeypatch.setattr(s.data, 'notice', lambda: {'version': 'ps-app-link-security-v1'})
+    return s, seen
+
+
+def test_notice_requires_flag(monkeypatch):
+    import pytest
+    s, _ = _notice_env(monkeypatch, enabled=False)
+    with pytest.raises(s.AppError):
+        s.notice_for(Mock(user_id='u'), 'acc')
+
+
+def test_notice_unknown_account_is_not_found(monkeypatch):
+    import pytest
+    s, seen = _notice_env(monkeypatch, found=False)
+    with pytest.raises(s.AppError):
+        s.notice_for(Mock(user_id='u'), 'acc')
+    assert 'scoped' not in seen
+
+
+def test_notice_owner_scope_filters_by_owner(monkeypatch):
+    s, seen = _notice_env(monkeypatch)
+    out = s.notice_for(Mock(user_id='owner-1'), 'acc', owner_scope=True)
+    assert out['version'] == 'ps-app-link-security-v1'
+    assert 'owner_user_id' in seen['sql'] and seen['params'] == ('acc', 'owner-1')
+    assert seen['scoped'] is True
+
+
+def test_notice_admin_scope_does_not_filter_by_owner(monkeypatch):
+    s, seen = _notice_env(monkeypatch)
+    s.notice_for(Mock(user_id='admin-1'), 'acc')
+    assert 'owner_user_id' not in seen['sql'] and seen['params'] == ('acc',)
