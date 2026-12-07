@@ -1,29 +1,49 @@
 'use client';
+import { useState } from 'react';
 import Link from 'next/link';
-import LimitedScroll from '@/components/LimitedScroll';
 import GameCard from '@/components/GameCard';
 import RequireAuth from '@/components/RequireAuth';
-import { Empty, PageHeader, Skeleton } from '@/components/ui';
-import { del } from '@/lib/api';
+import { toast } from '@/components/Toaster';
+import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { ApiError, del } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import type { GameCard as G } from '@/lib/types';
 
 function Favoritos() {
   const games = useApi<G[]>('/catalog/games');
   const favs = useApi<string[]>('/me/favorites');
-  if (!games.data || !favs.data) return <Skeleton h={200} />;
-  const list = games.data.filter((g) => favs.data!.includes(g.id));
+  const [busyIds, setBusyIds] = useState<string[]>([]);
+  const error = games.error || favs.error;
+  const reload = () => {
+    if (games.error || !games.data) void games.reload();
+    if (favs.error || !favs.data) void favs.reload();
+  };
+  async function removeFavorite(id: string) {
+    if (busyIds.includes(id)) return;
+    setBusyIds((current) => [...current, id]);
+    try {
+      await del(`/me/favorites/${id}`);
+      favs.setData((current) => (current || []).filter((x) => x !== id));
+      toast('ok', 'Jogo removido dos favoritos.');
+    } catch (e) {
+      toast('error', e instanceof ApiError ? e.message : 'Não foi possível atualizar os favoritos. Tente novamente.');
+    } finally {
+      setBusyIds((current) => current.filter((x) => x !== id));
+    }
+  }
+  const list = games.data && favs.data ? games.data.filter((g) => favs.data!.includes(g.id)) : [];
   return (
     <>
       <PageHeader title="Favoritos" subtitle="Jogos marcados para acesso rápido." />
-      {!list.length ? <Empty>Nenhum favorito. Toque no coração de um jogo no <Link className="link-purple" href="/jogos">catálogo</Link>.</Empty> : (
-        <LimitedScroll label="Jogos favoritos" limit={2}>
-          {Array.from({ length: Math.ceil(list.length / 6) }, (_, row) => (
-            <div className="favorites-row" key={row}>
-              {list.slice(row * 6, row * 6 + 6).map((g) => <GameCard key={g.id} g={g} favorite onFavorite={async (id) => { await del(`/me/favorites/${id}`); favs.reload(); }} />)}
-            </div>
-          ))}
-        </LimitedScroll>
+      <ErrorBox error={error} onRetry={reload} />
+      {(!games.data || !favs.data) ? (
+        !error && <div role="status" aria-label="Carregando favoritos"><Skeleton h={200} /></div>
+      ) : !list.length ? (
+        <Empty>Nenhum favorito. Toque no coração de um jogo no <Link className="link-purple" href="/jogos">catálogo</Link>.</Empty>
+      ) : (
+        <div className="games-grid">
+          {list.map((g) => <GameCard key={g.id} g={g} favorite onFavorite={removeFavorite} />)}
+        </div>
       )}
     </>
   );

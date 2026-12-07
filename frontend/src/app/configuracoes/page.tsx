@@ -103,7 +103,7 @@ function Config() {
         <section className={`card stack ${styles.notifications}`}>
           <h2>Notificações</h2>
           <ErrorBox error={prefs.error} onRetry={prefs.reload} />
-          {p && <>
+          {p ? <>
             {NOTIFICATION_OPTIONS.map(([key, label]) => <NotificationSwitch key={key} label={label} checked={p[key]} disabled={savingPrefs}
               onChange={(checked) => void savePrefs({ [key]: checked })} />)}
             <fieldset className={styles.reminders}>
@@ -113,7 +113,7 @@ function Config() {
                 onChange={(checked) => void savePrefs({ reminder_minutes: checked ? [...p.reminder_minutes, minutes] : p.reminder_minutes.filter((value) => value !== minutes) })} />)}
             </fieldset>
             <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
-          </>}
+          </> : !prefs.error && <div role="status" aria-label="Carregando notificações"><Skeleton h={140} /></div>}
         </section>
         {isStaff(me) && <section className={`card stack ${styles.totp}`}>
           <h2>Autenticação em dois fatores (TOTP)</h2>
@@ -144,7 +144,7 @@ function Config() {
               onChange={setCode}
               onSubmit={() => { if (code.length === 6) void confirmMfa(); }}
             />
-            <button className="btn primary" onClick={() => void confirmMfa()}>Confirmar</button>
+            <button className="btn primary" disabled={code.length !== 6} onClick={() => void confirmMfa()}>Confirmar</button>
           </>}
           {mfaError && <Alert kind="warn" dismissible={false}><span>{mfaError.message}{' '}
             {mfaError.code === 'recent_login_required' && <Link href="/entrar?proximo=/configuracoes">Entrar novamente</Link>}
@@ -163,6 +163,7 @@ function Config() {
             <Field label="Detalhes (opcional)"><input maxLength={500} value={dr.details} onChange={(e) => setDr({ ...dr, details: e.target.value })} /></Field>
             <button type="button" className="btn primary" onClick={() => void sendRequest()}>Enviar solicitação</button>
           </div>
+          <ErrorBox error={drs.error} onRetry={drs.reload} />
           {!!drs.data?.length && <LimitedScroll label="Solicitações de privacidade" limit={2}>
             {drs.data.map((d) => <div key={d.id} className={`small ${styles.request}`}>{DR_LABEL[d.request_type]} · {DATA_REQUEST_STATUS[d.status] || d.status} · {dateTime(d.created_at)} {d.resolution && `— ${d.resolution}`}</div>)}
           </LimitedScroll>}

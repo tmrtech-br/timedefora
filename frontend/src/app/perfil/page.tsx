@@ -6,7 +6,7 @@ import GoogleButton from '@/components/GoogleButton';
 import PasswordForm from '@/components/PasswordForm';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
-import { Alert, Field, Modal, PageHeader } from '@/components/ui';
+import { Alert, ErrorBox, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, api, del, patch, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
@@ -64,7 +64,7 @@ function Perfil() {
             event.currentTarget.value = '';
             if (file) void upload(file);
           }} />
-          <Field label="Nome completo (privado)" required error={fields.full_name}><input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
+          <Field label="Nome completo (privado)" required error={fields.full_name}><input maxLength={120} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Nome de usuário público" required hint="Aparece nas filas. Use 3 a 24 letras, números, _ ou . sem palavrões ou discriminação." error={fields.username}><input maxLength={24} value={f.username} onChange={(e) => { setF({ ...f, username: e.target.value }); setFields((current) => ({ ...current, username: '' })); }} /></Field>
           <div className={`row ${styles.actions}`}>
             <button className="btn primary" onClick={() => {
@@ -80,13 +80,17 @@ function Perfil() {
         </section>
         <section className={`card stack ${styles.compact} ${styles.stats}`}>
           <h2>Estatísticas</h2>
-          {stats.data && <dl className="kv"><dt>Tempo jogado</dt><dd>{playedTime(stats.data.minutes_played)}</dd><dt>Sessões</dt><dd>{stats.data.sessions}</dd>
+          <ErrorBox error={stats.error} onRetry={stats.reload} />
+          {stats.data ? <dl className="kv"><dt>Tempo jogado</dt><dd>{playedTime(stats.data.minutes_played)}</dd><dt>Sessões</dt><dd>{stats.data.sessions}</dd>
             <dt>Total gasto</dt><dd>{moneyWithCents(stats.data.total_spent_cents)}</dd><dt>Favoritos</dt><dd>{stats.data.favorites}</dd>
-            <dt>Mais jogados</dt><dd>{stats.data.top_games.map((t) => `${t.title} (${t.minutes} min)`).join(', ') || '—'}</dd></dl>}
+            <dt>Mais jogados</dt><dd>{stats.data.top_games.map((t) => `${t.title} (${t.minutes} min)`).join(', ') || '—'}</dd></dl>
+            : !stats.error && <div role="status" aria-label="Carregando estatísticas"><Skeleton h={120} /></div>}
           <p className="small dim">Conta criada em {dateTime(me.created_at)}.</p>
         </section>
         <section className={`card stack ${styles.compact} ${styles.linked}`}>
           <h2>Contas vinculadas</h2>
+          <ErrorBox error={links.error} onRetry={links.reload} />
+          {!links.data && !links.error && <div role="status" aria-label="Carregando contas vinculadas"><Skeleton h={72} /></div>}
           {links.data?.map((l) => {
             const provider = Object.hasOwn(providerNames, l.provider) ? providerNames[l.provider] : undefined;
             return (
@@ -106,11 +110,18 @@ function Perfil() {
             );
           })}
           {!links.data?.some((l) => l.provider === 'google') && <GoogleButton intent="link" label="Vincular conta Google" />}
-          <div className={`row ${styles.linkForm}`}>
-            <select className="btn" value={profile.provider} onChange={(e) => setProfile({ ...profile, provider: e.target.value })} aria-label="Serviço">
-              <option value="twitch">Twitch</option><option value="kick">Kick</option><option value="discord">Discord</option></select>
-            <input className="btn" aria-label="URL do perfil público" placeholder="URL do perfil público" maxLength={500} value={profile.public_url} onChange={(e) => setProfile({ ...profile, public_url: e.target.value })} />
-            <button className="btn" onClick={() => run(async () => { await post('/me/linked-accounts', profile); setProfile({ ...profile, public_url: '' }); links.reload(); }, 'Perfil público adicionado.')}>Adicionar</button>
+          <div className={styles.linkForm}>
+            <Field label="Serviço">
+              <select value={profile.provider} onChange={(e) => setProfile({ ...profile, provider: e.target.value })}>
+                <option value="twitch">Twitch</option><option value="kick">Kick</option><option value="discord">Discord</option>
+              </select>
+            </Field>
+            <Field label="URL do perfil público" error={fields.public_url}>
+              <input type="url" placeholder="https://..." maxLength={500} value={profile.public_url}
+                onChange={(e) => { setProfile({ ...profile, public_url: e.target.value }); setFields((current) => ({ ...current, public_url: '' })); }} />
+            </Field>
+            <button type="button" className="btn" disabled={!profile.public_url.trim()}
+              onClick={() => run(async () => { await post('/me/linked-accounts', { ...profile, public_url: profile.public_url.trim() }); setProfile({ ...profile, public_url: '' }); links.reload(); }, 'Perfil público adicionado.')}>Adicionar</button>
           </div>
           <p className="small dim">Twitch, Kick e Discord: apenas link de perfil público (sem login nem senha desses serviços). Isso é diferente do canal oficial de transmissão dos consoles.</p>
         </section>
