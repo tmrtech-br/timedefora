@@ -1,9 +1,9 @@
 'use client';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import styles from './TitleCombobox.module.css';
 
-type Page = { titles: string[]; total: number; has_more: boolean };
+type Page = { titles: string[]; total: number; has_more: boolean; system_total?: number };
 const PAGE = 30;
 const DELAY_MS = 250;
 const plain = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -44,6 +44,7 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<string[]>([]);
   const [more, setMore] = useState(false);
+  const [systemTotal, setSystemTotal] = useState(0);   // quantos nomes (do início da lista) vêm dos jogos cadastrados no site
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(-1);
@@ -59,7 +60,7 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
       const page = await api<Page>(`/games/title-suggestions?q=${encodeURIComponent(query.trim())}&limit=${PAGE}&offset=${offset}`);
       if (mine !== run.current) return;
       setItems((cur) => (offset ? [...cur, ...page.titles.filter((t) => !cur.includes(t))] : page.titles));
-      setMore(page.has_more); setFailed(false); loadedQuery.current = asked;
+      setMore(page.has_more); setSystemTotal(page.system_total ?? 0); setFailed(false); loadedQuery.current = asked;
       if (!offset) setActive(-1);
     } catch {
       if (mine === run.current) { setFailed(true); if (!offset) setItems([]); setMore(false); }
@@ -97,7 +98,7 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
     <input {...aria} id={id} type="text" role="combobox" autoComplete="off" disabled={disabled} maxLength={maxLength}
       aria-expanded={showList} aria-controls={`${id}-list`} aria-autocomplete="list"
       aria-activedescendant={showList && active >= 0 ? `${id}-opt-${active}` : undefined}
-      placeholder="Digite para buscar ou escolha na lista" value={value}
+      placeholder="Buscar ou digitar o título" value={value}
       onChange={(e) => { onChange(e.target.value); setOpen(true); setActive(-1); }} onInvalid={onInvalid}
       onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={(e) => { setOpen(false); onBlur?.(e); }}
       onKeyDown={(e) => {
@@ -107,9 +108,12 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
         else if (e.key === 'Escape' && showList) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
       }} />
     {showList && <ul ref={list} className={styles.list} id={`${id}-list`} role="listbox" aria-label="Nomes de jogos" onScroll={onScroll}>
-      {items.map((title, i) => <li key={title} id={`${id}-opt-${i}`} role="option" aria-selected={plain(title) === plain(query)} data-active={i === active}
-        onMouseDown={(e) => { e.preventDefault(); pick(title); }} onMouseEnter={() => setActive(i)}>
-        <Highlight text={title} query={query} /></li>)}
+      {items.map((title, i) => <Fragment key={title}>
+        {i === systemTotal && i > 0 && <li className={styles.sep} role="presentation"><span>Da PSN Store</span></li>}
+        <li id={`${id}-opt-${i}`} role="option" aria-selected={plain(title) === plain(query)} data-active={i === active}
+          onMouseDown={(e) => { e.preventDefault(); pick(title); }} onMouseEnter={() => setActive(i)}>
+          <Highlight text={title} query={query} /></li>
+      </Fragment>)}
       {loading && <li className={styles.note} role="presentation">Buscando…</li>}
       {!loading && failed && <li className={styles.note} role="presentation">Lista indisponível agora. Pode digitar o nome do jogo.</li>}
       {!loading && !failed && !items.length && <li className={styles.note} role="presentation">{query ? 'Nenhum nome parecido. O texto digitado será usado como título.' : 'Nenhum nome guardado ainda. Digite o título.'}</li>}

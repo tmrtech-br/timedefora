@@ -42,7 +42,8 @@ def combined_suggestions(system_names, q, limit, offset, search):
     catalog = search(q, limit - len(local), max(0, offset - system['total']),
                      [fold(name) for name in system['titles']])
     total = system['total'] + catalog['total']
-    return {'titles': local + catalog['titles'], 'total': total, 'has_more': offset + limit < total}
+    return {'titles': local + catalog['titles'], 'total': total, 'has_more': offset + limit < total,
+            'system_total': system['total']}
 
 
 class CatalogError(Exception):

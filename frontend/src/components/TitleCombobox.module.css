@@ -1,4 +1,5 @@
-.root { position: relative; }
+.root { position: relative; width: 100%; min-width: 0; }
+.root input { width: 100%; min-width: 0; }
 .list {
   position: absolute;
   inset-inline: 0;
@@ -21,3 +22,6 @@
 .list mark { background: transparent; color: var(--purple); font-weight: 700; }
 .note { color: var(--muted); font-size: 12.5px; cursor: default; }
 .free { color: var(--muted); font-size: 12.5px; padding: 9px 10px; }
+
+/* linha entre os jogos cadastrados no site (primeiro) e os nomes vindos da PSN */
+.list li.sep { display: flex; align-items: center; gap: 8px; min-height: 0; padding: 8px 10px 4px; margin-top: 4px; border-radius: 0; border-top: 1px solid var(--line2); color: var(--muted); font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; cursor: default; }
