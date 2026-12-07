@@ -174,6 +174,7 @@ async def validation_error(request: Request, exc: RequestValidationError):
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
     profile_errors = {
+        'recognition_in_progress': 'Aguarde o reconhecimento terminar antes de retirar o aparelho da manutenção.',
         'profile_device_busy': 'Resolva as reservas e aguarde o aparelho ficar ocioso.',
         'profile_not_enabled': 'O perfil deste aparelho ainda não está habilitado.',
         'stale_profile_material': 'O perfil mudou. Reconheça e teste o jogo novamente.',

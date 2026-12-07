@@ -28,6 +28,7 @@ class ScriptIn(BaseModel):
 
 
 class TitleIn(BaseModel):
+    recognition_token: UUID | None = None
     expected_profile_version: int | None = Field(default=None, ge=0)
     from_detection: bool = False             # confirma o jogo achado pelo "Reconhecer": o print vem direto do agente
     title_id: str = Field(pattern=r'^[A-Za-z]{4}\d{5}(_\d{2})?$')
@@ -40,6 +41,7 @@ class PinIn(BaseModel):
 
 
 class StartIn(BaseModel):
+    recognition_token: UUID | None = None
     start: Literal['auto', 'welcome', 'menu'] = 'auto'   # como o console está agora (o usuário informa ou o sistema lê)
 
 
@@ -125,13 +127,28 @@ def _evidence(console_id: UUID, code: str) -> str | None:
 
 def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, owner_id: str | None):
     code = body.title_id.upper().split('_')[0]
-    shot = _evidence(console_id, code) if body.from_detection else None
+    verified = body.recognition_token is not None
+    receipt = None
+    if verified:
+        status = _status(console_id, owner_id)
+        receipt = status.get('data') or {}
+        if (status.get('ok') is not True or status.get('state') == 'connecting'
+                or receipt.get('recognition_token') != str(body.recognition_token)
+                or receipt.get('game_id') != str(game_id) or receipt.get('title_id') != code
+                or receipt.get('title_name') != body.title_name or receipt.get('closed') is not True):
+            raise conflict('recognition_receipt_required', 'Resultado não corresponde ao jogo confirmado e fechado.')
+    shot = _evidence(console_id, code) if body.from_detection and not verified else None
     with tx(p.user_id) as conn:
         _console(conn, console_id, owner_id)
-        lock_material_version(conn, console_id, body.expected_profile_version)
+        if verified:
+            _recognition_idle(conn, console_id)
+        version = lock_material_version(conn, console_id,
+                                       receipt.get('profile_version') if verified else body.expected_profile_version)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         _linked_game(conn, console_id, game_id)
+        if verified:
+            _assigned_game(conn, console_id, game_id)
         n = timeutil.now()
         # Código salvo pela equipe já vale como aprovado; pelo proprietário, volta para a conferência da equipe.
         approved = n if owner_id is None else None
@@ -145,10 +162,12 @@ def _save_title(console_id: UUID, game_id: UUID, body: TitleIn, p: Principal, ow
                             evidence_png=excluded.evidence_png, detected_at=excluded.detected_at, detected_by=excluded.detected_by,
                             detection_submitted_at=null, detection_approved_at=excluded.detection_approved_at,
                             detection_approved_by=excluded.detection_approved_by, detection_notes=null''',
-                     (console_id, game_id, code, body.title_name.strip()[:120] or None, body.settle_seconds, p.user_id, n,
+                     (console_id, game_id, code, (body.title_name if verified else body.title_name.strip())[:120] or None, body.settle_seconds, p.user_id, n,
                       shot, n if body.from_detection else None, p.user_id if body.from_detection else None,
                       approved, p.user_id if approved else None))
         audit_event(conn, 'console.game_title_saved', 'consoles', console_id, details={'game_id': str(game_id), 'title_id': code})
+        conn.execute('''update game_launch_scripts set row_name_verified=%s,profile_version=%s
+                        where console_id=%s and game_id=%s''', (verified, version, console_id, game_id))
     return {'ok': True, 'title_id': code}
 
 
@@ -209,26 +228,98 @@ def _review_detection(console_id: UUID, game_id: UUID, body: DetectionReviewIn, 
     return {'ok': True}
 
 
-def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 'auto'):
+def _release_recognition(conn, console_id, token):
+    return conn.execute('''update physical_console_devices set recognition_token=null, recognition_claimed_at=null
+        where id=(select physical_device_id from consoles where id=%s) and recognition_token=%s''',
+                 (console_id, token)).rowcount == 1
+
+
+def _assigned_game(conn, console_id, game_id):
+    game = one(conn, '''select g.id,g.slug,g.title from games g where g.id=%s and g.deleted_at is null
+        and exists(select 1 from console_game_assignments a where a.console_id=%s and a.game_id=g.id
+          and a.status in ('active','pending_review') and a.ends_at>%s)''', (game_id, console_id, timeutil.now()))
+    if not game:
+        raise not_found('Jogo não vinculado a este console.')
+    return game
+
+
+def _recognition_idle(conn, console_id):
+    # Mesma ordem da capacidade: aliases físicos antes da versão do material.
+    conn.execute('''select id from consoles where id in (select public.physical_console_ids(%s))
+                    order by id for update''', (console_id,)).fetchall()
+    if one(conn, '''select 1 from game_sessions where console_id in (select public.physical_console_ids(%s))
+                   and (status in ('ready','active') or agent_cleanup_pending)''', (console_id,)):
+        raise conflict('session_active', 'Há uma sessão ativa ou limpeza pendente neste aparelho.')
+    if one(conn, '''select 1 from console_preparations p join reservations r on r.id=p.reservation_id
+        where p.console_id in (select public.physical_console_ids(%s)) and
+        (p.attempt_until>clock_timestamp() or (p.status in ('pending','ready') and r.status in ('confirmed','active')))''', (console_id,)):
+        raise conflict('preparing', 'Há um preparo ativo neste aparelho.')
+    if one(conn, '''select 1 from reservations where console_id in (select public.physical_console_ids(%s))
+        and status in ('pending_payment','confirmed','active') and blocked_until>clock_timestamp()''', (console_id,)):
+        raise conflict('reservation_active', 'Há uma reserva ativa neste aparelho.')
+    if one(conn, '''select 1 from consoles where id in (select public.physical_console_ids(%s))
+                   and deleted_at is null and status<>'maintenance' ''', (console_id,)):
+        raise conflict('maintenance_required', 'Coloque todos os cadastros deste aparelho em manutenção.')
+
+
+def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 'auto', recognition_token: UUID | None = None):
     """Reconhecer pelo código do perfil atual no PS4/PS5; senão buscar por nome."""
+    if recognition_token is not None:
+        # Recupera inclusive resultado abandonado pelo navegador. Indisponível
+        # ou em andamento nunca libera a manutenção por passagem de tempo.
+        previous = _status(console_id, owner_id)
+        if previous.get('state') == 'connecting':
+            raise conflict('recognition_in_progress', 'Há outro trabalho em andamento neste console.')
     with tx() as conn:
         console = _console(conn, console_id, owner_id)
         if owner_id is not None:
             require_connection_tested(conn, console_id)
         game = _linked_game(conn, console_id, game_id)
+        if recognition_token is not None:
+            _recognition_idle(conn, console_id)
+            game = _assigned_game(conn, console_id, game_id)
+            claimed = conn.execute('''update physical_console_devices
+                set recognition_token=%s, recognition_claimed_at=clock_timestamp()
+                where id=(select physical_device_id from consoles where id=%s)
+                  and recognition_token is null returning id''', (recognition_token, console_id)).fetchone()
+            if not claimed:
+                raise conflict('recognition_in_progress', 'Aguarde o resultado do reconhecimento anterior deste aparelho.')
         adapter, ref = _agent(conn, console_id, 'script_test')
         from ..services.settings_store import get_settings
         payload = {'max_tiles': int(get_settings(conn).get('game_detect_max_tiles', 5) or 5)}
+        if recognition_token is not None:
+            payload.update(row_name_verified=True, recognition_token=str(recognition_token),
+                           profile_version=guard_profile(conn, console_id))
+            row = ls._row(conn, console_id, game_id)
+            if row and row.get('row_name_verified') and row['profile_version'] == payload['profile_version']:
+                payload.update(title_name=row['title_name'], title_id=row['title_id'])
         if console['platform_code'] in ('PS4', 'PS5'):
             version = guard_profile(conn, console_id)
             row = ls._row(conn, console_id, game_id)
             # Material antigo não impede reconhecer novamente, nem orienta a busca.
-            if row and (not version or row['profile_version'] == version):
+            if recognition_token is None and row and (not version or row['profile_version'] == version):
                 code = row['title_id'] or ''
                 if ls.TITLE_RE.fullmatch(code) and (console['platform_code'] == 'PS4' or code[:4] in ('PPSA', 'CUSA')):
                     payload['title_id'] = code
-    return _call(adapter.script_test, ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
-                                            'detect': True, **payload, 'start': start})
+    try:
+        result = adapter.script_test(ref, {'id': str(game['id']), 'slug': f"detect-{game['slug']}", 'title': game['title'],
+                                         'detect': True, **payload, 'start': start})
+    except AdapterError as error:
+        if recognition_token is not None and error.code in ('not_implemented', 'not_supported', 'session_active'):
+            # Recusa de capability ocorre antes do despacho. Timeout é ambíguo
+            # e mantém o fence até resultado correspondente, nunca por prazo.
+            with tx() as conn:
+                _release_recognition(conn, console_id, recognition_token)
+        raise conflict(error.code, error.message)
+    result = jsonable(result)
+    data = result.get('data') if isinstance(result.get('data'), dict) else {}
+    if (recognition_token is not None and result.get('ok') is False and result.get('state') == 'error'
+            and data.get('recognition_token') != str(recognition_token)):
+        # Agente atualizado carimba o token antes de iniciar a thread. Uma
+        # recusa terminal sem nosso token não iniciou este reconhecimento.
+        with tx() as conn:
+            _release_recognition(conn, console_id, recognition_token)
+    return result
 
 
 def _delete(console_id: UUID, game_id: UUID, p: Principal, owner_id: str | None):
@@ -290,14 +381,36 @@ def _test(console_id: UUID, game_id: UUID, body: TestIn, owner_id: str | None):
     return _call(adapter.script_test, ref, payload)
 
 
-def _status(console_id: UUID, owner_id: str | None):
+def _probe_recognition(console_id: UUID, owner_id: str | None):
     with tx() as conn:
         _console(conn, console_id, owner_id)
         ref = console_ref(conn, console_id)
         adapter = get_adapter(ref.method) if ref.method != 'unconfigured' else None
+        # Fotografa token e idade ANTES da consulta de rede: uma resposta ociosa
+        # antiga não pode liberar um claim feito enquanto consultávamos o agente.
+        claim = one(conn, '''select recognition_token,
+            recognition_claimed_at < clock_timestamp() - interval '10 seconds' as recoverable
+            from physical_console_devices where id=(select physical_device_id from consoles where id=%s)''',
+                    (console_id,))
     if adapter is None or not hasattr(adapter, 'script_status'):
         raise conflict('not_supported', 'O método de conexão deste console não executa roteiros.')
-    return _call(adapter.script_status, ref)
+    result = _call(adapter.script_status, ref)
+    return result, claim
+
+
+def _status(console_id: UUID, owner_id: str | None):
+    result, claim = _probe_recognition(console_id, owner_id)
+    data = result.get('data') if isinstance(result.get('data'), dict) else {}
+    token = claim.get('recognition_token') if claim else None
+    matching = token is not None and data.get('recognition_token') == str(token)
+    terminal = matching and result.get('state') in ('streaming', 'error')
+    abandoned = (token is not None and not matching and claim.get('recoverable') is True
+                 and result.get('state') in ('stopped', 'idle', 'streaming', 'error'))
+    if terminal or abandoned:
+        with tx() as conn:
+            _console(conn, console_id, owner_id)
+            _release_recognition(conn, console_id, token)
+    return result
 
 
 def _pair(console_id: UUID, body: PinIn, p: Principal, owner_id: str | None):
@@ -348,7 +461,7 @@ def owner_submit_detections(console_id: UUID, p: Principal = Depends(enrolled_ow
 
 @owner_router.post('/launch-scripts/{game_id}/detect')
 def owner_detect(console_id: UUID, game_id: UUID, body: StartIn | None = None, p: Principal = Depends(enrolled_owner)):
-    return _detect(console_id, game_id, p.user_id, (body or StartIn()).start)
+    return _detect(console_id, game_id, p.user_id, (body or StartIn()).start, (body or StartIn()).recognition_token)
 
 
 @owner_router.get('/launch-test')
@@ -367,6 +480,23 @@ def owner_screen(console_id: UUID, p: Principal = Depends(enrolled_owner)):
 
 
 # ------------------------------------------------------------------ equipe
+@admin_router.post('/launch-scripts/recognition/release')
+def admin_release_recognition(console_id: UUID, p: Principal = Depends(OPERATOR)):
+    result, claim = _probe_recognition(console_id, None)
+    if result.get('state') not in ('stopped', 'idle', 'streaming', 'error'):
+        raise conflict('recognition_in_progress', 'O agente precisa estar alcançável e sem trabalho em andamento.')
+    token = claim.get('recognition_token') if claim else None
+    if token is not None and claim.get('recoverable') is not True:
+        raise conflict('recognition_in_progress', 'O reconhecimento ainda pode estar sendo despachado. Consulte novamente.')
+    with tx(p.user_id) as conn:
+        _console(conn, console_id, None)
+        released = token is not None and _release_recognition(conn, console_id, token)
+        audit_event(conn, 'console.recognition_released', 'consoles', console_id,
+                    details={'recognition_token': str(token) if token else None,
+                             'released': released, 'agent_state': result.get('state')})
+    return {'ok': True, 'released': released}
+
+
 @admin_router.get('/launch-scripts')
 def admin_list(console_id: UUID, p: Principal = Depends(OPERATOR)):
     return _list(console_id, None)
@@ -399,7 +529,7 @@ def admin_review_detection(console_id: UUID, game_id: UUID, body: DetectionRevie
 
 @admin_router.post('/launch-scripts/{game_id}/detect')
 def admin_detect(console_id: UUID, game_id: UUID, body: StartIn | None = None, p: Principal = Depends(OPERATOR)):
-    return _detect(console_id, game_id, None, (body or StartIn()).start)
+    return _detect(console_id, game_id, None, (body or StartIn()).start, (body or StartIn()).recognition_token)
 
 
 @admin_router.get('/launch-test')

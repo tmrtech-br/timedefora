@@ -575,6 +575,10 @@ class ConsoleRuntime:
         slug, identity = game.get('slug'), self._identity(t, kind, game)
         with self._lock:
             j = self.job
+            if ((game.get('recognition_token') or (j and j.data.get('recognition_token')))
+                    and j and j.state == 'running'
+                    and not j.cancelled.is_set()):
+                return Job(kind, slug, 'failed', 'ocupado', 'Há outro trabalho em andamento neste console.')
             if (self._cloud_enabled(t) and not self.cfg.screen_guard_enabled
                     and kind == 'prepare' and self.session_id):
                 return Job(kind, slug, 'failed', 'ocupado', 'Abertura cloud proibida durante sessão de jogador.')
@@ -689,6 +693,8 @@ class ConsoleRuntime:
                              preparation_game=preparation_game,
                              activation_session=game.get('recovery_session_id'),
                              reconnect_session=self.session_id if kind == 'connect' else None)
+        if game.get('recognition_token'):
+            new.data = {'recognition_token': game['recognition_token'], 'game_id': str(game.get('id') or '')}
         self._job_event(kind + '.requested', new)
         # Publica a thread antes de liberar o lock: duas chamadas concorrentes nunca iniciam fora de ordem.
         new.thread = threading.Thread(target=self._run, args=(t, new, game, previous, reset_connection), daemon=True,
@@ -1443,6 +1449,52 @@ class ConsoleRuntime:
                     raise FlowError(str(error)) from error
             frame = self.link.frame()
             return frame.image if t.platform != 'PS5' or frame.ok else None
+
+        if game.get('row_name_verified'):
+            from .linked_games import open_linked_game, LinkedGameMissing, LinkedCodeMismatch
+            metadata = {k: game.get(k) for k in ('recognition_token', 'profile_version')}
+            metadata['game_id'] = str(game.get('id') or '')
+            j.data = metadata.copy()
+            if t.platform == 'PS5' and not app_enabled:
+                raise Fail('PS5: reconhecimento pela fileira exige a proteção de presença PS App habilitada.')
+
+            def row_snapshot():
+                frame = self.link.frame()
+                if not frame.ok or frame.image is None:
+                    raise FlowError('Imagem da fileira indisponível.')
+                image = frame.image.copy()
+                return self._focused_name(image), self._screen_text(image)
+
+            runtime = self
+            class AuthorizedPad:
+                def press(self, button, hold):
+                    with runtime._lock:
+                        runtime._check_cancelled()
+                        lease = getattr(runtime, 'operational_lease_valid', None)
+                        if runtime.session_id or (lease is not None and not lease()):
+                            raise FlowError('Console ocupado ou concessão expirada; fila interrompida.')
+                        runtime.ensure_pad().press(button, hold)
+            try:
+                result = open_linked_game(AuthorizedPad(), app if app_enabled else state,
+                    lambda: self.link.frame().ok, str(game.get('title_id') or ''),
+                    str(game.get('title_name') or game.get('title') or ''),
+                    platform=t.platform, detect=game.get('detect') is True,
+                    screen=screen, read_name=self._focused_name, read_screen=self._screen_text,
+                    sleep=self._sleep, progress=progress,
+                    max_tiles=max(1, min(15, int(game.get('max_tiles') or 15))),
+                    settle=0 if game.get('detect') else float(self.cfg.game_settle_seconds
+                        if game.get('settle_seconds') is None else game['settle_seconds']),
+                    row_snapshot=row_snapshot,
+                    verify_profile=(lambda: self._verify_menu_profile(t)) if self.cfg.screen_guard_enabled else None)
+            except FlowError as error:
+                j.data = {**metadata, 'safe_to_continue': isinstance(error, LinkedGameMissing),
+                          'review_required': isinstance(error, LinkedCodeMismatch)}
+                raise Fail(str(error)) from error
+            j.data = {**metadata, 'title_id': result.title_id, 'title_name': result.title_name,
+                      'closed': game.get('detect') is True, 'safe_to_continue': True}
+            if not game.get('detect'):
+                self.ready_game = game.get('slug')
+            return result.message
 
         trace = None
         if game.get('force') and not self.cfg.screen_guard_enabled:  # F3 não grava nomes em capturas

@@ -127,7 +127,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                            and action not in operational_leases.PASSIVE_ACTIONS)
             diagnostic_cleanup = action == 'disconnect' and (payload or {}).get('diagnostic_only') is True
             preparation_cleanup = (ref.settings or {}).get('_preparation_cleanup') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or preparation_cleanup:
+            linked_recognition = ((payload or {}).get('game') or {}).get('row_name_verified') is True
+            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or preparation_cleanup or linked_recognition:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
@@ -141,6 +142,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                                  and (not ps5_admission or 'ps5_psn_v1' in capabilities)
                                  and (not diagnostic_cleanup or 'diagnostic_cleanup_v1' in capabilities)
                                  and (not preparation_cleanup or 'preparation_cleanup_v1' in capabilities)
+                                 and (not linked_recognition or 'linked_game_recognition_v1' in capabilities)
                                  and (not needs_lease or operational_leases.CAPABILITY in capabilities))
                 except (ValueError, TypeError, AttributeError):
                     supported = False

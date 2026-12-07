@@ -165,7 +165,9 @@ def test_migration_preserves_existing_overlaps(world):
         conn.execute('drop table public.ps5_console_selections')
         conn.execute('drop table public.console_profiles')  # dependência aditiva da 070
         conn.execute('drop function public.guard_profile_reassociation() cascade')
-        for function in ['set_console_physical_device()', 'guard_physical_reservation()',
+        # As guardas aditivas da 092 tamb?m n?o pertencem ao snapshot 061.
+        for function in ['guard_recognition_maintenance()', 'guard_recognition_profile()',
+                         'set_console_physical_device()', 'guard_physical_reservation()',
                          'guard_physical_runtime()', 'physical_console_ids(uuid)', 'console_serial_key(uuid,text)']:
             conn.execute('drop function public.' + function + ' cascade')
         conn.execute('alter table consoles drop column physical_device_id')
