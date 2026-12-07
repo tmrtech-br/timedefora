@@ -15,6 +15,8 @@ import logging
 import queue
 import threading
 import time
+from contextvars import ContextVar
+from functools import wraps
 from collections import deque
 from collections.abc import Callable
 
@@ -23,6 +25,31 @@ from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, tr
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
+_turn_logs = ContextVar('turn_logs', default=False)
+_log_factory_installed = False
+
+
+def _private_turn_transport(fn):
+    @wraps(fn)
+    async def wrapped(*args, **kwargs):
+        global _log_factory_installed
+        if not _log_factory_installed:
+            previous = logging.getLogRecordFactory()
+            def factory(*a, **kw):
+                record = previous(*a, **kw)
+                if _turn_logs.get() and record.name.startswith(('aiortc', 'aioice')):
+                    record.msg, record.args = 'Diagnóstico de transporte TURN omitido.', ()
+                    record.exc_info = record.exc_text = record.stack_info = None
+                return record
+            logging.setLogRecordFactory(factory)
+            _log_factory_installed = True
+        offer = args[3] if len(args) > 3 else kwargs.get('offer', {})
+        token = _turn_logs.set(bool(offer.get('ice_servers')))
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            _turn_logs.reset(token)
+    return wrapped
 
 
 class WebRtcUnavailable(Exception):
@@ -432,6 +459,28 @@ def connect_passthrough_feedback(sender, track):
         sender._next_encoded_frame = observed_frame
 
 
+def connection_ice_servers(offer: dict, fallback: list) -> list:
+    """Config efêmera só para este peer; origem autenticada pela API do agente."""
+    servers = offer.get('ice_servers')
+    if not isinstance(servers, list) or not 1 <= len(servers) <= 16:
+        return fallback
+    for server in servers:
+        if not isinstance(server, dict):
+            return fallback
+        urls = server.get('urls')
+        urls = [urls] if isinstance(urls, str) else urls
+        if not isinstance(urls, list) or not 1 <= len(urls) <= 16:
+            return fallback
+        for url in urls:
+            if not isinstance(url, str) or not url.startswith(('stun:', 'turn:', 'turns:')):
+                return fallback
+            if url.startswith(('turn:', 'turns:')) and any(
+                not isinstance(server.get(k), str) or not server[k] for k in ('username', 'credential')
+            ):
+                return fallback
+    return servers
+
+
 class WebRtcHub:
     """Conexões WebRTC ativas: console_id → (session_id, conexão, faixas)."""
 
@@ -479,13 +528,15 @@ class WebRtcHub:
                 await self.close(console_id, session_id)
                 raise
 
+    @_private_turn_transport
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
         """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 
         await self.close(console_id)                            # não bloqueia: o fechamento da anterior roda em segundo plano
-        servers = [RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential')) for s in self.ice]
+        servers = [RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential'))
+                   for s in connection_ice_servers(offer, self.ice)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
         self.peers[console_id] = entry

@@ -48,10 +48,12 @@ test('coleta trata ausência de getStats e exceção síncrona sem expor erro', 
   assert.equal(timers.size, 0);
 });
 
-async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false } = {}) {
+async function mount({ legacy = false, statsReject = false, stats, status = 200, holdAnswer = false, turn = false, usageFailures = 0 } = {}) {
   let releaseAnswer; const answerGate = new Promise(resolve => { releaseAnswer = resolve; });
   const hooks = [], peers = [], timers = new Map(), logs = [], frames = new Map();
   const events = new Map();
+  const calls = [], intervals = new Map();
+  let time = 0;
   let index, pending = [], dirty = false, tree, nextTimer = 0;
   const element = { play: async () => {}, srcObject: null, readyState: 0, videoWidth: 0, videoHeight: 0,
     requestVideoFrameCallback: legacy ? undefined : fn => { frames.set(1, fn); return 1; },
@@ -89,15 +91,21 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
   const clock = {
     setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
     clearTimeout: id => timers.delete(id),
+    setInterval: (fn, ms) => { intervals.set(++nextTimer, { fn, ms }); return nextTimer; },
+    clearInterval: id => intervals.delete(id),
   };
   const diagnostic = load('lib/ice-diagnostics.ts', clock);
   const Component = load('components/ConsoleVideo.tsx', {
     AbortController, RTCPeerConnection: Peer, MediaStream: class {},
     ...clock, console: { debug: (...args) => logs.push(args) },
+    Date: { now: () => time }, crypto: require('node:crypto').webcrypto,
     fetch: async (url, init) => {
+      calls.push({ url, init });
       if (peers.length) peers.at(-1).signal = init.signal;
       if (holdAnswer && String(url).endsWith('/webrtc')) await answerGate;
-      return { ok: status === 200, status, json: async () => ({ answer: {} }) };
+      const responseStatus = url.endsWith('/turn-usage') && usageFailures-- > 0 ? 503 : status;
+      return { ok: responseStatus === 200, status: responseStatus, json: async () => ({ answer: {},
+        ...(turn && url.endsWith('/webrtc-config') ? { turn_ticket: 'fake-ticket' } : {}) }) };
     },
     require: name => ({ react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
       '@/lib/ice-diagnostics': diagnostic, '@/lib/api': { csrfToken: () => '' },
@@ -114,7 +122,8 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
   }
   dirty = true; await flush();
   return {
-    peers, logs, frames, element, events, flush,
+    peers, logs, frames, element, events, flush, calls,
+    sample: async ms => { time += ms; for (const timer of intervals.values()) timer.fn(); await flush(); },
     releaseAnswer: async () => { releaseAnswer(); await new Promise(setImmediate); await new Promise(setImmediate); },
     pendingTimers: ms => [...timers.values()].filter(timer => timer.ms === ms).length,
     render: async changes => { Object.assign(props, changes); dirty = true; await flush(); },
@@ -133,6 +142,46 @@ async function mount({ legacy = false, statsReject = false, stats, status = 200,
     cleanup: () => hooks.forEach(h => h?.cleanup?.()),
   };
 }
+
+test('TURN: relatório repetido mantém ID e falha de envio preserva o peer ativo', async t => {
+  const m = await mount({ turn: true, usageFailures: 1 });
+  t.after(m.cleanup);
+  await m.sample(60000);
+  await m.sample(60000);
+  const usage = m.calls.filter(c => c.url.endsWith('/turn-usage'));
+  assert.equal(usage.length, 2);
+  assert.equal(usage[0].init.headers['X-Turn-Report-ID'], usage[1].init.headers['X-Turn-Report-ID']);
+  assert.deepEqual(JSON.parse(usage[0].init.body), { via_relay: false, bytes: 1024 });
+  assert.equal(m.peers[0].closed, undefined);
+});
+
+test('TURN: ConsoleVideo envia uso periódico com token, final e diagnóstico relay sanitizado', async t => {
+  let bytes = 1024;
+  const m = await mount({ turn: true, stats: () => {
+    const result = report();
+    result.get('remote').candidateType = 'relay';
+    result.get('rtp').bytesReceived = bytes;
+    return result;
+  } });
+  t.after(m.cleanup);
+  const offer = m.calls.find(c => c.url.endsWith('/webrtc'));
+  assert.equal(JSON.parse(offer.init.body).offer.turn_ticket, 'fake-ticket');
+  await m.sample(60000);
+  let usage = m.calls.filter(c => c.url.endsWith('/turn-usage'));
+  assert.equal(usage.length, 1);
+  assert.equal(usage[0].init.headers['X-Input-Token'], 'test');
+  assert.match(usage[0].init.headers['X-Turn-Report-ID'], /^[a-f0-9-]{36}$/);
+  assert.deepEqual(JSON.parse(usage[0].init.body), { via_relay: true, bytes: 1024 });
+  bytes += 512;
+  m.peers[0].connectionState = 'failed';
+  m.peers[0].onconnectionstatechange();
+  await m.flush();
+  usage = m.calls.filter(c => c.url.endsWith('/turn-usage'));
+  assert.equal(usage.length, 2);
+  assert.deepEqual(JSON.parse(usage[1].init.body), { via_relay: true, bytes: 512 });
+  assert.match(m.text(), /via relay/);
+  assert.doesNotMatch(m.text() + JSON.stringify(m.logs), /fake-ticket|secret|Bearer|192\.0/);
+});
 
 for (const delayed of [false, true]) test(`coleta ${delayed ? 'lenta' : 'em microtask'} publica candidatos e par antes de fechar`, async t => {
   let resolveStats;

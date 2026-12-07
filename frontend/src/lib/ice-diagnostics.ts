@@ -8,6 +8,35 @@ function count(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+export type TurnUsage = { via_relay: boolean; bytes: number };
+
+export function summarizeTurnUsage(report: RTCStatsReport | null): TurnUsage | null {
+  if (!report) return null;
+  let selected: string | undefined, fallback: RTCStats | undefined;
+  let bytes = 0;
+  report.forEach(item => {
+    if (item.type === 'transport' && typeof item.selectedCandidatePairId === 'string') selected = item.selectedCandidatePairId;
+    if (item.type === 'candidate-pair' && item.state === 'succeeded' && item.nominated) fallback = item;
+    if (item.type === 'inbound-rtp' && (item.kind === 'video' || item.mediaType === 'video')) bytes += count(item.bytesReceived) ?? 0;
+  });
+  const pair = (selected ? report.get(selected) : fallback) as RTCIceCandidatePairStats | undefined;
+  if (!pair || !Number.isSafeInteger(bytes)) return null;
+  return { via_relay: report.get(pair.localCandidateId)?.candidateType === 'relay'
+    || report.get(pair.remoteCandidateId)?.candidateType === 'relay', bytes };
+}
+
+export async function collectTurnUsage(conn: RTCPeerConnection): Promise<TurnUsage | null> {
+  if (typeof conn.getStats !== 'function') return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      conn.getStats().then(summarizeTurnUsage, () => null),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
+    ]);
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+
 // Bound collection while the peer is still open. Abort only cancels collection;
 // neither rejected errors nor late reports are published.
 export function collectIceDiagnostic(conn: RTCPeerConnection | null, signal: AbortSignal): string | Promise<string> {

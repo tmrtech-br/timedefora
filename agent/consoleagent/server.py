@@ -296,7 +296,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if offer.get('type') != 'offer' or not isinstance(offer.get('sdp'), str):
             return _error(400, 'invalid_offer', 'Oferta de vídeo inválida.')
         mk = body.get('video_max_kbps')                       # parâmetro do painel (sobrepõe o config.json)
-        offer = {k: offer[k] for k in ('type', 'sdp', 'device_family') if k in offer}
+        offer = {k: offer[k] for k in ('type', 'sdp', 'device_family', 'ice_servers') if k in offer}
         if isinstance(mk, (int, float)) and 500 <= mk <= 20000:
             offer['max_kbps'] = int(mk)
         try:

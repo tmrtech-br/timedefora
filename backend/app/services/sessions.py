@@ -201,6 +201,10 @@ def webrtc_offer(session_id, token: str, offer: dict) -> dict:
         max_kbps = int(policy.get('player_video_max_kbps') or 4000)   # Parâmetros do painel
     adapter = get_adapter(ref.method)
     agent_offer = {'type': 'offer', 'sdp': offer['sdp']}
+    from .. import turn
+    ice_servers = turn.offer_servers(session_id, offer.get('turn_ticket'))
+    if ice_servers:
+        agent_offer['ice_servers'] = ice_servers
     if offer.get('device_family') in ('ios', 'android', 'desktop'):
         agent_offer['device_family'] = offer['device_family']
     try:

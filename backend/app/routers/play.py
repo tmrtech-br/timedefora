@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
+from .. import turn
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
@@ -397,11 +398,33 @@ def session_input(sid: uuid.UUID, body: InputIn, x_input_token: str = Header(def
 
 
 @router.get('/sessions/{sid}/webrtc-config')
-def session_webrtc_config(sid: uuid.UUID, x_input_token: str = Header(default='')):
+def session_webrtc_config(sid: uuid.UUID, response: Response, x_input_token: str = Header(default='')):
     """Servidores STUN/TURN para o navegador do jogador (exige o token de controle da sessão)."""
     with tx() as conn:
         sessions._token_session(conn, sid, x_input_token, recovery=True)
-    return {'ice_servers': settings.webrtc_ice_servers}
+        session = one(conn, 'select user_id, contract_ends_at from game_sessions where id=%s', (sid,))
+        result = turn.configuration(conn, sid, session)
+    response.headers['Cache-Control'] = 'no-store'
+    return result
+
+
+class TurnUsageIn(BaseModel):
+    via_relay: bool = Field(strict=True)
+    bytes: int = Field(ge=0, le=10**12, strict=True)
+
+
+@router.post('/sessions/{sid}/turn-usage')
+def session_turn_usage(sid: uuid.UUID, body: TurnUsageIn, x_input_token: str = Header(default=''),
+                       x_turn_report_id: str = Header(default='')):
+    with tx() as conn:
+        sessions._token_session(conn, sid, x_input_token, recovery=True)
+        try:
+            report_id = uuid.UUID(x_turn_report_id)
+        except ValueError:
+            raise bad_request('invalid_turn_report', 'Identificador de relatório inválido.')
+        security.rate_limit(f'turn-usage:{sid}', 30, 60)
+        turn.report_usage(conn, sid, report_id, body.via_relay, body.bytes)
+    return {'via_relay': body.via_relay}
 
 
 class WebRtcOfferIn(BaseModel):
