@@ -1,6 +1,7 @@
 """Leitura de global_settings com valores padrão documentados."""
 DEFAULTS = {
     'checkout_connection_consent_enabled': False,  # MEL-0015: minuta; ativação somente após revisão do dono
+    'console_error_guard_enabled': False,  # BUG-0042: evidência local do agente, opt-in
     'ps5_psn_enabled': False,                 # MEL-0068: produto; somente True literal libera a guarda PS5 PSN
     'screen_guard_enabled': False,           # F3: exige prova de tela do perfil aprovado (QA, adesão explícita)
     'booking_rate_cents_per_minute': 0,       # 0 mantém os pacotes cadastrados

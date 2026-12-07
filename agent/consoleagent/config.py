@@ -62,6 +62,7 @@ class AgentConfig:
     prefer_h264: bool = False                 # permite VP8 se H.264 não estiver na oferta
     stream_audio: bool = True                  # áudio da saída de som do PC (biblioteca soundcard)
     screen_guard_enabled: bool = False         # protótipo F3; QA simulado, opt-in local
+    console_error_guard_enabled: bool = False  # BUG-0042: OCR local e pausa por evidência
     ps5_app_presence_enabled: bool = False     # preparo/reconhecimento PS5; PS4 e retomada preservados
     ps5_screen_timeout_seconds: float = 120.0  # prazo próprio da confirmação visual de reserva
     ps4_direct_launch_enabled: bool = False
@@ -94,6 +95,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.api_url = cfg.api_url.rstrip('/')
+    if type(cfg.console_error_guard_enabled) is not bool:
+        raise ConfigError('console_error_guard_enabled deve ser booleano.')
     if type(cfg.performance_diagnostics_enabled) is not bool:
         raise ConfigError('performance_diagnostics_enabled deve ser booleano.')
     if cfg.performance_diagnostics_dir is not None and (

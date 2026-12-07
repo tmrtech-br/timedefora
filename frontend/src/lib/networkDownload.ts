@@ -1,4 +1,4 @@
-import { type DownloadChunk, windowedMbps, type WindowedMbpsResult } from './networkMeasure';
+import { type DownloadChunk, summarizeEdgeLatency, windowedMbps, type WindowedMbpsResult } from './networkMeasure';
 
 const SPEED_CDN = 'https://speed.cloudflare.com';
 const MAX_TOTAL_BYTES = 40_000_000;
@@ -43,6 +43,31 @@ function getDownloadProfile(): DownloadProfile {
     return { streams: 2, streamBytes: 3_000_000, maxTotalBytes: 6_000_000 };
   }
   return { streams: 4, streamBytes: 2_500_000, maxTotalBytes: MAX_TOTAL_BYTES };
+}
+
+export async function measureEdgeLatency(
+  samples: number = 7,
+): Promise<{ rttMs: number; jitterMs: number }> {
+  const rtts: number[] = [];
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), MAX_DURATION_MS);
+  try {
+    for (let i = 0; i < samples; i++) {
+      const t = performance.now();
+      const res = await fetch(`${SPEED_CDN}/__down?bytes=0&r=${Date.now()}-${i}-${Math.random()}`, {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await res.arrayBuffer();
+      rtts.push(performance.now() - t);
+    }
+  } finally {
+    window.clearTimeout(timer);
+  }
+  const summary = summarizeEdgeLatency(rtts);
+  if (!summary) throw new Error('edge_latency_empty');
+  return summary;
 }
 
 export async function measureDownload(

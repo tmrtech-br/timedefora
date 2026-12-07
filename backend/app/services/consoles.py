@@ -36,6 +36,8 @@ def console_ref(conn, console_id) -> ConsoleRef:
     generation = (flags.get('_operational_active_leases') or {}).get(ref.console_id)
     if type(generation) is int:
         ref.settings['central_exclusion_generation'] = generation
+    if flags.get('console_error_guard_enabled') is True:
+        ref.settings['console_error_guard_enabled'] = True
     if flags.get('screen_guard_enabled') is True:
         profile = conn.execute('''select p.*, d.profile_version, d.profile_expired_at
             from physical_console_devices d left join console_profiles p

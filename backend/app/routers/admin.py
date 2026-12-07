@@ -29,6 +29,7 @@ from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
+from ..services import title_catalog
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -297,6 +298,15 @@ OWNER_GAME_METADATA = {
     'short_description', 'description', 'cover_url', 'banner_url', 'trailer_url',
     'age_rating', 'release_date', 'requirements', 'min_minutes', 'max_minutes', 'image_rights_notes',
 }
+
+
+@router.post('/games/title-catalog/sync')
+def sync_title_catalog(p: Principal = Depends(SUPER)):
+    security.rate_limit('title_catalog_sync', limit=1, window_seconds=300)
+    summary = title_catalog.sync_catalog(actor_id=p.user_id)
+    with tx(p.user_id) as conn:
+        audit_event(conn, 'game.title_catalog_sync_requested', 'game_title_catalog', details=summary)
+    return summary
 
 
 @router.get('/games')
@@ -2720,7 +2730,7 @@ def support_ticket_for_audit(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         t = one(conn, 'select * from support_tickets where id=%s', (tid,))
         if not t:
             raise not_found('Chamado não encontrado.')
-        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid))}
+        return {**jsonable(t), 'messages': jsonable(support.ticket_messages(conn, tid)), 'attachments': jsonable(support.ticket_attachments(conn, tid, staff=True))}
 
 
 @router.post('/support/tickets/{tid}/messages', status_code=201)
@@ -2798,7 +2808,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
     return {'ok': True}
 
 
-CRITICAL_SETTINGS = {'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
+CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled'}
 
 
 @router.get('/settings')
