@@ -9,7 +9,7 @@ from app import seed
 from app.core.db import one, tx
 from app.services import sessions, support_attachments
 from conftest import at, admin_api, login, make_user
-from test_console_reconnect import active, row
+from test_console_reconnect import active, confirm_video, row
 
 
 def enable():
@@ -42,7 +42,7 @@ def test_seed_restores_staff_diagnostic_template_without_overwriting_edits():
 
 
 def test_confirmed_error_pauses_and_ok_credits_once(world, freeze):
-    _, _, sid = active(world, freeze)
+    api, _, sid = active(world, freeze)
     enable()
     now = freeze(at(2, 8, 5))
     observe(sid, now, 'erro_confirmado', 10)
@@ -51,6 +51,11 @@ def test_confirmed_error_pauses_and_ok_credits_once(world, freeze):
     now = freeze(now + timedelta(seconds=20))
     observe(sid, now, 'ok')
     observe(sid, now, 'ok')
+    # Agent recovery alone does not resume billing; the browser must see video.
+    assert row(sid)['console_down_since'] is not None
+    assert row(sid)['contract_ends_at'] == at(2, 8, 30)
+    confirm_video(api, sid)
+    confirm_video(api, sid)  # duplicate confirmation cannot credit twice
     assert row(sid)['console_down_since'] is None
     assert row(sid)['contract_ends_at'] == at(2, 8, 30) + timedelta(seconds=30)
 

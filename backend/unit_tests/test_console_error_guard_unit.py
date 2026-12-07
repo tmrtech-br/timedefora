@@ -171,6 +171,10 @@ def test_existing_deadline_and_credit_are_used(monkeypatch, expired):
                    contract_starts_at=NOW-timedelta(minutes=5), console_down_since=NOW-timedelta(seconds=120),
                    console_reconnect_deadline=NOW if expired else NOW+timedelta(seconds=1),
                    console_observed_at=None, adapter_method='remote_play_native')
+    # Main waits for browser video-ready before crediting an open outage.
+    session.update(console_agent_video_at=None, console_video_generation=0)
+    recovered = {**session, 'console_agent_video_at': NOW, 'console_video_generation': 1}
+    conn.execute.return_value.fetchone.return_value = recovered
     monkeypatch.setattr(r, 'lock_session', lambda *a, **k: session)
     monkeypatch.setattr(r, 'get_adapter', lambda *a: Mock(simulated=False))
     monkeypatch.setattr(r, 'must_release', lambda *a: False)
@@ -183,7 +187,9 @@ def test_existing_deadline_and_credit_are_used(monkeypatch, expired):
         end.assert_called_once_with(conn, session, 'failure')
         credit.assert_not_called()
     else:
-        credit.assert_called_once_with(conn, session, NOW)
+        credit.assert_not_called()
+        assert r.finish_player_recovery(conn, recovered, NOW, confirmed=True)
+        credit.assert_called_once_with(conn, recovered, NOW)
         end.assert_not_called()
 
 
