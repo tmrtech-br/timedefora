@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from ..core import timeutil
 from ..core.db import all_, audit_event, one, tx
 from ..core.deps import Principal, require_role
-from ..core.errors import conflict, not_found
+from ..core.errors import AppError, conflict, not_found
 from ..gamebridge import AdapterError, get_adapter
 from ..services import launch_scripts as ls
 from ..services.console_profiles import lock_material_version, guard_material, guard_profile
@@ -267,7 +267,15 @@ def _detect(console_id: UUID, game_id: UUID, owner_id: str | None, start: str = 
     if recognition_token is not None:
         # Recupera inclusive resultado abandonado pelo navegador. Indisponível
         # ou em andamento nunca libera a manutenção por passagem de tempo.
-        previous = _status(console_id, owner_id)
+        try:
+            previous = _status(console_id, owner_id)
+        except AppError as error:
+            # PS5 pela PSN: leitura passiva só existe com concessão vigente, e a concessão só existe
+            # enquanto há trabalho nosso no console. Sem concessão = nada em andamento; as demais
+            # recusas (agente inalcançável etc.) continuam parando a fila.
+            if error.code != 'operation_lease_required':
+                raise
+            previous = {}
         if previous.get('state') == 'connecting':
             raise conflict('recognition_in_progress', 'Há outro trabalho em andamento neste console.')
     with tx() as conn:
