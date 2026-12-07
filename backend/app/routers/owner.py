@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link, psapp_flow
+from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link, psapp_flow, psapp_inventory
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -142,6 +142,16 @@ def accounts(p: Principal = Depends(enrolled_owner)):
 def start_app_link(account_id: UUID, body: ps_app_link.StartIn,
                    p: Principal = Depends(enrolled_owner)):
     return psapp_flow.start(p, account_id, body, owner_scope=True)
+
+
+@router.get('/psn-accounts/{account_id}/games')
+def account_games(account_id: UUID, console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    return jsonable(psapp_inventory.games(p, account_id, console_id, owner_scope=True))
+
+
+@router.post('/psn-accounts/{account_id}/games/refresh')
+def refresh_account_games(account_id: UUID, console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    return jsonable(psapp_inventory.games(p, account_id, console_id, refresh=True, owner_scope=True))
 
 
 @router.post('/psn-accounts/{account_id}/app-link/identify')
@@ -326,9 +336,20 @@ def request_connection(console_id: UUID, body: ConnectionRequestIn, p: Principal
 
 @router.get('/consoles/{console_id}/games')
 def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    inventory = None
     with tx() as conn:
         console = owned_console(conn, console_id, p.user_id)
-        catalog = all_(conn, '''
+        restricted = (console['platform_code'] == 'PS5'
+                      and psapp_inventory.get_settings(conn).get('psapp_link_enabled') is True)
+        selected = psapp_inventory._console_context(conn, console_id) if restricted else None
+    if restricted:
+        if selected and selected['psn_account_id']:
+            inventory = psapp_inventory.games(p, selected['psn_account_id'], console_id, owner_scope=True)
+        else:
+            inventory = {'result': 'incomplete', 'games': [], 'pending': []}
+    with tx() as conn:
+        console = owned_console(conn, console_id, p.user_id)
+        catalog = inventory['games'] if restricted else all_(conn, '''
             select g.id, g.title from games g join game_platforms gp on gp.game_id=g.id
             where gp.platform_id=%s and g.status='published' and g.deleted_at is null order by g.title
         ''', (console['platform_id'],))
@@ -346,7 +367,8 @@ def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
             order by g.title
         ''', (console['platform_id'], p.user_id))
     return jsonable({'games': catalog, 'assignments': assignments,
-                     'drafts': [g for g in drafts if g['status'] == 'draft'], 'owned_games': drafts})
+                     'drafts': [g for g in drafts if g['status'] == 'draft'], 'owned_games': drafts,
+                     **({'inventory': inventory} if restricted else {})})
 
 
 class GameWindowIn(BaseModel):

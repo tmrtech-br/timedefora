@@ -204,33 +204,9 @@ class CloudLauncher:
 
     def _inventory(self):
         """None = indisponível/vazio/ambíguo; conjunto não vazio permite provar ausência."""
-        matches = []
-        for offset in range(0, 100, 10):
-            status, body = self.client.cloud('GET', 'clients', params={
-                'platform': 'PS5', 'includeFields': 'device,systemData', 'limit': 10, 'offset': offset})
-            if status != 200 or not isinstance(body, dict) or not isinstance(body.get('clients'), list):
-                return None
-            rows = body['clients']
-            matches.extend(r for r in rows if isinstance(r, dict) and r.get('duid') == self.duid
-                           and r.get('platform') == 'PS5')
-            if len(rows) < 10:
-                break
-        else:
-            return None
-        if len(matches) != 1:
-            return None
-        system = matches[0].get('systemData')
-        installed = system.get('installedTitles') if isinstance(system, dict) else None
-        titles = installed.get('titles') if isinstance(installed, dict) else None
-        if not isinstance(titles, list) or not titles:
-            return None
-        codes = set()
-        for title in titles:
-            code = normalize_title(title.get('npTitleId')) if isinstance(title, dict) else ''
-            if not code:
-                return None
-            codes.add(code)
-        return codes
+        from .inventory import query_inventory
+        result = query_inventory(self.client, self.duid)
+        return set(result['codes']) if result['result'] == 'success' and result['codes'] else None
 
     def open(self, title_id, *, reservation_id, authorized, observe, progress=lambda message: None):
         """None autoriza fallback SOMENTE sem POST. Demais falhas nunca navegam."""

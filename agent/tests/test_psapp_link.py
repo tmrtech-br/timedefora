@@ -1,6 +1,7 @@
 """P3: identidade visual, tentativas efêmeras e cofre isolado (sem Sony)."""
 from types import SimpleNamespace
 from uuid import uuid4
+from unittest.mock import Mock
 import httpx
 import pytest
 
@@ -147,6 +148,38 @@ def test_concurrent_confirmations_only_one_writes(setup):
             return False
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(lambda _: call(), range(2))) == [False, True]
+
+
+def test_inventory_route_auth_vault_revision_and_revocation(setup, monkeypatch):
+    from fastapi import FastAPI, APIRouter
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+    from consoleagent import psapp_routes, inventory
+    app = make(setup)
+    record, ref = str(uuid4()), str(uuid4())
+    app.store.upsert(record, 'Synthetic', vault_ref=ref, status='linked')
+    monkeypatch.setattr(psapp_routes, 'AppPresence', lambda *a, **kw: app)
+    query = Mock(return_value={'result': 'success', 'codes': []})
+    monkeypatch.setattr(inventory, 'query_inventory', query)
+    router = APIRouter()
+    psapp_routes.register(router, lambda r: None if r.headers.get('authorization') == 'test'
+                          else JSONResponse(status_code=401, content={}), lambda: setup[1])
+    api = FastAPI()
+    api.include_router(router)
+    client = TestClient(api)
+    path = f'/{record}/app-link/inventory'
+    body = {'duid': 'device', 'vault_ref': ref}
+    assert client.post(path, json=body).status_code == 401
+    query.assert_not_called()
+    headers = {'authorization': 'test'}
+    assert client.post(path, json={**body, 'vault_ref': str(uuid4())}, headers=headers).json()['result'] == 'unavailable'
+    query.assert_not_called()
+    assert client.post(path, json=body, headers=headers).json() == {'result': 'success', 'codes': []}
+    def revoked(*args):
+        app.store.delete(record)
+        return {'result': 'success', 'codes': ['PPSA12345']}
+    query.side_effect = revoked
+    assert client.post(path, json=body, headers=headers).json() == {'result': 'unavailable', 'codes': []}
 
 
 def test_expiration_timer_discards_derived_credentials_without_new_request(setup):

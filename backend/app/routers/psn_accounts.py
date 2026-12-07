@@ -18,7 +18,7 @@ from ..core import security
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
 from ..core.errors import AppError, conflict, forbidden, not_found, unprocessable
-from ..services import psn_oauth, ps_app_link, psapp_flow
+from ..services import psn_oauth, ps_app_link, psapp_flow, psapp_inventory
 from .common import DeleteIn, jsonable
 
 router = APIRouter(prefix='/admin/psn-accounts', tags=['admin-psn'])
@@ -128,7 +128,9 @@ def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = Non
 def list_accounts(p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         if not p.has('admin'):
-            return jsonable(all_(conn, 'select id, agent_id, owner_user_id, status, last_check_at from psn_accounts order by id'))
+            return jsonable(all_(conn, '''select a.id, a.status, a.last_check_at,
+                coalesce(l.state,'incomplete') app_link_status from psn_accounts a
+                left join psapp_links l on l.psn_account_id=a.id order by a.id'''))
         rows = all_(conn, '''select p.id, p.agent_id, p.owner_user_id, a.name agent_name, p.label, p.online_id, p.account_id, p.status,
                                     p.last_check_at, p.last_error, p.created_at, p.updated_at, p.agent_action, p.agent_action_until,
                                     array(select distinct pl.code from console_connection_configs cfg
@@ -144,6 +146,16 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
 @router.post('/{account_id}/app-link/start')
 def start_app_link(account_id: uuid.UUID, body: ps_app_link.StartIn, p: Principal = Depends(ADMIN)):
     return psapp_flow.start(p, account_id, body)
+
+
+@router.get('/{account_id}/games')
+def account_games(account_id: uuid.UUID, console_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    return jsonable(psapp_inventory.games(p, account_id, console_id))
+
+
+@router.post('/{account_id}/games/refresh')
+def refresh_account_games(account_id: uuid.UUID, console_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    return jsonable(psapp_inventory.games(p, account_id, console_id, refresh=True))
 
 
 @router.post('/{account_id}/app-link/identify')

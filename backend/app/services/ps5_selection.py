@@ -65,6 +65,8 @@ def persist_resolved_selection(duid, console_id, account_id, *, destination, con
                              (row['id'], console_id))
             else:
                 conn.execute('update consoles set owner_ps5_selection_id=%s where id=%s', (row['id'], console_id))
+            from .psapp_inventory import schedule_refresh
+            schedule_refresh(conn, account_id, console_id)
     except (IntegrityError, DeadlockDetected, SerializationFailure):
         raise conflict('ps5_selection_conflict',
                        'Seleção incompatível com o cadastro físico ou titular. Confira o vínculo do aparelho.') from None

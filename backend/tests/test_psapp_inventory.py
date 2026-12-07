@@ -1,0 +1,206 @@
+"""P4: integração em PostgreSQL descartável; agente/Sony somente em memória."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Event
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from app.core import timeutil
+from app.core.db import insert, one, tx
+from app.core.deps import load_principal
+from app.core.errors import AppError
+from app.services import psapp_inventory as service, psapp_flow as flow, psapp_link as data, ps5_selection
+from conftest import admin_api, enrollment_payload, login, make_user
+from test_psapp_link_data import activate, link_world
+
+
+@pytest.fixture
+def inventory_world(link_world, monkeypatch):
+    w = link_world
+    _, state = activate(w)
+    with tx() as conn:
+        selection = ps5_selection.persist_resolved_selection('ab' * 32, w['console']['id'],
+            w['account']['id'], destination='configuration', conn=conn)
+        insert(conn, 'game_launch_scripts', {'console_id': w['console']['id'],
+            'game_id': w['game']['id'], 'title_id': 'PPSA12345',
+            'detection_approved_at': timeutil.now()})
+        conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled',%s)", (Jsonb(True),))
+    send = Mock(return_value={'result': 'success', 'codes': ['PPSA12345']})
+    monkeypatch.setattr(flow, '_send', send)
+    monkeypatch.setattr(flow, '_transport', lambda *args: ('https://agent.invalid', 'synthetic-token'))
+    return {**w, 'send': send, 'state': state, 'selection': selection}
+
+
+def read(w, **kw):
+    return service.games(w['p'], w['account']['id'], w['console']['id'], **kw)
+
+
+@pytest.mark.parametrize('payload,outcome', [({'result': 'success', 'codes': []}, 'success'),
+    ({'result': 'unavailable', 'codes': []}, 'unavailable'), ({'result': 'invalid', 'codes': []}, 'invalid'),
+    ({'result': 'success', 'codes': ['secret']}, 'invalid')])
+def test_outcomes_persist_without_erasing_choices(inventory_world, payload, outcome):
+    w = inventory_world
+    w['send'].return_value = payload
+    result = read(w)
+    assert result['result'] == outcome and result['games'] == []
+    assert not {'duid', 'selection_id', 'vault_ref', 'account_id'} & result.keys()
+    with tx() as conn:
+        snapshot = one(conn, 'select * from psapp_inventory_snapshots where psn_account_id=%s', (w['account']['id'],))
+        assert snapshot['result'] == outcome and snapshot['codes'] == []
+        assert one(conn, 'select id from console_game_assignments where id=%s', (w['assignment']['id'],))
+        with pytest.raises(AppError):
+            service.require_game(conn, w['console']['id'], w['game']['id'])
+
+
+def test_cache_expiration_cooldown_and_revalidation_at_save(inventory_world, freeze):
+    w = inventory_world
+    assert read(w)['games'][0]['id'] == w['game']['id']
+    assert read(w)['result'] == 'success'
+    assert w['send'].call_count == 1
+    with pytest.raises(AppError) as exc:
+        read(w, refresh=True)
+    assert exc.value.code == 'psapp_inventory_cooldown'
+    with tx() as conn:
+        service.require_game(conn, w['console']['id'], w['game']['id'])
+    freeze(timeutil.now() + timedelta(minutes=5))
+    with tx() as conn:
+        with pytest.raises(AppError) as exc:
+            service.require_game(conn, w['console']['id'], w['game']['id'])
+        assert exc.value.code == 'psapp_inventory_expired'
+    read(w)
+    assert w['send'].call_count == 2
+
+
+def test_unknown_ambiguous_and_unapproved_mapping(inventory_world):
+    w = inventory_world
+    with tx() as conn:
+        other = insert(conn, 'games', {'title': 'Different edition', 'slug': 'different-edition', 'status': 'published'})
+        insert(conn, 'game_platforms', {'game_id': other['id'], 'platform_id': w['platform']['id']})
+        insert(conn, 'game_launch_scripts', {'console_id': w['console']['id'], 'game_id': other['id'],
+            'title_id': 'PPSA12345', 'detection_approved_at': timeutil.now()})
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA12345', 'PPSA99999', 'PCJS12345']}
+    result = read(w)
+    assert result['games'] == []
+    assert result['pending'] == [{'code': 'PCJS12345', 'reason': 'unknown'},
+                                  {'code': 'PPSA12345', 'reason': 'ambiguous'},
+                                  {'code': 'PPSA99999', 'reason': 'unknown'}]
+    with tx() as conn:
+        conn.execute('update game_launch_scripts set detection_approved_at=null')
+    assert all(p['reason'] == 'unknown' for p in read(w)['pending'])
+
+
+def test_revocation_invalidates_existing_cache(inventory_world):
+    w = inventory_world
+    read(w)
+    with tx() as conn:
+        data.mark_state(conn, w['account']['id'], 'revoked', expected_revision=w['state']['revision'])
+    with pytest.raises(AppError):
+        read(w)
+    with tx() as conn:
+        with pytest.raises(AppError):
+            service.require_game(conn, w['console']['id'], w['game']['id'])
+
+
+@pytest.mark.parametrize('mutation', ['revocation', 'selection'])
+def test_concurrent_refresh_is_serialized_and_context_change_discards_response(inventory_world, mutation):
+    w = inventory_world
+    entered, release = Event(), Event()
+    def send(*args):
+        entered.set()
+        assert release.wait(10)
+        return {'result': 'success', 'codes': ['PPSA12345']}
+    w['send'].side_effect = send
+    # Chamada interna usa o mesmo caminho de captura após seleção/vínculo, sem
+    # reter a trava de autorização de uma sessão HTTP durante esta corrida.
+    def capture():
+        with tx() as conn:
+            return service._read(conn, w['account']['id'], w['console']['id'])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(capture)
+        try:
+            assert entered.wait(5)
+            with pytest.raises(AppError) as exc:
+                capture()
+            assert exc.value.code == 'psapp_inventory_busy'
+            with tx() as conn:
+                if mutation == 'revocation':
+                    data.mark_state(conn, w['account']['id'], 'revoked', expected_revision=w['state']['revision'])
+                else:
+                    conn.execute('update ps5_console_selections set invalidated_at=clock_timestamp() where id=%s',
+                                 (w['selection']['selection_id'],))
+        finally:
+            release.set()
+        with pytest.raises(AppError):
+            future.result(timeout=10)
+    with tx() as conn:
+        assert not one(conn, 'select id from psapp_inventory_snapshots where psn_account_id=%s', (w['account']['id'],))
+
+
+def test_http_admin_operator_flag_and_csrf(inventory_world):
+    w = inventory_world
+    api, _ = admin_api('inventory_admin')
+    path = f"/admin/psn-accounts/{w['account']['id']}/games?console_id={w['console']['id']}"
+    result = api.get(path)
+    assert result.status_code == 200, result.text
+    assert 'ab' * 32 not in result.text
+    refresh = path.replace('/games?', '/games/refresh?')
+    assert api.c.post(refresh, json={}).status_code == 403
+    assert api.post(refresh, json={}).status_code == 429
+    operator, _ = admin_api('inventory_operator', role='operator')
+    assert operator.get(path).status_code == 403
+    assert operator.post(refresh, json={}).status_code == 403
+    rows = operator.get('/admin/psn-accounts').json()
+    assert rows and set(rows[0]) == {'id', 'status', 'last_check_at', 'app_link_status'}
+    with tx() as conn:
+        conn.execute("update global_settings set value='false' where key='psapp_link_enabled'")
+    assert api.get(path).status_code == 404
+
+
+def test_owner_cross_account_and_console_scope(inventory_world):
+    w = inventory_world
+    owner = make_user('inventory_owner', roles=('owner',))
+    api = login(owner)
+    from app.services import auth
+    import pyotp
+    p = load_principal(api.c.cookies.get('lp_session'))
+    secret = auth.mfa_setup(p.user_id, p.username)['secret']
+    auth.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
+    policy = api.get('/owner/terms').json()
+    assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
+    path = f"/owner/psn-accounts/{w['account']['id']}/games?console_id={w['console']['id']}"
+    assert api.get(path).status_code == 404
+    assert api.post(path.replace('/games?', '/games/refresh?'), json={}).status_code == 404
+    with tx() as conn:
+        own_account = insert(conn, 'psn_accounts', {'agent_id': w['agent']['id'],
+            'label': 'Own account', 'owner_user_id': owner['id'], 'status': 'linked',
+            'account_id': '999', 'online_id': 'Other_1'})
+    # Conta própria não autoriza console da plataforma/outro titular.
+    own_path = path.replace(str(w['account']['id']), str(own_account['id']))
+    assert api.get(own_path).status_code == 404
+    assert api.post(own_path.replace('/games?', '/games/refresh?'), json={}).status_code == 404
+    assert w['send'].call_count == 0
+    # A mesma conta, agora com console próprio, tem acesso e atualiza na seleção.
+    with tx() as conn:
+        conn.execute('update psn_accounts set account_id=%s where id=%s', ('12345', own_account['id']))
+        own_console = insert(conn, 'consoles', {'code': 'OWNER-INV', 'name': 'Own PS5',
+            'platform_id': w['platform']['id'], 'owner_user_id': owner['id'], 'agent_id': w['agent']['id']})
+        insert(conn, 'console_connection_configs', {'console_id': own_console['id'],
+            'method': 'simulated', 'psn_account_id': own_account['id'], 'agent_id': w['agent']['id']})
+    activate({**w, 'account': own_account})
+    with tx() as conn:
+        ps5_selection.persist_resolved_selection('cd' * 32, own_console['id'], own_account['id'],
+            destination='configuration', conn=conn)
+    assert w['send'].call_count == 1  # callback após commit; cache já capturado.
+    own_path = own_path.replace(str(w['console']['id']), str(own_console['id']))
+    result = api.get(own_path)
+    assert result.status_code == 200, result.text
+    assert result.json()['games'][0]['id'] == str(w['game']['id'])
+    assert api.post(own_path.replace('/games?', '/games/refresh?'), json={}).status_code == 429
+    result = api.get(f"/owner/consoles/{own_console['id']}/games")
+    assert result.status_code == 200 and result.json()['inventory']['result'] == 'success'
+    with tx() as conn:
+        conn.execute('update auth_sessions set mfa_verified_at=null where user_id=%s', (owner['id'],))
+    assert api.get(own_path).status_code == 403
