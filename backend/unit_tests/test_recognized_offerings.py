@@ -295,6 +295,7 @@ def test_new_reservation_refuses_unrecognized_and_rechecks_after_lock(inventory,
             conn.execute("update game_launch_scripts set detection_approved_at=null where console_id='c'")
 
     ns.update(get_settings=lambda conn: settings, datetime=datetime, timedelta=timedelta,
+              validate_booking_minutes=lambda m: m,
               maintenance=SimpleNamespace(require_booking_open=lambda conn: {'state': 'open'}),
               lock_consoles_for_capacity=lock, expire_stale_holds=lambda conn: 0,
               explain_unavailable=lambda *a, **kw: 'Nenhum jogo aprovado disponível.')

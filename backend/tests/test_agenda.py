@@ -284,8 +284,8 @@ def test_reserva_por_minuto_usa_janela_e_tarifa_do_servidor(world, freeze):
     api = login(make_user())
     detail = api.get('/catalog/games/gta-vi').json()
     assert detail['availability']['consoles'][0]['last_free_minutes'] == 5640
-    one_minute = api.get('/catalog/games/gta-vi/quote', params={'minutes': 1}).json()
-    assert one_minute['price_cents'] == 100
+    ten_minutes = api.get('/catalog/games/gta-vi/quote', params={'minutes': 10}).json()
+    assert ten_minutes['price_cents'] == 1000
     quote = api.get('/catalog/games/gta-vi/quote', params={
         'minutes': 840, 'mode': 'scheduled', 'start_at': start.isoformat(),
     }).json()
