@@ -5,6 +5,7 @@ import { csrfToken } from '@/lib/api';
 import { collectIceDiagnostic, collectTurnUsage } from '@/lib/ice-diagnostics';
 import { registerWebRtcControls } from '@/lib/webrtc-controls';
 import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } from '@/lib/tuning';
+import { videoOverlayText } from '@/lib/consoleConnectionText';
 import {
   computeVideoDiagnostic,
   type InboundVideoSample,
@@ -36,11 +37,11 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady }: {
+export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
   onVideoDiag?: (d: VideoDiagnostic | null) => void;
   paused?: boolean; videoGeneration?: number; reconnectSeconds?: number; diagVideo?: boolean;
-  awaitingVideo?: boolean; onVideoReady?: () => void;
+  awaitingVideo?: boolean; onVideoReady?: () => void; hadVideo?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -393,14 +394,18 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
       {(paused || phase !== 'live') && (
         <div className="cv-overlay" role="status">
-          {paused ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{reconnectSeconds === undefined ? 'Vídeo e controles pausados' : 'Reconectando ao console'}</p>
-            <p className="small">{reconnectSeconds === undefined ? 'A sessão está em outra aba ou aparelho.'
-              : `Tentaremos reconectar por mais ${reconnectSeconds} segundos. Os controles estão pausados.`}</p></>
+          {paused ? (() => {
+            const t = videoOverlayText({ mode: 'paused', hadVideo, reconnectSeconds });
+            return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p><p className="small">{t.body}</p></>;
+          })()
             : phase === 'connecting' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Sua partida já vai começar! 🎮</p>
             <p className="small">Estamos ligando a imagem do console para você. Pegue o controle — leva só alguns segundos.</p></>
-            : phase === 'retrying' ? <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">Reconectando ao console…</p>
-              <p className="small">A imagem caiu por um instante e já estamos trazendo de volta. Seu tempo e o controle continuam garantidos. (tentativa {auto.current} de {MAX_AUTO})</p>
-              {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}</>
+            : phase === 'retrying' ? (() => {
+              const t = videoOverlayText({ mode: 'retrying', hadVideo, attempt: auto.current, maxAttempts: MAX_AUTO });
+              return <><Loader2 className="spin" size={36} aria-hidden /><p className="cv-title">{t.title}</p>
+                <p className="small">{t.body}</p>
+                {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}</>;
+            })()
             : <><p className="cv-title">Não foi possível mostrar a imagem agora</p><p className="small">{error}</p>
               {iceDiagnostic && <p className="small">{iceDiagnostic}</p>}
               <button className="btn sm cv-retry" onClick={() => { auto.current = 0; setAttempt((x) => x + 1); }}><RefreshCw size={14} aria-hidden />Tentar de novo</button></>}

@@ -499,6 +499,7 @@ def session_state(user, session_id) -> dict:
             'contract_ends_at': s['contract_ends_at'].isoformat(), 'server_time': n.isoformat(),
             'remaining_seconds': max(0, int((s['contract_ends_at'] - (s['console_down_since'] or n)).total_seconds())) if s['status'] in ('ready', 'active') else 0,
             'console_connection': {'state': ('player_connecting' if s.get('console_agent_video_at') else 'reconnecting') if s['console_down_since'] else ('failed' if s['end_reason'] == 'failure' else 'connected'),
+                'had_video': bool(last_outage or (s['first_connected_at'] and not s['console_down_since'])),
                 'reopening_game': reopening,
                 'since': s['console_down_since'].isoformat() if s['console_down_since'] else None,
                 'deadline': (player_video_deadline(s).isoformat() if s.get('console_agent_video_at')

@@ -18,6 +18,7 @@ import { api, ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft } from '@/lib/sessionClock';
+import { connectionBannerText } from '@/lib/consoleConnectionText';
 import { installInputSafety, isPlayerButtonBlocked } from '@/lib/input-state';
 import { useFeatures } from '@/lib/features';
 import { type Action, byCode, SESSION_SHORTCUTS, useBindings } from '@/lib/keymap';
@@ -30,7 +31,7 @@ type State = { id: string; status: string; game: string; slug?: string; console:
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
   profile_guard_enabled?: boolean; profile_generation?: number; profile_state?: string | null; profile_unavailable_since?: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
-    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean };
+    uncredited_seconds: number; recovery_available: boolean; reopening_game?: boolean; had_video?: boolean };
   continued_by?: { reservation_id: string; session_id: string } | null; connection_id?: string | null };
 // Botões do controle (índices do "standard mapping") que nunca são enviados ao console.
 const BLOCKED_PAD: Record<number, string> = { 16: 'PS', 17: 'Touchpad' };
@@ -333,6 +334,8 @@ function Player() {
   const left = sessionSecondsLeft(s.status, s.contract_ends_at, now(), unavailableSince);
   const ended = !['ready', 'active'].includes(s.status);
   const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
+  const hadVideo = Boolean(s.console_connection?.had_video);
+  const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
   const warn = ended || reconnecting ? '' : timeWarning(left);
 
@@ -352,8 +355,7 @@ function Player() {
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
       {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
-      {reconnecting && <Alert kind="warn"><span role="status"><b>{s.console_connection?.reopening_game ? 'Reabrindo o jogo contratado' : 'Reconectando ao console'}</b>. Estamos tentando recuperar a conexão por mais {reconnectLeft} segundos.
-        {' '}Os controles estão pausados. O tempo perdido será acrescentado à sessão ou ficará disponível para remarcar ou estornar.</span></Alert>}
+      {reconnecting && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
       {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
@@ -393,7 +395,7 @@ function Player() {
             <div className="player" ref={screen} tabIndex={0} aria-label="Tela do jogo">
               {!s.simulated && token
                 ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={(reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
-                    awaitingVideo={playerConnecting} onVideoReady={reload}
+                    awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
                     diagVideo={diagVideo} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
