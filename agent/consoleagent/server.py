@@ -169,7 +169,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'linked_game_recognition_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'linked_game_recognition_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
@@ -332,7 +332,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     def handle(console_id: str, action: str, body: dict):
         if action == 'disconnect':
             current = existing_rt(console_id, body)
-            if current is not None and not current.disconnect_if_idle():
+            options = {'idle_only': True} if body.get('idle_only') is True else {}
+            if current is not None and not current.disconnect_if_idle(**options):
                 return _result(False, 'Há uma sessão de jogo em andamento neste console.', 'streaming')
             return _result(True, 'Conexão com o console encerrada e controle removido.', 'stopped')
         if action == 'discover-lan':
@@ -598,6 +599,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             except LeaseRejected:
                 return _error(409, 'operation_lease_rejected', 'Concessão operacional inválida ou ocupada.')
             diagnostic_cleanup = action == 'disconnect' and body.get('diagnostic_only') is True
+            idle_cleanup = action == 'disconnect' and body.get('idle_only') is True
             preparation_cleanup = (action == 'stream/stop' and body.get('preparation_only') is True
                                    and bool(body.get('reservation_id')) and not body.get('standby')
                                    and not body.get('session_id'))
@@ -605,7 +607,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 lease_tasks[console_id] = asyncio.create_task(watch_lease(console_id))
             if cleanup:
                 existing_rt(console_id, body)
-            if cleanup and not diagnostic_cleanup and not preparation_cleanup and not lease_guard.live(console_id):
+            if cleanup and not diagnostic_cleanup and not idle_cleanup and not preparation_cleanup and not lease_guard.live(console_id):
                 try:
                     await expire_operation(console_id)
                 except Exception:

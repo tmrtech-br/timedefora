@@ -200,6 +200,53 @@ def _busy(code='operation_busy'):
     return conflict(code, 'Console ou conta ocupado; aguarde a limpeza confirmada da operação anterior.')
 
 
+def recover_orphans(console_id=None):
+    """Recupera leases expiradas sem dono ativo; só recibo do agente libera.
+
+    A lease continua reservando os recursos durante a rede. idle_only nunca
+    cancela job no agente, inclusive se o backend perdeu seu estado ao reiniciar.
+    """
+    from .consoles import console_ref
+    from ..gamebridge.registry import get_adapter
+    from ..gamebridge.contract import AdapterError
+
+    with tx() as conn:
+        if not one(conn, "select to_regclass('public.operational_leases') ledger")['ledger']:
+            return True
+        pending = conn.execute('''select l.* from operational_leases l
+            where l.released_at is null and l.expires_at<=clock_timestamp()
+              and (%s::uuid is null or l.console_id=%s)
+              and not exists(select 1 from game_sessions s where s.console_id in
+                (select public.physical_console_ids(l.console_id))
+                and (s.status in ('ready','active') or s.agent_cleanup_pending))
+              and not exists(select 1 from reservations r where r.console_id in
+                (select public.physical_console_ids(l.console_id))
+                and (r.status in ('confirmed','active')
+                     or (r.status='pending_payment' and r.blocked_until>clock_timestamp())))
+              and not exists(select 1 from console_preparations p where p.console_id in
+                (select public.physical_console_ids(l.console_id))
+                and (p.status in ('pending','ready') or p.attempt_until>clock_timestamp()))
+              and not exists(select 1 from console_diagnostic_runs d where d.console_id in
+                (select public.physical_console_ids(l.console_id)) and d.status='running')
+            order by l.generation''', (console_id, console_id)).fetchall()
+        targets = []
+        for lease in pending:
+            ref = console_ref(conn, lease['console_id'])
+            ref.settings['central_exclusion_generation'] = lease['generation']
+            targets.append((ref, _envelope(lease)))
+    recovered = True
+    for ref, grant in targets:
+        try:
+            # _call consome/valida o recibo e chama release(confirmed=True).
+            cleanup = getattr(get_adapter(ref.method), 'cleanup_idle_connection', None)
+            if cleanup is None or cleanup(ref).ok is not True:
+                recovered = False
+        except AdapterError:
+            recovered = False
+            log.warning('Limpeza ociosa pendente (geração=%s).', grant['generation'])
+    return recovered
+
+
 def _envelope(row):
     return {k: str(row[k]) if k in ('console_id', 'agent_id') else row[k]
             for k in ('generation', 'console_id', 'agent_id', 'binding', 'resources')} | {
@@ -312,6 +359,8 @@ def for_dispatch(ref, action):
         return None
     if ref.settings.get('central_exclusion_enabled') is not True and not ref.settings.get('central_exclusion_generation'):
         return None
+    if action in ('script/test', 'script/status'):
+        recover_orphans(ref.console_id)
     # Read-only dispatch never creates or renews operational ownership.
     passive = action in PASSIVE_ACTIONS
     grant = acquire(ref, cleanup=action in CLEANUP_ACTIONS,
