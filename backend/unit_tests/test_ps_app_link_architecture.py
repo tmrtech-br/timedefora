@@ -23,7 +23,7 @@ def test_new_security_routes_use_existing_authentication_dependencies():
     for router, dependency in ((owner.router, owner.enrolled_owner),
                                (psn_accounts.router, psn_accounts.ADMIN)):
         routes = [route for route in router.routes if '/app-link/' in route.path]
-        assert {route.path.rsplit('/', 1)[-1] for route in routes} == {'start', 'identify', 'confirm', 'revoke', 'state'}
+        assert {route.path.rsplit('/', 1)[-1] for route in routes} == {'start', 'identify', 'confirm', 'revoke', 'state', 'notice'}
         for route in routes:
-            assert route.methods == ({'GET'} if route.path.endswith('/state') else {'POST'})
+            assert route.methods == ({'GET'} if route.path.endswith(('/state', '/notice')) else {'POST'})
             assert dependency in [item.call for item in route.dependant.dependencies]

@@ -133,14 +133,21 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
                 left join psapp_links l on l.psn_account_id=a.id order by a.id'''))
         rows = all_(conn, '''select p.id, p.agent_id, p.owner_user_id, a.name agent_name, p.label, p.online_id, p.account_id, p.status,
                                     p.last_check_at, p.last_error, p.created_at, p.updated_at, p.agent_action, p.agent_action_until,
+                                    coalesce(l.state,'incomplete') app_link_status,
                                     array(select distinct pl.code from console_connection_configs cfg
                                           join consoles c on c.id=cfg.console_id and c.deleted_at is null
                                           join platforms pl on pl.id=c.platform_id
                                           where cfg.psn_account_id=p.id and pl.code in ('PS4', 'PS5')
                                           order by pl.code) platforms
                              from psn_accounts p left join console_agents a on a.id=p.agent_id
+                             left join psapp_links l on l.psn_account_id=p.id
                              order by a.name, p.label''')
         return jsonable(rows)
+
+
+@router.get('/{account_id}/app-link/notice')
+def app_link_notice(account_id: uuid.UUID, p: Principal = Depends(ADMIN)):
+    return psapp_flow.notice_for(p, account_id)
 
 
 @router.post('/{account_id}/app-link/start')

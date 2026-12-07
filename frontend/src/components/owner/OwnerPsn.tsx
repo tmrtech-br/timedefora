@@ -6,6 +6,8 @@ import { ApiError, post, put } from '@/lib/api';
 import { DataTable, NewRecord, useAction, useDelete } from '@/components/admin/common';
 import { ConsolePicker, type OwnerConsole, type PsnAccount } from './shared';
 import { useDraftValue } from './registrationDraft';
+import PsAppLinkWizard, { APP_LINK_LABEL } from '@/components/PsAppLinkWizard';
+import { useFeatures } from '@/lib/features';
 
 const PSN_STATUS: Record<string, string> = { pending: 'Login pendente', linked: 'Conectada', expired: 'Expirada', error: 'Com erro', disabled: 'Desativada' };
 
@@ -19,6 +21,8 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
   const [login, setLogin] = useState<{ id: string; url: string }>();
   const [redirectUrl, setRedirectUrl] = useState('');
   const [restartLogin, setRestartLogin] = useState(false);
+  const [appLink, setAppLink] = useState<{ account: PsnAccount; mode: 'link' | 'revoke' }>();
+  const appLinkOn = useFeatures()?.psapp_link_enabled === true;
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
   const playStations = (consoles ?? []).filter((c) => ['PS4', 'PS5'].includes(c.platform_code));
@@ -58,7 +62,12 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'],
           ['Status', (a) => <StatusPill status={a.status} map={PSN_STATUS} />],
           ['Console', (a) => linkedTo(a.id) || '—'],
+          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => <StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
+            tone={a.app_link_status === 'active' ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <div className="row" style={{ gap: 6 }}>
+            {appLinkOn && (a.app_link_status === 'active'
+              ? <button className="btn sm" disabled={busy} onClick={() => setAppLink({ account: a, mode: 'revoke' })}>Desvincular App</button>
+              : <button className="btn sm primary" disabled={busy || a.status === 'disabled'} onClick={() => setAppLink({ account: a, mode: 'link' })}>Vincular PlayStation App</button>)}
             <button className={`btn sm${a.status === 'linked' ? '' : ' primary'}`} disabled={busy || a.status === 'disabled'} onClick={() => startLogin(a)}>
               {a.status === 'linked' ? 'Refazer login Sony' : 'Fazer login Sony'}</button>
             <button className="btn sm" disabled={busy || a.status !== 'linked'} onClick={() => testLogin(a)}>Testar</button>
@@ -95,6 +104,8 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         <p className="small muted" style={{ margin: 0 }}>Cadastre uma conta em “Nova conta PSN” acima.</p>}
       {actions && <div className="owner-step-actions">{actions}</div>}
     </div>
+    {appLink && <PsAppLinkWizard base={`/owner/psn-accounts/${appLink.account.id}`} accountLabel={appLink.account.label} mode={appLink.mode}
+      onClose={() => setAppLink(undefined)} onChanged={reloadAccounts} />}
     {login && <Modal title="Login na conta Sony" onClose={() => { setLogin(undefined); setRedirectUrl(''); }}>
       {restartLogin ? <div className="card stack">
         <p className="small err" role="alert">O endereço da Sony expirou ou já foi usado. Inicie um novo login e cole o novo endereço de retorno.</p>
