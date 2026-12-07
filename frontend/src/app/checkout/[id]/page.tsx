@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { CreditCard, QrCode } from 'lucide-react';
+import { CreditCard, QrCode, ShieldCheck, Timer } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import PolicyConsent from '@/components/PolicyConsent';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -81,55 +81,75 @@ function Checkout() {
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível cancelar a reserva. Tente novamente.'); reload(); }
     finally { setBusy(false); }
   }
+  const testBox = (
+    <NetworkTest reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
+      setNetStatus(status); setNetResult(result ?? null);
+    }} />
+  );
   return (
-    <div className="stack" style={{ maxWidth: 760 }}>
+    <div className="stack" style={{ maxWidth: 1040 }}>
       <PageHeader title="Pagamento" subtitle={`Reserva ${r.code}`} />
-      {waiting ? (
-        <StatusPanel kind="warn" title="Reserva provisória: conclua o pagamento">
-          <p>Tempo para pagar <strong className={styles.clock}>{duration(left)}</strong></p>
-          <p className="small muted">Depois disso, o horário é liberado.</p>
-          {refused && <p><b>O último pagamento foi recusado.</b> Você pode tentar novamente.</p>}
-        </StatusPanel>
-      ) : expired ? (
-        <StatusPanel kind="error" title="A reserva provisória expirou" actions={<Link className="btn primary" href={`/jogos/${r.game.slug}`}>Fazer nova reserva</Link>}>
-          <p>O prazo para pagar terminou e o horário foi liberado.</p>
-        </StatusPanel>
-      ) : (
-        <StatusPanel kind={r.status === 'confirmed' ? 'ok' : 'warn'} title={`Reserva ${(RESERVATION_STATUS[r.status] || r.status).toLowerCase()}`}
-          actions={r.status === 'confirmed' ? <Link className="btn primary" href={`/sessoes/${id}`}>Abrir sala de espera</Link> : <Link className="btn" href="/sessoes">Ver minhas sessões</Link>} />
-      )}
-      <section className="card">
-        <dl className="kv">
-          <dt>Jogo</dt><dd>{r.game.title}</dd>
-          <dt>Console</dt><dd>{r.console_name}</dd>
-          <dt>Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
-          <dt>{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
-          <dt>Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
-          <dt>Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
-          {r.discount_cents > 0 && <><dt>Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
-        </dl>
-        {r.mode === 'queue' && <p className="small muted">O início é estimado: pode ser antecipado se a fila andar, nunca atrasado após a confirmação. O tempo conta a partir do início reservado.</p>}
-        <div className="spread checkout-total"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong style={{ fontSize: 24 }}>{moneyWithCents(r.total_cents)}</strong></div>
-      </section>
-      <section className="card stack">
-        <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
-        <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
-          setNetStatus(status); setNetResult(result ?? null);
-        }} />
-      </section>
-      {err && <Alert kind="error">{err}</Alert>}
-      {waiting && (
-        <div className={styles.pay}>
-          <button className="btn primary" disabled={busy} onClick={() => void pay('pix')}><QrCode aria-hidden />Pagar com Pix</button>
-          {cardEnabled && <button className="btn" disabled={busy} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
+      <div className={styles.layout}>
+        <section className={`card ${styles.summary}`} aria-labelledby="checkout-resumo">
+          <div className={styles.cover} style={r.game.cover_url ? { backgroundImage: `url(${r.game.cover_url})` } : undefined} aria-hidden />
+          <div className={styles.summaryBody}>
+            <span className="legal-eyebrow">Resumo da reserva</span>
+            <h2 id="checkout-resumo" className={styles.gameTitle}>{r.game.title}</h2>
+            <dl className="kv">
+              <dt>Console</dt><dd>{r.console_name}</dd>
+              <dt>Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
+              <dt>{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
+              <dt>Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
+              <dt>Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
+              {r.discount_cents > 0 && <><dt>Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
+            </dl>
+            {r.mode === 'queue' && <p className="small muted">O início é estimado: pode ser antecipado se a fila andar, nunca atrasado após a confirmação. O tempo conta a partir do início reservado.</p>}
+          </div>
+        </section>
+        <div className={styles.side}>
+          {waiting ? (
+            <StatusPanel kind="warn" title="Reserva provisória: conclua o pagamento">
+              <p className={styles.timer}><Timer size={18} aria-hidden />Tempo para pagar <strong className={styles.clock}>{duration(left)}</strong></p>
+              <p className="small muted">Depois disso, o horário é liberado.</p>
+              {refused && <p><b>O último pagamento foi recusado.</b> Você pode tentar novamente.</p>}
+            </StatusPanel>
+          ) : expired ? (
+            <StatusPanel kind="error" title="A reserva provisória expirou" actions={<Link className="btn primary" href={`/jogos/${r.game.slug}`}>Fazer nova reserva</Link>}>
+              <p>O prazo para pagar terminou e o horário foi liberado.</p>
+            </StatusPanel>
+          ) : (
+            <StatusPanel kind={r.status === 'confirmed' ? 'ok' : 'warn'} title={`Reserva ${(RESERVATION_STATUS[r.status] || r.status).toLowerCase()}`}
+              actions={r.status === 'confirmed' ? <Link className="btn primary" href={`/sessoes/${id}`}>Abrir sala de espera</Link> : <Link className="btn" href="/sessoes">Ver minhas sessões</Link>} />
+          )}
+          <section className={`card stack ${styles.total}`}>
+            <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
+            {err && <Alert kind="error">{err}</Alert>}
+            {waiting && (
+              <div className={styles.pay}>
+                <button className="btn primary" disabled={busy} onClick={() => void pay('pix')}><QrCode aria-hidden />Pagar com Pix</button>
+                {cardEnabled && <button className="btn" disabled={busy} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
+              </div>
+            )}
+            {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
+          </section>
+          {!r.connection_policy && (
+            <section className="card stack">
+              <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
+              {testBox}
+            </section>
+          )}
+          <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
         </div>
-      )}
-      {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
-      <p className="small dim">O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
+      </div>
       {confirmation}
       {consentMethod && r.connection_policy && <PolicyConsent key={r.connection_policy.version}
         checkout policy={r.connection_policy} action="Aceitar e continuar o pagamento"
-        onClose={() => setConsentMethod(null)} onConfirm={() => {
+        extra={<>
+          <h3>Teste de conexão (opcional)</h3>
+          <p className="small muted" style={{ margin: 0 }}>Meça sua conexão antes de pagar. O teste só roda quando você clicar e o resultado vai junto com o aceite.</p>
+          {testBox}
+        </>}
+        onClose={() => { setConsentMethod(null); setNetStatus('idle'); setNetResult(null); }} onConfirm={() => {
           const method = consentMethod;
           setConsentMethod(null);
           void pay(method, r.connection_policy!.version);

@@ -246,14 +246,20 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
 
-    test('MEL-0015 exige aceite no pagamento mesmo com teste inconclusivo', async ({ page }) => {
+    test('MEL-0015: teste de conexão dentro do termo só roda ao clicar e vai no aceite', async ({ page }) => {
       const m = await setupMocks(page, 'inconclusive', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('.net-test')).toHaveCount(0);
+      expect(m.pingCount()).toBe(0);
+      expect(m.downloadCount()).toBe(0);
       await page.getByRole('button', { name: 'Pagar com Pix' }).click();
       const dialog = page.getByRole('dialog', { name: 'Requisitos de conexão e pagamento' });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByText(/Download de 80 Mbps/)).toBeVisible();
+      expect(m.pingCount()).toBe(0);
+      await dialog.getByRole('button', { name: 'Testar conexão' }).click();
+      await expect(dialog.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
       const proceed = dialog.getByRole('button', { name: 'Aceitar e continuar o pagamento' });
       await expect(proceed).toBeDisabled();
       expect(m.checkoutCalls()).toBe(0);
@@ -273,10 +279,29 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       }]);
     });
 
+    test('MEL-0015: sem clicar em testar, o aceite segue com teste "não feito"', async ({ page }) => {
+      const m = await setupMocks(page, 'good', { connectionPolicy: true });
+      await page.goto(`/checkout/${RES_ID}`);
+      await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Requisitos de conexão e pagamento' });
+      await dialog.locator('.policy-document').evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        el.dispatchEvent(new Event('scroll'));
+      });
+      await dialog.getByRole('switch').click();
+      await dialog.getByRole('button', { name: 'Aceitar e continuar o pagamento' }).click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      expect(m.pingCount()).toBe(0);
+      expect(m.checkoutPayloads()).toEqual([{
+        method: 'pix', connection_consent: { accepted: true, version: 'MEL-0015-teste', connection_test: null },
+      }]);
+    });
+
     test('resultado ótimo no checkout e sala de espera, com reteste manual', async ({ page }) => {
       const m = await setupMocks(page, 'good');
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
+      await page.getByRole('button', { name: 'Testar conexão' }).click();
       await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect(page.getByText(/Perda de pacotes: não medida/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
@@ -320,6 +345,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const m = await setupMocks(page, 'high_latency');
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
+      await page.getByRole('button', { name: 'Testar conexão' }).click();
       await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto');
       await expect(page.getByText(/acima do recomendado/i)).toBeVisible();
       await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
@@ -336,6 +362,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const m = await setupMocks(page, 'poor');
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
+      await page.getByRole('button', { name: 'Testar conexão' }).click();
       await expect(page.locator('.net-test .pill')).toHaveText('Abaixo do recomendado');
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
@@ -356,6 +383,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const m = await setupMocks(page, 'inconclusive');
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
+      await page.getByRole('button', { name: 'Testar conexão' }).click();
       await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
       await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
 
