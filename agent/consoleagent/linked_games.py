@@ -20,6 +20,16 @@ class LinkedCodeMismatch(FlowError):
     """Nunca autoriza mídia; exige revisão do vínculo."""
 
 
+def presence_summary(state) -> str:
+    """Resumo seguro da presença para o diagnóstico (nome/código do app aberto; nunca imagem nem token)."""
+    if state is None:
+        return 'Presença: indisponível (não foi possível ler o estado do console).'
+    if state.online is not True:
+        return 'Presença: console offline ou em repouso.'
+    app = ' / '.join(str(v) for v in (getattr(state, 'title_name', None), getattr(state, 'title_id', None)) if v)
+    return f'Presença: online com aplicativo aberto ({app}). Feche o jogo no console e repita.' if app         else 'Presença: online.'
+
+
 def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
                      detect=False, screen=None, read_name=None, read_screen=None,
                      sleep=time.sleep, clock=time.monotonic, progress=lambda s: None,
@@ -32,7 +42,8 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
     resuming = bool(not detect and before and before.title_id == expected)
     if (before is None or before.online is not True
             or ((before.title_id or before.title_name) and not resuming)):
-        raise FlowError('Reconhecimento/abertura exige presença online sem aplicativo aberto.')
+        raise FlowError('Reconhecimento/abertura exige presença online sem aplicativo aberto. '
+                        + presence_summary(before))
 
     def home():
         if platform == 'PS5':
