@@ -2,7 +2,7 @@
 :root {
   color-scheme: dark;
   --bg: #0b0918; --bg2: #0e0b1e; --panel: #141127; --panel2: #1a1631; --line: #2c2546; --line2: #3b3060;
-  --text: #f4f0ff; --muted: #a9a2c3; --dim: #7d7699;
+  --text: #f4f0ff; --muted: #a9a2c3; --dim: #a8a6b9;
   --purple: #b13cff; --purple2: #8f2bea; --violet: #c45bff; --cyan: #29d6f0; --blue: #2f8dff; --green: #2fe07c; --red: #ff4b5c; --amber: #ffbf3c;
   --radius: 12px; --header-h: 55px; --sidebar-w: 228px;
   --shadow-neon: 0 0 0 1px rgba(177, 60, 255, .35), 0 0 18px rgba(177, 60, 255, .35);
@@ -576,7 +576,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   border: 1px solid color-mix(in srgb, var(--b) 55%, transparent); background: color-mix(in srgb, var(--b) 14%, #120e25); color: var(--b);
   transition: transform .15s, background .15s, color .15s, box-shadow .15s; }
 .share-ico svg { width: 19px; height: 19px; }
-.share-ico:hover, .share-ico:focus-visible { transform: translateY(-2px); background: var(--b); color: #fff; box-shadow: 0 0 16px color-mix(in srgb, var(--b) 60%, transparent); outline: none; }
+.share-ico:hover, .share-ico:focus-visible { transform: translateY(-2px); background: var(--b); color: #fff; box-shadow: 0 0 16px color-mix(in srgb, var(--b) 60%, transparent); }
 .share-ico.wa { --b: #25d366; } .share-ico.tg { --b: #2aa3e0; } .share-ico.x { --b: #e7e3f6; } .share-ico.x:hover { color: #0b0918; }
 .share-ico.fb { --b: #4a7dff; } .share-ico.native { --b: #c45bff; } .share-ico.link { --b: #29d6f0; } .share-ico.link.done { --b: #2fe07c; }
 

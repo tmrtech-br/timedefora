@@ -10,7 +10,7 @@
 :root {
   color-scheme: dark;
   --bg: #0b0918; --panel: #141127; --panel2: #1a1631; --line: #2c2546; --line2: #3b3060;
-  --text: #f4f0ff; --muted: #a9a2c3; --dim: #8a83a6;
+  --text: #f4f0ff; --muted: #a9a2c3; --dim: #a8a6b9;
   --purple: #b13cff; --purple2: #8f2bea; --cyan: #29d6f0; --green: #2fe07c; --red: #ff4b5c; --amber: #ffbf3c;
   --radius: 12px;
 }
@@ -100,14 +100,6 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .gcols .grupo { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .cview .cvazio { padding: 22px 18px; }
 
-/* menu lateral */
-.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: stretch; min-height: 0; }
-.side { position: sticky; top: 14px; align-self: start; max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
-.nav-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 13.5px; }
-.nav-item:hover { background: rgba(255, 255, 255, .07); }
-.nav-item[aria-current='page'] { background: rgba(177, 60, 255, .24); font-weight: 600; }
-.nav-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-item .mini { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .combo { position: relative; max-width: 560px; }
 .combo input { width: 100%; height: 42px; padding: 0 40px 0 14px; border-radius: 10px; border: 1px solid var(--line2); background: #0e0b1e; color: var(--text); font: inherit; font-size: 14px; }
 .combo input:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
