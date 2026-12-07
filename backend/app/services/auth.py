@@ -12,7 +12,7 @@ from ..core.db import audit_event, get_pool, insert, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, unprocessable
 from ..core.usernames import username_problem
-from . import notifications
+from . import notifications, deletion_email
 
 CODE_TTL = timedelta(minutes=10)
 RESEND_COOLDOWN = timedelta(seconds=60)
@@ -30,6 +30,8 @@ def _norm_email(e: str) -> str:
 
 
 def create_session(conn, user_id: str, ip: str, ua: str, mfa_verified: bool = False) -> str:
+    if not conn.execute("select 1 from users where id=%s and deleted_at is null and status not in ('deleted','suspended') for share", (user_id,)).fetchone():
+        raise AppError(401, 'invalid_credentials', 'Não foi possível autenticar a conta.')
     token = security.new_token()
     insert(conn, 'auth_sessions', {
         'user_id': user_id, 'token_hash': security.sha256(token), 'ip': ip, 'user_agent': (ua or '')[:300],
@@ -84,6 +86,7 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
     security.rate_limit(f'register:{ip}', 10, 3600)
     pw_hash = security.hash_password(pw)
     with tx() as conn:
+        deletion_email.assert_available(conn, email)
         if conn.execute('select 1 from users where lower(username)=lower(%s)', (username,)).fetchone():
             raise conflict('username_taken', 'Este nome de usuário já está em uso.', fields={'username': 'Indisponível.'})
         if conn.execute('select 1 from users where lower(email)=%s and deleted_at is null', (email,)).fetchone():
@@ -168,7 +171,7 @@ def login(email: str, password: str, ip: str, ua: str) -> tuple[dict, str, bool]
             fails = user['failed_login_count'] + 1
             conn.execute('update users set failed_login_count=%s, locked_until=%s where id=%s',
                          (fails if fails < MAX_FAILED_LOGINS else 0, n + LOCK_TIME if fails >= MAX_FAILED_LOGINS else None, user['id']))
-        elif user['status'] == 'suspended':
+        elif user['status'] in ('suspended', 'deleted'):
             pass
         else:
             conn.execute('update users set failed_login_count=0, locked_until=null, last_login_at=%s where id=%s', (n, user['id']))
@@ -206,7 +209,7 @@ def forgot_password(email: str, ip: str) -> None:
     email_n = (email or '').strip().lower()
     security.rate_limit(f'forgot-email:{email_n}', 3, 3600)
     with tx() as conn:
-        user = conn.execute("select id from users where lower(email)=%s and deleted_at is null and status<>'suspended'",
+        user = conn.execute("select id from users where lower(email)=%s and deleted_at is null and status not in ('suspended','deleted')",
                             (email_n,)).fetchone()
         if not user:
             return  # resposta idêntica: não revela existência
@@ -226,7 +229,8 @@ def reset_password(token: str, password: str, password_confirm: str) -> None:
     n = timeutil.now()
     with tx() as conn:
         row = conn.execute('''select t.*, u.email, u.username from password_reset_tokens t join users u on u.id=t.user_id
-                              where t.token_hash=%s for update''', (security.sha256(token or ''),)).fetchone()
+                              where t.token_hash=%s and u.deleted_at is null and u.status not in ('deleted','suspended')
+                              for update''', (security.sha256(token or ''),)).fetchone()
         if not row or row['used_at'] or row['invalidated_at'] or row['expires_at'] <= n:
             raise bad_request('invalid_token', 'Link inválido ou expirado. Solicite uma nova recuperação.')
         probs = security.password_problems(password, row['email'], row['username'])

@@ -52,6 +52,9 @@ class Settings:
     db_heartbeat_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_HEARTBEAT_POOL_MAX_SIZE', '2'))))
     # Chave usada para HMAC de códigos e criptografia AES-GCM de segredos (32+ bytes, base64 ou texto).
     secret_key: str = field(default_factory=lambda: os.getenv('APP_SECRET_KEY', ''))
+    # Chaves dedicadas: manter versões antigas enquanto existirem bloqueios nessa versão.
+    deletion_email_hmac_keys: str = field(default_factory=lambda: os.getenv('DELETION_EMAIL_HMAC_KEYS', ''), repr=False)
+    deletion_email_hmac_version: str = field(default_factory=lambda: os.getenv('DELETION_EMAIL_HMAC_VERSION', 'v1'))
     frontend_url: str = field(default_factory=lambda: os.getenv('FRONTEND_URL', 'http://localhost:3000'))
     api_public_url: str = field(default_factory=lambda: os.getenv('API_PUBLIC_URL', 'http://localhost:8000'))
     cors_origins: list[str] = field(default_factory=lambda: [o.strip() for o in os.getenv('CORS_ORIGINS', 'http://localhost:3000').split(',') if o.strip()])

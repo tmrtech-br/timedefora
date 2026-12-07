@@ -191,8 +191,10 @@ def test_lgpd_exportacao_sem_segredos_e_solicitacao(freeze):
     data = api.get('/me/export').json()
     flat = str(data)
     assert 'argon2' not in flat and 'password_hash' not in flat
-    assert api.post('/me/data-requests', json={'request_type': 'deletion', 'details': 'Quero excluir'}).status_code == 201
-    assert api.post('/me/data-requests', json={'request_type': 'deletion'}).status_code == 409
+    # Pedidos não destrutivos mantêm o contrato; exclusão agora exige prova do titular.
+    assert api.post('/me/data-requests', json={'request_type': 'access', 'details': 'Meus dados'}).status_code == 201
+    assert api.post('/me/data-requests', json={'request_type': 'access'}).status_code == 409
+    assert api.post('/me/data-requests', json={'request_type': 'deletion'}).status_code == 400
 
 
 def test_auditoria_registra_insert_update_delete_com_ator_e_mascara(freeze):

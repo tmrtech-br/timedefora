@@ -18,7 +18,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, current_user, optional_user
 from ..core.errors import bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, owners
+from ..services import auth, owners, account_deletion
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -475,6 +475,10 @@ def export(p: Principal = Depends(current_user)):
 class DataRequestIn(BaseModel):
     request_type: str
     details: str = Field(default='', max_length=2000)
+    current_password: str = Field(default='', max_length=128)
+    mfa_code: str = Field(default='', max_length=20)
+    confirmed: bool = False
+    idempotency_key: uuid.UUID | None = None
 
 
 @router.get('/data-requests')
@@ -484,15 +488,44 @@ def data_requests(p: Principal = Depends(current_user)):
 
 
 @router.post('/data-requests', status_code=201)
-def create_data_request(body: DataRequestIn, p: Principal = Depends(current_user)):
+def create_data_request(body: DataRequestIn, response: Response, p: Principal = Depends(current_user)):
     if body.request_type not in ('access', 'rectification', 'deletion', 'portability', 'consent_revocation'):
         raise unprocessable('validation_error', 'Tipo de solicitação inválido.')
+    if body.request_type == 'deletion':
+        if body.idempotency_key is None:
+            raise bad_request('deletion_confirmation_required', 'Para excluir sua conta, confirme senha e MFA na opção Excluir minha conta do perfil.')
+        result = account_deletion.request_deletion(p.user_id, body.current_password, body.mfa_code,
+            body.confirmed, body.idempotency_key, origin='data_requests')
+        response.status_code = 202
+        clear_session_cookies(response)
+        return result
     with tx() as conn:
         if one(conn, "select 1 from data_subject_requests where user_id=%s and request_type=%s and status in ('open','in_progress')",
                (p.user_id, body.request_type)):
             raise conflict('request_open', 'Já existe uma solicitação deste tipo em andamento.')
         row = insert(conn, 'data_subject_requests', {'user_id': p.user_id, 'request_type': body.request_type, 'details': body.details})
     return jsonable(row)
+
+
+class DeletionIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    current_password: str = Field(default='', max_length=128)
+    mfa_code: str = Field(default='', max_length=20)
+    confirmed: bool = False
+    idempotency_key: uuid.UUID
+
+
+@router.get('/deletion-eligibility')
+def deletion_eligibility(p: Principal = Depends(current_user)):
+    return account_deletion.eligibility(p.user_id)
+
+
+@router.post('/deletion', status_code=202)
+def delete_my_account(body: DeletionIn, response: Response, p: Principal = Depends(current_user)):
+    result = account_deletion.request_deletion(p.user_id, body.current_password, body.mfa_code,
+        body.confirmed, body.idempotency_key)
+    clear_session_cookies(response)
+    return result
 
 
 class OwnerInterestIn(BaseModel):

@@ -19,7 +19,7 @@ from ..core import security, timeutil
 from ..core.db import insert, tx
 from ..core.errors import AppError
 from ..core.usernames import username_problem
-from . import auth
+from . import auth, deletion_email
 from .settings_store import get_settings
 
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
@@ -81,10 +81,14 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
         info = info.json()
     except (httpx.HTTPError, KeyError, ValueError):
         raise AppError(502, 'google_error', 'Não foi possível concluir o login com Google.')
-    sub, email = info.get('sub'), (info.get('email') or '').lower()
+    sub, email = info.get('sub'), deletion_email.normalize(info.get('email'))
     if not sub or not email or not info.get('email_verified'):
         raise AppError(400, 'google_email_unverified', 'A conta Google precisa ter e-mail verificado.')
     with tx(actor_id=str(st['user_id']) if st['user_id'] else None) as conn:
+        deletion_email.assert_available(conn, email)
+        if st['user_id'] and not conn.execute("""select 1 from users where id=%s and deleted_at is null
+                and status not in ('deleted','suspended') for share""", (st['user_id'],)).fetchone():
+            raise AppError(401, 'invalid_state', 'Sessão de login expirada. Tente novamente.')
         linked = conn.execute("""select l.user_id from linked_accounts l join users u on u.id=l.user_id
                                  where l.provider='google' and l.provider_subject=%s and l.unlinked_at is null
                                  and u.deleted_at is null""", (sub,)).fetchone()
@@ -99,7 +103,7 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
         if linked:
             user_id = str(linked['user_id'])
             u = conn.execute('select status from users where id=%s', (user_id,)).fetchone()
-            if u['status'] == 'suspended':
+            if u['status'] in ('suspended', 'deleted'):
                 return {'redirect': '/entrar?erro=conta_suspensa'}
         else:
             if conn.execute('select 1 from users where lower(email)=%s and deleted_at is null', (email,)).fetchone():

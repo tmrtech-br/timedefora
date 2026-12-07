@@ -1,4 +1,5 @@
 """Avaliação da partida: 1 a 5 estrelas e comentário opcional, uma por sessão, visível para a equipe."""
+from uuid import uuid4
 from app import worker
 from app.core.db import one, tx
 
@@ -112,11 +113,10 @@ def test_dados_do_jogador_exportam_e_anonimizam_a_avaliacao(world, freeze):
     send(api, sid, 3, comment='Meu telefone é 85 99999-0000.')
     assert api.get('/me/export').json()['avaliacoes'][0]['rating'] == 3
 
-    asked = api.post('/me/data-requests', json={'request_type': 'deletion', 'details': ''}).json()
-    staff, _ = admin_api('lgpd')
-    done = staff.post(f"/admin/data-requests/{asked['id']}/resolve", json={'status': 'completed', 'resolution': 'Conta excluída.'})
+    done = api.post('/me/deletion', json={'current_password': 'SenhaForte123',
+        'confirmed': True, 'idempotency_key': str(uuid4())})
 
-    assert done.status_code == 200, done.text
+    assert done.status_code == 202, done.text
     with tx() as conn:
         row = one(conn, 'select rating, comment from session_feedback where session_id=%s', (sid,))
     assert (row['rating'], row['comment']) == (3, '')

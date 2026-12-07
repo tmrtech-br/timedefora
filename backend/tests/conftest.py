@@ -16,6 +16,7 @@ if TEST_NOW.utcoffset() != timedelta(0):
     raise ValueError('TEST_CLOCK_UTC deve conter uma data/hora com fuso UTC explícito')
 os.environ['DATABASE_URL'] = TEST_DB
 os.environ.setdefault('APP_SECRET_KEY', 'test-secret-key-for-automated-tests-000000')
+os.environ.setdefault('DELETION_EMAIL_HMAC_KEYS', '{"v1":"dedicated-deletion-key-for-tests-0105"}')
 os.environ['RUN_WORKER'] = 'false'
 os.environ['PAYMENT_PROVIDER'] = 'simulated'
 os.environ['EMAIL_PROVIDER'] = 'dev'
@@ -75,6 +76,9 @@ BUSINESS_TABLES = ['operational_leases', 'session_events', 'session_input_tokens
                    'password_reset_tokens', 'email_verification_codes', 'auth_sessions', 'role_assignments',
                    'notification_preferences', 'users', 'rate_limit_buckets', 'global_settings', 'physical_console_devices',
                    'ai_provider_config', 'turn_reports', 'turn_session_usage', 'turn_usage']
+
+
+BUSINESS_TABLES += ['account_deletion_outbox', 'deletion_idempotency', 'deleted_email_blocks', 'deleted_email_key_versions']
 
 
 @pytest.fixture(autouse=True)

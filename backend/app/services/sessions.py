@@ -212,7 +212,9 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
 def _token_session(conn, session_id, token: str, *, recovery=False) -> dict:
     n = timeutil.now()
     t = conn.execute("""select t.*, s.status s_status, s.contract_ends_at from session_input_tokens t
-                        join game_sessions s on s.id=t.session_id where t.token_hash=%s""", (security.sha256(token or ''),)).fetchone()
+                        join game_sessions s on s.id=t.session_id
+                        join users u on u.id=t.user_id where t.token_hash=%s
+                        and u.deleted_at is null and u.status not in ('deleted','suspended')""", (security.sha256(token or ''),)).fetchone()
     if not t or str(t['session_id']) != str(session_id):
         raise forbidden('Token de controle inválido.', code='invalid_input_token')
     s = conn.execute('select * from game_sessions where id=%s', (session_id,)).fetchone()

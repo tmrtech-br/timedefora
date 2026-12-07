@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { Camera } from 'lucide-react';
 import GoogleButton from '@/components/GoogleButton';
 import PasswordForm from '@/components/PasswordForm';
+import AccountDeletion from '@/components/AccountDeletion';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
@@ -129,6 +130,7 @@ function Perfil() {
       {passwordOpen && <Modal title={passwordTitle} onClose={() => setPasswordOpen(false)} allowEscape compact>
         <PasswordForm hasPassword={me.has_password} onChanged={refresh} className={styles.form} />
       </Modal>}
+      <AccountDeletion onDefinePassword={() => setPasswordOpen(true)} />
       {confirmation}
     </div>
   );

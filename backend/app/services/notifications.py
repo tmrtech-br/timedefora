@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..core import timeutil
-from ..core.db import get_pool
+from ..core.db import get_pool, tx
 from .email_provider import EmailSendError, send_email
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
@@ -42,7 +42,7 @@ def notify(conn, user_id: str, event: str, variables: dict, dedupe: str, link: s
     """Enfileira notificação. Idempotente por dedupe (evento+entidade+canal)."""
     template = template or event
     user = conn.execute('select id, email, full_name, username, status from users where id=%s', (user_id,)).fetchone()
-    if not user:
+    if not user or user['status'] == 'deleted':
         return
     prefs = conn.execute('select * from notification_preferences where user_id=%s', (user_id,)).fetchone() or {}
     base = {'nome_usuario': user['username'], 'site': settings.frontend_url, **variables}
@@ -72,15 +72,14 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
     """Envia e-mails pendentes com retry exponencial. Chamado pelo worker (e logo após eventos urgentes)."""
     sent = failed = 0
     pool = get_pool()
-    with pool.connection() as conn:
-        with conn.transaction():
-            q = ("select * from notification_deliveries where status in ('pending','failed') and attempts < max_attempts "
-                 "and next_attempt_at <= %s " + ("and id=%s " if only_id else '') +
-                 "order by next_attempt_at limit %s for update skip locked")
-            params = (timeutil.now(), only_id, limit) if only_id else (timeutil.now(), limit)
-            rows = conn.execute(q, params).fetchall()
-            for r in rows:
-                conn.execute("update notification_deliveries set status='sending', attempts=attempts+1 where id=%s", (r['id'],))
+    with tx() as conn:
+        q = ("select * from notification_deliveries where status in ('pending','failed') and attempts < max_attempts "
+             "and next_attempt_at <= %s " + ("and id=%s " if only_id else '') +
+             "order by next_attempt_at limit %s for update skip locked")
+        params = (timeutil.now(), only_id, limit) if only_id else (timeutil.now(), limit)
+        rows = conn.execute(q, params).fetchall()
+        for r in rows:
+            conn.execute("update notification_deliveries set status='sending', attempts=attempts+1 where id=%s", (r['id'],))
     for r in rows:
         with pool.connection() as conn:
             t = _template(conn, r['template_code'], 'email')

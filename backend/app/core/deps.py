@@ -62,7 +62,7 @@ def load_principal(token: str | None) -> Principal | None:
                from auth_sessions s join users u on u.id=s.user_id
                where s.token_hash=%s and s.revoked_at is null and s.expires_at > %s and u.deleted_at is null""",
             (sha256(token), timeutil.now())).fetchone()
-        if not row or row['status'] == 'suspended':
+        if not row or row['status'] in ('suspended', 'deleted'):
             return None
         if (timeutil.now() - row['last_seen_at']).total_seconds() > 300:
             conn.execute('update auth_sessions set last_seen_at=%s where id=%s', (timeutil.now(), row['sid']))

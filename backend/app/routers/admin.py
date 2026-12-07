@@ -2496,11 +2496,10 @@ def delete_user(uid: uuid.UUID, body: DeleteIn, p: Principal = Depends(SUPER)):
                   and a.revoked_at is null and r.code=any(%s)
             ''', (uid, levels)):
                 raise conflict('last_admin', 'A conta é a última com este nível de administração.')
-        if one(conn, '''
-            select 1 from reservations where status in ('pending_payment','confirmed','active')
-            and (user_id=%s or owner_user_id=%s)
-        ''', (uid, uid)) or one(conn, 'select 1 from consoles where owner_user_id=%s and is_published', (uid,)):
-            raise conflict('user_in_use', 'Resolva as reservas em andamento e despublique os consoles da conta.')
+        from ..services.account_deletion import impediments
+        blocks = impediments(conn, str(uid))
+        if blocks:
+            raise conflict('user_in_use', 'Resolva as pendências antes do desligamento administrativo.', impediments=blocks)
         conn.execute("update users set deleted_at=%s, status='suspended', suspended_reason=%s where id=%s",
                      (timeutil.now(), body.reason, uid))
         conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='deleted' where user_id=%s and revoked_at is null",
@@ -2909,23 +2908,8 @@ class DataResolveIn(BaseModel):
 def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADMIN)):
     if body.status not in ('in_progress', 'completed', 'rejected'):
         raise unprocessable('validation_error', 'Status inválido.')
-    with tx() as conn:
-        d = one(conn, 'select * from data_subject_requests where id=%s for update', (did,))
-        if not d:
-            raise not_found()
-        if d['request_type'] == 'deletion' and body.status == 'completed':
-            # Anonimização: mantém registros financeiros exigidos por lei, remove dados pessoais identificáveis.
-            # sem hífen: o banco só aceita letras, números, _ e . no nome de usuário
-            anon = f"removido_{str(d['user_id'])[:8]}"
-            conn.execute('''update users set full_name='Usuário removido', username=%s, email=%s, password_hash=null, avatar_url=null,
-                            status='deleted', deleted_at=%s where id=%s''', (anon, f'{anon}@removido.invalid', timeutil.now(), d['user_id']))
-            conn.execute("update auth_sessions set revoked_at=%s, revoked_reason='account_deleted' where user_id=%s and revoked_at is null", (timeutil.now(), d['user_id']))
-            conn.execute('update linked_accounts set unlinked_at=%s where user_id=%s and unlinked_at is null', (timeutil.now(), d['user_id']))
-            conn.execute("update session_feedback set comment='' where user_id=%s", (d['user_id'],))   # texto livre pode identificar
-            support_attachments.purge_user_attachments(conn, str(d['user_id']), timeutil.now())
-        conn.execute('update data_subject_requests set status=%s, resolution=%s, resolved_by=%s, resolved_at=%s where id=%s',
-                     (body.status, body.resolution, p.user_id, timeutil.now() if body.status != 'in_progress' else None, did))
-    return {'ok': True}
+    from ..services.account_deletion import resolve_request
+    return resolve_request(did, body.status, body.resolution, p.user_id)
 
 
 CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
