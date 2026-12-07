@@ -1,0 +1,34 @@
+'use client';
+import { Clock } from 'lucide-react';
+import { duration } from '@/lib/format';
+import { sessionClockUrgency } from '@/lib/sessionClock';
+
+type SessionClockProps = {
+  secondsLeft: number;
+  ended: boolean;
+};
+
+/** Relógio da sessão de jogo com destaque visual progressivo conforme o tempo restante. */
+export default function SessionClock({ secondsLeft, ended }: SessionClockProps) {
+  const urgency = sessionClockUrgency(secondsLeft, ended);
+  const formatted = duration(secondsLeft);
+
+  return (
+    <div
+      className={`session-clock session-clock--${urgency}`}
+      data-testid="session-clock"
+      data-urgency={urgency}
+      role="timer"
+      aria-live="polite"
+      aria-label={ended ? `Sessão encerrada (${formatted})` : `Tempo restante: ${formatted}`}
+    >
+      <span className="session-clock-icon" aria-hidden="true">
+        <Clock size={18} />
+      </span>
+      <div className="session-clock-body">
+        <span className="session-clock-label">{ended ? 'Sessão encerrada' : 'Tempo restante'}</span>
+        <span className="session-clock-time">{formatted}</span>
+      </div>
+    </div>
+  );
+}

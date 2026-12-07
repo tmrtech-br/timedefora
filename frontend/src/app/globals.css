@@ -231,7 +231,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; }
 .btn.block { width: 100%; }
 .recovery-panel { min-width: 0; overflow-wrap: anywhere; }
-.recovery-panel .btn { width: 100%; min-width: 0; height: auto; min-height: 44px; padding: 10px 16px; justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.recovery-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.recovery-panel .btn { width: auto; max-width: 100%; min-width: 0; height: auto; min-height: 34px; padding: 6px 14px; font-size: 13px; justify-content: center; text-align: center; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .recovery-panel .btn svg { flex-shrink: 0; }
 .recovery-panel .btn > span { min-width: 0; overflow-wrap: anywhere; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #d9d3ec; }
@@ -404,6 +405,9 @@ html:has(.modal-shell[open]) { overflow: hidden; }
 @media (max-width: 480px) {
   .waiting-grid .card, .recovery-panel { padding: 14px; }
   .kv { gap: 6px 12px; }
+  .session-clock { padding: 7px 12px; gap: 8px; }
+  .session-clock-icon { width: 30px; height: 30px; }
+  .session-clock-time { font-size: 22px; }
 }
 /* Reduzir movimento: some o que se desloca, mas fica o retorno de que algo está acontecendo.
    O indicador de carregamento continua girando (mais devagar) e mudanças de cor e opacidade seguem suaves. */
@@ -666,6 +670,30 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .session-over h2 { margin: 0; } .session-over p { margin: 0; max-width: 560px; } .session-over > svg { color: var(--violet); }
 .countdown.urgent { color: var(--amber); animation: pulse-urgent 1s ease-in-out infinite; }
 @keyframes pulse-urgent { 50% { opacity: .55; } }
+.session-clock {
+  --clock-color: var(--purple);
+  display: inline-flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; padding: 8px 14px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--clock-color) 48%, var(--line2));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--clock-color) 14%, var(--panel2)), rgba(11, 9, 24, .92));
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .35), 0 0 18px color-mix(in srgb, var(--clock-color) 22%, transparent), inset 0 1px 0 rgba(255, 255, 255, .07);
+  color: var(--clock-color);
+  transition: color .25s ease, border-color .25s ease, box-shadow .25s ease, background .25s ease;
+}
+.session-clock--warn { --clock-color: var(--amber); }
+.session-clock--critical { --clock-color: var(--red); animation: pulse-urgent 1s ease-in-out infinite; }
+.session-clock--ended { --clock-color: var(--muted); box-shadow: 0 4px 14px rgba(0, 0, 0, .25); }
+.session-clock-icon {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+  background: color-mix(in srgb, var(--clock-color) 16%, rgba(11, 9, 24, .8));
+  border: 1px solid color-mix(in srgb, var(--clock-color) 38%, transparent);
+  color: var(--clock-color);
+}
+.session-clock-body { display: flex; flex-direction: column; min-width: 0; line-height: 1.1; }
+.session-clock-label { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.session-clock-time {
+  font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .04em;
+  color: var(--clock-color); text-shadow: 0 0 14px color-mix(in srgb, var(--clock-color) 42%, transparent);
+}
 .mouse-hint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 5px 12px; border-radius: 999px; font-size: 12px;
   background: rgba(10, 8, 22, .72); color: #e6e0ff; pointer-events: none; white-space: nowrap; }
 .cv-title { font-size: 18px; font-weight: 700; color: #fff; }
