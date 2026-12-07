@@ -100,6 +100,15 @@ def test_diagnostics_reach_agent_file_without_unknown_ocr_text(tmp_path):
         resume_skipped('tela_nao_reconhecida', focus='Novidades', expected='Far Cry 5')
         resume_skipped('tela_nao_reconhecida', focus='Perfil Pessoa Teste email@example.test', expected='Far Cry 5')
         handler.flush()
+        # O log pode estar em fila (BUG-0101): espera as duas linhas chegarem ao arquivo.
+        import time
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            handler.flush()
+            text = (tmp_path / 'agent.log').read_text(encoding='utf-8')
+            if text.count('reason=tela_nao_reconhecida') >= 2:
+                break
+            time.sleep(0.05)
         text = (tmp_path / 'agent.log').read_text(encoding='utf-8')
         assert 'reason=tela_nao_reconhecida focus=novidades' in text
         assert 'focus=nao_reconhecido' in text
