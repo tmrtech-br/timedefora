@@ -410,3 +410,51 @@ def test_observe_first_sight_of_stopped_service_is_not_an_event(monkeypatch):
     monkeypatch.setattr(services, '_history', {})
     assert services.observe('y', None, now=5)['ultimo'] is None
     assert services.observe('y', None, now=9)['ultimo'] is None
+
+
+# --- MEL-0115: abertura maximizada, ícone da marca e alinhamento do Registro -----------------------------------
+def test_open_window_starts_maximized(monkeypatch):
+    from pathlib import Path
+    launched = []
+    monkeypatch.setattr(Path, 'is_file', lambda self: self.name in ('msedge.exe', 'chrome.exe'))
+    monkeypatch.setattr(server.subprocess, 'Popen', lambda cmd, **kw: launched.append(cmd))
+    server.open_window('http://127.0.0.1:8770/?t=teste')
+    assert len(launched) == 1
+    assert '--app=http://127.0.0.1:8770/?t=teste' in launched[0]
+    assert '--start-maximized' in launched[0]
+    assert not any(a.startswith('--window-size') for a in launched[0])
+
+
+def test_server_serves_logo_and_favicon(painel, tmp_path, monkeypatch):
+    ok = {'Cookie': 'painel=tok-de-teste'}
+    status, body, headers = _get(painel, '/logo.svg', ok)
+    assert status == 200 and 'image/svg+xml' in headers['Content-Type'] and b'#d75bff' in body
+    # Sem painel.ico gerado ainda, /favicon.ico devolve o SVG de fallback; com painel.ico, devolve ICO.
+    assets = tmp_path / 'assets'
+    assets.mkdir()
+    (assets / 'logo.svg').write_bytes(body)
+    monkeypatch.setattr(server, 'ASSETS', assets)
+    assert _get(painel, '/favicon.ico', ok)[0] == 200
+    (assets / 'painel.ico').write_bytes(b'\x00\x00\x01\x00\x01\x00')
+    st_ico, b_ico, h_ico = _get(painel, '/favicon.ico', ok)
+    assert st_ico == 200 and h_ico['Content-Type'] == 'image/x-icon' and b_ico.startswith(b'\x00\x00\x01\x00')
+
+
+def test_index_html_has_brand_icon_and_maximized_logs_layout():
+    from pathlib import Path
+    html = (Path(server.__file__).parent / 'static' / 'index.html').read_text(encoding='utf-8')
+    assert 'href="/favicon.ico"' in html and 'href="/logo.svg"' in html
+    assert 'min-height: 100vh' in html
+    assert '#vista-geral { grid-template-rows: auto auto auto minmax(240px, 1fr);' in html
+    assert '.logs {' in html and 'height: 100%;' in html
+
+
+def test_gerar_icone_painel_creates_multisize_ico(tmp_path):
+    import struct
+    import gerar_icone_painel as gip
+    assert gip.SIZES == [16, 24, 32, 48, 64, 128, 256]
+    pytest.importorskip('PIL')
+    out = gip.gerar_icone(tmp_path / 'painel.ico')
+    data = out.read_bytes()
+    reserved, img_type, count = struct.unpack('<HHH', data[:6])
+    assert (reserved, img_type, count) == (0, 1, len(gip.SIZES))
