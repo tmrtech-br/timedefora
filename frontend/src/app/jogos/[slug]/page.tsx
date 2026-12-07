@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import NotFoundView from '@/components/NotFoundView';
 import DateFilter from '@/components/DateFilter';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -146,6 +147,7 @@ export default function GamePage() {
     await (fav ? del(`/me/favorites/${g!.id}`) : put(`/me/favorites/${g!.id}`));
     setFav(!fav);
   }
+  if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!g || g.slug !== slug && !!g.slug) return <div className="stack">
     {preview?.slug === slug && <section className="card stack">
