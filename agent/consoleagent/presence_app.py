@@ -327,7 +327,7 @@ class AppPresence(AppClient):
                 self._gate.next_query = max(self._gate.next_query, self._clock() + MIN_INTERVAL)
         return None
 
-    async def _link(self, npsso):
+    async def _link(self, npsso, confirm_identity=None, *, identify_only=False):
         expected = self._remote_account()
         if not isinstance(npsso, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,4096}', npsso):
             raise _Failure('invalid_npsso')
@@ -349,20 +349,31 @@ class AppPresence(AppClient):
                 headers={'Authorization': 'Bearer ' + tokens['access_token']})
             if response.status_code != 200:
                 raise _Failure(f'http_{response.status_code}')
-            account = _encoded_account(_field(response.json(), 'accountId'))
+            profile = response.json()
+            account = _encoded_account(_field(profile, 'accountId'))
+            online = _field(profile, 'onlineId')
+            if not isinstance(online, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{2,15}', online):
+                raise _Failure('invalid_identity')
             if account != expected or self._remote_account() != expected:
                 raise _Failure('account_mismatch')
+            identity = {'account_id': _decimal_account(account), 'online_id': online}
+            if identify_only:
+                return identity, tokens
+            if confirm_identity is None or confirm_identity(identity) is not True:
+                raise _Failure('identity_confirmation_required')
+            if self._remote_account() != expected:
+                raise _Failure('account_mismatch')
             self.store.upsert(self.record_id, 'PS App', account_id=account, status='linked',
-                              online_id='', last_error='', **tokens)
+                              online_id=online, last_error='', **tokens)
 
-    def link(self, npsso) -> bool:
+    def link(self, npsso, *, confirm_identity=None) -> bool:
         with self._gate.lock:
             if self._clock() < self._gate.blocked_until:
                 self._fail('cooldown')
                 return False
             try:
                 with self._vault_lock():
-                    asyncio.run(self._link(npsso))
+                    asyncio.run(self._link(npsso, confirm_identity))
                 self.unavailable_reason = ''
                 return True
             except _Failure as error:
@@ -428,7 +439,11 @@ def main(argv=None):
                     warnings.simplefilter('error', getpass.GetPassWarning)
                     npsso = getpass.getpass('NPSSO (entrada oculta): ')
             try:
-                ok = presence.link(npsso)
+                def confirm(identity):
+                    return input('Confirme a identidade PlayStation '
+                                 + identity['online_id'] + ' / ' + identity['account_id']
+                                 + ' (digite SIM): ') == 'SIM'
+                ok = presence.link(npsso, confirm_identity=confirm)
             finally:
                 del npsso
         print('ok' if ok else presence.unavailable_reason)

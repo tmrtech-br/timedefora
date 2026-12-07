@@ -90,6 +90,7 @@ def test_unknown_player_error_never_exposes_raw_details():
 
 
 def test_reservation_end_terminates_even_while_agent_cleanup_is_pending(monkeypatch):
+    from app.services import psapp_flow
     now = datetime(2026, 12, 4, tzinfo=timezone.utc)
     r = dict(id='reservation', console_id='console', status='confirmed', starts_at=now-timedelta(minutes=1), ends_at=now)
     p = dict(id='prep', status='pending', last_message='PS5: tela não reconhecida')
@@ -100,8 +101,11 @@ def test_reservation_end_terminates_even_while_agent_cleanup_is_pending(monkeypa
     monkeypatch.setattr(preparation, 'grace', lambda *a: timedelta(minutes=3))
     fail = Mock()
     monkeypatch.setattr(preparation, '_fail', fail)
+    link_guard = Mock(side_effect=AssertionError('Reserva encerrada deve terminar antes da admissão PS App'))
+    monkeypatch.setattr(psapp_flow, 'require_console_link', link_guard)
     assert preparation._claim(conn, r['id'], now) == 'failed'
     fail.assert_called_once()
+    link_guard.assert_not_called()
 
 
 def test_late_success_never_extends_ended_reservation(monkeypatch):
