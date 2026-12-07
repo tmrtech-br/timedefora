@@ -183,11 +183,12 @@ def make_video_track(get_frame: Callable[[], object], max_width: int = 1280, fps
                 return src, True
             started = time.perf_counter() if diagnostics is not None else None
             arr = src
-            if arr.shape[1] > self.max_width:            # reduz por amostragem (barato) até caber na largura máxima
-                step = -(-arr.shape[1] // self.max_width)
-                arr = arr[::step, ::step]
             arr = np.ascontiguousarray(arr[: arr.shape[0] // 2 * 2, : arr.shape[1] // 2 * 2])   # yuv420 exige dimensões pares
             result = av.VideoFrame.from_ndarray(arr, format='rgb24')
+            if result.width > self.max_width:
+                result = result.reformat(width=self.max_width,
+                                         height=round(result.height * self.max_width / result.width) // 2 * 2,
+                                         interpolation='AREA')
             if diagnostics is not None:
                 diagnostics.timing('scale', time.perf_counter() - started)
             return result, True
