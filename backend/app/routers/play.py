@@ -209,6 +209,7 @@ def get_reservation(rid: uuid.UUID, p: Principal = Depends(current_user)):
             cp = {**cp, 'body': legal.render(conn, cp['body'])}
         v['cancellation_policy'] = jsonable(cp)
         v['connection_policy'] = jsonable(legal.checkout_connection_policy(conn))
+        v['refund_min_minutes'] = int(get_settings(conn)['cancel_full_refund_min_minutes_before'])
         return v
 
 

@@ -36,6 +36,7 @@ function Checkout() {
   const router = useRouter();
   const { data: r, error, reload } = useApi<Reservation & {
     connection_policy?: { title: string; body: string; version: string } | null;
+    refund_min_minutes?: number;
   }>(`/reservations/${id}`, 5000);
   const now = useServerClock(r?.server_time);
   const [busy, setBusy] = useState(false);
@@ -149,6 +150,7 @@ function Checkout() {
             )}
             {waiting && (
               <p className={`small muted ${styles.accept}`}>
+                {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso é integral. Depois disso, a equipe analisa o caso.<br /></>}
                 Ao pagar, você aceita a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
                 {r.connection_policy ? ' e os requisitos de conexão abaixo' : ''}.
               </p>

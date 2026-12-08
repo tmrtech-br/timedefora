@@ -26,6 +26,7 @@ def test_pede_uma_vez_e_de_novo_quando_a_versao_muda(world, freeze):
     assert accepted(api, slug) is False
     rid = reserve(api, world, 10).json()['id']
     assert len(rows(rid)) == 1
+    assert api.get(f'/reservations/{rid}').json()['refund_min_minutes'] > 0
     assert accepted(api, slug) is True
     new_version()
     assert accepted(api, slug) is False

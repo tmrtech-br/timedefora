@@ -28,6 +28,7 @@
 .cancel:hover:not(:disabled) { color: var(--red); }
 .cancel:disabled { opacity: .5; cursor: default; }
 .accept { margin: 0; text-align: center; line-height: 1.45; }
+.accept a { font-size: inherit; display: inline; padding: 0; min-height: 0; }
 .terms { min-width: 0; font-size: 13.5px; color: var(--muted); }
 .terms summary { cursor: pointer; color: var(--text); min-height: 32px; }
 .terms h3 { margin: 10px 0 4px; font-size: 13.5px; color: var(--text); }
