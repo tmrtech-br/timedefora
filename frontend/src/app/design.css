@@ -23,7 +23,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .topbar, .sidebar { background: var(--bg2); border-color: var(--line); box-shadow: none; }
 .topbar { justify-content: space-between; padding-inline: var(--page-gutter); }
 .logo { gap: 6px; }
-.logo-icon { color: var(--purple); filter: none; }
+.logo-icon { width: 40px; height: 40px; object-fit: contain; filter: none; }
 .logo-text { font-size: 25px; font-weight: 700; font-style: normal; letter-spacing: -.06em; }
 .top-nav { gap: 4px; padding-left: 0; }
 .top-nav a, .side-links a { color: var(--muted); font-size: 13px; min-height: 42px; }
@@ -181,7 +181,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   .content.pad { padding-block: 24px; }
 }
 @media (max-width: 370px) {
-  .logo-icon { width: 28px; }
+  .logo-icon { width: 30px; height: 30px; }
   .topbar { padding-inline: 12px; }
   .account { gap: 6px; }
   .account .user-chip { padding: 3px; gap: 4px; }
@@ -289,7 +289,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 /* No catalogo o texto de preco fica fora do cartao: cartoes e textos da mesma fileira dividem as mesmas alturas. */
 .games-grid > div:has(> .game-card) { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
 
-.auth-logo { width: 44px; height: 33px; }
+.auth-logo { width: 44px; height: 44px; object-fit: contain; }
 
 /* acao secundaria com cara de link */
 .link-btn { align-self: center; min-height: 36px; padding: 4px 10px; border: 0; background: none; color: var(--purple); font: inherit; font-size: 13.5px; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
