@@ -22,7 +22,7 @@ from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_mi
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, game_offerings, legal, maintenance, notifications, owner_terms
+from . import agent_capacity, game_offerings, maintenance, notifications, owner_terms
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
@@ -561,8 +561,6 @@ def _code() -> str:
 def create_reservation(user, game_id, minutes: int, mode: str, start_at: datetime | None, coupon_code: str | None,
                        accept_policy: bool, console_id=None, ip: str | None = None, conn=None,
                        target_date: date | None = None) -> dict:
-    if legal.terms_pending(conn, user.user_id):
-        raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
     validate_booking_minutes(minutes)
     owner_terms.lock(conn)
     if mode not in ('queue', 'scheduled'):
