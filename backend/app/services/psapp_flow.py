@@ -287,6 +287,17 @@ def require_console_link(conn, console_id, *, existing_session=False):
         raise conflict('psapp_incomplete', 'Conclua o vínculo PlayStation App antes de usar este PS5.')
 
 
+def console_link_ready(conn, console_id) -> bool:
+    """Sem efeitos colaterais: o PS5 pode receber reservas? (BUG-0105; vale só com psapp_link_enabled ligado)."""
+    if get_settings(conn).get('psapp_link_enabled') is not True:
+        return True
+    console = one(conn, '''select p.code, cfg.psn_account_id from consoles c join platforms p on p.id=c.platform_id
+        left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,))
+    if not console or console['code'] != 'PS5':
+        return True
+    return bool(console['psn_account_id']) and _current_identity(conn, console['psn_account_id'])
+
+
 def guard_console_change(conn, console_id):
     if get_settings(conn).get('psapp_link_enabled') is not True:
         return

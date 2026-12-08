@@ -171,7 +171,17 @@ def _claim(conn, reservation_id, n):
         _fail(conn, r, p, _timeout_message(p))
         return 'failed'
     from .psapp_flow import require_console_link
-    require_console_link(conn, r['console_id'])
+    try:
+        require_console_link(conn, r['console_id'])
+    except AppError as exc:
+        if exc.code != 'psapp_incomplete':
+            raise
+        # BUG-0105: sem o vínculo do PlayStation App o preparo nunca roda; falhar já, com a causa, em vez de
+        # deixar o cliente esperando o prazo inteiro e a equipe sem saber o motivo.
+        if p['status'] == 'pending':
+            _fail(conn, r, p, 'Vínculo do PlayStation App incompleto neste PS5. A equipe precisa concluir o '
+                              'vínculo da conta PSN no cadastro do console antes de novas reservas.')
+        return 'failed'
     if conn.execute("""select 1 from game_sessions where console_id in (select public.physical_console_ids(%s)) and agent_cleanup_pending
                        union all select 1 from console_diagnostic_runs where console_id in (select public.physical_console_ids(%s))
                        and status in ('running','cancelling') limit 1""", (r['console_id'], r['console_id'])).fetchone():
