@@ -80,7 +80,8 @@ class Database:
 def inventory():
     db = Database()
     ns = {'timeutil': SimpleNamespace(now=lambda: NOW, local=lambda dt: dt.astimezone(ZoneInfo('America/Fortaleza'))),
-          'disabled_platforms': lambda conn: [], 'owner_terms': owner_terms}
+          'disabled_platforms': lambda conn: [], 'owner_terms': owner_terms,
+          'psapp_flow': SimpleNamespace(console_link_ready=lambda conn, console_id: True)}
     offerings = ROOT / 'services' / 'game_offerings.py'
     if offerings.exists():
         errors = {}

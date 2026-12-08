@@ -22,7 +22,7 @@ from ..core.booking_duration import MINIMUM_BOOKING_MINUTES, validate_booking_mi
 from ..core import timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from . import agent_capacity, game_offerings, maintenance, notifications, owner_terms
+from . import agent_capacity, game_offerings, maintenance, notifications, owner_terms, psapp_flow
 from .settings_store import disabled_platforms, get_settings
 
 OCCUPYING = ('pending_payment', 'confirmed', 'active')
