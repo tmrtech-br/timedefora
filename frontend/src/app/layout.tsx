@@ -13,6 +13,7 @@ import './motion.css';
 import MaintenanceGate from '@/components/MaintenanceGate';
 import AppShell from '@/components/AppShell';
 import ChunkRecovery from '@/components/ChunkRecovery';
+import AiAssistant from '@/components/AiAssistant';
 import { AuthProvider } from '@/lib/auth';
 
 export const metadata: Metadata = {
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <ChunkRecovery />
         <AuthProvider>
           <MaintenanceGate><AppShell>{children}</AppShell></MaintenanceGate>
+          <AiAssistant />
         </AuthProvider>
       </body>
     </html>
