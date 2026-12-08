@@ -171,6 +171,19 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                                            f'Pagamento {new_status} no provedor')
         owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
         audit_event(conn, f'payment.{new_status}', 'payments', p['id'])
+        if r['status'] == 'active':
+            # AUD-0007: a sessão em andamento NÃO é encerrada sozinha; a equipe decide (encerramento forçado existe no admin).
+            audit_event(conn, 'payment.reversed_active_session', 'payments', p['id'],
+                        details={'status': new_status, 'reservation_id': str(r['id'])})
+            preparation.notify_staff(conn, 'staff_incident', {
+                'incidente': f"Pagamento {'estornado' if new_status == 'refunded' else 'contestado (chargeback)'} com sessão em andamento",
+                'detalhe': f"Reserva {r['code']}. A sessão segue até o fim; confira e encerre pelo painel se for fraude."},
+                dedupe=f"payment-reversed-active:{p['id']}", link=f"/admin/sessoes")
+        if new_status == 'charged_back':
+            conn.execute('''update users set booking_blocked_at=%s, booking_block_reason=%s
+                            where id=%s and booking_blocked_at is null''',
+                         (timeutil.now(), 'Chargeback no pagamento da reserva ' + str(r['code']), p['user_id']))
+            audit_event(conn, 'user.booking_blocked', 'users', p['user_id'], reason='chargeback')
     return new_status
 
 

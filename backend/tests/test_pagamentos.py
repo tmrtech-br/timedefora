@@ -5,11 +5,12 @@ import time
 
 import pytest
 
+from app import worker
 from app.config import settings
 from app.core.db import one, tx
 from app.services import payment_providers
 from app.services.payment_providers import ProviderPayment
-from conftest import Api, at, login, make_user, pay, reserve
+from conftest import Api, admin_api, at, login, make_user, pay, reserve
 
 
 def sign(data_id, request_id='req-1', secret='whsec-test', ts=None):
@@ -516,3 +517,30 @@ def test_segundo_pagamento_aprovado_gera_estorno_e_preserva_reserva(world, freez
     assert audit_count == 1
     approved_notifs = [n for n in api.get('/me/notifications').json() if 'Pagamento aprovado' in n['title']]
     assert len(approved_notifs) == 1
+
+
+def test_chargeback_com_sessao_ativa_nao_encerra_avisa_equipe_e_pausa_reservas(world, freeze):
+    from app.services import payments
+
+    freeze(at(2, 8))
+    jogador = make_user('contestou')
+    api = login(jogador)
+    rid = reserve(api, world, 30, mode='scheduled', start_at=at(2, 9)).json()['id']
+    assert pay(api, rid).status_code == 200
+    freeze(at(2, 9, 1))
+    worker.tick()
+    j = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'active'
+        pagamento = one(conn, "select id from payments where reservation_id=%s and status='approved'", (rid,))
+        payments.apply_status(conn, pagamento['id'], 'charged_back', 'webhook')
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (rid,))['status'] == 'active'          # não encerra
+        assert one(conn, 'select status from game_sessions where id=%s', (j['session_id'],))['status'] != 'ended'
+        assert one(conn, "select count(*) n from audit_logs where action='payment.reversed_active_session'", ())['n'] == 1
+        assert one(conn, 'select booking_blocked_at from users where id=%s', (jogador['id'],))['booking_blocked_at'] is not None
+    r = reserve(api, world, 30, mode='scheduled', start_at=at(2, 11))
+    assert r.status_code == 403 and r.json()['code'] == 'booking_blocked'
+    admin, _ = admin_api('chefe_chargeback')
+    assert admin.post(f"/admin/users/{jogador['id']}/booking-block", json={'blocked': False, 'reason': 'analisado'}).status_code == 200
+    assert reserve(api, world, 30, mode='scheduled', start_at=at(2, 11)).status_code != 403
