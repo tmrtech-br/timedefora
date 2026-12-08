@@ -90,6 +90,9 @@ def create_reservation(body: ReservationIn, request: Request, background: Backgr
                        p: Principal = Depends(verified_user)):
     security.rate_limit(f'reserve:{p.user_id}', 20, 600)
     with tx() as conn:
+        blocked = one(conn, 'select booking_blocked_at from users where id=%s', (p.user_id,))
+        if blocked and blocked['booking_blocked_at']:   # AUD-0007: chargeback aguardando análise da equipe
+            raise AppError(403, 'booking_blocked', 'Novas reservas estão pausadas na sua conta. Fale com o suporte.')
         if legal.terms_pending(conn, p.user_id):   # AUD-0012: conta Google sem aceite dos termos
             raise AppError(403, 'terms_required', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.')
         r = scheduling.create_reservation(p, body.game_id, body.minutes, body.mode, body.start_at, body.coupon_code,

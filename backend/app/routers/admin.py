@@ -2525,6 +2525,26 @@ def suspend(uid: uuid.UUID, body: SuspendIn, p: Principal = Depends(ADMIN)):
     return {'ok': True}
 
 
+class BookingBlockIn(BaseModel):
+    blocked: bool
+    reason: str = Field(default='', max_length=300)
+
+
+@router.post('/users/{uid}/booking-block')
+def booking_block(uid: uuid.UUID, body: BookingBlockIn, p: Principal = Depends(ADMIN)):
+    """AUD-0007: libera (ou pausa) novas reservas de um usuário, p.ex. após análise de chargeback."""
+    with tx() as conn:
+        if not one(conn, 'select 1 from users where id=%s', (uid,)):
+            raise not_found('Usuário não encontrado.')
+        if body.blocked:
+            conn.execute('update users set booking_blocked_at=%s, booking_block_reason=%s where id=%s',
+                         (timeutil.now(), body.reason or 'Pausa manual da equipe', uid))
+        else:
+            conn.execute('update users set booking_blocked_at=null, booking_block_reason=null where id=%s', (uid,))
+        audit_event(conn, 'user.booking_blocked' if body.blocked else 'user.booking_unblocked', 'users', uid, reason=body.reason)
+    return {'ok': True}
+
+
 class RoleIn(BaseModel):
     role: str
     grant: bool
