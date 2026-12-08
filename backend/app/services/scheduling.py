@@ -130,9 +130,8 @@ def eligible_consoles(conn, game_id, console_id=None, lock: bool = False) -> lis
         params.append(console_id)
     q += ' order by c.id' + (' for update of c' if lock else '')
     rows = conn.execute(q, params).fetchall()
-    from .psapp_flow import console_link_ready
     # BUG-0105: PS5 sem o vínculo do PlayStation App completo não recebe reservas (o preparo nunca rodaria).
-    rows = [row for row in rows if console_link_ready(conn, row['id'])]
+    rows = [row for row in rows if psapp_flow.console_link_ready(conn, row['id'])]
     if lock and rows:
         ids = {row['id'] for row in rows}
         game_offerings.lock_recognition(conn, ids)
