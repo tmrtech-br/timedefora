@@ -2895,6 +2895,36 @@ def patch_ticket(tid: uuid.UUID, body: dict, p: Principal = Depends(OPERATOR)):
             raise unprocessable('validation_error', 'Status ou prioridade inválidos.')
 
 
+@router.post('/support/tickets/{tid}/ai-draft', status_code=201)
+def support_ai_draft(tid: uuid.UUID, p: Principal = Depends(OPERATOR)):
+    """MEL-0086 fase 3: rascunho de resposta; a equipe revisa e envia (nada sai sozinho)."""
+    from ..services import ai_assist
+    return jsonable(ai_assist.run_draft_ticket(tid, p.user_id))
+
+
+@router.post('/owner-reviews/{cid}/ai-review', status_code=201)
+def owner_review_ai(cid: uuid.UUID, p: Principal = Depends(SUPER)):
+    """MEL-0086 fase 4: pré-análise do console; quem aprova continua sendo o superadmin."""
+    from ..services import ai_assist
+    return jsonable(ai_assist.run_review_console(cid, p.user_id))
+
+
+@router.get('/support/ai-conversations')
+def support_ai_conversations(p: Principal = Depends(ADMIN)):
+    from ..services import ai_assist
+    with tx() as conn:
+        audit_event(conn, 'ai.history_viewed')
+        return jsonable(ai_assist.conversations(conn))
+
+
+@router.get('/support/ai-conversations/{cid}')
+def support_ai_conversation(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    from ..services import ai_assist
+    with tx() as conn:
+        audit_event(conn, 'ai.conversation_viewed', 'ai_conversations', cid)
+        return jsonable(ai_assist.conversation_messages(conn, cid))
+
+
 @router.get('/feedback')
 def feedback_report(rating: float | None = Query(default=None, ge=1, le=5), with_comment: bool = False,
                     p: Principal = Depends(OPERATOR)):
