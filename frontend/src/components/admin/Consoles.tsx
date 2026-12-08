@@ -2,6 +2,8 @@
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
 import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
+import ConsoleHours from '@/components/admin/ConsoleHours';
+import { AvailabilityCalendar } from '@/components/owner/OwnerHours';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { CONSOLE_TESTS as TESTS, ProgressModal } from '@/components/admin/ProgressModal';
 import { createContext, useContext, useEffect, useId, useState } from 'react';
@@ -17,7 +19,7 @@ import { del, get, patch, post, put, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import { DataTable, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
+import { DataTable, DropdownActions, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
 function currentGames(c: { current_assignments?: { title: string }[]; current_assignment?: { title?: string } | null }) {
@@ -58,7 +60,6 @@ const TEST_DETAILS: Record<string, [string, string]> = {
 const RESULT_PT: Record<string, string> = { passed: 'aprovado', failed: 'falhou', inconclusive: 'inconclusivo', not_available: 'não disponível' };
 const ACTIVE_SESSION_DIAGNOSTIC_MSG =
   'O teste não foi executado porque há uma sessão de jogo em andamento neste console. Aguarde a sessão terminar para testar depois.';
-const DAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const PLATFORMS = ['PS5', 'PS4', 'XBOX_SERIES', 'XBOX_ONE', 'SWITCH'];
 const EMPTY_WINDOW = { game_id: '', starts_at: '', ends_at: '' };
@@ -222,6 +223,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const activeRun = batch.data?.id === runId ? batch.data : null;
   const [statusReason, setStatusReason] = useState('');
   const [hours, setHours] = useState(c.hours || []);
+  const [since] = useState(() => new Date().toISOString());
+  const calendar = useApi<{ id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${since}`);
   const { run, msg, busy } = useAction();
   const [sure, confirmation] = useConfirm();
   const [opening, setOpening] = useState(() => {
@@ -345,6 +348,14 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       onChange();
     }, 'Conta PSN desvinculada deste console.');
   };
+  const streamToggles = <>
+    <ConnectionSwitch label="Perfil de baixa latência" help="Prioriza resposta rápida aos comandos durante o jogo."
+      checked={!!cfg.low_latency} onChange={(checked) => set('low_latency', checked)} />
+    <ConnectionSwitch label="Áudio" help="Ativa o canal de som do console na transmissão."
+      checked={!!cfg.audio_enabled} onChange={(checked) => set('audio_enabled', checked)} />
+  </>;
+  const nativeForm = enabled && m === 'remote_play_native';
+  const nativeLegacy = !enabled && m === 'remote_play_native';
   const flag = (v: unknown) => (v ? <span className="pill green">validado</span> : <span className="pill red">não validado</span>);
   return (
     <div className="stack">
@@ -412,7 +423,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             <Field label="Identificação do console" help="Nome ou identificador usado pelo agente para localizar o console." required hint='Mesmo nome usado em "consoles" no config.json do agente (ex.: PS4-118).'>
               <input maxLength={120} value={String(cfg.console_identifier)} onChange={(e) => set('console_identifier', e.target.value)} /></Field>
           </>}
-          {m === 'remote_play_native' && enabled && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin"
+          {nativeForm && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin" toggles={streamToggles}
             value={{ ...cfg, ps5_selection_id: savedSelection, ps5_display_name: c.connection.ps5_display_name }} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
             accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
             lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
@@ -442,9 +453,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
                   (a.owner_user_id ?? null) === (c.owner_user_id ?? null)).map((a) => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
               </select></Field>
             </>}
-              <ConnectionSwitch label="Colocar em repouso ao terminar" help="Coloca o console em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
-              checked={!!cfg.standby_after_session} onChange={(checked) => set('standby_after_session', checked)} />
-            <Field label="Manter acordado se houver reserva em X minutos" help="Tempo em que o console permanece ligado entre reservas próximas."><input type="number" min={0} max={240} value={Number(cfg.keep_awake_minutes ?? 15)} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field>
+            <div className="short-field"><Field label="Manter acordado se houver reserva em X minutos" help="Tempo em que o console permanece ligado entre reservas próximas."><input type="number" min={0} max={240} value={Number(cfg.keep_awake_minutes ?? 15)} onChange={(e) => set('keep_awake_minutes', Number(e.target.value))} /></Field></div>
           </>}
           {m === 'hdmi_capture' && <>
             <Field label="Capturadora / entrada HDMI" help="Entrada de vídeo e áudio utilizada por este console."><select value={String(cfg.capture_device_id)} onChange={(e) => set('capture_device_id', e.target.value)}><option value="">Selecione</option>
@@ -459,10 +468,11 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           <Field label="Codec" help="Formato de compressão do vídeo."><select value={String(cfg.codec)} onChange={(e) => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>
           <Field label="Bitrate (kbps)" help="Taxa alvo de transmissão. Em novos consoles o padrão é 6000 kbps."><input type="number" value={String(cfg.bitrate_kbps)} onChange={(e) => set('bitrate_kbps', e.target.value)} /></Field>
           </>}
-          <ConnectionSwitch label="Perfil de baixa latência" help="Prioriza resposta rápida aos comandos durante o jogo."
-            checked={!!cfg.low_latency} onChange={(checked) => set('low_latency', checked)} />
-          <ConnectionSwitch label="Áudio" help="Ativa o canal de som do console na transmissão."
-            checked={!!cfg.audio_enabled} onChange={(checked) => set('audio_enabled', checked)} />
+          {!nativeForm && <div className="console-toggle-row">
+            {nativeLegacy && <ConnectionSwitch label="Colocar em repouso ao terminar" help="Coloca o console em repouso após o jogo pela PSN, salvo se houver uma reserva próxima."
+              checked={!!cfg.standby_after_session} onChange={(checked) => set('standby_after_session', checked)} />}
+            {streamToggles}
+          </div>}
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
@@ -481,13 +491,10 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           <Field label="Hora final"><input type="time" value={opening.endTime} onChange={(e) => setOpening({ ...opening, endTime: e.target.value })} /></Field>
         </div>
         {!openingValid && <p className="small muted">Informe as duas datas e horas, com o fim após o início, ou deixe o período todo em branco.</p>}
-          {hours.map((h, i) => <div key={i} className="row">
-            <select className="btn sm" value={h.weekday} onChange={(e) => setHours(hours.map((x, j) => j === i ? { ...x, weekday: Number(e.target.value) } : x))}>{DAYS.map((d, k) => <option key={k} value={k}>{d}</option>)}</select>
-            <input className="btn sm" type="time" value={h.opens_at.slice(0, 5)} onChange={(e) => setHours(hours.map((x, j) => j === i ? { ...x, opens_at: e.target.value } : x))} />
-            <input className="btn sm" type="time" value={h.closes_at.slice(0, 5)} onChange={(e) => setHours(hours.map((x, j) => j === i ? { ...x, closes_at: e.target.value } : x))} />
-            <button className="btn sm danger" onClick={() => setHours(hours.filter((_, j) => j !== i))}>Remover</button></div>)}
-          <div className="row"><button className="btn sm" onClick={() => setHours([...hours, { weekday: 1, opens_at: '08:00', closes_at: '22:00' }])}>Adicionar faixa</button>
-            <button className="btn sm primary" disabled={busy || !openingValid} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/hours`, { hours, starts_at: fromLocalInput(openingStart), ends_at: fromLocalInput(openingEnd) }); onChange(); }, 'Horários salvos.')}>Salvar horários</button></div>
+        <AvailabilityCalendar assignments={calendar.data?.map((a) => ({ ...a, title: a.game_title, status: 'active' }))} error={calendar.error?.message}
+          week={[0, 1, 2, 3, 4, 5, 6].map((weekday) => hours.filter((h) => h.weekday === weekday).map((h) => ({ opens_at: h.opens_at.slice(0, 5), closes_at: h.closes_at.slice(0, 5) })))} />
+        <ConsoleHours hours={hours} onChange={setHours} />
+        <div><button className="btn primary" disabled={busy || !openingValid || hours.some((h) => h.opens_at.slice(0, 5) >= h.closes_at.slice(0, 5))} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/hours`, { hours, starts_at: fromLocalInput(openingStart), ends_at: fromLocalInput(openingEnd) }); onChange(); }, 'Horários salvos.')}>Salvar horários</button></div>
           <p className="small dim">As faixas semanais e o período informado limitam a disponibilidade dos vínculos.</p>
         </ConsoleSection>
       <ConsoleSection group={group} title="Testes e diagnóstico" summary={c.connection.validated_at ? 'Validado' : 'Pendente'}>
@@ -548,7 +555,12 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             )}
           </div>
         )}
-        <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
+        <div className="row">
+          <button className="btn" disabled={testsDisabled} onClick={() => queueDiagnostic()}>Executar todos os testes</button>
+          <DropdownActions label="Selecionar teste" placeholder="Executar um teste…" disabled={testsDisabled}
+            actions={TESTS.filter(([test]) => test !== 'psn_auth' || usesPsn).map(([test, text]) => ({
+              id: test, label: text, disabled: test === 'pair' && (usesPsn || pinLocked), execute: () => queueDiagnostic(test) }))} />
+        </div>
         {diagNotice && <Alert inline kind={diagNotice.kind}>{diagNotice.text}</Alert>}
         {runId && <ProgressModal
           status={cancelRequested || activeRun?.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun?.status === 'running' ? 'Executando diagnóstico…' : 'Na fila de diagnósticos.'}
@@ -579,9 +591,6 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             {TESTS.find(([test]) => test === item.test_type)?.[1] ?? item.test_type} · {RESULT_PT[item.result]} · {item.message}
           </li>)}</ul>
         </details>}
-        <div className="row">{TESTS.filter(([test]) => test !== 'psn_auth' || usesPsn).map(([t, l]) =>
-          <button key={t} className="btn sm" disabled={testsDisabled || (t === 'pair' && (usesPsn || pinLocked))}
-            onClick={() => queueDiagnostic(t)}>{l}</button>)}</div>
         <div className="spread"><h3 style={{ margin: 0 }}>Histórico de testes</h3>
           <button className="btn sm" disabled={busy || (!c.tests?.length && !finishedRun)} title="Apaga o histórico exibido e preserva as validações"
             onClick={() => run(async () => {
@@ -714,7 +723,7 @@ export function AdminConsoleWizard({ c, onCreated, onChange, onDelete, onboardin
     <progress className="owner-wizard-progress" value={index + 1} max={tabs.length} aria-label="Etapa do cadastro" />
     <div className="owner-wizard-surface">
       <WizardNav tabs={tabs} active={active} locked={!c} onSelect={setActive} vertical />
-      <div className="owner-wizard-content stack">
+      <div className="owner-wizard-content stack justify-text">
         <header className="owner-wizard-step-heading"><Icon size={28} aria-hidden /><h3>{index + 1}. {tab.title}</h3></header>
         {c ? <ActiveTab.Provider value={active}>
           <ConsoleEditor key={c.id + JSON.stringify(c.connection.version)} c={c} onboarding={onboarding} publication={publication} onChange={onChange} onDelete={onDelete} />
@@ -903,12 +912,12 @@ export default function Consoles({ registration = false }: { registration?: bool
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
         ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
         ['Ações', (r) => <div className="console-actions">
-          <div className="row console-actions-buttons">
-            <button className="btn sm" onClick={() => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`)))}>Ver</button>
-            <button className="btn sm" onClick={() => { setOnboarding(false); setSel(String(r.id)); }}>Editar</button>
-            {isSuperadmin && <button type="button" className="btn sm" onClick={() => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Liberar console</button>}
-            <button className="btn sm danger" onClick={() => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) })}>Excluir</button>
-          </div>
+          <DropdownActions label={`Ações de ${String(r.name)}`} actions={[
+            { id: 'view', label: 'Ver', execute: () => { void run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))); } },
+            { id: 'edit', label: 'Editar', execute: () => { setOnboarding(false); setSel(String(r.id)); } },
+            ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
+            { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
+          ]} />
           {isSuperadmin && r.platform_code === 'PS5' && <CloudSuspension console={{ id: String(r.id), name: String(r.name) }} onChange={() => { void list.reload(); }} />}
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>

@@ -46,7 +46,8 @@ for (const platform of ['PS4', 'PS5']) {
         return route.fulfill({ json: [] });
       });
       await page.goto('/admin/consoles');
-      await page.getByRole('button', { name: 'Editar', exact: true }).first().click();
+      await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+      await page.getByRole('button', { name: 'Executar', exact: true }).first().click();
       await page.getByRole('button', { name: /Método de conexão e transmissão/ }).first().click();
       const select = page.getByLabel('Conta PSN do console', { exact: false });
       await expect(select).toBeVisible();

@@ -92,17 +92,17 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
 
 export const DataTable = ScrollableDataGrid;
 
-export function DropdownActions({ actions, disabled }: {
+export function DropdownActions({ actions, disabled, placeholder = 'Ações', label = 'Selecionar ação' }: {
   actions: { id: string; label: string; execute: () => void; disabled?: boolean }[];
-  disabled?: boolean;
+  disabled?: boolean; placeholder?: string; label?: string;
 }) {
   const [selected, setSelected] = useState('');
   const active = actions.find((item) => item.id === selected && !item.disabled);
   useEffect(() => { if (selected && !active) setSelected(''); }, [selected, active]);
   return <div className="row">
-    <select className="btn sm" aria-label="Selecionar ação" value={active?.id ?? ''} disabled={disabled}
+    <select className="btn sm" aria-label={label} value={active?.id ?? ''} disabled={disabled}
       onChange={(event) => setSelected(event.target.value)}>
-      <option value="">Ações</option>
+      <option value="">{placeholder}</option>
       {actions.map((action) => <option key={action.id} value={action.id} disabled={action.disabled}>{action.label}</option>)}
     </select>
     {active && <button type="button" className="btn sm primary" disabled={disabled} onClick={() => {

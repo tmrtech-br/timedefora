@@ -132,7 +132,8 @@ async function setupAdminMocks(page: Page, consoleData: ReturnType<typeof makeAd
 
 async function openDiagnosticsTab(page: Page) {
   await page.goto('/admin/consoles');
-  await page.getByRole('button', { name: 'Editar' }).first().click();
+  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: 'Executar', exact: true }).first().click();
   await page.locator('button:visible', { hasText: 'Testes e diagnóstico' }).first().click();
 }
 
@@ -148,14 +149,15 @@ test('console já pareado libera testes sem PIN e envia code null', async ({ pag
   await expect(pinInput).toBeDisabled();
   await expect(page.getByText('Console já pareado. Os testes estão liberados sem PIN.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Parear novamente' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Parear', exact: true })).toBeDisabled();
+  await expect(page.getByRole('option', { name: 'Parear', exact: true })).toBeDisabled();
 
   const runAllButton = page.getByRole('button', { name: 'Executar todos os testes' });
-  const testConnectionButton = page.getByRole('button', { name: 'Testar conexão' });
+  const testPicker = page.getByRole('combobox', { name: 'Selecionar teste' });
   await expect(runAllButton).toBeEnabled();
-  await expect(testConnectionButton).toBeEnabled();
+  await expect(testPicker).toBeEnabled();
 
-  await testConnectionButton.click();
+  await testPicker.selectOption({ label: 'Testar conexão' });
+  await page.getByRole('button', { name: 'Executar', exact: true }).click();
   await expect.poll(() => diagnosticPayloads.length).toBe(1);
   expect(diagnosticPayloads[0]).toEqual({ code: null, test_type: 'connection' });
 });
@@ -170,14 +172,14 @@ test('Parear novamente reabilita o campo e exige PIN de 8 dígitos', async ({ pa
 
   const pinInput = page.getByLabel('PIN de registro (8 dígitos)');
   const runAllButton = page.getByRole('button', { name: 'Executar todos os testes' });
-  const pairButton = page.getByRole('button', { name: 'Parear', exact: true });
+  const pairButton = page.getByRole('option', { name: 'Parear', exact: true });
 
   await page.getByRole('button', { name: 'Parear novamente' }).click();
 
   await expect(pinInput).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Cancelar' })).toBeVisible();
   await expect(runAllButton).toBeDisabled();
-  await expect(pairButton).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Selecionar teste' })).toBeDisabled();
 
   await pinInput.fill('12345678');
   await expect(runAllButton).toBeEnabled();
@@ -200,15 +202,17 @@ test('console não pareado continua bloqueado até informar PIN de 8 dígitos', 
 
   const pinInput = page.getByLabel('PIN de registro (8 dígitos)');
   const runAllButton = page.getByRole('button', { name: 'Executar todos os testes' });
-  const pairButton = page.getByRole('button', { name: 'Parear', exact: true });
+  const testPicker = page.getByRole('combobox', { name: 'Selecionar teste' });
+  const pairButton = page.getByRole('option', { name: 'Parear', exact: true });
 
   await expect(pinInput).toBeEnabled();
   await expect(page.getByText(/O PIN é necessário para liberar os testes\./)).toBeVisible();
   await expect(runAllButton).toBeDisabled();
-  await expect(pairButton).toBeDisabled();
+  await expect(testPicker).toBeDisabled();
 
   await pinInput.fill('12345678');
   await expect(runAllButton).toBeEnabled();
+  await expect(testPicker).toBeEnabled();
   await expect(pairButton).toBeEnabled();
 });
 

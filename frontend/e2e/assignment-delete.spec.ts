@@ -37,7 +37,8 @@ async function open(page: Page, { denied = false, role = 'admin' } = {}) {
     await route.fulfill({ json });
   });
   await page.goto('/admin/consoles');
-  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
+  await page.getByRole('button', { name: 'Executar', exact: true }).first().click();
   const editor = page.getByRole('dialog', { name: `Editar ${consoleName}`, exact: true });
   await editor.getByRole('button', { name: /Vínculo de jogos/ }).click();
   return { editor, requests };

@@ -335,3 +335,5 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .owner-wizard-content .card :is(h2, h3) { margin-bottom: 4px; }
 .payout-grid { row-gap: 10px; align-items: start; }
 [aria-labelledby="owner-title"] > h1 { margin: 0 0 12px; line-height: 1.2; }
+.short-field { max-width: 260px; }
+.console-toggle-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; }
