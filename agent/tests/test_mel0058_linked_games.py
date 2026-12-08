@@ -196,3 +196,21 @@ def test_unrecognized_frame_is_saved_locally_without_breaking(monkeypatch, tmp_p
     saved = sorted((tmp_path / 'Timedefora' / 'diag').glob('tela-nao-reconhecida-*.png'))
     assert len(saved) == 5
     linked._save_diagnostic_frame(None)          # sem imagem: não falha
+
+
+def test_ps5_unreadable_launch_frames_do_not_abort_the_queue(monkeypatch):
+    """Carregamento do jogo pode devolver quadros ilegíveis; segue esperando em vez de abortar."""
+    from consoleagent import vision
+    from test_ps5_close_detect import Console as PS5Console
+    c = PS5Console()
+    real_image, bad = c.image, {'left': 3}
+    def flaky():
+        if c.cross_names and bad['left'] > 0:
+            bad['left'] -= 1
+            raise RuntimeError('quadro ilegível')
+        return real_image()
+    c.image = flaky
+    monkeypatch.setattr(vision, 'read_text', c.ocr)
+    result = linked.open_linked_game(c, c, lambda: True, '', 'Gran Turismo 7', platform='PS5', detect=True,
+        screen=c.image, read_screen=lambda: c.ocr(real_image()), sleep=c.sleep, clock=lambda: c.now)
+    assert result.title_id == 'PPSA11111' and bad['left'] == 0

@@ -98,7 +98,13 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
                 'cancelar', 'erro', 'error', 'controle sem fio')):
             raise FlowError('Aviso na tela; fila interrompida sem apertar X.')
         if platform == 'PS5':
-            kind, _, _ = _ps5_snapshot(screen, sleep, clock)
+            try:
+                kind, _, _ = _ps5_snapshot(screen, sleep, clock)
+            except FlowError as error:
+                if 'Uso remoto' in str(error):
+                    raise
+                # Tela de carregamento/transição ilegível: o jogo ainda não está visível; segue esperando.
+                return False
             if kind != 'other':
                 return False
         elif ps4_home_screen(target, lines):
