@@ -338,6 +338,13 @@ def tick() -> dict:
     purged = _step(out, 'support_attachments_purge', support_attachments.purge_expired, n)
     if 'support_attachments_purge_error' not in out:
         out['support_attachments_purged'] = purged
+    def _purge_ai():
+        from .services import ai_chat
+        with tx() as conn:
+            return ai_chat.purge_expired(conn)
+    ai_purged = _step(out, 'ai_chat_purge', _purge_ai)
+    if 'ai_chat_purge_error' not in out:
+        out['ai_chat_purged'] = ai_purged
     cleanup = _step(out, 'account_deletion_cleanup', process_cleanup)
     if 'account_deletion_cleanup_error' not in out:
         out['account_deletion_cleanup'] = cleanup
