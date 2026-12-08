@@ -30,6 +30,23 @@ def presence_summary(state) -> str:
     return f'Presença: online com aplicativo aberto ({app}). Feche o jogo no console e repita.' if app         else 'Presença: online.'
 
 
+def _save_diagnostic_frame(image) -> None:
+    """Guarda a última tela não reconhecida (só neste PC) para diagnóstico; mantém 5 arquivos. Nunca falha o fluxo."""
+    try:
+        import os
+        from pathlib import Path
+        if image is None:
+            return
+        base = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
+        folder = Path(base) / 'Timedefora' / 'diag'
+        folder.mkdir(parents=True, exist_ok=True)
+        image.save(folder / f'tela-nao-reconhecida-{time.strftime("%Y%m%d-%H%M%S")}.png')
+        for old in sorted(folder.glob('tela-nao-reconhecida-*.png'))[:-5]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
                      detect=False, screen=None, read_name=None, read_screen=None,
                      sleep=time.sleep, clock=time.monotonic, progress=lambda s: None,
@@ -47,9 +64,11 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
 
     def home():
         if platform == 'PS5':
-            kind, focus, _ = _ps5_snapshot(screen, sleep, clock)
+            kind, focus, snapshot_image = _ps5_snapshot(screen, sleep, clock)
             valid = kind == 'home'
             seen = f"tipo={kind}, foco={str(focus or '')[:40]!r}"
+            if not valid or not focus:
+                _save_diagnostic_frame(snapshot_image)
         else:
             if row_snapshot is not None:
                 focus, lines = row_snapshot()

@@ -185,3 +185,14 @@ def test_presence_summary_without_state_or_offline():
     from types import SimpleNamespace as NS
     assert 'offline' in linked.presence_summary(NS(online=False, title_id=None, title_name=None))
     assert linked.presence_summary(NS(online=True, title_id=None, title_name=None)) == 'Presença: online.'
+
+
+def test_unrecognized_frame_is_saved_locally_without_breaking(monkeypatch, tmp_path):
+    from PIL import Image
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    for _ in range(7):
+        linked._save_diagnostic_frame(Image.new('L', (64, 36), 9))
+        import time as _t; _t.sleep(1.05)
+    saved = sorted((tmp_path / 'Timedefora' / 'diag').glob('tela-nao-reconhecida-*.png'))
+    assert len(saved) == 5
+    linked._save_diagnostic_frame(None)          # sem imagem: não falha
