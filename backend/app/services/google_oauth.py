@@ -105,6 +105,7 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
             u = conn.execute('select status from users where id=%s', (user_id,)).fetchone()
             if u['status'] in ('suspended', 'deleted'):
                 return {'redirect': '/entrar?erro=conta_suspensa'}
+            redirect_to = '/'
         else:
             if conn.execute('select 1 from users where lower(email)=%s and deleted_at is null', (email,)).fetchone():
                 return {'redirect': '/entrar?erro=google_vincular'}
@@ -119,6 +120,7 @@ def callback(code: str, state: str, ip: str, ua: str) -> dict:
             conn.execute('insert into notification_preferences(user_id) values (%s)', (user_id,))
             insert(conn, 'linked_accounts', {'user_id': user_id, 'provider': 'google', 'link_type': 'oauth',
                                              'provider_subject': sub, 'provider_email': email, 'display_name': info.get('name')})
+            redirect_to = '/aceite-termos'
         conn.execute('update users set last_login_at=%s where id=%s', (timeutil.now(), user_id))
         token = auth.create_session(conn, user_id, ip, ua)
-    return {'session_token': token, 'redirect': '/'}
+    return {'session_token': token, 'redirect': redirect_to}
