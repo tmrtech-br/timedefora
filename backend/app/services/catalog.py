@@ -98,7 +98,7 @@ def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enab
                          ([c['id'] for c in consoles],)).fetchone()
         queue_size = q['waiting'] + q['playing']
         playing = q['playing'] > 0
-    offers = scheduling.offered_minutes(conn, game)
+    offers = scheduling.offered_minutes(conn, game, consoles=consoles)
     st = get_settings(conn)
     rate = st['booking_rate_cents_per_minute']
     if rate and any(c['owner_user_id'] is None for c in consoles):
@@ -106,7 +106,7 @@ def game_live(conn, game: dict, *, ratings_map: dict | None = None, ratings_enab
     wait = None
     start = None
     if consoles and offers:
-        slots = scheduling.find_slots(conn, game['id'], offers[0]['minutes'], 'queue')
+        slots = scheduling.find_slots(conn, game['id'], offers[0]['minutes'], 'queue', consoles=consoles)
         if slots:
             start = slots[0].start
             wait = max(0, int((start - n).total_seconds() // 60))
@@ -152,8 +152,24 @@ def popularity(conn, days: int, metric: str) -> dict:
     return {str(r['game_id']): float(r['v'] or 0) for r in conn.execute(q, (since,)).fetchall()}
 
 
+def labels_by_game(conn, game_ids: list) -> dict[str, tuple[list[dict], list[str]]]:
+    """Plataformas e gêneros de vários jogos em 2 consultas (em vez de 2 por jogo)."""
+    out: dict[str, tuple[list[dict], list[str]]] = {str(gid): ([], []) for gid in game_ids}
+    if not out:
+        return out
+    for r in conn.execute('''select gp.game_id::text as game_id, p.code, p.name, p.family from game_platforms gp
+                             join platforms p on p.id=gp.platform_id where gp.game_id = any(%s::uuid[]) order by p.name''',
+                          (list(out),)).fetchall():
+        out[r['game_id']][0].append(r)
+    for r in conn.execute('''select gg.game_id::text as game_id, g.name from game_genres gg
+                             join genres g on g.id=gg.genre_id where gg.game_id = any(%s::uuid[]) order by g.name''',
+                          (list(out),)).fetchall():
+        out[r['game_id']][1].append(r['name'])
+    return out
+
+
 def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-         owner_filter: str = '') -> dict:
+         owner_filter: str = '', labels: dict | None = None) -> dict:
     # Só dados públicos. Filtro e avaliações participam da chave; cópias impedem
     # que a resposta de um chamador altere a de outro. Escritas usam TTL curto.
     ratings_key = None if ratings_map is None else tuple(sorted(
@@ -169,7 +185,8 @@ def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: boo
         if (mono - cached_mono < scheduling.AVAILABILITY_CACHE_TTL_SECONDS
                 and abs((n - cached_now).total_seconds()) < scheduling.AVAILABILITY_CACHE_TTL_SECONDS):
             return copy.deepcopy(payload)
-    payload = _card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter)
+    payload = _card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter,
+                    labels=labels)
     with _card_cache_lock:
         if len(_card_cache) >= _CARD_CACHE_MAX_ENTRIES:
             _card_cache.pop(next(iter(_card_cache)))
@@ -178,13 +195,14 @@ def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: boo
 
 
 def _card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-          owner_filter: str = '') -> dict:
+          owner_filter: str = '', labels: dict | None = None) -> dict:
     live = game_live(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner_filter)
-    plats = platform_labels(conn, g['id'])
+    known = (labels or {}).get(str(g['id']))
+    plats, genres = known if known else (platform_labels(conn, g['id']), genre_labels(conn, g['id']))
     return {'id': str(g['id']), 'slug': g['slug'], 'title': g['title'], 'cover_url': g['cover_url'],
             'banner_url': g['banner_url'], 'short_description': g['short_description'],
             'platforms': [{'code': p['code'], 'name': p['name'], 'family': p['family']} for p in plats],
-            'genres': genre_labels(conn, g['id']), 'release_date': g['release_date'].isoformat() if g['release_date'] else None,
+            'genres': list(genres), 'release_date': g['release_date'].isoformat() if g['release_date'] else None,
             'is_demo': g['is_demo'], **live,
             **({'status': 'coming_soon', 'status_label': 'Em breve', 'queue_size': 0, 'estimated_wait_minutes': None,
                 'next_start_at': None, 'owner_label': None, 'rating': None, 'rating_count': None} if g.get('is_coming_soon') else {}),

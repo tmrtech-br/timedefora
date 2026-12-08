@@ -13,6 +13,10 @@ import type { GameCard as G } from '@/lib/types';
 
 type Filters = { platforms: { code: string; name: string; family: string }[]; genres: string[]; statuses: Record<string, string>; owners: string[] };
 
+// Última lista recebida por filtro: ao voltar para a tela ela aparece na hora e é atualizada em seguida.
+// O catálogo é público (igual para todos), então não há dado de uma pessoa aparecendo para outra.
+const lastLists = new Map<string, G[]>();
+
 function Catalog() {
   const sp = useSearchParams();
   const router = useRouter();
@@ -43,7 +47,10 @@ function Catalog() {
       window.history.replaceState(null, '', nextQuery ? `?${nextQuery}` : '/jogos');
     }
   }, [debounced, platform, genre, availability, owner, maxPrice, sort]);
-  const { data, error, loading, reload } = useApi<G[]>(`/catalog/games?${qs}`, 20000);
+  const games = useApi<G[]>(`/catalog/games?${qs}`, 20000);
+  const { error, loading, reload } = games;
+  if (games.data) lastLists.set(qs, games.data);
+  const data = games.data ?? lastLists.get(qs) ?? null;
   const filters = useApi<Filters>('/catalog/filters').data;
   const favs = useApi<string[]>(me ? '/me/favorites' : null);
   async function toggleFav(id: string) {
