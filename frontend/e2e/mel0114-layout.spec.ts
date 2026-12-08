@@ -59,7 +59,7 @@ for (const vp of VIEWPORTS) {
 
       const pad = page.getByLabel('Controle na tela');
       await expect(pad.getByRole('button', { name: 'SHARE' })).toHaveCount(0);
-      await expect(pad.getByRole('button', { name: 'OPTIONS' })).toHaveCount(0);
+      await expect(pad.getByRole('button', { name: 'OPTIONS' })).toHaveCount(1);   // BUG-0106: sem ele não dá para sair da partida
       await expect(pad.getByRole('button', { name: 'PS' })).toHaveCount(0);
       await expect(pad.getByRole('button', { name: /Configura/i })).toHaveCount(0);
 

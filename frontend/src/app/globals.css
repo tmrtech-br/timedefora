@@ -957,6 +957,7 @@ html:has(.policy-dialog[open]) { overflow: hidden; }
   padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(10, 12, 20, .35); backdrop-filter: blur(4px); }
 .tg-bar-btn { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .28);
   background: rgba(255, 255, 255, .08); color: rgba(255, 255, 255, .88); cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.tg-bar-btn.tg-options { width: auto; padding: 0 12px; border-radius: 999px; font-size: 11px; letter-spacing: .4px; }
 .tg-bar-btn-on { border-color: rgba(110, 231, 200, .75); background: rgba(40, 202, 114, .22); color: #b7f7d8; }
 .tg-exit { position: absolute; bottom: max(8px, 2.5%); left: 50%; transform: translateX(-50%); z-index: 6; width: 34px; height: 34px; border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .5); color: #fff; }
