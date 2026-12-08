@@ -68,7 +68,7 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
             {data.mfa_required && <Field label="Código MFA novo ou código de recuperação" required hint="O código de recuperação só pode ser usado uma vez.">
               <input autoComplete="one-time-code" maxLength={20} required value={code} disabled={busy} onChange={(e) => setCode(e.target.value)} />
             </Field>}
-            <label className={settingsStyles.switchRow}><span>Li o aviso de retenção e confirmo que desejo excluir minha conta.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={confirmed} disabled={busy} required onChange={(e) => setConfirmed(e.target.checked)} /></label>
+            <label className={`${settingsStyles.switchRow} ${styles.confirm}`}><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={confirmed} disabled={busy} required onChange={(e) => setConfirmed(e.target.checked)} /><span>Li o aviso de retenção e confirmo que desejo excluir minha conta.</span></label>
             <button type="submit" className="btn danger" disabled={busy || !confirmed || !password || (data.mfa_required && !code)}>
               {busy ? 'Enviando…' : data.impediments.length ? 'Registrar pedido para acompanhamento' : 'Confirmar exclusão e sair'}
             </button>
