@@ -142,17 +142,26 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                              dedupe=f"profile-payment-resolution:{p['id']}", link='/sessoes')
         audit_event(conn, 'payment.profile_resolution_required', 'payments', p['id'])
     elif new_status == 'approved':
-        outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
-        if outcome == 'confirmed':
-            r2 = conn.execute('select starts_at, ends_at from reservations where id=%s', (r['id'],)).fetchone()
-            notifications.notify(conn, uid, 'payment_approved', {
-                'jogo': r['title'], 'console': r['console_name'], 'duracao': f"{r['minutes']} minutos",
-                'inicio_previsto': timeutil.fmt(r2['starts_at']), 'fim_previsto': timeutil.fmt_time(r2['ends_at']),
-                'valor': timeutil.money(p['amount_cents']), 'codigo': r['code'],
-                'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
-                dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
+        conn.execute('select id from reservations where id=%s for update', (r['id'],))
+        duplicate = conn.execute(
+            "select 1 from payments where reservation_id=%s and status='approved' and id<>%s limit 1",
+            (r['id'], p['id']),
+        ).fetchone()
+        if duplicate:
+            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento duplicado para a mesma reserva.', None)
+            audit_event(conn, 'payment.duplicate_approved', 'payments', p['id'])
         else:
-            _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
+            outcome = scheduling.confirm_reservation(conn, r['id'], source, approved_at=upd['approved_at'])
+            if outcome == 'confirmed':
+                r2 = conn.execute('select starts_at, ends_at from reservations where id=%s', (r['id'],)).fetchone()
+                notifications.notify(conn, uid, 'payment_approved', {
+                    'jogo': r['title'], 'console': r['console_name'], 'duracao': f"{r['minutes']} minutos",
+                    'inicio_previsto': timeutil.fmt(r2['starts_at']), 'fim_previsto': timeutil.fmt_time(r2['ends_at']),
+                    'valor': timeutil.money(p['amount_cents']), 'codigo': r['code'],
+                    'modo': 'Início estimado (fila)' if r['mode'] == 'queue' else 'Horário reservado'},
+                    dedupe=f"payment_approved:{p['id']}", link=f"/sessoes/{r['id']}")
+            else:
+                _request_refund(conn, p['id'], p['amount_cents'], 'Pagamento aprovado após expiração da reserva; horário indisponível.', None)
     elif new_status in ('rejected', 'cancelled') and r['status'] == 'pending_payment':
         notifications.notify(conn, uid, 'payment_rejected', {'jogo': r['title'], 'codigo': r['code']},
                              dedupe=f"payment_rejected:{p['id']}:{new_status}", link=f"/checkout/{r['id']}")

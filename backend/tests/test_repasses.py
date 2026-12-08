@@ -117,3 +117,18 @@ def test_troca_do_destino_exige_senha_valida_chave_e_avisa_o_dono(world):
     with tx() as conn:
         assert one(conn, "select count(*) n from notification_deliveries where event_code='payout_destination_changed' and user_id=%s",
                    (owner['id'],))['n'] == 1
+
+def test_sandbox_recusado_e_ignorado_em_producao(world, monkeypatch):
+    from app import config
+    from app.services import owner_payouts
+    admin, _ = admin_api('chefe_sandbox_prod')
+    monkeypatch.setattr(config.settings, 'env', 'production', raising=False)
+    assert config.settings.is_production
+    r = admin.put('/admin/settings/payout_provider', json={'value': 'sandbox', 'reason': 't'})
+    assert r.status_code == 422
+    assert admin.put('/admin/settings/payout_provider', json={'value': 'manual', 'reason': 't'}).status_code == 200
+    monkeypatch.setattr(config.settings, 'env', 'development', raising=False)
+    assert admin.put('/admin/settings/payout_provider', json={'value': 'sandbox', 'reason': 't'}).status_code == 200
+    monkeypatch.setattr(config.settings, 'env', 'production', raising=False)
+    with tx() as conn:   # configuração já gravada como sandbox: o envio cai para manual
+        assert owner_payouts.provider(conn).name == 'manual'

@@ -12,6 +12,7 @@ import json
 import logging
 from datetime import timedelta
 
+from ..config import settings
 from ..core import security, timeutil
 from ..core.db import audit_event, insert
 from ..core.errors import conflict, not_found
@@ -45,7 +46,12 @@ PROVIDERS = {'manual': ManualProvider(), 'sandbox': SandboxProvider()}
 
 
 def provider(conn):
-    return PROVIDERS.get(str(get_settings(conn).get('payout_provider') or 'manual'), PROVIDERS['manual'])
+    name = str(get_settings(conn).get('payout_provider') or 'manual')
+    if name == 'sandbox' and settings.is_production:
+        # AUD-0004: o sandbox marca o repasse como pago sem movimentar dinheiro; nunca em produção.
+        log.error('payout_provider=sandbox ignorado em produção; usando repasse manual.')
+        name = 'manual'
+    return PROVIDERS.get(name, PROVIDERS['manual'])
 
 
 def destination(conn, owner_user_id) -> dict | None:

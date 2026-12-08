@@ -35,7 +35,7 @@ def _get_pool() -> ConnectionPool:
     global _pool
     if _pool is None:
         # prepare_threshold=None: compatível com o pooler do Supabase (modo transação).
-        max_size = max(1, int(settings.db_pool_max_size))
+        max_size = max(2, int(settings.db_pool_max_size))
         _pool = ConnectionPool(settings.database_url, min_size=1, max_size=max_size, open=True,
                                kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None})
         import atexit
