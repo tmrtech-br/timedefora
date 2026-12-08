@@ -183,7 +183,7 @@ class Controller:
         Oldest event is at the end and is removed
         when buffer is full and a new event is added
         """
-        buf = bytearray(FeedbackEvent.LENGTH)
+        buf = bytearray(event.length)
         event.pack(buf)
         self._event_buf.appendleft(buf)
 
