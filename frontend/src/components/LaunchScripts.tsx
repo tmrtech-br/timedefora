@@ -9,6 +9,8 @@ import { del, get, post, put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from '@/components/admin/common';
 import { recognizeGames, type RecognitionProgress } from '@/lib/recognizeGames';
+// MEL-0058: reconhecimento em lote pausado por decisão do dono até a correção ser validada no console.
+const RECOGNIZE_ALL_PAUSED = true;
 
 type RefImage = { png: string; width: number };
 type GameScript = { game_id: string; title: string; slug: string; steps: string[]; images: Record<string, RefImage>; updated_at: string | null;
@@ -636,8 +638,11 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
           <div className="stack">
             <p className="small muted">Reconhecimento em manutenção, sem sessão, preparo ou reserva ativa. Cada jogo vinculado é aberto, confirmado e fechado. Capturas ficam no agente.</p>
             <div className="row">
-              <button className="btn primary sm" disabled={jobLocked || !d.agent_ready} onClick={() => void recognizeAll()}>Reconhecer todos</button>
-              {batch.some(row => row.state === 'failed') && <button className="btn sm" disabled={jobLocked || !d.agent_ready}
+              <button className="btn primary sm" disabled={RECOGNIZE_ALL_PAUSED || jobLocked || !d.agent_ready}
+                title={RECOGNIZE_ALL_PAUSED ? 'Desativado temporariamente (MEL-0058 em ajuste).' : undefined}
+                onClick={() => void recognizeAll()}>Reconhecer todos</button>
+              {RECOGNIZE_ALL_PAUSED && <span className="small muted">Desativado temporariamente.</span>}
+              {batch.some(row => row.state === 'failed') && <button className="btn sm" disabled={RECOGNIZE_ALL_PAUSED || jobLocked || !d.agent_ready}
                 onClick={() => void recognizeAll(true)}>Repetir somente os que falharam</button>}
             </div>
             {batch.length > 0 && <ul className="small" aria-live="polite">{batch.map(row => <li key={row.game_id}>
