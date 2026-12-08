@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
-import { put } from '@/lib/api';
+import { ApiError, put } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
@@ -105,14 +105,32 @@ function Payments() {
   </section>;
 }
 
+const PAYOUT_ERRORS: Record<string, string> = {
+  invalid_password: 'Confirme sua senha atual para alterar o destino do repasse.',
+  invalid_pix_key: 'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
+};
+
 function PayoutForm({ onSaved }: { onSaved: () => void }) {
+  const { me } = useAuth();
   const [kind, setKind] = useState<'pix' | 'bank'>('pix');
   const { busy, msg, run } = useAction();
+  const showPassword = me ? me.has_password : true;
   return <form className="stack" onSubmit={(event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
-    void run(async () => { await put('/owner/payout-destination', { kind, ...values }); form.reset(); onSaved(); }, 'Dados de recebimento salvos.');
+    void run(async () => {
+      try {
+        await put('/owner/payout-destination', { kind, ...values });
+      } catch (err) {
+        if (err instanceof ApiError && PAYOUT_ERRORS[err.code]) {
+          throw new Error(PAYOUT_ERRORS[err.code]);
+        }
+        throw err;
+      }
+      form.reset();
+      onSaved();
+    }, 'Dados de recebimento salvos.');
   }}>
     {msg}
     <Field label="Forma de recebimento"><select value={kind} onChange={(e) => setKind(e.target.value === 'bank' ? 'bank' : 'pix')}>
@@ -125,6 +143,12 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
         <Field label="Tipo de conta"><select name="account_type"><option value="checking">Corrente</option><option value="savings">Poupança</option></select></Field>
         <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" title="Informe os 11 números do CPF ou os 14 do CNPJ." inputMode="numeric" autoComplete="off" /></Field>
       </div>}
+    {showPassword && (
+      <Field label="Senha atual">
+        <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required={!!me?.has_password} />
+      </Field>
+    )}
+    <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando o destino for alterado.</p>
     <div><button className="btn primary" disabled={busy}>Salvar dados de recebimento</button></div>
   </form>;
 }

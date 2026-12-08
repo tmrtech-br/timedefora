@@ -17,7 +17,7 @@ def _console_do_dono(world, owner, with_destination=True):
     policy = api.get('/owner/terms').json()
     api.post('/owner/enrollment', json=enrollment_payload(policy))
     if with_destination:
-        assert api.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': 'dono@exemplo.com'}).status_code == 200
+        assert api.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': 'dono@exemplo.com', 'current_password': 'SenhaForte123'}).status_code == 200
     return api
 
 
@@ -72,7 +72,7 @@ def test_repasse_espera_destino_cadastrado(world, freeze):
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select status from owner_payouts', ())['status'] == 'waiting_destination'
-    dono.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': 'dono2@exemplo.com'})
+    dono.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': 'dono2@exemplo.com', 'current_password': 'SenhaForte123'})
     worker.tick()
     with tx() as conn:
         assert one(conn, 'select status from owner_payouts', ())['status'] == 'awaiting_manual'
@@ -99,6 +99,24 @@ def test_repasse_sandbox_paga_e_envia_email_da_venda(world, freeze):
         mail = one(conn, "select payload from notification_deliveries where event_code='owner_sale_completed' and user_id=%s", (owner['id'],))
     assert mail and mail['payload']['codigo'] and mail['payload']['valor'].startswith('R$')
 
+
+def test_troca_do_destino_exige_senha_valida_chave_e_avisa_o_dono(world):
+    owner = make_user('dono_destino', roles=('client', 'owner'))
+    dono = _console_do_dono(world, owner, with_destination=False)
+    pix = {'kind': 'pix', 'pix_key': 'dono@exemplo.com'}
+    r = dono.put('/owner/payout-destination', json=pix)
+    assert r.status_code == 403 and r.json()['code'] == 'invalid_password'
+    r = dono.put('/owner/payout-destination', json={**pix, 'current_password': 'errada'})
+    assert r.status_code == 403 and r.json()['code'] == 'invalid_password'
+    r = dono.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': 'abcde', 'current_password': 'SenhaForte123'})
+    assert r.status_code == 422 and r.json()['code'] == 'invalid_pix_key'
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from owner_payout_destinations where user_id=%s', (owner['id'],))['n'] == 0
+    r = dono.put('/owner/payout-destination', json={'kind': 'pix', 'pix_key': '123.456.789-09', 'current_password': 'SenhaForte123'})
+    assert r.status_code == 200 and r.json()['masked'].endswith('09')
+    with tx() as conn:
+        assert one(conn, "select count(*) n from notification_deliveries where event_code='payout_destination_changed' and user_id=%s",
+                   (owner['id'],))['n'] == 1
 
 def _repasse_agendado(world, freeze, nome):
     owner = make_user(f'dono_{nome}', roles=('client', 'owner'))
