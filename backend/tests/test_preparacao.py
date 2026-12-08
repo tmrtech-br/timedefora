@@ -277,6 +277,8 @@ def test_sala_encerra_no_prazo_sem_worker_nem_resposta_do_agente(world, freeze, 
         assert room['status'] == 'needs_resolution' and room['preparation']['status'] == 'failed'
         assert room['recovery'] and not room['can_join']
     assert _row('select count(*) n from service_incidents where reservation_id=%s', rid)['n'] == 1
+    inc = _row('select description from service_incidents where reservation_id=%s', rid)
+    assert 'Nenhuma tentativa de preparo chegou ao agente' in inc['description']  # BUG-0105: causa no incidente
     assert not _row('select 1 from game_sessions where reservation_id=%s', rid)
 
 

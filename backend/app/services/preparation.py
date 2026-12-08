@@ -106,6 +106,9 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
 
 def _timeout_message(p: dict) -> str:
     message = 'Prazo de preparação esgotado antes de o console ficar pronto.'
+    if not int(p.get('attempts') or 0):
+        message += (' Nenhuma tentativa de preparo chegou ao agente: API, banco, rede do PC do host ou agente '
+                    'indisponíveis no período.')
     return f"{message} Último andamento: {p['last_message']}" if p['last_message'] else message
 
 
@@ -140,6 +143,8 @@ def _row(conn, r, n) -> dict:
     # created_at pelo relógio do servidor da aplicação: marca quando a preparação começou (ver _start_clock).
     conn.execute('''insert into console_preparations(reservation_id, console_id, created_at) values (%s,%s,%s)
                     on conflict (reservation_id) do nothing''', (r['id'], r['console_id'], n))
+    log.info('preparo criado: reserva %s console %s (início %s, agora %s)', r['code'], r['console_id'],
+             r['starts_at'].isoformat(), n.isoformat())
     return conn.execute('select * from console_preparations where reservation_id=%s for update', (r['id'],)).fetchone()
 
 
@@ -195,6 +200,7 @@ def _claim(conn, reservation_id, n):
         _fail(conn, r, p, _timeout_message(p))
         return 'failed'
     if _console_busy(conn, r):
+        log.info('preparo aguardando: reserva %s, console ocupado por outra sessão', r['code'])
         return 'pending'
     # Old failed attempts must also stop blocking SQL guards and other readers.
     # Cloud suspension is persisted in the same field and must survive failure.
