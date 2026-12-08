@@ -28,6 +28,7 @@ PROVIDER_TIMEOUT = 25.0
 GUARD = (
     'Você é o assistente virtual oficial do Time de Fora (timedefora.com.br), serviço de aluguel de consoles de videogame por tempo, jogado pelo navegador. '
     'Responda em português do Brasil, de forma curta, simples e em passo a passo, citando o caminho até a tela (menu > tela > botão). '
+    'Escreva em TEXTO SIMPLES: sem markdown, sem asteriscos, sem #, sem crases; para passos use linhas começando com "1.", "2." e para destacar um nome de tela use aspas. '
     'Fale somente do serviço: como reservar, jogar, fila de espera, pagamento por Pix, cancelamento e estorno, controles, conexão, '
     'suporte e, para proprietários, cadastro do console e repasses. Use SÓ os fatos do guia abaixo; não invente telas, preços, prazos, descontos ou políticas. '
     'Você é somente informativo: NÃO executa nem promete ações (não faz reserva, pagamento, estorno, cancelamento, aprovação, não altera conta nem console, não envia nem devolve dinheiro, '
@@ -70,6 +71,14 @@ def guide(settings: dict) -> str:
     g = lambda k: settings.get(k, DEFAULTS.get(k))
     return _GUIDE.format(hold=g('hold_minutes'), refund=g('cancel_full_refund_min_minutes_before'), mbps=g('min_download_mbps'),
                          rtt=g('max_rtt_ms'), support=g('support_hours_text'), share=round(int(g('owner_share_bps')) / 100, 2))
+
+
+def plain(text: str) -> str:
+    """Tira marcas de markdown que o modelo às vezes insere (a tela mostra texto puro)."""
+    text = re.sub(r'\*\*|__|`', '', text)
+    text = re.sub(r'(?m)^\s{0,3}#{1,6}\s*', '', text)
+    text = re.sub(r'(?m)^\s*[*•-]\s+', '- ', text)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
 _SUSPEITO = re.compile(r'(<\s*script|javascript:|union\s+select|drop\s+table|;\s*--|\bor\s+1\s*=\s*1|\bxp_cmdshell|<\s*iframe|onerror\s*=)', re.I)
@@ -173,7 +182,7 @@ def chat(conn, user_id, text: str, conversation_id=None) -> dict:
         raise AppError(503, 'ai_provider_error', 'Não consegui responder agora. Tente de novo ou abra um chamado.') from None
     if not answer:
         raise AppError(503, 'ai_provider_error', 'Não consegui responder agora. Tente de novo ou abra um chamado.')
-    answer = answer[:MAX_OUTPUT]
+    answer = plain(answer)[:MAX_OUTPUT]
     conn.execute('insert into ai_messages(conversation_id, user_id, role, content) values (%s,%s,%s,%s)',
                  (conversation_id, user_id, 'assistant', answer))
     conn.execute('update ai_conversations set last_message_at=now() where id=%s', (conversation_id,))

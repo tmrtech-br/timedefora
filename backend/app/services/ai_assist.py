@@ -51,7 +51,7 @@ def _ask(cfg: dict, system: str, content) -> str:
         raise AppError(503, 'ai_provider_error', 'A IA não respondeu agora. Tente de novo.') from None
     if not answer:
         raise AppError(503, 'ai_provider_error', 'A IA não respondeu agora. Tente de novo.')
-    return answer[:5000]
+    return ai_chat.plain(answer)[:5000]
 
 
 def _with_images(provider: str, text: str, images: list[tuple[str, bytes]]):
