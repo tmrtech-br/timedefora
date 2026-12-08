@@ -230,3 +230,16 @@ def test_ps5_inconclusive_open_reports_which_proof_is_missing(monkeypatch, tmp_p
             screen=c.image, read_screen=lambda: c.ocr(c.image()), sleep=c.sleep, clock=lambda: c.now)
     assert c.now >= 60                                        # PS5 espera ao menos 60 s
     assert list((tmp_path / 'Timedefora' / 'diag').glob('abertura-inconclusiva-*.png'))
+
+
+def test_ps5_game_without_title_text_on_screen_is_visible_when_presence_has_code(monkeypatch):
+    """Abertura real do jogo mostra logos/créditos, não o título: a presença com o código basta."""
+    from consoleagent import vision
+    from test_ps5_close_detect import Console as PS5Console
+    c = PS5Console()
+    real_ocr = c.ocr
+    c.ocr = lambda img: ['Graphics Program', 'Kentaro Suzuki'] if c.kind == 'game' else real_ocr(img)
+    monkeypatch.setattr(vision, 'read_text', c.ocr)
+    result = linked.open_linked_game(c, c, lambda: True, '', 'Gran Turismo 7', platform='PS5', detect=True,
+        screen=c.image, read_screen=lambda: c.ocr(c.image()), sleep=c.sleep, clock=lambda: c.now)
+    assert result.title_id == 'PPSA11111' and not c.running
