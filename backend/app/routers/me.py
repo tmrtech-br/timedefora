@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
 
@@ -94,6 +95,32 @@ def update_me(body: ProfileIn, p: Principal = Depends(current_user)):
 
 _MAGIC = {b'\x89PNG\r\n\x1a\n': 'png', b'\xff\xd8\xff': 'jpg', b'RIFF': 'webp'}
 _PIL_FORMAT = {'png': 'PNG', 'jpg': 'JPEG', 'webp': 'WEBP'}
+_AVATAR_MAX_DIM = 4096
+_AVATAR_MAX_PIXELS = 16_000_000
+_AVATAR_OUTPUT_SIZE = (1024, 1024)
+
+
+def _clean_avatar(data: bytes, ext: str) -> bytes:
+    if ext not in _PIL_FORMAT:
+        raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
+    try:
+        with Image.open(BytesIO(data)) as src:
+            width, height = src.size
+            if width > _AVATAR_MAX_DIM or height > _AVATAR_MAX_DIM or width * height > _AVATAR_MAX_PIXELS:
+                raise bad_request('image_too_large', 'Imagem muito grande. Use até 4096x4096 pixels.')
+            img = ImageOps.exif_transpose(src)
+            img.load()
+            img.thumbnail(_AVATAR_OUTPUT_SIZE)
+            if ext == 'jpg' and img.mode not in ('RGB', 'L'):
+                img = img.convert('RGB')
+            elif ext == 'webp' and img.mode == 'P':
+                img = img.convert('RGBA')
+            img.info.pop('exif', None)
+            out = BytesIO()
+            img.save(out, format=_PIL_FORMAT[ext])
+            return out.getvalue()
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
 
 
 @router.post('/avatar')
@@ -106,20 +133,7 @@ async def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(cur
         ext = None
     if not ext:
         raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
-    try:
-        with Image.open(BytesIO(data)) as src:
-            img = ImageOps.exif_transpose(src)
-            img.load()
-            if ext == 'jpg' and img.mode not in ('RGB', 'L'):
-                img = img.convert('RGB')
-            elif ext == 'webp' and img.mode == 'P':
-                img = img.convert('RGBA')
-            img.info.pop('exif', None)
-            out = BytesIO()
-            img.save(out, format=_PIL_FORMAT[ext])
-            clean_data = out.getvalue()
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
-        raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
+    clean_data = await run_in_threadpool(_clean_avatar, data, ext)
     avatars_dir = (MEDIA_DIR / 'avatars').resolve()
     avatars_dir.mkdir(parents=True, exist_ok=True)
     name = f'{uuid.uuid4()}.{ext}'
