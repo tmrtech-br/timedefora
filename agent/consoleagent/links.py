@@ -233,8 +233,8 @@ class DirectPad:
                 return                                # sem mudança (repetição)
             result = self._c.button(_BUTTONS[name], 'press' if pressed else 'release')
             if name in ('l3', 'r3'):
-                # MEL-0114: prova de que o clique do analógico chegou ao Remote Play (resultado None = sessão inválida).
-                log.info('event=input.stick_click name=%s pressed=%s sent=%s', name, pressed, result is not None)
+                # MEL-0114: prova de que o clique do analógico chegou ao Remote Play (False = sessão inválida).
+                log.info('event=input.stick_click name=%s pressed=%s sent=%s', name, pressed, result is not False)
             (self._pressed.add if pressed else self._pressed.discard)(name)
         elif kind == 'axis':
             if name not in _AXES:
