@@ -1006,14 +1006,16 @@ def get_hours(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         return {'hours': hours, 'pending': (row['owner_pending'] or {}).get('hours')}
 
 
+HOUR_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
+
+
 def _valid_hours(hours: list[HourIn]) -> list[dict]:
     from datetime import time as dtime
     out = []
     for h in hours:
-        try:
-            o, c = dtime.fromisoformat(h.opens_at), dtime.fromisoformat(h.closes_at)
-        except ValueError:
+        if not HOUR_RE.fullmatch(h.opens_at) or not HOUR_RE.fullmatch(h.closes_at):
             raise unprocessable('validation_error', 'Horário inválido (use HH:MM).')
+        o, c = dtime.fromisoformat(h.opens_at), dtime.fromisoformat(h.closes_at)
         if o >= c:
             raise unprocessable('validation_error', 'O horário de abertura precisa ser antes do fechamento.')
         out.append({'weekday': h.weekday, 'opens_at': o.strftime('%H:%M'), 'closes_at': c.strftime('%H:%M')})
