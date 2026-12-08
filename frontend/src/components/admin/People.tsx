@@ -120,6 +120,7 @@ export function Users() {
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
   const sup = me?.roles.includes('superadmin');
+  const isAdmin = Boolean(me?.roles.includes('admin') || sup);
   const [permissions, setPermissions] = useState<PermissionDocument & { userId: string; username: string }>();
   return (
     <div className="stack">
@@ -147,7 +148,8 @@ export function Users() {
       </form>
       <section className="card users-grid"><DataTable limit={5} rows={list.data} error={list.error?.message} cols={[['Usuário', (r) => <div><b>{String(r.username)}</b><div className="small muted">{String(r.full_name)}</div><div className="small muted users-email">{String(r.email)}</div></div>],
         ['Papéis', (r) => <div>{(r.roles as string[]).map((role) => ROLE_NAMES[role] ?? role).join(', ')}
-          {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => USER_STATUS[String(r.status)] ?? 'Indefinido'], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
+          {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => <div>{USER_STATUS[String(r.status)] ?? 'Indefinido'}
+          {Boolean(r.booking_blocked_at) && <div><span className="pill amber" title={`${String(r.booking_block_reason ?? '')} · desde ${dateTime(String(r.booking_blocked_at))}`}>Reservas pausadas</span></div>}</div>], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
         ['Ações', (r) => <div className="user-actions">
           <button className="btn sm" onClick={async () => {
             const susp = r.status !== 'suspended';
@@ -155,6 +157,14 @@ export function Users() {
               danger: susp, confirm: susp ? 'Suspender' : 'Reativar', message: susp ? 'A pessoa perde o acesso e as sessões abertas são encerradas.' : undefined });
             if (reason) run(async () => { await post(`/admin/users/${r.id}/suspension`, { suspend: susp, reason }); list.reload(); }, 'Atualizado.');
           }}>{r.status === 'suspended' ? 'Reativar' : 'Suspender'}</button>
+          {isAdmin && <button className="btn sm" disabled={busy} onClick={async () => {
+            const block = !r.booking_blocked_at;
+            const reason = await ask({ title: `${block ? 'Pausar' : 'Liberar'} novas reservas de ${String(r.username)}?`,
+              label: block ? 'Motivo da pausa' : 'Motivo da liberação', danger: block, confirm: block ? 'Pausar reservas' : 'Liberar reservas',
+              message: block ? 'A pessoa não consegue fazer novas reservas até a equipe liberar. Reservas e sessões atuais não mudam.'
+                : 'A pessoa volta a poder reservar normalmente.' });
+            if (reason) void run(async () => { await post(`/admin/users/${r.id}/booking-block`, { blocked: block, reason }); await list.reload(); }, block ? 'Reservas pausadas.' : 'Reservas liberadas.');
+          }}>{r.booking_blocked_at ? 'Liberar reservas' : 'Pausar reservas'}</button>}
           {sup && r.id !== me?.id && <button className="btn sm" disabled={busy} onClick={() => run(async () => {
             const userId = String(r.id);
             const data = await get<PermissionDocument>(`/admin/users/${userId}/permissions`);

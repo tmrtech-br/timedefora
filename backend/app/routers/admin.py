@@ -2439,6 +2439,7 @@ def decide(crid: uuid.UUID, body: DecideIn, background: BackgroundTasks, p: Prin
 def users(q: str = '', role: str = '', status: str = '', p: Principal = Depends(OPERATOR)):
     with tx() as conn:
         rows = all_(conn, '''select u.id, u.username, u.full_name, u.email, u.status, u.created_at, u.last_login_at, u.owner_interest_at,
+                                    u.booking_blocked_at, u.booking_block_reason,
                                     coalesce((select array_agg(r.code) from role_assignments ra join roles r on r.id=ra.role_id
                                               where ra.user_id=u.id and ra.revoked_at is null), '{}') roles
                              from users u where u.deleted_at is null and (u.username ilike %s or u.email ilike %s or u.full_name ilike %s)

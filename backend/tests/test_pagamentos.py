@@ -542,5 +542,7 @@ def test_chargeback_com_sessao_ativa_nao_encerra_avisa_equipe_e_pausa_reservas(w
     r = reserve(api, world, 30, mode='scheduled', start_at=at(2, 11))
     assert r.status_code == 403 and r.json()['code'] == 'booking_blocked'
     admin, _ = admin_api('chefe_chargeback')
+    listed = [u for u in admin.get('/admin/users', params={'q': jogador['username']}).json() if u['id'] == str(jogador['id'])]
+    assert listed and listed[0]['booking_blocked_at'] and listed[0]['booking_block_reason']      # a tela admin mostra a pausa
     assert admin.post(f"/admin/users/{jogador['id']}/booking-block", json={'blocked': False, 'reason': 'analisado'}).status_code == 200
     assert reserve(api, world, 30, mode='scheduled', start_at=at(2, 11)).status_code != 403
