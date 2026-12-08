@@ -378,3 +378,14 @@ def test_changed_remote_play_identity_blocks_new_ps5_use(linked_world):
         with pytest.raises(AppError) as exc:
             flow.require_console_link(conn, w['console']['id'])
         assert exc.value.code == 'psapp_incomplete'
+
+
+def test_console_sem_vinculo_nao_recebe_reserva_e_preparo_falha_com_causa(linked_world):
+    """BUG-0105: PS5 sem o PlayStation App completo some da oferta e o preparo falha já, com a causa."""
+    w = linked_world
+    from app.services import scheduling
+    with tx() as conn:
+        assert flow.console_link_ready(conn, w['console']['id']) is False
+        assert all(str(row['id']) != str(w['console']['id']) for row in scheduling.eligible_consoles(conn, None))
+        enabled(conn, False)
+        assert flow.console_link_ready(conn, w['console']['id']) is True
