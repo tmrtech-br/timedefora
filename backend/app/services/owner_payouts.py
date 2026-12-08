@@ -79,9 +79,46 @@ def schedule_due(conn, n=None) -> int:
     return len(rows)
 
 
+def cancel_stale(conn, n=None) -> int:
+    """AUD-0003: mantém o repasse ainda não pago igual à apuração atual.
+    - apuração não elegível (estorno, incidente, retida): cancela o repasse;
+    - apuração elegível com outro valor: ajusta o valor do repasse;
+    - repasse cancelado cuja apuração voltou a ser elegível: reativa com o valor atual."""
+    n = n or timeutil.now()
+    changed = 0
+    cancelled = conn.execute("""
+        update owner_payouts p set status='cancelled', updated_at=%s,
+               last_error='Apuração alterada depois do agendamento; repasse cancelado.'
+        from owner_settlements st
+        where st.id=p.settlement_id and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
+          and (st.status<>'eligible' or st.owner_cents<=0)
+        returning p.id, p.amount_cents, p.settlement_id""", (n,)).fetchall()
+    for r in cancelled:
+        audit_event(conn, 'owner.payout_cancelled', 'owner_payouts', r['id'],
+                    details={'amount_cents': r['amount_cents'], 'settlement_id': str(r['settlement_id'])})
+    adjusted = conn.execute("""
+        update owner_payouts p set amount_cents=st.owner_cents, updated_at=%s,
+               status=case when p.status='cancelled' then
+                      (case when exists (select 1 from owner_payout_destinations d where d.user_id=p.owner_user_id)
+                            then 'scheduled' else 'waiting_destination' end)
+                      else p.status end,
+               scheduled_for=case when p.status='cancelled' then %s else p.scheduled_for end,
+               last_error=null
+        from owner_settlements st
+        where st.id=p.settlement_id and st.status='eligible' and st.owner_cents>0
+          and p.status in ('scheduled','waiting_destination','awaiting_manual','failed','cancelled')
+          and (p.amount_cents<>st.owner_cents or p.status='cancelled')
+        returning p.id, p.amount_cents, p.status""", (n, n)).fetchall()
+    for r in adjusted:
+        audit_event(conn, 'owner.payout_adjusted', 'owner_payouts', r['id'],
+                    details={'amount_cents': r['amount_cents'], 'status': r['status']})
+    return len(cancelled) + len(adjusted)
+
+
 def dispatch(conn, n=None) -> int:
     """Envia os repasses agendados pelo provedor configurado (ou deixa para pagamento manual)."""
     n = n or timeutil.now()
+    cancel_stale(conn, n)
     # Proprietário cadastrou o destino depois: o repasse volta para a fila de envio.
     conn.execute('''update owner_payouts p set status='scheduled', destination_kind=d.kind, destination_masked=d.masked, updated_at=%s
                     from owner_payout_destinations d where d.user_id=p.owner_user_id and p.status='waiting_destination' ''', (n,))
@@ -134,6 +171,12 @@ def mark_paid(conn, payout_id, by_user, proof_url: str | None, notes: str) -> di
         raise conflict('already_paid', 'Este repasse já foi pago.')
     if p['status'] == 'waiting_destination':
         raise conflict('no_destination', 'O proprietário ainda não cadastrou Pix ou conta bancária.')
+    if p['status'] == 'cancelled':
+        raise conflict('payout_cancelled', 'Este repasse foi cancelado porque a apuração mudou.')
+    st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update', (p['settlement_id'],)).fetchone()
+    if not st or st['status'] != 'eligible' or st['owner_cents'] != p['amount_cents']:
+        # Não paga um valor desatualizado; o próximo ciclo do worker cancela o repasse e gera o novo, se couber.
+        raise conflict('settlement_changed', 'A apuração mudou depois do agendamento (estorno, incidente ou valor). Atualize a lista.')
     n = timeutil.now()
     conn.execute('update owner_payouts set proof_url=%s, notes=%s where id=%s', (proof_url, notes, p['id']))
     _settle(conn, p, n, by_user)

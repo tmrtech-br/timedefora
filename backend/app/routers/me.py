@@ -7,7 +7,7 @@ from datetime import date
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -16,10 +16,10 @@ from ..config import settings
 
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx
-from ..core.deps import Principal, current_user, optional_user
+from ..core.deps import Principal, client_ip, current_user, optional_user
 from ..core.errors import bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
-from ..services import auth, owners, account_deletion
+from ..services import auth, legal, owners, account_deletion
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
@@ -35,7 +35,8 @@ def _profile(conn, user_id: str) -> dict:
     out = pick(u, 'id', 'full_name', 'username', 'email', 'status', 'avatar_url', 'locale', 'timezone',
                'created_at', 'last_login_at', 'marketing_opt_in', 'owner_interest_at')
     out.update({'email_verified': u['email_verified_at'] is not None, 'roles': roles,
-                'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None})
+                'mfa_enabled': bool(mfa and mfa['confirmed_at']), 'has_password': u['password_hash'] is not None,
+                'terms_pending': legal.terms_pending(conn, user_id)})
     return out
 
 
@@ -66,6 +67,25 @@ def me(p: Principal = Depends(current_user)):
 @router.get('/permissions')
 def permissions(p: Principal = Depends(current_user)):
     return {'roles': sorted(p.roles), 'overrides': p.permissions}
+
+
+class AcceptTermsIn(BaseModel):
+    accept_terms: bool = False
+    accept_privacy: bool = False
+
+
+@router.post('/accept-terms')
+def accept_terms(body: AcceptTermsIn, request: Request, p: Principal = Depends(current_user)):
+    errors = {}
+    if body.accept_terms is not True:
+        errors['accept_terms'] = 'É necessário aceitar os termos de uso.'
+    if body.accept_privacy is not True:
+        errors['accept_privacy'] = 'É necessário aceitar a política de privacidade.'
+    if errors:
+        raise unprocessable('validation_error', 'Aceite os Termos de Uso e a Política de Privacidade para continuar.', fields=errors)
+    with tx() as conn:
+        legal.accept_current_terms(conn, p.user_id, client_ip(request), context='signup')
+    return {'ok': True, 'terms_pending': False}
 
 
 class ProfileIn(BaseModel):

@@ -86,7 +86,7 @@ def impediments(conn, user_id: str) -> list[dict]:
         ('settlements', 'Há valores de repasse ainda não liquidados.', '''select 1 from owner_settlements
             where owner_user_id=%s and status in ('held','eligible') and %s::uuid is not null'''),
         ('payouts', 'Há repasse ainda não pago.', '''select 1 from owner_payouts
-            where owner_user_id=%s and status<>'paid' and %s::uuid is not null'''),
+            where owner_user_id=%s and status not in ('paid','cancelled') and %s::uuid is not null'''),
         ('psn', 'Conclua o desligamento assistido das contas PSN e do cofre no agente.', '''select 1 from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id where a.owner_user_id=%s
             and (a.status<>'disabled' or a.agent_action is not null or l.state='active'

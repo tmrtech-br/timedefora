@@ -1,0 +1,109 @@
+'use client';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import AuthCard from '@/components/AuthCard';
+import { Alert } from '@/components/ui';
+import { ApiError, post } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import styles from '../cadastrar/register.module.css';
+import settingsStyles from '../configuracoes/settings.module.css';
+
+export default function AceiteTermosPage() {
+  const router = useRouter();
+  const { me, loading, refresh, logout } = useAuth();
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [acceptPrivacy, setAcceptPrivacy] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (loading) return;
+    if (!me) {
+      router.replace('/entrar');
+    } else if (!me.terms_pending) {
+      router.replace('/');
+    }
+  }, [loading, me, router]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setError('');
+    if (!acceptTerms || !acceptPrivacy) {
+      setError('Aceite os Termos de Uso e a Política de Privacidade para continuar.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await post('/me/accept-terms', { accept_terms: acceptTerms, accept_privacy: acceptPrivacy });
+      await refresh();
+      router.push('/');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Não foi possível registrar o aceite. Tente novamente.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthCard
+      title="Aceite os termos para continuar"
+      subtitle="Para concluir seu cadastro com Google, leia e aceite os documentos abaixo."
+    >
+      {error && <Alert kind="error">{error}</Alert>}
+      <form className={`stack ${styles.form}`} onSubmit={submit} noValidate>
+        <div className={styles.consents}>
+          <label className={settingsStyles.switchRow}>
+            <span>
+              Li e aceito os{' '}
+              <Link className="link-purple" href="/termos" target="_blank" rel="noopener noreferrer">
+                termos de uso
+              </Link>
+              .
+            </span>
+            <input
+              className={`switch ${settingsStyles.toggle}`}
+              type="checkbox"
+              role="switch"
+              checked={acceptTerms}
+              onChange={(e) => setAcceptTerms(e.target.checked)}
+            />
+          </label>
+          <label className={settingsStyles.switchRow}>
+            <span>
+              Li e aceito a{' '}
+              <Link className="link-purple" href="/privacidade" target="_blank" rel="noopener noreferrer">
+                política de privacidade
+              </Link>
+              .
+            </span>
+            <input
+              className={`switch ${settingsStyles.toggle}`}
+              type="checkbox"
+              role="switch"
+              checked={acceptPrivacy}
+              onChange={(e) => setAcceptPrivacy(e.target.checked)}
+            />
+          </label>
+        </div>
+        <button className="btn primary block" disabled={busy || !acceptTerms || !acceptPrivacy}>
+          {busy ? 'Salvando…' : 'Continuar'}
+        </button>
+      </form>
+      <p className="small muted" style={{ textAlign: 'center' }}>
+        <a
+          className="link-purple"
+          href="#sair"
+          onClick={async (e) => {
+            e.preventDefault();
+            await logout();
+            router.push('/entrar');
+          }}
+        >
+          Sair da conta
+        </a>
+      </p>
+    </AuthCard>
+  );
+}

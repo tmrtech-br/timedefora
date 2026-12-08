@@ -1,12 +1,22 @@
 'use client';
+import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ApiError, get, post } from './api';
 import type { Me } from './types';
+
+const TERMS_EXEMPT_PREFIXES = ['/aceite-termos', '/termos', '/privacidade', '/politica-cancelamento'];
+
+function isTermsExempt(pathname: string | null): boolean {
+  if (!pathname) return true;
+  return TERMS_EXEMPT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'));
+}
 
 type Ctx = { me: Me | null; loading: boolean; refresh: () => Promise<void>; logout: () => Promise<void> };
 const AuthCtx = createContext<Ctx>({ me: null, loading: true, refresh: async () => {}, logout: async () => {} });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
@@ -24,6 +34,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setMe(null);
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!loading && me?.terms_pending && !isTermsExempt(pathname)) {
+      router.replace('/aceite-termos');
+    }
+  }, [loading, me?.terms_pending, pathname, router]);
   return <AuthCtx.Provider value={{ me, loading, refresh, logout }}>{children}</AuthCtx.Provider>;
 }
 

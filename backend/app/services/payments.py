@@ -10,7 +10,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import after_commit, audit_event, insert, tx
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found
-from . import legal, maintenance, notifications, preparation, scheduling
+from . import legal, maintenance, notifications, owner_settlements, preparation, scheduling
 from .payment_providers import get_provider
 from .settings_store import get_settings
 
@@ -169,6 +169,7 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
         if r['status'] in ('confirmed', 'pending_payment'):
             scheduling.release_reservation(conn, r, 'refunded' if new_status == 'refunded' else 'cancelled',
                                            f'Pagamento {new_status} no provedor')
+        owner_settlements.refresh(conn, r['id'])      # AUD-0003: o repasse não pode seguir com pagamento revertido
         audit_event(conn, f'payment.{new_status}', 'payments', p['id'])
     return new_status
 
