@@ -472,3 +472,47 @@ def test_chamada_lenta_nao_bloqueia_manutencao_reserva_ou_webhook(world, freeze,
         assert response.status_code == 200, response.text
         if operation == 'refund':
             assert response.json()['status'] == 'completed'
+
+
+def test_segundo_pagamento_aprovado_gera_estorno_e_preserva_reserva(world, freeze):
+    from app.core.db import insert
+    from app.services import payments
+
+    freeze(at(2, 8))
+    api = login(make_user('duplicado'))
+    r = reserve(api, world, 30, mode='scheduled', start_at=at(2, 9)).json()
+    assert pay(api, r['id']).status_code == 200
+    assert api.get(f"/reservations/{r['id']}").json()['status'] == 'confirmed'
+
+    with tx() as conn:
+        first = one(conn, 'select * from payments where reservation_id=%s', (r['id'],))
+        second = insert(conn, 'payments', {
+            'reservation_id': r['id'],
+            'user_id': first['user_id'],
+            'provider': first['provider'],
+            'method': 'card',
+            'status': 'pending',
+            'amount_cents': first['amount_cents'],
+            'idempotency_key': f"res-{r['id']}-card-2",
+            'expires_at': first['expires_at'],
+        })
+        assert payments.apply_status(conn, second['id'], 'approved', 'api') == 'approved'
+
+    with tx() as conn:
+        assert one(conn, 'select status from reservations where id=%s', (r['id'],))['status'] == 'confirmed'
+        assert one(conn, 'select status from payments where id=%s', (second['id'],))['status'] == 'approved'
+        second_refunds = conn.execute('select * from refunds where payment_id=%s', (second['id'],)).fetchall()
+        first_refunds = conn.execute('select * from refunds where payment_id=%s', (first['id'],)).fetchall()
+        audit_count = one(
+            conn,
+            "select count(*) n from audit_logs where action='payment.duplicate_approved' and record_id=%s",
+            (str(second['id']),),
+        )['n']
+
+    assert len(second_refunds) == 1
+    assert second_refunds[0]['status'] in ('requested', 'completed')
+    assert second_refunds[0]['amount_cents'] == first['amount_cents']
+    assert first_refunds == []
+    assert audit_count == 1
+    approved_notifs = [n for n in api.get('/me/notifications').json() if 'Pagamento aprovado' in n['title']]
+    assert len(approved_notifs) == 1
