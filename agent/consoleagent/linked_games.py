@@ -30,7 +30,7 @@ def presence_summary(state) -> str:
     return f'Presença: online com aplicativo aberto ({app}). Feche o jogo no console e repita.' if app         else 'Presença: online.'
 
 
-def _save_diagnostic_frame(image) -> None:
+def _save_diagnostic_frame(image, prefix: str = 'tela-nao-reconhecida') -> None:
     """Guarda a última tela não reconhecida (só neste PC) para diagnóstico; mantém 5 arquivos. Nunca falha o fluxo."""
     try:
         import os
@@ -40,8 +40,8 @@ def _save_diagnostic_frame(image) -> None:
         base = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
         folder = Path(base) / 'Timedefora' / 'diag'
         folder.mkdir(parents=True, exist_ok=True)
-        image.save(folder / f'tela-nao-reconhecida-{time.strftime("%Y%m%d-%H%M%S")}.png')
-        for old in sorted(folder.glob('tela-nao-reconhecida-*.png'))[:-5]:
+        image.save(folder / f'{prefix}-{time.strftime("%Y%m%d-%H%M%S")}.png')
+        for old in sorted(folder.glob(f'{prefix}-*.png'))[:-5]:
             old.unlink(missing_ok=True)
     except Exception:
         pass
@@ -154,12 +154,16 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
                 raise FlowError('Foco mudou antes da abertura.')
             progress('abrindo o jogo vinculado e conferindo o código')
             _tap(pad, 'cross', sleep, 2)
-            deadline = clock() + timeout
+            # PS5 pela PSN: abrir o jogo e a presença com o código podem levar mais de 30 s.
+            deadline = clock() + (max(timeout, 60) if platform == 'PS5' else timeout)
+            seen_code = seen_visible = False
             while clock() < deadline:
                 p = state.read()
                 if p and p.online is True and normalize_title(p.title_id) and expected and p.title_id != expected:
                     raise LinkedCodeMismatch('Código diferente do salvo; jogo bloqueado para revisão.')
                 visible = game_screen(name)
+                seen_code = seen_code or bool(p and p.online is True and normalize_title(p.title_id))
+                seen_visible = seen_visible or bool(visible)
                 if p and p.online is True and normalize_title(p.title_id):
                     if visible:
                         sleep(settle)
@@ -186,6 +190,12 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
                         return FlowResult(p.title_id, focus, 'fileira vinculada', tile,
                                           'Nome da fileira e código confirmados pelo console.')
                 sleep(2)
-            raise FlowError('Abertura inconclusiva; nenhum outro X enviado.')
+            if platform == 'PS5' and screen is not None:
+                try:
+                    _save_diagnostic_frame(screen(), 'abertura-inconclusiva')
+                except Exception:
+                    pass
+            raise FlowError('Abertura inconclusiva (presença com código=%s, jogo visível na tela=%s); nenhum outro X enviado.'
+                            % ('sim' if seen_code else 'não', 'sim' if seen_visible else 'não'))
         _tap(pad, 'dpad_right', sleep)
     raise LinkedGameMissing('Jogo vinculado ausente da fileira; nenhum jogo aberto.')
