@@ -6,7 +6,7 @@ import { put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
 
-type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number };
+type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number; psapp_unlinked_reservations?: number };
 type Platform = { code: string; name: string; family: string };
 
 /** Parâmetros liga/desliga: cada um é aplicado no servidor (a interface apenas esconde o que estiver desligado). */
@@ -104,10 +104,13 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
 const FAMILY: Record<string, string> = { playstation: 'PlayStation', xbox: 'Xbox', nintendo: 'Nintendo', other: 'Outros' };
 
 type Pending = { key: string; value: unknown; label: string };
-const linkWarning = (n: number) => (n
+const linkWarning = (n: number, reservations: number) => (n
   ? `${n === 1 ? '1 console PS5 publicado ainda não tem' : `${n} consoles PS5 publicados ainda não têm`} o vínculo e ${n === 1 ? 'deixa' : 'deixam'} de receber reservas novas.`
   : 'Todos os consoles PS5 publicados já têm o vínculo.')
-  + ' Sessões em andamento não mudam e reservas existentes não são canceladas.';
+  + ' Sessões em andamento não mudam.'
+  + (reservations
+    ? ` Atenção: ${reservations === 1 ? '1 reserva já feita em console sem vínculo vai falhar' : `${reservations} reservas já feitas em consoles sem vínculo vão falhar`} no horário se o vínculo não for concluído antes. Nada é cancelado agora.`
+    : ' Nenhuma reserva já feita é afetada.');
 
 export default function Params() {
   const s = useApi<S>('/admin/settings');
@@ -250,7 +253,7 @@ export default function Params() {
                         <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => setPausedReason(String(v.sales_paused_reason || ''))}>Editar</button></p>}</div>
                     <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy}
                       onClick={() => ask(t.key, t.invert ? on : !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}`
-                        + (t.key === 'psapp_link_enabled' && !on ? `. ${linkWarning(s.data!.psapp_unlinked_ps5 ?? 0)}` : ''))} />
+                        + (t.key === 'psapp_link_enabled' && !on ? `. ${linkWarning(s.data!.psapp_unlinked_ps5 ?? 0, s.data!.psapp_unlinked_reservations ?? 0)}` : ''))} />
                   </div>);
               })}
             </div>}

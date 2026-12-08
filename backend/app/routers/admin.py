@@ -2983,7 +2983,9 @@ def get_all_settings(p: Principal = Depends(ADMIN)):
     with tx() as conn:
         current = get_settings(conn)
         unlinked = psapp_flow.unlinked_ps5_count(conn)
-    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS), 'psapp_unlinked_ps5': unlinked}
+        doomed = psapp_flow.unlinked_ps5_reservations(conn)
+    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS), 'psapp_unlinked_ps5': unlinked,
+            'psapp_unlinked_reservations': doomed}
 
 
 class SettingIn(BaseModel):
