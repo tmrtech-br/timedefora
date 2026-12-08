@@ -2,6 +2,8 @@
 import { useRef, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import { ApiError, get, post } from '@/lib/api';
+import styles from './AccountDeletion.module.css';
+import settingsStyles from '../app/configuracoes/settings.module.css';
 
 type Impediment = { code: string; message: string };
 type Eligibility = { eligible: boolean; impediments: Impediment[]; has_password: boolean;
@@ -47,11 +49,11 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
     <p className="small dim">Encerre seu acesso e remova os dados do perfil. Registros de obrigações legais e contratuais são preservados com acesso restrito.</p>
     <div><button type="button" className="btn danger" onClick={() => void show()}>Excluir minha conta</button></div>
     {open && <Modal title="Excluir minha conta" onClose={close} allowEscape compact>
-      <form className="stack" onSubmit={(event) => void submit(event)} aria-busy={busy}>
+      <form className={styles.form} onSubmit={(event) => void submit(event)} aria-busy={busy}>
         {busy && !data && <p role="status">Consultando impedimentos…</p>}
         {error && <Alert kind="error">{error}</Alert>}
         {data && <>
-          <p>{data.retention_notice}</p>
+          <p className={styles.notice}>{data.retention_notice}</p>
           {data.impediments.length > 0 && <div role="status">
             <p><strong>A conclusão está bloqueada.</strong> Você pode registrar o pedido para acompanhamento. Não haverá cancelamento nem estorno automático.</p>
             <ul>{data.impediments.map((item) => <li key={item.code}>{item.message}</li>)}</ul>
@@ -66,7 +68,7 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
             {data.mfa_required && <Field label="Código MFA novo ou código de recuperação" required hint="O código de recuperação só pode ser usado uma vez.">
               <input autoComplete="one-time-code" maxLength={20} required value={code} disabled={busy} onChange={(e) => setCode(e.target.value)} />
             </Field>}
-            <label className="row"><input type="checkbox" checked={confirmed} disabled={busy} required onChange={(e) => setConfirmed(e.target.checked)} />Li o aviso de retenção e confirmo que desejo excluir minha conta.</label>
+            <label className={settingsStyles.switchRow}><span>Li o aviso de retenção e confirmo que desejo excluir minha conta.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={confirmed} disabled={busy} required onChange={(e) => setConfirmed(e.target.checked)} /></label>
             <button type="submit" className="btn danger" disabled={busy || !confirmed || !password || (data.mfa_required && !code)}>
               {busy ? 'Enviando…' : data.impediments.length ? 'Registrar pedido para acompanhamento' : 'Confirmar exclusão e sair'}
             </button>
