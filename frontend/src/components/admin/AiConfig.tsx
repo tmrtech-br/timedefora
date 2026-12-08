@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { Alert, ErrorBox, Field, Skeleton, StatusPill, Switch } from '@/components/ui';
+import { Alert, ErrorBox, Field, Modal, Skeleton, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { need, useAction } from './common';
 import { api, put } from '@/lib/api';
@@ -29,6 +29,31 @@ const PROVIDERS: { value: Provider; label: string }[] = [
   { value: 'llama', label: 'Llama (endpoint HTTPS próprio)' },
 ];
 
+// Preços de referência em US$ por 1 milhão de tokens (entrada / saída), conferidos em dezembro de 2026.
+const OPENAI_MODELS = [
+  { id: 'gpt-6-luna', cost: 'US$ 0,10 / 0,50 · mais barato' },
+  { id: 'gpt-4o-mini', cost: 'US$ 0,15 / 0,60 · econômico' },
+  { id: 'gpt-5.4-nano', cost: 'US$ 0,20 / 1,25 · econômico' },
+  { id: 'gpt-4.1-mini', cost: 'US$ 0,40 / 1,60 · econômico' },
+  { id: 'gpt-5.4-mini', cost: 'US$ 0,75 / 4,50 · intermediário' },
+  { id: 'gpt-6.1-terra', cost: 'US$ 1 / 5 · intermediário' },
+  { id: 'gpt-6.2-sol', cost: 'US$ 2 / 10 · avançado' },
+  { id: 'gpt-6.2-astra', cost: 'US$ 8 / 40 · mais caro' },
+];
+const MODELS: Record<Provider, { id: string; cost: string }[]> = {
+  openai: OPENAI_MODELS,
+  codex: OPENAI_MODELS,
+  anthropic: [
+    { id: 'claude-haiku-5-5', cost: 'US$ 0,10 / 0,50 · mais barato' },
+    { id: 'claude-haiku-4-5', cost: 'US$ 1 / 5 · intermediário' },
+    { id: 'claude-sonnet-5-5', cost: 'US$ 2 / 10 · avançado' },
+    { id: 'claude-opus-5-5', cost: 'US$ 4 / 20 · avançado' },
+    { id: 'claude-fable-5-2', cost: 'US$ 8 / 40 · mais caro' },
+  ],
+  llama: [],
+};
+const OTHER_MODEL = '__other';
+
 export default function AiConfig() {
   const { me } = useAuth();
   const isSuper = Boolean(me?.roles.includes('superadmin'));
@@ -37,6 +62,7 @@ export default function AiConfig() {
 
   const [provider, setProvider] = useState<Provider>('openai');
   const [model, setModel] = useState('');
+  const [typing, setTyping] = useState(false);
   const [endpoint, setEndpoint] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -50,6 +76,7 @@ export default function AiConfig() {
     if (!cfg.data) return;
     setProvider(cfg.data.provider);
     setModel(cfg.data.model);
+    setTyping(false);
     setEndpoint(cfg.data.endpoint);
     setSystemPrompt(cfg.data.system_prompt);
     setEnabled(cfg.data.enabled);
@@ -69,6 +96,11 @@ export default function AiConfig() {
       cfg.data.api_key_configured &&
       (provider !== cfg.data.provider || endpoint.trim() !== cfg.data.endpoint),
   );
+
+  const models = MODELS[provider];
+  const listed = models.some((m) => m.id === model);
+  // Modelo salvo fora da lista (ou provedor sem lista) continua editável como texto.
+  const freeModel = !models.length || typing || (model !== '' && !listed);
 
   return (
     <div className="stack">
@@ -159,21 +191,49 @@ export default function AiConfig() {
             <Field label="Provedor" required>
               <select
                 value={provider}
-                onChange={(e) => setProvider(e.target.value as Provider)}
+                onChange={(e) => {
+                  const next = e.target.value as Provider;
+                  // Modelo de um provedor não serve para outro: volta para o salvo ou fica em branco.
+                  setProvider(next);
+                  setModel(next === cfg.data!.provider ? cfg.data!.model : '');
+                  setTyping(false);
+                }}
               >
                 {PROVIDERS.map((p) => (
                   <option key={p.value} value={p.value}>{p.label}</option>
                 ))}
               </select>
             </Field>
-            <Field label="Modelo" required={enabled} hint="Ex.: gpt-4o-mini, claude-3-5-sonnet, llama3.1">
-              <input
-                type="text"
-                maxLength={120}
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              />
-            </Field>
+            <div className="stack ai-model" style={{ gap: 8 }}>
+              {models.length > 0 && (
+                <Field label="Modelo" required={enabled} hint="Custo em dólar por 1 milhão de tokens: entrada / saída.">
+                  <select
+                    value={freeModel ? OTHER_MODEL : model}
+                    onChange={(e) => {
+                      const other = e.target.value === OTHER_MODEL;
+                      setTyping(other);
+                      setModel(other ? '' : e.target.value);
+                    }}
+                  >
+                    <option value="">Selecione um modelo</option>
+                    {models.map((m) => (
+                      <option key={m.id} value={m.id}>{m.id} — {m.cost}</option>
+                    ))}
+                    <option value={OTHER_MODEL}>Outro (digitar o nome)</option>
+                  </select>
+                </Field>
+              )}
+              {freeModel && (
+                <Field label={models.length ? 'Nome do modelo' : 'Modelo'} required={enabled} hint="Como o provedor escreve, ex.: llama3.1">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                  />
+                </Field>
+              )}
+            </div>
           </div>
 
           <Field
@@ -288,12 +348,17 @@ type Msg = { role: string; content: string; created_at: string };
 
 function AiHistory() {
   const list = useApi<Conv[]>('/admin/support/ai-conversations');
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<Conv | null>(null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
-  const view = async (id: string) => {
-    if (open === id) { setOpen(null); return; }
-    setMsgs(await api<Msg[]>(`/admin/support/ai-conversations/${id}`));
-    setOpen(id);
+  const [error, setError] = useState<string | null>(null);
+  const view = async (conv: Conv) => {
+    setError(null);
+    try {
+      setMsgs(await api<Msg[]>(`/admin/support/ai-conversations/${conv.id}`));
+      setOpen(conv);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível abrir a conversa.');
+    }
   };
   return (
     <div className="card stack">
@@ -301,16 +366,27 @@ function AiHistory() {
       <p className="small muted">Mantidas por 5 dias e apagadas automaticamente. Cada consulta fica registrada na auditoria.</p>
       <ErrorBox error={list.error} onRetry={list.reload} />
       {list.data && !list.data.length && <p className="muted">Nenhuma conversa.</p>}
-      {list.data?.map((c) => (
-        <div key={c.id} className="stack" style={{ gap: 6 }}>
-          <button type="button" className="btn sm" onClick={() => void view(c.id)}>
-            {c.username} · {c.messages} mensagens · {new Date(c.last_message_at).toLocaleString('pt-BR')}
-          </button>
-          {open === c.id && msgs.map((m, i) => (
-            <div key={i} className="small" style={{ whiteSpace: 'pre-wrap' }}><b>{m.role === 'user' ? 'Usuário' : 'IA'}:</b> {m.content}</div>
+      {error && <Alert inline kind="error">{error}</Alert>}
+      {Boolean(list.data?.length) && (
+        <ul className="ai-conversations" aria-label="Conversas recentes">
+          {list.data!.map((c) => (
+            <li key={c.id}>
+              <button type="button" className="btn sm" aria-haspopup="dialog" onClick={() => void view(c)}>
+                {c.username} · {c.messages} mensagens · {new Date(c.last_message_at).toLocaleString('pt-BR')}
+              </button>
+            </li>
           ))}
-        </div>
-      ))}
+        </ul>
+      )}
+      {open && (
+        <Modal title={`Conversa de ${open.username}`} allowEscape onClose={() => setOpen(null)}>
+          <div className="stack">
+            {msgs.map((m, i) => (
+              <div key={i} className="small" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><b>{m.role === 'user' ? 'Usuário' : 'IA'}:</b> {m.content}</div>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

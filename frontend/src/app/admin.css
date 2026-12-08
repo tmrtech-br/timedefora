@@ -266,8 +266,9 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
 /* Usuarios: celulas centralizadas e acoes numa grade de botoes do mesmo tamanho */
 .users-grid .table th, .users-grid .table td { vertical-align: middle; }
 .users-email { overflow-wrap: anywhere; }
-.users-grid .user-actions { display: grid; grid-template-columns: repeat(2, minmax(104px, 1fr)); gap: 6px; white-space: nowrap; }
-.users-grid .user-actions > * { width: 100%; }
+.users-grid .user-actions { display: flex; flex-wrap: wrap; gap: 6px; white-space: nowrap; }
+.users-grid .user-actions .row { flex-wrap: nowrap; gap: 6px; }
+.users-grid .user-actions select { min-width: 130px; }
 /* cartoes de perfil com as mesmas linhas, mesmo quando a descricao ocupa duas */
 .perm-profile > p:first-of-type { line-height: 1.6; min-height: 3.2em; }
 

@@ -9,7 +9,7 @@ import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
-import { PLATFORM_SHORT } from '@/lib/format';
+import { dateTime, PLATFORM_SHORT } from '@/lib/format';
 import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
 
 export type Game = Record<string, unknown> & {
@@ -159,6 +159,7 @@ function TitleCatalogSync() {
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<CatalogSyncSummary | null>(null);
   const [error, setError] = useState('');
+  const status = useApi<{ last_sync_at: string | null; complete: boolean | null }>('/admin/games/title-catalog/status');
   async function sync() {
     setBusy(true); setError(''); setSummary(null);
     try {
@@ -167,12 +168,17 @@ function TitleCatalogSync() {
       setError(cause instanceof Error ? cause.message : 'Não foi possível atualizar a lista.');
     } finally {
       setBusy(false);
+      void status.reload();
     }
   }
   return <div className="stack">
-    <div><button className="btn" disabled={busy} onClick={sync}>
+    <div className="row"><button className="btn" disabled={busy} onClick={sync}>
       {busy ? 'Atualizando lista de jogos…' : 'Atualizar lista de jogos da PSN'}
-    </button></div>
+    </button>
+      {status.data && <span className="small muted">{status.data.last_sync_at
+        ? `Última atualização: ${dateTime(status.data.last_sync_at)}${status.data.complete ? '' : ' (incompleta)'}`
+        : 'Lista ainda não atualizada.'}</span>}
+    </div>
     <div role="status" aria-live="polite">
       {busy && <p>A atualização pode levar alguns minutos. A lista atual continua disponível.</p>}
       {summary && <p>Fonte: {summary.source}. Lidos: {summary.read}. Inseridos: {summary.inserted}. Atualizados: {summary.updated}.

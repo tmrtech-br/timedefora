@@ -337,3 +337,8 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 [aria-labelledby="owner-title"] > h1 { margin: 0 0 12px; line-height: 1.2; }
 .short-field { max-width: 260px; }
 .console-toggle-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; }
+
+/* MEL-0125: cinco conversas visíveis, o restante rola. */
+.ai-conversations { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 244px; overflow-y: auto; }
+.ai-conversations .btn { width: 100%; min-height: 44px; white-space: normal; }
+.ai-model, .ai-model .field, .ai-model select { min-width: 0; max-width: 100%; }
