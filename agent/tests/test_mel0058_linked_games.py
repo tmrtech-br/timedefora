@@ -214,3 +214,19 @@ def test_ps5_unreadable_launch_frames_do_not_abort_the_queue(monkeypatch):
     result = linked.open_linked_game(c, c, lambda: True, '', 'Gran Turismo 7', platform='PS5', detect=True,
         screen=c.image, read_screen=lambda: c.ocr(real_image()), sleep=c.sleep, clock=lambda: c.now)
     assert result.title_id == 'PPSA11111' and bad['left'] == 0
+
+
+def test_ps5_inconclusive_open_reports_which_proof_is_missing(monkeypatch, tmp_path):
+    from consoleagent import vision
+    from consoleagent.presence import Presence
+    from test_ps5_close_detect import Console as PS5Console
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    c = PS5Console()
+    real_read = c.read
+    c.read = lambda: Presence(True, '', '') if c.cross_names else real_read()   # presença nunca traz o código
+    monkeypatch.setattr(vision, 'read_text', c.ocr)
+    with pytest.raises(linked.FlowError, match=r'presença com código=não') as error:
+        linked.open_linked_game(c, c, lambda: True, '', 'Gran Turismo 7', platform='PS5', detect=True,
+            screen=c.image, read_screen=lambda: c.ocr(c.image()), sleep=c.sleep, clock=lambda: c.now)
+    assert c.now >= 60                                        # PS5 espera ao menos 60 s
+    assert list((tmp_path / 'Timedefora' / 'diag').glob('abertura-inconclusiva-*.png'))
