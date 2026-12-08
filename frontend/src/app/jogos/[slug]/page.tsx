@@ -312,7 +312,8 @@ export default function GamePage() {
             <button className="btn primary block" disabled={busy || !quote?.available} onClick={() => {
               if (!me) return router.push(`/entrar?proximo=/jogos/${slug}%23reservar`);
               if (!me.email_verified) return router.push('/verificar-email');
-              if (g.cancellation_policy && !g.cancellation_accepted) setShowPolicy(true);
+              if (g.cancellation_accepted) void reserve();
+              else if (g.cancellation_policy) setShowPolicy(true);
               else setErr('A política de agendamento está indisponível.');
             }}>
               {busy ? 'Reservando…' : me ? 'Reservar e ir para o pagamento' : 'Entrar para reservar'}
