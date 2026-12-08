@@ -5,14 +5,20 @@
 .dots li { flex: 1; height: 6px; border-radius: 3px; background: var(--line); position: relative; }
 .dots li span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .dots .done { background: var(--purple2); }
-.dots .now { background: var(--violet); box-shadow: 0 0 8px rgba(196, 91, 255, .6); }
+.dots .now { background: var(--violet); height: 8px; margin-top: -1px; }
+.count { margin: 0; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; color: var(--muted); }
 .facts li { display: flex; gap: 8px; align-items: flex-start; }
 .facts svg { color: var(--green); flex: none; margin-top: 2px; }
-.notice { margin: 0; padding: 12px 14px; border-left: 3px solid var(--amber); background: var(--panel2); border-radius: 0 var(--radius) var(--radius) 0; overflow-wrap: anywhere; }
-.steps { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+.notice { margin: 0; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line)); background: color-mix(in srgb, var(--amber) 8%, var(--panel2)); border-radius: var(--radius); line-height: 1.5; overflow-wrap: anywhere; }
+.steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; counter-reset: passo; }
+.steps li { counter-increment: passo; position: relative; padding-left: 34px; min-height: 26px; }
+.steps li::before { content: counter(passo); position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; font-weight: 700; color: var(--violet); border: 1.5px solid var(--violet); font-variant-numeric: tabular-nums; }
 .steps code { overflow-wrap: anywhere; }
 .who { font-size: 1.5rem; text-align: center; margin: 0; padding: 14px; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel2); overflow-wrap: anywhere; }
-.ok { display: flex; gap: 8px; align-items: center; color: var(--green); margin: 0; }
+.ok { display: flex; gap: 8px; align-items: center; color: var(--green); margin: 0; font-size: 1.1rem; }
+.ok svg { animation: pop .45s cubic-bezier(.16, 1, .3, 1); }
+@keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ok svg { animation: none; } }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 480px) { .actions .btn { flex: 1 1 100%; } .who { font-size: 1.2rem; } }

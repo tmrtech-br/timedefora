@@ -63,9 +63,11 @@ function Art({ kind }: { kind: 'link' | 'aviso' | 'codigo' | 'senha' | 'nome' | 
 function Dots({ step }: { step: Step }) {
   const at = FLOW.indexOf(step);
   if (at < 0) return null;
-  return <ol className={styles.dots} aria-label={`Passo ${at + 1} de ${FLOW.length}`}>
+  return <>
+    <p className={styles.count} aria-hidden="true">Passo {at + 1} de {FLOW.length}</p>
+    <ol className={styles.dots} aria-label={`Passo ${at + 1} de ${FLOW.length}`}>
     {FLOW.map((s, i) => <li key={s} className={i < at ? styles.done : i === at ? styles.now : ''} aria-current={i === at ? 'step' : undefined}>
-      <span>{i + 1}</span></li>)}</ol>;
+      <span>{i + 1}</span></li>)}</ol></>;
 }
 
 export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onClose, onChanged }: {

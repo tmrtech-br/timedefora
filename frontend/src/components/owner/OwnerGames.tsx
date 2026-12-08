@@ -11,10 +11,11 @@ import { EMPTY_GAME, GameRegistrationFields, gameRegistrationBody } from '@/comp
 import DateTimeField, { isLocalDateTime } from '@/components/admin/DateTimeField';
 import { ConsolePicker, type OwnerConsole } from './shared';
 import { useDraftValue } from './registrationDraft';
+import InstalledGames, { type Inventory } from './InstalledGames';
 
 export type GameWindow = { id: string; title: string; starts_at: string; ends_at: string; status: string; game_status?: string };
 type OwnedGame = { id: string; title: string; status?: string; revision_status?: string; revision_notes?: string };
-type Games = { games: { id: string; title: string }[]; assignments: GameWindow[]; drafts: OwnedGame[]; owned_games?: OwnedGame[] };
+type Games = { games: { id: string; title: string }[]; assignments: GameWindow[]; drafts: OwnedGame[]; owned_games?: OwnedGame[]; inventory?: Inventory };
 
 type GameDetail = { current: Record<string, unknown>; editable: Record<string, unknown>;
   revision: { status: string; notes: string; revision_id: string } | null };
@@ -131,6 +132,10 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   const deletion = useDelete();
   const locked = current?.review_status === 'submitted';
   const owned = (games.data?.owned_games ?? games.data?.drafts ?? []).filter((g) => g.status !== 'archived');
+  // PS5 com vínculo PS App: só jogos instalados e mapeados; lista vazia, vencida ou indisponível não libera o catálogo.
+  const inventory = games.data?.inventory;
+  const options = inventory ? inventory.games.map((g) => ({ id: g.id, title: g.title, status: 'published' })) : owned;
+  const inventoryReady = !inventory || inventory.result === 'success';
   const today = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
   return <section className="stack" id="jogos">
     {!wizard && <div className="card"><ConsolePicker consoles={consoles} value={selected} onChange={setSelected} /></div>}
@@ -154,6 +159,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           <div className="row"><button className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</button>
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord>}</div>
+      {inventory && current && <InstalledGames inventory={inventory} consoleId={current.id} onRefreshed={() => games.reload()} />}
       {!locked && <form key={winKey} className="stack" onSubmit={(e) => {
         e.preventDefault();
         void run(async () => {
@@ -164,13 +170,13 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
         <div className="grid3 owner-game-window">
           <Field label="Jogo"><select required value={win.game_id} onChange={(e) => setWin({ ...win, game_id: e.target.value })}>
             <option value="">Selecione</option>
-            {owned.map((g) => <option key={g.id} value={g.id}>{g.title}{g.status === 'draft' ? ' (em revisão)' : ''}</option>)}
+            {options.map((g) => <option key={g.id} value={g.id}>{g.title}{g.status === 'draft' ? ' (em revisão)' : ''}</option>)}
           </select></Field>
           <DateTimeField label="Disponível de" required value={win.starts_at} min={today} onChange={(v) => setWin({ ...win, starts_at: v })} />
           <DateTimeField label="Até" required value={win.ends_at} min={win.starts_at || today} onChange={(v) => setWin({ ...win, ends_at: v })} />
         </div>
-        {owned.length === 0 && <p className="small muted" style={{ margin: 0 }}>Cadastre um jogo em “Cadastrar jogo” para vincular aqui.</p>}
-        <div><button className="btn" disabled={busy || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}>Adicionar período do jogo</button></div>
+        {!inventory && owned.length === 0 && <p className="small muted" style={{ margin: 0 }}>Cadastre um jogo em “Cadastrar jogo” para vincular aqui.</p>}
+        <div><button className="btn" disabled={busy || !inventoryReady || !win.game_id || !isLocalDateTime(win.starts_at) || !isLocalDateTime(win.ends_at) || win.ends_at <= win.starts_at}>Adicionar período do jogo</button></div>
       </form>}
       {!wizard && !locked && current.approved_at && games.data.assignments.some((item) => item.status === 'pending_review') &&
         <div><button className="btn primary" disabled={busy} onClick={() => void run(async () => {
