@@ -2172,6 +2172,26 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
                              + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200'))
 
 
+@router.get('/incidents/ai-status')
+def incident_ai_status(p: Principal = Depends(OPERATOR)):
+    from ..services import ai_incident
+    with tx() as conn:
+        return {'enabled': ai_incident.enabled(conn)}
+
+
+@router.get('/incidents/{iid}/ai-analysis')
+def incident_ai_latest(iid: uuid.UUID, p: Principal = Depends(OPERATOR)):
+    from ..services import ai_incident
+    with tx() as conn:
+        return jsonable({'analysis': ai_incident.latest(conn, iid)})
+
+
+@router.post('/incidents/{iid}/ai-analysis')
+def incident_ai_analyze(iid: uuid.UUID, p: Principal = Depends(OPERATOR)):
+    from ..services import ai_incident
+    return jsonable(ai_incident.analyze(iid, p.user_id))
+
+
 @router.get('/incidents/cloud')
 def cloud_incidents(limit: int = Query(100, ge=1, le=200), p: Principal = Depends(OPERATOR)):
     with tx() as conn:

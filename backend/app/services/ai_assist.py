@@ -95,10 +95,11 @@ def draft_ticket_reply(conn, tid, actor_id) -> dict:
     return {'cfg': cfg, 'system': STAFF_GUARD, 'content': content, 'ticket': t}
 
 
-def store_suggestion(conn, kind, content, *, ticket_id=None, console_id=None, actor_id=None, status='pending') -> dict:
-    row = one(conn, '''insert into ai_suggestions(kind, ticket_id, console_id, content, created_by, status)
-                       values (%s,%s,%s,%s,%s,%s) returning id, kind, content, status, created_at''',
-              (kind, ticket_id, console_id, content, actor_id, status))
+def store_suggestion(conn, kind, content, *, ticket_id=None, console_id=None, incident_id=None, actor_id=None,
+                     status='pending') -> dict:
+    row = one(conn, '''insert into ai_suggestions(kind, ticket_id, console_id, incident_id, content, created_by, status)
+                       values (%s,%s,%s,%s,%s,%s,%s) returning id, kind, content, status, created_at''',
+              (kind, ticket_id, console_id, incident_id, content, actor_id, status))
     audit_event(conn, f'ai.{kind}', 'ai_suggestions', row['id'])
     return row
 
