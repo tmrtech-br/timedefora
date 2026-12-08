@@ -136,8 +136,31 @@ function Room() {
     }
   }
   async function testAudio() {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx(); const o = ctx.createOscillator(); o.frequency.value = 440; o.connect(ctx.destination); o.start(); setTimeout(() => { o.stop(); ctx.close(); setAudioOk(true); }, 400);
+    let ctx: AudioContext | null = null;
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) { setAudioOk(false); return; }
+      ctx = new Ctx();
+      if (ctx.state === 'suspended') await ctx.resume();
+      if (ctx.state !== 'running') {
+        setAudioOk(false);
+        await ctx.close().catch(() => {});
+        return;
+      }
+      const o = ctx.createOscillator();
+      o.frequency.value = 440;
+      o.connect(ctx.destination);
+      o.start();
+      const activeCtx = ctx;
+      setTimeout(() => {
+        try { o.stop(); } catch { /* oscilador já parado */ }
+        setAudioOk(activeCtx.state === 'running');
+        void activeCtx.close().catch(() => {});
+      }, 400);
+    } catch {
+      setAudioOk(false);
+      if (ctx) void ctx.close().catch(() => {});
+    }
   }
   const policyLines = r.allocation_policy
     ? r.allocation_policy.replace(/([.!?])\s+/g, '$1\n').split(/\n+/).map((s) => s.trim()).filter(Boolean)
