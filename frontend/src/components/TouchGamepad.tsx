@@ -48,16 +48,22 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
-function Btn({ name, label, className, send, title }: { name: string; label: string; className: string; send: Send; title?: string }) {
+function Btn({ name, label, className, send, title, disabled = false }: { name: string; label: string; className: string; send: Send; title?: string; disabled?: boolean }) {
   const down = useRef(false);
   const pointer = useRef<number | null>(null);
   const sendRef = useLatest(send);
+  const disabledRef = useLatest(disabled);
   const press = (pressed: boolean) => {
+    if (pressed && disabledRef.current) return;
     if (down.current === pressed) return;
     down.current = pressed;
     if (pressed && navigator.vibrate) navigator.vibrate(8);
     sendRef.current({ type: 'button', name, pressed });
   };
+  useEffect(() => {
+    if (disabled) { pointer.current = null; press(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled]);
   useEffect(() => {
     const release = () => { pointer.current = null; press(false); };
     window.addEventListener('locaplay-input-reset', release);
@@ -66,8 +72,8 @@ function Btn({ name, label, className, send, title }: { name: string; label: str
   }, [name]);
   const releasePointer = (id: number) => { if (pointer.current === id) { pointer.current = null; press(false); } };
   return (
-    <button type="button" className={`tg-btn ${className}`} aria-label={title ?? label}
-      onPointerDown={(e) => { e.preventDefault(); if (pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); press(true); }}
+    <button type="button" className={`tg-btn ${className}`} aria-label={title ?? label} disabled={disabled}
+      onPointerDown={(e) => { e.preventDefault(); if (disabled || pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); press(true); }}
       onPointerUp={(e) => releasePointer(e.pointerId)} onPointerCancel={(e) => releasePointer(e.pointerId)} onLostPointerCapture={(e) => releasePointer(e.pointerId)}
       onContextMenu={(e) => e.preventDefault()}>
       {label}
@@ -81,25 +87,33 @@ function L3R3Btn({
   mode,
   onToggleMode,
   send,
+  disabled = false,
 }: {
   name: L3R3Name;
   label: string;
   mode: L3R3Mode;
   onToggleMode: () => void;
   send: Send;
+  disabled?: boolean;
 }) {
   const [active, setActive] = useState(false);
   const activeRef = useRef(false);
   const pointer = useRef<number | null>(null);
   const sendRef = useLatest(send);
+  const disabledRef = useLatest(disabled);
 
   const setPressed = useCallback((next: boolean) => {
+    if (next && disabledRef.current) return;
     if (activeRef.current === next) return;
     activeRef.current = next;
     setActive(next);
     if (next && navigator.vibrate) navigator.vibrate(8);
     sendRef.current({ type: 'button', name, pressed: next });
-  }, [name, sendRef]);
+  }, [disabledRef, name, sendRef]);
+
+  useEffect(() => {
+    if (disabled) { pointer.current = null; setPressed(false); }
+  }, [disabled, setPressed]);
 
   useEffect(() => {
     if (mode === 'hold' && activeRef.current) setPressed(false);
@@ -125,9 +139,10 @@ function L3R3Btn({
         aria-label={label}
         aria-pressed={active}
         data-mode={mode}
+        disabled={disabled}
         onPointerDown={(e) => {
           e.preventDefault();
-          if (pointer.current !== null) return;
+          if (disabled || pointer.current !== null) return;
           pointer.current = e.pointerId;
           e.currentTarget.setPointerCapture(e.pointerId);
           setPressed(mode === 'toggle' ? !activeRef.current : true);
@@ -143,6 +158,7 @@ function L3R3Btn({
         type="button"
         className="tg-l3r3-mode"
         data-mode={mode}
+        disabled={disabled}
         aria-label={`Modo ${label}: ${mode === 'hold' ? 'Segurar' : 'Alternar'}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onToggleMode}
@@ -154,13 +170,16 @@ function L3R3Btn({
   );
 }
 
-function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
+function Stick({ side, send, disabled = false }: { side: 'left' | 'right'; send: Send; disabled?: boolean }) {
   const base = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
   const pointer = useRef<number | null>(null);
+  const active = useRef(false);
   const axes = side === 'left' ? (['left_x', 'left_y'] as const) : (['right_x', 'right_y'] as const);
   const sendRef = useLatest(send);
+  const disabledRef = useLatest(disabled);
   function move(clientX: number, clientY: number) {
+    if (disabledRef.current) return;
     const el = base.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -169,6 +188,7 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
     const len = Math.hypot(dx, dy);
     if (len > 1) { dx /= len; dy /= len; }
     if (knob.current) knob.current.style.transform = `translate(${dx * radius * 0.56}px, ${dy * radius * 0.56}px)`;
+    active.current = true;
     const [vx, vy] = mapStickAxes(side, dx, dy);
     // O transporte consolida os eixos; sempre guardar inclusive a última amostra.
     sendRef.current({ type: 'axis', name: axes[0], value: vx });
@@ -177,9 +197,15 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
   function release() {
     pointer.current = null;
     if (knob.current) knob.current.style.transform = '';
+    if (!active.current) return;
+    active.current = false;
     sendRef.current({ type: 'axis', name: axes[0], value: 0 });
     sendRef.current({ type: 'axis', name: axes[1], value: 0 });
   }
+  useEffect(() => {
+    if (disabled) release();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled]);
   useEffect(() => {
     window.addEventListener('locaplay-input-reset', release);
     return () => { window.removeEventListener('locaplay-input-reset', release); release(); };
@@ -187,9 +213,9 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
   }, [side]);
   const releasePointer = (id: number) => { if (pointer.current === id) release(); };
   return (
-    <div ref={base} className={`tg-stick tg-stick-${side}`} role="group" aria-roledescription="analógico virtual" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`}
-      onPointerDown={(e) => { e.preventDefault(); if (pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); move(e.clientX, e.clientY); }}
-      onPointerMove={(e) => { if (pointer.current === e.pointerId && e.currentTarget.hasPointerCapture(e.pointerId)) move(e.clientX, e.clientY); }}
+    <div ref={base} className={`tg-stick tg-stick-${side}`} role="group" aria-roledescription="analógico virtual" aria-label={`Analógico ${side === 'left' ? 'esquerdo' : 'direito'}`} aria-disabled={disabled || undefined}
+      onPointerDown={(e) => { e.preventDefault(); if (disabled || pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); move(e.clientX, e.clientY); }}
+      onPointerMove={(e) => { if (!disabled && pointer.current === e.pointerId && e.currentTarget.hasPointerCapture(e.pointerId)) move(e.clientX, e.clientY); }}
       onPointerUp={(e) => releasePointer(e.pointerId)} onPointerCancel={(e) => releasePointer(e.pointerId)} onLostPointerCapture={(e) => releasePointer(e.pointerId)}>
       <div ref={knob} className="tg-knob" />
     </div>
@@ -198,11 +224,13 @@ function Stick({ side, send }: { side: 'left' | 'right'; send: Send }) {
 
 export default function TouchGamepad({
   send,
+  disabled = false,
   muted = true,
   onToggleSound,
   onClose,
 }: {
   send: Send;
+  disabled?: boolean;
   shareOn?: boolean;
   muted?: boolean;
   onToggleSound?: () => void;
@@ -224,34 +252,39 @@ export default function TouchGamepad({
   }, []);
 
   return (
-    <div className="touch-gamepad" aria-label="Controle na tela">
+    <div
+      className={`touch-gamepad${disabled ? ' touch-gamepad-disabled' : ''}`}
+      aria-label="Controle na tela"
+      aria-disabled={disabled || undefined}
+      data-disabled={disabled ? 'true' : undefined}
+    >
       <div className="tg-shoulders tg-left">
-        <Btn name="l2" label="L2" className="tg-trigger" send={send} />
-        <Btn name="l1" label="L1" className="tg-trigger" send={send} />
+        <Btn name="l2" label="L2" className="tg-trigger" send={send} disabled={disabled} />
+        <Btn name="l1" label="L1" className="tg-trigger" send={send} disabled={disabled} />
       </div>
       <div className="tg-shoulders tg-right">
-        <Btn name="r2" label="R2" className="tg-trigger" send={send} />
-        <Btn name="r1" label="R1" className="tg-trigger" send={send} />
+        <Btn name="r2" label="R2" className="tg-trigger" send={send} disabled={disabled} />
+        <Btn name="r1" label="R1" className="tg-trigger" send={send} disabled={disabled} />
       </div>
       <div className="tg-dpad">
-        <Btn name="dpad_up" label="▲" className="tg-up" send={send} />
-        <Btn name="dpad_left" label="◀" className="tg-left-btn" send={send} />
-        <Btn name="dpad_right" label="▶" className="tg-right-btn" send={send} />
-        <Btn name="dpad_down" label="▼" className="tg-down" send={send} />
+        <Btn name="dpad_up" label="▲" className="tg-up" send={send} disabled={disabled} />
+        <Btn name="dpad_left" label="◀" className="tg-left-btn" send={send} disabled={disabled} />
+        <Btn name="dpad_right" label="▶" className="tg-right-btn" send={send} disabled={disabled} />
+        <Btn name="dpad_down" label="▼" className="tg-down" send={send} disabled={disabled} />
       </div>
       <div className="tg-face">
-        <Btn name="triangle" label="△" className="tg-triangle" send={send} />
-        <Btn name="square" label="□" className="tg-square" send={send} />
-        <Btn name="circle" label="○" className="tg-circle" send={send} />
-        <Btn name="cross" label="✕" className="tg-cross" send={send} />
+        <Btn name="triangle" label="△" className="tg-triangle" send={send} disabled={disabled} />
+        <Btn name="square" label="□" className="tg-square" send={send} disabled={disabled} />
+        <Btn name="circle" label="○" className="tg-circle" send={send} disabled={disabled} />
+        <Btn name="cross" label="✕" className="tg-cross" send={send} disabled={disabled} />
       </div>
       <div className="tg-stick-unit tg-stick-unit-left">
-        <Stick side="left" send={send} />
-        <L3R3Btn name="l3" label="L3" mode={modes.l3} onToggleMode={() => toggleMode('l3')} send={send} />
+        <Stick side="left" send={send} disabled={disabled} />
+        <L3R3Btn name="l3" label="L3" mode={modes.l3} onToggleMode={() => toggleMode('l3')} send={send} disabled={disabled} />
       </div>
       <div className="tg-stick-unit tg-stick-unit-right">
-        <L3R3Btn name="r3" label="R3" mode={modes.r3} onToggleMode={() => toggleMode('r3')} send={send} />
-        <Stick side="right" send={send} />
+        <L3R3Btn name="r3" label="R3" mode={modes.r3} onToggleMode={() => toggleMode('r3')} send={send} disabled={disabled} />
+        <Stick side="right" send={send} disabled={disabled} />
       </div>
       {help && <div className="tg-help" role="dialog" aria-label="Como usar o controle na tela" onPointerDown={(e) => e.stopPropagation()}>
         <p><b>Analógico</b>: toque e arraste. Quanto mais longe do centro, mais forte o movimento. Esquerdo = andar; direito = câmera.</p>
@@ -262,7 +295,7 @@ export default function TouchGamepad({
       </div>}
       <div className="tg-bar">
         {/* Sem este botão o jogador no celular não abre o menu do jogo (pausar, sair da partida). */}
-        <Btn name="options" label="OPTIONS" title="Options (menu do jogo)" className="tg-bar-btn tg-options" send={send} />
+        <Btn name="options" label="OPTIONS" title="Options (menu do jogo)" className="tg-bar-btn tg-options" send={send} disabled={disabled} />
         <button type="button" className={`tg-bar-btn${help ? ' tg-bar-btn-on' : ''}`} aria-label="Ajuda do controle" aria-expanded={help}
           onClick={() => setHelp((v) => !v)} onContextMenu={(e) => e.preventDefault()}><HelpCircle size={16} aria-hidden /></button>
         <button

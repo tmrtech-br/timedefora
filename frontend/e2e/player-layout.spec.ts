@@ -63,7 +63,7 @@ for (const [engine, deviceName] of [['webkit', 'iPhone 13'], ['chromium', 'Pixel
         await route.fulfill({ json });
       });
       await page.goto('/jogar/layout');
-      await expect(page.getByRole('button', { name: 'Ativar som' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Ativar som' }).first()).toBeVisible();
       await page.waitForTimeout(2200);
       const screenshot = async (view: string) => {
         await page.screenshot({ path: info.outputPath(`${phase}-${view}.png`), fullPage: true });
@@ -90,11 +90,11 @@ for (const [engine, deviceName] of [['webkit', 'iPhone 13'], ['chromium', 'Pixel
         expect(overlap(box!, clock!) || overlap(box!, player!)).toBe(false);
         expect(await banner.evaluate(el => getComputedStyle(el).position)).toBe('static');
         await expect(hint).toBeHidden();
-        await expect(page.locator('.touch-gamepad')).toBeHidden();
+        await expect(page.locator('.touch-gamepad')).toBeVisible();
       }
       await page.getByRole('button', { name: 'Tela cheia', exact: true }).first().click();
       if (phase !== 'before') {
-        await expect(page.locator('.mobile-full .touch-gamepad')).toBeHidden();
+        await expect(page.locator('.mobile-full .touch-gamepad')).toBeVisible();
         const rotate = await page.getByText('Gire o celular para jogar na horizontal.').boundingBox();
         const portraitPlayer = await page.locator('.player').boundingBox();
         expect(overlap(rotate!, portraitPlayer!)).toBe(false);
