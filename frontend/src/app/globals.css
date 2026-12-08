@@ -377,7 +377,7 @@ html:has(.modal-shell[open]) { overflow: hidden; }
   .mobile-only { display: block; }
 }
 @media (max-width: 760px) {
-  .logo-text { font-size: 26px; } .logo-icon { width: 34px; }
+  .logo-text { font-size: 26px; } .logo-icon { width: 34px; height: 34px; }
   .account .btn-signup { display: none; }
   .hero { height: auto; }
   .hero-art { left: 0; width: 100%; opacity: .45; }
