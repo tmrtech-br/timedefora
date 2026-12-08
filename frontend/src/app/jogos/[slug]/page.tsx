@@ -29,7 +29,7 @@ type ConsoleAvail = { console_id: string; console_name: string; owner_label?: st
 type Detail = G & { rate_cents_per_minute: number; description: string; age_rating: string | null; requirements: string; min_minutes: number; max_minutes: number;
   packages: { minutes: number; price_cents: number; promotion: boolean }[]; availability: { server_time: string; notice: string; consoles: ConsoleAvail[] };
   public_stream: PublicStreamChannel;
-  is_favorite: boolean; commercially_licensed: boolean; cancellation_policy: { title: string; body: string; version: string } | null };
+  is_favorite: boolean; commercially_licensed: boolean; cancellation_policy: { title: string; body: string; version: string } | null; cancellation_accepted?: boolean };
 type Quote = { available: boolean; error?: boolean; message?: string; console_name?: string; starts_at?: string; ends_at?: string; price_cents?: number; estimate_notice?: string; timezone?: string };
 
 export default function GamePage() {
@@ -312,7 +312,7 @@ export default function GamePage() {
             <button className="btn primary block" disabled={busy || !quote?.available} onClick={() => {
               if (!me) return router.push(`/entrar?proximo=/jogos/${slug}%23reservar`);
               if (!me.email_verified) return router.push('/verificar-email');
-              if (g.cancellation_policy) setShowPolicy(true);
+              if (g.cancellation_policy && !g.cancellation_accepted) setShowPolicy(true);
               else setErr('A política de agendamento está indisponível.');
             }}>
               {busy ? 'Reservando…' : me ? 'Reservar e ir para o pagamento' : 'Entrar para reservar'}

@@ -98,7 +98,7 @@ def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
         conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='client'", (user['id'],))
         conn.execute('insert into notification_preferences(user_id, email_marketing) values (%s,%s)',
                      (user['id'], bool(data.get('marketing_opt_in'))))
-        for kind in ('terms', 'privacy'):
+        for kind in ('terms', 'privacy', 'cancellation'):   # MEL-0126: a tela de cadastro pede os três
             conn.execute("""insert into policy_acceptances(user_id, policy_id, context, ip)
                             select %s, id, 'signup', %s from policy_documents where kind=%s and is_current""",
                          (user['id'], ip, kind))

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { acceptReservationPolicy, lastCode, resetAdminMfa, selectQueueMinutes, SHOTS, totp, uid } from './helpers';
+import { lastCode, resetAdminMfa, selectQueueMinutes, SHOTS, totp, uid } from './helpers';
 
 // Credenciais do superadmin do ambiente de TESTE (as mesmas usadas no seed --admin). Nunca use em produção.
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
@@ -37,7 +37,6 @@ test('jornada completa: cadastro → código → reserva → pagamento → sala 
   await selectQueueMinutes(page, 10);
   await page.getByRole('button', { name: 'Reservar e ir para o pagamento' }).click();
   await page.screenshot({ path: `${SHOTS}/06-detalhe-jogo.png`, fullPage: true });
-  await acceptReservationPolicy(page, 'Reservar e ir para o pagamento');
   await expect(page).toHaveURL(/\/checkout\//);
   await expect(page.getByText(/Reserva provisória: conclua/)).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/07-checkout.png`, fullPage: true });
