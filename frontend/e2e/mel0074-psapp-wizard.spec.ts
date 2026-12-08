@@ -109,7 +109,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 740 
       await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
       await page.getByRole('button', { name: 'Confirmar e consultar a conta' }).click();
       await expect(page.getByRole('alert').filter({ hasText: 'não é a conta cadastrada aqui' })).toBeVisible();
-      await expect(page.getByLabel('Sua senha')).toHaveValue('');
+      await expect(page.getByLabel('Código de acesso (NPSSO)')).toHaveValue('');   // volta para colar um código novo
     });
 
     test('conta vinculada oferece desvincular com senha', async ({ page }) => {

@@ -221,3 +221,72 @@ def test_slow_sony_for_one_account_does_not_block_other_accounts():
         assert first.result(timeout=2)['account_id'] == '123'
         for key in list(attempts.pending):
             attempts._expire(key, attempts.pending[key][0])
+
+
+def sony(setup, *, account='123456', profile_status=200):
+    """Contrato observado: a conta não traz onlineId; ele vem do perfil."""
+    def handler(r):
+        if r.url.path.endswith('/authorize'):
+            return httpx.Response(302, headers={'Location': REDIRECT_FOR_TEST})
+        if r.url.path.endswith('/token'):
+            return httpx.Response(200, json={'access_token': 'derived-fake', 'refresh_token': 'refresh-fake', 'expires_in': 3600})
+        if r.url.path.endswith('/accounts/me'):
+            return httpx.Response(200, json={'accountId': account, 'accountDevices': []})
+        assert r.url.path.endswith('/users/123456/profiles')
+        return httpx.Response(profile_status, json={'onlineId': 'Player_1'})
+    return reader(setup, handler)
+
+
+def test_online_id_comes_from_profile_not_account_query(setup):
+    setup[0].delete('record')
+    attempts = Attempts(lambda record: sony(setup))
+    ref = uuid4()
+    assert attempts.identify('record', ref, 'synthetic-npsso') == {'account_id': '123456', 'online_id': 'Player_1'}
+    assert attempts.confirm('record', confirm(ref))['ok']
+
+
+def test_other_account_never_queries_profile(setup):
+    setup[0].delete('record')
+    attempts = Attempts(lambda record: sony(setup, account='999'))
+    with pytest.raises(_Failure, match='account_mismatch'):
+        attempts.identify('record', uuid4(), 'synthetic-npsso')
+
+
+def test_legacy_record_without_vault_ref_is_adopted_for_same_account(setup):
+    assert 'vault_ref' not in setup[0].get('record')
+    attempts = Attempts(lambda record: sony(setup))
+    ref = uuid4()
+    attempts.identify('record', ref, 'synthetic-npsso')
+    attempts.confirm('record', confirm(ref))
+    saved = setup[0].get('record')
+    assert saved['vault_ref'] == str(ref) and saved['access_token'] == 'derived-fake'
+
+
+@pytest.mark.parametrize('fields', [{'vault_ref': 'other-revision'}, {'account_id': 'another-account'}])
+def test_foreign_record_still_requires_revocation(setup, fields):
+    setup[0].update('record', **fields)
+    before = setup[0].get('record')
+    attempts = Attempts(lambda record: sony(setup))
+    ref = uuid4()
+    attempts.identify('record', ref, 'synthetic-npsso')
+    with pytest.raises(_Failure, match='revoke_required'):
+        attempts.confirm('record', confirm(ref))
+    assert setup[0].get('record') == before
+
+
+def test_route_failure_logs_only_safe_reason(setup, monkeypatch, caplog):
+    from fastapi import FastAPI, APIRouter
+    from fastapi.testclient import TestClient
+    from consoleagent import psapp_routes
+    monkeypatch.setattr(psapp_routes, 'AppPresence', lambda *a, **kw: sony(setup, profile_status=404))
+    router = APIRouter()
+    psapp_routes.register(router, lambda request: None, lambda: setup[1],
+                          path=setup[0].path, protector=setup[0].protector)
+    app = FastAPI()
+    app.include_router(router)
+    record = str(uuid4())
+    response = TestClient(app).post(f'/{record}/app-link/identify',
+                                    json={'attempt_id': str(uuid4()), 'npsso': 'synthetic-npsso'})
+    assert response.status_code == 503
+    assert 'etapa=identify motivo=profile_http_404' in caplog.text
+    assert not any(s in caplog.text for s in ('synthetic-npsso', 'derived-fake', 'refresh-fake'))

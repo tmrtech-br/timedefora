@@ -32,6 +32,8 @@ from remoteplay.psn.oauth import OAuthCredentialsRejected
 APP_PATH = Path(__file__).resolve().parents[1] / 'data' / 'psn_app_accounts.json.dpapi'
 AUTH = 'https://ca.account.sony.com/api/authz/v3/oauth/'
 ACCOUNT = 'https://dms.api.playstation.com/api/v1/devices/accounts/me'
+# A consulta de conta devolve só accountId/accountDevices; o Online ID vem do perfil.
+PROFILE = 'https://m.np.playstation.com/api/userProfile/v1/internal/users/{}/profiles'
 CLIENT_ID = '09515159-7237-4370-9b40-3806e67c0891'
 REDIRECT = 'com.scee.psxandroid.scecompcall://redirect'
 # Identificador público do aplicativo da referência; não é credencial do operador.
@@ -327,6 +329,25 @@ class AppPresence(AppClient):
                 self._gate.next_query = max(self._gate.next_query, self._clock() + MIN_INTERVAL)
         return None
 
+    async def _identity(self, client, access_token, expected):
+        """(conta codificada, Online ID) do token, somente se for a conta do console."""
+        headers = {'Authorization': 'Bearer ' + access_token}
+        response = await self._request(client, 'GET', ACCOUNT, headers=headers)
+        if response.status_code != 200:
+            raise _Failure(f'http_{response.status_code}')
+        account = _encoded_account(_field(response.json(), 'accountId'))
+        # Confere a conta antes de consultar o perfil de quem quer que seja.
+        if account != expected or self._remote_account() != expected:
+            raise _Failure('account_mismatch')
+        response = await self._request(client, 'GET', PROFILE.format(_decimal_account(account)),
+                                       headers=headers)
+        if response.status_code != 200:
+            raise _Failure(f'profile_http_{response.status_code}')
+        online = _field(response.json(), 'onlineId')
+        if not isinstance(online, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{2,15}', online):
+            raise _Failure('invalid_identity')
+        return account, online
+
     async def _link(self, npsso, confirm_identity=None, *, identify_only=False):
         expected = self._remote_account()
         if not isinstance(npsso, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,4096}', npsso):
@@ -345,17 +366,7 @@ class AppPresence(AppClient):
                     or len(codes) != 1 or not re.fullmatch(r'[!-~]{1,4096}', codes[0])):
                 raise _Failure('authorization_refused')
             tokens = await self._token(client, grant_type='authorization_code', code=codes[0])
-            response = await self._request(client, 'GET', ACCOUNT,
-                headers={'Authorization': 'Bearer ' + tokens['access_token']})
-            if response.status_code != 200:
-                raise _Failure(f'http_{response.status_code}')
-            profile = response.json()
-            account = _encoded_account(_field(profile, 'accountId'))
-            online = _field(profile, 'onlineId')
-            if not isinstance(online, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{2,15}', online):
-                raise _Failure('invalid_identity')
-            if account != expected or self._remote_account() != expected:
-                raise _Failure('account_mismatch')
+            account, online = await self._identity(client, tokens['access_token'], expected)
             identity = {'account_id': _decimal_account(account), 'online_id': online}
             if identify_only:
                 return identity, tokens

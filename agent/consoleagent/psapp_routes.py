@@ -1,5 +1,6 @@
 """Tentativas PS App: tokens derivados apenas em memória até confirmação visual."""
 import asyncio
+import logging
 import threading
 import time
 from uuid import UUID
@@ -11,8 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
-from .presence_app import AppPresence, APP_PATH, ACCOUNT, _Failure, _field, _encoded_account, _decimal_account
+from .presence_app import AppPresence, APP_PATH, _Failure, _decimal_account
 from remoteplay.psn.accounts import shared_store, PsnAccountStore
+
+log = logging.getLogger(__name__)
 
 
 class Identify(BaseModel):
@@ -104,14 +107,9 @@ class Attempts:
                 raise _Failure('account_mismatch')
             async def verify():
                 async with app._client() as client:
-                    response = await app._request(client, 'GET', ACCOUNT,
-                        headers={'Authorization': 'Bearer ' + tokens['access_token']})
-                    if response.status_code != 200:
-                        raise _Failure('sony_unavailable')
-                    profile = response.json()
-                    account = _encoded_account(_field(profile, 'accountId'))
-                    if (app._remote_account() != account or _decimal_account(account) != body.account_id
-                            or _field(profile, 'onlineId') != body.online_id):
+                    account, online = await app._identity(client, tokens['access_token'],
+                                                          app._remote_account())
+                    if _decimal_account(account) != body.account_id or online != body.online_id:
                         raise _Failure('account_mismatch')
                     return account
             with app._vault_lock():
@@ -121,8 +119,13 @@ class Attempts:
                 if saved[0] <= self.clock():
                     raise _Failure('attempt_expired')
                 previous = app.store.get(record_id)
-                if previous and previous.get('vault_ref') != str(body.attempt_id):
-                    raise _Failure('revoke_required')
+                if previous:
+                    # Vínculo antigo (feito pela CLI) não tem vault_ref: o fluxo novo o assume
+                    # se for a mesma conta. Qualquer outro registro exige revogação antes.
+                    ref = previous.get('vault_ref')
+                    same = previous.get('account_id') == account if ref is None else ref == str(body.attempt_id)
+                    if not same:
+                        raise _Failure('revoke_required')
                 app.store.upsert(record_id, 'PS App', account_id=account, online_id=body.online_id,
                                  status='linked', vault_ref=str(body.attempt_id), last_error='', **tokens)
             return {'ok': True, 'vault_ref': str(body.attempt_id), **identity}
@@ -164,7 +167,10 @@ def register(router, authorize, remote_vault, path=None, protector=None):
         return AppPresence(record_id, store=store, remote_store=remote_vault())
     attempts = Attempts(factory)
 
-    def failed():
+    def failed(stage, error):
+        # Só códigos locais fixos ou o tipo da exceção: nunca mensagem da Sony, código ou token.
+        reason = str(error) if isinstance(error, _Failure) else type(error).__name__
+        log.warning('vinculo_ps_app_falhou etapa=%s motivo=%s', stage, reason)
         return JSONResponse(status_code=503, content={'code': 'psapp_unavailable',
                             'message': 'Vínculo PS App indisponível. Refaça a tentativa.'})
 
@@ -199,8 +205,8 @@ def register(router, authorize, remote_vault, path=None, protector=None):
         try:
             return await run_in_threadpool(attempts.identify, str(account_id), body.attempt_id,
                                            body.npsso.get_secret_value())
-        except Exception:
-            return failed()
+        except Exception as error:
+            return failed('identify', error)
 
     @router.post('/{account_id}/app-link/confirm')
     async def confirm(account_id: UUID, body: Confirm, request: Request):
@@ -208,8 +214,8 @@ def register(router, authorize, remote_vault, path=None, protector=None):
             return failure
         try:
             return await run_in_threadpool(attempts.confirm, str(account_id), body)
-        except Exception:
-            return failed()
+        except Exception as error:
+            return failed('confirm', error)
 
     @router.post('/{account_id}/app-link/revoke')
     async def remove(account_id: UUID, body: Remove, request: Request):
@@ -217,6 +223,6 @@ def register(router, authorize, remote_vault, path=None, protector=None):
             return failure
         try:
             return await run_in_threadpool(attempts.remove, str(account_id), body.vault_ref)
-        except Exception:
-            return failed()
+        except Exception as error:
+            return failed('revoke', error)
     parent.include_router(router)
