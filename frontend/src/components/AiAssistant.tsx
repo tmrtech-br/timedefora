@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { Bot, Send, X } from 'lucide-react';
+import { Send, X } from 'lucide-react';
 import { ApiError, get, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import styles from './AiAssistant.module.css';
@@ -9,7 +9,7 @@ import styles from './AiAssistant.module.css';
 type Msg = { role: 'user' | 'assistant'; content: string };
 type Pos = { x: number; y: number };
 const POS_KEY = 'tg-ai-fab-pos';
-const SIZE = 52;
+const SIZE = 64;
 
 function clamp(p: Pos): Pos {
   const w = typeof window === 'undefined' ? 1000 : window.innerWidth;
@@ -105,10 +105,10 @@ export default function AiAssistant() {
   return <>
     <button type="button" className={styles.fab} style={{ left: pos.x, top: pos.y }} aria-label={open ? 'Fechar assistente' : 'Abrir assistente de dúvidas'}
       aria-expanded={open} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; }} onKeyDown={onKey}>
-      {open ? <X size={22} aria-hidden /> : <Bot size={22} aria-hidden />}
+      {open ? <X size={22} aria-hidden /> : <img src="/assets/ai-bot.gif" alt="" width={64} height={61} draggable={false} className={styles.bot_icon} />}
     </button>
     {open && <section className={styles.panel} style={{ left: panelLeft, top: panelTop }} role="dialog" aria-label="Assistente de dúvidas">
-      <div className={styles.head}><b>Assistente</b><button type="button" className="icon-btn" aria-label="Fechar" onClick={() => setOpen(false)}><X size={16} /></button></div>
+      <div className={styles.head}><b className={styles.title}><img src="/assets/ai-bot.gif" alt="" width={28} height={27} draggable={false} />Assistente</b><button type="button" className="icon-btn" aria-label="Fechar" onClick={() => setOpen(false)}><X size={16} /></button></div>
       <div className={styles.log} ref={log} aria-live="polite">
         {msgs.length === 0 && <p className={styles.hint}>Tire dúvidas sobre reservas, pagamentos e como jogar. Eu só informo: para estorno, cancelamento ou alterações, abra um chamado de suporte. Dica: arraste o botão para onde preferir.</p>}
         {msgs.map((m, i) => <div key={i} className={`${styles.msg} ${m.role === 'user' ? styles.user : styles.bot}`}>{m.content}</div>)}
