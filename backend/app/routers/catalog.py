@@ -175,6 +175,7 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
         cp = one(conn, "select title, body, version from policy_documents where kind='cancellation' and is_current")
         if cp:
             cp = {**cp, 'body': legal.render(conn, cp['body'])}
+        accepted = bool(p and legal.cancellation_accepted(conn, p.user_id))
     out.update({'description': g['description'], 'age_rating': g['age_rating'], 'requirements': g['requirements'],
                 'trailer_url': g['trailer_url'] if g['trailer_licensed'] or not st.get('game_image_rights_enabled') else None,
                 'min_minutes': g['min_minutes'], 'max_minutes': g['max_minutes'],
@@ -184,6 +185,7 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
     streams_on = bool(st.get('public_streams_enabled', True))
     out['public_stream'] = jsonable(ch) if ch and g['stream_rights_allowed'] and streams_on else None
     out['cancellation_policy'] = jsonable(cp)
+    out['cancellation_accepted'] = accepted
     return out
 
 

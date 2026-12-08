@@ -45,6 +45,12 @@ def connection_result(network, requirements):
                       or jitter > requirements['max_jitter_ms']) else 'ok'
 
 
+def cancellation_accepted(conn, user_id: str) -> bool:
+    """MEL-0126: a conta já aceitou a versão vigente (no cadastro ou numa reserva anterior)."""
+    return one(conn, """select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
+                        where a.user_id=%s and d.kind='cancellation' and d.is_current limit 1""", (user_id,)) is not None
+
+
 def accept_checkout_connection(conn, reservation, acceptance):
     policy = checkout_connection_policy(conn)
     if policy is None:

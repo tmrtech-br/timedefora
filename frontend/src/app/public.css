@@ -308,8 +308,6 @@ section.rent-cta .rent-cta-glow { width: 220px; height: 220px; }
 .policy-item p { margin: 0 0 6px; text-align: justify; hyphens: auto; line-height: 1.65; color: #ddd6ef; font-size: 14px; }
 .policy-item p:last-child { margin-bottom: 0; }
 .policy-link { margin: 4px 0 0; }
-.policy-extra { display: grid; gap: 10px; margin: 14px 0 4px; padding: 14px 16px; border: 1px solid var(--line2); border-radius: 12px; background: rgba(177, 60, 255, .06); }
-.policy-extra h3 { margin: 0; font-size: 15px; }
 .policy-dialog-foot { display: flex; flex-direction: column; flex-shrink: 0; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--line); background: var(--bg2); }
 .policy-dialog-foot .policy-hint { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .policy-dialog-foot .switch-field > label { align-items: center; }

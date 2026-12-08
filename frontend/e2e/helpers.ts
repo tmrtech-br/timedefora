@@ -13,17 +13,6 @@ export async function selectQueueMinutes(page: Page, minutes: number) {
   }
 }
 
-export async function acceptReservationPolicy(page: Page, action: string) {
-  const policy = page.getByRole('dialog');
-  const consent = policy.getByLabel(/Li e aceito a política/);
-  await expect(consent).toBeDisabled();
-  await policy.getByRole('region').focus();
-  await page.keyboard.press('End');
-  await expect(consent).toBeEnabled();
-  await consent.check();
-  await policy.getByRole('button', { name: action, exact: true }).click();
-}
-
 const PSQL = process.env.E2E_PSQL || 'psql -h /tmp -U postgres locaplay';
 
 /** Lê o último código de verificação da caixa de e-mails de DESENVOLVIMENTO (EMAIL_PROVIDER=dev). */

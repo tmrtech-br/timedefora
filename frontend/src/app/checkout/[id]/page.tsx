@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { CreditCard, QrCode, ShieldCheck, Timer } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
-import PolicyConsent from '@/components/PolicyConsent';
+import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
 import StatusPanel from '@/components/StatusPanel';
 import { useConfirm } from '@/components/admin/common';
@@ -16,6 +16,20 @@ import { dateTime, duration, moneyWithCents, RESERVATION_STATUS } from '@/lib/fo
 import type { Reservation } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import styles from './checkout.module.css';
+
+function ConnectionTerms({ policy }: { policy: { title: string; body: string } }) {
+  const { intro, sections } = policySections(policy.body);
+  return (
+    <details className={styles.terms}>
+      <summary>{policy.title}</summary>
+      {intro.map((p, i) => <p key={i}>{p}</p>)}
+      {sections.map((s) => <section key={s.title}>
+        <h3>{s.title}</h3>
+        {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
+      </section>)}
+    </details>
+  );
+}
 
 function Checkout() {
   const { id } = useParams<{ id: string }>();
@@ -28,10 +42,10 @@ function Checkout() {
   const [err, setErr] = useState('');
   const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
   const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
-  const [consentMethod, setConsentMethod] = useState<'pix' | 'card' | null>(null);
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
-  const cardEnabled = useFeatures()?.card_payments_enabled === true;
+  const features = useFeatures();
+  const cardEnabled = features?.card_payments_enabled === true;
   if (error && 'status' in error && error.status === 404) return <NotFoundView />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
   if (!r) return <Skeleton h={300} />;
@@ -39,20 +53,21 @@ function Checkout() {
   const waiting = r.status === 'pending_payment' && left > 0;
   const expired = r.status === 'expired' || (r.status === 'pending_payment' && left <= 0);
   const refused = waiting && r.payment?.status === 'rejected';
-  async function pay(method: 'pix' | 'card', consentVersion?: string) {
-    if (r?.connection_policy && !consentVersion) {
-      setConsentMethod(method);
-      return;
-    }
-    if (netStatus === 'poor') {
+  const maxRtt = features?.max_rtt_ms ?? 100;
+  const maxJitter = features?.max_jitter_ms ?? 30;
+  async function pay(method: 'pix' | 'card') {
+    // Só um resultado ruim pede confirmação; teste inconclusivo ou em andamento não atrasa o pagamento.
+    const slow = netStatus === 'good' && ((netResult?.rttMs ?? 0) > maxRtt || (netResult?.jitterMs ?? 0) > maxJitter);
+    if (netStatus === 'poor' || slow) {
       const proceed = await sure({
         title: 'Conexão abaixo do recomendado',
         confirm: 'Continuar mesmo assim',
         compact: true,
-        message: 'Você pode jogar mesmo assim, mas a velocidade de download ficou abaixo do recomendado — a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads. Deseja continuar com o pagamento mesmo assim?',
+        message: `Você pode jogar mesmo assim, mas ${slow ? 'o tempo de resposta ou a variação ficou acima' : 'a velocidade de download ficou abaixo'} do recomendado — a qualidade pode ser afetada, com travamentos ou atraso nos comandos. Para melhorar a conexão, use cabo de rede ou Wi-Fi 5 GHz perto do roteador e feche outros downloads. Deseja continuar com o pagamento mesmo assim?`,
       });
       if (!proceed) return;
     }
+    const consentVersion = r?.connection_policy?.version;   // clicar em pagar é o aceite
     setBusy(true); setErr('');
     try {
       const res = await post<{ checkout_url?: string; free?: boolean; simulated?: boolean }>(`/reservations/${id}/checkout`, {
@@ -84,7 +99,7 @@ function Checkout() {
     finally { setBusy(false); }
   }
   const testBox = (
-    <NetworkTest reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
+    <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
       setNetStatus(status); setNetResult(result ?? null);
     }} />
   );
@@ -132,30 +147,23 @@ function Checkout() {
                 {cardEnabled && <button className="btn" disabled={busy} onClick={() => void pay('card')}><CreditCard aria-hidden />Pagar com cartão</button>}
               </div>
             )}
+            {waiting && (
+              <p className={`small muted ${styles.accept}`}>
+                Ao pagar, você aceita a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
+                {r.connection_policy ? ' e os requisitos de conexão abaixo' : ''}.
+              </p>
+            )}
             {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
           </section>
-          {!r.connection_policy && (
-            <section className="card stack">
-              <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
-              {testBox}
-            </section>
-          )}
+          <section className="card stack">
+            <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
+            {testBox}
+            {r.connection_policy && <ConnectionTerms policy={r.connection_policy} />}
+          </section>
           <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
         </div>
       </div>
       {confirmation}
-      {consentMethod && r.connection_policy && <PolicyConsent key={r.connection_policy.version}
-        checkout policy={r.connection_policy} action="Aceitar e continuar o pagamento"
-        extra={<>
-          <h3>Teste de conexão (opcional)</h3>
-          <p className="small muted" style={{ margin: 0 }}>Meça sua conexão antes de pagar. O teste só roda quando você clicar e o resultado vai junto com o aceite.</p>
-          {testBox}
-        </>}
-        onClose={() => { setConsentMethod(null); setNetStatus('idle'); setNetResult(null); }} onConfirm={() => {
-          const method = consentMethod;
-          setConsentMethod(null);
-          void pay(method, r.connection_policy!.version);
-        }} />}
     </div>
   );
 }

@@ -52,7 +52,7 @@ def test_cadastro_codigo_correto_ativa_conta_e_guarda_hash(freeze):
         row = one(conn, 'select code_hash from email_verification_codes')
         acc = one(conn, 'select count(*) n from policy_acceptances')['n']
     assert code not in row['code_hash'] and len(row['code_hash']) == 64
-    assert acc == 2  # termos + privacidade
+    assert acc == 3  # termos + privacidade + cancelamento
     assert api.post('/auth/verify-email', json={'code': code}).json()['verified']
     me = api.get('/me').json()
     assert me['email_verified'] and me['status'] == 'active'
