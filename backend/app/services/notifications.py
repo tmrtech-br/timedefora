@@ -1,5 +1,6 @@
 """Notificações in-app e e-mail: templates, preferências, deduplicação, fila de entrega com backoff."""
 import html
+import logging
 import string
 from datetime import timedelta
 
@@ -9,6 +10,9 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import get_pool, tx
 from .email_provider import EmailSendError, send_email
+
+log = logging.getLogger('locaplay.notifications')
+SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
 ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payment_approved',
@@ -73,13 +77,17 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
     sent = failed = 0
     pool = get_pool()
     with tx() as conn:
-        q = ("select * from notification_deliveries where status in ('pending','failed') and attempts < max_attempts "
-             "and next_attempt_at <= %s " + ("and id=%s " if only_id else '') +
+        # AUD-0031: 'sending' é uma reserva com prazo (next_attempt_at). Se o worker cair depois do claim, a entrega
+        # volta à fila quando o prazo vence (pode repetir um e-mail já enviado; nunca fica presa para sempre).
+        q = ("select * from notification_deliveries where (status in ('pending','failed') or status='sending') "
+             "and attempts < max_attempts and next_attempt_at <= %s " + ("and id=%s " if only_id else '') +
              "order by next_attempt_at limit %s for update skip locked")
-        params = (timeutil.now(), only_id, limit) if only_id else (timeutil.now(), limit)
+        now = timeutil.now()
+        params = (now, only_id, limit) if only_id else (now, limit)
         rows = conn.execute(q, params).fetchall()
         for r in rows:
-            conn.execute("update notification_deliveries set status='sending', attempts=attempts+1 where id=%s", (r['id'],))
+            conn.execute("update notification_deliveries set status='sending', attempts=attempts+1, next_attempt_at=%s where id=%s",
+                         (now + SENDING_LEASE, r['id']))
     for r in rows:
         with pool.connection() as conn:
             t = _template(conn, r['template_code'], 'email')
@@ -92,8 +100,10 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
                 conn.execute("update notification_deliveries set status='sent', sent_at=%s, provider_message_id=%s, last_error=null where id=%s",
                              (timeutil.now(), pid, r['id']))
             sent += 1
-        except EmailSendError as e:
+        except Exception as e:  # noqa: BLE001 — EmailSendError ou falha inesperada: não deixa a entrega presa em 'sending'
             backoff = timedelta(seconds=30 * (2 ** r['attempts']))
+            if not isinstance(e, EmailSendError):
+                log.exception('Falha inesperada ao enviar a entrega %s', r['id'])
             with pool.connection() as conn:
                 conn.execute("update notification_deliveries set status='failed', last_error=%s, next_attempt_at=%s where id=%s",
                              (str(e)[:300], timeutil.now() + backoff, r['id']))
