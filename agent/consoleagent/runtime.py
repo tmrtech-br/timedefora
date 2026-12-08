@@ -225,6 +225,12 @@ class ConsoleRuntime:
         self._console_error_session = None
         self._console_error_since = None
         self._console_error_title = ''
+        self._exit_target = None
+        self._exit_title_id = ''
+        self._exit_watch = None
+        self._exit_reopening = False
+        self._exit_check_at = 0.0
+        self._exit_failed = False
         self._console_error_at = 0.0
         self._console_error_outages = []
         self._console_error_sequence = (1 << 62) | (uuid.uuid4().int & ((1 << 61) - 1))
@@ -372,6 +378,67 @@ class ConsoleRuntime:
             self._console_error_session = sid
             self._console_error_at = now
 
+    EXIT_CHECK_INTERVAL = 3.0
+
+    def _poll_exit_watch(self, sid):
+        """MEL-0121: home do console em leituras seguidas = jogador saiu do jogo; reabre pelo código (PS5 cloud)."""
+        if not getattr(self.cfg, 'exit_reopen_enabled', False):
+            return
+        now = time.monotonic()
+        with self._lock:
+            t, title_id = self._exit_target, self._exit_title_id
+            if (self.session_id != sid or t is None or not title_id or self._exit_reopening
+                    or not self._cloud_enabled(t) or now - self._exit_check_at < self.EXIT_CHECK_INTERVAL):
+                return
+            self._exit_check_at = now
+            if self._exit_watch is None:
+                from .exit_watch import ExitWatch
+                self._exit_watch = ExitWatch()
+            watch, title = self._exit_watch, self._console_error_title
+        try:
+            from . import vision
+            from .screen_guard import classify_screen
+            frame = self.link.frame()
+            if not frame.ok or frame.image is None:
+                return
+            kind = classify_screen(vision.read_text(frame.image), title)
+        except Exception:
+            return
+        action = watch.observe(kind, now)
+        if action == 'give_up':
+            log.warning('event=exit_reopen.give_up session=%s attempts=%s', sid, watch.attempts)
+            with self._lock:
+                self._exit_failed = True
+        elif action == 'reopen':
+            with self._lock:
+                self._exit_reopening = True
+            threading.Thread(target=self._exit_reopen, args=(sid, t, title_id, watch.attempts),
+                             daemon=True, name='console-exit-reopen').start()
+
+    def _exit_reopen(self, sid, t, title_id, attempt):
+        from .cloud_launch import CloudLaunchError
+        from .presence_app import AppPresence
+        from .standard_flow import _app_read
+        log.info('event=exit_reopen.start session=%s attempt=%s', sid, attempt)
+        try:
+            app = AppPresence(t.psn_account_id)
+
+            def authorized():
+                with self._lock:
+                    return self.session_id == sid and self._cloud_enabled(t)
+
+            result = self._cloud_launcher(t, app).open(
+                title_id, reservation_id=f'reopen-{sid}-{attempt}', authorized=authorized,
+                observe=lambda: _app_read(app))
+            log.info('event=exit_reopen.done session=%s attempt=%s ok=%s', sid, attempt, result is not None)
+        except CloudLaunchError as error:
+            log.warning('event=exit_reopen.failed session=%s attempt=%s reason=%s', sid, attempt, error.reason)
+        except Exception as error:
+            log.warning('event=exit_reopen.failed session=%s attempt=%s erro=%s', sid, attempt, type(error).__name__)
+        finally:
+            with self._lock:
+                self._exit_reopening = False
+
     def _console_error_status(self, now):
         if (self._console_error_session != self.session_id or self._console_error is None
                 or now - self._console_error_at > 5):
@@ -477,7 +544,8 @@ class ConsoleRuntime:
             return {'session_active': bool(self.session_id), 'session_id': self.session_id, 'streaming': streaming,
                     'media_readiness_v1': self.media_ready(),
                     'remote_connected': bool(self.link.running),
-                    'reopening_game': bool(self.job and self.job.reopening_game and self.job.state == 'running'),
+                    'reopening_game': bool(self.job and self.job.reopening_game and self.job.state == 'running') or self._exit_reopening,
+                    **({'exit_reopen_failed': True} if self._exit_failed else {}),
                     'seconds_without_video': max(0.0, now - self._down_since) if self._down_since is not None else 0.0,
                     'last_video_age_seconds': max(0.0, now - (last or self._down_since or self._last_video_at or now)),
                     'outages': [{'sequence': o['sequence'], 'started_seconds_ago': max(0, now-o['start']),
@@ -492,6 +560,7 @@ class ConsoleRuntime:
         while not stop.wait(self.MONITOR_INTERVAL):
             self._poll_console_error()
             self._poll_screen()
+            self._poll_exit_watch(session_id)
             with self._lock:
                 if self.session_id != session_id or stop.is_set():
                     return
@@ -749,6 +818,7 @@ class ConsoleRuntime:
                         self._end_panel_test()
                     if j.kind == 'prepare':
                         self._console_error_title = str((game or {}).get('title_name') or (game or {}).get('title') or '')
+                        self._exit_target, self._exit_title_id = t, str((game or {}).get('title_id') or '')
                     if self.cfg.screen_guard_enabled:
                         from .screen_guard import ScreenMonitor
                         self._profile_confirmed = True
@@ -1863,6 +1933,8 @@ class ConsoleRuntime:
             if self.job and self.job.activation_session and (session_id is None or self.job.activation_session == session_id) and self.job.state == 'running':
                 self.job.cancelled.set()
             self.session_id = None
+            self._exit_watch = None
+            self._exit_target, self._exit_title_id, self._exit_failed = None, '', False
             self._console_error = None
             self._console_error_session = None
             self._console_error_since = None
