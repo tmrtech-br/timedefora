@@ -329,6 +329,7 @@ function Player() {
   const ended = !['ready', 'active'].includes(s.status);
   const reconnectLeft = s.console_connection?.deadline ? Math.max(0, Math.ceil((Date.parse(s.console_connection.deadline) - now()) / 1000)) : 0;
   const hadVideo = Boolean(s.console_connection?.had_video);
+  const showReconnectBanner = reconnecting && hadVideo;
   const banner = connectionBannerText({ hadVideo, reopeningGame: s.console_connection?.reopening_game, reconnectSeconds: reconnectLeft });
   const recoveryAvailable = s.console_connection?.recovery_available ?? s.end_reason === 'failure';
   const warn = ended || reconnecting ? '' : sessionTimeWarning(left);
@@ -349,7 +350,7 @@ function Player() {
       {warn && <Alert kind={left <= 60 ? 'warn' : 'info'}>{warn}</Alert>}
       {profilePaused && <Alert kind="warn"><span role="status">Aguardando nova confirmação do perfil cadastrado. Imagem e controle permanecem bloqueados. O tempo de espera está sendo registrado.</span></Alert>}
       {s.status === 'active' && profileRestoreFailed && <Alert kind="warn">Perfil reconfirmado. <button className="btn sm" disabled={reclaiming} onClick={playHere}>Retomar imagem e controle</button></Alert>}
-      {reconnecting && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
+      {showReconnectBanner && <Alert kind="warn"><span role="status"><b>{banner.title}</b>. {banner.body}</span></Alert>}
       {!ended && !reconnecting && (s.console_connection?.uncredited_seconds || 0) > 0 && <Alert kind="info">
         Parte do tempo perdido não coube nesta sessão. Ao encerrar, você poderá remarcar ou pedir o estorno proporcional na sua reserva.</Alert>}
       {takenOver && <Alert kind="warn"><span>Esta sessão foi aberta em <b>outra aba ou aparelho</b>: o controle e o vídeo estão lá agora.{' '}
@@ -395,9 +396,10 @@ function Player() {
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}
-              {touchMode && inputAllowed && !s.simulated && (
+              {touchMode && !s.simulated && (
                 <TouchGamepad
                   send={send}
+                  disabled={!inputAllowed}
                   shareOn={shareOn}
                   muted={muted}
                   onToggleSound={toggleSound}
@@ -408,7 +410,7 @@ function Player() {
                 <span>FPS medido {vstats?.fps ?? '—'}</span>
                 <span>RTT {vstats?.rtt_ms == null ? '—' : `${vstats.rtt_ms} ms`}</span>
               </div>}
-              {mobileFull && !(touchMode && inputAllowed && !s.simulated) && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
+              {mobileFull && !(touchMode && !s.simulated) && <button className="tg-exit" onClick={fullScreen} aria-label="Sair da tela cheia">✕</button>}
               {bindings.mouse_look && token && vstats && (locked
                 ? <span className="mouse-hint locked" role="status">Mouse {bindings.mouse_sensitivity.toFixed(1)}× · <kbd>Esc</kbd> libera</span>
                 : <span className="mouse-hint">Clique na imagem para usar o mouse como câmera · <kbd>Esc</kbd> libera</span>)}
