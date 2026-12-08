@@ -44,10 +44,10 @@ def _ask(cfg: dict, system: str, content) -> str:
     try:
         answer = ai_chat._call_provider(cfg, security.decrypt(cfg['api_key_enc']), system, [{'role': 'user', 'content': content}]).strip()
     except Exception as error:   # sem corpo/headers no log: podem conter a chave
-        log.warning('ai_assist provedor falhou tipo=%s', type(error).__name__)
-        raise AppError(502, 'ai_provider_error', 'A IA não respondeu agora. Tente de novo.') from None
+        log.warning('ai_assist provedor falhou tipo=%s status=%s codigo=%s', type(error).__name__, *ai_chat._error_info(error))
+        raise AppError(503, 'ai_provider_error', 'A IA não respondeu agora. Tente de novo.') from None
     if not answer:
-        raise AppError(502, 'ai_provider_error', 'A IA não respondeu agora. Tente de novo.')
+        raise AppError(503, 'ai_provider_error', 'A IA não respondeu agora. Tente de novo.')
     return answer[:5000]
 
 

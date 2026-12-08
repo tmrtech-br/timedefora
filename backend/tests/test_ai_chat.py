@@ -83,7 +83,7 @@ def test_falha_do_fornecedor_nao_vaza_detalhes(ia, monkeypatch):
         raise RuntimeError('401 sk-teste-chat invalida')
     monkeypatch.setattr(ai_chat, '_call_provider', boom)
     r = login(make_user('cli_err_ia', roles=('client',))).post('/ai/chat', json={'message': 'oi'})
-    assert r.status_code == 502 and 'sk-teste' not in r.text
+    assert r.status_code == 503 and 'sk-teste' not in r.text
 
 
 def test_retencao_apaga_mensagens_antigas(ia):

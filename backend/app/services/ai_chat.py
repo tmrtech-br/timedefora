@@ -68,10 +68,26 @@ def _call_provider(cfg: dict, key: str, system: str, messages: list[dict]) -> st
         r.raise_for_status()
         return ''.join(b.get('text', '') for b in r.json().get('content', []) if b.get('type') == 'text')
     url = (endpoint or 'https://api.openai.com/v1') + '/chat/completions'
-    r = httpx.post(url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'},
-                   json={'model': model, 'max_tokens': 700, 'messages': [{'role': 'system', 'content': system}, *messages]})
+    body = {'model': model, 'max_tokens': 700, 'messages': [{'role': 'system', 'content': system}, *messages]}
+    r = httpx.post(url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'}, json=body)
+    if r.status_code == 400 and 'max_tokens' in r.text:   # modelos novos da OpenAI exigem max_completion_tokens
+        body['max_completion_tokens'] = body.pop('max_tokens')
+        r = httpx.post(url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'}, json=body)
     r.raise_for_status()
     return r.json()['choices'][0]['message']['content'] or ''
+
+
+def _error_info(error) -> tuple:
+    """Só status e código do erro do provedor (sem corpo inteiro: pode citar parte da chave)."""
+    resp = getattr(error, 'response', None)
+    if resp is None:
+        return ('-', '-')
+    try:
+        err = resp.json().get('error') or {}
+        code = err.get('code') or err.get('type') or '-'
+    except Exception:
+        code = '-'
+    return (resp.status_code, str(code)[:60])
 
 
 def used_today(conn, user_id) -> int:
@@ -110,10 +126,10 @@ def chat(conn, user_id, text: str, conversation_id=None) -> dict:
         key = security.decrypt(cfg['api_key_enc'])
         answer = _call_provider(cfg, key, system, messages).strip()
     except Exception as error:   # sem corpo/headers no log: podem conter a chave
-        log.warning('ai_chat provedor falhou tipo=%s', type(error).__name__)
-        raise AppError(502, 'ai_provider_error', 'Não consegui responder agora. Tente de novo ou abra um chamado.') from None
+        log.warning('ai_chat provedor falhou tipo=%s status=%s codigo=%s', type(error).__name__, *_error_info(error))
+        raise AppError(503, 'ai_provider_error', 'Não consegui responder agora. Tente de novo ou abra um chamado.') from None
     if not answer:
-        raise AppError(502, 'ai_provider_error', 'Não consegui responder agora. Tente de novo ou abra um chamado.')
+        raise AppError(503, 'ai_provider_error', 'Não consegui responder agora. Tente de novo ou abra um chamado.')
     answer = answer[:MAX_OUTPUT]
     conn.execute('insert into ai_messages(conversation_id, user_id, role, content) values (%s,%s,%s,%s)',
                  (conversation_id, user_id, 'assistant', answer))
