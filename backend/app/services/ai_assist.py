@@ -150,7 +150,7 @@ def _assistant_user(conn):
     if u:
         return u['id']
     row = one(conn, '''insert into users(full_name, username, email, status, email_verified_at)
-                       values ('Assistente de IA', 'assistente-ia', %s, 'active', now()) returning id''', (BOT_EMAIL,))
+                       values ('Assistente de IA', 'assistente_ia', %s, 'active', now()) returning id''', (BOT_EMAIL,))
     return row['id']
 
 
