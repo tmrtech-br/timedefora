@@ -992,9 +992,23 @@ class FeedbackEvent(PacketSection):
         self._is_active = kwargs.get("is_active")
         self._button_id = 0
 
+    @property
+    def length(self) -> int:
+        """Tamanho do evento em bytes.
+
+        MEL-0114: botões com id >= 0x8C (Options, Share, PS, L3, R3, Touchpad) usam
+        evento de 2 bytes (prefixo + id; o estado vai no próprio id: 0x8F solto / 0xAF
+        apertado). Mandar o 3º byte desalinha a leitura do console e o L3/R3 se perde.
+        Mesmo formato do chiaki-ng (feedback.c).
+        """
+        return 2 if int(self.type) >= 0x8C else self.LENGTH
+
     def pack(self, buf: bytearray):
         """Pack compiled bytes."""
-        pack_into("!BBB", buf, 0, self.PREFIX, self.button_id, self.state)
+        if self.length == 2:
+            pack_into("!BB", buf, 0, self.PREFIX, self.button_id)
+        else:
+            pack_into("!BBB", buf, 0, self.PREFIX, self.button_id, self.state)
 
     @property
     def state(self) -> int:
