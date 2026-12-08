@@ -224,6 +224,15 @@ def _tick_lock():
                 conn.execute('select pg_advisory_unlock(%s)', (LOCK_KEY,))
 
 
+def _step(out: dict, name: str, fn, *args):
+    try:
+        return fn(*args)
+    except Exception:
+        log.exception('Falha na etapa %s do worker', name)
+        out[f'{name}_error'] = True
+        return None
+
+
 def tick() -> dict:
     n = timeutil.now()
     out = {}
@@ -239,13 +248,29 @@ def tick() -> dict:
         except Exception:
             log.exception('Falha no levantamento dos prazos de adequação')
             out['profile_deadlines_error'] = True
-        with tx() as conn:
-            out['holds_expired'] = scheduling.expire_stale_holds(conn, expired_consoles=freed)
-        with tx() as conn:
-            _resolve_maintenance_reservations(conn, n)
-        with tx() as conn:
-            out['sessions_ended'] = _end_expired_sessions(conn, n)
-    sessions.dispatch_agent_cleanup()
+
+        def _run_expire_holds():
+            expired: set = set()
+            with tx() as conn:
+                count = scheduling.expire_stale_holds(conn, expired_consoles=expired)
+            freed.update(expired)
+            out['holds_expired'] = count
+
+        _step(out, 'expire_stale_holds', _run_expire_holds)
+
+        def _run_maintenance():
+            with tx() as conn:
+                _resolve_maintenance_reservations(conn, n)
+
+        _step(out, 'resolve_maintenance_reservations', _run_maintenance)
+
+        def _run_end_sessions():
+            with tx() as conn:
+                ended = _end_expired_sessions(conn, n)
+            out['sessions_ended'] = ended
+
+        _step(out, 'end_expired_sessions', _run_end_sessions)
+    _step(out, 'dispatch_agent_cleanup', sessions.dispatch_agent_cleanup)
     try:
         operational_leases.recover_orphans()
     except Exception:
@@ -257,33 +282,68 @@ def tick() -> dict:
         log.warning('Falha na etapa de recuperação de preparo; ciclo continua.')
         out['preparation_cleanup_error'] = True
     for console_id in freed:
-        console_power.standby_after_cancel(console_id)
-    out['consoles_prepared'] = _prepare_upcoming(n)
-    out['sessions_started'] = _start_due_sessions(n)
+        _step(out, 'standby_after_cancel', console_power.standby_after_cancel, console_id)
+    prepared = _step(out, 'prepare_upcoming', _prepare_upcoming, n)
+    if 'prepare_upcoming_error' not in out:
+        out['consoles_prepared'] = prepared
+    started = _step(out, 'start_due_sessions', _start_due_sessions, n)
+    if 'start_due_sessions_error' not in out:
+        out['sessions_started'] = started
     with _tick_lock() as acquired:
         if not acquired:
             return out
-        with tx() as conn:
-            consoles = conn.execute("""select distinct console_id from reservations where status in ('confirmed','active')
-                                       or (status in ('completed','no_show','expired','cancelled') and updated_at > %s)
-                                       union select console_id from queue_entries where status in ('waiting','next','playing')""",
-                                    (n - timedelta(minutes=5),)).fetchall()
-            for c in consoles:
-                scheduling.recompute_queue(conn, c['console_id'])
-        with tx() as conn:   # repasses: agenda 10 min após a sessão e envia pelo provedor (ou fila manual)
-            out['payouts_scheduled'] = owner_payouts.schedule_due(conn, n)
-            out['payouts_dispatched'] = owner_payouts.dispatch(conn, n)
-        with tx() as conn:
-            out['reminders'] = _remind_before_start(conn, n)
-            _session_warnings(conn, n)
-        with tx() as conn:
-            _console_health(conn, n)
-        out['emails'] = notifications.process_deliveries()
-    out['refunds_dispatched'] = payments.dispatch_refunds()
-    out['reconciled'] = payments.reconcile_pending()
-    out['support_attachments_purged'] = support_attachments.purge_expired(n)
-    out['account_deletion_cleanup'] = process_cleanup()
-    out['title_catalog'] = schedule_weekly_sync()
+
+        def _run_recompute_queue():
+            with tx() as conn:
+                consoles = conn.execute("""select distinct console_id from reservations where status in ('confirmed','active')
+                                           or (status in ('completed','no_show','expired','cancelled') and updated_at > %s)
+                                           union select console_id from queue_entries where status in ('waiting','next','playing')""",
+                                        (n - timedelta(minutes=5),)).fetchall()
+                for c in consoles:
+                    scheduling.recompute_queue(conn, c['console_id'])
+
+        _step(out, 'recompute_queue', _run_recompute_queue)
+
+        def _run_payouts():
+            with tx() as conn:   # repasses: agenda 10 min após a sessão e envia pelo provedor (ou fila manual)
+                scheduled = owner_payouts.schedule_due(conn, n)
+                dispatched = owner_payouts.dispatch(conn, n)
+            out['payouts_scheduled'] = scheduled
+            out['payouts_dispatched'] = dispatched
+
+        _step(out, 'payouts', _run_payouts)
+
+        def _run_reminders():
+            with tx() as conn:
+                reminders = _remind_before_start(conn, n)
+                _session_warnings(conn, n)
+            out['reminders'] = reminders
+
+        _step(out, 'reminders', _run_reminders)
+
+        def _run_console_health():
+            with tx() as conn:
+                _console_health(conn, n)
+
+        _step(out, 'console_health', _run_console_health)
+        emails = _step(out, 'emails', notifications.process_deliveries)
+        if 'emails_error' not in out:
+            out['emails'] = emails
+    refunds = _step(out, 'refunds_dispatched', payments.dispatch_refunds)
+    if 'refunds_dispatched_error' not in out:
+        out['refunds_dispatched'] = refunds
+    reconciled = _step(out, 'reconcile_pending', payments.reconcile_pending)
+    if 'reconcile_pending_error' not in out:
+        out['reconciled'] = reconciled
+    purged = _step(out, 'support_attachments_purge', support_attachments.purge_expired, n)
+    if 'support_attachments_purge_error' not in out:
+        out['support_attachments_purged'] = purged
+    cleanup = _step(out, 'account_deletion_cleanup', process_cleanup)
+    if 'account_deletion_cleanup_error' not in out:
+        out['account_deletion_cleanup'] = cleanup
+    catalog = _step(out, 'title_catalog', schedule_weekly_sync)
+    if 'title_catalog_error' not in out:
+        out['title_catalog'] = catalog
     return out
 
 

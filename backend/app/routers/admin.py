@@ -2913,7 +2913,7 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 
 CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
-                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at'}
+                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider'}
 
 
 @router.get('/settings')
@@ -2945,6 +2945,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         from ..services.owner_payouts import PROVIDERS
         if body.value not in PROVIDERS:
             raise unprocessable('validation_error', 'Provedor de repasse desconhecido: ' + ', '.join(PROVIDERS))
+        if body.value == 'sandbox' and settings.is_production:
+            raise unprocessable('validation_error', 'O provedor sandbox não pode ser usado em produção.')
     if key == 'console_reconnect_timeout_seconds' and (type(body.value) is not int or not 15 <= body.value <= 300):
         raise unprocessable('validation_error', 'Prazo de reconexão: use de 15 a 300 segundos.')
     if key == 'join_bonus_seconds' and not 0 <= body.value <= 300:

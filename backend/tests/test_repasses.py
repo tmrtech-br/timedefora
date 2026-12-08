@@ -150,3 +150,18 @@ def test_apuracao_retida_cancela_repasse_e_reativa_quando_volta(world, freeze):
     with tx() as conn:
         again = one(conn, 'select status, amount_cents from owner_payouts where id=%s', (po['id'],))
     assert again['status'] == 'awaiting_manual' and again['amount_cents'] == st['owner_cents']
+
+def test_sandbox_recusado_e_ignorado_em_producao(world, monkeypatch):
+    from app import config
+    from app.services import owner_payouts
+    admin, _ = admin_api('chefe_sandbox_prod')
+    monkeypatch.setattr(config.settings, 'env', 'production', raising=False)
+    assert config.settings.is_production
+    r = admin.put('/admin/settings/payout_provider', json={'value': 'sandbox', 'reason': 't'})
+    assert r.status_code == 422
+    assert admin.put('/admin/settings/payout_provider', json={'value': 'manual', 'reason': 't'}).status_code == 200
+    monkeypatch.setattr(config.settings, 'env', 'development', raising=False)
+    assert admin.put('/admin/settings/payout_provider', json={'value': 'sandbox', 'reason': 't'}).status_code == 200
+    monkeypatch.setattr(config.settings, 'env', 'production', raising=False)
+    with tx() as conn:   # configuração já gravada como sandbox: o envio cai para manual
+        assert owner_payouts.provider(conn).name == 'manual'
