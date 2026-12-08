@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 
-from ..core import security
+from ..core import security, timeutil
 from ..core.db import one, tx, audit_event
 from ..core.context import actor_ip_var
 from ..core.errors import AppError, conflict, not_found
@@ -291,6 +291,27 @@ def console_link_ready(conn, console_id) -> bool:
     """Sem efeitos colaterais: o PS5 pode receber reservas? (BUG-0105; vale só com psapp_link_enabled ligado)."""
     if get_settings(conn).get('psapp_link_enabled') is not True:
         return True
+    return _has_link(conn, console_id)
+
+
+def unlinked_ps5_count(conn) -> int:
+    """MEL-0123: quantos PS5 publicados deixam de receber reservas se a exigência for ligada."""
+    rows = conn.execute('''select c.id from consoles c join platforms p on p.id=c.platform_id
+        where p.code='PS5' and c.deleted_at is null and c.is_published''').fetchall()
+    return sum(not _has_link(conn, row['id']) for row in rows)
+
+
+def unlinked_ps5_reservations(conn) -> int:
+    """MEL-0123: reservas já feitas, ainda sem sessão, em PS5 sem vínculo. Falham no horário com a exigência ligada."""
+    rows = conn.execute("""select r.console_id, count(*) n from reservations r
+        join consoles c on c.id=r.console_id join platforms p on p.id=c.platform_id
+        where p.code='PS5' and r.status in ('pending_payment','confirmed') and r.ends_at > %s
+          and not exists (select 1 from game_sessions s where s.reservation_id=r.id)
+        group by r.console_id""", (timeutil.now(),)).fetchall()
+    return sum(row['n'] for row in rows if not _has_link(conn, row['console_id']))
+
+
+def _has_link(conn, console_id) -> bool:
     console = one(conn, '''select p.code, cfg.psn_account_id from consoles c join platforms p on p.id=c.platform_id
         left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,))
     if not console or console['code'] != 'PS5':

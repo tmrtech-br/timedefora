@@ -35,3 +35,8 @@ A validação com PS4/PS5 reais está pendente.
   incluindo lacunas entre quadros. Nao altera matriz, recuperacao nem prazo FEC.
   O pedido IDR e seu limitador ficam no adaptador consoleagent, sem codigo copiado
   de videoreceiver.c do chiaki-ng (consultado como referencia de comportamento).
+
+## Alterações (08/12/2026, BUG-0107)
+- `session.py`: registra quem parou a sessão, o erro e a queda da conexão de controle (antes só em debug).
+- `controller.py`: o mesmo erro da thread de envio é registrado uma vez e contado; `button()` devolve
+  `False` quando nada foi enviado. Não altera protocolo nem o que é enviado ao console.

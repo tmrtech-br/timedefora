@@ -75,12 +75,21 @@ class Controller:
     def __worker(self):
         """Worker for sending feedback packets. Run in thread."""
         self._should_send.acquire(timeout=1)
+        # LocaPlay BUG-0107: o mesmo erro se repetia várias vezes por segundo; registra o primeiro e conta o resto.
+        failure, repeated = None, 0
         while self.running:
             try:
                 self._should_send.acquire(timeout=Controller.STATE_INTERVAL_MAX_MS)
                 if self.ready:
                     self.update_sticks()
+                    if failure is not None:
+                        _LOGGER.info("Controller thread recovered; error repeated %s more times", repeated)
+                        failure, repeated = None, 0
             except Exception as error:  # pylint: disable=broad-except
+                if str(error) == failure:
+                    repeated += 1
+                    continue
+                failure, repeated = str(error), 0
                 _LOGGER.error("Error in controller thread: %s", error)
                 if _LOGGER.level == logging.DEBUG:
                     exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -88,6 +97,8 @@ class Controller:
                         exc_type, exc_value, exc_traceback, file=sys.stdout
                     )
         self.__reset_worker()
+        if repeated:
+            _LOGGER.info("Controller thread error repeated %s more times", repeated)
         _LOGGER.info("Controller stopped")
 
     def connect(self, session: Session):
@@ -233,14 +244,16 @@ class Controller:
         :param name: The name of button. Use buttons() to show valid buttons.
         :param action: One of `press`, `release`, `tap`, or `Controller.ButtonAction`.
         :param delay: Delay between press and release. Only used when action is `tap`.
+        :return: False when nothing was sent (no ready session or invalid input).
         """
         data = self._button(name, action)
         if not data:
-            return
+            return False
         button, _action = data
         if _action == self.ButtonAction.TAP:
             time.sleep(delay)
             self.button(button, self.ButtonAction.RELEASE)
+        return True
 
     async def async_button(
         self,

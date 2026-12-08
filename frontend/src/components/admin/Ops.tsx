@@ -123,12 +123,50 @@ export function Reservations() {
   );
 }
 
+type Analysis = { content: string; created_at: string };
+
+function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label: string }; onClose: () => void }) {
+  const path = `/admin/incidents/${incident.id}/ai-analysis`;
+  const saved = useApi<{ analysis: Analysis | null }>(path);
+  const [fresh, setFresh] = useState<Analysis | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = fresh ?? saved.data?.analysis ?? null;
+  const analyze = async () => {
+    setBusy(true); setError('');
+    try {
+      setFresh(await post<Analysis>(path));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível analisar agora.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Modal title="Análise do incidente pela IA" allowEscape onClose={onClose}>
+    <div className="stack">
+      <p className="small muted" style={{ margin: 0 }}>{incident.label}</p>
+      <ErrorBox error={saved.error} onRetry={saved.reload} />
+      {error && <p role="alert" style={{ margin: 0 }}>{error}</p>}
+      {current && <>
+        <p className="small dim" style={{ margin: 0 }}>Sugestão gerada em {dateTime(current.created_at)}. Confira antes de agir: a IA pode errar.</p>
+        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.content}</div>
+      </>}
+      <div><button type="button" className="btn primary" disabled={busy || (!saved.data && !saved.error)} onClick={analyze}>
+        {busy ? 'Analisando…' : current ? 'Analisar de novo' : 'Analisar agora'}</button></div>
+    </div>
+  </Modal>;
+}
+
 export function Sessions() {
   const s = useApi<R[]>('/admin/sessions', 5000);
   const inc = useApi<R[]>('/admin/incidents');
   const all = useApi<R[]>('/admin/incidents?open_only=false');
   const cloudInc = useApi<R[]>('/admin/incidents/cloud');
   const solutions = useApi<R[]>('/admin/incidents/solutions');
+  const aiOn = Boolean(useApi<{ enabled: boolean }>('/admin/incidents/ai-status').data?.enabled);
+  const [analysis, setAnalysis] = useState<{ id: string; label: string } | null>(null);
+  const aiButton = (r: R) => aiOn && <button type="button" className="btn sm" aria-haspopup="dialog"
+    onClick={() => setAnalysis({ id: String(r.id), label: String(r.description) })}>Analisar com a IA</button>;
   const { me } = useAuth();
   const canPropose = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin');
   const isSuper = !!me?.roles.includes('superadmin');
@@ -167,7 +205,7 @@ export function Sessions() {
             inc.reload();
           }, 'Incidente registrado.')}>Registrar</button></div>
         <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => String(r.description)],
-          ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <button className="btn sm" onClick={() => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' })}>Resolver</button>]]} />
+          ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <div className="row"><button className="btn sm" onClick={() => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' })}>Resolver</button>{aiButton(r)}</div>]]} />
       </section>
       <section className="card stack"><h2>Histórico de incidentes resolvidos</h2>
         <DataTable limit={5} rows={resolved} empty="Nenhum incidente resolvido ainda." cols={[
@@ -176,7 +214,8 @@ export function Sessions() {
           ['Aberto em', (r) => dateTime(String(r.started_at))], ['Resolvido em', (r) => dateTime(String(r.resolved_at))],
           ['Duração', (r) => minutesLabel(Math.max(1, Math.round((new Date(String(r.resolved_at)).getTime() - new Date(String(r.started_at)).getTime()) / 60000)))],
           ['Compensação', (r) => <span className={`pill ${r.compensation === 'refund' ? 'amber' : r.compensation && r.compensation !== 'none' ? 'purple' : ''}`}>{COMPENSATION[String(r.compensation || 'none')]?.label || String(r.compensation)}</span>],
-          ['Observações', (r) => <span className="small muted" style={{ display: 'block', maxWidth: 280 }}>{String(r.compensation_notes || '—')}</span>]]} />
+          ['Observações', (r) => <span className="small muted" style={{ display: 'block', maxWidth: 280 }}>{String(r.compensation_notes || '—')}</span>],
+          ...(aiOn ? [['', aiButton] as [string, (r: R) => React.ReactNode]] : [])]} />
       </section>
       <section className="card stack"><h2>Incidentes de abertura cloud (PS5)</h2>
         <DataTable limit={5} rows={cloudInc.data} error={cloudInc.error?.message} empty="Nenhum incidente de abertura cloud." cols={[
@@ -216,6 +255,7 @@ export function Sessions() {
               : null],
         ]} />
       </section>
+      {analysis && <IncidentAnalysis incident={analysis} onClose={() => setAnalysis(null)} />}
       {res && (
         <Modal title="Resolver incidente" onClose={() => setRes(null)}>
           <div className="stack">

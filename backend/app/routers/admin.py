@@ -29,7 +29,7 @@ from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
-from ..services import title_catalog
+from ..services import psapp_flow, title_catalog
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -2172,6 +2172,26 @@ def incidents(open_only: bool = True, p: Principal = Depends(OPERATOR)):
                              + (' where i.resolved_at is null' if open_only else '') + ' order by i.started_at desc limit 200'))
 
 
+@router.get('/incidents/ai-status')
+def incident_ai_status(p: Principal = Depends(OPERATOR)):
+    from ..services import ai_incident
+    with tx() as conn:
+        return {'enabled': ai_incident.enabled(conn)}
+
+
+@router.get('/incidents/{iid}/ai-analysis')
+def incident_ai_latest(iid: uuid.UUID, p: Principal = Depends(OPERATOR)):
+    from ..services import ai_incident
+    with tx() as conn:
+        return jsonable({'analysis': ai_incident.latest(conn, iid)})
+
+
+@router.post('/incidents/{iid}/ai-analysis')
+def incident_ai_analyze(iid: uuid.UUID, p: Principal = Depends(OPERATOR)):
+    from ..services import ai_incident
+    return jsonable(ai_incident.analyze(iid, p.user_id))
+
+
 @router.get('/incidents/cloud')
 def cloud_incidents(limit: int = Query(100, ge=1, le=200), p: Principal = Depends(OPERATOR)):
     with tx() as conn:
@@ -2974,14 +2994,18 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 
 CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
-                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider'}
+                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
+                     'psapp_link_enabled'}
 
 
 @router.get('/settings')
 def get_all_settings(p: Principal = Depends(ADMIN)):
     with tx() as conn:
         current = get_settings(conn)
-    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS)}
+        unlinked = psapp_flow.unlinked_ps5_count(conn)
+        doomed = psapp_flow.unlinked_ps5_reservations(conn)
+    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS), 'psapp_unlinked_ps5': unlinked,
+            'psapp_unlinked_reservations': doomed}
 
 
 class SettingIn(BaseModel):

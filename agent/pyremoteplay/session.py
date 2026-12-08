@@ -2,7 +2,9 @@
 from __future__ import annotations
 import asyncio
 import logging
+import os
 import socket
+import sys
 import time
 from typing import Union
 from base64 import b64decode, b64encode
@@ -240,7 +242,12 @@ class Session:
             if not self._session.is_stopped and not self._session.error:
                 error = str(exc) if exc else "Session disconnected unexpectedly"
                 self._session.error = error
-            _LOGGER.debug("Session Connection Lost; error: %s", error)
+            if error:
+                # LocaPlay BUG-0107: sem isto a queda da conexão de controle só aparecia em debug.
+                _LOGGER.warning("event=remoteplay.control_lost cause=%s detail=%s",
+                                type(exc).__name__ if exc else "closed_by_peer", error)
+            else:
+                _LOGGER.debug("Session Connection Lost")
             self._session.stop()
 
         def data_received(self, data: bytes):
@@ -683,7 +690,11 @@ class Session:
         if self.state == Session.State.STOP:
             _LOGGER.debug("Session already stopping")
             return
-        _LOGGER.debug("Session Received Stop Signal")
+        # LocaPlay BUG-0107: quem parou a sessão e com que erro, uma vez por sessão.
+        caller = sys._getframe(1).f_code
+        _LOGGER.info("event=remoteplay.session_stop caller=%s:%s error=%s disconnect_reason=%s",
+                     os.path.basename(caller.co_filename), caller.co_name,
+                     self.error or "-", self.disconnect_reason or "-")
         if self._stop_event:
             self._stop_event.set()
         if self._stream:

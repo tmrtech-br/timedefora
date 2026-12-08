@@ -11,7 +11,7 @@ from app.core.db import tx, insert, one
 from app.core.deps import load_principal
 from app.core.errors import AppError
 from app.services import psapp_flow as flow, psapp_link as data, ps_app_link as auth
-from conftest import admin_api, enrollment_payload, make_user, login
+from conftest import admin_api, at, enrollment_payload, make_user, login, reserve
 from test_psapp_link_data import link_world
 from test_console_reconnect import active
 
@@ -389,3 +389,28 @@ def test_console_sem_vinculo_nao_recebe_reserva_e_preparo_falha_com_causa(linked
         assert all(str(row['id']) != str(w['console']['id']) for row in scheduling.eligible_consoles(conn, None))
         enabled(conn, False)
         assert flow.console_link_ready(conn, w['console']['id']) is True
+
+
+def test_mel0123_link_switch_is_superadmin_only_and_counts_unlinked_ps5():
+    path = '/admin/settings/psapp_link_enabled'
+    body = {'value': True, 'reason': 'MEL-0123'}
+    adm, _ = admin_api('psapp_switch_adm', role='admin')
+    assert adm.put(path, json=body).status_code == 403
+    sup, _ = admin_api('psapp_switch_sup')
+    settings = sup.get('/admin/settings').json()
+    assert 'psapp_link_enabled' in settings['critical']
+    assert settings['psapp_unlinked_ps5'] == 0
+    assert sup.put(path, json=body).status_code == 200
+    with tx() as conn:
+        event = one(conn, "select reason from audit_logs where action='settings.changed' and record_id='psapp_link_enabled'")
+        assert event['reason'] == 'MEL-0123'
+
+
+def test_mel0123_conta_reservas_que_vao_falhar(world, freeze):
+    """Ligar a exigência não cancela nada, mas a confirmação informa as reservas que falharão no horário."""
+    freeze(at(2, 8))
+    api = login(make_user())
+    sup, _ = admin_api('psapp_switch_sup2')
+    assert sup.get('/admin/settings').json()['psapp_unlinked_reservations'] == 0
+    assert reserve(api, world, 10).status_code == 201
+    assert sup.get('/admin/settings').json()['psapp_unlinked_reservations'] == 1

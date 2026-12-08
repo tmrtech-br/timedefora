@@ -68,7 +68,7 @@
     "agent/remoteplay/NOTICE.md": "8bedf2f3a6184e2b1b9a311ff26e6bc72ac9c8b3e9f7728a6c01e5cca003da19",
     "agent/remoteplay/psn/reference/README.md": "a66f3c19f9792343c212d2d6ea39798b553ac9ed6d3fe6a221f9295e8a9bba4c",
     "agent/remoteplay/psn/reference/COPYING.chiaki-ng": "fff3acb5eddbde97746cc1ad2082a1e95f50c2315a8748b26b8a81a499d8d216",
-    "agent/pyremoteplay/NOTICE.md": "9aeb80ec12cfc50dbf4c5365a01566ba05616a5b3c3d8d67f6863a3a46087c53",
+    "agent/pyremoteplay/NOTICE.md": "c4497bc81398118996deaf884789647394a6d1d95945a00f049047c84c604ab4",
     "agent/pyremoteplay/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
   },
   "direct_requirements": [
