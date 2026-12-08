@@ -85,9 +85,11 @@ function Player() {
   useEffect(() => { try { setToken(sessionStorage.getItem(`lp_input_${sessionId}`)); } catch { setToken(null); } }, [sessionId]);
   // Sessão contínua: a próxima reserva do jogador (mesmo jogo e console) começou logo em seguida. Entra nela sozinho.
   const [continuing, setContinuing] = useState(false);
+  const attemptedContinuation = useRef<string | null>(null);
   const nextReservation = s && !['ready', 'active'].includes(s.status) ? s.continued_by?.reservation_id : undefined;
   useEffect(() => {
-    if (!nextReservation || continuing) return;
+    if (!nextReservation || attemptedContinuation.current === nextReservation) return;
+    attemptedContinuation.current = nextReservation;
     setContinuing(true);
     post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${nextReservation}/join`,
       { input_device: s?.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' })
@@ -96,7 +98,7 @@ function Player() {
         router.replace(`/jogar/${j.session_id}`);
       })
       .catch(() => { setContinuing(false); toast('error', 'Não foi possível continuar na próxima reserva. Abra-a pela sala de espera.'); });
-  }, [nextReservation, continuing, router, s?.input_device]);
+  }, [nextReservation, router, s?.input_device]);
   // Outra aba/aparelho entrou nesta sessão: o controle e o vídeo foram para lá. Avisa e permite retomar aqui.
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
