@@ -108,7 +108,7 @@ def test_game_detail_serializes_after_tx_and_loads_settings_once(monkeypatch):
 def test_catalog_queue_counts_are_batched(monkeypatch):
     consoles = [{'id': uuid.uuid4(), 'owner_user_id': None} for _ in range(4)]
     monkeypatch.setattr(scheduling, 'eligible_consoles', lambda *a: consoles)
-    monkeypatch.setattr(scheduling, 'offered_minutes', lambda *a: [])
+    monkeypatch.setattr(scheduling, 'offered_minutes', lambda *a, **k: [])
     monkeypatch.setattr(scheduling, 'game_owner_label', lambda *a: None)
     monkeypatch.setattr(catalog, 'get_settings', lambda *a: {'booking_rate_cents_per_minute': 0})
 

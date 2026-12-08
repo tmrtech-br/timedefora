@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/ui';
 function Receipt() {
   const protocol = useSearchParams().get('protocolo');
   const valid = protocol && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(protocol);
-  return <div className="stack">
+  return <div className="stack receipt">
     <PageHeader title="Solicitação de exclusão aceita" subtitle="Seu acesso foi encerrado e todas as sessões foram revogadas." />
     {valid && <p>Guarde seu protocolo para acompanhamento: <strong>{protocol}</strong></p>}
     <p>A remoção de arquivos pode continuar em segundo plano. O protocolo só será concluído após a confirmação dessa limpeza.</p>

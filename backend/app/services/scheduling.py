@@ -505,7 +505,7 @@ def resolve_package(conn, game: dict, console_id, platform_id, minutes: int, at:
     return rows
 
 
-def offered_minutes(conn, game: dict) -> list[dict]:
+def offered_minutes(conn, game: dict, consoles: list[dict] | None = None) -> list[dict]:
     """Pacotes oferecidos (a partir de), calculados no servidor."""
     n = timeutil.now()
     rows = conn.execute(
@@ -515,10 +515,12 @@ def offered_minutes(conn, game: dict) -> list[dict]:
            group by minutes order by minutes""",
         (game['id'], max(MINIMUM_BOOKING_MINUTES, game['min_minutes']), game['max_minutes'], n, n)).fetchall()
     offers = {r['minutes']: dict(r) for r in rows}
+    if consoles is None:
+        consoles = eligible_consoles(conn, game['id'])
     owner_rates = conn.execute('''
         select min_minutes, max_minutes, rate_unit, rate_cents from owner_console_rates
         where not paused and console_id=any(%s)
-    ''', ([console['id'] for console in eligible_consoles(conn, game['id'])],)).fetchall()
+    ''', ([console['id'] for console in consoles],)).fetchall() if consoles else []
     for rate in owner_rates:
         low = max(MINIMUM_BOOKING_MINUTES, game['min_minutes'], rate['min_minutes'])
         high = min(game['max_minutes'], rate['max_minutes'], 480)

@@ -21,7 +21,7 @@ const STEPS = [
 
 /** Passo a passo do cadastro do console (cartões em zigue-zague ligados por setas, como na referência). */
 export default function OwnerHelp({ onSupport }: { onSupport: () => void }) {
-  return <section className="stack" id="ajuda">
+  return <section className="stack justify-text" id="ajuda">
     <ol className="zigzag" aria-label="Passo a passo do cadastro do console">
       {STEPS.map((s, i) => (
         <li key={s.title} className={`zz-item ${i % 2 ? 'right' : 'left'}${i === STEPS.length - 1 ? ' last' : ''}`} style={{ ['--c' as string]: s.color, ['--i' as string]: i }}>

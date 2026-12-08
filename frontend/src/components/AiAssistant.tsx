@@ -8,7 +8,6 @@ import styles from './AiAssistant.module.css';
 
 type Msg = { role: 'user' | 'assistant'; content: string };
 type Pos = { x: number; y: number };
-const POS_KEY = 'tg-ai-fab-pos';
 const SIZE = 64;
 
 function clamp(p: Pos): Pos {
@@ -39,10 +38,12 @@ export default function AiAssistant() {
     return () => { alive = false; };
   }, [me]);
 
+  // Cada tela abre com o botão no canto inferior direito; o arraste vale só enquanto ela está aberta.
   useEffect(() => {
-    let saved: Pos | null = null;
-    try { saved = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch { /* sem posição salva */ }
-    setPos(clamp(saved && typeof saved.x === 'number' ? saved : { x: window.innerWidth - SIZE - 16, y: window.innerHeight - SIZE - 88 }));
+    setPos(clamp({ x: window.innerWidth - SIZE - 16, y: window.innerHeight - SIZE - 88 }));
+  }, [path]);
+
+  useEffect(() => {
     const onResize = () => setPos((p) => (p ? clamp(p) : p));
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -67,8 +68,7 @@ export default function AiAssistant() {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
-    if (d.moved) { try { localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch { /* sem armazenamento */ } }
-    else setOpen((v) => !v);
+    if (!d.moved) setOpen((v) => !v);
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (!pos) return;
@@ -78,9 +78,7 @@ export default function AiAssistant() {
     const m = move[e.key];
     if (m && e.shiftKey) {
       e.preventDefault();
-      const next = clamp({ x: pos.x + m.x, y: pos.y + m.y });
-      setPos(next);
-      try { localStorage.setItem(POS_KEY, JSON.stringify(next)); } catch { /* sem armazenamento */ }
+      setPos(clamp({ x: pos.x + m.x, y: pos.y + m.y }));
     }
   };
 

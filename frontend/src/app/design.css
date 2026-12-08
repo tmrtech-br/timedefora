@@ -303,3 +303,42 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   .topbar .account .user-chip { flex-shrink: 0; }
   .topbar .account .user-chip > span:not(.avatar) { display: none; }
 }
+
+/* ---------- MEL-0125: titulos perto da borda e subtitulo junto do titulo ---------- */
+.content.pad { padding-top: 12px; }
+.page-header { margin-bottom: 14px; }
+.page-header h1 { line-height: 1.2; }
+.page-header p { margin-top: 0; }
+@media (max-width: 760px) {
+  .content.pad { padding-top: 10px; padding-bottom: 24px; }
+  .page-header { margin-bottom: 12px; }
+}
+/* Home: "Jogos em destaque" logo abaixo do banner. */
+.hero ~ .section-title:first-of-type { margin-top: 12px; margin-bottom: 12px; }
+
+/* ---------- MEL-0125: texto justificado (com hifenizacao para nao abrir buracos) ---------- */
+.justify-text :is(p, li, dd) { text-align: justify; hyphens: auto; text-justify: inter-word; }
+.justify-text :is(.page-header p, .rent-hero-proof li, .rent-final p, .how-owner-benefits li) { text-align: inherit; hyphens: manual; }
+
+/* ---------- MEL-0125: comprovante de exclusao sem vaos entre as frases ---------- */
+.receipt.stack { gap: 8px; }
+.receipt p { margin: 0; }
+.receipt .page-header { margin-bottom: 4px; }
+.receipt .btn { align-self: flex-start; }
+.justify-text [aria-labelledby="t-devices"] :is(p, li) { text-align: center; hyphens: manual; }
+
+/* MEL-0125: cadastro de console (proprietário e admin) com os campos mais próximos. */
+.owner-wizard-content.stack, .owner-wizard-content .stack { gap: 8px; }
+.owner-wizard-content .grid2, .owner-wizard-content .grid3 { row-gap: 6px; }
+.owner-wizard-content .card { padding: 14px; }
+.owner-wizard-content .field { gap: 4px; }
+.owner-wizard-content .card :is(h2, h3) { margin-bottom: 4px; }
+.payout-grid { row-gap: 10px; align-items: start; }
+[aria-labelledby="owner-title"] > h1 { margin: 0 0 12px; line-height: 1.2; }
+.short-field { max-width: 260px; }
+.console-toggle-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; }
+
+/* MEL-0125: cinco conversas visíveis, o restante rola. */
+.ai-conversations { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 244px; overflow-y: auto; }
+.ai-conversations .btn { width: 100%; min-height: 44px; white-space: normal; }
+.ai-model, .ai-model .field, .ai-model select { min-width: 0; max-width: 100%; }

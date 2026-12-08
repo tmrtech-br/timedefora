@@ -7,4 +7,6 @@
 .key textarea { width: 100%; min-height: 84px; resize: none; font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; width: 100%; }
 .actions > * { flex: 1 1 140px; }
+.actions > .whatsapp { flex: 0 0 52px; justify-content: center; color: #25d366; border-color: rgba(37, 211, 102, .55); }
+.whatsapp svg { width: 22px; height: 22px; }
 @media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }

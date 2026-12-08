@@ -9,7 +9,7 @@ from ..core.db import all_, one, tx
 from ..core.deps import Principal, client_ip, optional_user
 from ..core.errors import not_found
 from ..services import catalog, legal, scheduling, support_attachments
-from ..services.settings_store import PUBLIC_FLAGS, disabled_platforms, get_settings
+from ..services.settings_store import PUBLIC_FLAGS, disabled_platforms, get_settings, settings_snapshot
 from .common import jsonable
 
 router = APIRouter(tags=['catálogo'])
@@ -17,13 +17,14 @@ router = APIRouter(tags=['catálogo'])
 
 @router.get('/catalog/home')
 def home(p: Principal | None = Depends(optional_user)):
-    with tx() as conn:
+    with tx() as conn, settings_snapshot():
         games = catalog.published_games(conn)
         feat, label = catalog.featured(conn, games)
         st = get_settings(conn)
         ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games]) if ratings_enabled else {}
-        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled) for g in games]
+        labels = catalog.labels_by_game(conn, [g['id'] for g in games])
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, labels=labels) for g in games]
         out = {'server_time': timeutil.now().isoformat(), 'demo_mode': any(g['is_demo'] for g in games),
                'sales_paused': bool(st['sales_paused']), 'support_hours_text': st['support_hours_text'],
                'featured': None, 'featured_games': cards[:6], 'live_queue': None, 'sections': {}}
@@ -84,11 +85,13 @@ def home(p: Principal | None = Depends(optional_user)):
 @router.get('/catalog/games')
 def games(q: str = '', platform: str = '', genre: str = '', availability: str = '', owner: str = '', max_price_cents: int | None = None,
           sort: str = Query('popularity', pattern='^(popularity|price|title|release)$')):
-    with tx() as conn:
+    with tx() as conn, settings_snapshot():
         games_list = catalog.published_games(conn, owner=owner)
         ratings_enabled = bool(get_settings(conn).get('catalog_ratings_enabled', True))
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games_list]) if ratings_enabled else {}
-        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner) for g in games_list]
+        labels = catalog.labels_by_game(conn, [g['id'] for g in games_list])
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner,
+                              labels=labels) for g in games_list]
         pop = catalog.popularity(conn, 30, 'minutes_played')
     ql = q.strip().lower()
     if ql:

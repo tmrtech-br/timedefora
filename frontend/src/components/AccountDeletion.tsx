@@ -44,7 +44,7 @@ export default function AccountDeletion({ onDefinePassword }: { onDefinePassword
         eligible: false, impediments: e.data.impediments as Impediment[], protocol: String(e.data.protocol) }));
     } finally { setPassword(''); setCode(''); setBusy(false); submitting.current = false; }
   }
-  return <section className="card stack" aria-labelledby="account-deletion-title">
+  return <section className={`card stack ${styles.card}`} aria-labelledby="account-deletion-title">
     <h2 id="account-deletion-title">Exclusão da conta</h2>
     <p className="small dim">Encerre seu acesso e remova os dados do perfil. Registros de obrigações legais e contratuais são preservados com acesso restrito.</p>
     <div><button type="button" className="btn danger" onClick={() => void show()}>Excluir minha conta</button></div>

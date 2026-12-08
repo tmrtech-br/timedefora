@@ -19,6 +19,8 @@ const Icon = {
 };
 
 /** Botões para compartilhar a transmissão ao vivo (link da página do jogo, âncora #ao-vivo). */
+export const WhatsAppIcon = Icon.whatsapp;
+
 export default function ShareStream({ title, live, path }: { title: string; live: boolean; path?: string }) {
   const [url, setUrl] = useState('');
   const [canNative, setCanNative] = useState(false);

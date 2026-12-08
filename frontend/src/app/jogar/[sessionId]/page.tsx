@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Power, Unplug, X } from 'lucide-react';
+import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, X } from 'lucide-react';
 import ConsoleVideo, { type VideoStats } from '@/components/ConsoleVideo';
 import TouchGamepad from '@/components/TouchGamepad';
 import { addWebRtcMouse, resetWebRtcControls, sendWebRtcControl } from '@/lib/webrtc-controls';
@@ -462,6 +462,11 @@ function Player() {
               <Gamepad2 size={16} />{touchMode ? 'Ocultar controle na tela' : 'Controle na tela'}</button>
             <button className={`btn${side === 'controls' ? ' primary' : ''}`} onClick={() => setSide(side === 'controls' ? null : 'controls')} aria-expanded={side === 'controls'}>
               <Keyboard size={16} />{side === 'controls' ? 'Ocultar comandos' : 'Ver comandos'}</button>
+            {inputAllowed && <button type="button" className="btn" title="Botão Options (Start) do controle. No teclado: Enter." onClick={() => {
+              send({ type: 'button', name: 'options', pressed: true });
+              window.setTimeout(() => send({ type: 'button', name: 'options', pressed: false }), 150);
+              screen.current?.focus();
+            }}><Menu size={16} aria-hidden />Options (Start)</button>}
             <button className={`btn${side === 'support' ? ' primary' : ''}`} onClick={() => setSide(side === 'support' ? null : 'support')} aria-expanded={side === 'support'}>
               <Headphones size={16} />Suporte{unread > 0 && side !== 'support' && <span className="badge-dot" aria-label={`${unread} resposta(s) nova(s)`}>{unread}</span>}</button>
             <button className="btn" onClick={async () => { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }}><Unplug size={16} />Sair (posso voltar)</button>

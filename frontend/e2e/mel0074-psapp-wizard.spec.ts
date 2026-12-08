@@ -115,10 +115,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 740 
     test('conta vinculada oferece desvincular com senha', async ({ page }) => {
       const calls = await mock(page, { linked: true });
       await open(page);
-      await expect(page.getByRole('button', { name: 'Vincular PlayStation App' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toHaveCount(0);
       await page.getByRole('button', { name: 'Desvincular PlayStation App' }).click();
       await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
-      await page.getByRole('button', { name: 'Desvincular', exact: true }).click();
+      await page.getByRole('dialog', { name: /Desvincular o PlayStation App/ }).getByRole('button', { name: 'Desvincular', exact: true }).click();
       await expect(page.getByText('Vínculo removido.')).toBeVisible();
       expect(calls.find((c) => c.path === 'start')!.body).toMatchObject({ action: 'revoke' });
       expect(calls.find((c) => c.path === 'revoke')!.body).toMatchObject({ revision: 4 });

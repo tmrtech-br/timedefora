@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
-import { DataTable, useAction, useAsk } from './common';
+import { DataTable, DropdownActions, useAction, useAsk } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -122,6 +122,30 @@ export function Users() {
   const sup = me?.roles.includes('superadmin');
   const isAdmin = Boolean(me?.roles.includes('admin') || sup);
   const [permissions, setPermissions] = useState<PermissionDocument & { userId: string; username: string }>();
+  const toggleSuspension = async (r: R) => {
+    const susp = r.status !== 'suspended';
+    const reason = await ask({ title: `${susp ? 'Suspender' : 'Reativar'} ${String(r.username)}?`, label: susp ? 'Motivo da suspensão' : 'Motivo da reativação',
+      danger: susp, confirm: susp ? 'Suspender' : 'Reativar', message: susp ? 'A pessoa perde o acesso e as sessões abertas são encerradas.' : undefined });
+    if (reason) void run(async () => { await post(`/admin/users/${r.id}/suspension`, { suspend: susp, reason }); await list.reload(); }, 'Atualizado.');
+  };
+  const toggleBooking = async (r: R) => {
+    const block = !r.booking_blocked_at;
+    const reason = await ask({ title: `${block ? 'Pausar' : 'Liberar'} novas reservas de ${String(r.username)}?`,
+      label: block ? 'Motivo da pausa' : 'Motivo da liberação', danger: block, confirm: block ? 'Pausar reservas' : 'Liberar reservas',
+      message: block ? 'A pessoa não consegue fazer novas reservas até a equipe liberar. Reservas e sessões atuais não mudam.'
+        : 'A pessoa volta a poder reservar normalmente.' });
+    if (reason) void run(async () => { await post(`/admin/users/${r.id}/booking-block`, { blocked: block, reason }); await list.reload(); }, block ? 'Reservas pausadas.' : 'Reservas liberadas.');
+  };
+  const openPermissions = (r: R) => void run(async () => {
+    const userId = String(r.id);
+    const data = await get<PermissionDocument>(`/admin/users/${userId}/permissions`);
+    setPermissions({ ...data, userId, username: String(r.username) });
+  });
+  const removeUser = async (r: R) => {
+    const reason = await ask({ title: `Excluir ${String(r.username)}?`, label: 'Motivo da exclusão',
+      message: 'A conta perde o acesso e o histórico operacional é preservado.', danger: true, confirm: 'Excluir' });
+    if (reason) void run(async () => { await del(`/admin/users/${r.id}`, { reason }); await list.reload(); }, 'Usuário excluído.');
+  };
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Usuários e permissões" subtitle="Senhas, tokens e dados sensíveis nunca são exibidos." />
@@ -151,31 +175,13 @@ export function Users() {
           {Boolean(r.owner_interest_at) && !(r.roles as string[]).includes('owner') && <div><span className="pill amber" title={`Desde ${dateTime(String(r.owner_interest_at))}`}>Quer alugar console</span></div>}</div>], ['Status', (r) => <div>{USER_STATUS[String(r.status)] ?? 'Indefinido'}
           {Boolean(r.booking_blocked_at) && <div><span className="pill amber" title={`${String(r.booking_block_reason ?? '')} · desde ${dateTime(String(r.booking_blocked_at))}`}>Reservas pausadas</span></div>}</div>], ['Último acesso', (r) => dateTime(r.last_login_at as string)],
         ['Ações', (r) => <div className="user-actions">
-          <button className="btn sm" onClick={async () => {
-            const susp = r.status !== 'suspended';
-            const reason = await ask({ title: `${susp ? 'Suspender' : 'Reativar'} ${String(r.username)}?`, label: susp ? 'Motivo da suspensão' : 'Motivo da reativação',
-              danger: susp, confirm: susp ? 'Suspender' : 'Reativar', message: susp ? 'A pessoa perde o acesso e as sessões abertas são encerradas.' : undefined });
-            if (reason) run(async () => { await post(`/admin/users/${r.id}/suspension`, { suspend: susp, reason }); list.reload(); }, 'Atualizado.');
-          }}>{r.status === 'suspended' ? 'Reativar' : 'Suspender'}</button>
-          {isAdmin && <button className="btn sm" disabled={busy} onClick={async () => {
-            const block = !r.booking_blocked_at;
-            const reason = await ask({ title: `${block ? 'Pausar' : 'Liberar'} novas reservas de ${String(r.username)}?`,
-              label: block ? 'Motivo da pausa' : 'Motivo da liberação', danger: block, confirm: block ? 'Pausar reservas' : 'Liberar reservas',
-              message: block ? 'A pessoa não consegue fazer novas reservas até a equipe liberar. Reservas e sessões atuais não mudam.'
-                : 'A pessoa volta a poder reservar normalmente.' });
-            if (reason) void run(async () => { await post(`/admin/users/${r.id}/booking-block`, { blocked: block, reason }); await list.reload(); }, block ? 'Reservas pausadas.' : 'Reservas liberadas.');
-          }}>{r.booking_blocked_at ? 'Liberar reservas' : 'Pausar reservas'}</button>}
-          {sup && r.id !== me?.id && <button className="btn sm" disabled={busy} onClick={() => run(async () => {
-            const userId = String(r.id);
-            const data = await get<PermissionDocument>(`/admin/users/${userId}/permissions`);
-            setPermissions({ ...data, userId, username: String(r.username) });
-          })}>Permissões</button>}
-          {sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false &&
-            <button className="btn sm danger" disabled={busy} onClick={async () => {
-              const reason = await ask({ title: `Excluir ${String(r.username)}?`, label: 'Motivo da exclusão',
-                message: 'A conta perde o acesso e o histórico operacional é preservado.', danger: true, confirm: 'Excluir' });
-              if (reason) void run(async () => { await del(`/admin/users/${r.id}`, { reason }); await list.reload(); }, 'Usuário excluído.');
-            }}>Excluir</button>}
+          <DropdownActions label={`Ações de ${String(r.username)}`} disabled={busy} actions={[
+            { id: 'suspend', label: r.status === 'suspended' ? 'Reativar' : 'Suspender', execute: () => { void toggleSuspension(r); } },
+            ...(isAdmin ? [{ id: 'booking', label: r.booking_blocked_at ? 'Liberar reservas' : 'Pausar reservas', execute: () => { void toggleBooking(r); } }] : []),
+            ...(sup && r.id !== me?.id ? [{ id: 'permissions', label: 'Permissões', execute: () => openPermissions(r) }] : []),
+            ...(sup && r.id !== me?.id && me?.permission_overrides?.['action:DELETE:/admin/users/{uid}'] !== false
+              ? [{ id: 'delete', label: 'Excluir', execute: () => { void removeUser(r); } }] : []),
+          ]} />
           {sup && <select className="btn sm" aria-label={`Alterar papéis de ${String(r.username)}`} value="" onChange={(e) => { const [g, role] = e.target.value.split(':'); if (role) run(async () => { await post(`/admin/users/${r.id}/roles`, { role, grant: g === '+' }); list.reload(); }, 'Papéis atualizados.'); }}>
             <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {ROLE_NAMES[x] ?? x}</option>)}</select>}</div>]]} /></section>
       {sup && <PermissionProfiles />}

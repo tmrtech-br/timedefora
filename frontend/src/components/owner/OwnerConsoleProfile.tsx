@@ -67,7 +67,7 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
       <ConsoleProfileStatus data={state.data} />
       {state.data.profile && <dl><dt>Nome na barra do console</dt><dd>{state.data.profile.display_name}</dd>
         <dt>Nome na PSN (Online ID)</dt><dd>{state.data.profile.psn_online_id}</dd></dl>}
-      {!editing ? <div><button className="btn" onClick={edit}>{state.data.profile ? 'Editar perfil' : 'Cadastrar perfil'}</button></div> :
+      {editing &&
         <form className="stack" noValidate onSubmit={submit}>
           <p className="small">O nome deve ser EXCLUSIVO no console: nenhum outro perfil pode ter o mesmo nome. A equipe confere antes de aprovar.</p>
           <Field label="Nome na barra do console" required hint={c.platform_code === 'PS4'
@@ -90,6 +90,9 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
             <button type="button" className="btn" disabled={busy} onClick={() => setEditing(false)}>Cancelar edição do perfil</button></div>
         </form>}
     </>}
-    <div><button type="button" className="btn" disabled={busy || state.loading} onClick={() => void reload()}>Recarregar perfil</button></div>
+    <div className="row">
+      {state.data && !state.error && !editing && <button type="button" className="btn" onClick={edit}>{state.data.profile ? 'Editar perfil' : 'Cadastrar perfil'}</button>}
+      <button type="button" className="btn" disabled={busy || state.loading} onClick={() => void reload()}>Recarregar perfil</button>
+    </div>
   </section>;
 }

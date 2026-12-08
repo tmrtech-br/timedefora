@@ -1,4 +1,7 @@
 """Leitura de global_settings com valores padrão documentados."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 DEFAULTS = {
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
     'ai_ticket_draft_enabled': False,          # MEL-0086 fase 3: botão de rascunho de resposta nos chamados
@@ -92,9 +95,28 @@ def require_enabled(conn, key: str, message: str) -> None:
         raise AppError(409, 'feature_disabled', message)
 
 
+_snapshot: ContextVar[dict | None] = ContextVar('settings_snapshot', default=None)
+
+
+@contextmanager
+def settings_snapshot():
+    """Lê os parâmetros uma vez só dentro do bloco. Apenas para leituras públicas que
+    consultam o mesmo valor dezenas de vezes (listagem do catálogo); nunca em escritas."""
+    token = _snapshot.set({})
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
+
+
 def get_settings(conn) -> dict:
+    cache = _snapshot.get()
+    if cache:
+        return dict(cache)
     out = dict(DEFAULTS)
     for r in conn.execute('select key, value from global_settings').fetchall():
         if r['key'] != 'wake_on_reservation_enabled':  # legado sem efeito e sem exposição
             out[r['key']] = r['value']
+    if cache is not None:
+        cache.update(out)
     return out

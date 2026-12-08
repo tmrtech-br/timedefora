@@ -2,3 +2,5 @@
 .notice { margin: 0; text-align: justify; hyphens: auto; }
 .notice + * { margin-top: -4px; }
 .form .confirm { justify-content: flex-start; }
+.card:global(.stack) { gap: 6px; }
+.card > h2, .card > p { margin: 0; }

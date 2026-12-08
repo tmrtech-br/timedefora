@@ -31,11 +31,13 @@ export function nativePayload(platform: string, values: Values, option: string) 
 
 /** Formulário comum; autorização, proposta e aplicação pertencem aos adaptadores. */
 export default function NativeConnection({ platform, consoleId, scope, value, set, accountId, accounts,
-  optionId, onSelect, disabled = false, lanPicker }: {
+  optionId, onSelect, disabled = false, lanPicker, toggles }: {
   platform: string; consoleId: string; scope: 'admin' | 'owner'; value: Values;
   set: (key: string, value: unknown) => void; accountId: string;
   accounts?: { id: string; label?: string }[]; optionId: string; onSelect: (id: string) => void;
   disabled?: boolean; lanPicker?: React.ReactNode;
+  /** Outras chaves exibidas na mesma linha do repouso. */
+  toggles?: React.ReactNode;
 }) {
   const psn = value.network_route === 'internet_psn';
   const ps5 = platform === 'PS5' && psn;
@@ -63,14 +65,14 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     }
   }
   return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
-    <Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); set('network_route', e.target.value); }}>
+    <div className="grid2"><Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); set('network_route', e.target.value); }}>
       <option value="lan">Mesma rede (LAN)</option><option value="internet_psn">Outra rede (PSN)</option>
     </select></Field>
     {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'}>
       <select value={accountId} onChange={e => { onSelect(''); set('psn_account_id', e.target.value); }}>
         <option value="">{psn ? 'Selecione uma conta' : 'Seleção automática (comportamento atual)'}</option>
         {accounts.map(a => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
-      </select></Field>}
+      </select></Field>}</div>
     {!psn && (lanPicker ?? <Field label="IP / hostname LAN do console"><input maxLength={120} value={String(value.internal_host || '')} onChange={e => set('internal_host', e.target.value)} /></Field>)}
     {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
@@ -99,12 +101,15 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       {scope === 'admin' && <Field label="Codec"><select value={String(value.codec || 'h264')} onChange={e => set('codec', e.target.value)}><option value="h264">H.264</option><option value="h265">H.265</option></select></Field>}
       <Field label="Taxa de vídeo (kbps)"><input type="number" min={1500} max={15000} value={Number(value.bitrate_kbps || 6000)} onChange={e => set('bitrate_kbps', Number(e.target.value))} /></Field>
     </div>}
-    <Field label="Manter ligado se houver reserva em (min)"><input type="number" min={0} max={240} value={Number(value.keep_awake_minutes ?? 15)} onChange={e => set('keep_awake_minutes', Number(e.target.value))} /></Field>
-    <div className="console-toggle">
-      <label className={switchStyles.switchRow}>
-        <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={value.standby_after_session !== false} onChange={e => set('standby_after_session', e.target.checked)} />
-        Colocar o console em repouso quando ninguém for usar
-      </label>
+    <div className="short-field"><Field label="Manter ligado se houver reserva em (min)"><input type="number" min={0} max={240} value={Number(value.keep_awake_minutes ?? 15)} onChange={e => set('keep_awake_minutes', Number(e.target.value))} /></Field></div>
+    <div className="console-toggle-row">
+      <div className="console-toggle">
+        <label className={switchStyles.switchRow}>
+          <input type="checkbox" role="switch" className={`switch ${switchStyles.toggle}`} checked={value.standby_after_session !== false} onChange={e => set('standby_after_session', e.target.checked)} />
+          Colocar o console em repouso quando ninguém for usar
+        </label>
+      </div>
+      {toggles}
     </div>
   </fieldset>;
 }

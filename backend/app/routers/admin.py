@@ -340,6 +340,16 @@ def sync_title_catalog(p: Principal = Depends(SUPER)):
     return summary
 
 
+@router.get('/games/title-catalog/status')
+def title_catalog_status(p: Principal = Depends(OPERATOR)):
+    # Última atualização gravada, manual ou semanal; a tentativa pode ter terminado incompleta.
+    with tx() as conn:
+        last = one(conn, "select occurred_at, details->>'error' error from audit_logs "
+                         "where action='game.title_catalog_sync' order by occurred_at desc limit 1")
+    return {'last_sync_at': last['occurred_at'] if last else None,
+            'complete': not last['error'] if last else None}
+
+
 @router.get('/games')
 def list_games(p: Principal = Depends(OPERATOR), include_deleted: bool = False):
     with tx() as conn:

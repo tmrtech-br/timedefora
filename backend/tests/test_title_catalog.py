@@ -2,7 +2,7 @@
 import pytest
 
 from conftest import Api, admin_api, login, make_user
-from app.core.db import insert, one, tx
+from app.core.db import audit_event, insert, one, tx
 from app.services import title_catalog as catalog
 
 
@@ -111,6 +111,17 @@ def test_admin_superadmin_mfa_rate_limit_and_audit(monkeypatch):
         event = one(conn, "select * from audit_logs where action='game.title_catalog_sync_requested'")
         assert str(event['actor_user_id']) == str(user['id'])
         assert event['details'] == response.json()
+
+
+def test_status_shows_last_recorded_sync():
+    path = '/admin/games/title-catalog/status'
+    adm, _ = admin_api('catalog_status', role='admin')
+    assert adm.get(path).json() == {'last_sync_at': None, 'complete': None}
+    with tx() as conn:
+        audit_event(conn, 'game.title_catalog_sync', 'game_title_catalog', details={'error': None})
+    body = adm.get(path).json()
+    assert body['last_sync_at'] and body['complete'] is True
+    assert login(make_user('catalog_status_client')).get(path).status_code == 403
 
 
 def test_rls_no_public_policies():

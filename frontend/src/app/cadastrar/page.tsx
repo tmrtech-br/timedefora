@@ -46,10 +46,11 @@ export default function Cadastro() {
     } finally { setBusy(false); }
   }
   return (
-    <AuthCard title="Criar conta" subtitle="Seu nome de usuário é o único dado exibido nas filas públicas.">
+    <AuthCard wide title="Criar conta" subtitle="Seu nome de usuário é o único dado exibido nas filas públicas.">
       {features?.signup_enabled === false && <Alert kind="warn">Novos cadastros estão desativados no momento. Tente novamente mais tarde.</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
-      <form className={`stack ${styles.form}`} onSubmit={submit} noValidate>
+      <div className={styles.columns}>
+      <form id="signup-form" className={`stack ${styles.form}`} onSubmit={submit} noValidate>
         <Field label="Nome completo" required error={errors.full_name}><input maxLength={120} autoComplete="name" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} required /></Field>
         <Field label="Nome de usuário público" required error={errors.username} hint="3 a 24 caracteres: letras, números, _ ou ."><input maxLength={24} autoComplete="username" value={f.username} onChange={(e) => set('username', e.target.value)} required /></Field>
         <Field label="E-mail" required error={errors.email}><input maxLength={254} type="email" autoComplete="email" value={f.email} onChange={(e) => set('email', e.target.value)} required /></Field>
@@ -59,16 +60,19 @@ export default function Cadastro() {
         <PasswordField label="Confirmar senha" value={f.password_confirm} onChange={(value) => set('password_confirm', value)}
           describedBy={confirmationId} invalid={mismatch} error={errors.password_confirm} />
         <PasswordConfirmation id={confirmationId} value={f.password_confirm} mismatch={mismatch} />
+      </form>
+      <div className={styles.side}>
         <div className={styles.consents}>
           <label className={settingsStyles.switchRow}><span>Li e aceito os <Link className="link-purple" href="/termos" target="_blank">termos de uso</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} /></label>
           <label className={settingsStyles.switchRow}><span>Li e aceito a <Link className="link-purple" href="/privacidade" target="_blank">política de privacidade</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_privacy} onChange={(e) => set('accept_privacy', e.target.checked)} /></label>
           <label className={settingsStyles.switchRow}><span>Tenho interesse em <b>alugar o meu console</b> e ganhar dinheiro com ele (opcional). <Link className="link-purple" href="/alugue-seu-console" target="_blank">Saiba como</Link></span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.owner_interest} onChange={(e) => set('owner_interest', e.target.checked)} /></label>
           <label className={settingsStyles.switchRow}><span>Quero receber novidades e promoções por e-mail (opcional).</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.marketing_opt_in} onChange={(e) => set('marketing_opt_in', e.target.checked)} /></label>
         </div>
-        <button className="btn primary block" disabled={busy || !meetsRequirements || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
-      </form>
-      {features?.signup_enabled !== false && <GoogleButton label="Cadastrar com Google" />}
-      <p className="small muted" style={{ textAlign: 'center' }}>Já tem conta? <Link className="link-purple" href="/entrar">Entrar</Link></p>
+        <button type="submit" form="signup-form" className="btn primary block" disabled={busy || !meetsRequirements || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
+        {features?.signup_enabled !== false && <GoogleButton label="Cadastrar com Google" />}
+        <p className="small muted" style={{ textAlign: 'center', margin: 0 }}>Já tem conta? <Link className="link-purple" href="/entrar">Entrar</Link></p>
+      </div>
+      </div>
     </AuthCard>
   );
 }

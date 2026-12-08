@@ -1,8 +1,9 @@
 'use client';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Check, Copy, FlaskConical, Share2 } from 'lucide-react';
+import { Check, Copy, FlaskConical } from 'lucide-react';
 import QrCode from '@/components/QrCode';
+import { WhatsAppIcon } from '@/components/ShareStream';
 import RequireAuth from '@/components/RequireAuth';
 import { toast } from '@/components/Toaster';
 import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
@@ -39,13 +40,18 @@ function Sim() {
       window.setTimeout(() => setCopied(false), 2500);
     } catch { toast('error', 'Não foi possível copiar. Selecione o texto da chave e copie manualmente.'); }
   }
-  async function share() {
-    if (typeof navigator.share === 'function') {
-      try { await navigator.share({ title: `Pix simulado · ${data!.title}`, text: code }); return; }
-      catch (e) { if ((e as Error)?.name === 'AbortError') return; }
-    }
-    await copy();
-  }
+  const whatsappText = [
+    '🎮 *Time de Fora* — pagamento da reserva',
+    '',
+    `*Jogo:* ${data.title}`,
+    `*Reserva:* ${data.code}`,
+    `*Valor:* ${moneyWithCents(data.amount_cents)}`,
+    '',
+    '*Pix copia e cola:*',
+    code,
+    '',
+    '_Pagamento SIMULADO: este código não é pagável._',
+  ].join('\n');
   return (
     <div className="stack" style={{ maxWidth: 980 }}>
       <PageHeader title="Pagamento SIMULADO" subtitle="Ambiente de desenvolvimento — nenhuma cobrança real." />
@@ -71,7 +77,8 @@ function Sim() {
             </div>
             <div className={styles.actions}>
               <button type="button" className="btn primary" onClick={() => void copy()}>{copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}{copied ? 'Copiado' : 'Copiar'}</button>
-              <button type="button" className="btn" onClick={() => void share()}><Share2 size={16} aria-hidden />Enviar chave</button>
+              <a className={`btn ${styles.whatsapp}`} href={`https://wa.me/?text=${encodeURIComponent(whatsappText)}`} target="_blank" rel="noopener noreferrer"
+                aria-label="Enviar chave pelo WhatsApp" title="Enviar chave pelo WhatsApp">{WhatsAppIcon}</a>
             </div>
             <p className="small dim" style={{ margin: 0 }}>Este código não é pagável. Use os botões ao lado para simular o resultado.</p>
           </section>

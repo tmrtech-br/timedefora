@@ -43,10 +43,10 @@ function useCompact() {
 }
 
 /** Grupo de ajustes. No celular abre e fecha; no computador fica sempre aberto. */
-function Group({ title, compact, open, onToggle, children }: { title: string; compact: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
+function Group({ title, compact, open, onToggle, className = '', children }: { title: string; compact: boolean; open: boolean; onToggle: () => void; className?: string; children: ReactNode }) {
   const expanded = !compact || open;
   return (
-    <div className="kb-group">
+    <div className={`kb-group ${className}`}>
       <h3 className={compact ? styles.groupTitle : undefined}>
         {compact ? <button type="button" className={styles.groupToggle} aria-expanded={expanded} onClick={onToggle}>{title}<ChevronDown size={18} aria-hidden /></button> : title}
       </h3>
@@ -121,7 +121,7 @@ export default function KeyBindingsEditor() {
       <p className="small muted" style={{ margin: 0 }}>Clique numa ação e pressione a tecla (ou o botão do mouse) que quer usar. Se a tecla já estiver em outra ação, as duas trocam de lugar.
         Vale para todas as suas sessões. Quem joga com controle USB/Bluetooth não precisa mudar nada aqui.</p>
       {!loaded ? <div className="skeleton" style={{ height: 160 }} /> : (
-        <div className="kb-groups">
+        <div className={`kb-groups ${styles.groups}`}>
           {groups.map((g) => (
             <Fragment key={g}>
               <Group {...group(g)}>
@@ -135,20 +135,24 @@ export default function KeyBindingsEditor() {
                   </div>))}
               </Group>
               {g === 'Analógico direito (câmera)' && (
-                <Group {...group('Mouse (câmera)')}>
+                <Group {...group('Mouse (câmera)')} className={styles.mouse}>
+                  <div className={styles.mouseCol}>
                   <Switch label="Mover o mouse controla a câmera (analógico direito)" checked={look} onChange={setLook} />
                   <h4 className={styles.sub}>Sensibilidade e resposta</h4>
                   <label className="small" style={{ display: 'grid', gap: 4 }}><span>Sensibilidade: <b>{sens.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}×</b></span>
                     <input type="range" className={styles.range} style={{ '--p': (sens - 0.1) / (MOUSE_SENSITIVITY_MAX - 0.1) } as CSSProperties} min={0.1} max={MOUSE_SENSITIVITY_MAX} step={0.1} value={sens} disabled={!look} onChange={(e) => setSens(Number(e.target.value))} /></label>
-                  <label className="small" style={{ display: 'grid', gap: 4 }}><span>Resposta do mouse (curva)</span>
+                  <label className="field"><span>Resposta do mouse (curva)</span>
                     <select value={mouseMode.curve} disabled={!look} onChange={(e) => changeMode({ curve: e.target.value as MouseCurve })} aria-label="Curva de resposta do mouse">
                       <option value="padrao">Padrão</option><option value="precisao">Precisão (mira fina, bom para tiro)</option><option value="rapida">Rápida (giros largos)</option></select></label>
                   <label className="small" style={{ display: 'grid', gap: 4 }}><span>Zona morta do jogo (compensação): <b>{mouseMode.deadzone.toFixed(2)}</b></span>
                     <input type="range" className={styles.range} style={{ '--p': mouseMode.deadzone / .25 } as CSSProperties} min={0} max={0.25} step={0.01} value={mouseMode.deadzone} disabled={!look} onChange={(e) => changeMode({ deadzone: Number(e.target.value) })} /></label>
+                  </div>
+                  <div className={styles.mouseCol}>
                   <h4 className={styles.sub}>Giro contínuo</h4>
                   <Switch label="Arraste até a borda e a câmera continua girando" checked={mouseMode.continuous} onChange={(v) => changeMode({ continuous: v })} />
                   <p className="small dim" style={{ margin: 0 }}>Para parar ou recentrar, mova o mouse para o lado oposto; Esc também zera. Curva, zona morta e giro contínuo ficam salvos neste navegador.</p>
                   <p className="small dim" style={{ margin: 0 }}>Na partida, clique na imagem do jogo para o mouse “prender” na tela; Esc solta.</p>
+                  </div>
                 </Group>)}
             </Fragment>))}
           <Group {...group('Durante a partida')}>
