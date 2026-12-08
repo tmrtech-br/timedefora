@@ -110,15 +110,36 @@ const PAYOUT_ERRORS: Record<string, string> = {
   invalid_pix_key: 'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
 };
 
+const PIX_TYPES = {
+  cpf: { label: 'CPF', placeholder: '000.000.000-00', mode: 'numeric', pattern: '\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}', title: 'Informe os 11 números do CPF.' },
+  cnpj: { label: 'CNPJ', placeholder: '00.000.000/0000-00', mode: 'numeric', pattern: '\\d{2}\\.?\\d{3}\\.?\\d{3}/?\\d{4}-?\\d{2}', title: 'Informe os 14 números do CNPJ.' },
+  email: { label: 'E-mail', placeholder: 'nome@exemplo.com', mode: 'email', pattern: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', title: 'Informe um e-mail completo.' },
+  phone: { label: 'Telefone', placeholder: '(11) 91234-5678', mode: 'tel', pattern: '(\\+55)?[\\d\\s\\(\\)\\-]{10,18}', title: 'Informe o DDD e o número.' },
+  random: { label: 'Chave aleatória', placeholder: '00000000-0000-0000-0000-000000000000', mode: 'text', pattern: '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', title: 'Cole a chave aleatória completa, com os hífens.' },
+} as const;
+type PixType = keyof typeof PIX_TYPES;
+/** A API reconhece telefone só no formato +55; os outros tipos seguem como digitados. */
+function pixKeyValue(type: PixType, raw: string) {
+  const key = raw.trim();
+  return type === 'phone' && !key.startsWith('+') ? `+55${key.replace(/\D/g, '')}` : key;
+}
+
 function PayoutForm({ onSaved }: { onSaved: () => void }) {
   const { me } = useAuth();
   const [kind, setKind] = useState<'pix' | 'bank'>('pix');
+  const [pixType, setPixType] = useState<PixType>('cpf');
   const { busy, msg, run } = useAction();
   const showPassword = me ? me.has_password : true;
+  const passwordField = showPassword && (
+    <Field label="Senha atual">
+      <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required={!!me?.has_password} />
+    </Field>
+  );
   return <form className="stack" onSubmit={(event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    const values = Object.fromEntries(new FormData(form));
+    const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    if (kind === 'pix') values.pix_key = pixKeyValue(pixType, values.pix_key);
     void run(async () => {
       try {
         await put('/owner/payout-destination', { kind, ...values });
@@ -133,21 +154,27 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
     }, 'Dados de recebimento salvos.');
   }}>
     {msg}
-    <Field label="Forma de recebimento"><select value={kind} onChange={(e) => setKind(e.target.value === 'bank' ? 'bank' : 'pix')}>
-      <option value="pix">Pix</option><option value="bank">Conta bancária</option></select></Field>
-    {kind === 'pix' ? <Field label="Chave Pix"><input name="pix_key" required minLength={5} maxLength={140} autoComplete="off" /></Field>
-      : <div className="grid3">
+    <div className="grid2 payout-grid">
+      <Field label="Forma de recebimento"><select value={kind} onChange={(e) => setKind(e.target.value === 'bank' ? 'bank' : 'pix')}>
+        <option value="pix">Pix</option><option value="bank">Conta bancária</option></select></Field>
+      {kind === 'pix' && <>
+        <Field label="Tipo de chave"><select value={pixType} onChange={(e) => setPixType(e.target.value as PixType)}>
+          {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
+        <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
+          inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
+        {passwordField}
+      </>}
+    </div>
+    {kind === 'bank' && <>
+      <div className="grid3">
         <BankSelect name="bank_code" />
         <Field label="Agência"><input name="branch" required pattern="[0-9]{1,8}" title="Somente números, até 8." inputMode="numeric" /></Field>
         <Field label="Conta com dígito"><input name="account_number" required maxLength={18} autoComplete="off" /></Field>
         <Field label="Tipo de conta"><select name="account_type"><option value="checking">Corrente</option><option value="savings">Poupança</option></select></Field>
         <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" title="Informe os 11 números do CPF ou os 14 do CNPJ." inputMode="numeric" autoComplete="off" /></Field>
-      </div>}
-    {showPassword && (
-      <Field label="Senha atual">
-        <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required={!!me?.has_password} />
-      </Field>
-    )}
+      </div>
+      {passwordField}
+    </>}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando o destino for alterado.</p>
     <div><button className="btn primary" disabled={busy}>Salvar dados de recebimento</button></div>
   </form>;

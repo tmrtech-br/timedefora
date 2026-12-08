@@ -326,3 +326,12 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 .receipt .page-header { margin-bottom: 4px; }
 .receipt .btn { align-self: flex-start; }
 .justify-text [aria-labelledby="t-devices"] :is(p, li) { text-align: center; hyphens: manual; }
+
+/* MEL-0125: cadastro de console (proprietário e admin) com os campos mais próximos. */
+.owner-wizard-content.stack, .owner-wizard-content .stack { gap: 8px; }
+.owner-wizard-content .grid2, .owner-wizard-content .grid3 { row-gap: 6px; }
+.owner-wizard-content .card { padding: 14px; }
+.owner-wizard-content .field { gap: 4px; }
+.owner-wizard-content .card :is(h2, h3) { margin-bottom: 4px; }
+.payout-grid { row-gap: 10px; align-items: start; }
+[aria-labelledby="owner-title"] > h1 { margin: 0 0 12px; line-height: 1.2; }

@@ -291,7 +291,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               <OwnerReviewPanel consoleId={current.id} phase="review" onChange={refresh} onGoToTest={canTest ? () => move(TEST) : undefined} />
               <RegistrationSummary console={current} accounts={accounts} />
               {canTest && <div className="owner-step-actions">{nextButton}</div>}</>}
-            {current && index === TEST && canTest && <>
+            {current && index === TEST && canTest && <div className="stack justify-text">
               <OwnerReviewPanel consoleId={current.id} phase="test" onChange={refresh} />
               {!canDetect && <p className="small muted" role="status" style={{ margin: 0 }}>
                 Conclua e aprove o teste de conexão do console acima para liberar a etapa Detectar jogo.</p>}
@@ -299,7 +299,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
                 <button type="button" className="btn primary" disabled={!canDetect}
                   title={canDetect ? undefined : 'Conclua e aprove o teste de conexão do console para avançar.'}
                   onClick={() => move(index + 1)}>Avançar <ArrowRight size={16} aria-hidden /></button>
-              </div></>}
+              </div></div>}
             {current && index === DETECT && canDetect && <>
               <p className="small muted" style={{ margin: 0 }}>Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código pelo próprio
                 console e tira um print. Envie o reconhecimento para a equipe conferir: basta um jogo aprovado para publicar. Os jogos sem reconhecimento aprovado ficam ocultos ao cliente.</p>
