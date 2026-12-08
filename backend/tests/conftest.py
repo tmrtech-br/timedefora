@@ -8,6 +8,21 @@ import pyotp
 import pytest
 
 TEST_DB = os.getenv('TEST_DATABASE_URL', 'postgresql://postgres@/locaplay_test?host=/tmp')
+
+
+def assert_safe_test_database(url: str) -> None:
+    """AUD-0035: a suíte apaga o schema public. Só roda em banco local cujo nome indique teste."""
+    from psycopg.conninfo import conninfo_to_dict
+    info = conninfo_to_dict(url)
+    host = (info.get('host') or '').strip()
+    local = host in ('', 'localhost', '127.0.0.1', '::1') or host.startswith('/')
+    dbname = (info.get('dbname') or '').lower()
+    if not local or 'test' not in dbname:
+        raise RuntimeError('TEST_DATABASE_URL recusada: a suíte apaga o schema public e só roda em banco local '
+                           '(localhost/127.0.0.1/socket) cujo nome contenha "test".')
+
+
+assert_safe_test_database(TEST_DB)
 # Somente neste processo de testes: permita que a função de relógio instalada
 # abaixo preceda pg_catalog, inclusive nos triggers e nas conexões do pool.
 os.environ['PGOPTIONS'] = os.environ.get('PGOPTIONS', '') + ' -c search_path=public,pg_catalog'
