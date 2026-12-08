@@ -96,3 +96,43 @@ def render(conn, text: str) -> str:
 def sections(body: str) -> list[str]:
     """Títulos das cláusulas ("## ...") — no termo do proprietário, cada uma exige aceite."""
     return [line[3:].strip() for line in body.splitlines() if line.startswith('## ')]
+
+
+def terms_pending(conn, user_id: str) -> bool:
+    """True somente se a conta for Google sem senha e não tiver aceite das versões vigentes de termos e privacidade."""
+    google_only = conn.execute(
+        """select 1 from users u
+           join linked_accounts l on l.user_id=u.id
+           where u.id=%s and u.password_hash is null and u.deleted_at is null
+             and l.provider='google' and l.unlinked_at is null
+           limit 1""",
+        (user_id,),
+    ).fetchone()
+    if not google_only:
+        return False
+    missing = conn.execute(
+        """select 1 from policy_documents pd
+           where pd.kind in ('terms', 'privacy') and pd.is_current
+             and not exists (
+                 select 1 from policy_acceptances pa
+                 where pa.user_id=%s and pa.policy_id=pd.id
+             )
+           limit 1""",
+        (user_id,),
+    ).fetchone()
+    return missing is not None
+
+
+def accept_current_terms(conn, user_id: str, ip: str | None, context: str = 'signup') -> None:
+    """Grava aceite idempotente das versões vigentes de termos e privacidade."""
+    for kind in ('terms', 'privacy'):
+        conn.execute(
+            """insert into policy_acceptances(user_id, policy_id, context, ip)
+               select %s, pd.id, %s, %s from policy_documents pd
+               where pd.kind=%s and pd.is_current
+                 and not exists (
+                     select 1 from policy_acceptances pa
+                     where pa.user_id=%s and pa.policy_id=pd.id
+                 )""",
+            (user_id, context, ip, kind, user_id),
+        )
