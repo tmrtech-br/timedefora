@@ -6,7 +6,7 @@ import { put } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
 
-type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[] };
+type S = { values: Record<string, unknown>; defaults: Record<string, unknown>; critical: string[]; psapp_unlinked_ps5?: number };
 type Platform = { code: string; name: string; family: string };
 
 /** Parâmetros liga/desliga: cada um é aplicado no servidor (a interface apenas esconde o que estiver desligado). */
@@ -22,6 +22,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'public_streams_enabled', title: 'Transmissões ao vivo (Assistir ao vivo)', desc: 'Mostra/oculta os links para Twitch/Kick nas páginas dos jogos e na home.' },
   { key: 'support_tickets_enabled', title: 'Abertura de chamados no suporte', desc: 'Desligado: novos chamados bloqueados; respostas em chamados abertos continuam.' },
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
+  { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },
   { key: 'share_button_enabled', title: 'Botão Share do controle', desc: 'Desligado (recomendado): o cliente não abre o menu de compartilhar/transmitir nem publica capturas pela conta do console.' },
 ];
 
@@ -103,6 +104,10 @@ const NUMBERS: { key: string; title: string; unit: string; min: number; max: num
 const FAMILY: Record<string, string> = { playstation: 'PlayStation', xbox: 'Xbox', nintendo: 'Nintendo', other: 'Outros' };
 
 type Pending = { key: string; value: unknown; label: string };
+const linkWarning = (n: number) => (n
+  ? `${n === 1 ? '1 console PS5 publicado ainda não tem' : `${n} consoles PS5 publicados ainda não têm`} o vínculo e ${n === 1 ? 'deixa' : 'deixam'} de receber reservas novas.`
+  : 'Todos os consoles PS5 publicados já têm o vínculo.')
+  + ' Sessões em andamento não mudam e reservas existentes não são canceladas.';
 
 export default function Params() {
   const s = useApi<S>('/admin/settings');
@@ -244,7 +249,8 @@ export default function Params() {
                       {t.key === 'sales_paused' && raw && <p style={{ marginTop: 4 }}>Mensagem aos clientes: <i>{String(v.sales_paused_reason || '(sem mensagem)')}</i>
                         <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => setPausedReason(String(v.sales_paused_reason || ''))}>Editar</button></p>}</div>
                     <button className="switch" role="switch" aria-checked={on} aria-label={`${t.title}: ${on ? 'ligado' : 'desligado'}`} disabled={busy}
-                      onClick={() => ask(t.key, t.invert ? on : !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}`)} />
+                      onClick={() => ask(t.key, t.invert ? on : !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}`
+                        + (t.key === 'psapp_link_enabled' && !on ? `. ${linkWarning(s.data!.psapp_unlinked_ps5 ?? 0)}` : ''))} />
                   </div>);
               })}
             </div>}

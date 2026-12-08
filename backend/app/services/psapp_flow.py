@@ -291,6 +291,17 @@ def console_link_ready(conn, console_id) -> bool:
     """Sem efeitos colaterais: o PS5 pode receber reservas? (BUG-0105; vale só com psapp_link_enabled ligado)."""
     if get_settings(conn).get('psapp_link_enabled') is not True:
         return True
+    return _has_link(conn, console_id)
+
+
+def unlinked_ps5_count(conn) -> int:
+    """MEL-0123: quantos PS5 publicados deixam de receber reservas se a exigência for ligada."""
+    rows = conn.execute('''select c.id from consoles c join platforms p on p.id=c.platform_id
+        where p.code='PS5' and c.deleted_at is null and c.is_published''').fetchall()
+    return sum(not _has_link(conn, row['id']) for row in rows)
+
+
+def _has_link(conn, console_id) -> bool:
     console = one(conn, '''select p.code, cfg.psn_account_id from consoles c join platforms p on p.id=c.platform_id
         left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,))
     if not console or console['code'] != 'PS5':

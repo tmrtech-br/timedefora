@@ -29,7 +29,7 @@ from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
-from ..services import title_catalog
+from ..services import psapp_flow, title_catalog
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -2974,14 +2974,16 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 
 CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
-                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider'}
+                     'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
+                     'psapp_link_enabled'}
 
 
 @router.get('/settings')
 def get_all_settings(p: Principal = Depends(ADMIN)):
     with tx() as conn:
         current = get_settings(conn)
-    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS)}
+        unlinked = psapp_flow.unlinked_ps5_count(conn)
+    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS), 'psapp_unlinked_ps5': unlinked}
 
 
 class SettingIn(BaseModel):

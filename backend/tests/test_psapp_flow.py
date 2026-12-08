@@ -389,3 +389,18 @@ def test_console_sem_vinculo_nao_recebe_reserva_e_preparo_falha_com_causa(linked
         assert all(str(row['id']) != str(w['console']['id']) for row in scheduling.eligible_consoles(conn, None))
         enabled(conn, False)
         assert flow.console_link_ready(conn, w['console']['id']) is True
+
+
+def test_mel0123_link_switch_is_superadmin_only_and_counts_unlinked_ps5():
+    path = '/admin/settings/psapp_link_enabled'
+    body = {'value': True, 'reason': 'MEL-0123'}
+    adm, _ = admin_api('psapp_switch_adm', role='admin')
+    assert adm.put(path, json=body).status_code == 403
+    sup, _ = admin_api('psapp_switch_sup')
+    settings = sup.get('/admin/settings').json()
+    assert 'psapp_link_enabled' in settings['critical']
+    assert settings['psapp_unlinked_ps5'] == 0
+    assert sup.put(path, json=body).status_code == 200
+    with tx() as conn:
+        event = one(conn, "select reason from audit_logs where action='settings.changed' and record_id='psapp_link_enabled'")
+        assert event['reason'] == 'MEL-0123'
