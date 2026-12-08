@@ -351,7 +351,8 @@ def games(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         selected = psapp_inventory._console_context(conn, console_id) if restricted else None
     if restricted:
         if selected and selected['psn_account_id']:
-            inventory = psapp_inventory.games(p, selected['psn_account_id'], console_id, owner_scope=True)
+            inventory = {**psapp_inventory.games(p, selected['psn_account_id'], console_id, owner_scope=True),
+                         'psn_account_id': str(selected['psn_account_id'])}
         else:
             inventory = {'result': 'incomplete', 'games': [], 'pending': []}
     with tx() as conn:

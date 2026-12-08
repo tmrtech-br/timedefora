@@ -203,6 +203,7 @@ def test_owner_cross_account_and_console_scope(inventory_world):
     assert api.post(own_path.replace('/games?', '/games/refresh?'), json={}).status_code == 429
     result = api.get(f"/owner/consoles/{own_console['id']}/games")
     assert result.status_code == 200 and result.json()['inventory']['result'] == 'success'
+    assert result.json()['inventory']['psn_account_id'] == str(own_account['id'])
     with tx() as conn:
         conn.execute('update auth_sessions set mfa_verified_at=null where user_id=%s', (owner['id'],))
     assert api.get(own_path).status_code == 403
