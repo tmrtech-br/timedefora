@@ -1,0 +1,3 @@
+.form { display: flex; flex-direction: column; gap: 12px; }
+.notice { margin: 0; text-align: justify; hyphens: auto; }
+.notice + * { margin-top: -4px; }
