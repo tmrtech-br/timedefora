@@ -187,3 +187,15 @@ def test_video_do_modo_direto_chega_ao_cliente_webrtc():
     assert arr.shape[:2] == (360, 640)
     purple = ((arr[:, :, 0] > 110) & (arr[:, :, 2] > 170) & (arr[:, :, 1] < 130)).mean()
     assert purple > 0.5, purple                                             # conteúdo do "console" chegou
+
+
+def test_clique_do_analogico_gera_registro(caplog):
+    import logging
+    c = FakeController()
+    pad = DirectPad(c)
+    with caplog.at_level(logging.INFO):
+        pad.apply({'type': 'button', 'name': 'l3', 'pressed': True})
+        pad.apply({'type': 'button', 'name': 'cross', 'pressed': True})
+    msgs = [r.getMessage() for r in caplog.records if 'input.stick_click' in r.getMessage()]
+    assert len(msgs) == 1 and 'name=l3' in msgs[0] and 'pressed=True' in msgs[0]
+    assert ('button', 'L3', 'press') in c.calls
