@@ -204,6 +204,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .waiting-grid .player { width: 100%; max-width: 100%; aspect-ratio: 16 / 9; min-height: 180px; }
 .waiting-card-countdown { text-align: center; }
 .waiting-card-prep > h2,
+.waiting-card-tests > h2,
 .waiting-card-prep .stack > p { margin: 0; }
 .waiting-card-live > p:last-child { margin: 12px 0 0; }
 .waiting-card-policy { display: flex; flex-direction: column; gap: 14px; }
@@ -453,6 +454,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .gamepad-vis span.on .lbl { color: #fff; }
 .prep-tests { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .prep-tests > div { min-width: 0; padding: 12px 0 0; border-top: 1px solid var(--line); }
+.waiting-card-tests .prep-tests > div:first-child { padding-top: 0; border-top: 0; }
 .prep-tests .btn { align-self: flex-start; }
 .prep-audio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .prep-audio .btn { flex-shrink: 0; }

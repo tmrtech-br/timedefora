@@ -32,13 +32,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     });
 
-    test('Enviar chave sem compartilhamento nativo copia como alternativa', async ({ page, context }) => {
-      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-      await page.addInitScript(() => { Object.defineProperty(navigator, 'share', { value: undefined, configurable: true }); });
+    test('WhatsApp leva jogo, reserva, valor e chave na mensagem', async ({ page }) => {
       await mock(page, 'pix');
       await page.goto(`/checkout/simulado/${PAYMENT_ID}`);
-      await page.getByRole('button', { name: 'Enviar chave' }).click();
-      await expect(page.getByRole('button', { name: 'Copiado' })).toBeVisible();
+      const link = page.getByRole('link', { name: 'Enviar chave pelo WhatsApp' });
+      const href = new URL((await link.getAttribute('href'))!);
+      expect(href.origin).toBe('https://wa.me');
+      const text = href.searchParams.get('text')!;
+      for (const part of ['God of War Ragnarök', 'LP-0110', '25,00', 'SIMULADO']) expect(text).toContain(part);
     });
 
     test('Cartão não mostra a área do Pix', async ({ page }) => {

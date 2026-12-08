@@ -167,7 +167,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const guided = FLOW.includes(step);
   const at = FLOW.indexOf(step);
   // Enquanto há pedido em andamento, nem Esc nem "Fechar" interrompem.
-  return <Modal title={`${title} · ${accountLabel}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
+  return <Modal title={`${guided ? 'Vincular PlayStation App' : title} · ${accountLabel}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
     <div className={guided ? styles.layout : undefined}>
     {guided && <aside className={styles.side}>
       <h3>Vincular console</h3>

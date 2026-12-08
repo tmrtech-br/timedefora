@@ -215,6 +215,9 @@ function Room() {
             {kbAllowed && <button className={`btn ${device === 'keyboard_mouse' ? 'primary' : ''}`} role="radio" aria-checked={device === 'keyboard_mouse'} onClick={() => setDevice('keyboard_mouse')}><Keyboard size={16} />Teclado e mouse</button>}
           </div>
           <InputTester mode={device} />
+        </section>
+        <section className="card stack waiting-card-tests">
+          <h2>Teste áudio e conexão</h2>
           <div className="prep-tests">
             <div className="prep-audio">
               <button className="btn sm" onClick={testAudio}><Volume2 size={15} aria-hidden />Testar áudio</button>
@@ -239,21 +242,6 @@ function Room() {
               {r.discount_cents > 0 && <><dt>Desconto</dt><dd>-{moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
           </div>
-          <div className="waiting-section">
-            <h3>Política de alocação</h3>
-            {policyLines.length > 0 && (
-              <ul className="waiting-policy-list">
-                {policyLines.map((item, idx) => <li key={idx}>{item}</li>)}
-              </ul>
-            )}
-          </div>
-          <div className="waiting-section">
-            <h3>Precisa de ajuda?</h3>
-            <div className="waiting-help-links">
-              <Link className="btn sm" href="/suporte">Suporte</Link>
-              <Link className="btn sm" href="/politica-cancelamento">Cancelamento e reembolso</Link>
-            </div>
-          </div>
           {showCancelFooter && (
             <div className="waiting-cancel-footer">
               {canCancelForm && (
@@ -270,6 +258,23 @@ function Room() {
             </div>
           )}
           {confirmation}
+        </section>
+        <section className="card small waiting-card-policy">
+          <div className="waiting-section">
+            <h3>Política de alocação</h3>
+            {policyLines.length > 0 && (
+              <ul className="waiting-policy-list">
+                {policyLines.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            )}
+          </div>
+          <div className="waiting-section">
+            <h3>Precisa de ajuda?</h3>
+            <div className="waiting-help-links">
+              <Link className="btn sm" href="/suporte">Suporte</Link>
+              <Link className="btn sm" href="/politica-cancelamento">Cancelamento e reembolso</Link>
+            </div>
+          </div>
         </section>
         </div>
       </div>
