@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, owners as owner_program, ps_app_link, psapp_flow, psapp_inventory
+from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, psapp_flow, psapp_inventory
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -624,6 +624,36 @@ def settlement(settlement_id: UUID, p: Principal = Depends(enrolled_owner)):
     return jsonable(row)
 
 
+_PIX_UUID_RE = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+_PIX_EMAIL_RE = re.compile(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$')
+_PIX_PHONE_CHARS_RE = re.compile(r'^\+[\d\s()-]+$')
+_PIX_PHONE_NORM_RE = re.compile(r'^\+55\d{10,11}$')
+_PIX_CPF_CHARS_RE = re.compile(r'^\d[\d.\-\s]*\d$')
+_PIX_CNPJ_CHARS_RE = re.compile(r'^\d[\d.\-/\s]*\d$')
+
+
+def _pix_key_ok(key: str | None) -> str | None:
+    """Valida e normaliza uma chave PIX (CPF, CNPJ, e-mail, telefone +55 ou UUID)."""
+    raw = (key or '').strip()
+    if not raw:
+        return None
+    if _PIX_UUID_RE.fullmatch(raw):
+        return raw.lower()
+    if '@' in raw:
+        return raw.lower() if _PIX_EMAIL_RE.fullmatch(raw) else None
+    if raw.startswith('+'):
+        if not _PIX_PHONE_CHARS_RE.fullmatch(raw):
+            return None
+        phone = re.sub(r'[\s()-]', '', raw)
+        return phone if _PIX_PHONE_NORM_RE.fullmatch(phone) else None
+    digits = re.sub(r'\D', '', raw)
+    if len(digits) == 11 and _PIX_CPF_CHARS_RE.fullmatch(raw):
+        return digits
+    if len(digits) == 14 and _PIX_CNPJ_CHARS_RE.fullmatch(raw):
+        return digits
+    return None
+
+
 class PayoutIn(BaseModel):
     kind: Literal['pix', 'bank']
     pix_key: str | None = Field(default=None, max_length=140)
@@ -632,6 +662,7 @@ class PayoutIn(BaseModel):
     account_number: str | None = Field(default=None, pattern=r'^\d{1,16}(-[0-9A-Za-z])?$')
     account_type: Literal['checking', 'savings'] | None = None
     holder_document: str | None = Field(default=None, pattern=r'^(\d{11}|\d{14})$')
+    current_password: str = Field(default='', max_length=128)
 
 
 @router.get('/payout-destination')
@@ -645,9 +676,12 @@ def payout_destination(p: Principal = Depends(enrolled_owner)):
 @router.put('/payout-destination')
 def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owner)):
     if body.kind == 'pix':
-        key = (body.pix_key or '').strip()
-        if len(key) < 5:
-            raise unprocessable('invalid_pix_key', 'Informe uma chave PIX válida.')
+        key = _pix_key_ok(body.pix_key)
+        if not key:
+            raise unprocessable(
+                'invalid_pix_key',
+                'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
+            )
         fields = {'pix_key': key}
         masked = f'••••{key[-2:]}'
     else:
@@ -656,6 +690,10 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
             raise unprocessable('bank_details_required', 'Preencha todos os dados bancários.')
         masked = f'Banco {body.bank_code} · ••••{body.account_number[-2:]}'
     with tx(p.user_id) as conn:
+        user = one(conn, 'select password_hash from users where id=%s', (p.user_id,))
+        pw_hash = user['password_hash'] if user else None
+        if pw_hash and (not body.current_password or not security.verify_password(pw_hash, body.current_password)):
+            raise forbidden('Confirme sua senha atual para alterar o destino do repasse.', code='invalid_password')
         row = one(conn, '''
             insert into owner_payout_destinations(user_id, kind, destination_enc, masked)
             values (%s,%s,%s,%s)
@@ -665,6 +703,13 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
         ''', (p.user_id, body.kind, security.encrypt(json.dumps(fields)), masked))
         audit_event(conn, 'owner.payout_destination_changed', 'owner_payout_destinations', row['id'],
                     details={'kind': body.kind})
+        now = timeutil.now()
+        notifications.notify(
+            conn, str(p.user_id), 'payout_destination_changed',
+            {'quando': timeutil.fmt(now)},
+            dedupe=f"payout-dest:{row['id']}:{int(now.timestamp())}",
+            template='security_alert', in_app=True,
+        )
     return jsonable({key: row[key] for key in ('kind', 'masked', 'updated_at')})
 
 
