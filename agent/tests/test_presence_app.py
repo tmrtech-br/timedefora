@@ -101,12 +101,14 @@ def test_link_ignores_normal_read_interval(setup):
         if r.url.path.endswith('/token'):
             return httpx.Response(200, json={'access_token': 'fake-linked', 'refresh_token': 'fake-r', 'expires_in': 3600})
         if r.url.path.endswith('/me'):
-            return httpx.Response(200, json={'accountId': '123456', 'onlineId': 'Player_1'})
+            return httpx.Response(200, json={'accountId': '123456'})
+        if r.url.path.endswith('/profiles'):
+            return httpx.Response(200, json={'onlineId': 'Player_1'})
         return httpx.Response(200, json=payload())
     p = reader(setup, handler, clock=clock, sleep=clock.sleep)
     assert p.read() is not None
     assert p.link('fake-npsso', confirm_identity=lambda identity: identity == {'account_id': '123456', 'online_id': 'Player_1'})
-    assert len(calls) == 4 and clock.sleeps == []
+    assert len(calls) == 5 and clock.sleeps == []
 
 
 @pytest.mark.parametrize('status,titles,online,title', [

@@ -85,8 +85,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const [error, setError] = useState('');
   const [left, setLeft] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const carried = useRef('');   // erro que acompanha a volta a um passo anterior
 
-  useEffect(() => { heading.current?.focus(); setError(''); }, [step]);
+  useEffect(() => { heading.current?.focus(); setError(carried.current); carried.current = ''; }, [step]);
   useEffect(() => {
     if (step !== 'nome' || !auth) return;
     const tick = () => setLeft(Math.max(0, Math.round((auth.expires - Date.now()) / 1000)));
@@ -117,6 +118,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     try {
       const found = await post<Identity>(`${base}/app-link/identify`, { authorization: token, revision, npsso: npsso.trim() });
       setIdentity(found); setStep('nome');
+    } catch (e) {
+      // O código foi descartado: sem voltar, a nova tentativa enviaria o campo vazio.
+      carried.current = friendlyError(e); setAuth(undefined); setStep('codigo');
     } finally { setNpsso(''); }          // o código nunca fica na tela depois de enviado
   });
   const confirm = () => guarded(async () => {
