@@ -19,7 +19,7 @@ import type { OwnerConsole, PsnAccount } from '@/components/owner/shared';
 type Destination = { kind: 'pix' | 'bank'; masked: string; updated_at: string };
 type Payout = { id: string; amount_cents: number; status: string; destination_masked: string | null; paid_at: string | null; proof_url: string | null; game: string };
 const PAYOUT_LABEL: Record<string, string> = { scheduled: 'Agendado', waiting_destination: 'Cadastre seu Pix/conta', awaiting_manual: 'Em pagamento',
-  processing: 'Enviando', paid: 'Pago', failed: 'Em análise pela equipe' };
+  processing: 'Enviando', paid: 'Pago', failed: 'Em análise pela equipe', cancelled: 'Cancelado' };
 
 const MENU = [
   { id: 'dashboard', label: 'Resumo', icon: BarChart3 },

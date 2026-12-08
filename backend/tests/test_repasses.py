@@ -100,6 +100,57 @@ def test_repasse_sandbox_paga_e_envia_email_da_venda(world, freeze):
     assert mail and mail['payload']['codigo'] and mail['payload']['valor'].startswith('R$')
 
 
+def _repasse_agendado(world, freeze, nome):
+    owner = make_user(f'dono_{nome}', roles=('client', 'owner'))
+    _console_do_dono(world, owner)
+    freeze(at(2, 8, 0))
+    player = login(make_user(f'jogador_{nome}'))
+    rid = reserve(player, world, 10).json()['id']
+    assert pay(player, rid).status_code == 200
+    worker.tick()
+    j = player.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'}).json()
+    freeze(at(2, 8, 5))
+    assert player.post(f"/sessions/{j['session_id']}/end").status_code == 200
+    freeze(at(2, 8, 16))
+    worker.tick()
+    with tx() as conn:
+        st = one(conn, 'select * from owner_settlements where reservation_id=%s', (rid,))
+        po = one(conn, 'select * from owner_payouts where settlement_id=%s', (st['id'],))
+    assert po['status'] == 'awaiting_manual'
+    return rid, st, po
+
+
+def test_apuracao_reduzida_ajusta_repasse_e_nao_paga_valor_antigo(world, freeze):
+    rid, st, po = _repasse_agendado(world, freeze, 'reduzida')
+    admin, _ = admin_api('chefe_reduzida')
+    novo = st['owner_cents'] - 1
+    with tx() as conn:
+        conn.execute('update owner_settlements set owner_cents=%s where id=%s', (novo, st['id']))
+    r = admin.post(f"/admin/owner-payouts/{po['id']}/mark-paid", json={'notes': 'Pix'})
+    assert r.status_code == 409 and r.json()['code'] == 'settlement_changed'
+    worker.tick()
+    with tx() as conn:
+        atual = one(conn, 'select amount_cents, status from owner_payouts where id=%s', (po['id'],))
+    assert atual['amount_cents'] == novo and atual['status'] == 'awaiting_manual'
+    assert admin.post(f"/admin/owner-payouts/{po['id']}/mark-paid", json={'notes': 'Pix'}).status_code == 200
+
+
+def test_apuracao_retida_cancela_repasse_e_reativa_quando_volta(world, freeze):
+    rid, st, po = _repasse_agendado(world, freeze, 'retida')
+    admin, _ = admin_api('chefe_retida')
+    with tx() as conn:
+        conn.execute("update owner_settlements set status='held' where id=%s", (st['id'],))
+    worker.tick()
+    with tx() as conn:
+        assert one(conn, 'select status from owner_payouts where id=%s', (po['id'],))['status'] == 'cancelled'
+    assert admin.post(f"/admin/owner-payouts/{po['id']}/mark-paid", json={}).status_code == 409
+    with tx() as conn:
+        conn.execute("update owner_settlements set status='eligible' where id=%s", (st['id'],))
+    worker.tick()
+    with tx() as conn:
+        again = one(conn, 'select status, amount_cents from owner_payouts where id=%s', (po['id'],))
+    assert again['status'] == 'awaiting_manual' and again['amount_cents'] == st['owner_cents']
+
 def test_sandbox_recusado_e_ignorado_em_producao(world, monkeypatch):
     from app import config
     from app.services import owner_payouts

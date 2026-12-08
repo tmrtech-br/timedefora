@@ -16,7 +16,7 @@ type Payout = {
 };
 export const PAYOUT_STATUS: Record<string, string> = {
   scheduled: 'Agendado', waiting_destination: 'Sem Pix/conta cadastrados', awaiting_manual: 'Aguardando pagamento',
-  processing: 'Enviando', paid: 'Pago', failed: 'Falhou',
+  processing: 'Enviando', paid: 'Pago', failed: 'Falhou', cancelled: 'Cancelado (apuração mudou)',
 };
 const ACCOUNT_TYPE: Record<string, string> = { checking: 'Corrente', savings: 'Poupança' };
 const DEFAULT_FILTERS = { search: '', status: 'open', date_from: '', date_to: '' };
