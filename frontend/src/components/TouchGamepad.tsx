@@ -7,7 +7,7 @@ import { mapStickAxes } from '@/lib/stick-curve';
 /**
  * Controle na tela para celular/tablet no layout PS Remote Play:
  * L2/L1 no canto superior esquerdo, R2/R1 no canto superior direito, D-pad à esquerda,
- * △/□/○/✕ em losango à direita, analógicos translúcidos com L3/R3 dedicados e barra inferior discreta.
+ * △/□/○/✕ em losango à direita, analógicos translúcidos com L3/R3 dedicados e barra inferior discreta, com Options.
  * Os comandos são os mesmos do controle físico (validados no servidor; Share/PS/Touchpad bloqueados).
  */
 type Send = (c: InputCommand) => void;
@@ -48,7 +48,7 @@ function useLatest<T>(value: T) {
   return ref;
 }
 
-function Btn({ name, label, className, send }: { name: string; label: string; className: string; send: Send }) {
+function Btn({ name, label, className, send, title }: { name: string; label: string; className: string; send: Send; title?: string }) {
   const down = useRef(false);
   const pointer = useRef<number | null>(null);
   const sendRef = useLatest(send);
@@ -66,7 +66,7 @@ function Btn({ name, label, className, send }: { name: string; label: string; cl
   }, [name]);
   const releasePointer = (id: number) => { if (pointer.current === id) { pointer.current = null; press(false); } };
   return (
-    <button type="button" className={`tg-btn ${className}`} aria-label={label}
+    <button type="button" className={`tg-btn ${className}`} aria-label={title ?? label}
       onPointerDown={(e) => { e.preventDefault(); if (pointer.current !== null) return; pointer.current = e.pointerId; e.currentTarget.setPointerCapture(e.pointerId); press(true); }}
       onPointerUp={(e) => releasePointer(e.pointerId)} onPointerCancel={(e) => releasePointer(e.pointerId)} onLostPointerCapture={(e) => releasePointer(e.pointerId)}
       onContextMenu={(e) => e.preventDefault()}>
@@ -257,9 +257,12 @@ export default function TouchGamepad({
         <p><b>Analógico</b>: toque e arraste. Quanto mais longe do centro, mais forte o movimento. Esquerdo = andar; direito = câmera.</p>
         <p><b>L3 / R3</b>: é apertar o analógico (clicar). Toque no botão L3 (esquerdo) ou R3 (direito). No PC são as teclas C e V.</p>
         <p><b>SEG / ALT</b> (embaixo de L3/R3): SEG aperta só enquanto você segura o botão; ALT liga ao tocar e desliga no próximo toque (bom para correr).</p>
+        <p><b>OPTIONS</b> (barra de baixo): abre o menu do jogo, para pausar ou sair da partida.</p>
         <button type="button" className="tg-help-close" onClick={() => setHelp(false)}>Entendi</button>
       </div>}
       <div className="tg-bar">
+        {/* Sem este botão o jogador no celular não abre o menu do jogo (pausar, sair da partida). */}
+        <Btn name="options" label="OPTIONS" title="Options (menu do jogo)" className="tg-bar-btn tg-options" send={send} />
         <button type="button" className={`tg-bar-btn${help ? ' tg-bar-btn-on' : ''}`} aria-label="Ajuda do controle" aria-expanded={help}
           onClick={() => setHelp((v) => !v)} onContextMenu={(e) => e.preventDefault()}><HelpCircle size={16} aria-hidden /></button>
         <button
