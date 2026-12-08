@@ -46,7 +46,7 @@ class Settings:
     database_url: str = field(default_factory=lambda: os.getenv('DATABASE_URL', 'postgresql://postgres@localhost:5432/locaplay'))
     # Tamanho máximo do pool de conexões PostgreSQL (psycopg_pool.ConnectionPool).
     # Padrão 10; ajuste via DB_POOL_MAX_SIZE conforme o limite de conexões do banco/pooler.
-    db_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_POOL_MAX_SIZE', '10'))))
+    db_pool_max_size: int = field(default_factory=lambda: max(2, int(os.getenv('DB_POOL_MAX_SIZE', '10'))))
     # 10 gerais + 2 reservadas por processo: reduzir consultas antes de elevar o total.
     # Dimensionar ambos considerando workers e o limite de conexões do banco/pooler.
     db_heartbeat_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_HEARTBEAT_POOL_MAX_SIZE', '2'))))
