@@ -345,6 +345,12 @@ def tick() -> dict:
     ai_purged = _step(out, 'ai_chat_purge', _purge_ai)
     if 'ai_chat_purge_error' not in out:
         out['ai_chat_purged'] = ai_purged
+    def _ai_auto():
+        from .services import ai_assist
+        return ai_assist.auto_reply_pending()
+    ai_auto = _step(out, 'ai_auto_reply', _ai_auto)
+    if 'ai_auto_reply_error' not in out:
+        out['ai_auto_replied'] = ai_auto
     cleanup = _step(out, 'account_deletion_cleanup', process_cleanup)
     if 'account_deletion_cleanup_error' not in out:
         out['account_deletion_cleanup'] = cleanup

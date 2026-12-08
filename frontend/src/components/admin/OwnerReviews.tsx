@@ -94,6 +94,7 @@ type AgentProjection = {
 function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean }) {
   const [agent, setAgent] = useState(r.agent_id || '');
   const [notes, setNotes] = useState('');
+  const [analysis, setAnalysis] = useState('');
   const [viewing, setViewing] = useState<Window | null>(null);
   const [tab, setTab] = useState<'summary' | 'games' | 'hours' | 'decision'>('summary');
   const { run, msg, busy } = useAction();
@@ -187,6 +188,12 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
                     : `pico ${item.peak}/${capacity}, passará a ${item.projected_peak}/${capacity}`}
               </option>;
             })}</select></Field>
+          {superadmin && <div className="stack" style={{ gap: 6 }}>
+            <div className="row"><button type="button" className="btn sm" disabled={busy} onClick={() => run(async () => {
+              const out = await post<{ content: string }>(`/admin/owner-reviews/${r.id}/ai-review`);
+              setAnalysis(out.content);
+            })}>Pré-análise da IA</button> <span className="small muted">A IA só recomenda; a decisão é sua.</span></div>
+            {analysis && <div className="card" style={{ whiteSpace: 'pre-wrap' }}>{analysis}</div>}</div>}
           <Field label="Motivo da recusa / observações" hint="Obrigatório para recusar: o proprietário vê este texto para corrigir e reenviar."><textarea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         </div>
         {projections.error && <Alert inline kind="error">{projections.error.message}</Alert>}

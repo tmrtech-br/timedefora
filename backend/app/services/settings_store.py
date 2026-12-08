@@ -1,6 +1,9 @@
 """Leitura de global_settings com valores padrão documentados."""
 DEFAULTS = {
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
+    'ai_ticket_draft_enabled': False,          # MEL-0086 fase 3: botão de rascunho de resposta nos chamados
+    'ai_console_review_enabled': False,        # MEL-0086 fase 4: pré-análise de console (IA só recomenda)
+    'ai_auto_reply_enabled': False,            # MEL-0086 fase 5: resposta automática a dúvidas simples (geral/sessão/conta)
     'checkout_connection_consent_enabled': False,  # MEL-0015: minuta; ativação somente após revisão do dono
     'owner_terms_v21_enabled': False,         # MEL-0039: candidata privada; ativação explícita após revisão
     'owner_terms_v21_starts_at': '',          # ISO 8601 com fuso, pelo menos 30 dias após o aviso

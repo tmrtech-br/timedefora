@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Alert, ErrorBox, Field, Skeleton, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { need, useAction } from './common';
-import { put } from '@/lib/api';
+import { api, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 
@@ -278,6 +278,39 @@ export default function AiConfig() {
           </div>
         </form>
       )}
+      {cfg.data && <AiHistory />}
+    </div>
+  );
+}
+
+type Conv = { id: string; username: string; created_at: string; last_message_at: string; messages: number };
+type Msg = { role: string; content: string; created_at: string };
+
+function AiHistory() {
+  const list = useApi<Conv[]>('/admin/support/ai-conversations');
+  const [open, setOpen] = useState<string | null>(null);
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const view = async (id: string) => {
+    if (open === id) { setOpen(null); return; }
+    setMsgs(await api<Msg[]>(`/admin/support/ai-conversations/${id}`));
+    setOpen(id);
+  };
+  return (
+    <div className="card stack">
+      <h3>Conversas recentes com a IA</h3>
+      <p className="small muted">Mantidas por 5 dias e apagadas automaticamente. Cada consulta fica registrada na auditoria.</p>
+      <ErrorBox error={list.error} onRetry={list.reload} />
+      {list.data && !list.data.length && <p className="muted">Nenhuma conversa.</p>}
+      {list.data?.map((c) => (
+        <div key={c.id} className="stack" style={{ gap: 6 }}>
+          <button type="button" className="btn sm" onClick={() => void view(c.id)}>
+            {c.username} · {c.messages} mensagens · {new Date(c.last_message_at).toLocaleString('pt-BR')}
+          </button>
+          {open === c.id && msgs.map((m, i) => (
+            <div key={i} className="small" style={{ whiteSpace: 'pre-wrap' }}><b>{m.role === 'user' ? 'Usuário' : 'IA'}:</b> {m.content}</div>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

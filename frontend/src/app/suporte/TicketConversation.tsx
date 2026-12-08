@@ -32,6 +32,7 @@ export default function TicketConversation({ id, audit = false, inDialog = false
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const [sending, setSending] = useState(false);
+  const [drafting, setDrafting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const existingCount = data?.attachments?.length ?? 0;
@@ -59,6 +60,18 @@ export default function TicketConversation({ id, audit = false, inDialog = false
       next.push(f);
     }
     setFiles(next);
+  }
+
+  /** MEL-0086 fase 3: a IA só sugere; a equipe lê, edita e envia. */
+  async function suggest() {
+    setDrafting(true); setErr('');
+    try {
+      const r = await post<{ content: string }>(`/admin/support/tickets/${id}/ai-draft`);
+      setBody(r.content);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Não foi possível gerar o rascunho agora.');
+    }
+    setDrafting(false);
   }
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -145,6 +158,8 @@ export default function TicketConversation({ id, audit = false, inDialog = false
       </> : (
         <form className="stack" onSubmit={send}>
           <Field label={audit ? 'Adicionar mensagem ao histórico' : 'Responder'} error={err || undefined}><textarea maxLength={5000} rows={3} value={body} onChange={(e) => { setBody(e.target.value); setErr(''); }} /></Field>
+          {audit && <div><button type="button" className="btn sm" disabled={drafting || sending} onClick={() => void suggest()}>{drafting ? 'Gerando rascunho…' : 'Sugerir resposta (IA)'}</button>
+            <span className="small muted"> A IA só sugere; revise antes de enviar.</span></div>}
           {attachmentsEnabled && remainingSlots > 0 && (
             <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
               <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={onPickFiles} aria-label="Anexar imagens" />
