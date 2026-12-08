@@ -87,7 +87,7 @@ export default function RentYourConsole() {
           : <button className="rent-cta-btn" disabled={state === 'busy'} onClick={interest}>{state === 'busy' ? 'Enviando…' : 'Tenho interesse'} <ArrowRight size={18} aria-hidden /></button>;
 
   return (
-    <div className="rent">
+    <div className="rent justify-text">
       <section className="rent-hero">
         <div className="rent-hero-copy">
           <span className="legal-eyebrow">Programa de proprietários timedefora</span>

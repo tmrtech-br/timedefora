@@ -14,3 +14,12 @@
 
 /* o link faz parte da frase: sem caixa propria, para nao quebrar a linha de forma estranha */
 .consents :global(.link-purple) { display: inline; min-height: 0; font-size: inherit; }
+
+/* MEL-0125: dados a esquerda, aceites e botoes a direita; empilha no celular e no tablet em pe. */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 28px; align-items: start; }
+.columns > * { min-width: 0; }
+.side { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 861px) {
+  .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .side { padding-left: 28px; border-left: 1px solid var(--line); align-self: stretch; justify-content: center; }
+}

@@ -49,3 +49,13 @@
 }
 
 .sub { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; font-weight: 700; color: var(--muted); }
+
+/* MEL-0125: o grupo do mouse ocupa a linha inteira, em duas colunas; os demais preenchem as vagas. */
+.groups { grid-auto-flow: row dense; }
+.mouse { grid-column: 1 / -1; }
+.mouseCol { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.mouseCol p { text-align: justify; hyphens: auto; }
+@media (min-width: 701px) {
+  .mouse > .groupBody { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  .mouseCol .sub:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+}

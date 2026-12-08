@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ExternalLink, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, KeyRound, Laptop, Loader2, Lock, ShieldCheck, Smartphone } from 'lucide-react';
+import { GamepadArt } from '@/components/DeviceArt';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
 import { api, ApiError, post } from '@/lib/api';
 import styles from './PsAppLinkWizard.module.css';
@@ -9,14 +10,36 @@ import styles from './PsAppLinkWizard.module.css';
 export type AppLinkState = 'incomplete' | 'active' | 'revoked';
 export const APP_LINK_LABEL: Record<string, string> = { incomplete: 'Falta vincular', active: 'Vinculado', revoked: 'Desvinculado' };
 export const APP_LINK_VERSION = 'ps-app-link-security-v1';
+const SONY_SITE_URL = 'https://www.playstation.com/pt-br/';
 const SONY_CODE_URL = 'https://ca.account.sony.com/api/v1/ssocookie';
 
 type Notice = { version: string; text: string; hash: string };
 type Identity = { account_id: string; online_id: string; revision: number; identity_proof: string; notice: Notice };
 type Step = 'intro' | 'aviso' | 'codigo' | 'senha' | 'nome' | 'pronto' | 'revogar' | 'revogado';
 const FLOW: Step[] = ['intro', 'aviso', 'codigo', 'senha', 'nome', 'pronto'];
-const TITLES: Record<string, string> = { intro: 'Entenda o vínculo', aviso: 'Aviso e autorização', codigo: 'Código de acesso da PlayStation',
+const TITLES: Record<string, string> = { intro: 'Entenda o vínculo do PS5', aviso: 'Aviso e autorização', codigo: 'Código de acesso da PlayStation',
   senha: 'Confirme que é você', nome: 'Confira o nome da conta', pronto: 'Tudo certo' };
+const SIDE: Record<string, string> = { intro: 'Entenda o vínculo', aviso: 'Aviso e autorização', codigo: 'Obter o código',
+  senha: 'Confirme que é você', nome: 'Conferir a conta', pronto: 'Conclusão' };
+const PROCESS = [
+  { icon: Smartphone, text: 'Entrar na conta PlayStation' },
+  { icon: KeyRound, text: 'Copiar o código temporário' },
+  { icon: Laptop, text: 'Informar o código aqui' },
+  { icon: Cloud, text: 'Vínculo concluído' },
+];
+
+/** O navegador não deixa um site abrir janela anônima: o endereço é copiado para a pessoa colar nela. */
+function SonyLink({ url, label }: { url: string; label: string }) {
+  const [copied, setCopied] = useState<'ok' | 'falhou'>();
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); setCopied('ok'); } catch { setCopied('falhou'); }
+  };
+  return <span className={styles.link}>
+    <a href={url} target="_blank" rel="noopener noreferrer">{url} <ExternalLink size={13} aria-hidden /></a>
+    <button type="button" className="btn sm" aria-label={`Copiar o endereço: ${label}`} onClick={() => void copy()}><Copy size={13} aria-hidden /> Copiar</button>
+    <span role="status" className="small muted">{copied === 'ok' ? 'Endereço copiado.' : copied === 'falhou' ? 'Não deu para copiar; selecione o endereço.' : ''}</span>
+  </span>;
+}
 
 /** Mensagens simples por código de erro da API; o texto do servidor é o último recurso. */
 export function friendlyError(error: unknown): string {
@@ -82,6 +105,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   const [identity, setIdentity] = useState<Identity>();
   const [auth, setAuth] = useState<{ token: string; expires: number }>();
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
   const [left, setLeft] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -114,8 +138,10 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     return { token: r.authorization, revision: state.revision };
   }
   const identify = () => guarded(async () => {
+    setPhase('Conferindo sua senha…');
     const { token, revision } = await authorize('link');
     try {
+      setPhase('Consultando a PlayStation. O computador do agente está buscando o nome da conta…');
       const found = await post<Identity>(`${base}/app-link/identify`, { authorization: token, revision, npsso: npsso.trim() });
       setIdentity(found); setStep('nome');
     } catch (e) {
@@ -138,23 +164,39 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   });
 
   const title = step === 'revogar' ? 'Desvincular o PlayStation App' : step === 'revogado' ? 'Vínculo removido' : TITLES[step];
-  return <Modal title={`${title} · ${accountLabel}`} onClose={onClose} allowEscape>
-    <div className={styles.wiz}>
+  const guided = FLOW.includes(step);
+  const at = FLOW.indexOf(step);
+  // Enquanto há pedido em andamento, nem Esc nem "Fechar" interrompem.
+  return <Modal title={`${title} · ${accountLabel}`} onClose={() => { if (!busy) onClose(); }} allowEscape>
+    <div className={guided ? styles.layout : undefined}>
+    {guided && <aside className={styles.side}>
+      <h3>Vincular console</h3>
+      <p className="small muted">PS5 · {accountLabel}</p>
+      <ol aria-hidden="true">{FLOW.map((s, i) => <li key={s} className={i < at ? styles.done : i === at ? styles.now : ''}><span>{i + 1}</span>{SIDE[s]}</li>)}</ol>
+      <div className={styles.sideArt} aria-hidden="true"><GamepadArt /></div>
+    </aside>}
+    <div className={styles.wiz} aria-busy={busy}>
       <Dots step={step} />
       <h3 ref={heading} tabIndex={-1} className={styles.h}>{title}</h3>
       {error && <Alert kind="error" dismissible={false}>{error}</Alert>}
 
       {step === 'intro' && <>
-        <Art kind="link" />
-        <p><b>O que é:</b> o PlayStation App é o que permite ao sistema abrir o jogo certo no seu PS5 pela internet.</p>
-        <p><b>Por que pedimos:</b> sem este vínculo, o jogo não abre sozinho e a sessão do cliente falha.</p>
-        <p><b>O que o sistema faz:</b> usa um código temporário da sua conta PlayStation só para guardar uma chave de acesso, cifrada no computador do agente. O código em si <b>não é guardado</b>.</p>
+        <p>Vamos guiar você, passo a passo, para conectar o PlayStation 5 à timedefora de forma simples e segura.</p>
+        <div className={styles.cards}>
+          <section><Gamepad2 size={26} aria-hidden /><h4>O que é?</h4><p>O vínculo com o PlayStation App permite ao sistema abrir o jogo certo no seu PS5 pela internet.</p></section>
+          <section><ShieldCheck size={26} aria-hidden /><h4>Por que é necessário?</h4><p>Sem este vínculo, o jogo não abre sozinho e a sessão do cliente falha.</p></section>
+          <section><Lock size={26} aria-hidden /><h4>Como funciona?</h4><p>Um código temporário da sua conta PlayStation gera uma chave de acesso, cifrada no computador do agente. O código <b>não é guardado</b>.</p></section>
+        </div>
+        <section className={styles.process}><h4>Como será o processo?</h4>
+          <ol>{PROCESS.map(({ icon: Icon, text }, i) => <li key={text}><span><Icon size={24} aria-hidden /></span>{text}{i < PROCESS.length - 1 && <ArrowRight className={styles.arrow} size={18} aria-hidden />}</li>)}</ol>
+        </section>
         <ul className={styles.facts}>
-          <li><ShieldCheck size={16} aria-hidden /> Leva cerca de 3 minutos.</li>
-          <li><ShieldCheck size={16} aria-hidden /> Você precisa da verificação em duas etapas ativa e da senha da sua conta aqui.</li>
+          <li><Clock3 size={20} aria-hidden /><span><b>Tempo estimado</b>Cerca de 3 minutos.</span></li>
+          <li><KeyRound size={20} aria-hidden /><span><b>O que você precisa</b>Verificação em duas etapas ativa e a senha da sua conta aqui.</span></li>
+          <li><ShieldCheck size={20} aria-hidden /><span><b>Segurança</b>O código é temporário e não fica salvo no sistema.</span></li>
         </ul>
-        <div className={styles.actions}><button className="btn primary" disabled={busy} onClick={() => void loadNotice()}>Começar</button>
-          <button className="btn" onClick={onClose}>Agora não</button></div></>}
+        <div className={`${styles.actions} ${styles.end}`}><button className="btn" disabled={busy} onClick={onClose}>Agora não</button>
+          <button className="btn primary" disabled={busy} onClick={() => void loadNotice()}>{busy ? 'Carregando o aviso…' : 'Começar agora'}</button></div></>}
 
       {step === 'aviso' && notice && <>
         <Art kind="aviso" />
@@ -167,9 +209,11 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
       {step === 'codigo' && <>
         <Art kind="codigo" />
         <ol className={styles.steps}>
-          <li>Abra o <b>site da PlayStation</b> e entre na conta <b>{accountLabel}</b> (a mesma usada no console).</li>
-          <li>Na mesma janela do navegador, abra o endereço do código:<br />
-            <a className="btn sm" href={SONY_CODE_URL} target="_blank" rel="noopener noreferrer">Abrir página do código <ExternalLink size={14} aria-hidden /></a></li>
+          <li>Abra uma <b>janela anônima</b> (Ctrl+Shift+N no Chrome e no Edge; no celular, menu do navegador › nova guia anônima).</li>
+          <li>Nela, abra o <b>site da PlayStation</b> e entre na conta <b>{accountLabel}</b> (a mesma usada no console).
+            <SonyLink url={SONY_SITE_URL} label="site da PlayStation" /></li>
+          <li>Na <b>mesma janela anônima</b>, abra o endereço do código.
+            <SonyLink url={SONY_CODE_URL} label="página do código" /></li>
           <li>Vai aparecer um texto parecido com <code>{'{"npsso":"abc…"}'}</code>. Copie só o código, sem as aspas.</li>
           <li>Cole o código no campo abaixo.</li>
         </ol>
@@ -184,7 +228,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
         <Art kind="senha" />
         <p>Para sua segurança, digite a senha da sua conta do sistema. Depois disso você tem <b>2 minutos</b> para terminar.</p>
         <Field label="Sua senha"><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        <div className={styles.actions}><button className="btn primary" disabled={busy || !password}>{busy ? 'Consultando a PlayStation…' : 'Confirmar e consultar a conta'}</button>
+        {busy && <p className={styles.loading} role="status"><Loader2 size={18} className="spin" aria-hidden /> {phase || 'Aguarde…'}</p>}
+        <div className={styles.actions}><button className="btn primary" disabled={busy || !password}>{busy ? 'Aguarde…' : 'Confirmar e consultar a conta'}</button>
           <button type="button" className="btn" disabled={busy} onClick={() => setStep('codigo')}>Voltar</button></div></form>}
 
       {step === 'nome' && identity && <>
@@ -210,6 +255,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
       {step === 'revogado' && <><p className={styles.ok}><CheckCircle2 size={20} aria-hidden /> <b>Vínculo removido.</b></p>
         <div className={styles.actions}><button className="btn primary" onClick={onClose}>Fechar</button></div></>}
+    </div>
     </div>
   </Modal>;
 }

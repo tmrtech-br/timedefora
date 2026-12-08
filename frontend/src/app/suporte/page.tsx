@@ -75,7 +75,7 @@ export default function Suporte() {
   return (
     <>
       <PageHeader title="Central de suporte" subtitle={`Encontre respostas rápidas ou fale com a nossa equipe.${features?.support_hours_text ? ` ${features.support_hours_text}` : ''}`} />
-      <div className={styles.page}>
+      <div className={`${styles.page} justify-text`}>
         <div className={styles.columns}>
           <section className={styles.panel} aria-labelledby="support-faq">
             <h2 id="support-faq"><LifeBuoy aria-hidden /> Perguntas frequentes</h2>

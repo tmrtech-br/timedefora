@@ -5,7 +5,9 @@
 .compact :global(.field) { gap: 3px; }
 .compact :global(.field-foot):has(> span:only-child:empty) { display: none; }
 .profileCards { display: grid; gap: 12px; }
-.profileCards > section { min-width: 0; }
+.profileCards > section, .deletion { min-width: 0; }
+.deletion { display: grid; }
+.deletion > section { align-content: start; justify-content: flex-start; }
 .stats > p, .stats > dl { margin: 0; }
 .actions { gap: 8px; }
 .linkForm { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
@@ -30,7 +32,7 @@
 @media (min-width: 901px) {
   .profileCards {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "personal stats" "linked linked";
+    grid-template-areas: "personal stats" "linked deletion";
   }
   .personal:global(.stack) {
     grid-area: personal;
@@ -44,7 +46,8 @@
   .stats:global(.stack) { grid-area: stats; gap: 14px; }
   .stats > p:last-child { margin-top: auto; }
   .linked { grid-area: linked; }
-  .linked > :global(.btn) { align-self: flex-start; width: auto; min-width: 320px; }
+  .linked > :global(.btn) { align-self: flex-start; width: auto; min-width: min(320px, 100%); }
+  .deletion { grid-area: deletion; }
 }
 .avatarButton {
   position: relative;

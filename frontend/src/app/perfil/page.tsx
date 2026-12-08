@@ -126,11 +126,11 @@ function Perfil() {
           </div>
           <p className="small dim">Twitch, Kick e Discord: apenas link de perfil público (sem login nem senha desses serviços). Isso é diferente do canal oficial de transmissão dos consoles.</p>
         </section>
+        <div className={styles.deletion}><AccountDeletion onDefinePassword={() => setPasswordOpen(true)} /></div>
       </div>
       {passwordOpen && <Modal title={passwordTitle} onClose={() => setPasswordOpen(false)} allowEscape compact>
         <PasswordForm hasPassword={me.has_password} onChanged={refresh} className={styles.form} />
       </Modal>}
-      <AccountDeletion onDefinePassword={() => setPasswordOpen(true)} />
       {confirmation}
     </div>
   );
