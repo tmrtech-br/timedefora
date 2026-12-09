@@ -973,6 +973,10 @@ class ConsoleRuntime:
                 started = self._start_link(t, j, psn, attempt, attempts)
                 # Qualidade da conexão aberta, nunca a de um pedido recusado durante uma sessão.
                 link.video_fps = t.fps if link.kind != 'chiaki' else 30
+                # MEL-0135: o cadastro diz 30, mas o PS5 pode entregar 60 (chave ps5_psn_fps60_enabled);
+                # a trilha precisa declarar a taxa real, senão o PTS e o encoder correm a 30 com 60 quadros/s.
+                if link.kind != 'chiaki' and getattr(getattr(link, 'receiver', None), 'source_fps', 0) == 60:
+                    link.video_fps = 60
                 link.requested_fps = t.fps
                 self._job_event('connection.finished', j, 'connected')
             except LinkError as e:
