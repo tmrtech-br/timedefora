@@ -74,6 +74,13 @@ def database():
         # a captura usar o mesmo relógio congelado das consultas e do Python.
         c.execute('''alter function public.psapp_inventory_context()
             set search_path=public,pg_catalog''')
+        # Mesmo vazamento em qualquer função/trigger que use clock_timestamp() com
+        # SET search_path=public: sem isto lê o relógio real e os testes de prazo (ex.: prazo
+        # inicial de 7 dias do perfil) quebram quando a data real passa de TEST_NOW + 7 dias.
+        for oid, in c.execute('''select p.oid::regprocedure::text from pg_proc p
+                where p.pronamespace='public'::regnamespace and p.prosrc ilike '%clock_timestamp%'
+                  and p.proconfig @> array['search_path=public']''').fetchall():
+            c.execute(f'alter function {oid} set search_path=public,pg_catalog')
     with tx() as conn:
         seed.base(conn)
     yield

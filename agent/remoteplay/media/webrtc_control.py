@@ -213,6 +213,8 @@ class ControlChannel:
             self._write({'type': kind, 'name': name, **({'value': 0} if kind == 'axis' else {'pressed': False})})
 
     async def _consume(self):
+        min_gap = 1 / self.max_rate
+        last_start = 0.0
         try:
             while not self.closed:
                 try:
@@ -220,6 +222,16 @@ class ControlChannel:
                 except asyncio.TimeoutError:
                     await asyncio.to_thread(self._expire)
                     continue
+                # MEL-0132: limite de lotes por prazo monotônico. Dormir um intervalo fixo
+                # após cada lote custava ~15,6 ms no Windows (resolução do relógio do
+                # asyncio) e limitava o real a ~64 lotes/s. Só espera o que falta e
+                # nunca dorme por menos de 2 ms, onde o ganho seria menor que a granularidade.
+                wait = min_gap - (time.monotonic() - last_start)
+                if wait > .002:
+                    # time.sleep numa thread tem resolução ~1 ms no Windows (Python >= 3.11);
+                    # asyncio.sleep arredonda para ~15,6 ms.
+                    await asyncio.to_thread(time.sleep, wait)
+                last_start = time.monotonic()
                 commands = [first]
                 count = 1
                 while not self.queue.empty():
@@ -234,7 +246,6 @@ class ControlChannel:
                 finally:
                     for _ in range(count):
                         self.queue.task_done()
-                await asyncio.sleep(1 / self.max_rate)
         finally:
             # Não cancelar to_thread: a escrita anterior deve terminar ANTES
             # da neutralização e da instalação da próxima conexão.

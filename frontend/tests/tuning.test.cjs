@@ -34,10 +34,10 @@ test('MEL-0062: mouse rápido padrão, off persistido e armazenamento indisponí
 
 test('MEL-0062: atraso e mouse mantêm seus padrões e persistência', () => {
   const s = store();
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false });
-  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false });
-  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false });
-  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true, fastMouse: true, nativeVideo: false });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: null, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false, fastAxes: false });
+  assert.deepEqual(plain(readTuning('?atraso=40&mousedireto=1', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false, fastAxes: false });
+  assert.deepEqual(plain(readTuning('', s)), { jitterMs: 40, rawMouse: true, separateAudio: true, fastMouse: true, nativeVideo: false, fastAxes: false });
+  assert.deepEqual(plain(readTuning('?atraso=off&mousedireto=off', s)), { jitterMs: null, rawMouse: false, separateAudio: true, fastMouse: true, nativeVideo: false, fastAxes: false });
   assert.equal(readTuning('?atraso=abc', s).jitterMs, null);
   assert.equal(readTuning('?atraso=9999', s).jitterMs, null);
 });
@@ -93,7 +93,7 @@ test('MEL-0062: sem armazenamento mantém padrão e respeita URL', () => {
 });
 
 test('MEL-0062: currentTuning seguro em SSR e navegação privada', () => {
-  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false, nativeVideo: false });
+  assert.deepEqual(plain(currentTuning()), { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false, nativeVideo: false, fastAxes: false });
   context.window = {
     location: { search: '' },
     get localStorage() { throw new Error('blocked'); },
@@ -189,4 +189,15 @@ test('MEL-0078: limite em pixels fisicos, inclusive resolucao adaptativa e DPR i
     assert.equal(size(640, 360, dpr).maxWidth, '640px');
   }
   assert.deepEqual(plain(size(0, 0, 2)), { maxWidth: '0px', maxHeight: '0px' });
+});
+
+test('MEL-0132: eixorapido desligado por padrão, ?eixorapido=1 liga e ?eixorapido=off desliga', () => {
+  const data = new Map();
+  const s = { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+  assert.equal(readTuning('', s).fastAxes, false);
+  assert.equal(readTuning('?eixorapido=1', s).fastAxes, true);
+  assert.equal(readTuning('', s).fastAxes, true);
+  assert.equal(readTuning('?eixorapido=off', s).fastAxes, false);
+  assert.equal(readTuning('', s).fastAxes, false);
+  assert.equal(readTuning('?eixorapido=invalido', s).fastAxes, false);
 });
