@@ -48,17 +48,21 @@ test('mouse respeita cada sensibilidade, velocidades baixas/altas e amostragem',
   assert.equal(mouseAxis(0, 1, 16), 0);
 });
 
-function transport(fastMouse = false) {
+function transport(fastMouse = false, fastAxes = false) {
   const window = new EventTarget();
   let tick, intervalMs, now = 0;
+  const timers = [];
   const api = load('lib/webrtc-controls.ts', {
     window, Event, performance: { now: () => now }, setInterval: (callback, ms) => { tick = callback; intervalMs = ms; return 1; }, clearInterval: () => {},
+    setTimeout: (callback, ms) => { timers.push({ callback, at: now + ms }); return timers.length; },
+    clearTimeout: id => { if (timers[id - 1]) timers[id - 1].callback = null; },
   }, { './input-state': stateModule });
   const channel = new EventTarget();
   channel.readyState = 'open'; channel.bufferedAmount = 0; channel.packets = [];
   channel.send = data => channel.packets.push(JSON.parse(data));
-  const dispose = api.registerWebRtcControls('s', channel, fastMouse);
-  return { api, channel, dispose, window, intervalMs, advance: ms => { now += ms; }, tick: (ms = intervalMs) => { now += ms; tick(); } };
+  const dispose = api.registerWebRtcControls('s', channel, fastMouse, fastAxes);
+  const run = ms => { now += ms; for (const t of timers) if (t.callback && t.at <= now) { const cb = t.callback; t.callback = null; cb(); } };
+  return { api, channel, dispose, window, intervalMs, timers, run, advance: ms => { now += ms; }, tick: (ms = intervalMs) => { now += ms; tick(); } };
 }
 
 test('MEL-0062: varredura de fase mede espera média de 16 para 8 ms; off restaura 32 ms', () => {
@@ -746,4 +750,56 @@ test('MEL-0116: giro contínuo mantém a câmera até recentrar, reset zera', ()
     state.reset(160);
     assert.equal(JSON.parse(state.packet(192)).axes.right_x, 0);
   } finally { configureMouse(null); }
+});
+
+test('MEL-0132: eixorapido desligado mantém eixo para o próximo tick de 32 ms', () => {
+  const t = transport(false, false);
+  const before = t.channel.packets.length;
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .6 });
+  assert.equal(t.channel.packets.length, before);
+  assert.equal(t.timers.length, 0);
+  t.tick();
+  assert.equal(t.channel.packets.at(-1).axes.left_x, .6);
+  t.dispose();
+});
+
+test('MEL-0132: eixorapido envia a mudança logo, com intervalo mínimo de 8 ms e último valor vencendo', () => {
+  const t = transport(false, true);
+  t.advance(100);
+  const base = t.channel.packets.length;
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .3 });
+  assert.equal(t.channel.packets.length, base + 1);           // sem esperar o tick
+  assert.equal(t.channel.packets.at(-1).axes.left_x, .3);
+  t.advance(3);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .5 });
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .9 });
+  assert.equal(t.channel.packets.length, base + 1);           // dentro de 8 ms: agenda um único envio
+  assert.equal(t.timers.filter(x => x.callback).length, 1);
+  t.run(5);                                                    // completa os 8 ms
+  assert.equal(t.channel.packets.length, base + 2);
+  assert.equal(t.channel.packets.at(-1).axes.left_x, .9);     // só o último valor
+  t.run(8);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: 0 });
+  assert.equal(t.channel.packets.at(-1).axes.left_x, 0);      // soltura sai logo
+  const seqs = t.channel.packets.map(p => p.seq);
+  assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));    // sequência crescente
+  t.dispose();
+});
+
+test('MEL-0132: eixorapido cancela envio pendente ao encerrar e respeita congestionamento', () => {
+  const t = transport(false, true);
+  t.advance(100);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .2 });
+  t.advance(2);
+  t.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .4 });   // agendado
+  t.dispose();
+  const count = t.channel.packets.length;
+  t.run(20);
+  assert.equal(t.channel.packets.length, count);              // timer cancelado
+  const c = transport(false, true);
+  c.advance(100);
+  c.channel.bufferedAmount = 5000;
+  assert.equal(c.api.sendWebRtcControl('s', { type: 'axis', name: 'left_x', value: .8 }), false);
+  assert.equal(c.timers.length, 0);                            // congestionado: nada é agendado
+  c.dispose();
 });

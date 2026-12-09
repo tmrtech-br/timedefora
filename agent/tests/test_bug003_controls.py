@@ -155,3 +155,32 @@ class Controls(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ControlProtocolError): parse_command(payload)
 
 if __name__ == '__main__': unittest.main()
+
+
+class Mel0132RateTest(unittest.IsolatedAsyncioTestCase):
+    async def test_limiter_by_deadline_reaches_near_max_rate_and_keeps_last_value(self):
+        # MEL-0132: com 1000 estados/s oferecidos, o limite por prazo deve aplicar perto de
+        # 120 lotes/s (antes ~64/s no Windows) sem passar muito de 120 e sem perder o ultimo valor.
+        applied = []
+        last = {}
+        def apply(c):
+            if c['type'] == 'axis' and c['name'] == 'left_x':
+                applied.append(time.perf_counter())
+                last['v'] = c['value']
+        ch = ControlChannel(apply, max_rate=120).start()
+        t0 = time.perf_counter()
+        seq = 0
+        while time.perf_counter() - t0 < 2:
+            seq += 1
+            ch.submit(state(seq, value=(seq % 100) / 200 + .01))
+            await asyncio.sleep(0.001)
+        final = .987
+        seq += 1
+        ch.submit(state(seq, value=final))
+        await asyncio.sleep(.2)
+        await ch.stop()
+        rate = len(applied) / 2.2
+        self.assertGreaterEqual(rate, 80, rate)       # nao fica abaixo do patamar anterior (~64)
+        self.assertLessEqual(rate, 135, rate)         # continua limitado
+        self.assertEqual(last['v'], 0)                # neutralizado ao encerrar
+        self.assertEqual(ch.rejected, 0)

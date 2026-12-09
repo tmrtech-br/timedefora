@@ -8,7 +8,7 @@
  * Escolha persistida em lp_tuning_videonativo. Limite em pixels fisicos:
  * dimensoes recebidas / devicePixelRatio, evitando ampliar também em telas Retina.
  * CSS mantem contain para permitir reducao e centralizacao sobre fundo preto. */
-export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean; fastMouse: boolean; nativeVideo: boolean };
+export type Tuning = { jitterMs: number | null; rawMouse: boolean; separateAudio: boolean; fastMouse: boolean; nativeVideo: boolean; fastAxes: boolean };
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const JITTER = 'lp_tuning_atraso';
@@ -16,6 +16,7 @@ const RAW = 'lp_tuning_mousedireto';
 const SEPARATE_AUDIO = 'lp_tuning_semsinc';
 const FAST_MOUSE = 'lp_tuning_mouserapido';
 const NATIVE_VIDEO = 'lp_tuning_videonativo';
+const FAST_AXES = 'lp_tuning_eixorapido';
 
 export function readTuning(search: string, store: Store | null): Tuning {
   const query = new URLSearchParams(search);
@@ -38,11 +39,12 @@ export function readTuning(search: string, store: Store | null): Tuning {
     separateAudio: separateAudio === null || separateAudio === '1',
     fastMouse: fastMouse === null || fastMouse === '1',
     nativeVideo: read('videonativo', NATIVE_VIDEO) === '1',
+    fastAxes: read('eixorapido', FAST_AXES) === '1',  // MEL-0132: desligado por padrão até medir
   };
 }
 
 export function currentTuning(): Tuning {
-  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false, nativeVideo: false };
+  if (typeof window === 'undefined') return { jitterMs: null, rawMouse: false, separateAudio: false, fastMouse: false, nativeVideo: false, fastAxes: false };
   let store: Store | null = null;
   try { store = window.localStorage; } catch { /* navegação privada */ }
   return readTuning(window.location.search, store);

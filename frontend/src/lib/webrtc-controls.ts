@@ -1,15 +1,19 @@
 import { CONTROL_SAMPLE_MS, ControlState, type ConsoleCommand } from './input-state';
 export type { ConsoleCommand } from './input-state';
-const channels = new Map<string, { channel: RTCDataChannel; state: ControlState; flush: (sampleMouse?: boolean) => boolean }>();
+/** MEL-0132: com ?eixorapido=1, uma mudança de eixo sai logo (respeitando este intervalo mínimo entre envios), sem esperar o próximo tick de 32 ms. */
+export const AXIS_MIN_GAP_MS = 8;
+const channels = new Map<string, { channel: RTCDataChannel; state: ControlState; flush: (sampleMouse?: boolean) => boolean; axisChanged: () => void }>();
 
 export function resetWebRtcControls(sessionId: string): void {
   const entry = channels.get(sessionId);
   if (entry) { entry.state.reset(performance.now()); entry.flush(); }
 }
 
-export function registerWebRtcControls(sessionId: string, channel: RTCDataChannel, fastMouse = false): () => void {
+export function registerWebRtcControls(sessionId: string, channel: RTCDataChannel, fastMouse = false, fastAxes = false): () => void {
   const state = new ControlState(performance.now());
   let congested = false;
+  let lastSent = -Infinity;
+  let axisTimer: ReturnType<typeof setTimeout> | null = null;
   const resetLocal = () => {
     state.reset(performance.now());
     window.dispatchEvent(new Event('locaplay-input-reset'));
@@ -20,10 +24,16 @@ export function registerWebRtcControls(sessionId: string, channel: RTCDataChanne
       if (!congested) { congested = true; resetLocal(); }
       return false;
     }
-    try { channel.send(state.packet(performance.now(), sampleMouse, mouseOnly)); congested = false; return true; }
+    try { channel.send(state.packet(performance.now(), sampleMouse, mouseOnly)); congested = false; lastSent = performance.now(); return true; }
     catch { resetLocal(); return false; }
   };
-  channels.set(sessionId, { channel, state, flush });
+  const axisChanged = () => {
+    if (!fastAxes || axisTimer !== null) return;
+    const wait = AXIS_MIN_GAP_MS - (performance.now() - lastSent);
+    if (wait <= 0) { flush(); return; }
+    axisTimer = setTimeout(() => { axisTimer = null; flush(); }, wait);
+  };
+  channels.set(sessionId, { channel, state, flush, axisChanged });
   const opened = () => { resetLocal(); flush(); };
   const closed = () => resetLocal();
   channel.addEventListener('open', opened);
@@ -39,6 +49,7 @@ export function registerWebRtcControls(sessionId: string, channel: RTCDataChanne
   return () => {
     state.reset(performance.now()); flush();
     clearInterval(timer);
+    if (axisTimer !== null) { clearTimeout(axisTimer); axisTimer = null; }
     channel.removeEventListener('open', opened);
     channel.removeEventListener('close', closed);
     channel.removeEventListener('error', closed);
@@ -50,8 +61,9 @@ export function sendWebRtcControl(sessionId: string, command: ConsoleCommand): b
   const entry = channels.get(sessionId);
   if (!entry || !hasWebRtcControl(sessionId)) return false;
   entry.state.update(command);
-  // Eixos são consolidados no próximo tick; bordas de botão saem imediatamente.
+  // Eixos são consolidados no próximo tick (ou logo, com eixorapido); bordas de botão saem imediatamente.
   if (command.type === 'button') return entry.flush();
+  entry.axisChanged();
   return true;
 }
 
