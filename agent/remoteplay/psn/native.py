@@ -49,7 +49,7 @@ def require_device(devices, duid):
 
 @asynccontextmanager
 async def open_authorized_connection(client, store, target, receiver, progress, *, enabled=False, ps5_1080p=False,
-                                     ps5_720p_high=False):
+                                     ps5_720p_high=False, ps5_fps60=False):
     if enabled is not True:
         raise ValueError('Protótipo PS5 PSN desabilitado na configuração local.')
     duid = validate_target(target)
@@ -72,6 +72,9 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
         async with AsyncExitStack() as stack:
             # Do perfil pedido ao conservador; só recusa de mídia passa ao seguinte.
             profiles = [dict(ps5_1080p=True)] if ps5_1080p is True else []
+            if ps5_fps60 is True and ps5_1080p is not True:
+                # MEL-0132: 60 FPS só em 720p; recusa de mídia cai para os perfis de 30 FPS abaixo.
+                profiles.append(dict(ps5_720p_high=ps5_720p_high is True, ps5_fps60=True))
             if ps5_720p_high is True:
                 profiles.append(dict(ps5_720p_high=True))
             profiles.append({})
@@ -83,6 +86,7 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
                     session = await stack.enter_async_context(open_psn_connection(
                         client, token, receiver, progress, platform='PS5', duid=duid,
                         enabled=True, expected_account=account, **options,
+                        **({'ps5_fps60': True} if profile.get('ps5_fps60') is True else {}),
                         identity_target=target if identity.enabled(target) else None))
                     break
                 except MediaNegotiationError:

@@ -143,7 +143,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                                video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
                                ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled,
-                               ps5_psn_720p_high_enabled=cfg.ps5_psn_720p_high_enabled)
+                               ps5_psn_720p_high_enabled=cfg.ps5_psn_720p_high_enabled,
+                               ps5_psn_fps60_enabled=cfg.ps5_psn_fps60_enabled)
             elif kind == 'direct':
                 link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
                                   fec_enabled=cfg.remoteplay_fec_enabled,
