@@ -12,10 +12,21 @@ log = logging.getLogger(__name__)
 
 
 class SessionBitrate:
+    frame_rate_source = None   # MEL-0135: taxa real de entrada; None mantém os 30 FPS nominais do aiortc
+
     def __init__(self, max_kbps):
         super().__init__()
         self.max_bitrate = max(1000, int(max_kbps)) * 1000
         self.target_bitrate = 2_500_000
+
+    def _frame_rate(self):
+        """Taxa nominal do encoder: o controle de taxa gasta bitrate/taxa por quadro, então ela
+        precisa ser a cadência real (30 nominal com 60 quadros/s dobra o bitrate efetivo)."""
+        source = self.frame_rate_source
+        try:
+            return 60 if source is not None and int(source()) > 30 else h264.MAX_FRAME_RATE
+        except (TypeError, ValueError):
+            return h264.MAX_FRAME_RATE
 
     @property
     def target_bitrate(self):
@@ -50,10 +61,11 @@ class PresetH264(SessionH264):
         context.width, context.height = frame.width, frame.height
         context.bit_rate = bitrate
         context.pix_fmt = 'yuv420p'
-        context.framerate = Fraction(h264.MAX_FRAME_RATE)
+        context.framerate = Fraction(self._frame_rate())
         context.time_base = 1 / context.framerate
         context.profile = self.profile
-        context.options = {'level': self.level, 'tune': 'zerolatency', 'preset': self.preset}
+        level = '32' if self._frame_rate() > 30 and self.level == '31' else self.level
+        context.options = {'level': level, 'tune': 'zerolatency', 'preset': self.preset}
         if self.profile == 'Main':
             context.options['x264-params'] = 'cabac=1'  # Main real inclusive com preset ultrafast.
         if self.limit_bitrate:
@@ -79,7 +91,8 @@ class PresetH264(SessionH264):
 
     def _needs_reset(self, frame, bitrate):
         return ((frame.width, frame.height) != (self.codec.width, self.codec.height)
-                or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10)
+                or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10
+                or Fraction(self._frame_rate()) != getattr(self.codec, 'framerate', Fraction(self._frame_rate())))
 
 
 class HardwareH264(PresetH264):
@@ -106,17 +119,18 @@ class HardwareH264(PresetH264):
         context.width, context.height = frame.width, frame.height
         context.bit_rate = bitrate
         context.pix_fmt = 'nv12'
-        context.framerate = Fraction(h264.MAX_FRAME_RATE)
+        context.framerate = Fraction(self._frame_rate())
         context.time_base = 1 / context.framerate
+        fast = self._frame_rate() > 30          # 720p60 exige nível 3.2 (3.1 o NVENC recusa)
         context.gop_size = 60
         context.max_b_frames = 0
         rb = str(bitrate)
         if self.hardware == 'nvenc':
-            context.options = {'profile': 'baseline', 'level': '3.1', 'preset': 'p4', 'tune': 'ull',
+            context.options = {'profile': 'baseline', 'level': '3.2' if fast else '3.1', 'preset': 'p4', 'tune': 'ull',
                                'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
                                'rc-lookahead': '0', 'delay': '0', 'maxrate': rb, 'bufsize': rb}
         else:
-            context.options = {'profile': 'baseline', 'level': '31', 'preset': 'veryfast',
+            context.options = {'profile': 'baseline', 'level': '32' if fast else '31', 'preset': 'veryfast',
                                'async_depth': '1', 'look_ahead': '0', 'forced_idr': '1',
                                'maxrate': rb, 'bufsize': rb}
         if self.limit_bitrate:
@@ -142,7 +156,16 @@ class MainH264(PresetH264):
     level = '40'
 
 
-def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False, ps5_h264=False):
+def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
+                ps5_h264=False, frame_rate_source=None):
+    encoder = _encoder_for(codec, max_kbps, preset=preset, hardware=hardware, limit_bitrate=limit_bitrate,
+                           experimental_main=experimental_main, ps5_h264=ps5_h264)
+    if frame_rate_source is not None and isinstance(encoder, SessionBitrate) and not ps5_h264:
+        encoder.frame_rate_source = frame_rate_source
+    return encoder
+
+
+def _encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False, ps5_h264=False):
     if aiortc.__version__ == '1.17.0':
         if codec.mimeType.lower() == 'video/h264':
             if ps5_h264:

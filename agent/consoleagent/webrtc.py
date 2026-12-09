@@ -697,6 +697,7 @@ class WebRtcHub:
             metrics.performance = performance
             performance._sender = video_sender
         from .video_encoder import encoder_for
+        source_60 = decoded.frame_rate == 60     # MEL-0135: origem a 60 FPS → encoder acompanha a taxa real
         max_kbps = offer.get('max_kbps', self.max_kbps)
         if ps5_h264:
             try:
@@ -707,7 +708,8 @@ class WebRtcHub:
         observed = observe_sender(video_sender, metrics,
                                   lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
                                                             hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
-                                                            experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264))
+                                                            experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264,
+                                                            frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None))
         if encoded is not None:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)
