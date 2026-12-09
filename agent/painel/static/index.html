@@ -336,6 +336,15 @@ dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
     </section>
   </div>
 
+  <div class="mid">
+    <section class="block" aria-labelledby="h-banco">
+      <h2 id="h-banco">Conexões do banco</h2>
+      <p id="banco-resumo" class="dica">Consulta o banco só quando você pedir. Use quando o site ou o painel web ficarem sem resposta.</p>
+      <ul id="banco-lista" class="rec-list"></ul>
+      <div class="row"><button class="btn" id="btn-banco-ver" type="button">Verificar conexões</button><button class="btn danger" id="btn-banco-liberar" type="button" disabled>Liberar conexões ociosas</button></div>
+    </section>
+  </div>
+
   <section class="logs" aria-labelledby="h-logs">
     <div class="logs-bar">
       <h2 id="h-logs">Registro</h2>
@@ -706,6 +715,32 @@ function pintarPc(p) {
     medidor('Memória', p.ram_pct, fmt(p.ram_usada_gb) + ' de ' + fmt(p.ram_total_gb) + ' GB');
 }
 $('#btn-liberar').addEventListener('click', abrirRecursos);
+/* ---- conexões do banco (MEL-0136) ---- */
+const idadeBanco = (s) => (s >= 60 ? Math.floor(s / 60) + ' min' : s + ' s');
+async function verBanco() {
+  const resumo = $('#banco-resumo'), lista = $('#banco-lista'), liberar = $('#btn-banco-liberar');
+  resumo.textContent = 'Consultando o banco…'; lista.textContent = ''; liberar.disabled = true;
+  try {
+    const r = await api('/api/banco');
+    if (!r.ok) { resumo.textContent = 'Não foi possível consultar: ' + r.erro; return; }
+    resumo.textContent = r.em_uso + ' conexão(ões) do pooler em uso (limite do modo sessão: 15). ' +
+      (r.em_uso >= 14 ? 'Está no limite: liberar as ociosas costuma resolver.' : 'Dentro do limite.');
+    r.por_estado.forEach((e) => { const li = document.createElement('li'); li.textContent = e.estado + ': ' + e.sessoes + ' (mais antiga há ' + idadeBanco(e.mais_antiga_s) + ')'; lista.appendChild(li); });
+    liberar.disabled = false; liberar.dataset.min = r.minutos_padrao;
+  } catch { resumo.textContent = 'Não foi possível consultar agora.'; }
+}
+async function liberarBanco() {
+  const min = +($('#btn-banco-liberar').dataset.min || 10);
+  if (!(await confirmar('Liberar conexões do banco?', 'Encerra as conexões do banco ociosas há ' + min + ' min ou mais, inclusive transações esquecidas. Não derruba partidas; a API reabre o que precisar.', 'Liberar'))) return;
+  $('#btn-banco-liberar').disabled = true;
+  try {
+    const r = await api('/api/banco/liberar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutos: min }) });
+    toast(r.ok ? r.encerradas + ' conexão(ões) encerrada(s).' : 'Não foi possível liberar: ' + r.erro, r.ok ? 'ok' : 'erro');
+  } catch { toast('Não foi possível liberar agora.', 'erro'); }
+  verBanco();
+}
+$('#btn-banco-ver').addEventListener('click', verBanco);
+$('#btn-banco-liberar').addEventListener('click', liberarBanco);
 document.querySelectorAll('.nav-item[data-v]').forEach((b) => b.addEventListener('click', () => irPara(b.dataset.v)));
 /* ---- agentes e instalação (MEL-0097) ---- */
 let instCarregado = false, instPlano = [], instBusy = false, jobTimer = null;

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import instalacao, logs, recursos, services
+from . import banco, instalacao, logs, recursos, services
 
 STATIC = Path(__file__).with_name('static')
 ASSETS = Path(__file__).with_name('assets')
@@ -107,6 +107,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, services.snapshot())
         if url.path == '/api/log':
             return self._log(query)
+        if url.path == '/api/banco':
+            return self._json(200, banco.consultar())
         if url.path == '/api/recursos':
             return self._json(200, recursos.listar())
         if url.path == '/api/resumo':
@@ -162,6 +164,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/acao':
             result = services.run_action(str(body.get('servico', '')), str(body.get('acao', '')), bool(body.get('forcar')))
             return self._json(200, result)
+        if path == '/api/banco/liberar':
+            return self._json(200, banco.liberar(body.get('minutos')))
         if path == '/api/encerrar':
             itens = body.get('processos')
             if not isinstance(itens, list) or not itens:
