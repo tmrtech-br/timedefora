@@ -92,7 +92,7 @@ class PresetH264(SessionH264):
     def _needs_reset(self, frame, bitrate):
         return ((frame.width, frame.height) != (self.codec.width, self.codec.height)
                 or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10
-                or Fraction(self._frame_rate()) != self.codec.framerate)
+                or Fraction(self._frame_rate()) != getattr(self.codec, 'framerate', Fraction(self._frame_rate())))
 
 
 class HardwareH264(PresetH264):
