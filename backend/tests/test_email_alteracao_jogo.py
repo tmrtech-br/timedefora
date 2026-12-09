@@ -73,6 +73,9 @@ def test_aprovacao_alteracao_jogo_envia_email_completo_sem_bloco_motivo_vazio(wo
     freeze(at(9, 15, 30))
     admin, _ = admin_api('chefe_aprov_email')
     owner, game, rev_id = _setup_pending_revision(world, title='Jogo Aprovado')
+    # BUG-0108: o login do admin pode gerar um security_alert (IP novo) conforme o relógio real; esvazia a fila
+    # do setup para o teste medir só o e-mail da decisão.
+    process_deliveries()
 
     resp = admin.post(f"/admin/owner-reviews/game-changes/{game['id']}/decision",
                       json={'revision_id': str(rev_id), 'approve': True, 'notes': ''})
@@ -112,6 +115,9 @@ def test_recusa_alteracao_jogo_com_motivo_longo_e_caracteres_especiais(world, fr
     freeze(at(9, 16, 45))
     admin, _ = admin_api('chefe_recusa_email')
     owner, game, rev_id = _setup_pending_revision(world, title='Jogo <Especial> & "Teste"')
+    # BUG-0108: o login do admin pode gerar um security_alert (IP novo) conforme o relógio real; esvazia a fila
+    # do setup para o teste medir só o e-mail da decisão.
+    process_deliveries()
     long_reason = 'Faltam detalhes na descrição: <script>alert("xss")</script> & "aspas" — ' + ('ajuste ' * 60)
 
     resp = admin.post(f"/admin/owner-reviews/game-changes/{game['id']}/decision",
