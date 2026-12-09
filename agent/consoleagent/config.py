@@ -50,6 +50,7 @@ class AgentConfig:
     loop_watchdog_enabled: bool = False       # diagnóstico das travadas do event loop; só observa
     loop_watchdog_dir: str | None = None
     video_frame_driven_enabled: bool = False  # MEL-0082: envia o quadro quando chega do console
+    video_fps_adaptive_enabled: bool = False  # MEL-0135: alterna 30/60 FPS por jogador (origem 60)
     experimental_h264_passthrough: bool = False
     video_h264_passthrough_tolerant_enabled: bool = False
     video_h264_passthrough_low_seconds: float = 3.0
@@ -124,6 +125,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('remoteplay_fec_enabled deve ser booleano.')
     if type(cfg.video_diagnostics_enabled) is not bool:
         raise ConfigError('video_diagnostics_enabled deve ser booleano.')
+    if type(cfg.video_fps_adaptive_enabled) is not bool:
+        raise ConfigError('video_fps_adaptive_enabled deve ser booleano.')
     if type(cfg.video_frame_driven_enabled) is not bool:
         raise ConfigError('video_frame_driven_enabled deve ser booleano.')
     if type(cfg.video_h264_passthrough_tolerant_enabled) is not bool:

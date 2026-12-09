@@ -386,6 +386,36 @@ def make_audio_track():
     return LoopbackAudioTrack()
 
 
+def attach_fps_adapter(sender, track, controller):
+    """MEL-0135: REMB e perda do navegador escolhem 30 ou 60 FPS; falha aqui nunca derruba o vídeo."""
+    from aiortc import rtp
+
+    original = sender._handle_rtcp_packet
+    ssrc = sender._ssrc
+    track.frame_rate = controller.fps
+
+    def apply(new):
+        if new is not None and new != track.frame_rate:
+            track.frame_rate = new
+            log.info('event=fps.adapt fps=%s motivo=%s trocas=%s', new, controller.reason, controller.switches)
+
+    async def handle(packet):
+        try:
+            if isinstance(packet, rtp.RtcpPsfbPacket) and packet.fmt == rtp.RTCP_PSFB_APP:
+                bitrate, ssrcs = rtp.unpack_remb_fci(packet.fci)
+                if ssrc in ssrcs:
+                    apply(controller.on_remb(bitrate))
+            elif isinstance(packet, (rtp.RtcpRrPacket, rtp.RtcpSrPacket)):
+                for report in packet.reports:
+                    if report.ssrc == ssrc:
+                        apply(controller.on_loss(report.fraction_lost))
+        except Exception:  # noqa: BLE001 - adaptação não pode afetar o vídeo
+            log.debug('Adaptação de FPS ignorou um relatório.', exc_info=True)
+        await original(packet)
+
+    sender._handle_rtcp_packet = handle
+
+
 def connect_passthrough_feedback(sender, track):
     from aiortc.rtp import (RTCP_PSFB_APP, RTCP_PSFB_PLI, RTCP_RTPFB_NACK,
                            RtcpPsfbPacket, RtcpRrPacket, RtcpSrPacket, RtcpRtpfbPacket,
@@ -492,11 +522,13 @@ class WebRtcHub:
                  video_h264_preset: str | None = None, prefer_h264: bool = False,
                  video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
+                 video_fps_adaptive_enabled: bool = False,
                  performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None):
         self.performance_diagnostics_enabled = performance_diagnostics_enabled
         self.performance_diagnostics_dir = performance_diagnostics_dir
         self.video_diagnostics_enabled = video_diagnostics_enabled
         self.video_frame_driven_enabled = video_frame_driven_enabled
+        self.video_fps_adaptive_enabled = video_fps_adaptive_enabled
         self.ice = ice_servers or DEFAULT_ICE
         self.max_width, self.audio = max_width, audio
         self.experimental_h264_passthrough = experimental_h264_passthrough
@@ -747,6 +779,11 @@ class WebRtcHub:
             warning = 'Limitado a 30 FPS: o codec H.264 negociado suporta até 720p30 neste agente.'
         elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':
             warning = 'Limitado a 30 FPS: a captura do chiaki-ng não aplica a configuração de 60 FPS.'
+        if (self.video_fps_adaptive_enabled and decoded.frame_rate == 60 and encoded is None
+                and not ps5_h264 and entry['video'] is decoded):
+            from .fps_adapter import FpsController
+            attach_fps_adapter(video_sender, decoded, FpsController())
+            log.info('event=fps.adapt fps=30 motivo=inicio')
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
         if performance is not None:
             await performance.network_sample()
