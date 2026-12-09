@@ -71,6 +71,7 @@ class AgentConfig:
     ps5_psn_native_enabled: bool = False      # protótipo local MEL-0068; opt-in explícito
     ps5_psn_1080p_enabled: bool = False       # MEL-0079: PS5 PSN em 1080p30, opt-in local
     ps5_psn_720p_high_enabled: bool = False   # MEL-0083: pede 720p em qualidade alta (10 Mbps)
+    ps5_psn_fps60_enabled: bool = False       # MEL-0132: pede 720p a 60 FPS ao PS5 (experimento de bancada; recusa volta a 30)
     ps5_cloud_observation_seconds: float = 60.0
     ps5_cloud_inconclusive_seconds: float = 600.0
     extra: dict = field(default_factory=dict)
@@ -134,6 +135,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('ps5_psn_native_enabled deve ser booleano.')
     if type(cfg.ps5_psn_720p_high_enabled) is not bool:
         raise ConfigError('ps5_psn_720p_high_enabled deve ser booleano.')
+    if type(cfg.ps5_psn_fps60_enabled) is not bool:
+        raise ConfigError('ps5_psn_fps60_enabled deve ser booleano.')
     if type(cfg.ps5_psn_1080p_enabled) is not bool:
         raise ConfigError('ps5_psn_1080p_enabled deve ser booleano.')
     if type(cfg.screen_guard_enabled) is not bool:
