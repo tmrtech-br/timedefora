@@ -697,6 +697,7 @@ class WebRtcHub:
             metrics.performance = performance
             performance._sender = video_sender
         from .video_encoder import encoder_for
+        h264_60 = self.prefer_h264 and (self.video_h264_hardware in ('nvenc', 'qsv') or bool(self.video_h264_preset))
         source_60 = decoded.frame_rate == 60     # MEL-0135: origem a 60 FPS → encoder acompanha a taxa real
         max_kbps = offer.get('max_kbps', self.max_kbps)
         if ps5_h264:
@@ -726,7 +727,7 @@ class WebRtcHub:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
             # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 1080p30/720p60 sem
             # prometer um nível H.264 que o navegador não negociou.
-            if not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None)):
+            if not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None and not h264_60)):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
             else:
@@ -776,7 +777,8 @@ class WebRtcHub:
             if codec.mimeType.lower() == 'video/h264' and not ps5_h264:
                 log.warning('ps5_psn_video limite_h264=720p30 acao=1080p_sem_garantia_no_navegador')
         warning = ''
-        if decoded.frame_rate == 60 and video.rtp.codecs[0].mimeType.lower() == 'video/h264' and encoded is None:
+        if (decoded.frame_rate == 60 and video.rtp.codecs[0].mimeType.lower() == 'video/h264' and encoded is None
+                and not h264_60):
             decoded.frame_rate = 30
             warning = 'Limitado a 30 FPS: o codec H.264 negociado suporta até 720p30 neste agente.'
         elif getattr(link, 'requested_fps', 30) == 60 and getattr(link, 'kind', '') == 'chiaki':

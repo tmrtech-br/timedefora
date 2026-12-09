@@ -182,3 +182,48 @@ def test_real_webrtc_encoding_rate_and_technical_limit(monkeypatch, fps, h264_on
 
     asyncio.run(run())
 
+
+
+def test_h264_hardware_keeps_60_without_downgrade(monkeypatch):
+    """MEL-0135: com encoder H.264 por hardware o 60 FPS segue em H.264 (nível 3.2), sem rebaixar para 30."""
+    from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, RTCRtpSender
+    from consoleagent.video_encoder import HardwareH264
+    from consoleagent.webrtc import WebRtcHub
+    from consoleagent import webrtc
+
+    monkeypatch.setattr(webrtc, 'make_audio_track', lambda: None)
+
+    def frame():
+        image = av.VideoFrame(64, 64, 'yuv420p')
+        for plane in image.planes:
+            plane.update(bytes([128]) * plane.buffer_size)
+        return image
+
+    async def run():
+        hub = WebRtcHub(audio=False, prefer_h264=True, video_h264_hardware='nvenc')
+        hub.ice = []
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        try:
+            transceiver = peer.addTransceiver('video', direction='recvonly')
+            transceiver.setCodecPreferences([c for c in RTCRtpSender.getCapabilities('video').codecs
+                                              if c.mimeType.lower() == 'video/h264'])
+            received = asyncio.Queue()
+            peer.on('track', received.put_nowait)
+            await peer.setLocalDescription(await peer.createOffer())
+            link = SimpleNamespace(running=True, kind='direct', video_fps=60, requested_fps=60,
+                                   video_frame=frame, audio_track=lambda: None)
+            answer, message = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': peer.localDescription.sdp}, link)
+            assert not message.startswith('Limitado a 30 FPS')
+            await peer.setRemoteDescription(RTCSessionDescription(**answer))
+            track = await asyncio.wait_for(received.get(), 3)
+            for _ in range(6):
+                await asyncio.wait_for(track.recv(), 3)
+            entry = hub.peers['c1']
+            assert entry['video'].frame_rate == 60
+            encoder = entry['pc'].getSenders()[0]._RTCRtpSender__encoder.encoder
+            assert isinstance(encoder, HardwareH264) and encoder._frame_rate() == 60
+        finally:
+            await peer.close()
+            await hub.close('c1')
+
+    asyncio.run(run())

@@ -100,6 +100,10 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
                         receiver.discard_media()
                     elif receiver is not None:
                         receiver.latest_video = None
+            try:    # MEL-0135: taxa que o PS5 realmente entrega (a trilha do agente precisa declarar a mesma)
+                receiver.source_fps = int(options['fps'])
+            except (AttributeError, TypeError, ValueError):
+                pass
             frame = getattr(receiver, 'latest_video', None)
             log.info('ps5_psn_video pedida=%s recebida=%sx%s', options['resolution'],
                      getattr(frame, 'width', 0), getattr(frame, 'height', 0))
