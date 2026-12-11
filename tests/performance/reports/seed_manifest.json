@@ -1,0 +1,302 @@
+{
+  "users": [
+    {
+      "id": "6195ab9d-778f-42bf-b928-d30c19a947c1",
+      "email": "perf_user_001@locaplay.local"
+    },
+    {
+      "id": "27bdbe81-d706-4232-923b-67ef1a58f560",
+      "email": "perf_user_002@locaplay.local"
+    },
+    {
+      "id": "9f186530-c99d-4926-8ee3-99a4734b7b72",
+      "email": "perf_user_003@locaplay.local"
+    },
+    {
+      "id": "18187933-f3b0-48d7-977d-f94403cd42e4",
+      "email": "perf_user_004@locaplay.local"
+    },
+    {
+      "id": "352e4538-a6a1-4c80-b3d0-08eca170f729",
+      "email": "perf_user_005@locaplay.local"
+    },
+    {
+      "id": "8e3880c5-a7f1-4f84-a687-fc1e2a2a0011",
+      "email": "perf_user_006@locaplay.local"
+    },
+    {
+      "id": "f43338a4-6ef4-492c-bfc9-2601ef41410f",
+      "email": "perf_user_007@locaplay.local"
+    },
+    {
+      "id": "db903678-2a41-40a9-a438-cef38605141c",
+      "email": "perf_user_008@locaplay.local"
+    },
+    {
+      "id": "4c93fe82-bbfc-4614-93c4-4f447998e66e",
+      "email": "perf_user_009@locaplay.local"
+    },
+    {
+      "id": "3a38f9e8-4e34-43a3-ac91-5c190f0d4c23",
+      "email": "perf_user_010@locaplay.local"
+    },
+    {
+      "id": "8c5fa5d8-2e88-4c77-b21b-c707838472dc",
+      "email": "perf_user_011@locaplay.local"
+    },
+    {
+      "id": "fe9ac0fb-3a35-4580-9c20-7ece5e27f923",
+      "email": "perf_user_012@locaplay.local"
+    },
+    {
+      "id": "742594e1-f824-44cc-b085-0cf57026d220",
+      "email": "perf_user_013@locaplay.local"
+    },
+    {
+      "id": "728c7a87-6b4a-43c3-bed8-4a4238a066c9",
+      "email": "perf_user_014@locaplay.local"
+    },
+    {
+      "id": "300cea3c-0aa7-42f8-b935-5f0ea60b49ee",
+      "email": "perf_user_015@locaplay.local"
+    },
+    {
+      "id": "1861455d-4db0-489a-bd76-498f63863756",
+      "email": "perf_user_016@locaplay.local"
+    },
+    {
+      "id": "9987441d-541a-4dcf-80c3-ffb610dbb636",
+      "email": "perf_user_017@locaplay.local"
+    },
+    {
+      "id": "5ae7908c-220c-490e-babb-e919a1138940",
+      "email": "perf_user_018@locaplay.local"
+    },
+    {
+      "id": "3594c03b-da14-4c18-9f23-55066c7b1eb1",
+      "email": "perf_user_019@locaplay.local"
+    },
+    {
+      "id": "433efd63-183e-4182-abba-8c46849fc130",
+      "email": "perf_user_020@locaplay.local"
+    },
+    {
+      "id": "c0a9a8e4-5fe6-45ba-abbb-2456b5bee742",
+      "email": "perf_user_021@locaplay.local"
+    },
+    {
+      "id": "6c4fbb40-7ee2-47c5-887e-44878d9bdd37",
+      "email": "perf_user_022@locaplay.local"
+    },
+    {
+      "id": "4b97e4c7-40ff-4066-b266-765fc09dacde",
+      "email": "perf_user_023@locaplay.local"
+    },
+    {
+      "id": "cbe539c3-08a5-44f0-8502-cb0c27490c30",
+      "email": "perf_user_024@locaplay.local"
+    },
+    {
+      "id": "94d24bdb-a3bd-4096-82ab-0b3679b4f213",
+      "email": "perf_user_025@locaplay.local"
+    },
+    {
+      "id": "c4e48867-b83a-417a-8569-11e73ab74e37",
+      "email": "perf_user_026@locaplay.local"
+    },
+    {
+      "id": "54518f86-a4cc-47d8-92b8-d629136f75c2",
+      "email": "perf_user_027@locaplay.local"
+    },
+    {
+      "id": "a96941c0-0158-4519-b09d-01a39013c0ec",
+      "email": "perf_user_028@locaplay.local"
+    },
+    {
+      "id": "3ccfee5b-7ec0-41ab-9d3e-f5f9fffd4ed1",
+      "email": "perf_user_029@locaplay.local"
+    },
+    {
+      "id": "5c9201c2-80d7-44e7-958e-9a6629acb1ff",
+      "email": "perf_user_030@locaplay.local"
+    },
+    {
+      "id": "66e28b7f-4feb-4e70-ba00-d395974ff3e8",
+      "email": "perf_user_031@locaplay.local"
+    },
+    {
+      "id": "45d5a0a4-ac01-40d0-87f6-4f2a3d1c6dd3",
+      "email": "perf_user_032@locaplay.local"
+    },
+    {
+      "id": "1b79f203-1651-4595-9554-e44384672efe",
+      "email": "perf_user_033@locaplay.local"
+    },
+    {
+      "id": "5a1957f2-8936-4c45-a197-09844d14d87b",
+      "email": "perf_user_034@locaplay.local"
+    },
+    {
+      "id": "d9f8175a-bb29-4a8b-b533-c019ad42e8e7",
+      "email": "perf_user_035@locaplay.local"
+    },
+    {
+      "id": "c432074e-1556-411c-a137-8f94e784ce83",
+      "email": "perf_user_036@locaplay.local"
+    },
+    {
+      "id": "f6bc80ca-74b1-4dbd-af2c-edcd214f3234",
+      "email": "perf_user_037@locaplay.local"
+    },
+    {
+      "id": "a5b6c2f2-e06f-4ae6-adb1-fd95532e94c4",
+      "email": "perf_user_038@locaplay.local"
+    },
+    {
+      "id": "19d5d12b-40bf-4ad0-b7a9-cde9877999f6",
+      "email": "perf_user_039@locaplay.local"
+    },
+    {
+      "id": "a36f2f2a-f6c4-4ecb-95e7-c64cc01b40f0",
+      "email": "perf_user_040@locaplay.local"
+    },
+    {
+      "id": "b8a93dae-51b6-497d-9203-562863b1c952",
+      "email": "perf_user_041@locaplay.local"
+    },
+    {
+      "id": "86dfc84d-878f-4ef4-95dd-5e3d9e0359c7",
+      "email": "perf_user_042@locaplay.local"
+    },
+    {
+      "id": "1a7b589d-3a87-43ca-8f7e-c75affbcd4d8",
+      "email": "perf_user_043@locaplay.local"
+    },
+    {
+      "id": "9770b38a-469a-426a-839e-2fcfa41dc409",
+      "email": "perf_user_044@locaplay.local"
+    },
+    {
+      "id": "1250c445-39ca-4e1b-a6bf-2b6664b24edd",
+      "email": "perf_user_045@locaplay.local"
+    },
+    {
+      "id": "6b5cd1f8-7e46-4aea-b505-26a0cdad668e",
+      "email": "perf_user_046@locaplay.local"
+    },
+    {
+      "id": "6aaf0423-2f81-443d-8997-4e5ebefb0b23",
+      "email": "perf_user_047@locaplay.local"
+    },
+    {
+      "id": "2da09623-a20d-4969-aa71-f6c72f85126d",
+      "email": "perf_user_048@locaplay.local"
+    },
+    {
+      "id": "c4a91c49-22a2-4ffc-9e0f-2bd5eb29e666",
+      "email": "perf_user_049@locaplay.local"
+    },
+    {
+      "id": "4805855d-46ac-439e-a323-64173d770ab4",
+      "email": "perf_user_050@locaplay.local"
+    }
+  ],
+  "games": [
+    {
+      "id": "2bebc17e-2bfc-425d-9c54-6768d98f5fd0",
+      "slug": "ea-sports-fc-26",
+      "title": "EA Sports FC 26"
+    },
+    {
+      "id": "6b49c204-f76f-4597-822d-5e10a4827bc6",
+      "slug": "nba-2k27",
+      "title": "NBA 2K27"
+    },
+    {
+      "id": "810ba7ab-fcb5-478b-a119-cce661ab41bc",
+      "slug": "marvels-spider-man-2",
+      "title": "Marvel's Spider-Man 2"
+    },
+    {
+      "id": "1342cb76-405f-488b-ab14-9769274d862c",
+      "slug": "red-dead-redemption",
+      "title": "Red Dead Redemption"
+    },
+    {
+      "id": "e35a205a-caad-4991-869f-4e7696892a9b",
+      "slug": "uncharted-the-nathan-drake-collection",
+      "title": "Uncharted: The Nathan Drake Collection"
+    },
+    {
+      "id": "360710ac-5e76-470b-9af5-97c7ba78677f",
+      "slug": "hogwarts-legacy",
+      "title": "Hogwarts Legacy"
+    },
+    {
+      "id": "46059c12-f8ed-412d-8e98-bd46a8b50f2c",
+      "slug": "gta-vi",
+      "title": "GTA VI"
+    },
+    {
+      "id": "f291e6ba-91fc-4460-b8ab-a06bdfc2bda6",
+      "slug": "zelda",
+      "title": "Zelda"
+    },
+    {
+      "id": "72be4893-dd32-4946-98fb-5a4ae918ba15",
+      "slug": "god-of-war",
+      "title": "God of War"
+    },
+    {
+      "id": "96299d00-dee6-4213-856b-de8909476ab7",
+      "slug": "spider-man",
+      "title": "Spider-Man"
+    },
+    {
+      "id": "819a1a22-384a-4264-923d-5d304c8f53b6",
+      "slug": "forza",
+      "title": "Forza"
+    },
+    {
+      "id": "03312091-135f-4413-b0a9-da81d17e508e",
+      "slug": "ea-fc",
+      "title": "EA FC"
+    }
+  ],
+  "consoles": [
+    {
+      "id": "c2363b64-41fb-481f-89b2-5f071cd127f3",
+      "code": "PS5-01",
+      "name": "PS5 n\u00ba 01"
+    },
+    {
+      "id": "1c7011e2-4f34-4965-b820-47a5ff92c26b",
+      "code": "PS5-02",
+      "name": "PS5 n\u00ba 02"
+    },
+    {
+      "id": "8f4b79f3-dcfd-4dba-8cc1-03025b29328e",
+      "code": "PS5-03",
+      "name": "PS5 n\u00ba 03"
+    },
+    {
+      "id": "45631b28-6e23-41eb-927c-34288629f734",
+      "code": "PS5-04",
+      "name": "PS5 n\u00ba 04"
+    },
+    {
+      "id": "a7c6a160-e950-42f2-89cf-8628795ca7d1",
+      "code": "SWITCH-01",
+      "name": "Nintendo Switch n\u00ba 01"
+    },
+    {
+      "id": "58aa7f08-0237-4735-93c4-e1d9fde70125",
+      "code": "XBOX-01",
+      "name": "Xbox n\u00ba 01"
+    }
+  ],
+  "admin_email": "perf_admin@locaplay.local",
+  "agent_id": "f606444a-82f7-457d-b9e7-0dcd241c387c",
+  "agent_token": "perf-agent-token-isolated-001",
+  "password": "PerfTest!2026"
+}
