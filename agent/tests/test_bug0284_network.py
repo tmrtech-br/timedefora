@@ -78,10 +78,13 @@ def fake_networks(monkeypatch):
                 raise TimeoutError('endereço privado')
             if mode == 'wait':
                 await asyncio.Future()
+            if mode == 'unknown':
+                return (Mapping('203.0.113.1', 4000, 'a', 5000),)
             return (Mapping('203.0.113.1', 4000, 'a', 5000),
                     Mapping('203.0.113.1', 4001 if mode == 'symmetric' else 4000, 'b', 5000))
     monkeypatch.setattr(network, 'StunClient', UDP)
     monkeypatch.setattr(network, 'interface_addresses', lambda: tuple(modes))
+    monkeypatch.setattr(network, 'default_route_address', lambda: '192.0.2.1')
     return network, modes, live, closed
 
 
@@ -115,7 +118,8 @@ async def test_network_cancel_closes_all_sockets(fake_networks):
         async with asyncio.timeout(.02):
             async with network.open_networks():
                 pytest.fail('não deveria concluir')
-    assert not live and len(closed) == 3
+    # Primeiro testa só a rota padrão; cancelamento não abre alternativas.
+    assert not live and closed == ['192.0.2.1']
 
 
 @pytest.mark.asyncio
@@ -269,3 +273,46 @@ async def test_invalid_candidates_get_structured_diagnostic(candidates):
     with pytest.raises(PunchFailed) as raised:
         await select_control_candidate(None, own, dict(own, candidate=candidates))
     assert raised.value.reason == 'invalid_candidates'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['stable', 'unknown'])
+async def test_normal_default_route_never_probes_or_switches_to_other_interfaces(fake_networks, monkeypatch, kind):
+    network, modes, live, closed = fake_networks
+    modes['192.0.2.2'] = kind
+    monkeypatch.setattr(network, 'default_route_address', lambda: '192.0.2.2', raising=False)
+    async with network.open_networks() as paths:
+        assert [path[0].local_address for path in paths] == ['192.0.2.2']
+        assert live == ['192.0.2.2']
+    assert closed == ['192.0.2.2']
+
+
+@pytest.mark.asyncio
+async def test_default_symmetric_route_is_retained_when_no_proven_better_network(fake_networks, monkeypatch):
+    network, modes, live, closed = fake_networks
+    modes.clear()
+    modes.update({'192.0.2.2': 'symmetric', '192.0.2.1': 'symmetric'})
+    monkeypatch.setattr(network, 'default_route_address', lambda: '192.0.2.1', raising=False)
+    async with network.open_networks() as paths:
+        assert [path[0].local_address for path in paths] == ['192.0.2.1', '192.0.2.2']
+
+
+@pytest.mark.asyncio
+async def test_shared_default_route_prefers_stable_unshared_alternative(fake_networks, monkeypatch):
+    network, modes, live, closed = fake_networks
+    monkeypatch.setattr(network, 'default_route_address', lambda: '100.64.0.1')
+    async with network.open_networks() as paths:
+        assert [path[0].local_address for path in paths] == ['192.0.2.2', '100.64.0.1', '192.0.2.1']
+
+
+def test_default_route_lookup_does_not_send_packets(monkeypatch):
+    from remoteplay.psn import network
+    calls = []
+    class Route:
+        def __enter__(self): return self
+        def __exit__(self, *args): calls.append('close')
+        def connect(self, endpoint): calls.append('connect')
+        def getsockname(self): return '192.0.2.2', 5000
+    monkeypatch.setattr(network.socket, 'socket', lambda *args: Route())
+    assert network.default_route_address() == '192.0.2.2'
+    assert calls == ['connect', 'close']

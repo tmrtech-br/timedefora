@@ -6,10 +6,17 @@ Mudança no endereço ou porta externa indica mapeamento dependente do destino
 é inconclusivo. Mapeamento estável não prova NAT aberto nem ausência de CGNAT.
 O campo `natType` anunciado é 3 para simétrico, 2 para estável e 0 para inconclusivo.
 
-Cada sessão PS5 enumera IPv4 das interfaces ativas, exclui loopback/link-local,
-e testa até 16 endereços, no máximo quatro simultaneamente. Não altera rotas.
-Prefere caminhos sem indício de NAT simétrico e sem endereço compartilhado
-RFC 6598 (100.64.0.0/10); entre eles prefere evidência STUN estável.
+R2: cada sessão PS5 começa pela origem escolhida pelo SO para internet
+(consulta UDP connect sem enviar datagrama). Se o resultado for estável/cone
+ou inconclusivo e sem endereço RFC 6598, conserva somente essa rota, sem
+enumerar/provar outras interfaces. Na ausência de rota detectável usa bind
+0.0.0.0, conservando a decisão de roteamento do sistema.
+Somente quando há indício de NAT simétrico/endereço compartilhado, ou quando
+a rota padrão não responde STUN, enumera IPv4 das interfaces ativas, exclui
+loopback/link-local e testa até 16 alternativas, no máximo quatro simultâneas.
+Não altera rotas. Uma alternativa só precede a rota padrão quando tem STUN
+estável e risco inferior de NAT simétrico/endereço compartilhado RFC 6598
+(100.64.0.0/10). Em empate mantém a rota padrão primeiro.
 Não existe detecção universal de CGNAT apenas pelo STUN: o endereço WAN do
 roteador pode estar oculto ao agente. Não se promete identificar esse caso.
 

@@ -31,14 +31,20 @@ def interface_addresses():
     return tuple(dict.fromkeys(addresses))[:16]
 
 
+def default_route_address():
+    """Consulta a escolha de origem do SO para internet sem transmitir datagrama."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            route.connect(('1.1.1.1', 3478))
+            return route.getsockname()[0]
+    except OSError:
+        return '0.0.0.0'
+
+
 @asynccontextmanager
 async def open_networks(*, local_address=None):
     """Prova em paralelo limitado; conserva sockets, ordem estável e limpeza no cancelamento."""
-    try:
-        addresses = (local_address,) if local_address else interface_addresses()
-    except (OSError, ValueError):
-        addresses = ()
-    addresses = addresses or ('0.0.0.0',)
+    preferred = local_address or default_route_address()
     async with AsyncExitStack() as stack:
         limit = asyncio.Semaphore(4)
 
@@ -54,12 +60,27 @@ async def open_networks(*, local_address=None):
                 except (OSError, ValueError, TimeoutError):
                     return None
 
-        # TaskGroup espera o cancelamento dos filhos antes de fechar os sockets.
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(probe(address)) for address in addresses]
-        paths = [task.result() for task in tasks if task.result() is not None]
-        paths.sort(key=lambda path: (path[0].nat_kind == 'symmetric', path[0].shared_address,
-                                    path[0].nat_kind != 'stable'))
+        primary = await probe(preferred)
+        paths = [primary] if primary is not None else []
+        # Uma rede normal/cone ou inconclusiva conserva a rota do SO e evita varredura.
+        risky = primary is None or primary[0].nat_kind == 'symmetric' or primary[0].shared_address
+        if not local_address and risky:
+            try:
+                addresses = tuple(a for a in interface_addresses() if a != preferred)
+            except (OSError, ValueError):
+                addresses = ()
+            # TaskGroup espera o cancelamento dos filhos antes de fechar os sockets.
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(probe(address)) for address in addresses]
+            alternatives = [task.result() for task in tasks if task.result() is not None]
+            def risk(path):
+                return path[0].nat_kind == 'symmetric', path[0].shared_address
+            alternatives.sort(key=lambda path: (*risk(path), path[0].nat_kind != 'stable'))
+            if primary is None:
+                paths = alternatives
+            else:
+                better = [p for p in alternatives if p[0].nat_kind == 'stable' and risk(p) < risk(primary)]
+                paths = better + [primary] + [p for p in alternatives if p not in better]
         if not paths:
             from .negotiation import NegotiationError
             raise NegotiationError('client_offer',
