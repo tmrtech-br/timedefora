@@ -8,6 +8,12 @@ const path = require('node:path');
 
 const css = (name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'app', name), 'utf8');
 
+function rule(source, selector) {
+  const i = source.indexOf(selector + ' {');
+  assert.notEqual(i, -1, `regra ausente: ${selector}`);
+  return source.slice(i, source.indexOf('}', i));
+}
+
 test('BUG-258: em tela de toque os campos de texto têm pelo menos 16px (sem zoom automático do iOS)', () => {
   const g = css('globals.css');
   const block = g.match(/@media \(hover: none\) and \(pointer: coarse\) \{\s*html :is\(input[^{]*\{([^}]*)\}/);
@@ -16,4 +22,14 @@ test('BUG-258: em tela de toque os campos de texto têm pelo menos 16px (sem zoo
   assert.match(block[0], /select/);
   assert.match(block[0], /textarea/);
   assert.match(block[0], /\[type='checkbox'\]/, 'checkbox não deve ser afetado');
+});
+
+test('BUG-258: alturas de tela usam a área visível (dvh) com 100vh só como reserva', () => {
+  const g = css('globals.css');
+  for (const sel of ['body', '.shell', '.sidebar', '.modal']) {
+    const r = rule(g, sel);
+    if (/100vh/.test(r)) assert.match(r, /100dvh/, `${sel} usa 100vh sem 100dvh`);
+  }
+  const toc = rule(css('public.css'), '.legal-toc');
+  assert.match(toc, /100dvh/, '.legal-toc usa 100vh sem 100dvh');
 });
