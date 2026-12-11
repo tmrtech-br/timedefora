@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400" style="background:#0f172a;font-family:system-ui,sans-serif">
+<text x="410.0" y="28" fill="#f8fafc" font-size="16" font-weight="bold" text-anchor="middle">Agente Simulado (libx264-cpu) - FPS Médio vs Sessões</text>
+<line x1="70" y1="50" x2="70" y2="330" stroke="#475569" stroke-width="1"/>
+<line x1="70" y1="330" x2="790" y2="330" stroke="#475569" stroke-width="1"/>
+<text x="18" y="190.0" fill="#94a3b8" font-size="12" text-anchor="middle" transform="rotate(-90 18 190.0)">FPS</text>
+<line x1="70" y1="330.0" x2="790" y2="330.0" stroke="#1e293b" stroke-width="1"/>
+<text x="62" y="334.0" fill="#94a3b8" font-size="11" text-anchor="end">0.0</text>
+<line x1="70" y1="260.0" x2="790" y2="260.0" stroke="#1e293b" stroke-width="1"/>
+<text x="62" y="264.0" fill="#94a3b8" font-size="11" text-anchor="end">15.2</text>
+<line x1="70" y1="190.0" x2="790" y2="190.0" stroke="#1e293b" stroke-width="1"/>
+<text x="62" y="194.0" fill="#94a3b8" font-size="11" text-anchor="end">30.4</text>
+<line x1="70" y1="120.0" x2="790" y2="120.0" stroke="#1e293b" stroke-width="1"/>
+<text x="62" y="124.0" fill="#94a3b8" font-size="11" text-anchor="end">45.6</text>
+<line x1="70" y1="50.0" x2="790" y2="50.0" stroke="#1e293b" stroke-width="1"/>
+<text x="62" y="54.0" fill="#94a3b8" font-size="11" text-anchor="end">60.8</text>
+<text x="70.0" y="350" fill="#cbd5e1" font-size="11" text-anchor="middle">1s</text>
+<text x="214.0" y="350" fill="#cbd5e1" font-size="11" text-anchor="middle">2s</text>
+<text x="358.0" y="350" fill="#cbd5e1" font-size="11" text-anchor="middle">3s</text>
+<text x="502.0" y="350" fill="#cbd5e1" font-size="11" text-anchor="middle">4s</text>
+<text x="646.0" y="350" fill="#cbd5e1" font-size="11" text-anchor="middle">5s</text>
+<text x="790.0" y="350" fill="#cbd5e1" font-size="11" text-anchor="middle">6s</text>
+<polyline fill="none" stroke="#2563eb" stroke-width="2.5" points="70.0,80.0 214.0,101.8 358.0,89.9 502.0,103.0 646.0,110.0 790.0,137.4"/>
+<circle cx="70.0" cy="80.0" r="4" fill="#2563eb"/>
+<text x="70.0" y="72.0" fill="#2563eb" font-size="10" text-anchor="middle">54.33</text>
+<circle cx="214.0" cy="101.8" r="4" fill="#2563eb"/>
+<text x="214.0" y="93.8" fill="#2563eb" font-size="10" text-anchor="middle">49.59</text>
+<circle cx="358.0" cy="89.9" r="4" fill="#2563eb"/>
+<text x="358.0" y="81.9" fill="#2563eb" font-size="10" text-anchor="middle">52.17</text>
+<circle cx="502.0" cy="103.0" r="4" fill="#2563eb"/>
+<text x="502.0" y="95.0" fill="#2563eb" font-size="10" text-anchor="middle">49.33</text>
+<circle cx="646.0" cy="110.0" r="4" fill="#2563eb"/>
+<text x="646.0" y="102.0" fill="#2563eb" font-size="10" text-anchor="middle">47.8</text>
+<circle cx="790.0" cy="137.4" r="4" fill="#2563eb"/>
+<text x="790.0" y="129.4" fill="#2563eb" font-size="10" text-anchor="middle">41.86</text>
+<rect x="70" y="372" width="12" height="12" fill="#2563eb" rx="2"/>
+<text x="88" y="382" fill="#e2e8f0" font-size="12">FPS Médio</text>
+<polyline fill="none" stroke="#dc2626" stroke-width="2.5" points="70.0,192.0 214.0,192.0 358.0,192.0 502.0,192.0 646.0,192.0 790.0,192.0"/>
+<circle cx="70.0" cy="192.0" r="4" fill="#dc2626"/>
+<text x="70.0" y="184.0" fill="#dc2626" font-size="10" text-anchor="middle">30</text>
+<circle cx="214.0" cy="192.0" r="4" fill="#dc2626"/>
+<text x="214.0" y="184.0" fill="#dc2626" font-size="10" text-anchor="middle">30</text>
+<circle cx="358.0" cy="192.0" r="4" fill="#dc2626"/>
+<text x="358.0" y="184.0" fill="#dc2626" font-size="10" text-anchor="middle">30</text>
+<circle cx="502.0" cy="192.0" r="4" fill="#dc2626"/>
+<text x="502.0" y="184.0" fill="#dc2626" font-size="10" text-anchor="middle">30</text>
+<circle cx="646.0" cy="192.0" r="4" fill="#dc2626"/>
+<text x="646.0" y="184.0" fill="#dc2626" font-size="10" text-anchor="middle">30</text>
+<circle cx="790.0" cy="192.0" r="4" fill="#dc2626"/>
+<text x="790.0" y="184.0" fill="#dc2626" font-size="10" text-anchor="middle">30</text>
+<rect x="220" y="372" width="12" height="12" fill="#dc2626" rx="2"/>
+<text x="238" y="382" fill="#e2e8f0" font-size="12">Meta FPS</text>
+</svg>
