@@ -171,11 +171,13 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const shown = open ?? true;
   useEffect(() => {
     const node = dialog.current;
     if (!node) return;
     if (shown && !node.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       node.showModal();
       closeButton.current?.focus();
       updateNoticeDialog();
@@ -189,6 +191,9 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
     return () => {
       if (node?.open) node.close();
       updateNoticeDialog();
+      // Desmontada, a janela já saiu do DOM e o navegador não devolve o foco: devolve a quem a abriu.
+      const back = opener.current;
+      if (back?.isConnected && (!document.activeElement || document.activeElement === document.body)) back.focus();
     };
   }, []);
   return (
