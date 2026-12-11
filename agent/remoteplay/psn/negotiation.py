@@ -241,7 +241,8 @@ async def open_control_candidates(client, token: str, peer: RemotePeer, platform
                 'sid': local_identity['sid'] if local_identity else secrets.randbelow(65535) + 1,
                 'peerSid': console_sid & 0xffff,
                 'skey': base64.b64encode(bytes(16)).decode(),
-                'natType': {'stable': 2, 'symmetric': 3, 'unknown': 0}[stun.nat_kind],
+                # PS4 mantém a oferta já validada; novos valores são exclusivos PS5.
+                'natType': {'stable': 2, 'symmetric': 3, 'unknown': 0}[stun.nat_kind] if platform == 'PS5' else 2,
                 'candidate': candidates, 'defaultRouteMacAddr': '',
                 'localPeerAddr': {'accountId': peer.session.account_id, 'platform': 'REMOTE_PLAY'},
                 'localHashedId': (local_identity['localHashedId'] if local_identity

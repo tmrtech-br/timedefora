@@ -199,7 +199,8 @@ def test_firewall_failure_never_exposes_output(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind, nat_type', [('stable', 2), ('symmetric', 3), ('unknown', 0)])
-async def test_offer_advertises_observed_nat_and_bound_interface(monkeypatch, kind, nat_type):
+@pytest.mark.parametrize('platform', ['PS4', 'PS5'])
+async def test_offer_advertises_observed_nat_and_bound_interface(monkeypatch, kind, nat_type, platform):
     from remoteplay.psn import negotiation as n
     sent = []
     udp = SimpleNamespace(local_address='192.0.2.10', local_port=5000)
@@ -215,10 +216,10 @@ async def test_offer_advertises_observed_nat_and_bound_interface(monkeypatch, ki
         'action': 'RESULT', 'reqId': sent[0]['reqId'], 'error': 0})
     peer = SimpleNamespace(session=SimpleNamespace(account_id='synthetic'), duid='synthetic')
     offer = SimpleNamespace(request={'connRequest': {'sid': 42}})
-    async with n.open_control_candidates(None, None, peer, 'PS5', notifications(), offer,
+    async with n.open_control_candidates(None, None, peer, platform, notifications(), offer,
                                          network=(udp, mappings)) as (selected, message):
         assert selected is udp
-        assert message['connRequest']['natType'] == nat_type
+        assert message['connRequest']['natType'] == (nat_type if platform == 'PS5' else 2)
         assert message['connRequest']['candidate'][1]['addr'] == udp.local_address
         assert message['connRequest']['candidate'][1]['port'] == udp.local_port
 

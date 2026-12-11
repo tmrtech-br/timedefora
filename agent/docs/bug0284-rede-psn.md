@@ -4,7 +4,8 @@ O agente compara respostas STUN de destinos distintos usando a mesma porta local
 Mudança no endereço ou porta externa indica mapeamento dependente do destino
 (indício de NAT simétrico). Um único destino, ou portas locais diferentes,
 é inconclusivo. Mapeamento estável não prova NAT aberto nem ausência de CGNAT.
-O campo `natType` anunciado é 3 para simétrico, 2 para estável e 0 para inconclusivo.
+R3: no PS5 o campo `natType` anunciado é 3 para simétrico, 2 para estável e
+0 para inconclusivo. PS4 mantém `natType=2` em todos os casos, como antes.
 
 R2: cada sessão PS5 começa pela origem escolhida pelo SO para internet
 (consulta UDP connect sem enviar datagrama). Se o resultado for estável/cone
@@ -54,17 +55,28 @@ baseada somente em ausência de resposta UDP.
 
 `agent/tests/test_bug0284_network.py` reproduziu `etapa=- motivo=-` antes da
 correção (5 falhas: uma de diagnóstico e quatro da classificação ausente).
-Após a correção: 98 testes passaram em 2,87 segundos; `git diff --check` limpo.
+Após a correção original: 98 testes passaram em 2,87 segundos.
+Após R1/R2/R3: 109 testes passaram em 1,87 segundo; `git diff --check` limpo.
+Antes de cada correção das ressalvas: R1 teve três falhas; R2 teve três falhas;
+R3 teve duas falhas (oferta PS4 simétrica/inconclusiva).
 Comando (PowerShell, ambiente isolado existente, sem instalar dependências):
 
 ```powershell
 $env:PYTHONPATH='agent'
-& E:/LocadoraOnline/_envs/agent-win313/Scripts/python.exe -m pytest -q agent/tests/test_bug0284_network.py agent/tests/test_ps5_native_pipeline.py agent/tests/test_identity_guard.py agent/tests/test_bug0084_psn_stage_log.py agent/tests/test_protocol_components.py agent/tests/test_ps5_native_logging.py --tb=short
+& E:/LocadoraOnline/_envs/agent-win313/Scripts/python.exe -m pytest -q agent/tests/test_bug0284_review.py agent/tests/test_bug0284_network.py agent/tests/test_ps5_native_pipeline.py agent/tests/test_identity_guard.py agent/tests/test_bug0084_psn_stage_log.py agent/tests/test_protocol_components.py agent/tests/test_ps5_native_logging.py --tb=short
 ```
 
 Os testes usam sockets/consultas simulados ou loopback, sem console
 físico, PSN real ou produção. Cobrem classificação, preferência, fallback,
 cancelamento, encerramento de sockets, oferta e privacidade dos diagnósticos.
+
+A consulta somente leitura do firewall foi medida localmente nesta sessão:
+retornou inconclusiva em aproximadamente 1,3 segundo, por acesso negado pelo
+Windows ao consultar filtros de porta. Não houve elevação, alteração de regras
+ou tentativa de contornar essa restrição. Isso não valida o resultado em um
+host com permissões suficientes; o timeout do subprocesso continua seis segundos
+e é independente do progresso da conexão. Os testes verificam consulta única,
+fluxo não bloqueante e ausência de publicação tardia após fim da sessão.
 
 QA manual pendente (somente com autorização do owner): Windows com perfis
 Private e Public, duas interfaces de saídas distintas, NAT simétrico/CGNAT
