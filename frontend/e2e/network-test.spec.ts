@@ -80,7 +80,7 @@ function makeReservation(status: 'pending_payment' | 'confirmed') {
 async function setupMocks(
   page: Page,
   mode: 'good' | 'poor' | 'inconclusive' | 'high_latency' | 'edge_fail' | 'slow_platform',
-  opts?: { mockDownload?: boolean; connectionPolicy?: boolean },
+  opts?: { mockDownload?: boolean; connectionPolicy?: boolean; stallPlatform?: boolean },
 ) {
   let savedTests = 0;
   const postedPayloads: Array<Record<string, unknown>> = [];
@@ -202,6 +202,8 @@ async function setupMocks(
       pingsInFlight++;
       try {
         if (mode === 'inconclusive') return await route.abort('failed');
+        // Segura a última etapa (tempo até a plataforma) para o teste ficar "em andamento".
+        if (opts?.stallPlatform) await new Promise((r) => setTimeout(r, 30_000));
         if (mode === 'poor') await new Promise((r) => setTimeout(r, 120));
         if (mode === 'slow_platform') await new Promise((r) => setTimeout(r, 200));
         return await route.fulfill({ status: 204 });
@@ -242,6 +244,14 @@ async function setupMocks(
   };
 }
 
+// MEL-0129: o resultado completo fica na janela "Teste de conexão"; o card mostra só o resumo.
+async function openNetTest(page: Page) {
+  await page.getByRole('button', { name: 'Abrir teste de conexão' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Teste de conexão' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
@@ -251,8 +261,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.goto(`/checkout/${RES_ID}`);
       await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
       await expect(page.getByText(/Ao pagar, você aceita/)).toBeVisible();
-      await page.getByText('Requisitos de conexão e pagamento').click();
+      await page.getByRole('button', { name: 'Requisitos de conexão e pagamento', exact: true }).click();
       await expect(page.getByText(/Download de 80 Mbps/)).toBeVisible();
+      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Pagar com Pix' }).click();
       await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
       expect(m.checkoutPayloads()).toEqual([{
@@ -269,6 +280,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+      await openNetTest(page);
       await expect(page.getByText(/Perda de pacotes: não medida/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Testar de novo' })).toBeVisible();
       expect(m.savedTests()).toBeGreaterThanOrEqual(1);
@@ -288,6 +300,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       expect(m.pingCount()).toBeGreaterThan(pingsAfterFirst);
       expect(m.downloadCount()).toBeGreaterThan(downloadsAfterFirst);
       expect(m.parallelMeasurement()).toBe(false);
+      await page.keyboard.press('Escape');
 
       const savedBeforeWaitingRoom = m.savedTests();
       const lastCheckoutPayload = m.postedPayloads().at(-1);
@@ -312,7 +325,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto', { timeout: 20_000 });
+      await openNetTest(page);
       await expect(page.getByText(/acima do recomendado/i).first()).toBeVisible();
+      await page.keyboard.press('Escape');
       await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
@@ -350,7 +365,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.goto(`/checkout/${RES_ID}`);
       await page.waitForLoadState('networkidle');
       await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
+      await openNetTest(page);
       await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
+      await page.keyboard.press('Escape');
 
       const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
       await expect(payBtn).toBeEnabled();
@@ -477,7 +494,9 @@ test.describe('exibição de piso quando capReached (sem rede real)', () => {
     const downloadMetric = page.locator('.net-test-metric').first();
     await expect(downloadMetric).toContainText('Download');
     await expect(downloadMetric).toContainText(/mais de \d+(?:\.\d+)? Mbps/);
+    await openNetTest(page);
     await expect(page.getByText(/o teste termina cedo para não gastar dados/i)).toBeVisible();
+    await page.keyboard.press('Escape');
 
     const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
     await expect(payBtn).toBeEnabled();
@@ -601,7 +620,9 @@ test.describe('MEL-0103: borda Cloudflare vs plataforma', () => {
     await page.goto(`/checkout/${RES_ID}`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Download ok · tempo de resposta alto', { timeout: 20_000 });
+    await openNetTest(page);
     await expect(page.locator('.net-test-alert')).toBeVisible();
+    await page.keyboard.press('Escape');
     const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
     await expect(payBtn).toBeEnabled();
     await payBtn.click();
@@ -615,7 +636,9 @@ test.describe('MEL-0103: borda Cloudflare vs plataforma', () => {
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.net-test .pill')).toHaveText('Teste inconclusivo');
     await expect(page.getByText('Abaixo do recomendado')).toHaveCount(0);
+    await openNetTest(page);
     await expect(page.getByText(/não significa que sua internet esteja ruim/i)).toBeVisible();
+    await page.keyboard.press('Escape');
     const payBtn = page.getByRole('button', { name: 'Pagar com Pix' });
     await expect(payBtn).toBeEnabled();
     await payBtn.click();
@@ -635,3 +658,96 @@ test.describe('MEL-0103: borda Cloudflare vs plataforma', () => {
     expect(m.checkoutCalls()).toBe(1);
   });
 });
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180 }, { width: 390, height: 844 }]) {
+  test.describe(`MEL-0129 janelas do checkout ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+    test('teste roda sozinho; botão abre, fecha e reabre a janela sem repetir a medição', async ({ page }) => {
+      const m = await setupMocks(page, 'good', { connectionPolicy: true });
+      await page.goto(`/checkout/${RES_ID}`);
+      const summary = page.getByTestId('net-summary');
+      await expect(summary).toContainText('Conexão ótima para jogar');
+      await expect(page.getByRole('dialog', { name: 'Teste de conexão' })).toBeHidden();
+      await expect(page.locator('details')).toHaveCount(0);
+      expect(await noSideScroll(page)).toBe(true);
+      const downloads = m.downloadCount();
+      expect(downloads).toBeGreaterThan(0);
+
+      const opener = page.getByRole('button', { name: 'Abrir teste de conexão' });
+      let dialog = await openNetTest(page);
+      await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+      await expect(dialog.getByRole('button', { name: 'Fechar' })).toBeFocused();
+      expect(await noSideScroll(page)).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(opener).toBeFocused();
+
+      dialog = await openNetTest(page);
+      await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+      expect(m.downloadCount()).toBe(downloads);
+
+      await dialog.getByRole('button', { name: 'Testar de novo' }).click();
+      await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+      expect(m.downloadCount()).toBeGreaterThan(downloads);
+      await dialog.getByRole('button', { name: 'Fechar' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(summary).toContainText('Conexão ótima para jogar');
+
+      await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      const consent = m.checkoutPayloads()[0].connection_consent as Record<string, unknown>;
+      expect(consent).toMatchObject({ accepted: true, version: 'MEL-0015-teste', connection_test: { status: 'good', source: 'checkout' } });
+    });
+
+    test('fechar a janela com o teste em andamento não aprova a conexão nem bloqueia o pagamento', async ({ page }) => {
+      const m = await setupMocks(page, 'good', { connectionPolicy: true, stallPlatform: true });
+      await page.goto(`/checkout/${RES_ID}`);
+      const dialog = await openNetTest(page);
+      await expect(dialog.getByText('Testando sua conexão')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Fechar' }).click();
+      await expect(page.getByTestId('net-summary')).toContainText('Testando sua conexão');
+
+      await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      expect(m.checkoutPayloads()).toEqual([{
+        method: 'pix', connection_consent: {
+          accepted: true, version: 'MEL-0015-teste', connection_test: { status: 'inconclusive', source: 'checkout' },
+        },
+      }]);
+    });
+
+    test('teste reprovado aparece no card e na janela, com confirmação antes de pagar', async ({ page }) => {
+      const m = await setupMocks(page, 'poor', { connectionPolicy: true });
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.getByTestId('net-summary')).toContainText('Download abaixo do recomendado');
+      const dialog = await openNetTest(page);
+      await expect(dialog.locator('.net-test .pill')).toHaveText('Abaixo do recomendado');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Pagar com Pix' }).click();
+      await expect(page.getByRole('dialog', { name: 'Conexão abaixo do recomendado' })).toBeVisible();
+      await page.getByRole('button', { name: 'Continuar mesmo assim' }).click();
+      await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
+      expect(m.checkoutCalls()).toBe(1);
+    });
+
+    test('minuta abre em janela própria, com texto justificado', async ({ page }) => {
+      await setupMocks(page, 'good', { connectionPolicy: true });
+      await page.goto(`/checkout/${RES_ID}`);
+      await expect(page.getByText(/Download de 80 Mbps/)).toHaveCount(0);
+      const opener = page.getByRole('button', { name: 'Requisitos de conexão e pagamento', exact: true });
+      await opener.click();
+      const dialog = page.getByRole('dialog', { name: 'Requisitos de conexão e pagamento' });
+      await expect(dialog).toBeVisible();
+      const paragraph = dialog.getByText(/Download de 80 Mbps/);
+      await expect(paragraph).toBeVisible();
+      expect(await paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe('justify');
+      expect(await noSideScroll(page)).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(opener).toBeFocused();
+    });
+  });
+}

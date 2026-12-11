@@ -3,13 +3,13 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, CreditCard, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, CreditCard, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
 import StatusPanel from '@/components/StatusPanel';
 import { useConfirm } from '@/components/admin/common';
-import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, ErrorBox, ModalShell, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { dateTime, duration, moneyWithCents, RESERVATION_STATUS } from '@/lib/format';
@@ -65,6 +65,8 @@ function Checkout() {
   const [err, setErr] = useState('');
   const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
   const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
+  // Só apresentação: abrir/fechar a janela não mexe no status nem no resultado do teste.
+  const [netOpen, setNetOpen] = useState(false);
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const features = useFeatures();
@@ -121,10 +123,13 @@ function Checkout() {
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível cancelar a reserva. Tente novamente.'); reload(); }
     finally { setBusy(false); }
   }
-  const testBox = (
-    <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
-      setNetStatus(status); setNetResult(result ?? null);
-    }} />
+  // O teste roda sozinho ao abrir o checkout: fica montado na janela fechada, sem repetir a medição ao reabrir.
+  const testWindow = (
+    <ModalShell title="Teste de conexão" open={netOpen} onClose={() => setNetOpen(false)} allowEscape compact>
+      <NetworkTest autoRun reservationId={r.id} source="checkout" variant="showcase" onStatusChange={(status, result) => {
+        setNetStatus(status); setNetResult(result ?? null);
+      }} />
+    </ModalShell>
   );
   return (
     <div className="stack" style={{ maxWidth: 1040 }}>
@@ -164,7 +169,11 @@ function Checkout() {
           <section className={`card ${styles.net}`} aria-labelledby="checkout-conexao">
             <h2 id="checkout-conexao" className={styles.cardTitle}>Teste de conexão</h2>
             <NetSummary status={netStatus} result={netResult} slow={slow} />
-            {testBox}
+            <div className={styles.netActions}>
+              <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setNetOpen(true)}>
+                <Activity size={17} aria-hidden />Abrir teste de conexão
+              </button>
+            </div>
             {r.connection_policy && <ConnectionTerms policy={r.connection_policy} />}
           </section>
           <section className={`card stack ${styles.total}`}>
@@ -188,6 +197,7 @@ function Checkout() {
           <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
         </div>
       </div>
+      {testWindow}
       {confirmation}
     </div>
   );

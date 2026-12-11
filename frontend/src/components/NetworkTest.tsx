@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, Wifi } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, RefreshCw, Wifi } from 'lucide-react';
 import { post } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { classifyDownload, summarizeEdgeLatency } from '@/lib/networkMeasure';
@@ -75,15 +75,59 @@ function stageFailure(stage: string, err: unknown): string {
   return `${stage}: ${detail}`;
 }
 
+type Stage = 'latency' | 'download' | 'platform';
+
+const STAGES: { id: Stage; label: string }[] = [
+  { id: 'latency', label: 'Tempo de resposta' },
+  { id: 'download', label: 'Download' },
+  { id: 'platform', label: 'Até a plataforma' },
+];
+
+/** Destaque da janela do checkout: sinal animado durante a medição e o veredito em seguida. */
+function NetHero({ status, stage, highLatency, children }: {
+  status: NetworkTestStatus; stage: Stage; highLatency: boolean; children?: React.ReactNode;
+}) {
+  const running = status === 'running';
+  const view = running ? { tone: 'run', Icon: Wifi, title: 'Testando sua conexão…' }
+    : status === 'good' && !highLatency ? { tone: 'ok', Icon: CheckCircle2, title: 'Pronta para jogar' }
+    : status === 'good' ? { tone: 'warn', Icon: AlertTriangle, title: 'Resposta acima do ideal' }
+    : status === 'poor' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download abaixo do ideal' }
+    : status === 'inconclusive' ? { tone: 'warn', Icon: HelpCircle, title: 'Não deu para concluir' }
+    : { tone: 'idle', Icon: Wifi, title: 'Vamos medir sua conexão' };
+  const current = STAGES.findIndex((s) => s.id === stage);
+  return (
+    <div className="net-hero" data-tone={view.tone} data-running={running || undefined}>
+      <div className="net-hero-signal" aria-hidden>
+        <span className="net-hero-wave" /><span className="net-hero-wave" /><span className="net-hero-wave" />
+        <span className="net-hero-core"><view.Icon size={30} strokeWidth={2.2} /></span>
+      </div>
+      <div className="net-hero-copy">
+        <strong className="net-hero-title">{view.title}</strong>
+        {running ? (
+          <ol className="net-hero-steps" aria-label="Etapas do teste">
+            {STAGES.map((s, i) => (
+              <li key={s.id} data-state={i < current ? 'done' : i === current ? 'current' : 'todo'}
+                aria-current={i === current ? 'step' : undefined}>{s.label}</li>
+            ))}
+          </ol>
+        ) : children}
+      </div>
+    </div>
+  );
+}
+
 export default function NetworkTest({
   autoRun = false,
   reservationId,
   source = 'waiting_room',
+  variant = 'default',
   onStatusChange,
 }: {
   autoRun?: boolean;
   reservationId?: string;
   source?: 'checkout' | 'waiting_room';
+  /** `showcase`: versão da janela do checkout, com destaque visual; a lógica e os textos são os mesmos. */
+  variant?: 'default' | 'showcase';
   onStatusChange?: (status: NetworkTestStatus, result?: NetworkTestResult | null) => void;
 }) {
   const features = useFeatures();
@@ -94,6 +138,7 @@ export default function NetworkTest({
   const [status, setStatus] = useState<NetworkTestStatus>('idle');
   const [result, setResult] = useState<NetworkTestResult | null>(null);
   const [saveWarning, setSaveWarning] = useState<string | null>(null);
+  const [stage, setStage] = useState<Stage>('latency');
   const autoStarted = useRef(false);
   const onStatusRef = useRef(onStatusChange);
   onStatusRef.current = onStatusChange;
@@ -119,6 +164,7 @@ export default function NetworkTest({
 
   const run = useCallback(async () => {
     setStatus('running');
+    setStage('latency');
     setSaveWarning(null);
     onStatusRef.current?.('running', null);
     let next: NetworkTestResult;
@@ -130,6 +176,7 @@ export default function NetworkTest({
     } catch (err) {
       edgeReason = stageFailure('Latência', err);
     }
+    setStage('download');
     try {
       let dl = await measureDownload();
       if (dl.capReached && (dl.elapsedFromFirstByteMs < EXTENDED_FAST_CAP_MS || classifyDownload(dl, minDownload) === 'inconclusive') && canRunExtendedDownload()) {
@@ -191,6 +238,7 @@ export default function NetworkTest({
         reason: [edgeReason, stageFailure('Download', err)].filter(Boolean).join(' '),
       };
     }
+    setStage('platform');
     next.platformRttMs = await measurePlatformLatency();
     writeCachedResult(next);
     setResult(next);
@@ -230,25 +278,29 @@ export default function NetworkTest({
           ? { tone: 'amber', text: 'Teste inconclusivo' }
           : null;
 
+  const showcase = variant === 'showcase';
+  const pillNode = pill && !busy ? <span className={`pill ${pill.tone}`}>{pill.text}</span> : null;
+  const metricTone = (ok: boolean | null) => (ok === null ? undefined : ok ? 'ok' : 'warn');
+
   return (
-    <div className="net-test">
+    <div className={`net-test${showcase ? ' net-test-showcase' : ''}`}>
       <div className="net-test-body" aria-live="polite">
-        {pill && !busy && (
-          <div className="net-test-head">
-            <span className={`pill ${pill.tone}`}>{pill.text}</span>
-          </div>
+        {showcase ? (
+          <NetHero status={status} stage={stage} highLatency={!!highLatency}>{pillNode}</NetHero>
+        ) : pillNode && (
+          <div className="net-test-head">{pillNode}</div>
         )}
         {result && !busy && (
           <div className="net-test-metrics small">
-            <div className="net-test-metric">
+            <div className="net-test-metric" data-tone={metricTone(result.mbps === null ? null : result.mbps >= minDownload)}>
               <span className="muted">Download</span>
               <b>{result.mbps === null ? 'Não medido' : result.capReached ? `mais de ${result.mbps} Mbps` : `${result.mbps} Mbps`}</b>
             </div>
-            <div className="net-test-metric">
+            <div className="net-test-metric" data-tone={metricTone(result.rttMs === null ? null : result.rttMs <= maxRtt)}>
               <span className="muted">Tempo de resposta</span>
               <b>{result.rttMs === null ? 'Não medido' : `${result.rttMs} ms`}</b>
             </div>
-            <div className="net-test-metric">
+            <div className="net-test-metric" data-tone={metricTone(result.jitterMs === null ? null : result.jitterMs <= maxJitter)}>
               <span className="muted">Variação</span>
               <b>{result.jitterMs === null ? 'Não medido' : `${result.jitterMs} ms`}</b>
             </div>

@@ -164,16 +164,30 @@ export function StatusPill({ status, map, tone }: { status: string; map?: Record
   return <span className={`pill ${t}`}>{map?.[status] || LABELS[status] || status}</span>;
 }
 
-export function ModalShell({ title, onClose, children, allowEscape = false, closeLabel = 'Fechar', closeButtonClassName = 'sm', showCloseButton = true, compact = false }: {
+export function ModalShell({ title, onClose, children, allowEscape = false, closeLabel = 'Fechar', closeButtonClassName = 'sm', showCloseButton = true, compact = false, open }: {
   title: string; onClose: () => void; children: React.ReactNode; allowEscape?: boolean; closeLabel?: string; closeButtonClassName?: string; showCloseButton?: boolean; compact?: boolean;
+  /** Controlado: o conteúdo continua montado (e o estado preservado) com a janela fechada. Sem `open`, abre ao montar. */
+  open?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const shown = open ?? true;
   useEffect(() => {
     const node = dialog.current;
-    node?.showModal();
-    updateNoticeDialog();
+    if (!node) return;
+    if (shown && !node.open) {
+      node.showModal();
+      closeButton.current?.focus();
+      updateNoticeDialog();
+    } else if (!shown && node.open) {
+      node.close();   // o navegador devolve o foco a quem abriu a janela
+      updateNoticeDialog();
+    }
+  }, [shown]);
+  useEffect(() => {
+    const node = dialog.current;
     return () => {
-      node?.close();
+      if (node?.open) node.close();
       updateNoticeDialog();
     };
   }, []);
@@ -185,7 +199,7 @@ export function ModalShell({ title, onClose, children, allowEscape = false, clos
     }}>
         <div className="spread" style={{ marginBottom: 12 }}>
           <h2 style={{ margin: 0 }}>{title}</h2>
-          {showCloseButton && <button type="button" className={`btn ${closeButtonClassName}`} onClick={onClose} autoFocus>{closeLabel}</button>}
+          {showCloseButton && <button ref={closeButton} type="button" className={`btn ${closeButtonClassName}`} onClick={onClose} autoFocus>{closeLabel}</button>}
         </div>
         {children}
     </dialog>
