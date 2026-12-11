@@ -255,60 +255,69 @@ def cmd_get_aud0017_hours(db_url: str, console_id: str) -> dict[str, Any]:
     }
 
 
+CLEAN_BUSINESS_TABLES = [
+    "owner_payouts",
+    "owner_settlements",
+    "owner_console_rates",
+    "owner_payout_destinations",
+    "service_incidents",
+    "refunds",
+    "payment_events",
+    "payments",
+    "webhook_events",
+    "queue_entries",
+    "reservation_holds",
+    "session_console_outages",
+    "session_events",
+    "session_input_tokens",
+    "session_connections",
+    "game_sessions",
+    "console_preparations",
+    "reservations",
+    "console_game_assignments",
+    "price_packages",
+    "game_platforms",
+    "games",
+    "console_operating_hours",
+    "console_connection_configs",
+    "console_profiles",
+    "consoles",
+    "psn_accounts",
+    "console_agents",
+    "mfa_factors",
+    "auth_sessions",
+    "role_assignments",
+    "notification_deliveries",
+    "notifications",
+    "notification_preferences",
+    "dev_mailbox",
+    "policy_acceptances",
+    "rate_limit_buckets",
+    "global_settings",
+    "users",
+    "audit_logs",
+]
+
+
+def _truncate_business_tables(safe_db: str) -> None:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(safe_db, autocommit=True, row_factory=dict_row) as conn:
+        verify_live_db(conn)
+        conn.execute("ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_no_update")
+        conn.execute("TRUNCATE " + ", ".join(CLEAN_BUSINESS_TABLES) + " RESTART IDENTITY CASCADE")
+        conn.execute("ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_no_update")
+
+
 def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
     safe_db = _bootstrap_env(db_url)
     _ensure_migrated_and_base_seed(safe_db)
     from app import seed
-    from app.core import security, timeutil
+    from app.core import timeutil
     from app.core.db import close_pool, insert, one, tx
-    import psycopg
-    from psycopg.rows import dict_row
 
-    # Clean business tables without dropping public schema so running QA uvicorn pool stays valid
-    clean_tables = [
-        "owner_payouts",
-        "owner_settlements",
-        "owner_console_rates",
-        "owner_payout_destinations",
-        "service_incidents",
-        "refunds",
-        "payment_events",
-        "payments",
-        "webhook_events",
-        "queue_entries",
-        "reservation_holds",
-        "session_events",
-        "session_input_tokens",
-        "session_connections",
-        "game_sessions",
-        "console_preparations",
-        "reservations",
-        "console_game_assignments",
-        "price_packages",
-        "game_platforms",
-        "games",
-        "console_operating_hours",
-        "console_connection_configs",
-        "consoles",
-        "console_agents",
-        "mfa_factors",
-        "auth_sessions",
-        "role_assignments",
-        "notification_deliveries",
-        "notifications",
-        "notification_preferences",
-        "dev_mailbox",
-        "policy_acceptances",
-        "rate_limit_buckets",
-        "global_settings",
-        "users",
-        "audit_logs",
-    ]
-    with psycopg.connect(safe_db, autocommit=True, row_factory=dict_row) as conn:
-        verify_live_db(conn)
-        conn.execute("ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_no_update")
-        conn.execute("TRUNCATE " + ", ".join(clean_tables) + " RESTART IDENTITY CASCADE")
-        conn.execute("ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_no_update")
+    _truncate_business_tables(safe_db)
 
     owner_pw = "QaOwner!2026"
     player_pw = "QaPlayer!2026"
@@ -425,6 +434,477 @@ def cmd_worker_tick(db_url: str, *, advance_minutes: int = 0) -> dict[str, Any]:
     return {"tick": True, "now": timeutil.now().isoformat()}
 
 
+def cmd_seed_mel0012(db_url: str) -> dict[str, Any]:
+    safe_db = _bootstrap_env(db_url)
+    _ensure_migrated_and_base_seed(safe_db)
+    from app import seed
+    from app.core import security, timeutil
+    from app.core.db import close_pool, insert, one, tx
+    from app.services import console_profiles as profiles, preparation, sessions
+
+    _truncate_business_tables(safe_db)
+    owner_pw = "QaOwner!2026"
+    player_pw = "QaPlayer!2026"
+    agent_token = "qa-agent-token-mel0012"
+    input_token = "qa-input-token-mel0012"
+
+    with tx() as conn:
+        seed.base(conn)
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('setup_minutes', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('join_bonus_seconds', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('screen_guard_enabled', 'true') ON CONFLICT (key) DO UPDATE SET value='true'")
+
+        owner = _ensure_user(conn, email="mel0012_owner@qa.local", username="mel0012_owner", password=owner_pw, roles=("client", "owner"))
+        _enroll_owner(conn, owner["id"])
+        player = _ensure_user(conn, email="mel0012_player@qa.local", username="mel0012_player", password=player_pw, roles=("client",))
+        admin = _ensure_user(conn, email="mel0012_admin@qa.local", username="mel0012_admin", password=owner_pw, roles=("client", "superadmin"))
+
+        plat = one(conn, "SELECT id FROM platforms WHERE code='PS5'")
+        n = timeutil.now()
+        agent = insert(
+            conn,
+            "console_agents",
+            {
+                "name": "qa-mel0012-agent",
+                "host_name": "qa-local",
+                "is_simulated": True,
+                "credential_hash": security.sha256(agent_token),
+                "status": "online",
+                "last_heartbeat_at": n,
+            },
+        )
+        console = insert(
+            conn,
+            "consoles",
+            {
+                "code": "QA-MEL0012",
+                "name": "PS5 Guard QA",
+                "platform_id": plat["id"],
+                "status": "online",
+                "agent_id": agent["id"],
+                "owner_user_id": owner["id"],
+                "owner_review_status": "approved",
+                "owner_approved_at": n,
+                "network_tested_at": n,
+                "network_download_mbps": 50,
+                "network_upload_mbps": 15,
+            },
+        )
+        insert(
+            conn,
+            "console_connection_configs",
+            {
+                "console_id": console["id"],
+                "method": "simulated",
+                "agent_id": agent["id"],
+                "connection_status": "online",
+                "video_validated_at": n,
+                "audio_validated_at": n,
+                "control_validated_at": n,
+                "heartbeat_validated_at": n,
+                "validated_at": n,
+            },
+        )
+        conn.execute("UPDATE consoles SET is_published=true WHERE id=%s", (console["id"],))
+        psn_acc = insert(
+            conn,
+            "psn_accounts",
+            {
+                "agent_id": agent["id"],
+                "owner_user_id": owner["id"],
+                "label": "QA PSN",
+                "account_id": "KgAAAAAAAAA=",
+                "status": "linked",
+            },
+        )
+        game = insert(
+            conn,
+            "games",
+            {"slug": "qa-guard-game", "title": "QA Guard Game", "status": "published", "is_demo": True, "min_minutes": 10, "max_minutes": 60},
+        )
+        insert(conn, "game_platforms", {"game_id": game["id"], "platform_id": plat["id"]})
+        insert(conn, "price_packages", {"name": "20 min", "minutes": 20, "price_cents": 2000})
+
+        start = (n - timedelta(minutes=1)).replace(second=0, microsecond=0)
+        end = start + timedelta(hours=6)
+        assign = insert(
+            conn,
+            "console_game_assignments",
+            {"console_id": console["id"], "game_id": game["id"], "starts_at": start, "ends_at": end},
+        )
+
+    with tx(owner["id"]) as conn:
+        prof = profiles.propose(conn, console["id"], str(owner["id"]), "Perfil QA Unico", psn_acc["id"], 0, "QA_PSN_UNICO")
+        prof = profiles.review(conn, console["id"], prof["id"], prof["version"], str(admin["id"]), "aprovar", name_unique_attested=True)
+
+    with tx() as conn:
+        res = insert(
+            conn,
+            "reservations",
+            {
+                "code": "RES-MEL12",
+                "user_id": player["id"],
+                "game_id": game["id"],
+                "console_id": console["id"],
+                "assignment_id": assign["id"],
+                "mode": "scheduled",
+                "minutes": 20,
+                "starts_at": n - timedelta(minutes=1),
+                "ends_at": n + timedelta(minutes=19),
+                "blocked_until": n + timedelta(minutes=19),
+                "price_cents": 2000,
+                "total_cents": 2000,
+                "status": "confirmed",
+            },
+        )
+        proof = {"status": "confirmado", "generation": 7, "profile_version": prof["version"], "at": n.isoformat()}
+        insert(
+            conn,
+            "console_preparations",
+            {
+                "reservation_id": res["id"],
+                "console_id": console["id"],
+                "status": "ready",
+                "ready_at": n,
+                "profile_check": json.dumps(proof),
+            },
+        )
+        sess = sessions.prepare_session(conn, res)
+        conn.execute(
+            "UPDATE game_sessions SET status='active', first_connected_at=%s WHERE id=%s",
+            (n, sess["id"]),
+        )
+        insert(
+            conn,
+            "session_input_tokens",
+            {
+                "session_id": sess["id"],
+                "user_id": player["id"],
+                "reservation_id": res["id"],
+                "console_id": console["id"],
+                "token_hash": security.sha256(input_token),
+                "expires_at": sess["contract_ends_at"],
+            },
+        )
+
+    close_pool()
+    return {
+        "player": {"email": player["email"], "password": player_pw},
+        "owner": {"email": owner["email"], "password": owner_pw},
+        "console_id": str(console["id"]),
+        "profile_id": str(prof["id"]),
+        "profile_version": prof["version"],
+        "reservation_id": str(res["id"]),
+        "session_id": str(sess["id"]),
+        "agent_token": agent_token,
+        "input_token": input_token,
+    }
+
+
+def cmd_mel0012_action(db_url: str, action: str, session_id: str, extra: str = "") -> dict[str, Any]:
+    safe_db = _bootstrap_env(db_url)
+    from app.core import security, timeutil
+    from app.core.db import all_, close_pool, one, tx
+    from app.services import console_profiles as profiles, profile_guard
+
+    if action == "inspect":
+        with tx() as conn:
+            s = one(conn, "SELECT * FROM game_sessions WHERE id=%s", (session_id,))
+            tokens = all_(conn, "SELECT revoked_at, revoke_reason FROM session_input_tokens WHERE session_id=%s ORDER BY created_at ASC", (session_id,))
+            audits = all_(conn, "SELECT action, record_id FROM audit_logs WHERE record_id=%s ORDER BY id ASC", (session_id,))
+            prof = one(
+                conn,
+                "SELECT *, version AS profile_version FROM console_profiles "
+                "WHERE physical_device_id=(SELECT physical_device_id FROM consoles WHERE id=%s) AND is_current",
+                (s["console_id"],),
+            ) if s else None
+        close_pool()
+        return {
+            "session": {
+                "status": s["status"],
+                "profile_guard_enabled": s["profile_guard_enabled"],
+                "profile_generation": s["profile_generation"],
+                "profile_interrupted_at": str(s["profile_interrupted_at"]) if s["profile_interrupted_at"] else None,
+                "uncredited_seconds": s["uncredited_seconds"],
+            }
+            if s
+            else None,
+            "tokens": [{"revoked": t["revoked_at"] is not None, "reason": t["revoke_reason"]} for t in tokens],
+            "audits": [dict(a) for a in audits],
+            "profile_target": profile_guard.profile_target(prof) if prof else None,
+        }
+
+    if action == "reconfirm":
+        with tx() as conn:
+            s = one(conn, "SELECT * FROM game_sessions WHERE id=%s", (session_id,))
+            prof = one(
+                conn,
+                "SELECT * FROM console_profiles WHERE physical_device_id=(SELECT physical_device_id FROM consoles WHERE id=%s) AND is_current",
+                (s["console_id"],),
+            )
+            n = timeutil.now()
+            new_gen = int(extra or (int(s["profile_generation"] or 7) + 1))
+            proof = {"status": "confirmado", "generation": new_gen, "profile_version": prof["version"], "at": n.isoformat()}
+            conn.execute(
+                "UPDATE console_preparations SET profile_check=%s::jsonb, ready_at=%s WHERE reservation_id=%s",
+                (json.dumps(proof), n, s["reservation_id"]),
+            )
+            conn.execute(
+                "UPDATE game_sessions SET profile_interrupted_at=NULL, profile_unavailable_since=NULL, "
+                "profile_generation=%s, profile_proof_at=%s WHERE id=%s",
+                (new_gen, n, session_id),
+            )
+            new_tok = f"qa-input-token-recovered-{new_gen}"
+            conn.execute(
+                "INSERT INTO session_input_tokens(session_id, user_id, reservation_id, console_id, token_hash, expires_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (s["id"], s["user_id"], s["reservation_id"], s["console_id"], security.sha256(new_tok), s["contract_ends_at"]),
+            )
+        close_pool()
+        return {"new_generation": new_gen, "new_input_token": new_tok}
+
+    if action == "propose_duplicate_name":
+        with tx() as conn:
+            s = one(conn, "SELECT * FROM game_sessions WHERE id=%s", (session_id,))
+            c = one(conn, "SELECT * FROM consoles WHERE id=%s", (s["console_id"],))
+            prof = one(
+                conn,
+                "SELECT * FROM console_profiles WHERE physical_device_id=(SELECT physical_device_id FROM consoles WHERE id=%s) AND is_current",
+                (s["console_id"],),
+            )
+            acc = one(conn, "SELECT * FROM psn_accounts WHERE owner_user_id=%s LIMIT 1", (c["owner_user_id"],))
+            new_prof = profiles.propose(conn, c["id"], str(c["owner_user_id"]), "Nome Duplicado", acc["id"], prof["version"], "QA_PSN_DUP")
+            target = profile_guard.profile_target({**new_prof, "profile_version": new_prof["version"]})
+        close_pool()
+        return {"new_version": new_prof["version"], "profile_target": target}
+
+    raise SystemExit(f"Unknown mel0012 action: {action}")
+
+
+def cmd_seed_bug0056(db_url: str, mode: str = "connecting") -> dict[str, Any]:
+    safe_db = _bootstrap_env(db_url)
+    _ensure_migrated_and_base_seed(safe_db)
+    from app import seed
+    from app.core import security, timeutil
+    from app.core.db import close_pool, insert, one, tx
+
+    _truncate_business_tables(safe_db)
+    owner_pw = "QaOwner!2026"
+    player_pw = "QaPlayer!2026"
+    input_token = "qa-input-token-bug0056"
+
+    with tx() as conn:
+        seed.base(conn)
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('setup_minutes', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('join_bonus_seconds', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+
+        owner = _ensure_user(conn, email="bug0056_owner@qa.local", username="bug0056_owner", password=owner_pw, roles=("client", "owner"))
+        _enroll_owner(conn, owner["id"])
+        player = _ensure_user(conn, email="bug0056_player@qa.local", username="bug0056_player", password=player_pw, roles=("client",))
+
+        plat = one(conn, "SELECT id FROM platforms WHERE code='PS5'")
+        n = timeutil.now()
+        agent = insert(
+            conn,
+            "console_agents",
+            {"name": "qa-bug0056-agent", "host_name": "qa-local", "is_simulated": True, "status": "online", "last_heartbeat_at": n},
+        )
+        console = insert(
+            conn,
+            "consoles",
+            {
+                "code": "QA-BUG0056",
+                "name": "PS5 Video QA",
+                "platform_id": plat["id"],
+                "status": "online",
+                "agent_id": agent["id"],
+                "owner_user_id": owner["id"],
+                "owner_review_status": "draft",
+                "owner_approved_at": None,
+            },
+        )
+        insert(
+            conn,
+            "console_connection_configs",
+            {
+                "console_id": console["id"],
+                "method": "simulated",
+                "agent_id": agent["id"],
+                "connection_status": "online",
+                "video_validated_at": n,
+                "audio_validated_at": n,
+                "control_validated_at": n,
+                "heartbeat_validated_at": n,
+                "validated_at": n,
+            },
+        )
+        game = insert(
+            conn,
+            "games",
+            {"slug": "qa-video-game", "title": "QA Video Game", "status": "published", "is_demo": True, "min_minutes": 10, "max_minutes": 60},
+        )
+        insert(conn, "game_platforms", {"game_id": game["id"], "platform_id": plat["id"]})
+        insert(conn, "price_packages", {"name": "30 min", "minutes": 30, "price_cents": 3000})
+
+        assign = insert(
+            conn,
+            "console_game_assignments",
+            {"console_id": console["id"], "game_id": game["id"], "starts_at": n - timedelta(minutes=10), "ends_at": n + timedelta(hours=6)},
+        )
+        res = insert(
+            conn,
+            "reservations",
+            {
+                "code": "RES-BUG56",
+                "user_id": player["id"],
+                "game_id": game["id"],
+                "console_id": console["id"],
+                "assignment_id": assign["id"],
+                "mode": "scheduled",
+                "minutes": 30,
+                "starts_at": n,
+                "ends_at": n + timedelta(minutes=30),
+                "blocked_until": n + timedelta(minutes=30),
+                "price_cents": 3000,
+                "total_cents": 3000,
+                "status": "confirmed",
+            },
+        )
+        insert(
+            conn,
+            "payments",
+            {
+                "reservation_id": res["id"],
+                "user_id": player["id"],
+                "provider": "simulated",
+                "method": "pix",
+                "amount_cents": 3000,
+                "status": "approved",
+                "approved_at": n,
+            },
+        )
+        down_since = n - timedelta(seconds=10) if mode == "connecting" else None
+        agent_video_at = down_since if mode == "connecting" else None
+        first_conn = None if mode == "connecting" else n - timedelta(minutes=5)
+        sess = insert(
+            conn,
+            "game_sessions",
+            {
+                "reservation_id": res["id"],
+                "user_id": player["id"],
+                "console_id": console["id"],
+                "adapter_method": "simulated",
+                "status": "active",
+                "input_device": "gamepad",
+                "contract_starts_at": n,
+                "contract_ends_at": n + timedelta(minutes=30),
+                "first_connected_at": first_conn,
+                "console_down_since": down_since,
+                "console_agent_video_at": agent_video_at,
+                "console_reconnect_deadline": (down_since + timedelta(seconds=120)) if down_since else None,
+                "console_video_generation": 1,
+            },
+        )
+        if down_since:
+            insert(
+                conn,
+                "session_console_outages",
+                {"session_id": sess["id"], "started_at": down_since},
+            )
+        insert(
+            conn,
+            "session_input_tokens",
+            {
+                "session_id": sess["id"],
+                "user_id": player["id"],
+                "reservation_id": res["id"],
+                "console_id": console["id"],
+                "token_hash": security.sha256(input_token),
+                "expires_at": n + timedelta(minutes=30),
+            },
+        )
+
+    close_pool()
+    return {
+        "owner": {"email": owner["email"], "password": owner_pw},
+        "player": {"email": player["email"], "password": player_pw},
+        "console_id": str(console["id"]),
+        "agent_id": str(agent["id"]),
+        "reservation_id": str(res["id"]),
+        "session_id": str(sess["id"]),
+        "input_token": input_token,
+        "video_generation": 1,
+    }
+
+
+def cmd_bug0056_action(db_url: str, action: str, session_id: str, extra: str = "") -> dict[str, Any]:
+    safe_db = _bootstrap_env(db_url)
+    from app.core import timeutil
+    from app.core.db import close_pool, one, tx
+    from app.services import console_reconnect, recovery, sessions
+
+    if action == "inspect":
+        with tx() as conn:
+            s = one(conn, "SELECT * FROM game_sessions WHERE id=%s", (session_id,))
+            r = one(conn, "SELECT * FROM reservations WHERE id=%s", (s["reservation_id"],)) if s else None
+            elig = recovery.eligibility(conn, r) if r else None
+        close_pool()
+        return {
+            "status": s["status"],
+            "end_reason": s["end_reason"],
+            "seconds_used": s["seconds_used"],
+            "uncredited_seconds": s["uncredited_seconds"],
+            "console_down_since": str(s["console_down_since"]) if s["console_down_since"] else None,
+            "console_video_generation": s["console_video_generation"],
+            "contract_ends_at": s["contract_ends_at"].isoformat(),
+            "recovery_eligible": bool(elig),
+            "recovery_minutes": elig["minutes"] if elig else 0,
+        }
+
+    if action == "drop_and_reconnect":
+        with tx() as conn:
+            s = one(conn, "SELECT * FROM game_sessions WHERE id=%s", (session_id,))
+            n = timeutil.now()
+            outage_start = n - timedelta(seconds=15)
+            new_gen = int(s["console_video_generation"] or 1) + 1
+            conn.execute(
+                "INSERT INTO session_console_outages(session_id, started_at) VALUES (%s, %s)",
+                (session_id, outage_start),
+            )
+            conn.execute(
+                "UPDATE game_sessions SET console_down_since=%s, console_agent_video_at=%s, "
+                "console_reconnect_deadline=%s, console_video_generation=%s WHERE id=%s",
+                (outage_start, n, outage_start + timedelta(seconds=120), new_gen, session_id),
+            )
+        close_pool()
+        return {"video_generation": new_gen}
+
+    if action == "expire_no_media":
+        seconds_past = int(extra or "125")
+        n = timeutil.now()
+        with tx() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET console_reconnect_deadline = %s, console_agent_video_at = NULL WHERE id=%s",
+                (n - timedelta(seconds=5), session_id),
+            )
+        sessions.resolve_console_outages(n + timedelta(seconds=seconds_past))
+        close_pool()
+        return cmd_bug0056_action(db_url, "inspect", session_id)
+
+    if action == "set_agent_restart_guard":
+        with tx() as conn:
+            s = one(conn, "SELECT * FROM game_sessions WHERE id=%s", (session_id,))
+            n = timeutil.now()
+            conn.execute(
+                "UPDATE game_sessions SET profile_guard_enabled=true, profile_generation=9, profile_version=1, profile_proof_at=%s WHERE id=%s",
+                (n, session_id),
+            )
+        close_pool()
+        return {"ok": True}
+
+    raise SystemExit(f"Unknown bug0056 action: {action}")
+
+
 def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_cents: int | None = None) -> dict[str, Any]:
     safe_db = _bootstrap_env(db_url)
     from app import worker
@@ -517,6 +997,14 @@ def main() -> None:
         import pyotp
         from app.core import timeutil
         res = {"code": pyotp.TOTP(sys.argv[2]).at(timeutil.now())}
+    elif cmd == "seed-mel0012":
+        res = cmd_seed_mel0012(db_url)
+    elif cmd == "mel0012-action":
+        res = cmd_mel0012_action(db_url, sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
+    elif cmd == "seed-bug0056":
+        res = cmd_seed_bug0056(db_url, sys.argv[2] if len(sys.argv) > 2 else "connecting")
+    elif cmd == "bug0056-action":
+        res = cmd_bug0056_action(db_url, sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
     else:
         raise SystemExit(f"Unknown command: {cmd}")
 
