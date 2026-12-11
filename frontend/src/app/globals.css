@@ -242,6 +242,12 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--purple); outline: none; box-shadow: 0 0 0 3px rgba(177, 60, 255, .2); }
 .field .err { color: #ff8f9a; font-size: 12px; }
 .field.invalid input, .field.invalid select { border-color: #ff5d6c; }
+/* BUG-258: o Safari do iOS dá zoom ao focar campo com menos de 16px e a página fica maior que a tela.
+   Só em tela de toque; `html` dá peso para vencer `.field input` e `select.btn` sem `!important`.
+   O zoom do usuário continua livre (sem maximum-scale). */
+@media (hover: none) and (pointer: coarse) {
+  html :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='button'], [type='submit'], [type='reset'], [type='image'], [type='hidden']), select, textarea) { font-size: 16px; }
+}
 .check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; }
 .check input { margin-top: 3px; width: 17px; height: 17px; accent-color: var(--purple); }
 /* Checkbox dentro de grade de campos: alinha com a linha dos inputs (42px), abaixo dos rótulos. */
