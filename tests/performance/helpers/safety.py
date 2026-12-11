@@ -100,6 +100,18 @@ RESERVED_FORBIDDEN_DB_NAMES = {
     "main",
     "locaplay",
 }
+FORBIDDEN_DB_SUBSTRINGS = (
+    "prod",
+    "production",
+    "staging",
+    "stage",
+    "stg",
+    "live",
+    "release",
+)
+_DISPOSABLE_DB_NAME_RE = re.compile(
+    r"^(?:(?:perf|test)(?:_[a-z0-9]+)*|[a-z0-9]+(?:_[a-z0-9]+)*_(?:perf|test))$"
+)
 
 DEFAULT_MAX_VUS = 20
 DEFAULT_MAX_RPS = 50.0
@@ -302,6 +314,22 @@ def _extract_db_fields(db_url: str) -> tuple[list[str], str, int, list[str]]:
     return hosts, dbname, port, services
 
 
+def _assert_disposable_db_name(dbname: str) -> None:
+    if not dbname or dbname in RESERVED_FORBIDDEN_DB_NAMES:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Nome do banco {dbname!r} reservado ou ausente."
+        )
+    if any(sub in dbname for sub in FORBIDDEN_DB_SUBSTRINGS):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Nome do banco {dbname!r} contém substring proibida de produção/staging."
+        )
+    if not _DISPOSABLE_DB_NAME_RE.fullmatch(dbname):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Nome do banco {dbname!r} deve seguir padrão descartável "
+            "(prefixo/sufixo 'perf_'/'_perf' ou 'test_'/'_test')."
+        )
+
+
 def assert_safe_database_url(db_url: str | None, *, check_dns: bool = True) -> str:
     """Abort immediately if database URL is missing, remote, forbidden, or not test/perf."""
     if not isinstance(db_url, str) or not db_url.strip():
@@ -327,14 +355,7 @@ def assert_safe_database_url(db_url: str | None, *, check_dns: bool = True) -> s
         if check_dns:
             assert_host_resolves_loopback(host, port)
 
-    if not dbname or dbname in RESERVED_FORBIDDEN_DB_NAMES:
-        raise SafetyError(
-            f"[BLOQUEADO POR SEGURANÇA] Nome do banco {dbname!r} reservado ou ausente."
-        )
-    if "test" not in dbname and "perf" not in dbname:
-        raise SafetyError(
-            f"[BLOQUEADO POR SEGURANÇA] Nome do banco {dbname!r} não contém 'test' ou 'perf'."
-        )
+    _assert_disposable_db_name(dbname)
     return candidate
 
 
@@ -445,11 +466,14 @@ def assert_safe_env_flags() -> None:
 
 
 def _validate_target_process(proc: psutil.Process) -> dict[str, Any]:
-    """Inspect a local target process (cmdline, cwd, environ) when accessible."""
+    """Fail-closed inspection of target process (cwd, cmdline, environ)."""
     try:
         cwd = proc.cwd()
-    except (psutil.AccessDenied, psutil.NoSuchProcess):
-        cwd = ""
+    except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Não foi possível inspecionar cwd do processo alvo PID={proc.pid} "
+            f"({type(exc).__name__})."
+        ) from exc
     if _is_production_directory(cwd):
         raise SafetyError(
             "[BLOQUEADO POR SEGURANÇA] Processo alvo está rodando no diretório de produção."
@@ -457,8 +481,11 @@ def _validate_target_process(proc: psutil.Process) -> dict[str, Any]:
 
     try:
         cmdline = proc.cmdline()
-    except (psutil.AccessDenied, psutil.NoSuchProcess):
-        cmdline = []
+    except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Não foi possível inspecionar cmdline do processo alvo PID={proc.pid} "
+            f"({type(exc).__name__})."
+        ) from exc
     for arg in cmdline:
         if _is_production_directory(arg) or _contains_forbidden_domain(arg):
             raise SafetyError(
@@ -467,17 +494,23 @@ def _validate_target_process(proc: psutil.Process) -> dict[str, Any]:
 
     try:
         proc_env = proc.environ()
-    except (psutil.AccessDenied, psutil.NoSuchProcess):
-        proc_env = None
+    except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Não foi possível inspecionar variáveis de ambiente do processo alvo "
+            f"PID={proc.pid} ({type(exc).__name__})."
+        ) from exc
 
-    if proc_env is not None:
-        _assert_safe_env_mapping(proc_env, context=f"processo alvo PID={proc.pid}")
-
-    return {"pid": proc.pid, "cwd": cwd, "inspected_env": proc_env is not None}
+    _assert_safe_env_mapping(proc_env, context=f"processo alvo PID={proc.pid}")
+    return {"pid": proc.pid, "cwd": cwd, "inspected_env": True}
 
 
-def verify_qa_process_identity(base_url: str, target_pid: int | None = None) -> dict[str, Any]:
-    """Verify current QA runner and local target process are NOT production instances."""
+def verify_qa_process_identity(
+    base_url: str,
+    target_pid: int | None = None,
+    *,
+    require_listener: bool = True,
+) -> dict[str, Any]:
+    """Verify current QA runner and local target process are NOT production instances (fail-closed)."""
     cwd = str(Path.cwd().resolve())
     if _is_production_directory(cwd) or _is_production_directory(str(Path(__file__).resolve())):
         raise SafetyError(
@@ -496,22 +529,35 @@ def verify_qa_process_identity(base_url: str, target_pid: int | None = None) -> 
                 f"[BLOQUEADO POR SEGURANÇA] target_pid={target_pid} não existe."
             ) from exc
         inspected = _validate_target_process(proc)
-    else:
+    elif require_listener:
         try:
             conns = psutil.net_connections(kind="inet")
-        except (psutil.AccessDenied, OSError):
-            conns = []
+        except (psutil.AccessDenied, OSError) as exc:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Falha ao listar listeners locais ({type(exc).__name__}); "
+                "identidade do processo alvo não pode ser verificada."
+            ) from exc
         seen_pids: set[int] = set()
         for c in conns:
             if c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == target_port:
                 pid = c.pid
-                if not pid or pid == os.getpid() or pid in seen_pids:
+                if not pid:
+                    raise SafetyError(
+                        f"[BLOQUEADO POR SEGURANÇA] Listener na porta {target_port} sem PID inspecionável."
+                    )
+                if pid in seen_pids:
                     continue
                 seen_pids.add(pid)
                 try:
                     inspected = _validate_target_process(psutil.Process(pid))
-                except psutil.NoSuchProcess:
-                    continue
+                except psutil.NoSuchProcess as exc:
+                    raise SafetyError(
+                        f"[BLOQUEADO POR SEGURANÇA] Processo listener PID={pid} encerrou durante inspeção."
+                    ) from exc
+        if inspected is None:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Nenhum listener local inspecionável encontrado na porta {target_port}."
+            )
 
     return {
         "qa_run_id": uuid.uuid4().hex[:12],
@@ -521,9 +567,10 @@ def verify_qa_process_identity(base_url: str, target_pid: int | None = None) -> 
     }
 
 
-def _safe_request_hook_sync(request: httpx.Request) -> None:
+def _safe_request_hook_sync(request: httpx.Request, *, check_dns: bool = True) -> None:
+    """Revalidate proxy, URL allowlist, DNS loopback (anti-rebinding), and Host header per request."""
     assert_no_external_proxy()
-    assert_safe_target_url(str(request.url), label="requisição HTTP", check_dns=False)
+    assert_safe_target_url(str(request.url), label="requisição HTTP", check_dns=check_dns)
     host_hdr = request.headers.get("host")
     if host_hdr:
         hdr_host = _normalize_host(host_hdr.split(":", 1)[0])
@@ -542,8 +589,18 @@ def _safe_response_hook_sync(response: httpx.Response) -> None:
         )
 
 
-async def _safe_request_hook_async(request: httpx.Request) -> None:
-    _safe_request_hook_sync(request)
+def _make_sync_request_hook(check_dns: bool):
+    def _hook(request: httpx.Request) -> None:
+        _safe_request_hook_sync(request, check_dns=check_dns)
+
+    return _hook
+
+
+def _make_async_request_hook(check_dns: bool):
+    async def _hook(request: httpx.Request) -> None:
+        _safe_request_hook_sync(request, check_dns=check_dns)
+
+    return _hook
 
 
 async def _safe_response_hook_async(response: httpx.Response) -> None:
@@ -557,8 +614,9 @@ def create_safe_sync_client(
     transport: httpx.BaseTransport | None = None,
     **kwargs: Any,
 ) -> httpx.Client:
-    """Create a sync httpx.Client locked to local URLs with redirects and env proxies disabled."""
-    safe_base = assert_safe_target_url(base_url, label="API", check_dns=transport is None)
+    """Create a sync httpx.Client locked to local URLs with redirects, proxies, and DNS rebinding blocked."""
+    check_dns = transport is None
+    safe_base = assert_safe_target_url(base_url, label="API", check_dns=check_dns)
     assert_no_external_proxy()
     return httpx.Client(
         base_url=safe_base,
@@ -566,7 +624,10 @@ def create_safe_sync_client(
         follow_redirects=False,
         trust_env=False,
         transport=transport,
-        event_hooks={"request": [_safe_request_hook_sync], "response": [_safe_response_hook_sync]},
+        event_hooks={
+            "request": [_make_sync_request_hook(check_dns)],
+            "response": [_safe_response_hook_sync],
+        },
         **kwargs,
     )
 
@@ -578,8 +639,9 @@ def create_safe_async_client(
     transport: httpx.AsyncBaseTransport | None = None,
     **kwargs: Any,
 ) -> httpx.AsyncClient:
-    """Create an async httpx.AsyncClient locked to local URLs with redirects and env proxies disabled."""
-    safe_base = assert_safe_target_url(base_url, label="API", check_dns=transport is None)
+    """Create an async httpx.AsyncClient locked to local URLs with redirects, proxies, and DNS rebinding blocked."""
+    check_dns = transport is None
+    safe_base = assert_safe_target_url(base_url, label="API", check_dns=check_dns)
     assert_no_external_proxy()
     return httpx.AsyncClient(
         base_url=safe_base,
@@ -587,7 +649,10 @@ def create_safe_async_client(
         follow_redirects=False,
         trust_env=False,
         transport=transport,
-        event_hooks={"request": [_safe_request_hook_async], "response": [_safe_response_hook_async]},
+        event_hooks={
+            "request": [_make_async_request_hook(check_dns)],
+            "response": [_safe_response_hook_async],
+        },
         **kwargs,
     )
 
@@ -672,10 +737,7 @@ def verify_live_database_identity(conn: Any) -> dict[str, str]:
         dbname = str(row[0] or "").lower()
         server_addr = row[1]
 
-    if not dbname or dbname in RESERVED_FORBIDDEN_DB_NAMES or ("test" not in dbname and "perf" not in dbname):
-        raise SafetyError(
-            f"[BLOQUEADO POR SEGURANÇA] Banco conectado {dbname!r} não é banco isolado de test/perf."
-        )
+    _assert_disposable_db_name(dbname)
     if server_addr:
         raw_ip = str(server_addr).split("/")[0].strip()
         try:
@@ -788,12 +850,54 @@ def assert_safe_load_limits(stages: list[dict[str, Any]], cfg: Any) -> dict[str,
     }
 
 
+def _enforce_low_default_ceilings(cfg: Any) -> dict[str, Any]:
+    """Enforce low default ceilings when no explicit stages are passed."""
+    _assert_positive_finite("max_vus_limit", cfg.max_vus_limit)
+    _assert_positive_finite("max_rps_limit", cfg.max_rps_limit)
+    _assert_positive_finite("max_duration_s_limit", cfg.max_duration_s_limit)
+    _assert_positive_finite("max_requests_limit", cfg.max_requests_limit)
+    _assert_positive_finite("max_vu_seconds_limit", cfg.max_vu_seconds_limit)
+    _assert_positive_finite("max_cost_brl_limit", cfg.max_cost_brl_limit, allow_zero=True)
+
+    checks = (
+        ("max_vus_limit", cfg.max_vus_limit, DEFAULT_MAX_VUS),
+        ("max_rps_limit", cfg.max_rps_limit, DEFAULT_MAX_RPS),
+        ("max_duration_s_limit", cfg.max_duration_s_limit, DEFAULT_MAX_DURATION_S),
+        ("max_requests_limit", cfg.max_requests_limit, DEFAULT_MAX_REQUESTS),
+        ("max_vu_seconds_limit", cfg.max_vu_seconds_limit, DEFAULT_MAX_VU_SECONDS),
+        ("max_cost_brl_limit", cfg.max_cost_brl_limit, DEFAULT_MAX_COST_BRL),
+    )
+    for name, val, default_cap in checks:
+        if float(val) > float(default_cap):
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] {name}={val} excede teto padrão baixo ({default_cap}) "
+                "com stages=None."
+            )
+    vus = min(int(cfg.max_vus_limit), DEFAULT_MAX_VUS)
+    rps = min(float(cfg.max_rps_limit), DEFAULT_MAX_RPS)
+    dur = min(
+        int(cfg.max_duration_s_limit),
+        max(1, int(cfg.max_vu_seconds_limit) // max(vus, 1)),
+        max(1, int(float(cfg.max_requests_limit) // max(rps, 1.0))),
+        30,
+    )
+    default_stages = [
+        {
+            "name": "default_low_guard",
+            "vus": vus,
+            "duration_s": dur,
+            "target_rps": rps,
+            "estimated_cost_brl": min(float(cfg.max_cost_brl_limit), DEFAULT_MAX_COST_BRL),
+        }
+    ]
+    return assert_safe_load_limits(default_stages, cfg)
+
+
 def assert_full_qa_safety(
     cfg: Any,
     stages: list[dict[str, Any]] | None = None,
     *,
     target_pid: int | None = None,
-    check_health: bool = True,
     health_transport: httpx.BaseTransport | None = None,
 ) -> dict[str, Any]:
     """Run the complete fail-closed QA isolation gate before generating any load."""
@@ -808,11 +912,17 @@ def assert_full_qa_safety(
     )
     safe_db = assert_safe_database_url(cfg.database_url, check_dns=health_transport is None)
 
-    limits_summary = assert_safe_load_limits(stages, cfg) if stages is not None else None
-    qa_identity = verify_qa_process_identity(safe_api, target_pid=target_pid)
-    health_data = (
-        verify_target_health(safe_api, transport=health_transport) if check_health else None
+    limits_summary = (
+        assert_safe_load_limits(stages, cfg)
+        if stages is not None
+        else _enforce_low_default_ceilings(cfg)
     )
+    qa_identity = verify_qa_process_identity(
+        safe_api,
+        target_pid=target_pid,
+        require_listener=(health_transport is None),
+    )
+    health_data = verify_target_health(safe_api, transport=health_transport)
 
     return {
         "base_url": redact_url_secrets(safe_api),

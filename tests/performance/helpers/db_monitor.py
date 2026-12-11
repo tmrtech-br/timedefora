@@ -5,9 +5,6 @@ import statistics
 import time
 from typing import Any
 
-import psycopg
-from psycopg.rows import dict_row
-
 from .safety import assert_safe_database_url, verify_live_database_identity
 
 
@@ -19,6 +16,9 @@ class DbMonitor:
         self._identity_verified = False
 
     def sample_once(self) -> dict[str, Any]:
+        import psycopg
+        from psycopg.rows import dict_row
+
         with psycopg.connect(
             self.database_url,
             row_factory=dict_row,

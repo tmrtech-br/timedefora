@@ -253,7 +253,7 @@ def test_live_db_identity_rejects_remote_server_or_prod_dbname() -> None:
     with pytest.raises(SafetyError, match="remoto"):
         verify_live_database_identity(FakeConn(("locaplay_perf_test", "52.10.20.30/32")))
 
-    with pytest.raises(SafetyError, match="isolado"):
+    with pytest.raises(SafetyError, match="reservado|descartável"):
         verify_live_database_identity(FakeConn(("locaplay", "127.0.0.1/32")))
 
 
@@ -594,3 +594,149 @@ def test_secrets_are_redacted_in_errors_and_helpers() -> None:
     with pytest.raises(SafetyError) as url_exc:
         assert_safe_target_url(f"https://api.timedefora.com.br/?token={secret_tok}", check_dns=False)
     assert secret_tok not in str(url_exc.value)
+
+
+# ---------------------------------------------------------------------------
+# 10. R1-R4: falhar fechado em processo não inspecionável, stages=None, DB estrito e DNS rebinding
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("deny_method", ["environ", "cwd", "cmdline"])
+def test_r1_uninspectable_target_process_fails_closed(
+    clean_qa_env: dict[str, str], monkeypatch: pytest.MonkeyPatch, deny_method: str
+) -> None:
+    class DeniedProc:
+        pid = 42424
+
+        def cwd(self) -> str:
+            if deny_method == "cwd":
+                raise psutil.AccessDenied(self.pid)
+            return r"E:\LocadoraOnline\_worktrees\AGY-QA-PERFORMANCE"
+
+        def cmdline(self) -> list[str]:
+            if deny_method == "cmdline":
+                raise psutil.AccessDenied(self.pid)
+            return ["python", "-m", "uvicorn", "app.main:app"]
+
+        def environ(self) -> dict[str, str]:
+            if deny_method == "environ":
+                raise psutil.AccessDenied(self.pid)
+            return {
+                "APP_ENV": "development",
+                "PAYMENT_PROVIDER": "simulated",
+                "EMAIL_PROVIDER": "dev",
+                "DATABASE_URL": SAFE_ENV["PERF_DATABASE_URL"],
+            }
+
+    monkeypatch.setattr(psutil, "Process", lambda pid: DeniedProc())
+    with pytest.raises(SafetyError):
+        verify_qa_process_identity("http://127.0.0.1:8019", target_pid=42424)
+
+
+def test_r1_missing_listener_or_net_connections_denied_fails_closed(
+    clean_qa_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(psutil, "net_connections", lambda kind="inet": [])
+    with pytest.raises(SafetyError, match="listener"):
+        verify_qa_process_identity("http://127.0.0.1:8019")
+
+    def deny_conns(kind="inet"):
+        raise psutil.AccessDenied(0)
+
+    monkeypatch.setattr(psutil, "net_connections", deny_conns)
+    with pytest.raises(SafetyError):
+        verify_qa_process_identity("http://127.0.0.1:8019")
+
+
+def test_r2_stages_none_enforces_low_default_limits(clean_qa_env: dict[str, str]) -> None:
+    res = assert_full_qa_safety(
+        PerfConfig(),
+        stages=None,
+        health_transport=_ok_health_transport(),
+    )
+    assert res["limits"] is not None
+    assert res["limits"]["peak_vus"] <= 20
+
+    with pytest.raises(SafetyError):
+        assert_full_qa_safety(
+            PerfConfig(max_vus_limit=500),
+            stages=None,
+            health_transport=_ok_health_transport(),
+        )
+
+    with pytest.raises(SafetyError):
+        assert_full_qa_safety(
+            PerfConfig(max_duration_s_limit=3600),
+            stages=None,
+            health_transport=_ok_health_transport(),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_db",
+    [
+        "postgresql://postgres@127.0.0.1:5439/prod_test",
+        "postgresql://postgres@127.0.0.1:5439/test_prod",
+        "postgresql://postgres@127.0.0.1:5439/production_perf",
+        "postgresql://postgres@127.0.0.1:5439/live_test",
+        "postgresql://postgres@127.0.0.1:5439/staging_perf",
+        "postgresql://postgres@127.0.0.1:5439/mytestapp",
+    ],
+)
+def test_r3_strict_disposable_db_naming_blocks_prod_substrings(bad_db: str) -> None:
+    with pytest.raises(SafetyError):
+        assert_safe_database_url(bad_db, check_dns=False)
+
+    class FakeCursor:
+        def __init__(self, row):
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class FakeConn:
+        def __init__(self, row):
+            self._row = row
+
+        def execute(self, _sql: str):
+            return FakeCursor(self._row)
+
+    dbname = bad_db.rsplit("/", 1)[-1]
+    with pytest.raises(SafetyError):
+        verify_live_database_identity(FakeConn((dbname, "127.0.0.1/32")))
+
+
+@pytest.mark.parametrize(
+    "good_db",
+    [
+        "postgresql://postgres@127.0.0.1:5439/locaplay_perf_test",
+        "postgresql://postgres@127.0.0.1:5439/locaplay_test",
+        "postgresql://postgres@127.0.0.1:5439/perf_qa",
+        "postgresql://postgres@127.0.0.1:5439/test_db",
+    ],
+)
+def test_r3_strict_disposable_db_allows_valid_names(good_db: str) -> None:
+    assert assert_safe_database_url(good_db, check_dns=False) == good_db
+
+
+def test_r4_dns_rebinding_detected_on_request_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def rebinding_getaddrinfo(host: str, port: int, *args: Any, **kwargs: Any):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("54.1.2.3", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", rebinding_getaddrinfo)
+    with safety.create_safe_sync_client("http://localhost:8019") as client:
+        with pytest.raises(SafetyError, match="não loopback"):
+            client.get("/catalog/home")
+
+    calls = 0
+
+    async def attempt_async() -> None:
+        async with create_safe_async_client("http://localhost:8019") as client:
+            await client.get("/catalog/home")
+
+    with pytest.raises(SafetyError, match="não loopback"):
+        asyncio.run(attempt_async())

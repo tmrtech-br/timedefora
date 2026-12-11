@@ -325,7 +325,7 @@ async def run_stage(
             cfg,
             stages=[stage_spec],
             target_pid=target_pid,
-            check_health=transport is None,
+            health_transport=transport,
         )
 
     stats: dict[str, EndpointStats] = defaultdict(EndpointStats)
@@ -450,7 +450,6 @@ async def run_suite(
         cfg,
         stages=stages,
         target_pid=target_pid,
-        check_health=True,
         health_transport=health_transport,
     )
 

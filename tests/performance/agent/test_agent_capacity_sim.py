@@ -14,13 +14,18 @@ import sys
 import time
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import av
-import numpy as np
 import psutil
-from aiortc import MediaStreamTrack, RTCPeerConnection
-from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+
+if TYPE_CHECKING:
+    import av
+    from aiortc import MediaStreamTrack as _BaseMediaStreamTrack
+else:
+    try:
+        from aiortc import MediaStreamTrack as _BaseMediaStreamTrack
+    except ImportError:
+        _BaseMediaStreamTrack = object
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 AGENT_DIR = REPO_ROOT / "agent"
@@ -28,7 +33,10 @@ PERF_DIR = REPO_ROOT / "tests" / "performance"
 sys.path.insert(0, str(AGENT_DIR))
 sys.path.insert(0, str(PERF_DIR))
 
-from consoleagent.video_encoder import encoder_for  # noqa: E402
+def _load_encoder_for():
+    from consoleagent.video_encoder import encoder_for
+
+    return encoder_for
 from config.settings import PerfConfig  # noqa: E402
 from helpers.charts import write_bar_line_svg  # noqa: E402
 from helpers.metrics import percentile  # noqa: E402
@@ -36,10 +44,13 @@ from helpers.safety import SafetyError, assert_perf_opt_in, sanitize_message  # 
 from helpers.sys_monitor import sample_nvidia_smi  # noqa: E402
 
 
-class SyntheticPs5VideoTrack(MediaStreamTrack):
+class SyntheticPs5VideoTrack(_BaseMediaStreamTrack):
     kind = "video"
 
     def __init__(self, width: int = 1280, height: int = 720, fps: int = 30) -> None:
+        import av
+        import numpy as np
+
         super().__init__()
         self.width = width
         self.height = height
@@ -72,6 +83,10 @@ async def _run_simulated_session(
     bitrate_kbps: int,
     hardware: str | None,
 ) -> dict[str, Any]:
+    from aiortc import RTCPeerConnection
+    from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+
+    encoder_for = _load_encoder_for()
     codec = RTCRtpCodecParameters(mimeType="video/H264", clockRate=90000)
     enc = encoder_for(codec, bitrate_kbps, preset="veryfast", hardware=hardware)
 

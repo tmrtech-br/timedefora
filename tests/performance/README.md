@@ -27,11 +27,12 @@ tests/performance/
 Todos os executores bloqueiam por padrão e abortam imediatamente antes de gerar qualquer carga se:
 - `PERF_QA_OPT_IN` não for explicitamente `1`.
 - `PERF_BASE_URL`, `PERF_FRONTEND_URL`/`FRONTEND_URL` ou `PERF_DATABASE_URL` estiverem ausentes ou não forem estritamente locais (`127.0.0.1`, `localhost`, `::1`, ou DNS resolvendo para IP não loopback).
-- `PERF_DATABASE_URL` (ou `DATABASE_URL`) não contiver `test` ou `perf`, ou apontar para domínio proibido (`timedefora.com.br`, `*.supabase.co`, `*.pooler.supabase.com`).
+- `PERF_DATABASE_URL` (ou `DATABASE_URL`) não seguir o padrão descartável estrito (`perf_`/`_perf` ou `test_`/`_test`, sem substrings `prod`/`production`/`staging`/`live`), ou apontar para domínio proibido (`timedefora.com.br`, `*.supabase.co`, `*.pooler.supabase.com`).
 - `APP_ENV` (obrigatório; `development`/`test`/`qa`/`local`), `PAYMENT_PROVIDER` (obrigatório: `simulated`) ou `EMAIL_PROVIDER` (obrigatório: `dev`) estiverem ausentes ou inválidos.
 - Houver credenciais reais (`MP_ACCESS_TOKEN`, `RESEND_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, etc.), variáveis de proxy (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) ou redirect HTTP (`3xx`).
-- O endpoint `/health` do alvo não confirmar `status="ok"`, `database=true`, `env != production/staging`, `payment_provider="simulated"` e `email_provider="dev"`.
-- Os limites padrão baixos (`PERF_MAX_VUS=20`, `PERF_MAX_RPS=50`, `PERF_MAX_DURATION_S=120`, `PERF_MAX_REQUESTS=2000`, `PERF_MAX_VU_SECONDS=1200`, `PERF_MAX_COST_BRL=0.0`) forem excedidos.
+- O processo alvo na porta configurada não for local/inspecionável (falha fechada em `AccessDenied` ou ausência de listener) ou `/health` não confirmar `status="ok"`, `database=true`, `env != production/staging`, `payment_provider="simulated"` e `email_provider="dev"`.
+- A resolução DNS (`getaddrinfo`) é revalidada para loopback antes de cada requisição HTTP real (`transport=None`), mitigando DNS rebinding além da allowlist literal (`127.0.0.1`, `localhost`, `::1`).
+- Os limites padrão baixos (`PERF_MAX_VUS=20`, `PERF_MAX_RPS=50`, `PERF_MAX_DURATION_S=120`, `PERF_MAX_REQUESTS=2000`, `PERF_MAX_VU_SECONDS=1200`, `PERF_MAX_COST_BRL=0.0`) forem excedidos (inclusive quando `stages=None`).
 
 ## Validação dos guardas (sem gerar carga)
 

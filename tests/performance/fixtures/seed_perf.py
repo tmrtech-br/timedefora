@@ -9,8 +9,7 @@ import os
 import sys
 from datetime import timedelta
 from pathlib import Path
-
-import psycopg
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_DIR = REPO_ROOT / "backend"
@@ -40,6 +39,7 @@ def seed_performance_db(db_url: str | None, user_count: int = 50) -> dict:
     os.environ.setdefault("DELETION_EMAIL_HMAC_KEYS", '{"v1":"perf-deletion-key-isolated-000001"}')
     os.environ.setdefault("RUN_WORKER", "false")
 
+    import psycopg  # noqa: E402
     from app import migrate, seed  # noqa: E402
     from app.core import security, timeutil  # noqa: E402
     from app.core.db import close_pool, insert, one, tx  # noqa: E402
