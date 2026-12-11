@@ -9,9 +9,21 @@ const path = require('node:path');
 const css = (name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'app', name), 'utf8');
 
 function rule(source, selector) {
-  const i = source.indexOf(selector + ' {');
-  assert.notEqual(i, -1, `regra ausente: ${selector}`);
+  // Só a regra que começa a linha com o seletor: "html, body {" não pode passar por "body {".
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`^${escaped} \\{`, 'm').exec(source);
+  assert.ok(match, `regra ausente: ${selector}`);
+  const i = match.index;
   return source.slice(i, source.indexOf('}', i));
+}
+
+// A declaração com 100vh vem antes: navegador sem dvh fica com ela; com dvh, a segunda vence.
+function assertFallbackOrder(declarations, sel) {
+  const vh = declarations.indexOf('100vh');
+  const dvh = declarations.indexOf('100dvh');
+  assert.notEqual(vh, -1, `${sel} sem 100vh de reserva`);
+  assert.notEqual(dvh, -1, `${sel} usa 100vh sem 100dvh`);
+  assert.ok(vh < dvh, `${sel}: 100dvh precisa vir depois de 100vh, senão a reserva anula o dvh`);
 }
 
 test('BUG-258: em tela de toque os campos de texto têm pelo menos 16px (sem zoom automático do iOS)', () => {
@@ -28,8 +40,7 @@ test('BUG-258: alturas de tela usam a área visível (dvh) com 100vh só como re
   const g = css('globals.css');
   for (const sel of ['body', '.shell', '.sidebar', '.modal']) {
     const r = rule(g, sel);
-    if (/100vh/.test(r)) assert.match(r, /100dvh/, `${sel} usa 100vh sem 100dvh`);
+    if (/100vh/.test(r)) assertFallbackOrder(r, sel);
   }
-  const toc = rule(css('public.css'), '.legal-toc');
-  assert.match(toc, /100dvh/, '.legal-toc usa 100vh sem 100dvh');
+  assertFallbackOrder(rule(css('public.css'), '.legal-toc'), '.legal-toc');
 });
