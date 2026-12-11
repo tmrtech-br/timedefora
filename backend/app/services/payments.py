@@ -109,6 +109,13 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:
     maintenance.lock(conn, shared=True)
+    # O cancelamento trava a reserva antes de atualizar seus pagamentos.
+    reservation = conn.execute(
+        'select r.id from payments p join reservations r on r.id=p.reservation_id '
+        'where p.id=%s for update of r', (payment_id,),
+    ).fetchone()
+    if not reservation:
+        raise not_found('Pagamento não encontrado.')
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
     if not p:
         raise not_found('Pagamento não encontrado.')
@@ -142,7 +149,6 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
                              dedupe=f"profile-payment-resolution:{p['id']}", link='/sessoes')
         audit_event(conn, 'payment.profile_resolution_required', 'payments', p['id'])
     elif new_status == 'approved':
-        conn.execute('select id from reservations where id=%s for update', (r['id'],))
         duplicate = conn.execute(
             "select 1 from payments where reservation_id=%s and status='approved' and id<>%s limit 1",
             (r['id'], p['id']),
