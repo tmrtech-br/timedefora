@@ -6,6 +6,7 @@ import { Alert, ErrorBox, Field, Loading } from '@/components/ui';
 import { toast } from '@/components/Toaster';
 import { get, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
+import { useFeaturesState } from '@/lib/features';
 import { dateTime, money } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
 import OwnerReviewPanel from '@/components/OwnerReviewPanel';
@@ -145,7 +146,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   draftKey: string; startAt?: number; reload: () => Promise<void>; reloadAccounts: () => Promise<void>;
   onSave: (id: string, draft: RegistrationDraft, migrateFrom?: string) => boolean; onClose: () => void; onSupport: () => void;
 }) {
-  const featureState = useApi<{ ps5_psn_enabled?: boolean }>('/features', 60000);
+  const featureState = useFeaturesState();
   const features = featureState.data;
   const accountFirst = features?.ps5_psn_enabled === true;
   const steps = accountFirst ? [STEPS[0], STEPS[2], STEPS[1], ...STEPS.slice(3)] : STEPS;
