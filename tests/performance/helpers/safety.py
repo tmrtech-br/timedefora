@@ -121,6 +121,14 @@ DEFAULT_MAX_VU_SECONDS = 1200
 DEFAULT_MAX_COST_BRL = 0.0
 DEFAULT_MAX_AGENT_SESSIONS = 2
 
+# Independent hard ceilings: never expandable by CLI flags or env overrides.
+ABSOLUTE_MAX_VUS = 500
+ABSOLUTE_MAX_RPS = 500.0
+ABSOLUTE_MAX_DURATION_S = 14400
+ABSOLUTE_MAX_REQUESTS = 500_000
+ABSOLUTE_MAX_VU_SECONDS = 2_000_000
+ABSOLUTE_MAX_COST_BRL = 0.0
+
 _CONNINFO_SECRET_RE = re.compile(r"(?i)\b(password|pass|token|secret|apikey|api_key|key)=([^\s]+)")
 _QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:password|pass|token|secret|apikey|api_key|key)=)([^&\s]+)")
 _BEARER_RE = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._\-+/=]+")
@@ -763,17 +771,64 @@ def _assert_positive_finite(name: str, val: float | int, *, allow_zero: bool = F
         raise SafetyError(f"[BLOQUEADO POR SEGURANÇA] Limite {name} deve ser maior que zero.")
 
 
+def assert_valid_cli_params(
+    *,
+    vus: int | None = None,
+    duration_s: int | None = None,
+    scale: float | None = None,
+    think_ms: int | None = None,
+    max_rps: float | None = None,
+    cfg: Any = None,
+) -> None:
+    """Validate CLI parameters before stage generation without expanding configured ceilings."""
+    if vus is not None:
+        _assert_positive_finite("VUs (CLI)", vus)
+        if not isinstance(vus, int):
+            raise SafetyError("[BLOQUEADO POR SEGURANÇA] VUs (CLI) deve ser inteiro positivo.")
+    if duration_s is not None:
+        _assert_positive_finite("duração (CLI)", duration_s)
+        if not isinstance(duration_s, int):
+            raise SafetyError("[BLOQUEADO POR SEGURANÇA] Duração (CLI) deve ser inteiro positivo.")
+        if cfg is not None and duration_s > cfg.max_duration_s_limit:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Duração solicitada ({duration_s}s) excede o teto ({cfg.max_duration_s_limit}s)."
+            )
+    if scale is not None:
+        _assert_positive_finite("scale (CLI)", scale)
+    if think_ms is not None:
+        _assert_positive_finite("think_ms (CLI)", think_ms, allow_zero=True)
+    if max_rps is not None:
+        _assert_positive_finite("max_rps (CLI)", max_rps)
+        if cfg is not None and float(max_rps) > float(cfg.max_rps_limit):
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] RPS máximo solicitado ({max_rps}) excede o teto ({cfg.max_rps_limit})."
+            )
+
+
+def _assert_configured_ceilings(cfg: Any) -> None:
+    """Validate configured ceilings are finite, positive, and within independent absolute caps."""
+    checks = (
+        ("max_vus_limit", cfg.max_vus_limit, ABSOLUTE_MAX_VUS, False),
+        ("max_rps_limit", cfg.max_rps_limit, ABSOLUTE_MAX_RPS, False),
+        ("max_duration_s_limit", cfg.max_duration_s_limit, ABSOLUTE_MAX_DURATION_S, False),
+        ("max_requests_limit", cfg.max_requests_limit, ABSOLUTE_MAX_REQUESTS, False),
+        ("max_vu_seconds_limit", cfg.max_vu_seconds_limit, ABSOLUTE_MAX_VU_SECONDS, False),
+        ("max_cost_brl_limit", cfg.max_cost_brl_limit, ABSOLUTE_MAX_COST_BRL, True),
+    )
+    for name, val, abs_cap, allow_zero in checks:
+        _assert_positive_finite(name, val, allow_zero=allow_zero)
+        if float(val) > float(abs_cap):
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Limite {name}={val} excede o teto absoluto ({abs_cap})."
+            )
+
+
 def assert_safe_load_limits(stages: list[dict[str, Any]], cfg: Any) -> dict[str, Any]:
     """Enforce VUs, RPS, duration, requests, VU-seconds, and cost ceilings before any load runs."""
     if not stages:
         raise SafetyError("[BLOQUEADO POR SEGURANÇA] Nenhum estágio de carga informado.")
 
-    _assert_positive_finite("max_vus_limit", cfg.max_vus_limit)
-    _assert_positive_finite("max_rps_limit", cfg.max_rps_limit)
-    _assert_positive_finite("max_duration_s_limit", cfg.max_duration_s_limit)
-    _assert_positive_finite("max_requests_limit", cfg.max_requests_limit)
-    _assert_positive_finite("max_vu_seconds_limit", cfg.max_vu_seconds_limit)
-    _assert_positive_finite("max_cost_brl_limit", cfg.max_cost_brl_limit, allow_zero=True)
+    _assert_configured_ceilings(cfg)
 
     total_duration_s = 0
     total_vu_seconds = 0

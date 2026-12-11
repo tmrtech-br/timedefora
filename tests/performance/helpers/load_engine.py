@@ -1,25 +1,35 @@
 """Async HTTP load, stress, spike, and soak engine for isolated QA environments."""
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import random
 import signal
+import sys
 import time
 from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import httpx
 
 from config.settings import PerfConfig
 from helpers.charts import write_bar_line_svg
 from helpers.db_monitor import DbMonitor
-from helpers.metrics import EndpointStats, aggregate_stage
+from helpers.metrics import (
+    EXIT_INTERRUPTED,
+    EXIT_SAFETY_BLOCKED,
+    EndpointStats,
+    aggregate_stage,
+    evaluate_suite_report,
+    format_evaluation_summary,
+)
 from helpers.safety import (
     SafetyError,
     assert_full_qa_safety,
+    assert_safe_load_limits,
     create_safe_async_client,
     redact_url_secrets,
     sanitize_message,
@@ -315,11 +325,14 @@ async def run_stage(
     auth_sessions: list[dict[str, Any]],
     target_pid: int | None = None,
     *,
+    target_rps: float | None = None,
     stop_event: asyncio.Event | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     _preflight_done: bool = False,
 ) -> dict[str, Any]:
-    stage_spec = {"name": stage_name, "vus": vus, "duration_s": duration_s}
+    stage_spec: dict[str, Any] = {"name": stage_name, "vus": vus, "duration_s": duration_s}
+    if target_rps is not None:
+        stage_spec["target_rps"] = target_rps
     if not _preflight_done:
         assert_full_qa_safety(
             cfg,
@@ -332,8 +345,14 @@ async def run_stage(
     db_mon = DbMonitor(cfg.database_url)
     sys_mon = SysMonitor(target_pid=target_pid)
     req_counter = [0]
-    local_stop = stop_event or asyncio.Event()
-    rps_limiter = _AsyncRpsLimiter(cfg.max_rps_limit)
+    stage_stop = asyncio.Event()
+    signal_stop = stop_event if stop_event is not None else stage_stop
+    effective_rps = (
+        min(float(cfg.max_rps_limit), float(target_rps))
+        if target_rps is not None
+        else float(cfg.max_rps_limit)
+    )
+    rps_limiter = _AsyncRpsLimiter(effective_rps)
 
     t_start = time.perf_counter()
     stop_at = t_start + duration_s
@@ -355,7 +374,7 @@ async def run_stage(
                     think_ms,
                     req_counter,
                     cfg.max_requests_limit,
-                    local_stop,
+                    stage_stop,
                     rps_limiter,
                     transport=transport,
                 )
@@ -370,48 +389,59 @@ async def run_stage(
                 stats,
                 req_counter,
                 cfg.max_requests_limit,
-                local_stop,
+                stage_stop,
                 rps_limiter,
                 transport=transport,
             )
         )
     )
-    tasks.append(asyncio.create_task(_monitor_loop(stop_at, db_mon, sys_mon, local_stop)))
+    tasks.append(asyncio.create_task(_monitor_loop(stop_at, db_mon, sys_mon, stage_stop)))
+
+    watcher_task: asyncio.Task[Any] | None = None
+    if stop_event is not None:
+        async def _watch_parent_stop() -> None:
+            await stop_event.wait()
+            stage_stop.set()
+
+        watcher_task = asyncio.create_task(_watch_parent_stop())
 
     interrupted = False
     safety_exc: SafetyError | None = None
     loop = asyncio.get_running_loop()
-    with _install_stop_signals(loop, local_stop):
+    with _install_stop_signals(loop, signal_stop):
         try:
             await asyncio.wait_for(asyncio.gather(*tasks), timeout=hard_timeout_s)
         except asyncio.TimeoutError:
             interrupted = True
-            local_stop.set()
+            stage_stop.set()
             await _cancel_tasks(tasks)
         except (asyncio.CancelledError, KeyboardInterrupt):
             interrupted = True
-            local_stop.set()
+            stage_stop.set()
             await _cancel_tasks(tasks)
         except SafetyError as exc:
             safety_exc = exc
-            local_stop.set()
+            stage_stop.set()
+            if stop_event is not None:
+                stop_event.set()
             await _cancel_tasks(tasks)
         finally:
-            local_stop.set()
-            await _cancel_tasks(tasks)
+            stage_stop.set()
+            await _cancel_tasks(tasks + ([watcher_task] if watcher_task is not None else []))
 
     if safety_exc is not None:
         raise safety_exc
 
     elapsed = time.perf_counter() - t_start
     agg = aggregate_stage(stats, elapsed)
+    parent_stopped = stop_event.is_set() if stop_event is not None else False
     return {
         "stage": stage_name,
         "vus": vus,
         "configured_duration_s": duration_s,
         "ramp_up_s": ramp_up_s,
         "think_ms": think_ms,
-        "interrupted": interrupted or local_stop.is_set(),
+        "interrupted": interrupted or parent_stopped or req_counter[0] >= cfg.max_requests_limit,
         **agg,
         "db_metrics": db_mon.summary(),
         "sys_metrics": sys_mon.summary(),
@@ -479,6 +509,7 @@ async def run_suite(
                     manifest=manifest,
                     auth_sessions=auth_sessions,
                     target_pid=target_pid,
+                    target_rps=st.get("target_rps"),
                     stop_event=stop_event,
                     transport=load_transport,
                     _preflight_done=True,
@@ -513,6 +544,7 @@ async def run_suite(
         "aborted_reasons": aborted_reason,
         "stages": results,
     }
+    report["evaluation"] = evaluate_suite_report(suite_name, report, cfg)
     report_dir.mkdir(parents=True, exist_ok=True)
     json_path = report_dir / f"{suite_name}_report.json"
     json_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -538,3 +570,61 @@ async def run_suite(
             y_label="req/s",
         )
     return report
+
+
+def add_common_cli_args(ap: argparse.ArgumentParser, *, default_think_ms: int) -> None:
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--frontend-url", default=None)
+    ap.add_argument("--db-url", default=None)
+    ap.add_argument("--think-ms", type=int, default=default_think_ms)
+    ap.add_argument("--max-rps", type=float, default=None)
+    ap.add_argument("--target-pid", type=int, default=None)
+
+
+def build_cli_config(args: argparse.Namespace) -> PerfConfig:
+    cfg = PerfConfig()
+    if args.base_url:
+        cfg.base_url = args.base_url
+    if args.frontend_url:
+        cfg.frontend_url = args.frontend_url
+    if args.db_url:
+        cfg.database_url = args.db_url
+    return cfg
+
+
+def execute_cli_suite(
+    *,
+    suite_name: str,
+    args: argparse.Namespace,
+    stages_builder: Callable[[PerfConfig], list[dict[str, Any]]],
+    perf_dir: Path,
+    stop_on_saturation: bool,
+    run_suite_fn: Callable[..., Any],
+    interrupt_label: str,
+) -> int:
+    try:
+        cfg = build_cli_config(args)
+        stages = stages_builder(cfg)
+        assert_safe_load_limits(stages, cfg)
+        report = asyncio.run(
+            run_suite_fn(
+                suite_name=suite_name,
+                stages=stages,
+                cfg=cfg,
+                manifest_path=perf_dir / "reports" / "seed_manifest.json",
+                report_dir=perf_dir / "reports",
+                think_ms=args.think_ms,
+                target_pid=args.target_pid,
+                stop_on_saturation=stop_on_saturation,
+            )
+        )
+    except SafetyError as exc:
+        print(sanitize_message(str(exc)), file=sys.stderr)
+        return EXIT_SAFETY_BLOCKED
+    except KeyboardInterrupt:
+        print(f"[INTERROMPIDO] {interrupt_label} encerrado com segurança via Ctrl+C.", file=sys.stderr)
+        return EXIT_INTERRUPTED
+
+    evaluation = evaluate_suite_report(suite_name, report, cfg)
+    print(format_evaluation_summary(evaluation))
+    return int(evaluation["exit_code"])

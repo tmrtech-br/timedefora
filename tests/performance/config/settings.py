@@ -12,7 +12,28 @@ from helpers.safety import (
     DEFAULT_MAX_RPS,
     DEFAULT_MAX_VUS,
     DEFAULT_MAX_VU_SECONDS,
+    SafetyError,
 )
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise SafetyError(f"[BLOQUEADO POR SEGURANÇA] Variável {name} inválida: {raw!r}.") from exc
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError as exc:
+        raise SafetyError(f"[BLOQUEADO POR SEGURANÇA] Variável {name} inválida: {raw!r}.") from exc
 
 
 @dataclass
@@ -25,22 +46,22 @@ class PerfConfig:
     database_url: str = field(default_factory=lambda: os.getenv("PERF_DATABASE_URL", ""))
 
     # Low default safety ceilings (VUs, RPS, duration, requests, VU*s, cost).
-    max_vus_limit: int = field(default_factory=lambda: int(os.getenv("PERF_MAX_VUS", str(DEFAULT_MAX_VUS))))
-    max_rps_limit: float = field(default_factory=lambda: float(os.getenv("PERF_MAX_RPS", str(DEFAULT_MAX_RPS))))
+    max_vus_limit: int = field(default_factory=lambda: _env_int("PERF_MAX_VUS", DEFAULT_MAX_VUS))
+    max_rps_limit: float = field(default_factory=lambda: _env_float("PERF_MAX_RPS", DEFAULT_MAX_RPS))
     max_duration_s_limit: int = field(
-        default_factory=lambda: int(os.getenv("PERF_MAX_DURATION_S", str(DEFAULT_MAX_DURATION_S)))
+        default_factory=lambda: _env_int("PERF_MAX_DURATION_S", DEFAULT_MAX_DURATION_S)
     )
     max_requests_limit: int = field(
-        default_factory=lambda: int(os.getenv("PERF_MAX_REQUESTS", str(DEFAULT_MAX_REQUESTS)))
+        default_factory=lambda: _env_int("PERF_MAX_REQUESTS", DEFAULT_MAX_REQUESTS)
     )
     max_vu_seconds_limit: int = field(
-        default_factory=lambda: int(os.getenv("PERF_MAX_VU_SECONDS", str(DEFAULT_MAX_VU_SECONDS)))
+        default_factory=lambda: _env_int("PERF_MAX_VU_SECONDS", DEFAULT_MAX_VU_SECONDS)
     )
     max_cost_brl_limit: float = field(
-        default_factory=lambda: float(os.getenv("PERF_MAX_COST_BRL", str(DEFAULT_MAX_COST_BRL)))
+        default_factory=lambda: _env_float("PERF_MAX_COST_BRL", DEFAULT_MAX_COST_BRL)
     )
     max_agent_sessions_limit: int = field(
-        default_factory=lambda: int(os.getenv("PERF_AGENT_MAX_SESSIONS", str(DEFAULT_MAX_AGENT_SESSIONS)))
+        default_factory=lambda: _env_int("PERF_AGENT_MAX_SESSIONS", DEFAULT_MAX_AGENT_SESSIONS)
     )
 
     # Stop criteria thresholds
