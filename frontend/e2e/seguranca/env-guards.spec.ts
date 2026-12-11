@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
   assertIsolatedBackendWriteEnv,
@@ -16,6 +19,7 @@ import {
   SafetyError,
   sanitizeText,
   validateHealthPayload,
+  verifyBackendDatabaseBinding,
   verifyTargetApiIsolation,
 } from '../helpers/env';
 
@@ -228,5 +232,76 @@ test.describe('[GUARDAS] Isolamento de ambiente, allowlist, opt-in e bloqueio fa
     expect(redactUrlSecrets('postgresql://user:supersecret@127.0.0.1:5438/locaplay_e2e_test?password=abc')).not.toContain('supersecret');
     expect(redactUrlSecrets('postgresql://user:supersecret@127.0.0.1:5438/locaplay_e2e_test?password=abc')).not.toContain('=abc');
     expect(sanitizeText('Authorization: Bearer secret-jwt-token')).toBe('Authorization: Bearer ***');
+  });
+
+  test('[GUARDAS][CT-06] Comprova vínculo API<->DB via sonda e valida ?host=/?hostaddr=/?service= no helper Python', async () => {
+    const cleanups: string[] = [];
+    const probe = {
+      create: () => ({ slug: 'qa-probe-abc123', nonce: 'abc123', database: 'locaplay_e2e_test' }),
+      cleanup: (slug: string) => {
+        cleanups.push(slug);
+      },
+    };
+
+    // Caso 1: API enxerga exatamente a sonda inserida no banco descartável -> OK
+    const matchingFetch = (async () =>
+      new Response(JSON.stringify([{ slug: 'qa-probe-abc123', title: 'QA Probe abc123' }]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+
+    const bound = await verifyBackendDatabaseBinding('http://127.0.0.1:8018', probe, {
+      fetchImpl: matchingFetch,
+      dnsLookup: loopbackDns,
+    });
+    expect(bound).toEqual({ database: 'locaplay_e2e_test', slug: 'qa-probe-abc123' });
+    expect(cleanups).toEqual(['qa-probe-abc123']);
+
+    // Caso 2: API ligada em outro banco (sonda ausente) -> bloqueia fail-closed e executa cleanup
+    const mismatchFetch = (async () =>
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+
+    await expect(
+      verifyBackendDatabaseBinding('http://127.0.0.1:8018', probe, {
+        fetchImpl: mismatchFetch,
+        dnsLookup: loopbackDns,
+      }),
+    ).rejects.toThrow(/bancos diferentes/i);
+    expect(cleanups).toEqual(['qa-probe-abc123', 'qa-probe-abc123']);
+
+    // Helper Python qa_db_helper.assert_disposable_db também bloqueia ?host=/hostaddr=/service=/PGHOST=
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const venvPy = path.join(localAppData, 'LocadoraOnline-qa', 'venv313', 'Scripts', 'python.exe');
+    const pyBin = process.env.E2E_PYTHON_PATH || (fs.existsSync(venvPy) ? venvPy : 'python');
+    const helperDir = path.resolve(__dirname, '..', 'helpers');
+    const pyScript = [
+      'import json, sys',
+      `sys.path.insert(0, ${JSON.stringify(helperDir)})`,
+      'from qa_db_helper import assert_disposable_db',
+      'bad = [',
+      '  "postgresql://postgres@127.0.0.1:5438/locaplay_e2e_test?host=evil.com",',
+      '  "postgresql://postgres@127.0.0.1:5438/locaplay_e2e_test?host=127.0.0.1,8.8.8.8",',
+      '  "postgresql://postgres@127.0.0.1:5438/locaplay_e2e_test?hostaddr=54.10.20.30",',
+      '  "postgresql://postgres@127.0.0.1:5438/locaplay_e2e_test?service=prod",',
+      '  "host=10.0.0.5 dbname=locaplay_e2e_test",',
+      ']',
+      'blocked = []',
+      'for dsn in bad:',
+      '  try:',
+      '    assert_disposable_db(dsn)',
+      '  except RuntimeError as exc:',
+      '    blocked.append(str(exc))',
+      'ok = assert_disposable_db("postgresql://postgres@127.0.0.1:5438/locaplay_e2e_test?host=localhost")',
+      'print(json.dumps({"count": len(blocked), "ok": ok}))',
+    ].join('\n');
+
+    const pyOut = JSON.parse(
+      execFileSync(pyBin, ['-c', pyScript], { encoding: 'utf8', env: { ...process.env, PGHOST: '', PGHOSTADDR: '', PGSERVICE: '', PGSERVICEFILE: '' } }),
+    ) as { count: number; ok: string };
+    expect(pyOut.count).toBe(5);
+    expect(pyOut.ok).toContain('locaplay_e2e_test');
   });
 });

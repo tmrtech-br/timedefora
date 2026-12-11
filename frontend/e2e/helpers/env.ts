@@ -180,7 +180,7 @@ export function assertNotProductionDir(cwd: string = process.cwd()): void {
 }
 
 export function getBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.E2E_BASE_URL || 'http://localhost:3000').trim().replace(/\/+$/, '');
+  return (env.E2E_BASE_URL || 'http://127.0.0.1:3018').trim().replace(/\/+$/, '');
 }
 
 export function getApiUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -518,10 +518,14 @@ export async function safeLocalFetch(
   url: string,
   opts: RequestInit & { fetchImpl?: typeof fetch; dnsLookup?: DnsLookupFn; checkDns?: boolean } = {},
 ): Promise<Response> {
-  const { fetchImpl = fetch, dnsLookup, checkDns = true, ...init } = opts;
+  const { fetchImpl = fetch, dnsLookup, checkDns = true, headers, ...init } = opts;
   assertNoExternalProxy();
   const safeUrl = await assertSafeTargetUrl(url, { label: 'requisição HTTP', checkDns, dnsLookup });
-  const response = await fetchImpl(safeUrl, { ...init, redirect: 'manual' });
+  const mergedHeaders = new Headers(headers);
+  if (!mergedHeaders.has('connection')) {
+    mergedHeaders.set('connection', 'close');
+  }
+  const response = await fetchImpl(safeUrl, { ...init, headers: mergedHeaders, redirect: 'manual' });
   if (response.status >= 300 && response.status < 400) {
     const location = response.headers.get('location') || '';
     throw new SafetyError(
@@ -564,6 +568,60 @@ export async function verifyTargetApiIsolation(
     throw new SafetyError(`[BLOQUEADO POR SEGURANÇA] ${safeApi}/health não retornou JSON válido.`);
   }
   return validateHealthPayload(body);
+}
+
+export type DbBindingProbe = {
+  create: () => { slug: string; nonce: string; database: string };
+  cleanup: (slug: string) => void;
+};
+
+/**
+ * Comprova ativamente que a API alvo lê exatamente o mesmo banco descartável configurado em E2E_DATABASE_URL.
+ * Como /health não expõe current_database(), inserimos e removemos uma sonda efêmera em E2E_DATABASE_URL
+ * e exigimos que GET /catalog/games?q=<nonce> na API devolva exatamente o slug da sonda.
+ */
+export async function verifyBackendDatabaseBinding(
+  apiUrl: string,
+  probe: DbBindingProbe,
+  opts: { fetchImpl?: typeof fetch; dnsLookup?: DnsLookupFn; checkDns?: boolean } = {},
+): Promise<{ database: string; slug: string }> {
+  const safeApi = await assertSafeTargetUrl(apiUrl, {
+    label: 'E2E_API_URL',
+    checkDns: opts.checkDns,
+    dnsLookup: opts.dnsLookup,
+  });
+  const created = probe.create();
+  try {
+    const resp = await safeLocalFetch(`${safeApi}/catalog/games?q=${encodeURIComponent(created.nonce)}`, {
+      method: 'GET',
+      headers: { connection: 'close' },
+      fetchImpl: opts.fetchImpl,
+      dnsLookup: opts.dnsLookup,
+      checkDns: opts.checkDns,
+    });
+    if (resp.status !== 200) {
+      throw new SafetyError(
+        `[BLOQUEADO POR SEGURANÇA] Falha ao comprovar vínculo API<->DB (${safeApi}/catalog/games retornou HTTP ${resp.status}).`,
+      );
+    }
+    let items: unknown;
+    try {
+      items = await resp.json();
+    } catch {
+      throw new SafetyError('[BLOQUEADO POR SEGURANÇA] Resposta inválida ao comprovar vínculo API<->DB.');
+    }
+    const matched =
+      Array.isArray(items) &&
+      items.some((it) => it && typeof it === 'object' && (it as { slug?: unknown }).slug === created.slug);
+    if (!matched) {
+      throw new SafetyError(
+        `[BLOQUEADO POR SEGURANÇA] API alvo (${safeApi}) não enxergou a sonda do banco descartável '${created.database}'. API e E2E_DATABASE_URL apontam para bancos diferentes.`,
+      );
+    }
+    return { database: created.database, slug: created.slug };
+  } finally {
+    probe.cleanup(created.slug);
+  }
 }
 
 export async function verifyFrontendIsolation(

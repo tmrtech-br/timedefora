@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { APIRequestContext } from '@playwright/test';
-import { assertIsolatedBackendWriteEnv, redactUrlSecrets, safeLocalFetch } from './env';
+import { assertIsolatedBackendWriteEnv, redactUrlSecrets, safeLocalFetch, verifyBackendDatabaseBinding } from './env';
 
 const HELPER_PY = path.resolve(__dirname, 'qa_db_helper.py');
 
@@ -190,7 +190,7 @@ export async function createQaBackendContext(
   apiUrl: string;
   databaseUrl: string;
   health: Record<string, unknown>;
-  dbInfo: { database: string; server_addr: string };
+  dbInfo: { database: string; server_addr: string; bindingVerified: boolean };
   newClient: () => QaApiClient;
 }> {
   const envCheck = await assertIsolatedBackendWriteEnv(suiteName);
@@ -198,9 +198,28 @@ export async function createQaBackendContext(
   if (!dbInfo.database) {
     throw new Error(`[BLOQUEADO] Falha ao comprovar banco descartável (${redactUrlSecrets(envCheck.databaseUrl)}).`);
   }
+  await verifyBackendDatabaseBinding(
+    envCheck.apiUrl,
+    {
+      create: () =>
+        runDbHelper<{ slug: string; nonce: string; database: string }>(
+          'probe-binding',
+          ['create'],
+          envCheck.databaseUrl,
+        ),
+      cleanup: (slug) => {
+        try {
+          runDbHelper('probe-binding', ['delete', slug], envCheck.databaseUrl);
+        } catch {
+          // Limpeza best-effort de sonda em banco descartável
+        }
+      },
+    },
+    { checkDns: false },
+  );
   return {
     ...envCheck,
-    dbInfo,
+    dbInfo: { ...dbInfo, bindingVerified: true },
     newClient: () => new QaApiClient(envCheck.apiUrl),
   };
 }

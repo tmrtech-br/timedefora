@@ -8,12 +8,13 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_DIR = REPO_ROOT / "backend"
@@ -29,20 +30,74 @@ DISPOSABLE_DB_NAME_RE = re.compile(
 FORBIDDEN_DOMAINS = ("timedefora.com.br", "supabase.co", "supabase.com", "pooler.supabase.com")
 
 
+def _normalize_host(value: str) -> str:
+    h = (value or "").strip().lower()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    return h
+
+
 def assert_disposable_db(db_url: str) -> str:
     if not db_url or not db_url.strip():
         raise RuntimeError("[BLOQUEADO] E2E_DATABASE_URL ausente.")
+    for env_key in ("PGSERVICE", "PGSERVICEFILE"):
+        if (os.getenv(env_key) or "").strip():
+            raise RuntimeError(f"[BLOQUEADO] Variável {env_key} proibida no banco de QA.")
+    for env_key in ("PGHOST", "PGHOSTADDR"):
+        val = (os.getenv(env_key) or "").strip()
+        if val:
+            for part in val.split(","):
+                if _normalize_host(part) not in ALLOWED_HOSTS:
+                    raise RuntimeError(f"[BLOQUEADO] {env_key} não local: {part!r}")
+
     candidate = db_url.strip()
     lower = candidate.lower()
     if any(dom in lower for dom in FORBIDDEN_DOMAINS):
         raise RuntimeError("[BLOQUEADO] Domínio proibido no banco de QA.")
-    parsed = urlparse(candidate)
-    if parsed.scheme.lower() not in ("postgresql", "postgres", "postgresql+psycopg"):
-        raise RuntimeError(f"[BLOQUEADO] Esquema inválido de banco: {parsed.scheme!r}")
-    host = (parsed.hostname or "").strip().lower()
-    if host not in ALLOWED_HOSTS:
-        raise RuntimeError(f"[BLOQUEADO] Host de banco não local: {host!r}")
-    dbname = (parsed.path or "").lstrip("/").strip().lower()
+
+    hosts: list[str] = []
+    services: list[str] = []
+    dbname = ""
+
+    if "://" in candidate:
+        parsed = urlparse(candidate)
+        if parsed.scheme.lower() not in ("postgresql", "postgres", "postgresql+psycopg"):
+            raise RuntimeError(f"[BLOQUEADO] Esquema inválido de banco: {parsed.scheme!r}")
+        if parsed.hostname:
+            hosts.append(_normalize_host(parsed.hostname))
+        dbname = (parsed.path or "").lstrip("/").strip().lower()
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        for key in ("host", "hostaddr"):
+            for raw_val in qs.get(key, []):
+                for part in raw_val.split(","):
+                    if part.strip():
+                        hosts.append(_normalize_host(part))
+        for raw_svc in qs.get("service", []):
+            if raw_svc.strip():
+                services.append(raw_svc.strip())
+    else:
+        for tok in shlex.split(candidate):
+            if "=" not in tok:
+                continue
+            k, v = tok.split("=", 1)
+            k = k.strip().lower()
+            v = v.strip()
+            if k in ("host", "hostaddr"):
+                for part in v.split(","):
+                    if part.strip():
+                        hosts.append(_normalize_host(part))
+            elif k == "dbname":
+                dbname = v.lower()
+            elif k == "service" and v:
+                services.append(v)
+
+    if services:
+        raise RuntimeError("[BLOQUEADO] Parâmetro service/PGSERVICE é proibido no banco de QA.")
+    if not hosts:
+        raise RuntimeError("[BLOQUEADO] Host de banco ausente; exija 127.0.0.1, localhost ou ::1.")
+    for h in hosts:
+        if any(dom in h for dom in FORBIDDEN_DOMAINS) or h not in ALLOWED_HOSTS:
+            raise RuntimeError(f"[BLOQUEADO] Host de banco não local: {h!r}")
     if not dbname or dbname in RESERVED_FORBIDDEN_DB_NAMES:
         raise RuntimeError(f"[BLOQUEADO] Nome de banco reservado/ausente: {dbname!r}")
     if any(sub in dbname for sub in FORBIDDEN_DB_SUBSTRINGS):
@@ -84,6 +139,43 @@ def cmd_verify(db_url: str) -> dict[str, Any]:
 
     with psycopg.connect(safe_db, row_factory=dict_row) as conn:
         return verify_live_db(conn)
+
+
+def cmd_probe_binding(db_url: str, action: str, slug: str = "") -> dict[str, Any]:
+    safe_db = _bootstrap_env(db_url)
+    _ensure_migrated_and_base_seed(safe_db)
+    from app.core.db import close_pool, insert, tx
+
+    if action == "create":
+        nonce = uuid.uuid4().hex[:12]
+        probe_slug = f"qa-probe-{nonce}"
+        with tx() as conn:
+            live = verify_live_db(conn)
+            insert(
+                conn,
+                "games",
+                {
+                    "slug": probe_slug,
+                    "title": f"QA Probe {nonce}",
+                    "status": "published",
+                    "is_demo": True,
+                    "min_minutes": 10,
+                    "max_minutes": 60,
+                },
+            )
+        close_pool()
+        return {"slug": probe_slug, "nonce": nonce, **live}
+
+    if action == "delete":
+        if not slug.startswith("qa-probe-"):
+            raise RuntimeError("[BLOQUEADO] Slug de sonda inválido.")
+        with tx() as conn:
+            verify_live_db(conn)
+            conn.execute("DELETE FROM games WHERE slug=%s", (slug,))
+        close_pool()
+        return {"deleted": slug}
+
+    raise SystemExit(f"Unknown probe-binding action: {action}")
 
 
 def _ensure_migrated_and_base_seed(safe_db: str) -> None:
@@ -1079,6 +1171,8 @@ def main() -> None:
 
     if cmd == "verify":
         res = cmd_verify(db_url)
+    elif cmd == "probe-binding":
+        res = cmd_probe_binding(db_url, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
     elif cmd == "reset":
         res = cmd_reset(db_url)
     elif cmd == "seed-aud0017":
