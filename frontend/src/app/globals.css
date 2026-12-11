@@ -247,6 +247,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
    O zoom do usuário continua livre (sem maximum-scale). */
 @media (hover: none) and (pointer: coarse) {
   html :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'], [type='button'], [type='submit'], [type='reset'], [type='image'], [type='hidden']), select, textarea) { font-size: 16px; }
+  /* Com 16px o "dd/mm/aaaa" do filtro de data não cabia na coluna de 375px: menos respiro e sem espaçamento entre letras. */
+  html .field .date-input input { padding-inline: 8px 2px; letter-spacing: 0; }
 }
 .check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; }
 .check input { margin-top: 3px; width: 17px; height: 17px; accent-color: var(--purple); }
