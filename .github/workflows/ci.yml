@@ -24,6 +24,7 @@ env:
   # Cada bloco da integração roda uma parte dos arquivos de teste (ver SHARD_FILES no job), com banco próprio.
   INTEGRATION_CMD: pytest -q --tb=short $SHARD_FILES --junitxml=test-results/integration-$SHARD.xml
   LINT_CMD: npm run lint
+  FRONTEND_TEST_CMD: npm run test:features
   BUILD_CMD: npm run build
 
 jobs:
@@ -115,6 +116,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: eval "$LINT_CMD"
+      - run: eval "$FRONTEND_TEST_CMD"
       - run: eval "$BUILD_CMD"
 
   resumo:
