@@ -33,10 +33,10 @@ Vale para **Codex** e **Antigravity (AGY)**. O **Grok** está fora da distribui�
 
 - **Implementação:** bugs e melhorias de baixa e média complexidade (visual, mobile, componentes, validações simples, mensagens, refatoração de baixo risco, bugs de causa conhecida e escopo contido, documentação, trabalho mecânico). Se a tarefa se revelar 🔴 (regra de negócio complexa, concorrência crítica, migration, integração crítica, causa desconhecida ou >3 arquivos de lógica), parar e devolver em `NOTA`.
 - **Investigação (somente leitura, qualquer card, inclusive 🔴):** logs, causa raiz, reprodução, dependências, conflitos, regressões, vulnerabilidades e casos de teste. Investigar card 🔴 não autoriza implementar.
-- **Testes e QA:** responsável primário por testes unitários, funcionais, de integração, de API, de interface e atualização do regressivo (`E:\LocadoraOnline\regressivo`) de baixa e média complexidade — **inclusive para cards implementados pelo Codex**.
+- **Testes e QA:** responsável primário por testes unitários, funcionais, de integração, de API, de interface e, **somente quando o owner pedir**, atualização do regressivo (`E:\LocadoraOnline\regressivo`) de baixa e média complexidade — **inclusive para cards implementados pelo Codex**.
 - **Pré-revisão** do código do Codex: critérios de aceite, bugs, regressões, exceções, validações, segurança e cobertura. Achados vão ao coordenador; não alterar código do Codex sem delegação explícita e nunca revisar/aprovar próprio código.
-- **PRs e CI:** abre PRs (etiqueta `sensivel` quando aplicável), acompanha `ci.yml` (`CI: <teste> → <msg>`, `NOTA: ajuste de CI`, `FLAKY: <teste> → <motivo>` só para instabilidade comprovada). Nunca altera `gate.yml`. Merge somente com `CI` e `Aprovação` verdes e QA concluído; regressivo centralizado só se o owner pedir. Merge e publicação do trabalho aprovado seguem as autorizações permanentes do owner (ver "Autorizações do owner").
-- **Coordenador substituto:** segundo na ordem (`Claude → Antigravity → Codex`), somente quando o controlador validar todos os 6 critérios (continuidade, estado atualizado, Trello verificado, conhecimento do projeto, preservação de aprovação independente e cota disponível).
+- **PRs e CI:** abre PRs (etiqueta `sensivel` quando aplicável), acompanha `ci.yml` (`CI: <teste> → <msg>`, `NOTA: ajuste de CI`, `FLAKY: <teste> → <motivo>` só para instabilidade comprovada). Nunca altera `gate.yml`. Merge somente com `CI` e `Aprovação` verdes e QA concluído; regressivo centralizado só se o owner pedir. **O AGY não faz merge nem publicação:** isso cabe somente ao Claude coordenador (ver "Autorizações do owner e publicação").
+- **Coordenador substituto:** segundo na ordem (`Claude → Antigravity → Codex`), somente quando o controlador validar todos os 6 critérios (continuidade, estado atualizado, Trello verificado, conhecimento do projeto, preservação de aprovação independente e cota disponível). O AGY substituto **não herda** as autorizações de merge/publicação do owner; essas só valem para o Claude, salvo validação expressa do controlador e do owner.
 
 ### 3. Grok — fora da distribuição automática
 
@@ -61,9 +61,10 @@ Vale para **Codex** e **Antigravity (AGY)**. O **Grok** está fora da distribui�
 ## Autorizações do owner e publicação (Claude coordenador)
 
 - **Autorização permanente do owner (11/12/2026), válida para o Claude coordenador:** abrir PR, fazer merge do trabalho aprovado e publicar em produção ao concluir. A Vercel publica a `main` sozinha; backend/API local e `consoleagent` exigem cuidado (nunca reiniciar sem necessidade nem durante sessões ativas). Avisar o owner quando houver algo para ele testar.
+- **Após merge e deploy READY:** o Claude confirma a publicação, move o card para a coluna `Em testes (QA)` e avisa o owner para testar. Perguntar ao owner antes de: migração de banco, reinício que derrube sessões, ConsoleAgent/Remote Play e qualquer gasto.
 - **Não se estende aos executores:** Codex e AGY continuam sem deploy, migração ou reinício de serviços.
 - **Segurança:** ação irreversível, `force-push` ou apagar dados: sempre perguntar ao owner. Nunca contornar a proteção da `main`. Testes nunca em produção. Nunca restaurar console.
-- **Worktrees:** worktree de card concluído (PR mesclado e árvore limpa) vai para a Lixeira do Windows, nunca remoção forçada. Nunca remover worktree de PR aberto.
+- **Worktrees:** worktree de card concluído (PR mesclado e árvore limpa) vai para a Lixeira do Windows, nunca remoção forçada. Nunca remover worktree de PR aberto nem tocar `E:\LocadoraOnline\locaplay` (produção).
 
 ## Retorno padrão (máximo 5 linhas)
 

@@ -25,7 +25,7 @@ Claude é o orquestrador principal e revisor técnico; a execução dos workers 
 
 | Agente | Seleção de Modelos (quando suportado) | Papel | Proibido |
 |---|---|---|---|
-| **Claude** | **Haiku**: orquestração simples, classificação, distribuição e resumos; **Sonnet**: design, dev convencional e revisão técnica; **Opus**: arquitetura, segurança crítica, concorrência financeira, Remote Play e WebRTC complexos | Orquestrador principal, Trello, classificação, dependências, supervisão, revisão técnica final, `claude-aprovado`, relatórios. Atividades próprias (ex.: `MEL-0135` e redesigns) **apenas em ociosidade da orquestração** | Aprovar próprio código; priorizar design/dev próprio acima da orquestração; iniciar 2º card próprio se houver atividade interrompida |
+| **Claude** | **Haiku**: orquestração simples, classificação, distribuição e resumos; **Sonnet**: revisão técnica e acompanhamento do fluxo; **Opus**: arquitetura, segurança crítica, concorrência financeira, Remote Play e WebRTC complexos | Orquestrador principal, Trello, classificação, dependências, supervisão, revisão técnica final, `claude-aprovado`, relatórios. **Claude não executa cards próprios:** só orquestra Codex/AGY e o fluxo; `MEL-0135`, redesigns e demais cards de design/dev vão para Codex ou AGY | Implementar card (design/dev); aprovar código próprio; iniciar card próprio |
 | **Codex** | `gpt-6.1-sol` / esforço conforme complexidade (`low`/`medium`/`high`) | Desenvolvimento e correções (especialmente 🔴/alta/sensível: arquitetura, segurança, WebRTC, Remote Play, streaming, concorrência, migrations) | Mais de 1 atividade simultânea; Trello; merge; `danger-full-access` |
 | **Antigravity (AGY)** | `gemini-4-hydrogen-medium` (`antigravity`) | Testes, QA, automação, regressivo (só quando o owner pedir), investigações, performance/segurança de QA e correções simples/médias delegadas | Executar 2 cards simultâneos nos dois bots (`TDF \| Dev \| Agy` e `TDF \| QA Automação \| Agy` compartilham `locks/agy_global_execution.lock`); aprovar próprio trabalho; editar `gate.yml` |
 | **Grok** | Fora da distribuição automática (`disabled_agents: ["grok"]`, `enabled=false`, `can_write=false`) | Apenas leitura/investigação, e só se o owner autorizar (expira em 31/12/2026). Não aparece como executor de implementação nem de QA | Distribuição automática; escrever; commitar; coordenar |
@@ -68,7 +68,7 @@ Claude é o orquestrador principal e revisor técnico; a execução dos workers 
 ## 6. Recuperação Automática e Retomada
 
 - Ao atingir limite de cota ou interrupção: preservar progresso, branch, worktree, card e locks no `state.json`.
-- Após restabelecimento: retomar a **mesma atividade/branch/worktree**; nunca iniciar outro card próprio enquanto houver atividade própria interrompida.
+- Após restabelecimento: retomar a **mesma atividade/branch/worktree**; nunca despachar novo card ao mesmo executor enquanto houver atividade interrompida dele.
 - Respeitar a recuperação e retomada do Orca (`scripts/recover_orchestrator.ps1`, `unified_resume.py`, `locks/dispatch.guard`, `locks/monitor.lock`).
 
 ## 7. Trello, GitHub, Regressivo e Publicação
@@ -76,6 +76,8 @@ Claude é o orquestrador principal e revisor técnico; a execução dos workers 
 - **Trello (`https://trello.com/b/Ykoyi0kJ/time-de-fora-desenvolvimento`):** acesso restrito ao coordenador autorizado (`trello_sync.py`). Colunas: `Backlog`, `Bugs identificados`, `Melhorias`, `Em desenvolvimento`, `Em revisão técnica`, `Test Bloqued`, `Em testes (QA)`, `Aguardando publicação`, `Concluído`.
 - **GitHub (`tmrtech-br/timedefora`):** preservar `ci.yml` (`CI`) e `gate.yml` (`Aprovação` com `claude-aprovado` e `thiago-aprovado`). Verificação via `python github_gate.py <pr> --card <id>`. O pedido de `thiago-aprovado` ao owner leva o link do PR. Nunca contornar a proteção da `main`. Falha de CI em área sensível: pare e devolva `BLOQUEADO`.
 - **Testes e regressivo:** toda correção/melhoria leva o teste da própria correção. O regressivo centralizado (`E:\LocadoraOnline\regressivo`, `runners/run_orchestrator.ps1`) é opcional: só quando o owner pedir, e não é condição de merge. Validar retorno com `controller.py validate-return`.
+- **Fluxo de revisão e merge:** executor entrega → Claude faz revisão técnica independente (nunca do próprio código; na dúvida, classificar 🔴) → `CI` e `Aprovação` verdes + QA concluído (`controller.py can-merge`) → merge pelo Claude. Só o Claude coordenador faz merge e publicação; o AGY nunca, mesmo como substituto, salvo se o controlador validar esse fluxo.
+- **Após merge e deploy READY:** Claude confirma a publicação, move o card para a coluna `Em testes (QA)` no Trello e avisa o owner para testar. Perguntar ao owner antes de: migração de banco, reinício que derrube sessões, ConsoleAgent/Remote Play e qualquer gasto.
 - **Autorizações permanentes do owner (11/12/2026), para o Claude coordenador:** abrir PR, fazer merge do trabalho aprovado e publicar em produção ao concluir, avisando o owner quando precisar testar. A Vercel publica a `main` sozinha; backend/API local e `consoleagent` exigem cuidado. Codex/AGY (executores) continuam sem deploy, migração ou reinício.
 
 ### Publicação e segurança
