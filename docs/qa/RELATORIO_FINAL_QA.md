@@ -19,29 +19,46 @@ Os falsos positivos identificados na Fase 1 foram corrigidos com separação exp
   - `BUG-0093 [CT-01]` falhou nas 3 rotas (`/`, `/jogos`, `/como-funciona`) ao expor o **bug real de produto** de múltiplas chamadas simultâneas a `GET /api/features`.
   - Testes em **PS5 físico** (vídeo/áudio HDMI real, DualSense físico, Wi-Fi/cabo reais) **não foram executados** por ausência de hardware no runner (**PS4 fora de escopo**).
 
-## 2. Resultados Exatos por Execução
+## 2. Resultados Separados por Categoria (Aprovados / Defeitos Reais / Bloqueios de Guarda e Hardware)
+
+> **Importante sobre execução sem opt-in (`SafetyError` ≠ falha falsa):** Por design fail-closed (`helpers/env.ts`), sem `E2E_QA_OPT_IN=1`, `E2E_ALLOW_WRITE=1`, `E2E_API_URL` isolada e `E2E_DATABASE_URL` descartável com vínculo comprovado via sonda, as suítes de escrita/mutação **falham imediatamente com `SafetyError`** em vez de `skip`. Assim, `npm run test:e2e:prioridade` e `npm run test:e2e:qa` ficam vermelhos por padrão sem opt-in (além dos testes com defeito real abaixo), e só `env-guards.spec.ts` / leitura pública executam sem ambiente isolado.
+> **Aviso sobre scripts/config:** `frontend/package.json` (`e2e` com `--project=chromium`) e `frontend/playwright.config.ts` (`baseURL` padrão `http://127.0.0.1:3018`, projeto `webkit` e reporters HTML/JSON/JUnit via `E2E_RUN_ID`) alteram o comportamento padrão anterior (`localhost:3000`).
+
+### 2.1 Executados e Aprovados
 
 | Suíte / Comando | Resultado observado | Observação exata |
 |---|---|---|
-| `npm run lint` (`tsc --noEmit`) | **Passou (0 erros)** | Executado após ajuste final de `playwright.config.ts`. (Em `--strict` avulso, os arquivos pré-existentes fora do escopo `e2e/maintenance-review.spec.ts` e `e2e/owner-registration-ps5.spec.ts` possuem erros TS pré-existentes). |
-| `e2e/seguranca/env-guards.spec.ts` | **5/5 aprovados** (1,8s) | Re-executado após última edição em `playwright.config.ts`. |
-| `e2e/proprietario/aud0017-hours.spec.ts` | **1/1 aprovado** (2,6s) | Controle positivo `200`, `422` estrito para os 5 formatos inválidos + `closes_at` + inversão, prova no banco. |
-| `e2e/proprietario/aud0003-payouts.spec.ts` | **4 aprovados, 1 reprovado** (42,8s) | `CT-01..04` passaram; **`CT-05` falhou (defeito real)**: estorno parcial R$10 manteve `owner_cents=2000`. |
+| `npm run lint` (`tsc --noEmit`) | **Passou (0 erros)** | Executado após ajustes finais da revisão. (Em `--strict` avulso, apenas arquivos pré-existentes fora do escopo `e2e/maintenance-review.spec.ts` e `e2e/owner-registration-ps5.spec.ts` têm erros TS). |
+| `e2e/seguranca/env-guards.spec.ts` | **6/6 aprovados** | Offline sem opt-in; valida fail-closed, allowlist, `/health`, DB, vínculo API↔DB via sonda e helper Python `?host=/?hostaddr=/?service=`. |
+| `e2e/proprietario/aud0017-hours.spec.ts` | **1/1 aprovado** | API `8018` + DB `5438` com sonda ativa API↔DB aprovada; controle positivo `200`, `422` estrito nos 5 formatos + `closes_at` + inversão. |
 | `e2e/ps5/mel0012-bug0056-session-media.spec.ts` | **3/3 aprovados** (22,0s) | `srcObject=null`, peers fechados, zero comandos, blur/backpressure, token input revogado, `403`/`401`, `video_generation` race, `profile_name_unique`. |
-| `e2e/ps5/bug0056-session-media.spec.ts` | **8/8 aprovados** (29,9s) | `BUG-0056 CT-01..05` (primeiro quadro, falha mídia, queda/reconexão, reinício agente, LAN/PSN) + `CARD-256 CT-01..03` (encerramento voluntário sem estorno/remarcação indevida). |
-| Etapa 6 (8 specs: `mel0045`, `mel0123`, `avatar-upload`, `auth-flows`, `booking-queue-cancel`, `checkout-simulated`, `ai-support-security`, `security-suite`) | **21/21 aprovados** (52,8s) + re-run `avatar-upload` **2/2** (7,6s) | Todos os fluxos `[UI-MOCK]` e `[REAL]` passaram após ajuste do seed e contratos. |
-| `e2e/desempenho/bug0093-perf.spec.ts` (`127.0.0.1:3018`) | **1 aprovado (`CT-02`), 3 reprovados (`CT-01`)** (42,2s) | `/`: `shell_med=329ms`, `main_med=411ms` (cold), **`4x GET /api/features`**; `/jogos`: `main_med=324ms`, **`3x GET /api/features`**; `/como-funciona`: `main_med=483ms`, **`2x GET /api/features`**; `/entrar` (`CT-02`): **0x React #418**. |
-| `e2e/responsividade/mel0125-layout-matrix.spec.ts` (Chromium, `3018`) | **11/11 aprovados** (22,8s) | Executado na etapa 7 antes da regra do owner de não rodar suítes amplas; WebKit não re-executado nesta Fase 2. |
-| Backend direcionado (`unit_tests/{aud0017,title_catalog,title_suggestions}` + `agent/tests/test_screen_guard`) | **75/75 aprovados** (22,63s) | Em `venv313`. (Execução completa de `backend/unit_tests` em lote único travou em ~59% no Windows; direcionados concluíram normalmente). |
+| `e2e/ps5/bug0056-session-media.spec.ts` | **8/8 aprovados** (29,9s) | `BUG-0056 CT-01..05` (primeiro quadro, falha mídia, queda/reconexão, reinício agente, LAN/PSN) + `CARD-256 CT-01..03` (encerramento voluntário sem estorno/remarcação). |
+| Etapa 6 (8 specs: `mel0045`, `mel0123`, `avatar-upload`, `auth-flows`, `booking-queue-cancel`, `checkout-simulated`, `ai-support-security`, `security-suite`) | **21/21 aprovados** (52,8s) + re-run `avatar-upload` **2/2** (7,6s) | Fluxos `[UI-MOCK]` e `[REAL]`. |
+| `e2e/responsividade/mel0125-layout-matrix.spec.ts` (Chromium, `3018`) | **11/11 aprovados** (22,8s) | WebKit não re-executado nesta Fase 2. |
+| Backend direcionado (`unit_tests/{aud0017,title_catalog,title_suggestions}` + `agent/tests/test_screen_guard`) | **75/75 aprovados** (22,63s) | Em `venv313`. |
 | Backend integração direcionada (`tests/{title_catalog,repasses,player_video_ready,profile_guard_f3b}`) | **62/62 aprovados** (102,21s) | Em `venv313` + banco `5438`. |
+
+### 2.2 Reprovados por Defeito Real de Produto (mantidos vermelhos intencionalmente)
+
+| Spec / Cenário | Resultado observado | Defeito comprovado |
+|---|---|---|
+| `e2e/proprietario/aud0003-payouts.spec.ts` | **4 aprovados, 1 reprovado** (`CT-05`, 42,8s) | Estorno parcial R$10 mantém `owner_settlements.owner_cents=2000` (esperado `1000`). |
+| `e2e/admin/admin-incidents-validation.spec.ts` | **1 reprovado** (`CT-01` controle negativo, 5,6s) | Controle positivo `kind='other'` retorna `201`; `kind` inválido retorna **`HTTP 500 internal_error`** em vez de `422`. |
+| `e2e/desempenho/bug0093-perf.spec.ts` (`127.0.0.1:3018`) | **1 aprovado (`CT-02` `/entrar`: 0x React #418), 3 reprovados (`CT-01`)** (42,2s) | Duplicação real **`4x`, `3x`, `2x GET /api/features`** em `/`, `/jogos` e `/como-funciona`. |
+
+### 2.3 Bloqueios por Guarda / Ambiente / Hardware (não são aprovação)
+
+- **Execução sem opt-in ou com DB/API divergentes:** bloqueada por `SafetyError` (inclui proteção Python contra `?host=`, `?hostaddr=`, `?service=`, `PGHOST*`, `PGSERVICE*` e prova ativa de vínculo API↔DB).
+- **PS5 físico (HDMI/áudio/DualSense/Wi-Fi vs cabo real):** não exercitado por falta de console físico (**PS4 fora de escopo**).
+- **Lote único de `backend/unit_tests` no Windows:** travou em ~59% (`task-177`), contornado via execuções direcionadas por módulo.
 
 ## 3. Defeitos de Produto e Achados Reais Registrados
 
 1. **[ALTA][AUD-0003] Estorno parcial direto não recalcula `owner_settlements` (`CT-05` falhou)**
    - **Evidência:** `POST /admin/payments/{pid}/refund` com `amount_cents=1000` (sobre R$20 pagos) conclui `refunds.status='completed'`, mas `owner_settlements.owner_cents` permanece `2000` (esperado `1000`).
    - **Causa raiz verificada no código:** `backend/app/services/payments.py:_finish_refund` (L252–270) não invoca `owner_settlements.refresh`, e `backend/app/services/owner_settlements.py:refresh` (L27–29) calcula `base = reservation['total_cents']` sem deduzir estornos concluídos na tabela `refunds`.
-2. **[MÉDIA][API Admin Incidentes] `POST /admin/incidents` retorna HTTP `500` em `kind` inválido**
-   - **Evidência:** Enviar `kind` fora da constraint CHECK de `service_incidents` provoca `psycopg.errors.CheckViolation` e HTTP `500` no backend em vez de `422` de validação Pydantic/schema.
+2. **[MÉDIA][API Admin Incidentes] `POST /admin/incidents` retorna HTTP `500` em `kind` inválido (`CT-01` reprodutor)**
+   - **Evidência:** `frontend/e2e/admin/admin-incidents-validation.spec.ts`: controle positivo (`kind='other'`) retorna `201`; enviar `kind='kind_inexistente_qa'` retorna `HTTP 500 {"code":"internal_error"}` (`backend/app/routers/admin.py:2159-2163` `IncidentIn.kind: str = 'other'` sem `Literal`, estourando CHECK de `migrations/004_agenda_e_comercial.sql:181` no `INSERT` em `admin.py:2298`).
 3. **[MÉDIA][BUG-0093 / Frontend] Múltiplas chamadas simultâneas a `GET /api/features` ao carregar páginas públicas (`CT-01` falhou)**
    - **Evidência no stack isolado `127.0.0.1:3018`:** `4x GET /api/features` em `/`, `3x GET /api/features` em `/jogos` e `2x GET /api/features` em `/como-funciona`.
    - **Causa raiz verificada no código:** `useFeatures()` (`frontend/src/lib/features.ts:15-16`) chama `useApi('/features', 60000)` sem cache/deduplicação compartilhada (`frontend/src/lib/hooks.ts:11-78`) em cada componente montado (`Sidebar` e `Footer` em `AppShell.tsx:83,132`, `HomePage` em `page.tsx:24`, `GameCard`, `HeroCarousel`).

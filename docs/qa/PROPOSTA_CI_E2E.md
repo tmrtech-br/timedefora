@@ -46,7 +46,9 @@ env:
   PGTZ: America/Fortaleza
 ```
 
-- Verificar explicitamente `/health` (`env: 'test'`, `email_provider: 'dev'`, provedor simulado e zero consoles reais) antes de liberar escrita.
+- Verificar explicitamente `/health` (`env: 'test'`, `email_provider: 'dev'`, provedor simulado e zero consoles reais) e comprovar vínculo ativo API↔DB via sonda (`verifyBackendDatabaseBinding` em `helpers/env.ts` / `qaBackend.ts`) antes de liberar escrita.
+- Nota: sem `E2E_QA_OPT_IN=1` e `E2E_ALLOW_WRITE=1`, as suítes de escrita falham por padrão com `SafetyError` (comportamento intencional para nunca mascarar ausência de isolamento como `skip`/verde).
+- Em `frontend/package.json`, `npm run e2e` usa `--project=chromium` e `playwright.config.ts` usa `baseURL` padrão `http://127.0.0.1:3018` + `E2E_RUN_ID`.
 - Bloquear proxies (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) e variáveis de credencial real (`MP_ACCESS_TOKEN`, `GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `CONSOLE_AGENT_TOKEN`) no job.
 - Em Playwright, `installExternalNetworkGuard` aborta qualquer requisição fora de `127.0.0.1`/`localhost` e `safeLocalFetch` rejeita redirects `3xx`.
 
