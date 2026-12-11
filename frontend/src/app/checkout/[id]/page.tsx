@@ -3,13 +3,13 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { CreditCard, QrCode, ShieldCheck, Timer } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, CreditCard, FileText, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
 import StatusPanel from '@/components/StatusPanel';
 import { useConfirm } from '@/components/admin/common';
-import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, ErrorBox, ModalShell, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { dateTime, duration, moneyWithCents, RESERVATION_STATUS } from '@/lib/format';
@@ -17,17 +17,41 @@ import type { Reservation } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import styles from './checkout.module.css';
 
-function ConnectionTerms({ policy }: { policy: { title: string; body: string } }) {
+/** Minuta em janela própria; o aceite continua sendo o clique em pagar. */
+function ConnectionTerms({ policy, onClose }: { policy: { title: string; body: string }; onClose: () => void }) {
   const { intro, sections } = policySections(policy.body);
   return (
-    <details className={styles.terms}>
-      <summary>{policy.title}</summary>
-      {intro.map((p, i) => <p key={i}>{p}</p>)}
-      {sections.map((s) => <section key={s.title}>
-        <h3>{s.title}</h3>
-        {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
-      </section>)}
-    </details>
+    <ModalShell title={policy.title} onClose={onClose} allowEscape compact>
+      <div className={styles.terms}>
+        {intro.map((p, i) => <p key={i}>{p}</p>)}
+        {sections.map((s) => <section key={s.title}>
+          <h3>{s.title}</h3>
+          {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
+        </section>)}
+      </div>
+    </ModalShell>
+  );
+}
+
+/** Resumo do teste no card: o resultado completo fica na janela "Teste de conexão". */
+function NetSummary({ status, result, slow }: { status: NetworkTestStatus; result: NetworkTestResult | null; slow: boolean }) {
+  const view = status === 'running' ? { tone: 'run', Icon: Loader2, title: 'Testando sua conexão…', note: 'Você pode pagar enquanto o teste termina.' }
+    : status === 'good' && !slow ? { tone: 'ok', Icon: CheckCircle2, title: 'Conexão ótima para jogar', note: '' }
+    : status === 'good' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download ok · resposta lenta', note: '' }
+    : status === 'poor' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download abaixo do recomendado', note: '' }
+    : status === 'inconclusive' ? { tone: 'warn', Icon: HelpCircle, title: 'Teste não concluído', note: 'Isso não significa internet ruim. Você pode pagar normalmente.' }
+    : { tone: 'idle', Icon: Wifi, title: 'Teste ainda não feito', note: 'Abra o teste para medir sua conexão.' };
+  const metrics = status !== 'running' && result && result.mbps !== null
+    ? [`${result.capReached ? 'mais de ' : ''}${result.mbps} Mbps`, result.rttMs !== null ? `${result.rttMs} ms de resposta` : null].filter(Boolean).join(' · ')
+    : '';
+  return (
+    <div className={styles.netSummary} data-tone={view.tone} data-testid="net-summary" aria-live="polite">
+      <view.Icon className={status === 'running' ? 'spin' : undefined} size={22} aria-hidden />
+      <div className={styles.netSummaryText}>
+        <strong>{view.title}</strong>
+        {(metrics || view.note) && <span>{metrics || view.note}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -43,6 +67,9 @@ function Checkout() {
   const [err, setErr] = useState('');
   const [netStatus, setNetStatus] = useState<NetworkTestStatus>('idle');
   const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
+  // Só apresentação: abrir/fechar a janela não mexe no status nem no resultado do teste.
+  const [netOpen, setNetOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const features = useFeatures();
@@ -56,9 +83,9 @@ function Checkout() {
   const refused = waiting && r.payment?.status === 'rejected';
   const maxRtt = features?.max_rtt_ms ?? 100;
   const maxJitter = features?.max_jitter_ms ?? 30;
+  const slow = netStatus === 'good' && ((netResult?.rttMs ?? 0) > maxRtt || (netResult?.jitterMs ?? 0) > maxJitter);
   async function pay(method: 'pix' | 'card') {
     // Só um resultado ruim pede confirmação; teste inconclusivo ou em andamento não atrasa o pagamento.
-    const slow = netStatus === 'good' && ((netResult?.rttMs ?? 0) > maxRtt || (netResult?.jitterMs ?? 0) > maxJitter);
     if (netStatus === 'poor' || slow) {
       const proceed = await sure({
         title: 'Conexão abaixo do recomendado',
@@ -99,10 +126,13 @@ function Checkout() {
     } catch (e) { setErr(e instanceof ApiError ? e.message : 'Não foi possível cancelar a reserva. Tente novamente.'); reload(); }
     finally { setBusy(false); }
   }
-  const testBox = (
-    <NetworkTest autoRun reservationId={r.id} source="checkout" onStatusChange={(status, result) => {
-      setNetStatus(status); setNetResult(result ?? null);
-    }} />
+  // O teste roda sozinho ao abrir o checkout: fica montado na janela fechada, sem repetir a medição ao reabrir.
+  const testWindow = (
+    <ModalShell title="Teste de conexão" open={netOpen} onClose={() => setNetOpen(false)} allowEscape compact>
+      <NetworkTest autoRun reservationId={r.id} source="checkout" variant="showcase" onStatusChange={(status, result) => {
+        setNetStatus(status); setNetResult(result ?? null);
+      }} />
+    </ModalShell>
   );
   return (
     <div className="stack" style={{ maxWidth: 1040 }}>
@@ -139,6 +169,20 @@ function Checkout() {
             <StatusPanel kind={r.status === 'confirmed' ? 'ok' : 'warn'} title={`Reserva ${(RESERVATION_STATUS[r.status] || r.status).toLowerCase()}`}
               actions={r.status === 'confirmed' ? <Link className="btn primary" href={`/sessoes/${id}`}>Abrir sala de espera</Link> : <Link className="btn" href="/sessoes">Ver minhas sessões</Link>} />
           )}
+          <section className={`card ${styles.net}`} aria-labelledby="checkout-conexao">
+            <h2 id="checkout-conexao" className={styles.cardTitle}>Teste de conexão</h2>
+            <NetSummary status={netStatus} result={netResult} slow={slow} />
+            <div className={styles.netActions}>
+              <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setNetOpen(true)}>
+                <Activity size={17} aria-hidden />Abrir teste de conexão
+              </button>
+              {r.connection_policy && (
+                <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>
+                  <FileText size={17} aria-hidden />{r.connection_policy.title}
+                </button>
+              )}
+            </div>
+          </section>
           <section className={`card stack ${styles.total}`}>
             <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
             {err && <Alert kind="error">{err}</Alert>}
@@ -152,19 +196,16 @@ function Checkout() {
               <p className={`small muted ${styles.accept}`}>
                 {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso é integral. Depois disso, a equipe analisa o caso.<br /></>}
                 Ao pagar, você aceita a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
-                {r.connection_policy ? ' e os requisitos de conexão abaixo' : ''}.
+                {r.connection_policy && <> e os <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
               </p>
             )}
             {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
           </section>
-          <section className="card stack">
-            <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
-            {testBox}
-            {r.connection_policy && <ConnectionTerms policy={r.connection_policy} />}
-          </section>
           <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
         </div>
       </div>
+      {testWindow}
+      {termsOpen && r.connection_policy && <ConnectionTerms policy={r.connection_policy} onClose={() => setTermsOpen(false)} />}
       {confirmation}
     </div>
   );
