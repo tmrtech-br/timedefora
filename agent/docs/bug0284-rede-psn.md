@@ -1,0 +1,61 @@
+# #284 — diagnóstico UDP PS5 PSN
+
+O agente compara respostas STUN de destinos distintos usando a mesma porta local.
+Mudança no endereço ou porta externa indica mapeamento dependente do destino
+(indício de NAT simétrico). Um único destino, ou portas locais diferentes,
+é inconclusivo. Mapeamento estável não prova NAT aberto nem ausência de CGNAT.
+O campo `natType` anunciado é 3 para simétrico, 2 para estável e 0 para inconclusivo.
+
+Cada sessão PS5 enumera IPv4 das interfaces ativas, exclui loopback/link-local,
+e testa até 16 endereços, no máximo quatro simultaneamente. Não altera rotas.
+Prefere caminhos sem indício de NAT simétrico e sem endereço compartilhado
+RFC 6598 (100.64.0.0/10); entre eles prefere evidência STUN estável.
+Não existe detecção universal de CGNAT apenas pelo STUN: o endereço WAN do
+roteador pode estar oculto ao agente. Não se promete identificar esse caso.
+
+Se o desafio UDP não recebe resposta válida, anuncia a próxima rede disponível,
+inclusive as simétricas/compartilhadas. Uma oferta com candidatos inválidos não
+justifica trocar de rede. O prazo global existente da conexão continua valendo;
+ele pode limitar o número de tentativas. Após validar controle, a mídia usa a
+mesma interface para manter o caminho autenticado. Não migra uma sessão ativa
+entre redes. Os sockets pertencem à sessão, são conservados durante negociação
+e fechados inclusive em falha/cancelamento. PS4 conserva a seleção de rede atual.
+
+A UI recebe somente etapas, categorias, contagens e mensagens fixas. Não recebe
+IPs, nomes de interfaces, candidatos brutos, portas, caminhos, IDs ou tokens.
+O diagnóstico seguro usa `consoleagent.psn_network` e o callback de progresso,
+sem abrir exceções à supressão dos logs privados das bibliotecas.
+
+No Windows, a consulta de firewall roda sem janela, em thread, com limite de
+seis segundos. Consulta perfis ativos Private/Public/Domain e regras efetivas
+de entrada UDP potencialmente aplicáveis ao executável em `sys.executable`
+(Python no modo script, binário no modo empacotado). Não cria, modifica nem
+remove regras. Uma regra encontrada não garante acesso: porta, endereço,
+serviço, política de domínio e outros filtros podem restringi-la. Erro de
+consulta produz alerta inconclusivo; não impede a tentativa P2P.
+
+Limite físico: P2P UDP não é garantido. Dois NATs simétricos sem porta aberta
+ou UPnP podem exigir relay/túnel. Implementar relay, túnel, UPnP ou alterar o
+firewall está fora do escopo. CGNAT é hipótese de diagnóstico, não conclusão
+baseada somente em ausência de resposta UDP.
+
+## Evidência e validação pendente
+
+`agent/tests/test_bug0284_network.py` reproduziu `etapa=- motivo=-` antes da
+correção (5 falhas: uma de diagnóstico e quatro da classificação ausente).
+Após a correção: 98 testes passaram em 2,87 segundos; `git diff --check` limpo.
+Comando (PowerShell, ambiente isolado existente, sem instalar dependências):
+
+```powershell
+$env:PYTHONPATH='agent'
+& E:/LocadoraOnline/_envs/agent-win313/Scripts/python.exe -m pytest -q agent/tests/test_bug0284_network.py agent/tests/test_ps5_native_pipeline.py agent/tests/test_identity_guard.py agent/tests/test_bug0084_psn_stage_log.py agent/tests/test_protocol_components.py agent/tests/test_ps5_native_logging.py --tb=short
+```
+
+Os testes usam sockets/consultas simulados ou loopback, sem console
+físico, PSN real ou produção. Cobrem classificação, preferência, fallback,
+cancelamento, encerramento de sockets, oferta e privacidade dos diagnósticos.
+
+QA manual pendente (somente com autorização do owner): Windows com perfis
+Private e Public, duas interfaces de saídas distintas, NAT simétrico/CGNAT
+real e PS5 físico. Verificar fallback Sony após nova oferta e fluxo de mídia.
+Nenhum resultado real desses cenários foi presumido.

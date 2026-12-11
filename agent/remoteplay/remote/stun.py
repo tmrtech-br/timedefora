@@ -37,6 +37,13 @@ class Mapping:
     local_port: int
 
 
+def classify_nat(mappings) -> str:
+    """Indício de mapeamento dependente do destino, nunca prova de CGNAT."""
+    if len({m.server for m in mappings}) < 2 or len({m.local_port for m in mappings}) != 1:
+        return 'unknown'
+    return 'symmetric' if len({(m.address, m.port) for m in mappings}) > 1 else 'stable'
+
+
 def make_binding_request(txid: bytes | None = None) -> tuple[bytes, bytes]:
     txid = txid or secrets.token_bytes(12)
     if len(txid) != 12:
@@ -122,21 +129,30 @@ class StunClient:
     O socket permanece aberto durante o uso do cliente. O chamador deve concluir
     a seleção de candidatos e o punch antes de fechar o recurso.
     """
-    def __init__(self, sock: socket.socket | None = None):
+    def __init__(self, sock: socket.socket | None = None, *, local_address='0.0.0.0'):
         self._socket = sock
         self._own = sock is None
         self.transport = None
         self._protocol = None
+        self.local_address = local_address
 
     async def __aenter__(self):
         sock = self._socket
         if sock is None:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
-            sock.bind(('0.0.0.0', 0))
+            try:
+                sock.bind((self.local_address, 0))
+            except BaseException:
+                sock.close()
+                raise
         sock.setblocking(False)
         loop = asyncio.get_running_loop()
-        self.transport, self._protocol = await loop.create_datagram_endpoint(_Dispatcher, sock=sock)
+        try:
+            self.transport, self._protocol = await loop.create_datagram_endpoint(_Dispatcher, sock=sock)
+        except BaseException:
+            sock.close()
+            raise
         self._socket = sock
         return self
 
@@ -170,7 +186,7 @@ class StunClient:
         try:
             self.transport.sendto(packet, results[0][4])
             address, mapped_port = await asyncio.wait_for(fut, timeout)
-            return Mapping(address, mapped_port, server, self.local_port)
+            return Mapping(address, mapped_port, f'{results[0][4][0]}:{results[0][4][1]}', self.local_port)
         finally:
             self._protocol.pending.pop(txid, None)
 
