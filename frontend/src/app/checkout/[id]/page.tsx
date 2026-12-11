@@ -3,7 +3,7 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { CreditCard, QrCode, ShieldCheck, Timer } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CreditCard, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -28,6 +28,28 @@ function ConnectionTerms({ policy }: { policy: { title: string; body: string } }
         {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
       </section>)}
     </details>
+  );
+}
+
+/** Resumo do teste no card: o resultado completo fica na janela "Teste de conexão". */
+function NetSummary({ status, result, slow }: { status: NetworkTestStatus; result: NetworkTestResult | null; slow: boolean }) {
+  const view = status === 'running' ? { tone: 'run', Icon: Loader2, title: 'Testando sua conexão…', note: 'Você pode pagar enquanto o teste termina.' }
+    : status === 'good' && !slow ? { tone: 'ok', Icon: CheckCircle2, title: 'Conexão ótima para jogar', note: '' }
+    : status === 'good' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download ok · resposta lenta', note: '' }
+    : status === 'poor' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download abaixo do recomendado', note: '' }
+    : status === 'inconclusive' ? { tone: 'warn', Icon: HelpCircle, title: 'Teste não concluído', note: 'Isso não significa internet ruim. Você pode pagar normalmente.' }
+    : { tone: 'idle', Icon: Wifi, title: 'Teste ainda não feito', note: 'Abra o teste para medir sua conexão.' };
+  const metrics = status !== 'running' && result && result.mbps !== null
+    ? [`${result.capReached ? 'mais de ' : ''}${result.mbps} Mbps`, result.rttMs !== null ? `${result.rttMs} ms de resposta` : null].filter(Boolean).join(' · ')
+    : '';
+  return (
+    <div className={styles.netSummary} data-tone={view.tone} data-testid="net-summary" aria-live="polite">
+      <view.Icon className={status === 'running' ? 'spin' : undefined} size={22} aria-hidden />
+      <div className={styles.netSummaryText}>
+        <strong>{view.title}</strong>
+        {(metrics || view.note) && <span>{metrics || view.note}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -56,9 +78,9 @@ function Checkout() {
   const refused = waiting && r.payment?.status === 'rejected';
   const maxRtt = features?.max_rtt_ms ?? 100;
   const maxJitter = features?.max_jitter_ms ?? 30;
+  const slow = netStatus === 'good' && ((netResult?.rttMs ?? 0) > maxRtt || (netResult?.jitterMs ?? 0) > maxJitter);
   async function pay(method: 'pix' | 'card') {
     // Só um resultado ruim pede confirmação; teste inconclusivo ou em andamento não atrasa o pagamento.
-    const slow = netStatus === 'good' && ((netResult?.rttMs ?? 0) > maxRtt || (netResult?.jitterMs ?? 0) > maxJitter);
     if (netStatus === 'poor' || slow) {
       const proceed = await sure({
         title: 'Conexão abaixo do recomendado',
@@ -139,6 +161,12 @@ function Checkout() {
             <StatusPanel kind={r.status === 'confirmed' ? 'ok' : 'warn'} title={`Reserva ${(RESERVATION_STATUS[r.status] || r.status).toLowerCase()}`}
               actions={r.status === 'confirmed' ? <Link className="btn primary" href={`/sessoes/${id}`}>Abrir sala de espera</Link> : <Link className="btn" href="/sessoes">Ver minhas sessões</Link>} />
           )}
+          <section className={`card ${styles.net}`} aria-labelledby="checkout-conexao">
+            <h2 id="checkout-conexao" className={styles.cardTitle}>Teste de conexão</h2>
+            <NetSummary status={netStatus} result={netResult} slow={slow} />
+            {testBox}
+            {r.connection_policy && <ConnectionTerms policy={r.connection_policy} />}
+          </section>
           <section className={`card stack ${styles.total}`}>
             <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
             {err && <Alert kind="error">{err}</Alert>}
@@ -152,15 +180,10 @@ function Checkout() {
               <p className={`small muted ${styles.accept}`}>
                 {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso é integral. Depois disso, a equipe analisa o caso.<br /></>}
                 Ao pagar, você aceita a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
-                {r.connection_policy ? ' e os requisitos de conexão abaixo' : ''}.
+                {r.connection_policy ? ' e os requisitos de conexão e pagamento' : ''}.
               </p>
             )}
             {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
-          </section>
-          <section className="card stack">
-            <h2 style={{ margin: 0, fontSize: 17 }}>Teste de conexão</h2>
-            {testBox}
-            {r.connection_policy && <ConnectionTerms policy={r.connection_policy} />}
           </section>
           <p className={`small dim ${styles.note}`}><ShieldCheck size={14} aria-hidden />O pagamento é feito pelo Mercado Pago. A timedefora não guarda os dados do seu cartão. Fechar esta página não cancela um pagamento em andamento.</p>
         </div>
