@@ -27,6 +27,7 @@ const monotonicNow = () => (typeof performance !== 'undefined' ? performance.now
 
 let state: FeaturesState = EMPTY_STATE;
 let lastFetchedAt: number | null = null;
+let generation = 0;
 let inFlight: Promise<Features | null> | null = null;
 let revalidationPromise: Promise<Features | null> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -95,6 +96,7 @@ function fetchFeatures(force = false): Promise<Features | null> {
   if (!force && isFresh()) return Promise.resolve(state.data);
   if (inFlight) return inFlight;
 
+  const reqGen = generation;
   const controller = new AbortController();
   let timedOut = false;
   const timeoutId = setTimeout(() => {
@@ -105,16 +107,20 @@ function fetchFeatures(force = false): Promise<Features | null> {
   inFlight = (async () => {
     try {
       const data = await api<Features>('/features', { signal: controller.signal });
-      state = { data, error: null, loading: false };
-      lastFetchedAt = monotonicNow();
-      emit();
-      return data;
+      if (reqGen === generation) {
+        state = { data, error: null, loading: false };
+        lastFetchedAt = monotonicNow();
+        emit();
+      }
+      return state.data;
     } catch (e) {
-      const err = timedOut
-        ? new ApiError(0, { detail: 'Tempo limite excedido ao conectar ao servidor.', code: 'timeout' })
-        : (e instanceof ApiError ? e : new ApiError(0, { detail: String(e) }));
-      state = { data: state.data, error: err, loading: false };
-      emit();
+      if (reqGen === generation) {
+        const err = timedOut
+          ? new ApiError(0, { detail: 'Tempo limite excedido ao conectar ao servidor.', code: 'timeout' })
+          : (e instanceof ApiError ? e : new ApiError(0, { detail: String(e) }));
+        state = { data: state.data, error: err, loading: false };
+        emit();
+      }
       return null;
     } finally {
       clearTimeout(timeoutId);
@@ -130,10 +136,10 @@ export function ensureFeatures(): Promise<Features | null> {
   return fetchFeatures(false);
 }
 
-/** Invalida o cache compartilhado (ex.: após salvar parâmetro no painel admin) e revalida se houver assinantes ativos. */
-export function invalidateFeatures(): Promise<Features | null> {
+function scheduleRevalidation(onlyIfSubscribed: boolean): Promise<Features | null> {
+  generation += 1;
   lastFetchedAt = null;
-  if (listeners.size === 0) return Promise.resolve(state.data);
+  if (onlyIfSubscribed && listeners.size === 0) return Promise.resolve(state.data);
   if (inFlight) {
     if (!revalidationPromise) {
       revalidationPromise = inFlight
@@ -147,11 +153,17 @@ export function invalidateFeatures(): Promise<Features | null> {
   return fetchFeatures(true);
 }
 
+/** Invalida o cache compartilhado (ex.: após salvar parâmetro no painel admin) e revalida se houver assinantes ativos. */
+export function invalidateFeatures(): Promise<Features | null> {
+  return scheduleRevalidation(true);
+}
+
 /** Limpa o estado compartilhado de feature flags (uso exclusivo em testes). */
 export function resetFeaturesStore(): void {
   stopSharedPolling();
   state = EMPTY_STATE;
   lastFetchedAt = null;
+  generation = 0;
   inFlight = null;
   revalidationPromise = null;
   listeners.clear();
@@ -163,7 +175,7 @@ export function useFeaturesState(): FeaturesState & { reload: () => Promise<void
     void ensureFeatures();
   }, []);
   const reload = useCallback(async () => {
-    await fetchFeatures(true);
+    await scheduleRevalidation(false);
   }, []);
   return { ...current, reload };
 }

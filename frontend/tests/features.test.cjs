@@ -263,3 +263,56 @@ test('SSR retorna snapshot vazio e não dispara requisições no servidor', asyn
   assert.equal(res, null);
   assert.equal(h.getApiCalls(), 0);
 });
+
+test('invalidateFeatures sem assinantes e com voo pré-save não marca resposta antiga como fresca', async () => {
+  const resolvers = [];
+  const h = loadFeaturesHarness({
+    onApi: () => new Promise((resolve) => { resolvers.push(resolve); }),
+  });
+
+  const staleFlight = h.mod.ensureFeatures();
+  assert.equal(h.getApiCalls(), 1);
+
+  // Sem assinantes ativos, invalida enquanto a requisição pré-save ainda está em voo
+  await h.mod.invalidateFeatures();
+  assert.equal(h.getApiCalls(), 1);
+
+  // Resposta pré-save chega depois da invalidação
+  resolvers[0]({ controls_menu_enabled: false, disabled_platforms: [] });
+  await staleFlight;
+
+  // Não deve ficar fresca por 60s; próximo ensureFeatures busca os dados atualizados
+  const freshPromise = h.mod.ensureFeatures();
+  assert.equal(h.getApiCalls(), 2);
+  resolvers[1]({ controls_menu_enabled: true, disabled_platforms: [] });
+  const fresh = await freshPromise;
+  assert.equal(fresh.controls_menu_enabled, true);
+});
+
+test('reload com requisição antiga em voo agenda nova busca e resolve com o estado atualizado', async () => {
+  const resolvers = [];
+  const h = loadFeaturesHarness({
+    onApi: () => new Promise((resolve) => { resolvers.push(resolve); }),
+  });
+
+  const { reload } = h.mod.useFeaturesState();
+  h.flushEffects();
+  assert.equal(h.getApiCalls(), 1);
+
+  // Dispara reload explícito enquanto o carregamento inicial ainda está em voo
+  const r1 = reload();
+  const r2 = reload();
+  assert.equal(h.getApiCalls(), 1);
+
+  // Resposta inicial antiga chega primeiro
+  resolvers[0]({ controls_menu_enabled: false, disabled_platforms: [] });
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Deve ter encadeado exatamente 1 nova busca para o reload (deduplicando r1 e r2)
+  assert.equal(h.getApiCalls(), 2);
+  resolvers[1]({ controls_menu_enabled: true, disabled_platforms: [] });
+  await Promise.all([r1, r2]);
+
+  assert.equal(h.mod.useFeatures().controls_menu_enabled, true);
+  h.unsubscribeAll();
+});
