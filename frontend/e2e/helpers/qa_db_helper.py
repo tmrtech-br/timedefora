@@ -1198,8 +1198,9 @@ def cmd_aud0003_lock_reduce(db_url: str, reservation_id: str, new_owner_cents: i
     from psycopg.rows import dict_row
 
     safe_db = _bootstrap_env(db_url)
+    with psycopg.connect(safe_db, autocommit=True, row_factory=dict_row) as check_conn:
+        verify_live_db(check_conn)
     with psycopg.connect(safe_db, row_factory=dict_row) as conn:
-        verify_live_db(conn)
         with conn.transaction():
             st = conn.execute(
                 "SELECT id, status, owner_cents FROM owner_settlements WHERE reservation_id=%s FOR UPDATE",

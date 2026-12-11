@@ -36,7 +36,7 @@ export async function startDbLockAndReduce(
   newOwnerCents: number,
   holdMs: number,
   databaseUrl: string,
-): Promise<Promise<{ locked_and_committed: boolean; settlement_id: string; new_owner_cents: number }>> {
+): Promise<{ done: Promise<{ locked_and_committed: boolean; settlement_id: string; new_owner_cents: number }> }> {
   const py = resolveQaPython();
   const child = spawn(
     py,
@@ -106,7 +106,7 @@ export async function startDbLockAndReduce(
     };
   });
 
-  return exitPromise;
+  return { done: exitPromise };
 }
 
 export class QaHttpResponse {
