@@ -1,11 +1,11 @@
 ---
 name: claude-codex
-description: Use quando o usuário pedir correção ou melhoria no LocaPlay / Time de Fora, orquestração no Orca IDE com Claude, Codex, Antigravity (AGY) e Grok, trabalho autônomo ou ausência do usuário, tratamento de CI/PR, retomada após limite de cota, fallback Grok -> AGY ou revisão técnica.
+description: Use quando o usuário pedir correção ou melhoria no LocaPlay / Time de Fora, orquestração no Orca IDE com Claude, Codex e Antigravity (AGY), trabalho autônomo, tratamento de CI/PR, retomada após limite de cota, UI/UX com skills de designer ou revisão técnica.
 ---
 
-# Orquestração Orca IDE — Time de Fora (Claude + Codex + Antigravity + Grok)
+# Orquestração Orca IDE — Time de Fora (Claude + Codex + Antigravity)
 
-Claude é o coordenador principal e tech lead; a execução dos workers ocorre via **Orca IDE (`orca orchestration`)** sob autoridade única do controlador determinístico em `E:\LocadoraOnline\_orchestrator\` (`controller.py`, `orca_adapter.py`, `telemetry.py`, `trello_sync.py`, `github_gate.py`, `monitor_daemon.py`). Responda sempre em português do Brasil. Regras dos executores: `AGENTS.md` (raiz do repositório).
+Claude é o orquestrador principal e revisor técnico; a execução dos workers ocorre via **Orca IDE (`orca orchestration`)** sob autoridade única do controlador determinístico em `E:\LocadoraOnline\_orchestrator\` (`controller.py`, `orca_adapter.py`, `telemetry.py`, `trello_sync.py`, `github_gate.py`, `monitor_daemon.py`, `unified_resume.py`). Responda sempre em português do Brasil. Regras dos executores: `AGENTS.md` (raiz do repositório).
 
 > **Proteção de Produção:** `E:\LocadoraOnline\locaplay` é utilizado pela produção. Nunca editar, trocar branch, instalar dependências ou executar testes nessa pasta. Todo trabalho de código ocorre em worktrees isolados sob `E:\LocadoraOnline\_worktrees`.
 
@@ -17,88 +17,75 @@ Claude é o coordenador principal e tech lead; a execução dos workers ocorre v
 | **Autônomo** | Ciclo contínuo sobre demandas autorizadas, respeitando `scope` e `deadline_epoch` em `state.json` | **50% usado** | Somente com autorização expressa do proprietário (`scripts/activate_autonomous.ps1 -ConfirmOwnerAuthorization`) |
 
 ### Regras invioláveis de cota
-- Fonte primária (custo zero de tokens): `orca account list --json` sincronizado via `python orca_adapter.py sync-quotas` ou Bot 6 (`monitor_daemon.py --once`). Fontes complementares: `agy usage`, `claude -p /usage`, log de sessão Codex, `grok usage --json`.
+- Fonte primária (custo zero de tokens): `orca account list --json` sincronizado via `python orca_adapter.py sync-quotas` ou Bot 6 (`monitor_daemon.py`). Fontes complementares: `agy usage`, `claude -p /usage`, log de sessão Codex.
 - Monitorar janela semanal, janela de 5 horas (100% bloqueia até o reset), famílias de modelos (`buckets`, ex.: `Gemini Models` no AGY) e `pinned_accounts` (falha fechado se `account_id` faltar ou divergir — **nunca trocar automaticamente de conta**).
-- Nunca confundir percentual restante com percentual consumido (`agy usage` exibe restante; `controller.py` converte para usado).
-- Medição ausente, antiga (`> 900s`) ou inválida bloqueia novos despachos (fail-closed). Sem cobrança adicional paga (`strict_no_paid_grok=true`).
+- Medição ausente, antiga (`> 900s`) ou inválida bloqueia novos despachos (fail-closed).
 
-## 2. Arquitetura de Agentes, Modelos e Substituição do Coordenador
+## 2. Papéis, Seleção de Modelos e Regras de Execução
 
-| Agente | Modelo / esforço | Papel | Proibido |
+| Agente | Seleção de Modelos (quando suportado) | Papel | Proibido |
 |---|---|---|---|
-| **Claude** | `claude-sonnet-5-5` / `medium` | Coordenador principal, Trello, classificação, dependências, supervisão, revisão técnica final, `claude-aprovado`, relatórios | Aprovar próprio código; consumir cota implementando tarefa delegável |
-| **Codex** | `gpt-6.1-sol` / `medium` | Implementação 🔴 / alta complexidade / sensível (arquitetura, segurança, WebRTC, Remote Play, streaming, concorrência, performance avançada, migrations/banco alto risco) e **testes de alta complexidade** | Cards simples/médios delegáveis; Trello; PR; merge; `danger-full-access` |
-| **Antigravity (AGY)** | `gemini-4-hydrogen-medium` (`antigravity`) | Implementação 🟡/🟢 (média/baixa), investigações (inclusive 🔴 somente leitura), QA/testes baixa e média (inclusive de cards do Codex), regressivo, PRs/CI, fallback Grok → AGY, **coordenador substituto nº 2** | Implementar 🔴/sensível; aprovar próprio trabalho; editar `gate.yml`; aplicar etiquetas de aprovação |
-| **Grok** | `grok-4.7` (WSL `Ubuntu-24.04`, `--sandbox wslstrict`) | Auxiliar em baixa/média complexidade, investigações, cenários de teste, documentação e regressivo **até 31/12/2026 23h59 (`America/Fortaleza`)** | `grok.exe` nativo do Windows; uso pago; coordenar; 🔴/sensível; escrever sem isolamento comprovado (`can_write=false`) |
+| **Claude** | **Haiku**: orquestração simples, classificação, distribuição e resumos; **Sonnet**: design, dev convencional e revisão técnica; **Opus**: arquitetura, segurança crítica, concorrência financeira, Remote Play e WebRTC complexos | Orquestrador principal, Trello, classificação, dependências, supervisão, revisão técnica final, `claude-aprovado`, relatórios. Atividades próprias (ex.: `MEL-0135` e redesigns) **apenas em ociosidade da orquestração** | Aprovar próprio código; priorizar design/dev próprio acima da orquestração; iniciar 2º card próprio se houver atividade interrompida |
+| **Codex** | `gpt-6.1-sol` / esforço conforme complexidade (`low`/`medium`/`high`) | Desenvolvimento e correções (especialmente 🔴/alta/sensível: arquitetura, segurança, WebRTC, Remote Play, streaming, concorrência, migrations) | Mais de 1 atividade simultânea; Trello; merge; `danger-full-access` |
+| **Antigravity (AGY)** | `gemini-4-hydrogen-medium` (`antigravity`) | Testes, QA, automação, regressivo (só quando o owner pedir), investigações, performance/segurança de QA e correções simples/médias delegadas | Executar 2 cards simultâneos nos dois bots (`TDF \| Dev \| Agy` e `TDF \| QA Automação \| Agy` compartilham `locks/agy_global_execution.lock`); aprovar próprio trabalho; editar `gate.yml` |
+| **Grok** | Fora da distribuição automática (`disabled_agents: ["grok"]`, `enabled=false`, `can_write=false`) | Apenas leitura/investigação, e só se o owner autorizar (expira em 31/12/2026). Não aparece como executor de implementação nem de QA | Distribuição automática; escrever; commitar; coordenar |
 
 ### Ordem de substituição do coordenador (`Claude → Antigravity → Codex`)
-- Validada deterministicamente por `python controller.py coordinator` (`select_coordinator`).
-- Substituição só ocorre quando TODOS os 6 critérios são verificados: (1) continuidade e checkpoint recente, (2) estado atualizado, (3) acesso verificado ao Trello (`trello_access_verified=true`), (4) conhecimento das regras do projeto (`knowledge_commit`), (5) preservação de aprovação independente, (6) cota disponível dentro do teto.
-- **Grok nunca coordena.** Se nenhum substituto atender, suspender novas distribuições sem interromper atividades seguras em andamento. **Nenhum agente aprova o próprio trabalho.**
+- Validada deterministicamente por `python controller.py coordinator`. Só ocorre quando os 6 critérios são atendidos (continuidade/checkpoint, estado atualizado, `trello_access_verified=true`, `knowledge_commit`, aprovação independente e cota disponível). **Grok nunca coordena. Nenhum agente aprova o próprio trabalho.**
 
-## 3. Classificação e Fluxo de Distribuição
+## 3. Orquestração Contínua, Worktrees e Concorrência
 
-Fluxo obrigatório:
-`Trello → Coordenador → Classificação (impl. + teste separados) → Dependências/Conflitos → Telemetria/Cotas → Reserva atômica (`orca_adapter.reserve`) → Worktree isolado → Despacho Orca (`dispatch_reserved`) → Implementação → Testes obrigatórios → Regressivo centralizado → Revisão técnica independente → GitHub CI + Gate → Publicação autorizada`.
-
-| Complexidade | Implementação | Testes / QA |
-|---|---|---|
-| Baixa (🟢) | AGY ou Grok | AGY ou Grok |
-| Média (🟡) | AGY ou Grok | AGY ou Grok |
-| Alta (🔴) / Sensível | Codex | AGY ou Grok (quando testes forem baixa/média) |
-| Teste de alta complexidade | Conforme o card | Codex |
-| Revisão técnica final | Claude ou revisor independente autorizado | Conforme governança |
-
-- **Ordem de seleção:** 1 priorizado pelo usuário; 2 devolvido por revisão/QA; 3 em andamento do agente; 4 bug crítico autorizado; 5 bug alta; 6 bug média; 7 melhoria autorizada; 8 baixa.
+- **1 card ativo por executor/provedor:** Codex e AGY executam apenas 1 atividade por vez (10 workers é só teto teórico). Ao detectar conclusão individual, validar entregas/evidências e distribuir imediatamente a próxima atividade elegível, sem esperar o outro executor.
+- **Monitoramento determinístico:** usar eventos do Orca ou `monitor_daemon.py` (zero tokens de IA). Nunca gastar tokens continuamente para polling.
+- **Worktrees (auditoria obrigatória):** auditar `git worktree list` antes de selecionar worktrees para execução; nunca colocar dois escritores na mesma worktree e nunca remover worktree de PR aberto. **Worktree de card concluído (PR mesclado, árvore limpa) vai para a Lixeira do Windows, nunca remoção forçada.**
+- **Dependências e conflitos:** respeitar gates técnicos, locks por arquivos/módulos/contratos/recursos físicos (PS5, portas, banco de testes isolado) e não duplicar tarefas ou processos.
 - **2 devoluções técnicas:** bloqueia novo despacho até reclassificação explícita pelo coordenador (`reclassified=true`).
-- **Paralelismo:** teto global de até **10 workers simultâneos**, modulado em tempo real pela telemetria (`telemetry.py`). Um escritor por worktree; módulos/contratos compartilhados ou `parallel=BLOQUEADA` serializam; `allow_parallel_same_provider=false` até validação de isolamento.
 
-## 4. Proteção Adaptativa do Time de Fora (Jogadores em Primeiro Lugar)
+## 4. Skills Obrigatórias (Caveman e Designer / UI/UX)
 
-Executada pelo **Bot 6 determinístico** (`monitor_daemon.py` + `telemetry.py`, zero consumo de IA) monitorando CPU, RAM, GPU, VRAM, NVENC (sessões/FPS/latência), disco, rede (perda de pacotes), processos de produção e `/health` local:
+### Skill Caveman — Economia de tokens (ativa por padrão)
+- **Uso obrigatório** em todas as sessões do Claude do Time de Fora: comunicação entre agentes, distribuição de tarefas, orquestração, desenvolvimento, revisão técnica, análise de código/logs, atualizações do Trello, relatórios e resumos de execução.
+- **Mecanismo real de ativação:**
+  1. Automático no perfil padrão via hook `SessionStart` (`C:\Users\macie\.claude\hooks\caveman-activate.js`), que grava `.caveman-active` e injeta o ruleset do plugin `caveman@caveman`.
+  2. **Fallback obrigatório em perfis gerenciados pelo Orca** (se `.caveman-active` não estiver presente): acionar `/caveman full` (ou `/caveman lite`) no início da sessão ou aplicar diretamente o ruleset de `C:\Users\macie\.claude\plugins\cache\caveman\caveman\655b7d9c5431\skills\caveman\SKILL.md`.
+- Reduzir verbosidade sem comprometer precisão técnica, requisitos, critérios de aceite ou segurança.
 
-| Nível | Ação automática no controlador |
-|---|---|
-| `normal` | Distribui conforme orçamento de RAM (`~600 MB/worker` com headroom `2048 MB`, teto 10) |
-| `moderate` | Reduz a no máximo 1 worker leve e bloqueia tarefas pesadas (`heavy=true`) |
-| `high` | Suspende novas distribuições e atividades pesadas |
-| `critical` | Protege sessões de jogos, suspende distribuições e preserva checkpoints |
-| `unknown` | Fail-closed: bloqueia novas operações (inclui telemetria ausente ou `> 120s`) |
+### Skills de Designer — UI/UX (ativas em redesign e frontend visual)
+- Em atividades de UI/UX, redesign de páginas, criação/reorganização de componentes, layout, responsividade, hierarquia visual, identidade do Time de Fora e implementação de imagens de referência anexadas aos cards, utilizar obrigatoriamente as skills instaladas:
+  - `impeccable` (`C:\Users\macie\.claude\skills\impeccable\SKILL.md`)
+  - `frontend-design` (`C:\Users\macie\.agents\skills\frontend-design\SKILL.md`)
+  - `shadcn` (`C:\Users\macie\.agents\skills\shadcn\SKILL.md`)
+  - `vercel-react-best-practices` (`C:\Users\macie\.agents\skills\vercel-react-best-practices\SKILL.md`)
+- Combinar **Caveman + skills de designer**: comunicação enxuta sem reduzir a qualidade visual das implementações.
 
-Nunca encerrar nem degradar processos de produção (`consoleagent`, `uvicorn`, `painel`, `chiaki`, Remote Play).
+## 5. Economia de Tokens e Proteção Adaptativa
 
-## 5. Fallback Grok → AGY e Desativação em 01/01/2027
+- Evitar releitura desnecessária de arquivos e respostas excessivamente longas; usar buscas direcionadas (`rg`) e limitar saídas de comandos.
+- Reutilizar relatórios/evidências; usar scripts determinísticos para monitoramento; carregar apenas o contexto necessário ao card; evitar duplicação entre skills.
+- Nunca reduzir a qualidade de testes, revisões ou implementações para economizar tokens.
+- **Proteção Time de Fora (`telemetry.py` / `monitor_daemon.py`):** respeitar níveis `normal`, `moderate`, `high`, `critical`, `unknown` e nunca encerrar/degradar `consoleagent`, `uvicorn`, `painel`, `chiaki` ou Remote Play.
 
-- **Expiração automática:** `grok_expires_epoch = 1798772400` (`2027-01-01T00:00:00-03:00`). Após essa data, o controlador e o Bot 6 desativam Grok automaticamente.
-- **Transferência segura (`orca_adapter.execute_grok_handoff`):**
-  1. Preserva branch e worktree;
-  2. Coleta checkpoint Git real (`collect_git_checkpoint`: branch, último commit, `git status --porcelain`, arquivos modificados) + testes rodados, pendências e próxima ação;
-  3. Confirma encerramento real do escritor (`verify_writer_released`: `liveness.verdict == "exited"` e `releaseState == "released"` — **tarefa `completed`/`settled` no Orca NÃO prova encerramento do processo**);
-  4. Registra `record_handoff` atomicamente sob `locks/dispatch.guard` e transfere para AGY sem perda de contexto e sem escritores simultâneos.
+## 6. Recuperação Automática e Retomada
 
-## 6. Controlador, Adaptador Orca, Recuperação e 6 Bots
-
-- **Autoridade única:** `E:\LocadoraOnline\_orchestrator\` (`controller.py`, `orca_adapter.py`, `telemetry.py`, `trello_sync.py`, `github_gate.py`, `monitor_daemon.py`). Todas as mutações compartilham `locks/dispatch.guard` e gravação atômica com `.bak`.
-- **Ciclo Orca oficial:** `run-create` → `task-create --spec-file` → `worker-start --environment local --json --full` (persistindo `run_id`, `task_id` e `orca_request_id` por etapa). Em falha/timeout: `outcome_unknown` (nunca relança cegamente).
-- **Recuperação pós-queda/reinício (`scripts/recover_orchestrator.ps1`):** reclama reservas `reserved` sem `launch_intent`, reconcilia `launching`/`outcome_unknown`/`bound` via `request-show`, `worker-list --run` e `worker-show` (com controle otimista contra TOCTOU), detecta PIDs mortos e preserva checkpoints.
-- **Bots (`E:\LocadoraOnline\_orchestrator\bots\bots-manifest.json`):**
-  1. **Bot 1 — Coordenador Time de Fora** (Claude; fallback AGY → Codex)
-  2. **Bot 2 — Desenvolvimento Alta Complexidade** (Codex)
-  3. **Bot 3 — Desenvolvimento Média e Baixa** (Antigravity)
-  4. **Bot 4 — QA e Regressivo** (AGY/Grok baixa/média; Codex só alta)
-  5. **Bot 5 — Desenvolvimento Auxiliar** (Grok WSL somente leitura até 31/12/2026; fallback AGY)
-  6. **Bot 6 — Monitoramento e Recuperação** (Python determinístico `monitor_daemon.py`, 0 tokens de IA, trava de SO `locks/monitor.guard`)
+- Ao atingir limite de cota ou interrupção: preservar progresso, branch, worktree, card e locks no `state.json`.
+- Após restabelecimento: retomar a **mesma atividade/branch/worktree**; nunca iniciar outro card próprio enquanto houver atividade própria interrompida.
+- Respeitar a recuperação e retomada do Orca (`scripts/recover_orchestrator.ps1`, `unified_resume.py`, `locks/dispatch.guard`, `locks/monitor.lock`).
 
 ## 7. Trello, GitHub, Regressivo e Publicação
 
-- **Trello (`https://trello.com/b/Ykoyi0kJ/time-de-fora-desenvolvimento`):** acesso restrito ao coordenador autorizado (`trello_sync.py` impõe RBAC e sanitização anti-prompt-injection). Colunas oficiais: `Backlog`, `Bugs identificados`, `Melhorias`, `Em desenvolvimento`, `Em revisão técnica`, `Test Bloqued`, `Em testes (QA)`, `Aguardando publicação`, `Concluído`, `Obsoletos`. Não puxar `Backlog` sem autorização; não arquivar/apagar cards sem pedido.
-- **GitHub (`tmrtech-br/timedefora`):** preservar `ci.yml` (`CI`) e `gate.yml` (`Aprovação` com `claude-aprovado` e `thiago-aprovado` em `sensivel`). Verificação real via `python github_gate.py <pr> --card <id>`, bloqueando autoaprovação, edição de `gate.yml`, PR draft, base ≠ `main` ou aprovação de commit antigo.
-- **Regressivo centralizado (`E:\LocadoraOnline\regressivo`):** obrigatório para toda correção/melhoria (incluindo o próprio orquestrador: `runners/run_orchestrator.ps1`, cenários `REG-ORQ-001..008`). `verify_regression_artifacts` valida manifesto, arquivos de teste e rastreabilidade vinculados ao `head_commit`.
-- **Retorno de executores:** validar com `controller.py validate-return` (stdin). Relato sem evidência verificada não aprova nem libera merge.
+- **Trello (`https://trello.com/b/Ykoyi0kJ/time-de-fora-desenvolvimento`):** acesso restrito ao coordenador autorizado (`trello_sync.py`). Colunas: `Backlog`, `Bugs identificados`, `Melhorias`, `Em desenvolvimento`, `Em revisão técnica`, `Test Bloqued`, `Em testes (QA)`, `Aguardando publicação`, `Concluído`.
+- **GitHub (`tmrtech-br/timedefora`):** preservar `ci.yml` (`CI`) e `gate.yml` (`Aprovação` com `claude-aprovado` e `thiago-aprovado`). Verificação via `python github_gate.py <pr> --card <id>`. O pedido de `thiago-aprovado` ao owner leva o link do PR. Nunca contornar a proteção da `main`. Falha de CI em área sensível: pare e devolva `BLOQUEADO`.
+- **Testes e regressivo:** toda correção/melhoria leva o teste da própria correção. O regressivo centralizado (`E:\LocadoraOnline\regressivo`, `runners/run_orchestrator.ps1`) é opcional: só quando o owner pedir, e não é condição de merge. Validar retorno com `controller.py validate-return`.
+- **Autorizações permanentes do owner (11/12/2026), para o Claude coordenador:** abrir PR, fazer merge do trabalho aprovado e publicar em produção ao concluir, avisando o owner quando precisar testar. A Vercel publica a `main` sozinha; backend/API local e `consoleagent` exigem cuidado. Codex/AGY (executores) continuam sem deploy, migração ou reinício.
+
+### Publicação e segurança
+- Ação irreversível, `force-push` ou apagar dados: sempre perguntar ao owner.
+- Testes nunca em produção; testar em produção ou console físico só com autorização expressa. Nunca restaurar console.
+- Falha de CI em área sensível: pare e devolva `BLOQUEADO`.
 
 ## 8. Procedimentos Operacionais Rápidos
 
-- **Monitoramento (zero IA):** `powershell -ExecutionPolicy Bypass -File E:\LocadoraOnline\_orchestrator\scripts\start_monitor.ps1 -Once`
+- **Monitoramento (zero IA):** `powershell -ExecutionPolicy Bypass -File E:\LocadoraOnline\_orchestrator\scripts\start_monitor.ps1 -IntervalSeconds 300 -WithPostReset`
 - **Recuperação pós-reinício:** `powershell -ExecutionPolicy Bypass -File E:\LocadoraOnline\_orchestrator\scripts\recover_orchestrator.ps1`
 - **Parada segura:** `powershell -ExecutionPolicy Bypass -File E:\LocadoraOnline\_orchestrator\scripts\stop_orchestrator.ps1`
 - **Ativação autônoma (requer proprietário):** `powershell -ExecutionPolicy Bypass -File E:\LocadoraOnline\_orchestrator\scripts\activate_autonomous.ps1 -ConfirmOwnerAuthorization`
