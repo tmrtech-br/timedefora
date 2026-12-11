@@ -27,7 +27,11 @@ O diagnóstico seguro usa `consoleagent.psn_network` e o callback de progresso,
 sem abrir exceções à supressão dos logs privados das bibliotecas.
 
 No Windows, a consulta de firewall roda sem janela, em thread, com limite de
-seis segundos. Consulta perfis ativos Private/Public/Domain e regras efetivas
+seis segundos. R1: executa uma única vez por sessão, em paralelo à conexão;
+o resultado é compartilhado entre controle e mídia, e não bloqueia o STUN.
+Consulta em lote filtros por programa e protocolo, cruza InstanceID em memória
+e busca somente as regras correspondentes, sem consultas CIM por regra.
+Consulta perfis ativos Private/Public/Domain e regras efetivas
 de entrada UDP potencialmente aplicáveis ao executável em `sys.executable`
 (Python no modo script, binário no modo empacotado). Não cria, modifica nem
 remove regras. Uma regra encontrada não garante acesso: porta, endereço,

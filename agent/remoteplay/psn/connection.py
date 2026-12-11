@@ -24,13 +24,9 @@ _reservation_lock = Lock()
 async def _open_udp_path(client, token, peer, platform, notifications, offer, progress,
                          *, stage='control_udp', local_identity=None):
     """Tenta caminhos isolados sem alterar a rota global do host."""
-    from .network import open_networks, firewall_diagnostic, log as network_log
-    import asyncio
+    from .network import open_networks
     async with AsyncExitStack() as stack:
         if platform == 'PS5':
-            firewall = await asyncio.to_thread(firewall_diagnostic)
-            network_log.info('%s', firewall)
-            progress('network_firewall', firewall)
             local = (next((c['addr'] for c in local_identity['candidate'] if c['type'] == 'LOCAL'), None)
                      if local_identity else None)
             networks = await stack.enter_async_context(open_networks(local_address=local))
@@ -128,7 +124,9 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
     async with AsyncExitStack() as stack:
         if platform == 'PS5':
             from .private_logs import private_ps5_logs
+            from .network import monitor_firewall
             stack.enter_context(private_ps5_logs())
+            await stack.enter_async_context(monitor_firewall(progress))
         peer_args = {'duid': duid, 'progress': progress, 'expected_account': expected_account} if platform == 'PS5' else {}
         peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, platform, **peer_args))
         if platform == 'PS5' and (peer.duid.lower() != duid or peer.session.account_id != expected_account):

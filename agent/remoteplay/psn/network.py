@@ -77,25 +77,53 @@ _FIREWALL_QUERY = r"""
 $ErrorActionPreference = 'Stop'
 $exe = $env:LOCAPLAY_FIREWALL_EXE
 $connections = @(Get-NetConnectionProfile)
-$rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True -Direction Inbound)
+$apps = @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -All | Where-Object {
+    $_.Program -eq $exe -or $_.Program -eq 'Any'
+})
+$ports = @(Get-NetFirewallPortFilter -PolicyStore ActiveStore -All | Where-Object {
+    "$($_.Protocol)" -in @('UDP', '17', 'Any', '256')
+})
+$udpNames = @{}
+foreach ($port in $ports) { $udpNames[$port.InstanceID] = $true }
+$names = @($apps | Where-Object { $udpNames.ContainsKey($_.InstanceID) } | Select-Object -ExpandProperty InstanceID -Unique)
+$rules = @()
+if ($names.Count) {
+    $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Name $names | Where-Object {
+        "$($_.Enabled)" -eq 'True' -and "$($_.Direction)" -eq 'Inbound'
+    })
+}
+$profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
 $results = @()
 foreach ($category in @($connections.NetworkCategory | Select-Object -Unique)) {
     $profile = if ("$category" -eq 'DomainAuthenticated') { 'Domain' } else { "$category" }
     if ($profile -notin @('Private', 'Public', 'Domain')) { continue }
-    $settings = Get-NetFirewallProfile -PolicyStore ActiveStore -Name $profile
+    $settings = $profiles | Where-Object { $_.Name -eq $profile }
     $allow = 0; $block = 0
     foreach ($rule in $rules) {
         if ("$($rule.Profile)" -ne 'Any' -and "$($rule.Profile)" -notmatch $profile) { continue }
-        $apps = @($rule | Get-NetFirewallApplicationFilter)
-        if (-not @($apps | Where-Object { $_.Program -eq $exe -or $_.Program -eq 'Any' }).Count) { continue }
-        $ports = @($rule | Get-NetFirewallPortFilter)
-        if (-not @($ports | Where-Object { "$($_.Protocol)" -in @('UDP', '17', 'Any', '256') }).Count) { continue }
         if ("$($rule.Action)" -eq 'Block') { $block++ } else { $allow++ }
     }
     $results += @{ profile=$profile; enabled=[bool]$settings.Enabled; allow=$allow; block=$block }
 }
 ConvertTo-Json -InputObject @($results) -Compress
 """
+
+
+@asynccontextmanager
+async def monitor_firewall(progress):
+    """Uma consulta por sessão, paralela à conexão; mídia reutiliza o diagnóstico."""
+    async def report():
+        diagnostic = await asyncio.to_thread(firewall_diagnostic)
+        log.info('%s', diagnostic)
+        progress('network_firewall', diagnostic)
+
+    task = asyncio.create_task(report())
+    try:
+        yield task
+    finally:
+        # Cancelar o await não espera a thread; subprocess.run encerra o filho no timeout.
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def firewall_diagnostic():
