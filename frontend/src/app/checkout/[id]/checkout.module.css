@@ -31,7 +31,7 @@
 .accept a { font-size: inherit; display: inline; padding: 0; min-height: 0; }
 .terms { display: grid; gap: 4px; min-width: 0; font-size: 14px; color: var(--muted); }
 .terms h3 { margin: 14px 0 2px; font-size: 14.5px; color: var(--text); }
-.terms p { margin: 4px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.terms p { margin: 4px 0; line-height: 1.6; overflow-wrap: anywhere; text-align: justify; hyphens: auto; }
 .inlineLink { display: inline; padding: 0; min-height: 0; border: 0; background: none; color: #c56bff; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .inlineLink:hover { color: var(--text); }
 .cardTitle { margin: 0; font-size: 17px; }

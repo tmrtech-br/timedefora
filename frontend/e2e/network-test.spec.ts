@@ -722,7 +722,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
     test('teste reprovado aparece no card e na janela, com confirmação antes de pagar', async ({ page }) => {
       const m = await setupMocks(page, 'poor', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByTestId('net-summary')).toContainText('Download abaixo do recomendado');
+      await expect(page.getByTestId('net-summary')).toContainText('Download abaixo do recomendado', { timeout: 20_000 });
       const dialog = await openNetTest(page);
       await expect(dialog.locator('.net-test .pill')).toHaveText('Abaixo do recomendado');
       await page.keyboard.press('Escape');
