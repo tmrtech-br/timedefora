@@ -257,20 +257,58 @@ def cmd_get_aud0017_hours(db_url: str, console_id: str) -> dict[str, Any]:
 
 def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
     safe_db = _bootstrap_env(db_url)
-    from app import migrate, seed
+    _ensure_migrated_and_base_seed(safe_db)
+    from app import seed
     from app.core import security, timeutil
     from app.core.db import close_pool, insert, one, tx
     import psycopg
     from psycopg.rows import dict_row
-    import pyotp
 
-    # Fresh clean schema for deterministic AUD-0003 financial ledger tests
+    # Clean business tables without dropping public schema so running QA uvicorn pool stays valid
+    clean_tables = [
+        "owner_payouts",
+        "owner_settlements",
+        "owner_console_rates",
+        "owner_payout_destinations",
+        "service_incidents",
+        "refunds",
+        "payment_events",
+        "payments",
+        "webhook_events",
+        "queue_entries",
+        "reservation_holds",
+        "session_events",
+        "session_input_tokens",
+        "session_connections",
+        "game_sessions",
+        "console_preparations",
+        "reservations",
+        "console_game_assignments",
+        "price_packages",
+        "game_platforms",
+        "games",
+        "console_operating_hours",
+        "console_connection_configs",
+        "consoles",
+        "console_agents",
+        "mfa_factors",
+        "auth_sessions",
+        "role_assignments",
+        "notification_deliveries",
+        "notifications",
+        "notification_preferences",
+        "dev_mailbox",
+        "policy_acceptances",
+        "rate_limit_buckets",
+        "global_settings",
+        "users",
+        "audit_logs",
+    ]
     with psycopg.connect(safe_db, autocommit=True, row_factory=dict_row) as conn:
         verify_live_db(conn)
-        conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
-        conn.execute("DROP SCHEMA IF EXISTS extensions CASCADE")
-        conn.execute("CREATE SCHEMA public")
-    migrate.migrate(safe_db, verbose=False)
+        conn.execute("ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_no_update")
+        conn.execute("TRUNCATE " + ", ".join(clean_tables) + " RESTART IDENTITY CASCADE")
+        conn.execute("ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_no_update")
 
     owner_pw = "QaOwner!2026"
     player_pw = "QaPlayer!2026"
@@ -288,16 +326,6 @@ def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
 
         player = _ensure_user(conn, email="aud0003_player@qa.local", username="aud0003_player", password=player_pw, roles=("client",))
         admin = _ensure_user(conn, email="aud0003_admin@qa.local", username="aud0003_admin", password=admin_pw, roles=("client", "superadmin"))
-        totp_secret = pyotp.random_base32()
-        insert(
-            conn,
-            "mfa_factors",
-            {
-                "user_id": admin["id"],
-                "secret_enc": security.encrypt(totp_secret),
-                "confirmed_at": timeutil.now(),
-            },
-        )
 
         plat = one(conn, "SELECT id FROM platforms WHERE code='PS5'")
         agent = insert(
@@ -317,7 +345,6 @@ def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
                 "owner_user_id": owner["id"],
                 "owner_review_status": "approved",
                 "owner_approved_at": timeutil.now(),
-                "is_published": True,
             },
         )
         n = timeutil.now()
@@ -336,6 +363,7 @@ def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
                 "validated_at": n,
             },
         )
+        conn.execute("UPDATE consoles SET is_published=true WHERE id=%s", (console["id"],))
         insert(
             conn,
             "owner_console_rates",
@@ -350,7 +378,7 @@ def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
         insert(conn, "game_platforms", {"game_id": game["id"], "platform_id": plat["id"]})
         insert(conn, "price_packages", {"name": "20 min", "minutes": 20, "price_cents": 2000})
 
-        start = (n + timedelta(minutes=2)).replace(second=0, microsecond=0)
+        start = (n - timedelta(minutes=10)).replace(second=0, microsecond=0)
         end = start + timedelta(hours=6)
         insert(
             conn,
@@ -370,7 +398,7 @@ def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
         out = {
             "owner": {"id": str(owner["id"]), "email": owner["email"], "password": owner_pw},
             "player": {"id": str(player["id"]), "email": player["email"], "password": player_pw},
-            "admin": {"id": str(admin["id"]), "email": admin["email"], "password": admin_pw, "totp_secret": totp_secret},
+            "admin": {"id": str(admin["id"]), "email": admin["email"], "password": admin_pw},
             "console_id": str(console["id"]),
             "game_id": str(game["id"]),
             "slot_start_iso": (start + timedelta(minutes=5)).isoformat(),
@@ -386,16 +414,11 @@ def cmd_worker_tick(db_url: str, *, advance_minutes: int = 0) -> dict[str, Any]:
     from app.core.db import close_pool, tx
 
     if advance_minutes > 0:
-        # Backdate ended_at/eligible timestamps safely in disposable DB to trigger 10-min payout scheduling without waiting 11 real minutes
+        # Backdate game_sessions.ended_at safely in disposable DB to trigger 10-min payout scheduling without waiting 11 real minutes
         with tx() as conn:
             conn.execute(
                 "UPDATE game_sessions SET ended_at = ended_at - (%s || ' minutes')::interval WHERE ended_at IS NOT NULL",
                 (advance_minutes,),
-            )
-            conn.execute(
-                "UPDATE owner_settlements SET created_at = created_at - (%s || ' minutes')::interval, "
-                "eligible_at = CASE WHEN eligible_at IS NOT NULL THEN eligible_at - (%s || ' minutes')::interval ELSE NULL END",
-                (advance_minutes, advance_minutes),
             )
     worker.tick()
     close_pool()
@@ -408,10 +431,19 @@ def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_
     from app.core.db import all_, close_pool, one, tx
 
     with tx() as conn:
+        if action == "start_ready":
+            conn.execute(
+                "UPDATE reservations SET starts_at = now() - interval '1 minute', "
+                "ends_at = now() + (minutes || ' minutes')::interval - interval '1 minute' WHERE id=%s",
+                (reservation_id,),
+            )
         st = one(conn, "SELECT * FROM owner_settlements WHERE reservation_id=%s", (reservation_id,))
         if not st:
-            close_pool()
-            return {"settlement": None, "payout": None, "audits": []}
+            if action == "start_ready":
+                pass
+            else:
+                close_pool()
+                return {"settlement": None, "payout": None, "audits": []}
         if action == "adjust_cents" and new_owner_cents is not None:
             conn.execute("UPDATE owner_settlements SET owner_cents=%s WHERE id=%s", (new_owner_cents, st["id"]))
         elif action == "hold":
@@ -419,7 +451,7 @@ def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_
         elif action == "eligible":
             conn.execute("UPDATE owner_settlements SET status='eligible' WHERE id=%s", (st["id"],))
 
-    if action in ("hold", "eligible", "reconcile"):
+    if action in ("hold", "eligible", "reconcile", "start_ready"):
         worker.tick()
 
     with tx() as conn:
@@ -441,8 +473,7 @@ def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_
             "id": str(st["id"]),
             "status": st["status"],
             "owner_cents": st["owner_cents"],
-            "gross_cents": st["gross_cents"],
-            "refunded_cents": st.get("refunded_cents"),
+            "base_cents": st["base_cents"],
         }
         if st
         else None,
@@ -482,6 +513,10 @@ def main() -> None:
         rid = sys.argv[3]
         cents = int(sys.argv[4]) if len(sys.argv) > 4 else None
         res = cmd_aud0003_action(db_url, action, rid, cents)
+    elif cmd == "totp":
+        import pyotp
+        from app.core import timeutil
+        res = {"code": pyotp.TOTP(sys.argv[2]).at(timeutil.now())}
     else:
         raise SystemExit(f"Unknown command: {cmd}")
 

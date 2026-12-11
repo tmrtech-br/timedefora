@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { APIRequestContext, APIResponse } from '@playwright/test';
-import { assertIsolatedBackendWriteEnv, redactUrlSecrets } from './env';
+import type { APIRequestContext } from '@playwright/test';
+import { assertIsolatedBackendWriteEnv, redactUrlSecrets, safeLocalFetch } from './env';
 
 const HELPER_PY = path.resolve(__dirname, 'qa_db_helper.py');
 
@@ -31,18 +31,39 @@ export function runDbHelper<T = Record<string, unknown>>(command: string, args: 
   return JSON.parse(stdout.trim()) as T;
 }
 
+export class QaHttpResponse {
+  constructor(
+    private readonly statusCode: number,
+    private readonly rawBody: string,
+    public readonly rawHeaders: Headers,
+  ) {}
+
+  status(): number {
+    return this.statusCode;
+  }
+
+  ok(): boolean {
+    return this.statusCode >= 200 && this.statusCode < 300;
+  }
+
+  async text(): Promise<string> {
+    return this.rawBody;
+  }
+
+  async json<T = any>(): Promise<T> {
+    return JSON.parse(this.rawBody) as T;
+  }
+}
+
 export class QaApiClient {
   private cookies = new Map<string, string>();
 
-  constructor(
-    private readonly request: APIRequestContext,
-    public readonly apiUrl: string,
-  ) {}
+  constructor(public readonly apiUrl: string) {}
 
-  private captureCookies(res: APIResponse): void {
-    for (const h of res.headersArray()) {
-      if (h.name.toLowerCase() !== 'set-cookie') continue;
-      const firstPart = h.value.split(';', 1)[0];
+  private captureCookies(headers: Headers): void {
+    const setCookies = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+    for (const rawCookie of setCookies) {
+      const firstPart = rawCookie.split(';', 1)[0];
       const eq = firstPart.indexOf('=');
       if (eq > 0) {
         const name = firstPart.slice(0, eq).trim();
@@ -56,8 +77,11 @@ export class QaApiClient {
     }
   }
 
-  private buildHeaders(extra?: Record<string, string>, includeCsrf = false): Record<string, string> {
+  private buildHeaders(extra?: Record<string, string>, includeCsrf = false, hasJson = false): Record<string, string> {
     const headers: Record<string, string> = { ...(extra ?? {}) };
+    if (hasJson && !headers['Content-Type'] && !headers['content-type']) {
+      headers['Content-Type'] = 'application/json';
+    }
     if (this.cookies.size > 0) {
       headers.cookie = Array.from(this.cookies.entries())
         .map(([k, v]) => `${k}=${v}`)
@@ -70,33 +94,35 @@ export class QaApiClient {
     return headers;
   }
 
-  async get(routePath: string, headers?: Record<string, string>): Promise<APIResponse> {
-    const res = await this.request.get(`${this.apiUrl}${routePath}`, {
-      headers: this.buildHeaders(headers, false),
-      maxRedirects: 0,
+  private async request(
+    method: string,
+    routePath: string,
+    data?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<QaHttpResponse> {
+    const hasJson = data !== undefined;
+    const includeCsrf = method !== 'GET' && method !== 'HEAD';
+    const res = await safeLocalFetch(`${this.apiUrl}${routePath}`, {
+      method,
+      headers: this.buildHeaders(extraHeaders, includeCsrf, hasJson),
+      body: hasJson ? JSON.stringify(data) : undefined,
+      checkDns: false,
     });
-    this.captureCookies(res);
-    return res;
+    this.captureCookies(res.headers);
+    const bodyText = await res.text();
+    return new QaHttpResponse(res.status, bodyText, res.headers);
   }
 
-  async post(routePath: string, data?: unknown, headers?: Record<string, string>): Promise<APIResponse> {
-    const res = await this.request.post(`${this.apiUrl}${routePath}`, {
-      data,
-      headers: this.buildHeaders(headers, true),
-      maxRedirects: 0,
-    });
-    this.captureCookies(res);
-    return res;
+  get(routePath: string, headers?: Record<string, string>): Promise<QaHttpResponse> {
+    return this.request('GET', routePath, undefined, headers);
   }
 
-  async put(routePath: string, data?: unknown, headers?: Record<string, string>): Promise<APIResponse> {
-    const res = await this.request.put(`${this.apiUrl}${routePath}`, {
-      data,
-      headers: this.buildHeaders(headers, true),
-      maxRedirects: 0,
-    });
-    this.captureCookies(res);
-    return res;
+  post(routePath: string, data?: unknown, headers?: Record<string, string>): Promise<QaHttpResponse> {
+    return this.request('POST', routePath, data, headers);
+  }
+
+  put(routePath: string, data?: unknown, headers?: Record<string, string>): Promise<QaHttpResponse> {
+    return this.request('PUT', routePath, data, headers);
   }
 
   async login(email: string, password: string): Promise<void> {
@@ -108,7 +134,7 @@ export class QaApiClient {
 }
 
 export async function createQaBackendContext(
-  request: APIRequestContext,
+  _request: APIRequestContext,
   suiteName: string,
 ): Promise<{
   baseUrl: string;
@@ -126,6 +152,6 @@ export async function createQaBackendContext(
   return {
     ...envCheck,
     dbInfo,
-    newClient: () => new QaApiClient(request, envCheck.apiUrl),
+    newClient: () => new QaApiClient(envCheck.apiUrl),
   };
 }
