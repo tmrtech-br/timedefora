@@ -18,7 +18,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from remoteplay.psn.accounts import DEFAULT_PATH, PsnAccountStore, AccountError, shared_store
-from remoteplay.psn.oauth import OAuthCredentialsRejected, OAuthError, account_info, login_url, parse_redirect, request_token
+from remoteplay.psn.oauth import (
+    OAuthCredentialsRejected, OAuthError, OAuthRateLimited, OAuthUnavailable,
+    account_info, login_url, parse_redirect, request_token,
+)
 from remoteplay.psn.devices import DeviceDiscoveryUnavailable, list_psn_devices
 from remoteplay.psn.connection import open_ps4_connection, reserve_ps4_account
 from remoteplay.psn.negotiation import NegotiationError
@@ -105,8 +108,17 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
                                   last_check_at=time.time(), last_error='')
             pending.pop(account_id, None)
             return {'ok': True, 'account': meta}
-        except (OAuthError, AccountError, RuntimeError) as e:
-            return error(422, 'psn_login_failed', str(e))
+        except OAuthRateLimited as exc:
+            return JSONResponse(status_code=429, headers={'Retry-After': str(exc.retry_after)},
+                                content={'code': 'rate_limited', 'message': 'Muitas tentativas. Aguarde e tente novamente.'})
+        except OAuthUnavailable as exc:
+            return error(503, 'psn_unavailable', str(exc))
+        except OAuthCredentialsRejected as exc:
+            return error(422, 'psn_token_expired', str(exc))
+        except OAuthError as exc:
+            return error(422, 'psn_login_failed', str(exc))
+        except (AccountError, RuntimeError):
+            return error(503, 'psn_unavailable', str(OAuthUnavailable()))
 
     @router.post('/{account_id}/test')
     async def test(account_id: str, request: Request):

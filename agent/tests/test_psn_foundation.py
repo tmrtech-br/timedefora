@@ -308,6 +308,35 @@ async def test_login_flow_returns_only_public_metadata(tmp_path, monkeypatch, ex
 
 
 @pytest.mark.asyncio
+async def test_login_finish_returns_safe_json_for_sony_html(tmp_path, monkeypatch):
+    from consoleagent import psn_routes
+
+    upstream = httpx.MockTransport(lambda request: httpx.Response(
+        200, headers={'Content-Type': 'text/html'}, text='<html>Conta suspensa</html>'))
+
+    async def mocked_request_token(client, **kwargs):
+        async with httpx.AsyncClient(transport=upstream) as sony:
+            return await request_token(sony, **kwargs)
+
+    monkeypatch.setattr(psn_routes, 'request_token', mocked_request_token)
+    app = FastAPI()
+    path = tmp_path / 'vault'
+    app.include_router(create_psn_router('synthetic-agent-key', path, TestCipher()))
+    headers = {'Authorization': 'Bearer synthetic-agent-key'}
+    base = '/v1/psn/accounts/a'
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        assert (await client.post(base + '/login/start', headers=headers, json={'label': 'teste'})).is_success
+        response = await client.post(base + '/login/finish', headers=headers, json={
+            'label': 'teste',
+            'redirect_url': 'https://remoteplay.dl.playstation.net/remoteplay/redirect?code=ficticio',
+        })
+    assert response.status_code == 503
+    assert response.json()['code'] == 'psn_unavailable'
+    assert 'Conta suspensa' not in response.text
+    assert PsnAccountStore(path, protector=TestCipher()).get('a').get('access_token') is None
+
+
+@pytest.mark.asyncio
 async def test_agent_importa_login_sony_feito_pelo_servidor(tmp_path):
     app = FastAPI()
     app.include_router(create_psn_router('private-agent-token', tmp_path / 'v', TestCipher()))

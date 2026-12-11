@@ -23,6 +23,17 @@ export function csrfToken(): string {
 let viewOwnerId: string | null = null;
 export function setViewOwner(id: string | null) { viewOwnerId = id; }
 
+const psnTemporaryFailure = () => new ApiError(503, {
+  code: 'psn_unavailable',
+  detail: 'Falha temporária no vínculo PSN. Aguarde um pouco e tente novamente.',
+});
+const psnRateLimited = () => new ApiError(429, {
+  code: 'rate_limited',
+  detail: 'Muitas tentativas. Aguarde e tente novamente.',
+});
+// O servidor continua sendo a autoridade para limitar tentativas.
+let psnRetryAt = 0;
+
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (viewOwnerId && path.startsWith('/owner')) headers.set('X-View-Owner', viewOwnerId);
@@ -33,11 +44,37 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   }
   const method = (init.method || 'GET').toUpperCase();
   if (method !== 'GET') headers.set('X-CSRF-Token', csrfToken());
+  const psnLink = /^\/(?:admin|owner)\/psn-accounts\/[^/]+\/(?:app-link\/|login\/(?:start|finish)$)/.test(path);
+  if (psnLink && Date.now() < psnRetryAt) throw psnRateLimited();
+  const timeout = psnLink ? AbortSignal.timeout(85_000) : undefined;
+  const signal = timeout && init.signal ? AbortSignal.any([timeout, init.signal]) : timeout ?? init.signal;
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { ...init, method, headers, body, credentials: 'same-origin', cache: 'no-store' });
+    res = await fetch(`/api${path}`, { ...init, method, headers, body, signal, credentials: 'same-origin', cache: 'no-store' });
   } catch {
+    if (psnLink) throw psnTemporaryFailure();
     throw new ApiError(0, { detail: 'Sem conexão com o servidor. Verifique sua internet.', code: 'network' });
+  }
+  if (psnLink) {
+    if (res.status === 429) {
+      const retryAfter = res.headers.get('Retry-After')?.trim();
+      const now = Date.now();
+      const retryAt = retryAfter && /^\d+$/.test(retryAfter)
+        ? now + Number(retryAfter) * 1_000 : Date.parse(retryAfter ?? '');
+      psnRetryAt = Number.isFinite(retryAt) && retryAt > now ? retryAt : now + 60_000;
+      throw psnRateLimited();
+    }
+    const contentType = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
+    if (res.status >= 500 || contentType !== 'application/json') throw psnTemporaryFailure();
+    let result: unknown;
+    try {
+      result = await res.json();
+    } catch {
+      throw psnTemporaryFailure();
+    }
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw psnTemporaryFailure();
+    if (!res.ok) throw new ApiError(res.status, result as Record<string, unknown>);
+    return result as T;
   }
   const text = await res.text();
   let data: Record<string, unknown> = {};

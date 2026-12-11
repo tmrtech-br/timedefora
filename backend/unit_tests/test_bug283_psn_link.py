@@ -1,0 +1,77 @@
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from unittest.mock import Mock
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.core.errors import AppError
+from app.routers import psn_accounts
+from app.services import psn_oauth, psapp_flow
+
+
+@pytest.mark.parametrize('status', [200, 502, 503, 504])
+def test_owner_link_discards_html_without_writing_credentials(monkeypatch, status):
+    real_client = httpx.Client
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        status, text='<html>Conta suspensa</html>', headers={'Content-Type': 'text/html'}))
+    monkeypatch.setattr(psn_oauth.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    monkeypatch.setattr(psn_accounts, 'tx', lambda: nullcontext(object()))
+    monkeypatch.setattr(psn_accounts, '_account', lambda *a, **kw: {
+        'status': 'pending', 'login_started_at': datetime.now(timezone.utc),
+    })
+    store = Mock()
+    monkeypatch.setattr(psn_accounts, '_store_server_credentials', store)
+
+    with pytest.raises(AppError) as error:
+        psn_accounts.finish_account_login(uuid4(), psn_accounts.FinishLogin(
+            redirect_url=f'{psn_oauth.REDIRECT}?code=ficticio'), owner_user_id='owner')
+    assert error.value.code == 'psn_unavailable'
+    assert 'Falha temporária' in error.value.message
+    store.assert_not_called()
+
+
+@pytest.mark.parametrize('status, content_type', [(200, 'text/html'), (502, 'application/json')])
+def test_psapp_transport_rejects_untrusted_receipt(monkeypatch, status, content_type):
+    response = httpx.Response(status, headers={'Content-Type': content_type},
+                              content=b'{"ok":true,"message":"Conta suspensa"}')
+    transport = httpx.MockTransport(lambda request: response)
+    real_client = httpx.Client
+    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+
+    with pytest.raises(AppError) as error:
+        psapp_flow._send(('https://agent.invalid', 'ficticio'), 'identify', {})
+    assert error.value.code == 'psapp_unavailable'
+    assert 'Falha temporária' in error.value.message
+
+
+@pytest.mark.parametrize('response, code', [
+    (httpx.Response(400, json={'error': 'invalid_grant'}), 'psn_token_expired'),
+    (httpx.Response(502, json={'error': 'invalid_grant'}), 'psn_unavailable'),
+    (httpx.Response(429, headers={'Retry-After': '120'}, text='<html>Limite</html>'), 'rate_limited'),
+])
+def test_only_trusted_oauth_errors_can_change_error_class(response, code):
+    with httpx.Client(transport=httpx.MockTransport(lambda request: response)) as client:
+        with pytest.raises(AppError) as error:
+            psn_oauth.request_token(client, code='ficticio')
+    assert error.value.code == code
+    if code == 'rate_limited':
+        assert error.value.extra['retry_after'] == 120
+
+
+def test_oauth_profile_timeout_is_temporary_and_hides_upstream_details():
+    def timeout(request):
+        raise httpx.ReadTimeout('detalhe interno', request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(timeout)) as client:
+        with pytest.raises(AppError) as error:
+            psn_oauth.account_info(client, 'ficticio')
+    assert error.value.code == 'psn_unavailable'
+    assert 'detalhe interno' not in error.value.message
+
+
+def test_retry_after_also_accepts_http_date(monkeypatch):
+    monkeypatch.setattr(psn_oauth.time, 'time', lambda: 60)
+    response = httpx.Response(429, headers={'Retry-After': 'Thu, 01 Jan 1970 00:03:00 GMT'})
+    assert psn_oauth.rate_limited(response).extra['retry_after'] == 120
