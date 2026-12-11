@@ -3,7 +3,7 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, CreditCard, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, CreditCard, FileText, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -17,17 +17,19 @@ import type { Reservation } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import styles from './checkout.module.css';
 
-function ConnectionTerms({ policy }: { policy: { title: string; body: string } }) {
+/** Minuta em janela própria; o aceite continua sendo o clique em pagar. */
+function ConnectionTerms({ policy, onClose }: { policy: { title: string; body: string }; onClose: () => void }) {
   const { intro, sections } = policySections(policy.body);
   return (
-    <details className={styles.terms}>
-      <summary>{policy.title}</summary>
-      {intro.map((p, i) => <p key={i}>{p}</p>)}
-      {sections.map((s) => <section key={s.title}>
-        <h3>{s.title}</h3>
-        {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
-      </section>)}
-    </details>
+    <ModalShell title={policy.title} onClose={onClose} allowEscape compact>
+      <div className={styles.terms}>
+        {intro.map((p, i) => <p key={i}>{p}</p>)}
+        {sections.map((s) => <section key={s.title}>
+          <h3>{s.title}</h3>
+          {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
+        </section>)}
+      </div>
+    </ModalShell>
   );
 }
 
@@ -67,6 +69,7 @@ function Checkout() {
   const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
   // Só apresentação: abrir/fechar a janela não mexe no status nem no resultado do teste.
   const [netOpen, setNetOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [sure, confirmation] = useConfirm();
   // Cartão só com o parâmetro ligado (Parâmetros → Pagamento com cartão); por padrão apenas Pix.
   const features = useFeatures();
@@ -173,8 +176,12 @@ function Checkout() {
               <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setNetOpen(true)}>
                 <Activity size={17} aria-hidden />Abrir teste de conexão
               </button>
+              {r.connection_policy && (
+                <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>
+                  <FileText size={17} aria-hidden />{r.connection_policy.title}
+                </button>
+              )}
             </div>
-            {r.connection_policy && <ConnectionTerms policy={r.connection_policy} />}
           </section>
           <section className={`card stack ${styles.total}`}>
             <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
@@ -189,7 +196,7 @@ function Checkout() {
               <p className={`small muted ${styles.accept}`}>
                 {r.refund_min_minutes != null && <>Cancelando com pelo menos {r.refund_min_minutes} minutos de antecedência, o reembolso é integral. Depois disso, a equipe analisa o caso.<br /></>}
                 Ao pagar, você aceita a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>
-                {r.connection_policy ? ' e os requisitos de conexão e pagamento' : ''}.
+                {r.connection_policy && <> e os <button type="button" className={styles.inlineLink} aria-haspopup="dialog" onClick={() => setTermsOpen(true)}>requisitos de conexão e pagamento</button></>}.
               </p>
             )}
             {waiting && <button type="button" className={styles.cancel} disabled={busy} onClick={() => void cancel()}>Cancelar reserva provisória</button>}
@@ -198,6 +205,7 @@ function Checkout() {
         </div>
       </div>
       {testWindow}
+      {termsOpen && r.connection_policy && <ConnectionTerms policy={r.connection_policy} onClose={() => setTermsOpen(false)} />}
       {confirmation}
     </div>
   );
