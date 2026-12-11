@@ -78,7 +78,7 @@ export class QaApiClient {
   }
 
   private buildHeaders(extra?: Record<string, string>, includeCsrf = false, hasJson = false): Record<string, string> {
-    const headers: Record<string, string> = { ...(extra ?? {}) };
+    const headers: Record<string, string> = { connection: 'close', ...(extra ?? {}) };
     if (hasJson && !headers['Content-Type'] && !headers['content-type']) {
       headers['Content-Type'] = 'application/json';
     }
@@ -121,6 +121,41 @@ export class QaApiClient {
     return this.request('POST', routePath, data, headers);
   }
 
+  async postMultipart(
+    routePath: string,
+    fieldName: string,
+    fileName: string,
+    mimeType: string,
+    bytes: Uint8Array,
+    includeCsrf = true,
+  ): Promise<QaHttpResponse> {
+    const form = new FormData();
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    form.append(fieldName, new Blob([copy], { type: mimeType }), fileName);
+    const headers = this.buildHeaders(undefined, includeCsrf, false);
+    const res = await safeLocalFetch(`${this.apiUrl}${routePath}`, {
+      method: 'POST',
+      headers,
+      body: form,
+      checkDns: false,
+    });
+    this.captureCookies(res.headers);
+    return new QaHttpResponse(res.status, await res.text(), res.headers);
+  }
+
+  async postRawWithoutCsrf(routePath: string, data?: unknown): Promise<QaHttpResponse> {
+    const hasJson = data !== undefined;
+    const res = await safeLocalFetch(`${this.apiUrl}${routePath}`, {
+      method: 'POST',
+      headers: this.buildHeaders(undefined, false, hasJson),
+      body: hasJson ? JSON.stringify(data) : undefined,
+      checkDns: false,
+    });
+    this.captureCookies(res.headers);
+    return new QaHttpResponse(res.status, await res.text(), res.headers);
+  }
+
   put(routePath: string, data?: unknown, headers?: Record<string, string>): Promise<QaHttpResponse> {
     return this.request('PUT', routePath, data, headers);
   }
@@ -129,6 +164,20 @@ export class QaApiClient {
     const res = await this.post('/auth/login', { email, password });
     if (res.status() !== 200) {
       throw new Error(`Falha no login QA (${email}): HTTP ${res.status()} ${await res.text()}`);
+    }
+  }
+
+  async loginWithMfa(email: string, password: string, databaseUrl: string): Promise<void> {
+    await this.login(email, password);
+    const setupRes = await this.post('/me/mfa/setup', {});
+    if (setupRes.status() !== 200) {
+      throw new Error(`Falha no MFA setup QA (${email}): HTTP ${setupRes.status()} ${await setupRes.text()}`);
+    }
+    const { secret } = (await setupRes.json()) as { secret: string };
+    const { code } = runDbHelper<{ code: string }>('totp', [secret], databaseUrl);
+    const confirmRes = await this.post('/me/mfa/confirm', { code });
+    if (confirmRes.status() !== 200) {
+      throw new Error(`Falha no MFA confirm QA (${email}): HTTP ${confirmRes.status()} ${await confirmRes.text()}`);
     }
   }
 }

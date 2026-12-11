@@ -327,6 +327,7 @@ def cmd_seed_aud0003(db_url: str) -> dict[str, Any]:
         seed.base(conn)
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('setup_minutes', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('join_bonus_seconds', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('ps5_psn_enabled', 'true') ON CONFLICT (key) DO UPDATE SET value='true'")
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('owner_share_bps', '10000') ON CONFLICT (key) DO UPDATE SET value='10000'")
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('payout_delay_minutes', '10') ON CONFLICT (key) DO UPDATE SET value='10'")
 
@@ -452,6 +453,7 @@ def cmd_seed_mel0012(db_url: str) -> dict[str, Any]:
         seed.base(conn)
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('setup_minutes', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('join_bonus_seconds', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('ps5_psn_enabled', 'true') ON CONFLICT (key) DO UPDATE SET value='true'")
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('screen_guard_enabled', 'true') ON CONFLICT (key) DO UPDATE SET value='true'")
 
         owner = _ensure_user(conn, email="mel0012_owner@qa.local", username="mel0012_owner", password=owner_pw, roles=("client", "owner"))
@@ -697,6 +699,7 @@ def cmd_seed_bug0056(db_url: str, mode: str = "connecting") -> dict[str, Any]:
         seed.base(conn)
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('setup_minutes', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
         conn.execute("INSERT INTO global_settings(key, value) VALUES ('join_bonus_seconds', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('ps5_psn_enabled', 'true') ON CONFLICT (key) DO UPDATE SET value='true'")
 
         owner = _ensure_user(conn, email="bug0056_owner@qa.local", username="bug0056_owner", password=owner_pw, roles=("client", "owner"))
         _enroll_owner(conn, owner["id"])
@@ -781,6 +784,7 @@ def cmd_seed_bug0056(db_url: str, mode: str = "connecting") -> dict[str, Any]:
                 "amount_cents": 3000,
                 "status": "approved",
                 "approved_at": n,
+                "idempotency_key": f"qa-bug0056-{uuid.uuid4()}",
             },
         )
         down_since = n - timedelta(seconds=10) if mode == "connecting" else None
@@ -905,6 +909,104 @@ def cmd_bug0056_action(db_url: str, action: str, session_id: str, extra: str = "
     raise SystemExit(f"Unknown bug0056 action: {action}")
 
 
+def cmd_seed_qa_core(db_url: str) -> dict[str, Any]:
+    safe_db = _bootstrap_env(db_url)
+    _ensure_migrated_and_base_seed(safe_db)
+    from app import seed
+    from app.core import timeutil
+    from app.core.db import close_pool, insert, one, tx
+    from app.services import console_profiles as profiles
+
+    _truncate_business_tables(safe_db)
+    pw = "QaPass!2026"
+
+    with tx() as conn:
+        seed.base(conn)
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('setup_minutes', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('join_bonus_seconds', '0') ON CONFLICT (key) DO UPDATE SET value='0'")
+        conn.execute("INSERT INTO global_settings(key, value) VALUES ('card_payments_enabled', 'false') ON CONFLICT (key) DO UPDATE SET value='false'")
+
+        player_a = _ensure_user(conn, email="qa_player_a@qa.local", username="qa_player_a", password=pw, roles=("client",))
+        player_b = _ensure_user(conn, email="qa_player_b@qa.local", username="qa_player_b", password=pw, roles=("client",))
+        owner = _ensure_user(conn, email="qa_owner@qa.local", username="qa_owner", password=pw, roles=("client", "owner"))
+        _enroll_owner(conn, owner["id"])
+        admin_only = _ensure_user(conn, email="qa_admin_only@qa.local", username="qa_admin_only", password=pw, roles=("client", "admin"))
+        superadmin = _ensure_user(conn, email="qa_super@qa.local", username="qa_super", password=pw, roles=("client", "superadmin"))
+
+        n = timeutil.now()
+        for u in (player_a, player_b):
+            for kind, ctx in (("terms", "signup"), ("privacy", "signup"), ("cancellation", "checkout"), ("connection", "checkout")):
+                pv = one(conn, "SELECT id FROM policy_documents WHERE kind=%s AND is_current", (kind,))
+                if pv:
+                    conn.execute(
+                        "INSERT INTO policy_acceptances(user_id, policy_id, context, ip) VALUES (%s, %s, %s, '127.0.0.1') ON CONFLICT DO NOTHING",
+                        (u["id"], pv["id"], ctx),
+                    )
+
+        plat = one(conn, "SELECT id FROM platforms WHERE code='PS5'")
+        agent = insert(conn, "console_agents", {"name": "qa-core-agent", "host_name": "qa-local", "is_simulated": True, "status": "online", "last_heartbeat_at": n})
+        console = insert(
+            conn,
+            "consoles",
+            {
+                "code": "QA-CORE-01",
+                "name": "PS5 Core QA",
+                "platform_id": plat["id"],
+                "status": "online",
+                "agent_id": agent["id"],
+                "owner_user_id": owner["id"],
+                "owner_review_status": "approved",
+                "owner_approved_at": n,
+                "network_tested_at": n,
+                "network_download_mbps": 50,
+                "network_upload_mbps": 15,
+            },
+        )
+        insert(
+            conn,
+            "console_connection_configs",
+            {
+                "console_id": console["id"],
+                "method": "simulated",
+                "agent_id": agent["id"],
+                "connection_status": "online",
+                "video_validated_at": n,
+                "audio_validated_at": n,
+                "control_validated_at": n,
+                "heartbeat_validated_at": n,
+                "validated_at": n,
+            },
+        )
+        conn.execute("UPDATE consoles SET is_published=true WHERE id=%s", (console["id"],))
+        insert(
+            conn,
+            "owner_console_rates",
+            {"console_id": console["id"], "min_minutes": 10, "max_minutes": 60, "rate_unit": "minute", "rate_cents": 100},
+        )
+        psn_acc = insert(conn, "psn_accounts", {"agent_id": agent["id"], "owner_user_id": owner["id"], "label": "QA", "account_id": "KgAAAAAAAAA=", "status": "linked"})
+        game = insert(conn, "games", {"slug": "qa-core-game", "title": "QA Core Game", "status": "published", "is_demo": True, "min_minutes": 10, "max_minutes": 60})
+        insert(conn, "game_platforms", {"game_id": game["id"], "platform_id": plat["id"]})
+        insert(conn, "price_packages", {"name": "10 min", "minutes": 10, "price_cents": 1000})
+        insert(conn, "console_game_assignments", {"console_id": console["id"], "game_id": game["id"], "starts_at": n - timedelta(minutes=10), "ends_at": n + timedelta(hours=6)})
+
+    with tx(owner["id"]) as conn:
+        prof = profiles.propose(conn, console["id"], str(owner["id"]), "Perfil Core QA", psn_acc["id"], 0, "QA_CORE_PSN")
+
+    close_pool()
+    return {
+        "password": pw,
+        "player_a": {"id": str(player_a["id"]), "email": player_a["email"]},
+        "player_b": {"id": str(player_b["id"]), "email": player_b["email"]},
+        "owner": {"id": str(owner["id"]), "email": owner["email"]},
+        "admin_only": {"id": str(admin_only["id"]), "email": admin_only["email"]},
+        "superadmin": {"id": str(superadmin["id"]), "email": superadmin["email"]},
+        "console_id": str(console["id"]),
+        "game_id": str(game["id"]),
+        "profile_id": str(prof["id"]),
+        "profile_version": prof["version"],
+    }
+
+
 def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_cents: int | None = None) -> dict[str, Any]:
     safe_db = _bootstrap_env(db_url)
     from app import worker
@@ -1005,6 +1107,8 @@ def main() -> None:
         res = cmd_seed_bug0056(db_url, sys.argv[2] if len(sys.argv) > 2 else "connecting")
     elif cmd == "bug0056-action":
         res = cmd_bug0056_action(db_url, sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
+    elif cmd == "seed-qa-core":
+        res = cmd_seed_qa_core(db_url)
     else:
         raise SystemExit(f"Unknown command: {cmd}")
 
