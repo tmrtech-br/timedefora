@@ -364,7 +364,7 @@ def end_session(conn, s: dict, reason: str, status: str = 'ended') -> None:
     s = lock_session(conn, s['id'])
     if not s or s['status'] not in ('ready', 'active'):
         return
-    s = close_on_end(conn, s, n)
+    s = close_on_end(conn, s, n, reason)
     used = used_seconds(conn, s, n)
     changed = conn.execute("""update game_sessions set status=%s, ended_at=%s, end_reason=%s, seconds_used=%s,
                            agent_cleanup_pending=true where id=%s and status in ('ready','active')""",
