@@ -2159,7 +2159,7 @@ def terminate(sid: uuid.UUID, body: TerminateIn, p: Principal = Depends(OPERATOR
 class IncidentIn(BaseModel):
     console_id: uuid.UUID | None = None
     reservation_id: uuid.UUID | None = None
-    kind: str = 'other'
+    kind: Literal['console_failure', 'stream_failure', 'agent_offline', 'platform_delay', 'other'] = 'other'
     description: str = Field(min_length=3, max_length=2000)
 
 
