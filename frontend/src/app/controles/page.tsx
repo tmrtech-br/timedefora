@@ -3,11 +3,10 @@
 import KeyBindingsEditor from '@/components/KeyBindings';
 import RequireAuth from '@/components/RequireAuth';
 import { Empty, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
-import type { Features } from '@/lib/features';
-import { useApi } from '@/lib/hooks';
+import { useFeaturesState } from '@/lib/features';
 
 function Controles() {
-  const { data, error, reload } = useApi<Features>('/features', 60000);
+  const { data, error, reload } = useFeaturesState();
   return (
     <>
       <PageHeader title="Controles do teclado e mouse" subtitle="Personalize as teclas e a sensibilidade do mouse para suas partidas." />

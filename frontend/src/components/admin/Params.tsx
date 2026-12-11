@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { put } from '@/lib/api';
+import { invalidateFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
 
@@ -163,7 +164,7 @@ export default function Params() {
   function ask(key: string, value: unknown, label: string) { setReason(''); setPending({ key, value, label }); }
   async function confirm() {
     if (!pending) return;
-    const ok = await run(async () => { await put(`/admin/settings/${pending.key}`, { value: pending.value, reason }); s.reload(); return true; }, 'Parâmetro salvo.');
+    const ok = await run(async () => { await put(`/admin/settings/${pending.key}`, { value: pending.value, reason }); s.reload(); void invalidateFeatures(); return true; }, 'Parâmetro salvo.');
     if (ok) setPending(null);
   }
   const togglePlatforms = (codes: string[], turnOn: boolean, label: string) => {
