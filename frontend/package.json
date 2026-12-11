@@ -4,11 +4,20 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
+    "test:features": "node --test tests/features.test.cjs",
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
     "lint": "tsc --noEmit",
-    "e2e": "playwright test"
+    "e2e": "playwright test --project=chromium",
+    "test:e2e:smoke": "playwright test e2e/smoke --project=chromium",
+    "test:e2e:regressao": "playwright test e2e/regressao --project=chromium",
+    "test:e2e:publico": "playwright test e2e/regressao/publico.spec.ts e2e/smoke --project=chromium",
+    "test:e2e:responsividade": "playwright test e2e/responsividade --project=chromium --project=webkit",
+    "test:e2e:desempenho": "playwright test e2e/desempenho --project=chromium",
+    "test:e2e:seguranca": "playwright test e2e/seguranca --project=chromium",
+    "test:e2e:prioridade": "playwright test e2e/admin/mel0123-params-audit.spec.ts e2e/proprietario/aud0017-hours.spec.ts e2e/proprietario/aud0003-payouts.spec.ts e2e/admin/mel0045-profile-rejection.spec.ts e2e/ps5/mel0012-bug0056-session-media.spec.ts e2e/ps5/bug0056-session-media.spec.ts e2e/perfil/avatar-upload.spec.ts e2e/responsividade/mel0125-layout-matrix.spec.ts e2e/desempenho/bug0093-perf.spec.ts --project=chromium",
+    "test:e2e:qa": "playwright test e2e/smoke/ e2e/autenticacao/ e2e/perfil/ e2e/catalogo/ e2e/reservas/ e2e/checkout/ e2e/proprietario/ e2e/admin/ e2e/inteligencia-artificial/ e2e/seguranca/ e2e/ps5/ --project=chromium"
   },
   "dependencies": {
     "@fontsource/poppins": "^5.3.0",

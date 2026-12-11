@@ -29,7 +29,22 @@
 .cancel:disabled { opacity: .5; cursor: default; }
 .accept { margin: 0; text-align: center; line-height: 1.45; }
 .accept a { font-size: inherit; display: inline; padding: 0; min-height: 0; }
-.terms { min-width: 0; font-size: 13.5px; color: var(--muted); }
-.terms summary { cursor: pointer; color: var(--text); min-height: 32px; }
-.terms h3 { margin: 10px 0 4px; font-size: 13.5px; color: var(--text); }
-.terms p { margin: 6px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.terms { display: grid; gap: 4px; min-width: 0; font-size: 14px; color: var(--muted); }
+.terms h3 { margin: 14px 0 2px; font-size: 14.5px; color: var(--text); }
+.terms p { margin: 4px 0; line-height: 1.6; overflow-wrap: anywhere; text-align: justify; hyphens: auto; }
+.inlineLink { display: inline; padding: 0; min-height: 0; border: 0; background: none; color: #c56bff; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.inlineLink:hover { color: var(--text); }
+.cardTitle { margin: 0; font-size: 17px; }
+.net { display: grid; gap: 14px; min-width: 0; }
+.netSummary { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .03); }
+.netSummary > svg { flex-shrink: 0; color: var(--muted); }
+.netSummary[data-tone='ok'] { border-color: rgba(47, 224, 124, .4); background: rgba(47, 224, 124, .06); }
+.netSummary[data-tone='ok'] > svg { color: var(--green); }
+.netSummary[data-tone='warn'] { border-color: rgba(255, 191, 60, .4); background: rgba(255, 191, 60, .06); }
+.netSummary[data-tone='warn'] > svg { color: var(--amber); }
+.netSummary[data-tone='run'] > svg { color: var(--cyan); }
+.netSummaryText { display: grid; gap: 2px; min-width: 0; }
+.netSummaryText strong { font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
+.netSummaryText span { font-size: 12.5px; color: var(--muted); line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.netActions { display: flex; flex-wrap: wrap; gap: 10px; }
+.netActions :global(.btn) { flex: 1 1 220px; min-height: 42px; height: auto; padding-block: 8px; text-align: center; }
