@@ -1,0 +1,561 @@
+"""Unit and functional tests for progressive soak criteria, budgets, leak classification, integrity, and guards."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+PERF_DIR = Path(__file__).resolve().parent
+if str(PERF_DIR) not in sys.path:
+    sys.path.insert(0, str(PERF_DIR))
+
+from config.settings import PerfConfig  # noqa: E402
+from helpers import load_engine, metrics, safety  # noqa: E402
+from helpers.safety import SafetyError  # noqa: E402
+from helpers.soak_analysis import (  # noqa: E402
+    MEASURED_STABLE_VUS_LIMIT,
+    SOAK_PROFILES,
+    analyze_soak_report,
+    build_progressive_schedule_status,
+    build_progressive_soak_stages,
+    build_soak_budget,
+    check_live_soak_early_stop,
+    check_soak_window_stop_criteria,
+    evaluate_db_integrity,
+    snapshot_db_integrity,
+)
+from helpers.sys_monitor import SysMonitor  # noqa: E402
+from soak import run_soak  # noqa: E402
+
+
+def _soak_stage(
+    name: str,
+    *,
+    vus: int = 15,
+    duration_s: float = 300.0,
+    p50_ms: float = 20.0,
+    p95_ms: float = 70.0,
+    p99_ms: float = 180.0,
+    rps: float = 30.0,
+    err_pct: float = 0.0,
+    http_5xx: int = 0,
+    total_requests: int = 9000,
+    cpu_avg_pct: float = 40.0,
+    cpu_peak_pct: float = 55.0,
+    ram_peak_pct: float = 65.0,
+    rss_start: float = 95.0,
+    rss_end: float = 95.5,
+    rss_peak: float = 96.0,
+    priv_start: float = 80.0,
+    priv_end: float = 80.5,
+    threads_end: int = 24,
+    handles_end: int = 450,
+    close_wait: int = 0,
+    disk_used_pct: float = 55.0,
+    disk_free_gb: float = 80.0,
+    watched_growth_mb: float = 0.2,
+    db_end_conns: int = 10,
+    db_peak_conns: int = 11,
+    db_active_avg: float = 0.2,
+    db_active_peak: int = 2,
+    db_idle_in_tx: int = 0,
+    db_waiting_lock: int = 0,
+    db_deadlocks: int = 0,
+    db_max_query_ms: float = 15.0,
+    db_srv_util_pct: float = 7.5,
+    db_active_pool_util_pct: float = 16.7,
+    lag_p95_ms: float = 8.0,
+    ping_p95_ms: float = 14.0,
+    home_p95_ms: float = 80.0,
+    home_p99_ms: float = 190.0,
+) -> dict[str, Any]:
+    return {
+        "stage": name,
+        "role": "recovery" if name.startswith("recovery") else "nominal",
+        "vus": vus,
+        "configured_duration_s": int(duration_s),
+        "duration_s": duration_s,
+        "interrupted": False,
+        "overall": {
+            "total_requests": total_requests,
+            "rps": rps,
+            "unexpected_error_rate_pct": err_pct,
+            "http_500": http_5xx,
+            "http_5xx_total": http_5xx,
+            "p50_ms": p50_ms,
+            "p95_ms": p95_ms,
+            "p99_ms": p99_ms,
+        },
+        "endpoints": {
+            "GET /net/ping": {"p95_ms": ping_p95_ms, "p99_ms": ping_p95_ms * 1.5},
+            "GET /catalog/home": {"p95_ms": home_p95_ms, "p99_ms": home_p99_ms},
+        },
+        "sys_metrics": {
+            "cpu_avg_pct": cpu_avg_pct,
+            "cpu_peak_pct": cpu_peak_pct,
+            "ram_peak_pct": ram_peak_pct,
+            "proc_rss_start_mb": rss_start,
+            "proc_rss_end_mb": rss_end,
+            "proc_rss_delta_mb": round(rss_end - rss_start, 2),
+            "proc_rss_peak_mb": rss_peak,
+            "proc_private_start_mb": priv_start,
+            "proc_private_end_mb": priv_end,
+            "proc_threads_start": threads_end,
+            "proc_threads_end": threads_end,
+            "proc_threads_peak": threads_end,
+            "proc_handles_start": handles_end,
+            "proc_handles_end": handles_end,
+            "proc_tcp_close_wait_peak": close_wait,
+            "disk_used_peak_pct": disk_used_pct,
+            "disk_free_min_gb": disk_free_gb,
+            "watched_growth_mb": watched_growth_mb,
+        },
+        "db_metrics": {
+            "max_connections": 150,
+            "app_pool_size": 12,
+            "start_total_connections": db_end_conns,
+            "end_total_connections": db_end_conns,
+            "peak_total_connections": db_peak_conns,
+            "avg_active_connections": db_active_avg,
+            "peak_active_connections": db_active_peak,
+            "peak_idle_in_tx": db_idle_in_tx,
+            "peak_waiting_lock": db_waiting_lock,
+            "delta_deadlocks": db_deadlocks,
+            "max_active_query_ms": db_max_query_ms,
+            "server_conn_utilization_peak_pct": db_srv_util_pct,
+            "active_pool_utilization_peak_pct": db_active_pool_util_pct,
+        },
+        "loop_metrics": {
+            "samples_count": 500,
+            "event_loop_lag_avg_ms": round(lag_p95_ms * 0.4, 2),
+            "event_loop_lag_p95_ms": lag_p95_ms,
+            "event_loop_lag_p99_ms": round(lag_p95_ms * 1.4, 2),
+            "event_loop_lag_max_ms": round(lag_p95_ms * 2.0, 2),
+            "in_flight_peak": 6,
+            "in_flight_avg": 1.8,
+        },
+    }
+
+
+@pytest.fixture
+def clean_soak_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in (
+        *safety.PROXY_ENV_VARS,
+        *safety.FORBIDDEN_CREDENTIAL_ENV_VARS,
+        *safety.SECRET_KEY_ENV_VARS,
+        "PERF_MAX_VUS",
+        "PERF_MAX_RPS",
+        "PERF_MAX_DURATION_S",
+        "PERF_MAX_REQUESTS",
+        "PERF_MAX_VU_SECONDS",
+        "PERF_MAX_COST_BRL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    for k, v in {
+        "PERF_QA_OPT_IN": "1",
+        "APP_ENV": "test",
+        "PAYMENT_PROVIDER": "simulated",
+        "EMAIL_PROVIDER": "dev",
+        "PERF_BASE_URL": "http://127.0.0.1:8019",
+        "PERF_FRONTEND_URL": "http://127.0.0.1:3019",
+        "PERF_DATABASE_URL": "postgresql://postgres@127.0.0.1:5439/locaplay_perf_test",
+    }.items():
+        monkeypatch.setenv(k, v)
+
+
+# ---------------------------------------------------------------------------
+# 1. Perfis progressivos, orçamento pré-execução e fail-closed CLI guards
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("profile", ["30m", "2h", "4h"])
+def test_progressive_profiles_structure_and_budget_fit_absolute_caps(profile: str) -> None:
+    spec = SOAK_PROFILES[profile]
+    stages = build_progressive_soak_stages(profile)
+    assert len(stages) == spec["windows"] + 1
+    assert stages[-1]["name"] == "recovery_post_soak"
+    assert stages[-1]["role"] == "recovery"
+    assert stages[0]["vus"] < MEASURED_STABLE_VUS_LIMIT
+
+    ceilings = spec["required_env_ceilings"]
+    cfg = PerfConfig(
+        max_vus_limit=ceilings["PERF_MAX_VUS"],
+        max_rps_limit=float(ceilings["PERF_MAX_RPS"]),
+        max_duration_s_limit=ceilings["PERF_MAX_DURATION_S"],
+        max_vu_seconds_limit=ceilings["PERF_MAX_VU_SECONDS"],
+        max_requests_limit=ceilings["PERF_MAX_REQUESTS"],
+    )
+    limits = safety.assert_safe_load_limits(stages, cfg)
+    assert limits["total_duration_s"] <= safety.ABSOLUTE_MAX_DURATION_S
+
+    budget = build_soak_budget(stages, cfg, profile=profile, app_pool_size=12, cooldown_s=spec["cooldown_s"])
+    assert budget["profile"] == profile
+    assert budget["load_below_stable_limit"] is True
+    assert budget["has_recovery_stage"] is True
+    assert budget["stop_criteria"]["db_deadlocks_max"] == 0
+    assert budget["stop_criteria"]["rss_growth_per_window_mb"] > 0
+    assert budget["stop_criteria"]["disk_free_min_gb"] > 0
+
+
+@pytest.mark.parametrize("profile", ["30m", "2h", "4h"])
+def test_profile_cli_blocked_under_default_low_ceilings(
+    clean_soak_env: None, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    called = False
+
+    async def fail_if_called(**_kwargs: Any) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(run_soak, "run_suite", fail_if_called)
+    monkeypatch.setattr(sys, "argv", ["run_soak.py", "--profile", profile])
+    assert run_soak.main() == 3
+    assert called is False
+
+
+def test_progressive_schedule_never_marks_unexecuted_windows_approved() -> None:
+    sched = build_progressive_schedule_status(
+        "30m", executed_status="passed", overall_classification="ESTAVEL"
+    )
+    assert sched["30m"]["status"] == "EXECUTADO"
+    assert sched["30m"]["approved"] is True
+    for pending_key in ("2h", "4h"):
+        assert sched[pending_key]["status"] == "PENDENTE / AGUARDANDO JANELA AUTORIZADA"
+        assert sched[pending_key]["approved"] is False
+        assert sched[pending_key]["evaluation_status"] == "not_executed"
+
+
+# ---------------------------------------------------------------------------
+# 2. Critérios de parada por janela e early-stop intra-janela
+# ---------------------------------------------------------------------------
+def test_window_stop_criteria_triggers_all_dimensions() -> None:
+    cfg = PerfConfig()
+    w1 = _soak_stage("soak_window_1", p95_ms=110.0, p99_ms=220.0, rss_start=95.0, rss_end=96.0)
+
+    # Healthy window -> zero stop reasons
+    w2_ok = _soak_stage("soak_window_2", p95_ms=120.0, p99_ms=250.0, rss_start=96.0, rss_end=97.0)
+    assert check_soak_window_stop_criteria(w2_ok, [w1], cfg) == []
+
+    # Fast baseline below degradation floor should NOT false-trigger even if ratio >= 2.5x
+    w1_fast = _soak_stage("soak_window_1", p95_ms=20.0, p99_ms=40.0)
+    w2_still_fast = _soak_stage("soak_window_2", p95_ms=60.0, p99_ms=150.0)
+    assert check_soak_window_stop_criteria(w2_still_fast, [w1_fast], cfg) == []
+
+    # Trigger each critical criterion independently
+    breach_cases = [
+        ("erro", _soak_stage("soak_window_2", err_pct=1.5), "Taxa de erro inesperado"),
+        ("5xx", _soak_stage("soak_window_2", http_5xx=6), "HTTP 5xx"),
+        ("p95_deg", _soak_stage("soak_window_2", p95_ms=320.0), "Degradação P95"),
+        ("p99_deg", _soak_stage("soak_window_2", p99_ms=700.0), "Degradação P99"),
+        ("rss_win", _soak_stage("soak_window_2", rss_start=96.0, rss_end=155.0), "Crescimento de RSS na janela"),
+        ("rss_cum", _soak_stage("soak_window_2", rss_start=340.0, rss_end=355.0), "Crescimento acumulado de RSS"),
+        ("rss_peak", _soak_stage("soak_window_2", rss_peak=1100.0), "RSS pico"),
+        ("deadlock", _soak_stage("soak_window_2", db_deadlocks=1), "Deadlocks"),
+        ("idle_tx", _soak_stage("soak_window_2", db_idle_in_tx=4), "idle in transaction"),
+        ("lock", _soak_stage("soak_window_2", db_waiting_lock=6), "aguardando lock"),
+        ("pool_srv", _soak_stage("soak_window_2", db_srv_util_pct=96.0), "Esgotamento de conexões"),
+        ("pool_act", _soak_stage("soak_window_2", db_active_pool_util_pct=96.0), "Saturação ativa do pool"),
+        ("lag", _soak_stage("soak_window_2", lag_p95_ms=300.0), "Event loop lag P95"),
+        ("ping", _soak_stage("soak_window_2", ping_p95_ms=600.0), "/net/ping P95"),
+        ("cw", _soak_stage("soak_window_2", close_wait=60), "CLOSE_WAIT"),
+        ("disk_pct", _soak_stage("soak_window_2", disk_used_pct=95.0), "Uso de disco"),
+        ("disk_free", _soak_stage("soak_window_2", disk_free_gb=1.2), "Espaço livre em disco"),
+        ("log_win", _soak_stage("soak_window_2", watched_growth_mb=220.0), "Crescimento de logs/disco na janela"),
+        ("cpu_avg", _soak_stage("soak_window_2", cpu_avg_pct=91.0), "CPU média sustentada"),
+        ("ram", _soak_stage("soak_window_2", ram_peak_pct=94.0), "RAM pico"),
+    ]
+    for label, stage_bad, expected_substr in breach_cases:
+        reasons = check_soak_window_stop_criteria(stage_bad, [w1], cfg)
+        assert any(expected_substr in r for r in reasons), f"{label} expected {expected_substr!r}, got {reasons}"
+
+    # Cumulative log growth check
+    reasons_cum_log = check_soak_window_stop_criteria(
+        _soak_stage("soak_window_2", watched_growth_mb=60.0),
+        [w1],
+        cfg,
+        cumulative_log_growth_mb=460.0,
+    )
+    assert any("Crescimento acumulado de logs/disco" in r for r in reasons_cum_log)
+
+
+def test_live_early_stop_anti_flapping_and_immediate_triggers() -> None:
+    cfg = PerfConfig()
+    # Single transient host CPU/RAM spike should NOT abort
+    single_spike = check_live_soak_early_stop(
+        sys_samples=[{"cpu_pct": 98.0, "ram_pct": 95.0, "disk_free_gb": 50.0, "disk_used_pct": 50.0}],
+        db_samples=[],
+        total_requests=100,
+        unexpected_errors=0,
+        http_5xx=0,
+        loop_lag_samples_ms=[5.0] * 25,
+        cfg=cfg,
+    )
+    assert single_spike == []
+
+    # 3 consecutive host CPU spikes DO abort
+    sustained_spike = check_live_soak_early_stop(
+        sys_samples=[
+            {"cpu_pct": 97.0, "ram_pct": 70.0, "disk_free_gb": 50.0, "disk_used_pct": 50.0},
+            {"cpu_pct": 98.0, "ram_pct": 70.0, "disk_free_gb": 50.0, "disk_used_pct": 50.0},
+            {"cpu_pct": 99.0, "ram_pct": 70.0, "disk_free_gb": 50.0, "disk_used_pct": 50.0},
+        ],
+        db_samples=[],
+        total_requests=100,
+        unexpected_errors=0,
+        http_5xx=0,
+        loop_lag_samples_ms=[5.0] * 25,
+        cfg=cfg,
+    )
+    assert any("CPU do host" in r for r in sustained_spike)
+
+    # Deadlock + critical disk free abort immediately on 1st sample
+    immediate = check_live_soak_early_stop(
+        sys_samples=[{"cpu_pct": 40.0, "ram_pct": 60.0, "disk_free_gb": 0.9, "disk_used_pct": 96.0}],
+        db_samples=[{"delta_deadlocks": 1, "idle_in_tx": 0, "server_conn_utilization_pct": 10.0}],
+        total_requests=50,
+        unexpected_errors=6,
+        http_5xx=6,
+        loop_lag_samples_ms=[],
+        cfg=cfg,
+    )
+    assert any("Deadlock" in r for r in immediate)
+    assert any("Espaço livre em disco" in r for r in immediate)
+    assert any("HTTP 5xx" in r for r in immediate)
+
+    # Transient sub-second in-flight idle_in_tx (stuck_idle_in_tx=0) must NOT false-trigger early-stop
+    transient_tx = check_live_soak_early_stop(
+        sys_samples=[{"cpu_pct": 30.0, "ram_pct": 60.0, "disk_free_gb": 50.0, "disk_used_pct": 50.0}],
+        db_samples=[{"delta_deadlocks": 0, "idle_in_tx": 7, "stuck_idle_in_tx": 0, "server_conn_utilization_pct": 10.0}],
+        total_requests=100,
+        unexpected_errors=0,
+        http_5xx=0,
+        loop_lag_samples_ms=[5.0] * 25,
+        cfg=cfg,
+    )
+    assert transient_tx == []
+
+    # Genuine stuck (>5s) idle_in_tx MUST abort immediately
+    stuck_tx = check_live_soak_early_stop(
+        sys_samples=[{"cpu_pct": 30.0, "ram_pct": 60.0, "disk_free_gb": 50.0, "disk_used_pct": 50.0}],
+        db_samples=[{"delta_deadlocks": 0, "idle_in_tx": 5, "stuck_idle_in_tx": 4, "server_conn_utilization_pct": 10.0}],
+        total_requests=100,
+        unexpected_errors=0,
+        http_5xx=0,
+        loop_lag_samples_ms=[5.0] * 25,
+        cfg=cfg,
+    )
+    assert any("stuck_idle_in_tx" in r for r in stuck_tx)
+
+
+# ---------------------------------------------------------------------------
+# 3. Classificação objetiva de vazamentos, estabilidade, recuperação e integridade
+# ---------------------------------------------------------------------------
+def test_soak_analysis_classifies_stable_run_with_recovery_and_integrity() -> None:
+    cfg = PerfConfig()
+    stages = [
+        _soak_stage(f"soak_window_{i}", rss_start=95.0, rss_end=95.5 + i * 0.2, priv_end=80.0 + i * 0.2)
+        for i in range(1, 7)
+    ]
+    stages.append(_soak_stage("recovery_post_soak", vus=5, duration_s=60.0, p95_ms=55.0, p99_ms=130.0))
+    integrity = {"passed": True, "checks": [], "anomalies": []}
+
+    sa = analyze_soak_report(stages, cfg, integrity=integrity)
+    assert sa["overall_classification"] == "ESTAVEL"
+    assert sa["classifications"]["memory_leak"]["status"] == "NO_LEAK"
+    assert sa["classifications"]["db_connection_leak"]["status"] == "NO_LEAK"
+    assert sa["classifications"]["resource_handle_leak"]["status"] == "NO_LEAK"
+    assert sa["classifications"]["latency_stability"]["status"] == "STABLE"
+    assert sa["classifications"]["event_loop_stability"]["status"] == "STABLE"
+    assert sa["classifications"]["disk_log_stability"]["status"] == "STABLE"
+    assert sa["classifications"]["recovery_post_load"]["status"] == "PASSED"
+    assert sa["classifications"]["data_integrity"]["status"] == "PASSED"
+    assert sa["bug_0093_signal"]["detected"] is False
+
+
+def test_soak_analysis_detects_confirmed_memory_leak_and_fails_evaluation() -> None:
+    cfg = PerfConfig()
+    # Monotonic RSS leak: +15 MB every window (+75 MB total across 5 windows)
+    stages = [
+        _soak_stage(
+            f"soak_window_{i}",
+            rss_start=100.0 + (i - 1) * 15.0,
+            rss_end=100.0 + i * 15.0,
+            rss_peak=102.0 + i * 15.0,
+            priv_start=85.0 + (i - 1) * 14.0,
+            priv_end=85.0 + i * 14.0,
+        )
+        for i in range(1, 6)
+    ]
+    report = {
+        "suite": "soak",
+        "aborted_reasons": [],
+        "stages": stages,
+    }
+    ev = metrics.evaluate_suite_report("soak", report, cfg)
+    assert ev["soak_analysis"]["classifications"]["memory_leak"]["status"] == "CONFIRMED_LEAK"
+    assert ev["soak_analysis"]["overall_classification"] == "VAZAMENTO_CONFIRMADO"
+    # Confirmed leak MUST NOT produce false green
+    assert ev["exit_code"] == 1
+    assert ev["status"] == "failed"
+
+
+def test_soak_analysis_detects_watch_drift_and_bug_0093_signal() -> None:
+    cfg = PerfConfig()
+    # Mild RSS drift (+7 MB total) -> WATCH / ESTAVEL_COM_OBSERVACOES
+    mild_stages = [
+        _soak_stage(f"soak_window_{i}", rss_start=95.0 + (i - 1) * 1.4, rss_end=95.0 + i * 1.4)
+        for i in range(1, 6)
+    ]
+    sa_mild = analyze_soak_report(mild_stages, cfg)
+    assert sa_mild["classifications"]["memory_leak"]["status"] == "WATCH"
+    assert sa_mild["overall_classification"] == "ESTAVEL_COM_OBSERVACOES"
+
+    # Web catalog latency degradation -> BUG-0093 signal
+    deg_stages = [
+        _soak_stage("soak_window_1", p95_ms=100.0, home_p95_ms=120.0),
+        _soak_stage("soak_window_2", p95_ms=260.0, home_p95_ms=340.0),
+        _soak_stage("soak_window_3", p95_ms=540.0, home_p95_ms=610.0),
+    ]
+    sa_deg = analyze_soak_report(deg_stages, cfg)
+    assert sa_deg["classifications"]["latency_stability"]["status"] == "DEGRADED"
+    assert sa_deg["bug_0093_signal"]["detected"] is True
+    assert sa_deg["bug_0093_signal"]["web_catalog_p95_peak_ms"] == 610.0
+
+
+def test_soak_analysis_detects_handle_and_db_leaks_and_recovery_failure() -> None:
+    cfg = PerfConfig()
+    stages = [
+        _soak_stage("soak_window_1", handles_end=400, close_wait=0),
+        _soak_stage("soak_window_2", handles_end=500, close_wait=5),
+        _soak_stage("soak_window_3", handles_end=620, close_wait=15),
+        _soak_stage("recovery_post_soak", vus=5, p95_ms=620.0, rss_start=110.0, rss_end=130.0),
+    ]
+    sa = analyze_soak_report(stages, cfg)
+    assert sa["classifications"]["resource_handle_leak"]["status"] == "CONFIRMED_LEAK"
+    assert sa["classifications"]["recovery_post_load"]["status"] == "FAILED"
+    assert sa["overall_classification"] == "VAZAMENTO_CONFIRMADO"
+
+
+def test_db_integrity_fail_closed_and_evaluation() -> None:
+    with pytest.raises(SafetyError):
+        snapshot_db_integrity("postgresql://postgres:pw@db.prod.supabase.co:5432/postgres")
+
+    before = {
+        "database": "locaplay_perf_test",
+        "counts": {"users_count": 52, "games_count": 12, "consoles_count": 6, "agents_count": 1, "favorites_count": 0},
+        "overlapping_active_reservations": 0,
+        "duplicate_approved_payments": 0,
+        "idle_in_tx": 0,
+        "waiting_lock": 0,
+        "deadlocks_cumulative": 0,
+        "db_size_mb": 12.0,
+    }
+    after_ok = {
+        **before,
+        "counts": {**before["counts"], "favorites_count": 14},
+        "db_size_mb": 12.4,
+    }
+    res_ok = evaluate_db_integrity(before, after_ok, post_health={"status": "ok", "database": True})
+    assert res_ok["passed"] is True
+    assert res_ok["favorites_delta"] == 14
+
+    after_bad = {
+        **after_ok,
+        "overlapping_active_reservations": 1,
+        "deadlocks_cumulative": 2,
+        "idle_in_tx": 1,
+    }
+    res_bad = evaluate_db_integrity(before, after_bad, post_health={"status": "degraded", "database": False})
+    assert res_bad["passed"] is False
+    assert len(res_bad["anomalies"]) >= 4
+
+    # Failed integrity must cause soak evaluation to fail (exit_code == 1)
+    cfg = PerfConfig()
+    rep = {
+        "suite": "soak",
+        "aborted_reasons": [],
+        "stages": [_soak_stage("soak_window_1"), _soak_stage("soak_window_2")],
+        "integrity": res_bad,
+    }
+    ev = metrics.evaluate_suite_report("soak", rep, cfg)
+    assert ev["exit_code"] == 1
+    assert any("Integridade de dados falhou" in r for r in ev["reasons"])
+
+
+# ---------------------------------------------------------------------------
+# 4. Testes funcionais de monitoramento de logs/disco, loop_metrics e early-stop real
+# ---------------------------------------------------------------------------
+def test_sys_monitor_tracks_watched_log_growth(tmp_path: Path) -> None:
+    log_file = tmp_path / "qa_api.log"
+    log_file.write_bytes(b"a" * (1024 * 1024))  # 1 MB
+    mon = SysMonitor(disk_path=tmp_path, watch_paths=[log_file])
+    mon.sample_once()
+    with log_file.open("ab") as fh:
+        fh.write(b"b" * (512 * 1024))  # +0.5 MB
+    mon.sample_once()
+    summary = mon.summary()
+    assert summary["watched_start_mb"] == pytest.approx(1.0, abs=0.01)
+    assert summary["watched_end_mb"] == pytest.approx(1.5, abs=0.01)
+    assert summary["watched_growth_mb"] == pytest.approx(0.5, abs=0.01)
+    assert summary["disk_free_min_gb"] > 0
+
+
+def test_functional_soak_suite_live_early_stop_aborts_with_code_2(
+    clean_soak_env: None, tmp_path: Path
+) -> None:
+    manifest_file = tmp_path / "seed_manifest.json"
+    manifest_file.write_text(json.dumps({"users": [], "games": [], "agent_token": ""}), encoding="utf-8")
+
+    def health_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "database": True,
+                "env": "test",
+                "payment_provider": "simulated",
+                "payments_simulated": True,
+                "email_provider": "dev",
+                "real_consoles_validated": False,
+            },
+        )
+
+    def failing_load_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"detail": "simulated failure"})
+
+    cfg = PerfConfig(
+        max_vus_limit=2,
+        max_rps_limit=25.0,
+        max_duration_s_limit=20,
+        soak_stop_http_5xx_per_window=3,
+    )
+    stages = [
+        {"name": "soak_window_1", "role": "nominal", "vus": 2, "duration_s": 8, "target_rps": 20},
+        {"name": "soak_window_2", "role": "nominal", "vus": 2, "duration_s": 8, "target_rps": 20},
+    ]
+    report = asyncio.run(
+        load_engine.run_suite(
+            suite_name="soak",
+            stages=stages,
+            cfg=cfg,
+            manifest_path=manifest_file,
+            report_dir=tmp_path,
+            think_ms=10,
+            stop_on_saturation=True,
+            health_transport=httpx.MockTransport(health_handler),
+            load_transport=httpx.MockTransport(failing_load_handler),
+            live_stop_checker=check_live_soak_early_stop,
+            window_stop_checker=lambda res, prev, c: check_soak_window_stop_criteria(res, prev, c),
+        )
+    )
+    assert report["evaluation"]["exit_code"] == 2
+    assert report["evaluation"]["status"] == "aborted"
+    assert len(report["stages"]) == 1  # Stopped before soak_window_2!
+    assert report["stages"][0]["loop_metrics"]["samples_count"] >= 1
+    assert any("HTTP 5xx" in r for r in report["aborted_reasons"])
+    assert (tmp_path / "soak_report.json").exists()
+    assert (tmp_path / "soak_resources.svg").exists()
