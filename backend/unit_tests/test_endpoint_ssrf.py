@@ -46,6 +46,31 @@ def test_special_ip_blocks_are_not_public(address):
     assert net._allowed(address, []) is False
 
 
+def test_agent_validation_explains_explicit_exception():
+    with pytest.raises(AppError) as error:
+        _check_agent_endpoint('http://127.0.0.1:8765')
+    assert 'AGENT_ENDPOINT_ALLOWLIST' in error.value.message
+
+
+def test_startup_warns_once_without_inspecting_agents(monkeypatch, caplog):
+    import asyncio
+    import logging
+    from app import main
+    monkeypatch.setattr(main.settings, 'validate', lambda: None)
+    monkeypatch.setattr(main.settings, 'run_worker', False)
+    monkeypatch.setattr(main, 'get_pool', lambda: None)
+    monkeypatch.setattr(main, 'close_pool', lambda: None)
+    monkeypatch.setattr(main, 'tx', lambda: pytest.fail('startup must not inspect agent records'))
+    async def start():
+        async with main.lifespan(main.app):
+            pass
+    with caplog.at_level(logging.WARNING, logger='locaplay'):
+        asyncio.run(start())
+    warnings = [r for r in caplog.records if 'AGENT_ENDPOINT_ALLOWLIST' in r.getMessage()]
+    assert len(warnings) == 1
+    assert '127.0.0.1' not in warnings[0].getMessage()
+
+
 def dns(monkeypatch, *addresses):
     monkeypatch.setattr(socket, 'getaddrinfo', lambda *a, **k: [
         (socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443))

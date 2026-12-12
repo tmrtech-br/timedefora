@@ -541,7 +541,10 @@ def _check_agent_endpoint(url: str | None) -> None:
     try:
         validate_endpoint(url, agent=True)
     except ValueError:
-        raise unprocessable('validation_error', 'Endpoint do agente bloqueado pela política de saída.') from None
+        raise unprocessable('validation_error', 'Endpoint do agente bloqueado pela política de saída. '
+                            'Para um agente interno autorizado, configure a origem exata (esquema, host e porta) '
+                            'e seu IP/CIDR em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend. '
+                            'Consulte backend/docs/CONF05_ROLLOUT.md.') from None
 
 
 @router.post('/agents', status_code=201)
