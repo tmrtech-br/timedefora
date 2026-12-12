@@ -95,7 +95,9 @@ def test_disabled_retains_legacy_target_and_no_probe(monkeypatch):
 
 
 @pytest.mark.parametrize('change', [
-    {'video_generation': 6}, {'profile_check': None},
+    {'video_generation': 6}, {'video_generation': 8}, {'profile_check': None},
+    {'profile_check': proof(status='inconclusivo')},
+    {'session_id': '', 'session_active': False, 'video_generation': 8},
     {'screen_state': 'interrompida'}, {'session_id': 'another'}, {'session_active': False},
     {'profile_check': {**proof(), 'at': (NOW - timedelta(seconds=1)).isoformat()}},
 ])

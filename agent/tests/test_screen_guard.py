@@ -466,7 +466,7 @@ def test_reconfirmation_reopens_output_only_after_media_readiness(monkeypatch):
                       {'slug': 'qa', 'recovery_session_id': r.session_id, 'profile_generation_floor': 10})
     job.thread.join(3)
     assert job.state == 'ok'
-    assert calls == [False]
+    assert calls == [True, False]
     assert r._profile_confirmed and not r._screen_interrupted
     assert not r.media_allowed(r.session_id, 0)
 
@@ -476,6 +476,64 @@ def test_chiaki_output_block_never_captures_player_frame():
     link = object.__new__(ChiakiLink)
     link.set_video_output_blocked(True)
     assert link.video_frame() is None  # no window/driver access while blocked
+
+
+@pytest.mark.parametrize('action', ['attach', 'prepare', 'revoke'])
+def test_profile_revocation_persistently_discards_native_output(monkeypatch, action):
+    from consoleagent.links import _make_receiver
+    from consoleagent.runtime import Target
+
+    class Base:
+        def handle_video_data(self, data):
+            self.handle_video(data)
+
+    rec = _make_receiver(Base, passthrough=True)
+    rec._session = SimpleNamespace(codec='h264')
+    idr = b'\x00\x00\x01\x67\x42\xe0\x1f\x00\x00\x01\x68\xce\x00\x00\x01\x65frame'
+    rec.handle_video_data(idr)
+    assert rec.latest_video is not None and rec.encoded._frames
+    r = runtime()
+    r.link.set_video_output_blocked = rec.set_video_output_blocked
+    r.link.frame = lambda: SimpleNamespace(ok=True)
+    r._profile_confirmed = True
+    r._profile_proof_at = __import__('time').monotonic()
+    r._screen_monitor = ScreenMonitor('Ghost Recon Wildlands')
+    monkeypatch.setattr(r, '_job_event', lambda *a, **k: None)
+
+    def assert_blocked():
+        assert rec.latest_video is None and not rec.encoded._frames
+        rec.handle_video_data(idr)
+        assert rec.diagnostic_video == idr
+        assert rec.latest_video is None and not rec.encoded._frames
+
+    if action == 'attach':
+        r.session_id = None
+        monkeypatch.setattr(r, 'media_ready', lambda: True)
+        monkeypatch.setattr(r, '_screen_text', lambda: ['Conecte um controle sem fio.'])
+        assert not r.start_session('next-session')[0]
+    elif action == 'prepare':
+        r._screen_interrupted = True
+        def bringup(*args):
+            assert_blocked()  # antes de navegar ou confirmar o perfil
+            raise RuntimeError('Perfil inconclusivo')
+        monkeypatch.setattr(r, '_bringup', bringup)
+        job = r.start_job(Target('qa', 'lan', None, 'PS4', '', ''), 'prepare',
+                          {'slug': 'qa', 'recovery_session_id': r.session_id, 'profile_generation_floor': 0})
+        job.thread.join(3)
+        assert not job.thread.is_alive() and job.state == 'failed'
+    else:
+        r.revoke(r.session_id)
+    assert not r._profile_confirmed
+    assert_blocked()
+
+
+@pytest.mark.parametrize('enabled,session', [(True, 'other-session'), (False, 'simulated-session')])
+def test_revoke_keeps_output_when_guard_disabled_or_session_does_not_match(enabled, session):
+    r = runtime(enabled)
+    calls = []
+    r.link.set_video_output_blocked = calls.append
+    r.revoke(session)
+    assert calls == []
 
 
 def test_failed_profile_prepare_does_not_reopen_output(monkeypatch):
@@ -493,7 +551,7 @@ def test_failed_profile_prepare_does_not_reopen_output(monkeypatch):
                       {'slug': 'qa', 'recovery_session_id': r.session_id, 'profile_generation_floor': 10})
     job.thread.join(3)
     assert job.state == 'failed'
-    assert calls == []
+    assert calls == [True]
     assert not r._profile_confirmed
 
 

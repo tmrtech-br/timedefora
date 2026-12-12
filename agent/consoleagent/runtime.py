@@ -825,6 +825,7 @@ class ConsoleRuntime:
                         self._profile_confirmed = False
                         self._profile_verdict = 'inconclusivo'
                         self.video_generation = max(self.video_generation, game.get('profile_generation_floor', 0)) + 1
+                        self._set_video_output_blocked(True)
                         self.ready_game = self.ready_identity = None
                         self._drop_pad()
                         self._profile_check = self._profile_result('inconclusivo', t)
@@ -1855,6 +1856,7 @@ class ConsoleRuntime:
                     self._profile_confirmed = False
                     self._screen_interrupted = True
                     self.video_generation += 1
+                    self._set_video_output_blocked(True)
                     self._profile_check = self._profile_result('inconclusivo', self._profile_target)
                     self._drop_pad()
                     return False, 'Inconclusivo: tela de sistema ou jogo não confirmado; refaça o preparo.'
@@ -1975,6 +1977,7 @@ class ConsoleRuntime:
             if self.cfg.screen_guard_enabled:
                 self._profile_confirmed = False
                 self.video_generation += 1
+                self._set_video_output_blocked(True)
             if self.session_id:
                 # O jogador pode ter saído do jogo (menu, outro app): a próxima preparação roda o roteiro de novo.
                 self.ready_game = None
