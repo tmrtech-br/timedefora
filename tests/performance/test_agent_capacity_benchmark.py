@@ -302,6 +302,19 @@ def test_run_profile_benchmark_writes_blocked_nvenc_report_without_simulating_su
 ) -> None:
     monkeypatch.setattr(
         bench,
+        "assert_host_ready_for_benchmark",
+        lambda **_kw: {
+            "cpu_pct": 12.0,
+            "ram_pct": 40.0,
+            "max_cpu_pct": 75.0,
+            "max_ram_pct": 85.0,
+            "nvenc_sessions": 0,
+            "nvidia_smi_checked": True,
+            "active_console_processes": [],
+        },
+    )
+    monkeypatch.setattr(
+        bench,
         "probe_nvenc_availability",
         lambda **_kw: {
             "available": False,

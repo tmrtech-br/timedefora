@@ -29,13 +29,14 @@ import json
 import math
 import os
 import platform
+import shutil
 import statistics
 import sys
 import time
 from collections import deque
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 import psutil
 
@@ -741,6 +742,199 @@ async def benchmark_session_count(
     }
 
 
+DEFAULT_PRELOAD_MAX_CPU_PCT = 75.0
+DEFAULT_PRELOAD_MAX_RAM_PCT = 85.0
+ABSOLUTE_PRELOAD_MAX_CPU_PCT = 85.0
+ABSOLUTE_PRELOAD_MAX_RAM_PCT = 90.0
+ACTIVE_CONSOLE_PROCESS_NAMES = ("chiaki", "chiaki-ng", "consoleagent", "remoteplay")
+ACTIVE_CONSOLE_CMDLINE_MARKERS = (
+    "-m consoleagent",
+    "consoleagent.server",
+    "consoleagent.runtime",
+    "consoleagent/__main__.py",
+    "consoleagent\\__main__.py",
+    "iniciar-agente",
+)
+
+
+def assert_host_ready_for_benchmark(
+    *,
+    max_cpu_pct: float = DEFAULT_PRELOAD_MAX_CPU_PCT,
+    max_ram_pct: float = DEFAULT_PRELOAD_MAX_RAM_PCT,
+    cpu_sampler: Callable[[], float] | None = None,
+    ram_sampler: Callable[[], float] | None = None,
+    gpu_sampler: Callable[[], dict[str, Any] | None] | None = None,
+    nvidia_smi_available: Callable[[], bool] | None = None,
+    process_iter: Callable[[], Iterable[Any]] | None = None,
+    current_pid: int | None = None,
+) -> dict[str, Any]:
+    """Fail-closed pre-load guard: block if host CPU/RAM is pressured or NVENC/console is active."""
+    if (
+        isinstance(max_cpu_pct, bool)
+        or not isinstance(max_cpu_pct, (int, float))
+        or not math.isfinite(float(max_cpu_pct))
+        or max_cpu_pct <= 0
+        or max_cpu_pct > ABSOLUTE_PRELOAD_MAX_CPU_PCT
+    ):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Limite pré-carga max_cpu_pct inválido: {max_cpu_pct!r} "
+            f"(permitido: >0..{ABSOLUTE_PRELOAD_MAX_CPU_PCT}%)."
+        )
+    if (
+        isinstance(max_ram_pct, bool)
+        or not isinstance(max_ram_pct, (int, float))
+        or not math.isfinite(float(max_ram_pct))
+        or max_ram_pct <= 0
+        or max_ram_pct > ABSOLUTE_PRELOAD_MAX_RAM_PCT
+    ):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Limite pré-carga max_ram_pct inválido: {max_ram_pct!r} "
+            f"(permitido: >0..{ABSOLUTE_PRELOAD_MAX_RAM_PCT}%)."
+        )
+
+    try:
+        raw_cpu = cpu_sampler() if cpu_sampler is not None else psutil.cpu_percent(interval=0.25)
+        cpu_pct = float(raw_cpu)
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao medir CPU do host antes da carga (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+    if not math.isfinite(cpu_pct) or cpu_pct < 0.0:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Leitura inválida de CPU do host antes da carga: {cpu_pct!r}."
+        )
+    if cpu_pct >= float(max_cpu_pct):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Pressão de CPU do host alta antes da carga "
+            f"({cpu_pct:.1f}% >= {float(max_cpu_pct):.1f}%). Aborte para proteger o host."
+        )
+
+    try:
+        raw_ram = ram_sampler() if ram_sampler is not None else float(psutil.virtual_memory().percent)
+        ram_pct = float(raw_ram)
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao medir RAM do host antes da carga (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+    if not math.isfinite(ram_pct) or ram_pct < 0.0:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Leitura inválida de RAM do host antes da carga: {ram_pct!r}."
+        )
+    if ram_pct >= float(max_ram_pct):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Pressão de RAM do host alta antes da carga "
+            f"({ram_pct:.1f}% >= {float(max_ram_pct):.1f}%). Aborte para proteger o host."
+        )
+
+    try:
+        has_nvidia_smi = (
+            bool(nvidia_smi_available())
+            if nvidia_smi_available is not None
+            else (shutil.which("nvidia-smi") is not None)
+        )
+        gpu_snapshot = gpu_sampler() if gpu_sampler is not None else sample_nvidia_smi()
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao verificar sessões NVENC ativas (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+
+    nvenc_sessions_val = 0
+    if gpu_snapshot is None:
+        if has_nvidia_smi:
+            raise SafetyError(
+                "[BLOQUEADO POR SEGURANÇA] nvidia-smi detectado mas indisponível/falhou ao verificar "
+                "sessões NVENC ativas antes da carga (fail-closed)."
+            )
+    elif isinstance(gpu_snapshot, dict):
+        raw_nv = gpu_snapshot.get("nvenc_sessions")
+        if raw_nv is None or isinstance(raw_nv, bool):
+            raise SafetyError(
+                "[BLOQUEADO POR SEGURANÇA] Telemetria nvidia-smi não informou 'nvenc_sessions' "
+                "antes da carga (fail-closed)."
+            )
+        try:
+            nvenc_sessions_val = int(raw_nv)
+        except (TypeError, ValueError) as exc:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Valor inválido de nvenc_sessions: {raw_nv!r}."
+            ) from exc
+        if nvenc_sessions_val < 0:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Valor negativo de nvenc_sessions: {nvenc_sessions_val}."
+            )
+        if nvenc_sessions_val > 0:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Sessão NVENC ativa detectada no host "
+                f"(nvenc_sessions={nvenc_sessions_val}). Aborte para proteger sessões em andamento."
+            )
+    else:
+        raise SafetyError(
+            "[BLOQUEADO POR SEGURANÇA] Resposta inválida de telemetria GPU antes da carga (fail-closed)."
+        )
+
+    self_pid = os.getpid() if current_pid is None else current_pid
+    try:
+        procs = (
+            process_iter()
+            if process_iter is not None
+            else psutil.process_iter(["pid", "name", "cmdline"])
+        )
+        for proc in procs:
+            try:
+                info = proc if isinstance(proc, dict) else proc.info
+            except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                continue
+            pid = info.get("pid")
+            if pid == self_pid:
+                continue
+            raw_name = str(info.get("name") or "").strip()
+            stem = raw_name.lower()
+            if stem.endswith(".exe"):
+                stem = stem[:-4]
+            raw_cmd = info.get("cmdline")
+            if isinstance(raw_cmd, (list, tuple)):
+                cmdline_str = " ".join(str(part) for part in raw_cmd).lower()
+            elif isinstance(raw_cmd, str):
+                cmdline_str = raw_cmd.lower()
+            else:
+                cmdline_str = ""
+            if "test_agent_capacity_sim" in cmdline_str or "pytest" in cmdline_str:
+                continue
+            if stem in ACTIVE_CONSOLE_PROCESS_NAMES or any(
+                marker in cmdline_str for marker in ACTIVE_CONSOLE_CMDLINE_MARKERS
+            ):
+                raise SafetyError(
+                    f"[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host "
+                    f"(pid={pid}, name={raw_name!r}). Aborte para proteger jogadores."
+                )
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao inspecionar processos de console ativos (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+
+    return {
+        "cpu_pct": round(cpu_pct, 2),
+        "ram_pct": round(ram_pct, 2),
+        "max_cpu_pct": float(max_cpu_pct),
+        "max_ram_pct": float(max_ram_pct),
+        "nvenc_sessions": nvenc_sessions_val,
+        "nvidia_smi_checked": bool(gpu_snapshot is not None),
+        "active_console_processes": [],
+    }
+
+
 def _collect_host_metadata() -> dict[str, Any]:
     import av
     import aiortc
@@ -774,9 +968,11 @@ def run_profile_benchmark(
     frame_pool: GameplayFramePool,
     report_dir: Path,
     write_charts: bool = True,
+    check_host_pressure: bool = True,
 ) -> dict[str, Any]:
     """Execute full 1..max_sessions benchmark for a single (encoder, fps) profile and persist reports."""
     mode = normalize_hardware(hardware_mode)
+    host_guard = assert_host_ready_for_benchmark() if check_host_pressure else None
     budget_ms = frame_budget_ms(fps)
     profile_id = f"{mode}_{fps}fps"
     host_meta = _collect_host_metadata()
@@ -812,6 +1008,7 @@ def run_profile_benchmark(
                 "repeats": repeats,
                 "content_profile": frame_pool.profile.to_dict(),
                 "host": host_meta,
+                "preload_host_guard": host_guard,
                 "levels": [],
             }
             blocked_report["methodology_violations"] = validate_benchmark_report(blocked_report)
@@ -886,6 +1083,7 @@ def run_profile_benchmark(
         "repeats": repeats,
         "content_profile": frame_pool.profile.to_dict(),
         "host": host_meta,
+        "preload_host_guard": host_guard,
         "levels": levels,
     }
     report["methodology_violations"] = validate_benchmark_report(report)
@@ -1071,6 +1269,7 @@ def main() -> int:
     try:
         cfg = PerfConfig()
         fps_values = _validate_cli_safety(args, cfg)
+        assert_host_ready_for_benchmark()
     except SafetyError as exc:
         print(sanitize_message(str(exc)), file=sys.stderr)
         return 3
@@ -1112,6 +1311,9 @@ def main() -> int:
                     write_charts=True,
                 )
                 profile_reports[rep["profile_id"]] = rep
+    except SafetyError as exc:
+        print(sanitize_message(str(exc)), file=sys.stderr)
+        return 3
     except KeyboardInterrupt:
         print("[INTERROMPIDO] Benchmark do agente encerrado com segurança.", file=sys.stderr)
         return 130
