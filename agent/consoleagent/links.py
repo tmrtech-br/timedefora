@@ -130,7 +130,12 @@ class ChiakiLink:
                 f = self._frame(self.driver.pid)
         return f
 
+    def set_video_output_blocked(self, blocked):
+        self._video_output_blocked = blocked
+
     def video_frame(self):
+        if getattr(self, '_video_output_blocked', False):
+            return None
         now = time.monotonic()
         if now - self._win_at > 1.0:                 # posição da janela 1×/s
             self._maybe_hide()
@@ -616,7 +621,7 @@ class DirectLink:
         user = self._user_for(dev, t, profiles)
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True))
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True), output_blocked=getattr(self, '_video_output_blocked', False))
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -773,6 +778,12 @@ class DirectLink:
             return 'ignorado'
         return 'agendado'
 
+    def set_video_output_blocked(self, blocked):
+        self._video_output_blocked = blocked
+        receiver = self.receiver
+        if receiver is not None:
+            receiver.set_video_output_blocked(blocked)
+
     def video_frame(self):
         return self.receiver.latest_video if self.receiver else None
 
@@ -782,7 +793,10 @@ class DirectLink:
                 self.check_connection(automation=False)
             except LinkError as error:
                 return media.Frame(False, str(error))
-        f = self.video_frame()
+        # Legacy receivers expose only latest_video. An explicit diagnostic
+        # None still means unavailable and must never fall back to output.
+        receiver = self.receiver
+        f = getattr(receiver, 'diagnostic_video', getattr(receiver, 'latest_video', None))
         if f is None:
             return media.Frame(False, 'Nenhum quadro de vídeo recebido do console ainda.')
         return media.frame_from_luma(_luma(f), (f.width, f.height))
@@ -883,7 +897,7 @@ class PsnLink(DirectLink):
         if t.platform not in ('PS4', 'PS5') or not t.psn_account_id:
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
-        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True))
+        self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True), output_blocked=getattr(self, '_video_output_blocked', False))
         self.error = ''
         self._connection_error = ''
         try:
@@ -1205,7 +1219,7 @@ def _slice_audio(frame, start, stop):
     return result
 
 
-def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None, fec_enabled=True, on_video_loss=None):
+def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnostics=None, fec_enabled=True, on_video_loss=None, output_blocked=False):
     class FrameReceiver(AVReceiver):
         """Guarda o último quadro de vídeo (yuv420p, pronto para o WebRTC) e os quadros de áudio recentes."""
 
@@ -1221,6 +1235,9 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self._observe_video = trace_enabled() or diagnostics is not None
             self._video_evidence = None
             self.latest_video = None
+            self.diagnostic_video = None
+            self._video_output_blocked = output_blocked
+            self._video_output_lock = threading.RLock()
             self.video_frames = 0
             self._video_listeners = ()                  # avisados a cada quadro decodificado
             self.video_access_units = 0
@@ -1240,9 +1257,13 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self.video_access_units += 1
             if diagnostics is not None:
                 diagnostics.received(len(buf))
-            if self.encoded is not None and getattr(self._session, 'codec', '') == 'h264':
-                self.encoded.push(buf)
-            super().handle_video_data(buf)
+            # Decode is synchronous; serialize it with cut/reconfirmation so an
+            # in-flight old decode cannot publish after output is reopened.
+            with self._video_output_lock:
+                if (not self._video_output_blocked and self.encoded is not None
+                        and getattr(self._session, 'codec', '') == 'h264'):
+                    self.encoded.push(buf)
+                super().handle_video_data(buf)
 
         def attach_performance(self, performance):
             # Only this receiver/handler instance is observed. Restore at close.
@@ -1287,7 +1308,9 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             if diagnostics is not None:
                 diagnostics.produced((self, self.video_frames + 1))
                 diagnostics.format(getattr(self, 'video_decoder', None), frame)
-            self.latest_video = frame
+            with self._video_output_lock:
+                self.diagnostic_video = frame
+                self.latest_video = None if self._video_output_blocked else frame
             self.video_frames += 1
             self.last_video_at = time.monotonic()
             if self._observe_video:
@@ -1306,9 +1329,23 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             with self._lock:
                 self._video_listeners = tuple(c for c in self._video_listeners if c is not listener)
 
+        def set_video_output_blocked(self, blocked):
+            """Retain only private OCR capture; require a new output frame/IDR."""
+            with self._video_output_lock:
+                self._video_output_blocked = blocked
+                self.latest_video = None
+                self._video_evidence = None
+                if self.encoded is not None:
+                    self.encoded.discontinuity()
+
         def discard_media(self):
             """Esquece o que a tentativa de abertura recusada decodificou."""
-            self.latest_video = None
+            with self._video_output_lock:
+                self.latest_video = None
+                self.diagnostic_video = None
+                self._video_evidence = None
+                if self.encoded is not None:
+                    self.encoded.discontinuity()
             with self._lock:
                 self._audio.clear()
                 self._monitor_audio.clear()

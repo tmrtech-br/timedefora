@@ -468,6 +468,7 @@ class ConsoleRuntime:
                 self._profile_confirmed = False
                 self.ready_game = self.ready_identity = None
                 self.video_generation += 1
+                self._set_video_output_blocked(True)
                 self._profile_check = self._profile_result('inconclusivo', self._profile_target)
                 self._drop_pad()
                 self._job_event('session.screen_interrupted', result='inconclusivo')
@@ -476,6 +477,13 @@ class ConsoleRuntime:
                 target = self._profile_target
         if interrupted:
             self._interruption_profile_event(interruption_token, target, lines)
+
+    def _set_video_output_blocked(self, blocked):
+        # Chiaki has no persistent output buffer; its tracks remain fenced by
+        # media_allowed. Native capture continues privately for OCR/recovery.
+        setter = getattr(self.link, 'set_video_output_blocked', None)
+        if setter is not None:
+            setter(blocked)
 
     @property
     def link(self):
@@ -499,7 +507,8 @@ class ConsoleRuntime:
             stamp = getattr(self.link, 'last_video_at', None)
             if stamp is not None:
                 return bool(stamp > 0 and 0 <= time.monotonic() - stamp <= 3
-                            and self.link.video_frame() is not None)
+                            and (self.link.frame().ok if self._screen_interrupted
+                                 else self.link.video_frame() is not None))
             return bool(self.link.frame().ok)
         except Exception:
             return False
@@ -823,6 +832,7 @@ class ConsoleRuntime:
                         self._exit_target, self._exit_title_id = t, str((game or {}).get('title_id') or '')
                     if self.cfg.screen_guard_enabled:
                         from .screen_guard import ScreenMonitor
+                        self._set_video_output_blocked(False)
                         self._profile_confirmed = True
                         self._profile_proof_at = time.monotonic()
                         self._screen_interrupted = False

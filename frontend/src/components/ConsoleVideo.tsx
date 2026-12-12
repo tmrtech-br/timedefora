@@ -84,6 +84,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const [iceDiagnostic, setIceDiagnostic] = useState('');
   const [fpsWarning, setFpsWarning] = useState('');
   const [attempt, setAttempt] = useState(0);
+  // A previous peer's live state cannot reveal retained pixels on a new render.
+  const mediaIdentity = JSON.stringify([sessionId, token, videoGeneration, attempt]);
+  const [visibleMedia, setVisibleMedia] = useState<string | null>(null);
+  const showVideo = !paused && phase === 'live' && visibleMedia === mediaIdentity;
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
   const lastDiag = useRef<InboundVideoSample | null>(null);
   const readyCallback = useRef(onVideoReady);
@@ -165,6 +169,12 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
     const failAttempt = (reason: string, terminal = false) => {
       if (closed || attemptFailed) return;
       attemptFailed = true;
+      setVisibleMedia(null);
+      if (video.current) {
+        const stream = video.current.srcObject as MediaStream | null;
+        stream?.getTracks?.().forEach((track) => track.stop?.());
+        video.current.srcObject = null;
+      }
       if (firstFrameTimer) clearTimeout(firstFrameTimer);
       if (readyTimer) clearTimeout(readyTimer);
       const conn = pc.current;
@@ -192,6 +202,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
         hasFrame = true;
         if (firstFrameTimer) clearTimeout(firstFrameTimer);
         auto.current = 0;
+        setVisibleMedia(mediaIdentity);
         setPhase('live');
       }
       if (confirmed || confirming || !awaitingVideoRef.current) return;
@@ -310,7 +321,11 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
       unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
-      if (video.current) video.current.srcObject = null;
+      if (video.current) {
+        const stream = video.current.srcObject as MediaStream | null;
+        stream?.getTracks?.().forEach((track) => track.stop?.());
+        video.current.srcObject = null;
+      }
       controlRef.current = null;
       probe.current = { stamp: 0, sentAt: 0, receivedAt: 0, rtt: null };
     };
@@ -390,9 +405,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   return (
     <div className="console-video">
       <video ref={video} autoPlay playsInline muted={muted} aria-label="Imagem do console"
+        style={{ visibility: showVideo ? 'visible' : 'hidden' }}
         onLoadedMetadata={(e) => { e.currentTarget.play().catch(() => {}); }} />
       {!paused && phase === 'live' && fpsWarning && <p className="cv-fps-warning" role="status">{fpsWarning}</p>}
-      {(paused || phase !== 'live') && (
+      {!showVideo && (
         <div className="cv-overlay" role="status">
           {paused ? (() => {
             const t = videoOverlayText({ mode: 'paused', hadVideo, reconnectSeconds });
