@@ -100,6 +100,85 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         performance_diagnostics_dir=cfg.performance_diagnostics_dir,
     )
     app.state.webrtc = hub
+    from .spectators import SpectatorHub
+    spectator_cpu = {'value': None, 'at': 0.0}
+    def spectator_cpu_value():
+        import time
+        return spectator_cpu['value'] if time.monotonic()-spectator_cpu['at'] < 1 else None
+    spectator_hub = SpectatorHub(cap=10, cpu=spectator_cpu_value)
+    app.state.spectators = spectator_hub
+
+    @app.on_event('startup')
+    async def start_spectator_monitor():
+        from .spectators import REVIEW_APPROVED
+        if not REVIEW_APPROVED:
+            return
+        async def sample():
+            import psutil
+            import time
+            psutil.cpu_percent(interval=None)
+            while True:
+                await asyncio.sleep(.25)
+                spectator_cpu.update(value=psutil.cpu_percent(interval=None), at=time.monotonic())
+                if not spectator_hub.healthy():
+                    await spectator_hub.stop()
+        app.state.spectator_monitor = asyncio.create_task(sample())
+
+    @app.on_event('shutdown')
+    async def stop_spectators():
+        task = getattr(app.state, 'spectator_monitor', None)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await spectator_hub.stop()
+
+    @app.post('/v1/spectators/{console_id}/{action}')
+    async def spectator_command(console_id: str, action: str, request: Request):
+        import time
+        import math
+        from .spectators import REVIEW_APPROVED, ExistingVideoSource
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action not in ('offer', 'renew', 'close'):
+            return _error(404, 'not_found', 'Ação desconhecida.')
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or not isinstance(body.get('target'), dict):
+                raise ValueError()
+            grant_id = str(UUID(body['grant_id']))
+            sid = str(UUID(body['session_id']))
+            physical = str(UUID(body['target']['physical_device_id']))
+        except (ValueError, TypeError, KeyError):
+            return _error(422, 'invalid_spectator', 'Concessão inválida.')
+        if action == 'close':
+            for binding in tuple(spectator_hub.peers):
+                if binding[0] == physical and binding[1] == sid and binding[3] == grant_id:
+                    await spectator_hub.close(binding)
+            return _result(True, 'Espectador encerrado.', data={})
+        if not REVIEW_APPROVED:
+            return _error(403, 'privacy_not_proven', 'Transmissão privada aguardando revisão independente.')
+        try:
+            generation, until = body['generation'], body['lease_until']
+            if type(generation) is not int or generation < 0 or type(until) not in (int,float) or not math.isfinite(until):
+                raise ValueError()
+            seconds = until-time.time()
+            if not 0 < seconds <= 2:
+                raise ValueError()
+            binding = (physical, sid, generation, grant_id)
+            r = existing_rt(console_id, body)  # Never rt(): cannot start Remote Play.
+            if r is None or r.session_id != sid or not r.streaming:
+                raise ValueError()
+            if action == 'renew':
+                spectator_hub.renew(binding, seconds)
+                return _result(True, 'Espectador renovado.', data={'ok': True})
+            source = ExistingVideoSource(r, sid)
+            answer = await spectator_hub.answer(binding, body['offer'], source,
+                lambda: r.session_id == sid and r.streaming, lease_seconds=seconds)
+            return _result(True, 'Espectador conectado.', data={'answer': answer})
+        except (ValueError, KeyError, PermissionError):
+            return _error(403, 'spectator_unavailable', 'Modo Espectador indisponível.')
+        except Exception:
+            return _error(503, 'spectator_unavailable', 'Falha na negociação de espectador.')
     discover = deps.discover if deps else discover_fn
 
     def existing_rt(console_id: str, body: dict) -> ConsoleRuntime | None:

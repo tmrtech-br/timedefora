@@ -8,6 +8,8 @@ import asyncio
 import math
 import time
 
+REVIEW_APPROVED = False  # Independent hard gate, no config/env bypass.
+
 
 def validate_offer(offer):
     if not isinstance(offer, dict) or offer.get('type') != 'offer':
@@ -72,6 +74,34 @@ class SyntheticSource:
         pixels[:, (index * 5) % 300: (index * 5) % 300 + 20, 1] = 180
         return av.VideoFrame.from_ndarray(pixels, format='rgb24')
 
+    def allowed(self):
+        return True
+
+
+class ExistingVideoSource:
+    """Read the latest decoded frame only; never connects, consumes audio or controls.
+
+    Binds to the existing runtime/link/session/generation. Caller holds no runtime
+    lock across await; the permission is checked again at transport send time.
+    """
+    def __init__(self, runtime, session_id):
+        self.runtime, self.session = runtime, session_id
+        self.link = runtime.link
+        self.generation = runtime.video_generation
+        self.epoch = runtime.spectator_screen_gate.epoch
+
+    def allowed(self):
+        r = self.runtime
+        return (r.cfg.screen_guard_enabled is True and r.session_id == self.session
+                and r.video_generation == self.generation and r.link is self.link
+                and r.media_allowed(self.session, self.generation)
+                and r.spectator_screen_gate.allowed(self.session, self.generation, self.epoch))
+
+    def frame(self, index):
+        if not self.allowed():
+            raise PermissionError('Untrusted spectator screen')
+        return self.link.video_frame()
+
 
 class SpectatorHub:
     """Separate peers and sources; bounded fanout, short lease, CPU kill switch."""
@@ -91,9 +121,9 @@ class SpectatorHub:
 
     async def answer(self, binding, offer, source, allowed, *, lease_seconds=10):
         validate_offer(offer)
-        if type(source) is not SyntheticSource:
+        if type(source) is not SyntheticSource and not (REVIEW_APPROVED and type(source) is ExistingVideoSource):
             raise PermissionError('privacy_not_proven: live source blocked')
-        if not 0 < lease_seconds <= 10 or not self.healthy() or not allowed():
+        if not 0 < lease_seconds <= 10 or not self.healthy() or not allowed() or not source.allowed():
             raise PermissionError('Spectator unavailable')
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
         from aiortc.mediastreams import MediaStreamError
@@ -112,10 +142,12 @@ class SpectatorHub:
                 async def produce():
                     try:
                         while True:
-                            if not self.healthy():
+                            if not self.healthy() or not source.allowed():
                                 entry['frames'].close()
                                 return
-                            entry['frames'].publish(source.frame(entry['index']))
+                            frame = source.frame(entry['index'])
+                            if frame is not None and source.allowed():
+                                entry['frames'].publish(frame)
                             entry['index'] += 1
                             await asyncio.sleep(.1)
                     finally:
@@ -125,7 +157,7 @@ class SpectatorHub:
             pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             expires = self.clock() + lease_seconds
             def live():
-                return (self.clock() < expires and allowed() and self.healthy()
+                return (self.clock() < record['expires'] and allowed() and self.healthy() and source.allowed()
                         and self.peers.get(binding) is record and not entry['frames'].closed)
             class Track(VideoStreamTrack):
                 async def recv(self):
@@ -139,7 +171,7 @@ class SpectatorHub:
                     out.pts, out.time_base = int(time.monotonic() * 90000), Fraction(1, 90000)
                     return out
             track = guard_track(Track(), live)
-            record = {'pc': pc, 'track': track, 'source': key, 'queue': queue}
+            record = {'pc': pc, 'track': track, 'source': key, 'queue': queue, 'expires': expires}
             self.peers[binding] = record
         @pc.on('datachannel')
         def unexpected(channel):
@@ -193,3 +225,11 @@ class SpectatorHub:
     async def stop(self):
         for binding in tuple(self.peers):
             await self.close(binding)
+
+    def renew(self, binding, lease_seconds):
+        if not 0 < lease_seconds <= 2:
+            raise PermissionError('Invalid spectator lease')
+        entry = self.peers.get(binding)
+        if entry is None or self.clock() >= entry['expires'] or not self.healthy():
+            raise PermissionError('Expired spectator peer')
+        entry['expires'] = self.clock() + lease_seconds

@@ -13,6 +13,9 @@ sys.path.insert(0, str(ROOT / 'backend'))
 
 from app.services.spectators import Binding, SpectatorRegistry, Denied, effective_enabled, set_preference
 from consoleagent.spectators import LatestFrames, validate_offer, SpectatorHub, SyntheticSource
+from consoleagent.spectators import ExistingVideoSource
+from consoleagent.screen_guard import SpectatorScreenGate
+from types import SimpleNamespace
 
 
 class Authorization(unittest.TestCase):
@@ -111,6 +114,40 @@ class Authorization(unittest.TestCase):
 
 
 class Media(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_source_binds_runtime_and_unknown_revokes_without_grace(self):
+        now = [10.]
+        gate = SpectatorScreenGate(clock=lambda: now[0])
+        frame = object()
+        reads = []
+        link = SimpleNamespace(video_frame=lambda: reads.append(1) or frame)
+        runtime = SimpleNamespace(link=link,video_generation=2,session_id='s',
+            cfg=SimpleNamespace(screen_guard_enabled=True),spectator_screen_gate=gate,
+            media_allowed=lambda s,g: s=='s' and g==2)
+        gate.observe('s',2,'JOGO_ESPERADO')
+        source = ExistingVideoSource(runtime,'s')
+        self.assertIs(source.frame(0),frame)
+        self.assertEqual(len(reads),1)
+        gate.observe('s',2,'DESCONHECIDA')
+        self.assertFalse(source.allowed())
+        with self.assertRaises(PermissionError): source.frame(1)
+        gate.observe('s',2,'JOGO_ESPERADO')
+        self.assertFalse(source.allowed())  # old source cannot resurrect
+        new = ExistingVideoSource(runtime,'s')
+        self.assertTrue(new.allowed())
+        now[0] += 2
+        self.assertFalse(new.allowed())  # stale sample denies
+
+    async def test_transport_cut_blocks_already_buffered_rtp(self):
+        from consoleagent.webrtc import guard_transport
+        sent, allowed = [], [True]
+        async def send(packet): sent.append(packet)
+        transport=SimpleNamespace(_send_rtp=send)
+        guard_transport(transport, lambda: allowed[0])
+        await transport._send_rtp(b'synthetic')
+        allowed[0]=False
+        with self.assertRaises(ConnectionError): await transport._send_rtp(b'retransmission')
+        self.assertEqual(sent,[b'synthetic'])
+
     async def test_live_source_and_unknown_cpu_denied(self):
         offer = {'type': 'offer', 'sdp': 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n'}
         hub = SpectatorHub(cpu=lambda: 0)

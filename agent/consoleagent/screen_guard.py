@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import threading
+import time
 
 from .vision import normalize, ps4_home_screen
 
@@ -14,6 +16,33 @@ SYSTEM_PHRASES = (
     'seja bem vindo ao playstation', 'o aplicativo sera fechado',
     'seja bem vindo de volta ao playstation', 'seja bem vindo ao ps4',
 )
+
+
+class SpectatorScreenGate:
+    """Strict spectator sample: no unknown-screen grace, stale means deny.
+
+    This is an additional cutoff, NOT proof that a title-matching frame is safe.
+    Production/live media must remain behind the independent review gate.
+    """
+    def __init__(self, *, clock=time.monotonic, freshness=1.5):
+        self.clock, self.freshness = clock, freshness
+        self._lock = threading.Lock()
+        self._sample = None
+        self.epoch = 0
+
+    def observe(self, session, generation, kind):
+        with self._lock:
+            if kind != 'JOGO_ESPERADO':
+                self.epoch += 1
+                self._sample = None
+            else:
+                self._sample = (session, generation, self.clock())
+
+    def allowed(self, session, generation, epoch):
+        with self._lock:
+            sample = self._sample
+            return bool(sample and epoch == self.epoch and sample[:2] == (session, generation)
+                        and 0 <= self.clock() - sample[2] <= self.freshness)
 
 
 def classify_screen(lines: list[str], expected_title: str, *, platform: str = 'PS4') -> str:

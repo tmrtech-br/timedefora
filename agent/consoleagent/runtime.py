@@ -258,6 +258,8 @@ class ConsoleRuntime:
         self._outages_session = None
         self._recovery_at = None
         self._screen_monitor = None
+        from .screen_guard import SpectatorScreenGate
+        self.spectator_screen_gate = SpectatorScreenGate()
         self._screen_interrupted = False
         self._profile_confirmed = False
         self._profile_proof_at = 0.0
@@ -458,11 +460,18 @@ class ConsoleRuntime:
             token = (self.session_id, self.video_generation, self._screen_monitor)
             if not token[0] or token[2] is None or self._screen_interrupted:
                 return
-        lines = self._screen_text()
+        try:
+            lines = self._screen_text()
+        except Exception:
+            self.spectator_screen_gate.observe(token[0], token[1], 'DESCONHECIDA')
+            raise
         interrupted = False
         with self._lock:
             if token != (self.session_id, self.video_generation, self._screen_monitor):
                 return
+            from .screen_guard import classify_screen
+            self.spectator_screen_gate.observe(token[0], token[1],
+                classify_screen(lines, token[2].expected_title))
             if token[2].observe(lines, time.monotonic()):
                 self._screen_interrupted = True
                 self._profile_confirmed = False
