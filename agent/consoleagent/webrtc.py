@@ -21,7 +21,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
-from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video
+from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video, weak_callback, weak_owner
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
@@ -411,7 +411,7 @@ def attach_fps_adapter(sender, track, controller):
     """MEL-0135: REMB e perda do navegador escolhem 30 ou 60 FPS; falha aqui nunca derruba o vídeo."""
     from aiortc import rtp
 
-    original = sender._handle_rtcp_packet
+    original = weak_callback(sender._handle_rtcp_packet)
     ssrc = sender._ssrc
     track.frame_rate = controller.fps
 
@@ -443,8 +443,8 @@ def connect_passthrough_feedback(sender, track):
                            unpack_remb_fci)
     from remoteplay.media.encoded_h264 import log_repasse
 
-    handle_feedback = sender._handle_rtcp_packet
-    send_keyframe = sender._send_keyframe
+    handle_feedback = weak_callback(sender._handle_rtcp_packet)
+    send_keyframe = weak_callback(sender._send_keyframe)
     track.on_fallback_frame = send_keyframe
 
     def keyframe():
@@ -479,6 +479,7 @@ def connect_passthrough_feedback(sender, track):
 
     next_frame = getattr(sender, '_next_encoded_frame', None)
     if next_frame is not None:
+        next_frame = weak_callback(next_frame)
         installed = False
         last_timestamp = -1
 
@@ -493,7 +494,7 @@ def connect_passthrough_feedback(sender, track):
             if not installed and not track.fallback and result and result.payloads:
                 # BUNDLE pode trocar o transporte durante a negociação da oferta.
                 transport = sender.transport
-                send_rtp = transport._send_rtp
+                send_rtp = weak_callback(transport._send_rtp)
 
                 async def sent_rtp(data):
                     passthrough = not track.fallback
@@ -509,6 +510,7 @@ def connect_passthrough_feedback(sender, track):
             return result
 
         sender._next_encoded_frame = observed_frame
+    sender = weak_owner(sender)
 
 
 def connection_ice_servers(offer: dict, fallback: list) -> list:
