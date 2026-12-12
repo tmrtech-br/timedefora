@@ -105,7 +105,7 @@ def test_loopback_bounds_queue_and_does_not_burst(monkeypatch, clock):
     monkeypatch.setitem(sys.modules, 'soundcard', SimpleNamespace())
     with monkeypatch.context() as patch:
         patch.setattr(webrtc.threading.Thread, 'start', lambda self: None)
-        track = webrtc.make_audio_track()
+        track = webrtc.make_audio_track(allow_global_loopback=True)
 
     class Recorder:
         n = 0

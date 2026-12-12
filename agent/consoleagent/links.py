@@ -11,7 +11,7 @@ Interface comum:
     start(t, sleep) / running / stop()    abrir e fechar a conexão com o console
     frame() -> media.Frame                checagem REAL da imagem atual
     video_frame()                         quadro atual para o WebRTC (av.VideoFrame ou matriz RGB) ou None
-    audio_track()                         faixa de áudio própria para o WebRTC, ou None (usa a saída de som do PC)
+    audio_track()                         faixa de áudio própria para o WebRTC, ou None (sessão sem áudio)
     audio_peak(seconds) -> (pico|None, msg)
     new_pad()                             controle do jogador: apply(cmd), press(nome), reset(), close()
     pair(t, pin) -> (ok, msg)             registro com o PIN do console (só DirectLink)
@@ -140,7 +140,7 @@ class ChiakiLink:
         return winutil.capture_window(self._win)     # resiste a janelas por cima; cai para a captura de tela se preciso
 
     def audio_track(self):
-        return None                                   # áudio = saída de som do PC (loopback)
+        return None                                   # sem faixa isolada: sessão sem áudio
 
     def audio_peak(self, seconds: float = 1.5):
         return self._audio(self.driver.pid, seconds)

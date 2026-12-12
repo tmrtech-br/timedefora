@@ -2,8 +2,7 @@
 
 - Vídeo: Remote Play direto até 60 quadros/s; captura do chiaki-ng até 30, largura máx. configurável.
   A janela precisa ficar visível (não minimizada nem coberta por outra janela).
-- Áudio: gravação "loopback" da saída de som padrão do PC (biblioteca soundcard). Captura TODO o som do PC:
-  deixe só o chiaki-ng tocando som. Sem a biblioteca, a transmissão segue só com vídeo (e o agente avisa).
+- Áudio: somente a faixa fornecida pelo link do console. Sem faixa, segue só com vídeo e aviso.
 - Uma conexão por console; uma nova oferta (reconexão) substitui a anterior. Revogar a sessão fecha a conexão.
 As importações pesadas são feitas sob demanda: o agente funciona sem aiortc (responde "vídeo indisponível").
 """
@@ -318,8 +317,13 @@ class _AudioClock:
         return self.catch_up()
 
 
-def make_audio_track():
-    """Áudio da saída padrão do PC (loopback). None se a biblioteca soundcard não estiver instalada."""
+def make_audio_track(*, allow_global_loopback=False):
+    """Diagnóstico local isolado: captura global somente com opt-in explícito.
+
+    Nunca usar nas sessões WebRTC de jogadores. Desligado antes mesmo de importar soundcard.
+    """
+    if allow_global_loopback is not True:
+        return None
     try:
         import soundcard as sc
     except Exception:
@@ -339,13 +343,20 @@ def make_audio_track():
             self._run = True
             self._clock = _AudioClock()
             self._audio_metrics = AudioTelemetry()
-            threading.Thread(target=self._reader, daemon=True, name='audio-loopback').start()
+            self._thread = threading.Thread(target=self._reader, daemon=True, name='audio-loopback')
+            self._thread.start()
 
         def _reader(self):
+            com = None
             try:
                 if winutil.IS_WIN:
                     import ctypes
-                    ctypes.windll.ole32.CoInitializeEx(None, 0)
+                    ole32 = ctypes.windll.ole32
+                    result = ole32.CoInitializeEx(None, 0)
+                    # S_OK e S_FALSE exigem CoUninitialize na mesma thread.
+                    if result not in (0, 1):
+                        raise RuntimeError(f'CoInitializeEx falhou: {result}')
+                    com = ole32
                 spk = sc.default_speaker()
                 mic = sc.get_microphone(id=str(spk.name), include_loopback=True)
                 with mic.recorder(samplerate=RATE, channels=2, blocksize=BLOCK) as rec:
@@ -364,6 +375,9 @@ def make_audio_track():
                         self._audio_metrics.record(pending=self._q.qsize() * BLOCK / RATE)
             except Exception as e:
                 log.warning('captura de áudio parou: %s', e)
+            finally:
+                if com is not None:
+                    com.CoUninitialize()
 
         async def recv(self):
             skipped = await self._clock.wait()
@@ -382,7 +396,13 @@ def make_audio_track():
 
         def stop(self):
             self._run = False
-            super().stop()
+            try:
+                if threading.current_thread() is not self._thread:
+                    self._thread.join(timeout=1.0)
+                    if self._thread.is_alive():
+                        log.warning('event=audio.loopback_stop_timeout timeout=1.0')
+            finally:
+                super().stop()
 
     return LoopbackAudioTrack()
 
@@ -615,7 +635,7 @@ class WebRtcHub:
     @_private_turn_transport
     async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
                       resource_lease=None) -> tuple[dict, str]:
-        """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
+        """link: video_frame() para a imagem e audio_track() do próprio console ou None (sem áudio)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 
@@ -814,7 +834,7 @@ class WebRtcHub:
         await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         note = 'vídeo'
         if self.audio:
-            a = link.audio_track() or make_audio_track()
+            a = link.audio_track()
             if a is not None:
                 guard_track(a, media_allowed)
                 entry['audio'] = a
@@ -824,7 +844,8 @@ class WebRtcHub:
                 guard_transport(audio_sender.transport, media_allowed)
                 note += ' e áudio'
             else:
-                note += ' (áudio indisponível: instale soundcard no agente)'
+                log.warning('event=audio.unavailable motivo=link_sem_audio acao=sessao_sem_audio')
+                note += ' (audio indisponivel no link; sessao sem audio)'
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
