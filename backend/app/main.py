@@ -4,7 +4,7 @@ import uuid
 from contextlib import asynccontextmanager
 from time import monotonic
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +15,7 @@ from psycopg.errors import CheckViolation, ExclusionViolation
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
 from .core.db import audit_event, close_pool, get_pool, tx
-from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal
+from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
 from .core.security import consteq
@@ -214,8 +214,7 @@ async def unhandled(request: Request, exc: Exception):
                         status_code=500)
 
 
-@app.get('/health')
-def health():
+def _health_diagnostics():
     db_ok = True
     try:
         with get_pool().connection() as c:
@@ -226,6 +225,20 @@ def health():
             'payment_provider': settings.payment_provider, 'payments_simulated': settings.payment_provider == 'simulated',
             'email_provider': settings.email_provider, 'gamebridge_contract': CONTRACT_VERSION,
             'real_consoles_validated': False}
+
+
+@app.get('/health')
+def health():
+    details = _health_diagnostics()
+    if _harden_public_endpoints():
+        # Keep probe state and the frontend's simulated-payment warning accurate.
+        return {key: details[key] for key in ('status', 'database', 'payments_simulated')}
+    return details
+
+
+@app.get('/admin/health', dependencies=[Depends(require_role('admin'))])
+def admin_health():
+    return _health_diagnostics()
 
 
 for r in (auth.router, me.router, catalog.router, play.router, admin.router, ai_admin.router, ai_chat_routes.router, psn_accounts.router, owner.router,
