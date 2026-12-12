@@ -432,9 +432,11 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         v['recovery'] = {'minutes': el['minutes'], 'refund_cents': el['refund_cents']} if el else None
         v['can_join'] = ready and r['status'] in ('confirmed', 'active') and r['starts_at'] <= n < r['ends_at']
         v['spectator'] = {**spectators.room_state(can_join=v['can_join'],
-                           eligible=r['status'] == 'confirmed' and r['mode'] == 'queue'),
-                           'broadcast_allowed': r['spectator_broadcast_allowed'],
-                           'configured': get_settings(conn)['spectator_mode_enabled'] is True}
+                           eligible=r['status'] == 'confirmed' and r.get('mode') == 'queue'),
+                           # Missing optional metadata must never authorize media or add DB work.
+                           'broadcast_allowed': r.get('spectator_broadcast_allowed',False),
+                           'configured': ('spectator_broadcast_allowed' in r and
+                                          get_settings(conn)['spectator_mode_enabled'] is True)}
         if spectators.REVIEW_APPROVED and not v['can_join'] and v['spectator']['configured']:
             from ..services.spectator_authority import eligible
             try:
