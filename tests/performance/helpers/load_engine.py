@@ -106,6 +106,43 @@ def _install_stop_signals(loop: asyncio.AbstractEventLoop, stop_event: asyncio.E
                 pass
 
 
+class _InFlightTracker:
+    """Track active in-flight HTTP requests and maximum observed request age (hung-request detection)."""
+
+    def __init__(self) -> None:
+        self.current: int = 0
+        self.peak: int = 0
+        self.max_age_ms: float = 0.0
+        self._seq: int = 0
+        self._active: dict[int, float] = {}
+
+    def enter(self) -> int:
+        self._seq += 1
+        tok = self._seq
+        self._active[tok] = time.perf_counter()
+        self.current = len(self._active)
+        if self.current > self.peak:
+            self.peak = self.current
+        return tok
+
+    def exit(self, tok: int) -> None:
+        t0 = self._active.pop(tok, None)
+        if t0 is not None:
+            age_ms = (time.perf_counter() - t0) * 1000.0
+            if age_ms > self.max_age_ms:
+                self.max_age_ms = age_ms
+        self.current = len(self._active)
+
+    def current_max_age_ms(self) -> float:
+        if not self._active:
+            return 0.0
+        oldest = min(self._active.values())
+        age_ms = max(0.0, (time.perf_counter() - oldest) * 1000.0)
+        if age_ms > self.max_age_ms:
+            self.max_age_ms = age_ms
+        return round(age_ms, 2)
+
+
 async def _timed_req(
     client: httpx.AsyncClient,
     stats: dict[str, EndpointStats],
@@ -114,6 +151,7 @@ async def _timed_req(
     path: str,
     stop_event: asyncio.Event,
     in_flight_state: list[int] | None = None,
+    in_flight_tracker: _InFlightTracker | None = None,
     **kwargs: Any,
 ) -> httpx.Response | None:
     if stop_event.is_set():
@@ -122,6 +160,7 @@ async def _timed_req(
         in_flight_state[0] += 1
         if in_flight_state[0] > in_flight_state[1]:
             in_flight_state[1] = in_flight_state[0]
+    tok = in_flight_tracker.enter() if in_flight_tracker is not None else None
     t0 = time.perf_counter()
     try:
         resp = await client.request(method, path, **kwargs)
@@ -140,6 +179,8 @@ async def _timed_req(
         stats[label].record(dt_ms, error=type(exc).__name__)
         return None
     finally:
+        if tok is not None and in_flight_tracker is not None:
+            in_flight_tracker.exit(tok)
         if in_flight_state is not None:
             in_flight_state[0] = max(0, in_flight_state[0] - 1)
 
@@ -182,6 +223,7 @@ async def _vu_loop(
     rps_limiter: _AsyncRpsLimiter,
     transport: httpx.AsyncBaseTransport | None = None,
     in_flight_state: list[int] | None = None,
+    in_flight_tracker: _InFlightTracker | None = None,
 ) -> None:
     if await _sleep_or_stop(stop_event, ramp_delay_s):
         return
@@ -208,26 +250,26 @@ async def _vu_loop(
 
             roll = random.random()
             if roll < 0.25:
-                await _timed_req(client, stats, "GET /catalog/home", "GET", "/catalog/home", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /catalog/home", "GET", "/catalog/home", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.45:
-                await _timed_req(client, stats, "GET /catalog/games", "GET", "/catalog/games", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /catalog/games", "GET", "/catalog/games", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.60 and slugs:
                 slug = random.choice(slugs)
                 await _timed_req(
-                    client, stats, "GET /catalog/games/{slug}", "GET", f"/catalog/games/{slug}", stop_event, in_flight_state
+                    client, stats, "GET /catalog/games/{slug}", "GET", f"/catalog/games/{slug}", stop_event, in_flight_state, in_flight_tracker
                 )
             elif roll < 0.68:
-                await _timed_req(client, stats, "GET /catalog/filters", "GET", "/catalog/filters", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /catalog/filters", "GET", "/catalog/filters", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.74:
-                await _timed_req(client, stats, "GET /net/ping", "GET", "/net/ping", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /net/ping", "GET", "/net/ping", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.80 and auth:
-                await _timed_req(client, stats, "GET /me/reservations", "GET", "/me/reservations", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /me/reservations", "GET", "/me/reservations", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.86 and auth:
-                await _timed_req(client, stats, "GET /me/queues", "GET", "/me/queues", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /me/queues", "GET", "/me/queues", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.91 and auth:
-                await _timed_req(client, stats, "GET /me", "GET", "/me", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /me", "GET", "/me", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.95 and auth:
-                await _timed_req(client, stats, "GET /ai/status", "GET", "/ai/status", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /ai/status", "GET", "/ai/status", stop_event, in_flight_state, in_flight_tracker)
             elif roll < 0.98 and slugs:
                 slug = random.choice(slugs)
                 await _timed_req(
@@ -238,6 +280,7 @@ async def _vu_loop(
                     f"/catalog/games/{slug}/quote?minutes=30",
                     stop_event,
                     in_flight_state,
+                    in_flight_tracker,
                 )
             elif auth and game_ids and csrf:
                 gid = random.choice(game_ids)
@@ -249,10 +292,11 @@ async def _vu_loop(
                     f"/me/favorites/{gid}",
                     stop_event,
                     in_flight_state,
+                    in_flight_tracker,
                     headers={"X-CSRF-Token": csrf},
                 )
             else:
-                await _timed_req(client, stats, "GET /features", "GET", "/features", stop_event, in_flight_state)
+                await _timed_req(client, stats, "GET /features", "GET", "/features", stop_event, in_flight_state, in_flight_tracker)
 
             if think_ms > 0:
                 delay = random.uniform(0.5, 1.5) * (think_ms / 1000.0)
@@ -271,6 +315,7 @@ async def _heartbeat_loop(
     rps_limiter: _AsyncRpsLimiter,
     transport: httpx.AsyncBaseTransport | None = None,
     in_flight_state: list[int] | None = None,
+    in_flight_tracker: _InFlightTracker | None = None,
 ) -> None:
     if not agent_token:
         return
@@ -292,6 +337,7 @@ async def _heartbeat_loop(
                 "/agents/heartbeat",
                 stop_event,
                 in_flight_state,
+                in_flight_tracker,
                 json=payload,
                 headers=headers,
             )
@@ -306,6 +352,7 @@ async def _event_loop_lag_loop(
     in_flight_state: list[int],
     in_flight_samples: list[int],
     tick_s: float = 0.1,
+    in_flight_tracker: _InFlightTracker | None = None,
 ) -> None:
     """Measure asyncio event loop scheduling lag and in-flight request queue depth."""
     while not stop_event.is_set() and time.perf_counter() < stop_at:
@@ -315,15 +362,24 @@ async def _event_loop_lag_loop(
         lag_ms = max(0.0, (time.perf_counter() - t0 - tick_s) * 1000.0)
         lag_samples_ms.append(round(lag_ms, 2))
         in_flight_samples.append(in_flight_state[0])
+        if in_flight_tracker is not None:
+            in_flight_tracker.current_max_age_ms()
 
 
-def _live_error_counts(stats: dict[str, EndpointStats]) -> tuple[int, int, int]:
-    """Compute (total_requests, unexpected_errors, http_5xx) across live EndpointStats."""
+def _live_request_stats(stats: dict[str, EndpointStats]) -> tuple[int, int, int, int, float]:
+    """Compute (total_requests, unexpected_errors, http_5xx, timeouts, max_request_ms) across live EndpointStats."""
     total = 0
     unexpected = 0
     http_5xx = 0
+    timeouts = 0
+    max_req_ms = 0.0
     for st in stats.values():
         total += len(st.latencies_ms)
+        if st.latencies_ms:
+            ep_max = max(st.latencies_ms)
+            if ep_max > max_req_ms:
+                max_req_ms = ep_max
+        timeouts += st.timeouts
         st_5xx = sum(cnt for code, cnt in st.statuses.items() if code >= 500)
         http_5xx += st_5xx
         net_errs = sum(st.errors.values())
@@ -331,6 +387,12 @@ def _live_error_counts(stats: dict[str, EndpointStats]) -> tuple[int, int, int]:
             cnt for code, cnt in st.statuses.items() if code >= 400 and code not in (401, 403, 404, 409, 422, 429)
         )
         unexpected += st_5xx + net_errs + other_4xx
+    return total, unexpected, http_5xx, timeouts, round(max_req_ms, 2)
+
+
+def _live_error_counts(stats: dict[str, EndpointStats]) -> tuple[int, int, int]:
+    """Compute (total_requests, unexpected_errors, http_5xx) across live EndpointStats."""
+    total, unexpected, http_5xx, _timeouts, _max_ms = _live_request_stats(stats)
     return total, unexpected, http_5xx
 
 
@@ -343,6 +405,8 @@ async def _monitor_loop(
     *,
     stats: dict[str, EndpointStats] | None = None,
     lag_samples_ms: list[float] | None = None,
+    in_flight_samples: list[int] | None = None,
+    in_flight_tracker: _InFlightTracker | None = None,
     live_stop_checker: Callable[..., list[str]] | None = None,
     early_stop_reasons: list[str] | None = None,
     baseline_rss_holder: list[float | None] | None = None,
@@ -377,7 +441,7 @@ async def _monitor_loop(
             and cfg is not None
             and stats is not None
         ):
-            total_reqs, unexp_errs, http_5xx = _live_error_counts(stats)
+            total_reqs, unexp_errs, http_5xx, timeouts, max_req_ms = _live_request_stats(stats)
             live_reasons = live_stop_checker(
                 sys_samples=sys_mon.samples,
                 db_samples=db_mon.samples,
@@ -387,6 +451,10 @@ async def _monitor_loop(
                 loop_lag_samples_ms=lag_samples_ms or [],
                 cfg=cfg,
                 baseline_rss_mb=baseline_rss_holder[0] if baseline_rss_holder is not None else None,
+                in_flight_samples=in_flight_samples or [],
+                max_in_flight_age_ms=in_flight_tracker.current_max_age_ms() if in_flight_tracker is not None else 0.0,
+                max_request_ms=max_req_ms,
+                timeouts=timeouts,
             )
             if live_reasons:
                 early_stop_reasons.extend(live_reasons)
@@ -440,6 +508,7 @@ async def run_stage(
     sys_mon = SysMonitor(target_pid=target_pid, watch_paths=watch_paths)
     req_counter = shared_req_counter if shared_req_counter is not None else [0]
     in_flight_state = [0, 0]  # [current, peak]
+    in_flight_tracker = _InFlightTracker()
     in_flight_samples: list[int] = []
     lag_samples_ms: list[float] = []
     early_stop_reasons: list[str] = []
@@ -477,6 +546,7 @@ async def run_stage(
                     rps_limiter,
                     transport=transport,
                     in_flight_state=in_flight_state,
+                    in_flight_tracker=in_flight_tracker,
                 )
             )
         )
@@ -493,12 +563,20 @@ async def run_stage(
                 rps_limiter,
                 transport=transport,
                 in_flight_state=in_flight_state,
+                in_flight_tracker=in_flight_tracker,
             )
         )
     )
     tasks.append(
         asyncio.create_task(
-            _event_loop_lag_loop(stop_at, stage_stop, lag_samples_ms, in_flight_state, in_flight_samples)
+            _event_loop_lag_loop(
+                stop_at,
+                stage_stop,
+                lag_samples_ms,
+                in_flight_state,
+                in_flight_samples,
+                in_flight_tracker=in_flight_tracker,
+            )
         )
     )
     tasks.append(
@@ -510,6 +588,8 @@ async def run_stage(
                 stage_stop,
                 stats=stats,
                 lag_samples_ms=lag_samples_ms,
+                in_flight_samples=in_flight_samples,
+                in_flight_tracker=in_flight_tracker,
                 live_stop_checker=live_stop_checker,
                 early_stop_reasons=early_stop_reasons,
                 baseline_rss_holder=baseline_rss_holder,
@@ -557,6 +637,9 @@ async def run_stage(
     agg = aggregate_stage(stats, elapsed)
     parent_stopped = stop_event.is_set() if stop_event is not None else False
     sorted_lags = sorted(lag_samples_ms)
+    q_size = max(1, len(in_flight_samples) // 4) if in_flight_samples else 0
+    in_flight_start_avg = round(statistics.mean(in_flight_samples[:q_size]), 2) if q_size else 0.0
+    in_flight_end_avg = round(statistics.mean(in_flight_samples[-q_size:]), 2) if q_size else 0.0
     loop_metrics = {
         "samples_count": len(sorted_lags),
         "event_loop_lag_avg_ms": round(statistics.mean(sorted_lags), 2) if sorted_lags else 0.0,
@@ -565,6 +648,10 @@ async def run_stage(
         "event_loop_lag_max_ms": round(sorted_lags[-1], 2) if sorted_lags else 0.0,
         "in_flight_peak": in_flight_state[1],
         "in_flight_avg": round(statistics.mean(in_flight_samples), 2) if in_flight_samples else 0.0,
+        "in_flight_start_avg": in_flight_start_avg,
+        "in_flight_end_avg": in_flight_end_avg,
+        "in_flight_end": in_flight_tracker.current,
+        "in_flight_max_age_ms": round(in_flight_tracker.max_age_ms, 2),
     }
     stage_payload: dict[str, Any] = {
         "stage": stage_name,

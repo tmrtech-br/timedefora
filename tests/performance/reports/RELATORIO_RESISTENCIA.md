@@ -38,6 +38,7 @@ Antes de iniciar qualquer tráfego, `run_soak.py` valida `PERF_QA_OPT_IN=1`, iso
 | **RSS / Heap (Private)** | `> +50 MB/janela`, `> +250 MB` acumulado ou pico `> 1.024 MB` | RSS `86,30 → 85,61 MB` (`-0,69 MB`, pico `87,25 MB`); Private `-0,36 MB` | OK |
 | **Pool / Conexões DB** | Utilização `>= 95%`, `stuck_idle_in_tx (>5s) > 3`, `waiting_lock > 5`, `deadlocks > 0`, `max_active_query > 10.000 ms` | DB pico `11/150` (`7,3%`), `stuck_idle_in_tx = 0`, `waiting_lock = 0`, `deadlocks = 0` | OK |
 | **Fila / Event Loop Lag** | Runner `lag P95 > 250 ms` (`> 375 ms` live), `/net/ping P95 > 500 ms`, `CLOSE_WAIT > 50` | `lag P95` `13,12–13,47 ms`, `/net/ping P95` `5,78–6,04 ms`, `CLOSE_WAIT = 0` | OK |
+| **Requisições Penduradas** | `max_ms > 10.000 ms`, `in_flight_max_age > 10.000 ms`, `timeouts >= 3` ou acúmulo crescente de `in_flight` (`WATCH` se `max_ms > 1.500 ms`) | `timeouts = 0`, `in_flight_avg = 0,65–0,68` estável (`pico 10–11`); outliers `max_ms` de `1,83–2,11 s` documentados na Seção 3.3 | WATCH *(sem travamento crítico)* |
 | **Disco e Logs** | Disco `> 92%`, espaço livre `< 2,0 GB`, logs/pgdata `> 200 MB/janela` ou `> 500 MB` total | Disco `13,8%` (`715,16 GB` livres), crescimento total `api.log + pgdata = +1,968 MB` | OK |
 | **Pressão Host CPU / RAM** | CPU média `> 88%`, CPU pico `> 95%` (3 amostras live), RAM pico `> 92%` (3 amostras live) | CPU média `12,27–12,90%` (pico `56,9%`), RAM host `59,4–62,4%` | OK |
 
@@ -78,6 +79,18 @@ python tests/performance/soak/run_soak.py --profile 30m --target-pid 16096 --wat
 | `soak_window_5` | 12,52% / 47,3% | 60,8% | 85,08 → 84,56 *(pk 85,54)* | 70,89 → 71,09 | 14 (19) | 357 | 0 | 10 | 0,17 / 1 | 0 / 0 | 27.234 | 18,39 → 18,71 | +0,320 |
 | `soak_window_6` | 12,27% / 46,4% | 59,4% | 84,56 → 85,61 *(pk 85,64)* | 71,09 → 72,05 | 14 (17) | 357 | 0 | 9 | 0,12 / 1 | 0 / 0 | 27.286 | 18,71 → 19,08 | +0,375 |
 | `recovery_post_soak` | 7,13% / 14,2% | 57,1% | 85,73 → 86,03 *(pk 86,09)* | 72,27 → 72,56 | 14 (18) | 354 | 0 | 9 | 0,04 / 1 | 0 / 0 | 2.317 | 19,08 → 19,14 | +0,055 |
+
+### 3.3 Análise dos Outliers Recorrentes de `max_ms` (`1,83–2,11 s`) e Telemetria de Requisição Pendurada
+
+Em todas as 6 janelas sustentadas (`W1–W6`) de `soak_report.json`, o tempo máximo pontual (`overall.max_ms`) situou-se entre **`1.832,51 ms` e `2.109,49 ms`** (`1.057,92 ms` em `recovery_post_soak`), embora `P99` tenha permanecido em `46,05–64,56 ms`:
+
+- **Evidência objetiva nos dados de `soak_report.json`:**
+  - Os picos atingiram inclusive rotas triviais sem query pesada, como `GET /net/ping` (`862,27 ms` em W2, `1.434,89 ms` em W4, `1.056,55 ms` em W6) e `GET /catalog/filters` (`2.109,49 ms` em W2, `1.832,51 ms` em W3, `838,59 ms` em `recovery`).
+  - No PostgreSQL, `max_active_query_ms` nunca passou de **`0,89 ms`** em nenhuma janela (`0,47 ms` na recuperação), descartando consultas SQL lentas ou lock contention no banco como causa desses picos de ~2 s.
+  - Não houve travamento ou acúmulo de fila: `timeouts = 0`, `network_errors = {}`, `in_flight_peak` manteve-se plano em `10–11` e `in_flight_avg` em `0,65–0,68` em todas as 6 janelas.
+  - Em contrapartida, `loop_metrics.event_loop_lag_max_ms` do próprio runner atingiu **`894,74–945,62 ms`** em todas as janelas `W1–W6` (contra apenas `29,36 ms` em `recovery_post_soak` com 5 VUs).
+- **Hipóteses prováveis (sem afirmar causa única não isolada):** a combinação de (i) criação de novos `httpx.AsyncClient` e abertura de 15 conexões TCP no início de cada janela, (ii) pausas de escalonamento/GIL/GC no host Windows único que executa simultaneamente runner + `SysMonitor` (`psutil.net_connections` e varredura `os.walk` de `pgdata`) + API Uvicorn 1 processo + PostgreSQL, e (iii) breve enfileiramento no threadpool/pool síncrono da API durante a transição de janela explica picos esporádicos na faixa de ~1–2 s sem impacto em P99.
+- **Telemetria e critério fail-closed adicionados para `2h`/`4h`:** o runner (`load_engine.py`) e o analisador (`soak_analysis.py`) passaram a rastrear `in_flight_max_age_ms`, `in_flight_end`, tendência `in_flight_start_avg → in_flight_end_avg`, `max_ms` e `timeouts`, acionando parada automática (`early-stop` / fim de janela) se qualquer requisição ultrapassar `10.000 ms`, houver `>= 3` timeouts ou acúmulo crescente de `in_flight`, e marcando `hung_request_stability = WATCH` para outliers recorrentes acima de `1.500 ms`. Para `2h`/`4h`, recomenda-se também correlacionar com latência medida no lado servidor para separar completamente jitter do runner vs API.
 
 ---
 

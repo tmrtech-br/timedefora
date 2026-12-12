@@ -180,6 +180,8 @@ def build_soak_budget(
             "db_deadlocks_max": 0,
             "event_loop_lag_p95_ms": float(cfg.soak_stop_event_loop_lag_p95_ms),
             "backend_ping_p95_ms": float(cfg.soak_stop_backend_ping_p95_ms),
+            "max_request_ms": float(cfg.soak_stop_max_request_ms),
+            "hung_requests_max": int(cfg.soak_stop_hung_requests),
             "close_wait_conns_max": int(cfg.soak_stop_close_wait_conns),
             "disk_used_pct_max": float(cfg.soak_stop_disk_used_pct),
             "disk_free_min_gb": float(cfg.soak_stop_disk_free_gb),
@@ -345,6 +347,23 @@ def check_soak_window_stop_criteria(
     if cw_peak > int(cfg.soak_stop_close_wait_conns):
         reasons.append(f"Sockets CLOSE_WAIT ({cw_peak}) > limite ({cfg.soak_stop_close_wait_conns})")
 
+    # 5b. Hung / stalled requests (max_ms, in-flight age, timeouts)
+    max_req_ms = _finite(ov.get("max_ms")) or 0.0
+    if max_req_ms > float(cfg.soak_stop_max_request_ms):
+        reasons.append(
+            f"Latência máxima de requisição ({max_req_ms}ms) > teto crítico ({cfg.soak_stop_max_request_ms}ms) — possível requisição pendurada"
+        )
+    in_flight_age = _finite(loop_m.get("in_flight_max_age_ms")) or 0.0
+    if in_flight_age > float(cfg.soak_stop_max_request_ms):
+        reasons.append(
+            f"Idade máxima de requisição in-flight ({in_flight_age}ms) > teto crítico ({cfg.soak_stop_max_request_ms}ms) — requisição pendurada"
+        )
+    timeouts = int(ov.get("timeouts") or 0)
+    if timeouts >= int(cfg.soak_stop_hung_requests):
+        reasons.append(
+            f"Timeouts/requisições penduradas na janela ({timeouts}) >= limite ({cfg.soak_stop_hung_requests})"
+        )
+
     # 6. Disk & log growth
     disk_used = _finite(sys_m.get("disk_used_peak_pct"))
     if disk_used is not None and disk_used > float(cfg.soak_stop_disk_used_pct):
@@ -389,6 +408,10 @@ def check_live_soak_early_stop(
     baseline_rss_mb: float | None = None,
     consecutive_host_samples: int = 3,
     min_requests_for_err_rate: int = 30,
+    in_flight_samples: Sequence[int] | None = None,
+    max_in_flight_age_ms: float = 0.0,
+    max_request_ms: float = 0.0,
+    timeouts: int = 0,
 ) -> list[str]:
     """Intra-window fail-closed guard executed during monitor ticks to abort runaway soak early."""
     reasons: list[str] = []
@@ -466,6 +489,38 @@ def check_live_soak_early_stop(
                 f"{float(cfg.soak_stop_event_loop_lag_p95_ms) * 1.5:.1f}ms"
             )
 
+    # Hung / stalled request checks (active in-flight age, completed max_ms, timeouts, growing in-flight queue)
+    if max_in_flight_age_ms > float(cfg.soak_stop_max_request_ms):
+        reasons.append(
+            f"[early-stop] Requisição pendurada in-flight ({max_in_flight_age_ms:.1f}ms) > "
+            f"teto crítico ({cfg.soak_stop_max_request_ms}ms)"
+        )
+    if max_request_ms > float(cfg.soak_stop_max_request_ms):
+        reasons.append(
+            f"[early-stop] Latência máxima de requisição ({max_request_ms:.1f}ms) > "
+            f"teto crítico ({cfg.soak_stop_max_request_ms}ms)"
+        )
+    if timeouts >= int(cfg.soak_stop_hung_requests):
+        reasons.append(
+            f"[early-stop] Timeouts/requisições penduradas em tempo real ({timeouts}) >= "
+            f"{cfg.soak_stop_hung_requests}"
+        )
+    if in_flight_samples and len(in_flight_samples) >= 40:
+        q_len = len(in_flight_samples) // 4
+        q_means = [
+            statistics.mean(in_flight_samples[i * q_len : (i + 1) * q_len])
+            for i in range(4)
+        ]
+        if (
+            q_means[0] < q_means[1] < q_means[2] < q_means[3]
+            and q_means[3] >= max(q_means[0] * 2.0, q_means[0] + 5.0)
+            and q_means[3] >= 5.0
+        ):
+            reasons.append(
+                f"[early-stop] Acúmulo crescente de requisições in-flight "
+                f"({q_means[0]:.1f} -> {q_means[3]:.1f}) indicando possível travamento/backpressure"
+            )
+
     return reasons
 
 
@@ -507,11 +562,17 @@ def analyze_soak_report(
     lag_p95_series: list[float] = []
     ping_p95_series: list[float] = []
     log_growth_series: list[float] = []
+    max_req_ms_series: list[float] = []
+    in_flight_avg_series: list[float] = []
+    in_flight_peak_series: list[float] = []
+    in_flight_max_age_series: list[float] = []
 
     max_idle_in_tx = 0
     max_waiting_lock = 0
     total_deadlocks = 0
     max_close_wait = 0
+    total_timeouts = 0
+    max_in_flight_end = 0
     min_disk_free_gb: float | None = None
     max_disk_used_pct: float | None = None
     total_duration_soak_s = 0.0
@@ -543,6 +604,10 @@ def analyze_soak_report(
         lag_p95 = _finite(loop_m.get("event_loop_lag_p95_ms"))
         ping_p95 = _finite(ping_ep.get("p95_ms"))
         log_g = _finite(sys_m.get("watched_growth_mb"))
+        max_req_ms = _finite(ov.get("max_ms"))
+        in_flight_avg = _finite(loop_m.get("in_flight_avg"))
+        in_flight_peak = _finite(loop_m.get("in_flight_peak"))
+        in_flight_max_age = _finite(loop_m.get("in_flight_max_age_ms"))
 
         if p95 is not None:
             p95_series.append(p95)
@@ -568,6 +633,17 @@ def analyze_soak_report(
             ping_p95_series.append(ping_p95)
         if log_g is not None:
             log_growth_series.append(log_g)
+        if max_req_ms is not None:
+            max_req_ms_series.append(max_req_ms)
+        if in_flight_avg is not None:
+            in_flight_avg_series.append(in_flight_avg)
+        if in_flight_peak is not None:
+            in_flight_peak_series.append(in_flight_peak)
+        if in_flight_max_age is not None:
+            in_flight_max_age_series.append(in_flight_max_age)
+
+        total_timeouts += int(ov.get("timeouts") or 0)
+        max_in_flight_end = max(max_in_flight_end, int(loop_m.get("in_flight_end") or 0))
 
         win_stuck_idle_tx = (
             int(db_m.get("peak_stuck_idle_in_tx") or 0)
@@ -594,6 +670,8 @@ def analyze_soak_report(
                 "p50_ms": _finite(ov.get("p50_ms")),
                 "p95_ms": p95,
                 "p99_ms": p99,
+                "max_ms": max_req_ms,
+                "timeouts": int(ov.get("timeouts") or 0),
                 "unexpected_error_rate_pct": _finite(ov.get("unexpected_error_rate_pct")),
                 "http_5xx_total": ov.get("http_5xx_total", ov.get("http_500", 0)),
                 "cpu_avg_pct": _finite(sys_m.get("cpu_avg_pct")),
@@ -611,6 +689,8 @@ def analyze_soak_report(
                 "db_delta_deadlocks": db_m.get("delta_deadlocks"),
                 "event_loop_lag_p95_ms": lag_p95,
                 "in_flight_peak": loop_m.get("in_flight_peak"),
+                "in_flight_avg": in_flight_avg,
+                "in_flight_max_age_ms": in_flight_max_age,
                 "backend_ping_p95_ms": ping_p95,
                 "watched_growth_mb": log_g,
             }
@@ -821,6 +901,48 @@ def analyze_soak_report(
         loop_status = "STABLE"
         loop_reason = f"Event loop e filas estáveis: lag_p95_máx={max_lag_p95}ms, ping_p95_máx={max_ping_p95}ms."
 
+    # --- 5b. Hung / stalled requests & in-flight queue growth ---
+    max_req_ms_peak = max(max_req_ms_series) if max_req_ms_series else None
+    in_flight_max_age_peak = max(in_flight_max_age_series) if in_flight_max_age_series else None
+    in_flight_avg_slope = _linear_slope(in_flight_avg_series) if len(in_flight_avg_series) >= 2 else None
+    if_inc, if_trans = _monotonic_increases(in_flight_avg_series, min_step=0.5)
+    in_flight_growing = (
+        len(in_flight_avg_series) >= 3
+        and if_trans >= 2
+        and (if_inc / if_trans) >= 0.75
+        and (in_flight_avg_series[-1] - in_flight_avg_series[0]) >= 2.0
+        and in_flight_avg_series[-1] >= max(in_flight_avg_series[0] * 2.0, 3.0)
+    )
+    if (
+        (max_req_ms_peak is not None and max_req_ms_peak > float(cfg.soak_stop_max_request_ms))
+        or (in_flight_max_age_peak is not None and in_flight_max_age_peak > float(cfg.soak_stop_max_request_ms))
+        or total_timeouts >= int(cfg.soak_stop_hung_requests)
+        or max_in_flight_end > 0
+        or in_flight_growing
+    ):
+        hung_status = "DEGRADED"
+        hung_reason = (
+            f"Sinal de requisição pendurada/travamento: max_ms_pico={max_req_ms_peak}ms, "
+            f"in_flight_max_age={in_flight_max_age_peak}ms, timeouts={total_timeouts}, "
+            f"in_flight_end={max_in_flight_end}, in_flight_growing={in_flight_growing}."
+        )
+    elif (
+        (max_req_ms_peak is not None and max_req_ms_peak > float(cfg.soak_watch_max_request_ms))
+        or total_timeouts > 0
+    ):
+        hung_status = "WATCH"
+        hung_reason = (
+            f"Outliers de latência máxima acima do limiar de observação "
+            f"(max_ms_pico={max_req_ms_peak}ms > {cfg.soak_watch_max_request_ms}ms, timeouts={total_timeouts}), "
+            "sem acúmulo de in-flight ou travamento crítico."
+        )
+    else:
+        hung_status = "STABLE"
+        hung_reason = (
+            f"Sem requisições penduradas (max_ms_pico={max_req_ms_peak}ms, "
+            f"in_flight_max_age={in_flight_max_age_peak}ms, timeouts={total_timeouts}, in_flight_end={max_in_flight_end})."
+        )
+
     # --- 6. Disk & log stability ---
     total_log_growth_mb = round(sum(log_growth_series), 3) if log_growth_series else None
     if total_log_growth_mb is None and min_disk_free_gb is None:
@@ -910,6 +1032,7 @@ def analyze_soak_report(
         "resource_handle_leak": {"status": res_status, "reason": res_reason},
         "latency_stability": {"status": lat_status, "reason": lat_reason},
         "event_loop_stability": {"status": loop_status, "reason": loop_reason},
+        "hung_request_stability": {"status": hung_status, "reason": hung_reason},
         "disk_log_stability": {"status": disk_status, "reason": disk_reason},
         "recovery_post_load": rec_detail,
         "data_integrity": {"status": integrity_status},
@@ -935,6 +1058,7 @@ def analyze_soak_report(
         "SUSPECTED_LEAK" in leak_statuses
         or lat_status == "DEGRADED"
         or loop_status == "DEGRADED"
+        or hung_status == "DEGRADED"
         or disk_status == "EXCESSIVE_GROWTH"
         or rec_status == "FAILED"
         or integrity_failed
@@ -943,7 +1067,7 @@ def analyze_soak_report(
     elif enforce_complete and missing_telemetry:
         overall = "INCONCLUSIVO"
     elif (
-        "WATCH" in (mem_status, res_status, loop_status, disk_status)
+        "WATCH" in (mem_status, res_status, loop_status, hung_status, disk_status)
         or lat_status == "DRIFT_WATCH"
     ):
         overall = "ESTAVEL_COM_OBSERVACOES"
@@ -991,6 +1115,10 @@ def analyze_soak_report(
             "threads_delta": threads_delta,
             "handles_delta": handles_delta,
             "close_wait_peak": max_close_wait,
+            "max_request_ms_peak": max_req_ms_peak,
+            "in_flight_max_age_ms_peak": in_flight_max_age_peak,
+            "in_flight_avg_slope": in_flight_avg_slope,
+            "total_timeouts": total_timeouts,
             "log_growth_total_mb": total_log_growth_mb,
         },
         "classifications": classifications,

@@ -645,6 +645,76 @@ def test_r3_login_pool_reads_lp_csrf_and_vu_loop_executes_put_favorites(
     assert stats["PUT /me/favorites/{id}"].statuses[403] == 0
 
 
+def test_r4_hung_request_detection_in_window_live_and_analysis() -> None:
+    cfg = PerfConfig()
+    w1 = _soak_stage("soak_window_1")
+
+    # 1) Window stop criteria triggers on max_ms > ceiling, in_flight_max_age_ms > ceiling, and timeouts >= limit
+    w_max = _soak_stage("soak_window_2")
+    w_max["overall"]["max_ms"] = 12500.0
+    assert any("Latência máxima de requisição" in r for r in check_soak_window_stop_criteria(w_max, [w1], cfg))
+
+    w_age = _soak_stage("soak_window_2")
+    w_age["loop_metrics"]["in_flight_max_age_ms"] = 11200.0
+    assert any("Idade máxima de requisição in-flight" in r for r in check_soak_window_stop_criteria(w_age, [w1], cfg))
+
+    w_to = _soak_stage("soak_window_2")
+    w_to["overall"]["timeouts"] = 3
+    assert any("Timeouts/requisições penduradas" in r for r in check_soak_window_stop_criteria(w_to, [w1], cfg))
+
+    # 2) Live early-stop detects hung in-flight age, critical max_ms, timeouts, and monotonic in-flight climb
+    live_hung = check_live_soak_early_stop(
+        sys_samples=[],
+        db_samples=[],
+        total_requests=50,
+        unexpected_errors=0,
+        http_5xx=0,
+        loop_lag_samples_ms=[],
+        cfg=cfg,
+        in_flight_samples=[1] * 10 + [4] * 10 + [8] * 10 + [14] * 10,
+        max_in_flight_age_ms=10500.0,
+        max_request_ms=10800.0,
+        timeouts=3,
+    )
+    assert any("Requisição pendurada in-flight" in r for r in live_hung)
+    assert any("Latência máxima de requisição" in r for r in live_hung)
+    assert any("Timeouts/requisições penduradas" in r for r in live_hung)
+    assert any("Acúmulo crescente de requisições in-flight" in r for r in live_hung)
+
+    # 3) Post-run classifier flags recurring 1.8-2.1s outliers as WATCH (not DEGRADED)
+    integrity_ok = {"passed": True, "checks": [], "anomalies": []}
+    watch_stages = []
+    for i in range(1, 5):
+        st = _soak_stage(f"soak_window_{i}", rss_start=95.0, rss_end=95.1)
+        st["overall"]["max_ms"] = 2050.0
+        watch_stages.append(st)
+    watch_stages.append(_soak_stage("recovery_post_soak", vus=5, duration_s=60.0))
+    ev_watch = metrics.evaluate_suite_report(
+        "soak",
+        {"suite": "soak", "aborted_reasons": [], "soak_budget": {"profile": "30m"}, "stages": watch_stages, "integrity": integrity_ok},
+        cfg,
+    )
+    assert ev_watch["soak_analysis"]["classifications"]["hung_request_stability"]["status"] == "WATCH"
+    assert ev_watch["soak_analysis"]["overall_classification"] == "ESTAVEL_COM_OBSERVACOES"
+    assert ev_watch["exit_code"] == 0
+
+    # 4) Growing in_flight_avg across windows -> hung_request_stability DEGRADED -> exit_code 1
+    growing_stages = []
+    for i, avg_if in enumerate((1.0, 3.0, 5.5, 8.5), start=1):
+        st = _soak_stage(f"soak_window_{i}", rss_start=95.0, rss_end=95.1)
+        st["loop_metrics"]["in_flight_avg"] = avg_if
+        growing_stages.append(st)
+    growing_stages.append(_soak_stage("recovery_post_soak", vus=5, duration_s=60.0))
+    ev_grow = metrics.evaluate_suite_report(
+        "soak",
+        {"suite": "soak", "aborted_reasons": [], "soak_budget": {"profile": "30m"}, "stages": growing_stages, "integrity": integrity_ok},
+        cfg,
+    )
+    assert ev_grow["soak_analysis"]["classifications"]["hung_request_stability"]["status"] == "DEGRADED"
+    assert ev_grow["soak_analysis"]["overall_classification"] == "DEGRADACAO_DETECTADA"
+    assert ev_grow["exit_code"] == 1
+
+
 def test_db_integrity_fail_closed_and_evaluation() -> None:
     with pytest.raises(SafetyError):
         snapshot_db_integrity("postgresql://postgres:pw@db.prod.supabase.co:5432/postgres")

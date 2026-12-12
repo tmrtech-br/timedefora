@@ -87,6 +87,9 @@ class PerfConfig:
     soak_stop_db_max_active_query_ms: float = 10000.0
     soak_stop_event_loop_lag_p95_ms: float = 250.0
     soak_stop_backend_ping_p95_ms: float = 500.0
+    soak_stop_max_request_ms: float = 10000.0
+    soak_stop_hung_requests: int = 3
+    soak_watch_max_request_ms: float = 1500.0
     soak_stop_close_wait_conns: int = 50
     soak_stop_disk_used_pct: float = 92.0
     soak_stop_disk_free_gb: float = 2.0
