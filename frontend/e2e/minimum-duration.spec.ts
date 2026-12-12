@@ -77,7 +77,7 @@ test('cadastro do proprietário: mínimo nove não envia, dez salva', async ({ p
   });
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
-  await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: /Preço/ }).click();
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Preço/ }).click();
   const minimum = page.getByLabel('Sessão mínima (min)', { exact: true });
   await expect(minimum).toHaveAttribute('min', '10');
   await minimum.fill('9');

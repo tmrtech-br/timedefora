@@ -222,6 +222,7 @@ test('CloudSuspension não exibe HTML cru nem para erro inesperado fora do ApiEr
       '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
       '@/app/configuracoes/settings.module.css': { default: {} },
       '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
+      '@/components/console-edit/ConsoleEditShell': {},
       react: {
         createContext: () => ({ Provider: () => null }),
         useContext: () => null,

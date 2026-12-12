@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CalendarClock, Check, CircleDollarSign, ClipboardCheck, FlaskConical, Gamepad2, Headphones, LockKeyhole, Radio, ScanSearch, UserRoundCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeCheck, CalendarClock, CircleDollarSign, Check, ClipboardCheck, FlaskConical, Gamepad2, Headphones, Radio, ScanSearch, UserRoundCheck } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading } from '@/components/ui';
+import { ConsoleBadge, ConsoleDataFields, ConsoleEditLayout, ConsoleHero, ConsoleSideMenu, ConsoleStepHeading, type ConsoleMenuItem } from '@/components/console-edit/ConsoleEditShell';
 import { toast } from '@/components/Toaster';
 import { get, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
@@ -110,20 +111,12 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
   }}>
     {msg}
     <Alert inline kind="info">{OWNER_RENTAL_ONLY_NOTICE}</Alert>
-    <fieldset className="grid2 owner-registration-fields" disabled={locked || busy}>
-      <Field label="Código do console" hint={c ? undefined : 'Use de 3 a 30 letras, números ou hífens.'}>
+    <ConsoleDataFields locked={locked || busy} platformFieldLabel="Plataforma" platformLabel={platformLabel}
+      value={{ ...form, platform_code: platformCode }} onChange={(next) => setForm({ ...form, ...next, code: form.code })}
+      extra={<Field label="Código do console" hint={c ? undefined : 'Use de 3 a 30 letras, números ou hífens.'}>
         <input required pattern="[A-Z0-9\x2D]{3,30}" maxLength={30} value={form.code} readOnly={!!c}
           onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} />
-      </Field>
-      <Field label="Nome"><input required minLength={2} maxLength={60} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-      <Field label="Plataforma" hint={!c ? 'No momento aceitamos apenas PlayStation 5 (PS5).' : undefined}>
-        <input readOnly value={platformLabel} aria-readonly="true" />
-      </Field>
-      <Field label="Modelo"><input maxLength={120} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} /></Field>
-      <Field label="Série / identificador"><input maxLength={120} value={form.serial_number} onChange={(e) => setForm({ ...form, serial_number: e.target.value })} /></Field>
-      <Field label="Localização"><input maxLength={120} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></Field>
-    </fieldset>
-    <Field label="Descrição / observações"><textarea disabled={locked || busy} maxLength={500} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+      </Field>} />
     {locked && <p className="small muted">Cancele o envio na aba Revisão para editar os dados.</p>}
     <div><button className="btn primary" disabled={locked || busy}>Salvar e continuar <ArrowRight size={16} aria-hidden /></button></div>
   </form>;
@@ -241,19 +234,14 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   }
 
   const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Teste e Detectar jogo só depois da aprovação
+  const menuItems: ConsoleMenuItem[] = shownSteps.map(({ title, icon }, position) => {
+    const allowed = position <= max || (position === TEST && canTest) || (position === DETECT && canDetect);
+    const done = (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.tests_validated)
+      && position !== index;
+    return { key: String(position), title, icon, done, disabled: !allowed, group: position >= REVIEW ? 'Operação' : 'Configuração' };
+  });
   function navigation(vertical: boolean) {
-    return <nav ref={vertical ? undefined : tabsRef} className={vertical ? 'owner-wizard-rail' : 'owner-wizard-tabs'} aria-label={vertical ? 'Etapas do cadastro' : 'Progresso do cadastro'}>
-      {shownSteps.map(({ title }, position) => {
-        const allowed = position <= max || (position === TEST && canTest) || (position === DETECT && canDetect);
-        const done = (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.tests_validated)
-          && position !== index;
-        return <button key={title} type="button" disabled={!allowed} aria-current={position === index ? 'step' : undefined}
-          className={done ? 'done' : undefined} onClick={() => move(position)}>
-          <span className="owner-wizard-number">{done ? <Check size={17} aria-hidden /> : !allowed ? <LockKeyhole size={16} aria-hidden /> : position + 1}</span>
-          {title}
-        </button>;
-      })}
-    </nav>;
+    return <ConsoleSideMenu navRef={vertical ? undefined : tabsRef} vertical={vertical} items={menuItems} active={String(index)} onSelect={(key) => move(Number(key))} />;
   }
   const picker = { consoles: current ? [current] : [], selected: id ?? '', setSelected: () => {} };
   // Botão principal de cada etapa: dentro do cartão, à esquerda, como em "Dados do console".
@@ -267,15 +255,18 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
         <button className="owner-wizard-back" onClick={onClose}><ArrowLeft size={16} aria-hidden /> Cadastros</button>
         <button className="btn" onClick={onSupport}><Headphones size={18} aria-hidden /> Suporte</button>
       </div>
-      <header className="owner-wizard-heading"><span><Gamepad2 size={29} aria-hidden /></span><div>
-        <h2 id="owner-wizard-title">Cadastro de console</h2><p>{current?.name ?? 'Novo cadastro'}</p>
-      </div></header>
-      {navigation(false)}
+      <h2 id="owner-wizard-title" className="sr-only">Cadastro de console</h2>
+      <ConsoleHero name={current?.name ?? 'Novo cadastro'} platform={current?.platform_code ?? 'PS5'}
+        subtitle={current ? `${current.code} · ${PLATFORM_LABELS[current.platform_code]?.replace(/ \(.*\)$/, '') ?? current.platform_code}` : 'Preencha os dados para liberar as demais etapas'}
+        badges={current && (current.review_status === 'rejected' ? <ConsoleBadge tone="red">Reprovado</ConsoleBadge>
+          : current.review_status === 'submitted' ? <ConsoleBadge tone="amber">Aguardando aprovação</ConsoleBadge>
+          : current.is_published ? <ConsoleBadge tone="purple" icon={BadgeCheck}>Publicado</ConsoleBadge>
+          : <ConsoleBadge tone="gray">Em rascunho</ConsoleBadge>)} />
       <progress className="owner-wizard-progress" value={index + 1} max={shownSteps.length} aria-label="Etapa do cadastro" />
-      <div className="owner-wizard-surface">
-        {navigation(true)}
-        <div className="owner-wizard-content stack">
-          <header className="owner-wizard-step-heading"><EditorIcon size={28} aria-hidden /><h3>{index + 1}. {config.title}</h3></header>
+      <ConsoleEditLayout tabs={navigation(false)} menu={navigation(true)}>
+        <div className="stack">
+          <ConsoleStepHeading icon={EditorIcon} title={`${index + 1}. ${config.title}`}
+            subtitle={index === DATA ? 'Gerencie as informações de identificação e operação do console.' : undefined} />
           {review.error && <ErrorBox error={review.error} onRetry={review.reload} />}
           {id && review.loading && step == null ? <Loading /> : <>
             {index === DATA && <ConsoleForm console={current} onSave={saveConsole} />}
@@ -314,7 +305,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
             <button type="button" className="btn" onClick={saveDraft}>Salvar rascunho</button>
           </footer>
         </div>
-      </div>
+      </ConsoleEditLayout>
     </section>
   </DraftFieldsContext.Provider>;
 }

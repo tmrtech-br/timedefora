@@ -50,7 +50,7 @@ async function setup(page: Page, owner: boolean, enabled: unknown = true, submit
   });
   await page.goto(owner ? '/proprietario#cadastro' : '/admin/consoles');
   await page.getByRole('button', { name: owner ? 'Continuar cadastro' : 'Editar', exact: true }).first().click();
-  if (owner) await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Conexão e transmissão' }).click();
+  if (owner) await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Conexão e transmissão' }).click();
   else await page.getByRole('button', { name: /Método de conexão e transmissão/ }).first().click();
   return saved;
 }
@@ -86,7 +86,7 @@ for (const owner of [false, true]) {
 
   test(`${owner ? 'proprietário' : 'admin'}: trocar conta ou rota invalida o dispositivo`, async ({ page }) => {
     await setup(page, owner);
-    const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+    const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
     await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     if (!owner) await page.getByLabel('Conta PSN vinculada', { exact: false }).selectOption('a');
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
@@ -117,7 +117,7 @@ for (const owner of [false, true]) {
     await page.getByRole('button', { name: 'Consultar consoles PS5' }).click();
     await page.getByLabel('Console PS5 da conta').selectOption('opaque-a');
     if (owner) {
-      const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+      const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
       await tabs.getByRole('button', { name: 'Dados do console' }).click();
       await page.getByLabel('Plataforma', { exact: true }).selectOption('PS4');
       await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
@@ -125,7 +125,7 @@ for (const owner of [false, true]) {
     } else {
       await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Dados do console' }).click();
       await page.getByLabel('Tipo de console', { exact: false }).selectOption('PS4');
-      await page.getByRole('button', { name: 'Salvar dados', exact: true }).click();
+      await page.getByRole('button', { name: 'Salvar alterações', exact: true }).click();
       await page.getByRole('button', { name: /Método de conexão e transmissão/ }).first().click();
       await page.getByLabel('Rota de rede', { exact: false }).selectOption('internet_psn');
     }
@@ -142,7 +142,7 @@ test('proprietário: rascunho retoma sem seleção vencida e conta vem antes do 
     console: { version: 2, step: 1, furthest: 2, fields: { connection: { network_route: 'internet_psn', ps5_option_id: 'expired' } } },
   })));
   await setup(page, true);
-  const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+  const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
   const titles = await tabs.getByRole('button').allTextContents();
   expect(titles.findIndex(t => t.includes('Configurações de uso'))).toBeLessThan(titles.findIndex(t => t.includes('Conexão e transmissão')));
   await expect(page.getByRole('button', { name: 'Salvar e continuar', exact: true })).toBeDisabled();

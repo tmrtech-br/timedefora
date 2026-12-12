@@ -124,7 +124,7 @@ async function setupOwnerEdit(page: Page, featuredRank: number | null) {
 
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
-  await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Jogos vinculados' }).click();
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Jogos vinculados' }).click();
   await page.getByRole('button', { name: 'Editar jogo' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Editar jogo' });
