@@ -232,8 +232,12 @@ class Lease:
             if self._software:
                 return
             reason = owner._pressure_reason()
-            if reason:
+            if reason == 'pressure_high':
                 owner._deny(reason)
+            if reason in ('pressure_stale', 'pressure_unknown'):
+                # Falta de telemetria não é evidência de sobrecarga de peer ativo.
+                # Admissão continua fail-closed; limites estáticos seguem obrigatórios.
+                owner._decision('active_pressure_unknown')
             if sum(x._software for x in owner._leases.values()) >= owner.policy.software_limit:
                 owner._deny('software_limit')
             extra = owner.policy.software_extra

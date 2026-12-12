@@ -94,8 +94,39 @@ def test_pressure_stale_unknown_and_saturation_fail_closed():
     lease = controller.admit()
     now[0] = 31
     with pytest.raises(ResourceDenied, match='pressure_stale'):
-        lease.software()
-    assert controller.snapshot()['software_sessions'] == 0
+        controller.admit()
+    lease.software()
+    assert controller.snapshot()['software_sessions'] == 1
+
+
+@pytest.mark.parametrize('sample', ['stale', 'invalid', 'missing'])
+def test_unknown_pressure_preserves_active_encoder_fallback(sample, monkeypatch):
+    from consoleagent.video_encoder import HardwareH264, PresetH264
+    now = [0.0]
+    controller = ResourceBudget(budget().policy, clock=lambda: now[0])
+    controller.pressure(cpu=.1, gpu=.1, memory=.1)
+    lease = controller.admit()
+    other = controller.admit()
+    if sample == 'stale':
+        now[0] = 31
+    elif sample == 'invalid':
+        controller.pressure(cpu=float('nan'), gpu=.1, memory=.1)
+    else:
+        controller.pressure(cpu=None, gpu=None, memory=None)
+    def injected(self, frame, keyframe):
+        if self.hardware:
+            raise ValueError('falha injetada')
+        yield b'qa'
+    monkeypatch.setattr(PresetH264, '_encode_frame', injected)
+    encoder = HardwareH264(4000, 'veryfast', 'nvenc')
+    encoder.resource_lease = lease
+    assert list(encoder._encode_frame(None, False)) == [b'qa']
+    assert controller.snapshot()['sessions'] == 2
+    assert controller.snapshot()['software_sessions'] == 1
+    with pytest.raises(ResourceDenied, match='software_limit'):
+        other.software()
+    with pytest.raises(ResourceDenied, match='pressure_'):
+        controller.admit()
 
 
 @pytest.mark.parametrize('total', [Resources(1,5,1000,10), Resources(10,1,1000,10),
