@@ -1,17 +1,46 @@
 // Cliente HTTP: sempre via /api (mesma origem), envia cookie de sessão e o header CSRF (double-submit).
+export const SERVICE_UNAVAILABLE_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente em instantes.';
+
+const HTML_START_RE = /^\s*(?:<!doctype\b|<\?xml\b|<!--|<\/?(?:html|head|body|title|meta|link|style|script|div|section|main|header|footer|h[1-6]|p|pre|table|iframe|svg)\b)/i;
+const HTML_ERROR_RE = /<!doctype\s+html\b|<\?xml\b|<\s*(?:html|head|body|title|meta|link|style|script|iframe)\b[^>]*>|<\/\s*(?:html|head|body|title|div|p|h[1-6]|span|section|main|pre|table|style|script)\s*>/i;
+
+export function looksLikeHtml(value: string): boolean {
+  return HTML_START_RE.test(value) || HTML_ERROR_RE.test(value);
+}
+
+export function safeErrorMessage(error: unknown, fallback = SERVICE_UNAVAILABLE_MESSAGE): string {
+  const raw = typeof error === 'string'
+    ? error
+    : (error && typeof error === 'object' && 'message' in error && typeof (error as { message?: unknown }).message === 'string'
+      ? (error as { message: string }).message
+      : '');
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  return looksLikeHtml(trimmed) ? SERVICE_UNAVAILABLE_MESSAGE : trimmed;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
   fields: Record<string, string>;
   data: Record<string, unknown>;
   constructor(status: number, body: Record<string, unknown>) {
-    super(typeof body.detail === 'string' ? body.detail : 'Não foi possível concluir a operação.');
+    const rawDetail = typeof body.detail === 'string' ? body.detail.trim() : '';
+    const detail = rawDetail
+      ? (looksLikeHtml(rawDetail) ? SERVICE_UNAVAILABLE_MESSAGE : rawDetail)
+      : (status >= 500 ? SERVICE_UNAVAILABLE_MESSAGE : 'Não foi possível concluir a operação.');
+    super(detail);
     this.status = status;
     this.code = String(body.code || 'error');
     this.fields = (body.fields as Record<string, string>) || {};
     this.data = body;
   }
 }
+
+const serviceUnavailable = (status: number) => new ApiError(status, {
+  code: 'service_unavailable',
+  detail: SERVICE_UNAVAILABLE_MESSAGE,
+});
 
 export function csrfToken(): string {
   if (typeof document === 'undefined') return '';
@@ -82,15 +111,37 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     if (!res.ok) throw new ApiError(res.status, result as Record<string, unknown>);
     return result as T;
   }
+  const contentType = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
   const text = await res.text();
-  let data: Record<string, unknown> = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { detail: text };
+  if (contentType === 'text/html' || contentType === 'application/xhtml+xml') {
+    throw serviceUnavailable(res.status);
   }
-  if (!res.ok) throw new ApiError(res.status, data);
-  return data as T;
+  const trimmed = text.trim();
+  if (!trimmed) {
+    if (!res.ok) {
+      if (res.status >= 500) throw serviceUnavailable(res.status);
+      throw new ApiError(res.status, {});
+    }
+    return {} as T;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw serviceUnavailable(res.status);
+  }
+  if (!res.ok) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw serviceUnavailable(res.status);
+    }
+    const body = parsed as Record<string, unknown>;
+    const detail = typeof body.detail === 'string' ? body.detail.trim() : '';
+    if ((res.status >= 500 && !detail) || (detail && looksLikeHtml(detail))) {
+      throw serviceUnavailable(res.status);
+    }
+    throw new ApiError(res.status, body);
+  }
+  return parsed as T;
 }
 
 export const get = <T,>(p: string, init?: RequestInit) => api<T>(p, init);

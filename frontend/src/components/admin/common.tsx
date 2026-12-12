@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
-import { del, type ApiError } from '@/lib/api';
+import { del, safeErrorMessage, type ApiError } from '@/lib/api';
 import cards from '@/components/ResponsiveTable.module.css';
 
 /** Nomes dos campos da API em português (para mensagens de validação). */
@@ -45,10 +45,10 @@ export function useAction() {
     setBusy(true); setMsg(null);
     try { const r = await fn(); if (ok) setMsg({ k: 'ok', t: ok }); return r; }
     catch (e) {
-      const a = e as ApiError;
+      const a = e as Partial<ApiError>;
       const fields = a.fields && Object.keys(a.fields).length
         ? ' Corrija: ' + Object.entries(a.fields).map(([k, v]) => `${FIELD_LABELS[k] || k} (${String(v).replace(/^Valor inválido\.?$/, 'valor inválido ou não preenchido').replace(/^Campo obrigatório\.?$/, 'obrigatório')})`).join(' · ') + '.' : '';
-      setMsg({ k: 'error', t: a.message + fields, extra: a.data });
+      setMsg({ k: 'error', t: safeErrorMessage(e) + fields, extra: a.data });
     } finally { setBusy(false); }
   }
   const view = msg ? <Alert key={msg.t} kind={msg.k}><div>{msg.t}{Array.isArray((msg.extra as { reservations?: unknown[] })?.reservations) &&
@@ -77,7 +77,7 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
     measure();
     return () => observer.disconnect();
   }, [rows, limit]);
-  if (error) return <Alert inline kind="error">{error}</Alert>;
+  if (error) return <Alert inline kind="error">{safeErrorMessage(error)}</Alert>;
   if (!rows) return <div className="skeleton" role="status" aria-label="Carregando registros" style={{ height: 120 }} />;
   if (!rows.length) return <div className="empty">{empty}</div>;
   return (

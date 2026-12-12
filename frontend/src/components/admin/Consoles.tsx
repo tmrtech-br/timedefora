@@ -15,7 +15,7 @@ import LaunchScripts from '@/components/LaunchScripts';
 import DigitCodeField from '@/components/DigitCodeField';
 import { Alert, Field, FieldHelp, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { del, get, patch, post, put, type ApiError } from '@/lib/api';
+import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
@@ -125,7 +125,7 @@ function ConsoleDateTime({ label, value, min, onChange }: {
 
 function formatAssignmentError(error: unknown): string {
   const apiError = error as Partial<ApiError>;
-  const message = apiError.message || 'Não foi possível vincular o jogo.';
+  const message = safeErrorMessage(error, 'Não foi possível vincular o jogo.');
   const fields = apiError.fields && Object.keys(apiError.fields).length
     ? ' Corrija: ' + Object.entries(apiError.fields).map(([k, v]) => `${FIELD_LABELS[k] || k} (${String(v).replace(/^Valor inválido\.?$/, 'valor inválido ou não preenchido').replace(/^Campo obrigatório\.?$/, 'obrigatório')})`).join(' · ') + '.'
     : '';
@@ -290,9 +290,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         setFinishedRun(undefined);
         setRunId(job.id);
       } catch (error) {
-        const message = error instanceof Error && error.message
-          ? error.message
-          : 'Não foi possível iniciar o diagnóstico. Verifique sua conexão e tente novamente.';
+        const message = safeErrorMessage(error, 'Não foi possível iniciar o diagnóstico. Verifique sua conexão e tente novamente.');
         setDiagNotice({ kind: 'error', text: message });
         throw error;
       }
@@ -491,7 +489,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           <Field label="Hora final"><input type="time" value={opening.endTime} onChange={(e) => setOpening({ ...opening, endTime: e.target.value })} /></Field>
         </div>
         {!openingValid && <p className="small muted">Informe as duas datas e horas, com o fim após o início, ou deixe o período todo em branco.</p>}
-        <AvailabilityCalendar assignments={calendar.data?.map((a) => ({ ...a, title: a.game_title, status: 'active' }))} error={calendar.error?.message}
+        <AvailabilityCalendar assignments={calendar.data?.map((a) => ({ ...a, title: a.game_title, status: 'active' }))} error={calendar.error ? safeErrorMessage(calendar.error) : undefined}
           week={[0, 1, 2, 3, 4, 5, 6].map((weekday) => hours.filter((h) => h.weekday === weekday).map((h) => ({ opens_at: h.opens_at.slice(0, 5), closes_at: h.closes_at.slice(0, 5) })))} />
         <ConsoleHours hours={hours} onChange={setHours} />
         <div><button className="btn primary" disabled={busy || !openingValid || hours.some((h) => h.opens_at.slice(0, 5) >= h.closes_at.slice(0, 5))} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/hours`, { hours, starts_at: fromLocalInput(openingStart), ends_at: fromLocalInput(openingEnd) }); onChange(); }, 'Horários salvos.')}>Salvar horários</button></div>
@@ -564,7 +562,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
         {diagNotice && <Alert inline kind={diagNotice.kind}>{diagNotice.text}</Alert>}
         {runId && <ProgressModal
           status={cancelRequested || activeRun?.status === 'cancelling' ? 'Cancelando diagnóstico…' : activeRun?.status === 'running' ? 'Executando diagnóstico…' : 'Na fila de diagnósticos.'}
-          error={cancelError ?? batch.error?.message}
+          error={cancelError ?? (batch.error ? safeErrorMessage(batch.error) : undefined)}
           tests={TESTS.filter(([test]) => {
             const selected = activeRun ? activeRun.test_type : requestedTest;
             return selected ? test === selected : test !== 'psn_auth' || usesPsn;
@@ -582,7 +580,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
               await batch.reload();
             } catch (error) {
               setCancelRequested(false);
-              setCancelError(error instanceof Error ? error.message : 'Erro ao cancelar diagnóstico.');
+              setCancelError(safeErrorMessage(error, 'Erro ao cancelar diagnóstico.'));
             }
           }} />}
         {finishedRun && <details><summary>Resultado do diagnóstico</summary>
@@ -803,7 +801,7 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   </div>;
 }
 
-function CloudSuspension({ console: c, onChange }: {
+export function CloudSuspension({ console: c, onChange }: {
   console: { id: string; name: string }; onChange: () => void;
 }) {
   const path = `/admin/consoles/${c.id}/cloud-suspension`;
@@ -835,7 +833,7 @@ function CloudSuspension({ console: c, onChange }: {
   const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
   if (!suspension.error && !active && !open && !msg) return null;
   return <div className="console-cloud-suspension">
-    {suspension.error && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {suspension.error.message}</span>}
+    {suspension.error && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {safeErrorMessage(suspension.error)}</span>}
     {active && <>
       <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
       <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
