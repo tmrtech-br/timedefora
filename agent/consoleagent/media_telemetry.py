@@ -8,9 +8,33 @@ import os
 import time
 import threading
 import uuid
+import weakref
 from collections import deque
 
 log = logging.getLogger(__name__)
+
+
+def weak_owner(owner):
+    """Real aiortc owners support weakref; retain compatibility with duck types."""
+    try:
+        return weakref.proxy(owner)
+    except TypeError:
+        return owner
+
+
+def weak_callback(callback):
+    """An installed wrapper must not own the instance of its original method."""
+    if not inspect.ismethod(callback):
+        return callback
+    reference = weakref.WeakMethod(callback)
+
+    def call(*args, **kwargs):
+        method = reference()
+        if method is None:
+            raise ReferenceError('Callback owner has been released')
+        return method(*args, **kwargs)
+
+    return call
 
 
 def observe_encoder_context(encoder, diagnostics, frame):
@@ -54,7 +78,7 @@ def observe_encoder_context(encoder, diagnostics, frame):
 def observe_video_transport(sender, diagnostics):
     """Transport may be shared with audio: filter RTP by this video's SSRCs."""
     transport = sender.transport
-    original = transport._send_rtp
+    original = weak_callback(transport._send_rtp)
     ssrcs = (sender._ssrc, getattr(sender, '_rtx_ssrc', None))
 
     async def send(data):
@@ -72,7 +96,7 @@ def observe_video_transport(sender, diagnostics):
             try:
                 diagnostics.rtp_sent(len(data), timestamp=int.from_bytes(data[4:8], 'big'),
                                      marker=bool(data[1] & 0x80), started=started,
-                                     retransmission=int.from_bytes(data[8:12], 'big') != sender._ssrc)
+                                     retransmission=int.from_bytes(data[8:12], 'big') != ssrcs[0])
             except Exception:
                 log.debug('Video send measurement unavailable.', exc_info=True)
 
@@ -152,8 +176,17 @@ def observe_network(sender, metrics):
     if original is None or ssrc is None:
         log.warning('Medição de rede indisponível nesta versão do aiortc.')
         return
+    original = weak_callback(original)
+    sender = weak_owner(sender)
     metrics.network = NetworkTelemetry(ssrc)
-    metrics.rtt_source = lambda: getattr(sender, '_RTCRtpSender__rtt', None)
+
+    def rtt_source():
+        try:
+            return getattr(sender, '_RTCRtpSender__rtt', None)
+        except ReferenceError:
+            return None
+
+    metrics.rtt_source = rtt_source
 
     async def handle(packet):
         diagnostics = getattr(metrics, 'diagnostics', None)
@@ -393,6 +426,7 @@ def observe_sender(sender, metrics, encoder_factory=None):
             or tuple(inspect.signature(original).parameters) != ('codec', 'track')):
         log.warning('Instrumentação de vídeo indisponível nesta versão do aiortc.')
         return False
+    original = weak_callback(original)
 
     async def next_frame(codec, track):
         if getattr(sender, slot) is None:
@@ -413,6 +447,7 @@ def observe_sender(sender, metrics, encoder_factory=None):
     observe_network(sender, metrics)
     if getattr(metrics, 'diagnostics', None) is not None:
         observe_video_transport(sender, metrics.diagnostics)
+    sender = weak_owner(sender)
     return True
 
 
