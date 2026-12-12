@@ -15,8 +15,10 @@ from painel import logs, server, services
 @pytest.fixture(autouse=True)
 def _sem_memoria_de_sessao():
     services._vistos.clear()
+    services._players_cache.clear()
     yield
     services._vistos.clear()
+    services._players_cache.clear()
 
 
 # --- registro -------------------------------------------------------------------------------------------------
@@ -447,8 +449,55 @@ def test_index_html_has_brand_icon_and_maximized_logs_layout():
     # altura fixa na janela: o registro rola dentro do card em vez de esticar a página
     assert 'height: 100vh; min-height: 620px' in html
     assert 'window.resizeTo(screen.availWidth' in html
-    assert '#vista-geral { grid-template-rows: auto auto auto minmax(240px, 1fr);' in html
-    assert '.logs {' in html and 'height: 100%;' in html
+    assert '#vista-geral { grid-template-rows: auto auto auto minmax(90px, 1fr);' in html
+    assert '.logs {' in html and 'height: 100%;' in html and 'overflow: hidden;' in html
+    assert "['Jogador', [['jogador', 'Jogador'" in html
+
+
+def test_session_state_fetches_player_name_and_falls_back_when_offline(tmp_path, monkeypatch):
+    log = tmp_path / 'agent-1.log'
+    cfg = tmp_path / 'config.json'
+    cid = 'd6a54485-d923-4e32-a83e-b663b6d47983'
+    cfg.write_text(json.dumps({
+        'api_url': 'https://api.exemplo.com',
+        'agent_token': 'tok-agente-123456',
+        'consoles': {'PS5-481': {}},
+    }), encoding='utf-8')
+    stamp = datetime.now().strftime('%H:%M:%S')
+    row = {'console_id': cid, 'console_nome': 'PS5-481', 'fps_enviado': 30, 'aparelho': 'desktop'}
+    log.write_text(f'{stamp} [INFO] video_metrics ' + json.dumps(row) + '\n', encoding='utf-8')
+    monkeypatch.setattr(services, 'CONFIG', cfg)
+    monkeypatch.setattr(services, 'agent_log', lambda: log)
+
+    calls = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n=-1): return json.dumps({'players': {cid: 'PlayerAlpha'}}).encode('utf-8')
+
+    def fake_urlopen(req, timeout=0):
+        calls.append((req.full_url, req.get_header('Authorization')))
+        return Resp()
+
+    monkeypatch.setattr(services.urllib.request, 'urlopen', fake_urlopen)
+    s = services.session_state()
+    assert calls == [('https://api.exemplo.com/agents/active-players', 'Bearer tok-agente-123456')]
+    assert s['sessoes'][0]['jogador'] == 'PlayerAlpha'
+    assert s['sessoes'][0]['dados']['jogador'] == 'PlayerAlpha'
+    assert s['consoles'][0]['jogador'] == 'PlayerAlpha'
+    # Cache evita nova chamada imediata
+    services.session_state()
+    assert len(calls) == 1
+
+    # Modo offline / erro da API: degrada para None sem falhar
+    services._players_cache.clear()
+    def fail_open(req, timeout=0):
+        raise OSError('offline')
+    monkeypatch.setattr(services.urllib.request, 'urlopen', fail_open)
+    s_offline = services.session_state()
+    assert s_offline['sessoes'][0]['jogador'] is None
+    assert 'jogador' not in s_offline['sessoes'][0]['dados']
 
 
 def test_gerar_icone_painel_creates_multisize_ico(tmp_path):

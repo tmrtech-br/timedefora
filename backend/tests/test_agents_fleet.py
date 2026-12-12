@@ -30,3 +30,12 @@ def test_fleet_exige_token_de_agente_valido():
     api, _ = admin_api('chefefleetb')
     assert api.get('/agents/fleet').status_code == 401
     assert api.get('/agents/fleet', headers=_auth('token-que-nao-existe')).status_code == 401
+
+
+def test_active_players_exige_token_e_devolve_apenas_usernames_do_agente():
+    api, _ = admin_api('chefefleetc')
+    a = api.post('/admin/agents', json={'name': 'pc-players-a', 'host_name': 'PC-PA'}).json()
+    assert api.get('/agents/active-players').status_code == 401
+    assert api.get('/agents/active-players', headers=_auth('token-que-nao-existe')).status_code == 401
+    r = api.get('/agents/active-players', headers=_auth(a['agent_token']))
+    assert r.status_code == 200 and r.json() == {'players': {}}
