@@ -9,7 +9,7 @@ import platform
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import psutil
 
@@ -252,19 +252,29 @@ def build_trello_comment(report: dict[str, Any]) -> str:
     stuck = report["scenarios"]["stuck_close_failure"]
     iso = report["scenarios"]["five_session_audio_privacy_isolation"]
     loopback = report["scenarios"]["controlled_loopback_5sessions"]
-    rec = rot["recovery"]
-    deltas = rec["deltas"]
     findings = report["consoleagent_readonly_audit"]["findings"]
+
+    if rot.get("status") == "BLOCKED" or rot.get("recovery") is None:
+        rot_line = (
+            f"- Rotação 5 sessões ({rot['cycles']} ciclos × {rot['num_sessions']} sessões, `iceServers=[]`, CPU `libx264` 0 GPU): "
+            f"**BLOCKED** — `{rot.get('blocked_reason') or 'Bloqueado por guarda fail-closed (PERF_QA_OPT_IN=1 + host livre).'}`"
+        )
+    else:
+        rec = rot["recovery"]
+        deltas = rec["deltas"]
+        rot_line = (
+            f"- Rotação 5 sessões ({rot['cycles']} ciclos × 5 sessões + {rot['reconnects_completed']} reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **{'PASSOU' if rot['passed'] else 'FALHOU'}** "
+            f"(pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, "
+            f"delta tasks={deltas['asyncio_tasks']}, delta threads Python={deltas['threads_python']}, "
+            f"buffers={rec['final']['buffers_pending_frames']}, encoders={rec['final']['encoder_instances_alive']}, "
+            f"delta RSS={deltas['rss_mb']:+.2f} MB, slope={rec['trends']['rss_slope_mb_per_cycle']:+.3f} MB/ciclo)."
+        )
 
     lines = [
         "**Card #274 — QA Estabilidade Prolongada e Recuperação de Recursos (5 Sessões PS5)**",
         "",
         "**1. Escopo executado (QA isolado, sem produção e sem PS5 físico):**",
-        f"- Rotação 5 sessões ({rot['cycles']} ciclos × 5 sessões + {rot['reconnects_completed']} reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **{'PASSOU' if rot['passed'] else 'FALHOU'}** "
-        f"(pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, "
-        f"delta tasks={deltas['asyncio_tasks']}, delta threads Python={deltas['threads_python']}, "
-        f"buffers={rec['final']['buffers_pending_frames']}, encoders={rec['final']['encoder_instances_alive']}, "
-        f"delta RSS={deltas['rss_mb']:+.2f} MB, slope={rec['trends']['rss_slope_mb_per_cycle']:+.3f} MB/ciclo).",
+        rot_line,
         f"- Falha de fechamento (`close` travado / timeout): **{'PASSOU (detecção + retenção confirmadas)' if stuck['passed'] else 'FALHOU'}** — "
         f"referências ativas preservadas em `_closing`, `peers`, `DirectLink.device` e `PsnLink._connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858`.",
         f"- Isolamento de privacidade e áudio (5 sessões simultâneas + revogação + rotação): **{'PASSOU' if iso['passed'] else 'FALHOU'}** "
@@ -293,12 +303,26 @@ def render_markdown_report(report: dict[str, Any]) -> str:
     """Generate the full Markdown report RELATORIO_ESTABILIDADE_5_SESSOES.md."""
     host = report["host_metadata"]
     rot = report["scenarios"]["five_session_rotation"]
-    rec = rot["recovery"]
+    rec = rot.get("recovery")
+    rot_blocked = rot.get("status") == "BLOCKED" or rec is None
     stuck = report["scenarios"]["stuck_close_failure"]
     iso = report["scenarios"]["five_session_audio_privacy_isolation"]
     loopback = report["scenarios"]["controlled_loopback_5sessions"]
     findings = report["consoleagent_readonly_audit"]["findings"]
     protections = report["consoleagent_readonly_audit"]["verified_protections"]
+
+    if rot_blocked:
+        rot_table_row = (
+            f"| Rotação 5 sessões ({rot['cycles']} ciclos) | QA isolado (`iceServers=[]`, CPU `libx264`, 0 GPU; exige `PERF_QA_OPT_IN=1` + host livre) | "
+            f"**BLOCKED** | {rot.get('blocked_reason') or 'Bloqueado por guarda fail-closed'} |"
+        )
+    else:
+        rot_table_row = (
+            f"| Rotação 5 sessões ({rot['cycles']} ciclos + {rot['reconnects_completed']} reconexões) | QA isolado (`iceServers=[]`, CPU `libx264`, 0 GPU) | "
+            f"**{'PASSOU' if rot['passed'] else 'FALHOU'}** | Pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, "
+            f"tasks Δ={rec['deltas']['asyncio_tasks']}, threads Python Δ={rec['deltas']['threads_python']}, "
+            f"buffers={rec['final']['buffers_pending_frames']}, encoders={rec['final']['encoder_instances_alive']}, RSS Δ={rec['deltas']['rss_mb']:+.2f} MB |"
+        )
 
     lines: list[str] = [
         "# Relatório de Estabilidade Prolongada e Recuperação de Recursos — 5 Sessões PS5 (Card #274)",
@@ -317,7 +341,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         "",
         "| Etapa / Cenário | Ambiente | Status | Evidência / Motivo |",
         "|---|---|---|---|",
-        f"| Rotação 5 sessões ({rot['cycles']} ciclos + {rot['reconnects_completed']} reconexões) | QA isolado (`iceServers=[]`, CPU `libx264`, 0 GPU) | **{'PASSOU' if rot['passed'] else 'FALHOU'}** | Pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, tasks Δ={rec['deltas']['asyncio_tasks']}, threads Python Δ={rec['deltas']['threads_python']}, buffers={rec['final']['buffers_pending_frames']}, encoders={rec['final']['encoder_instances_alive']}, RSS Δ={rec['deltas']['rss_mb']:+.2f} MB |",
+        rot_table_row,
         f"| Falha de fechamento (`close` travado / timeout) | QA isolado (offline em `WebRtcHub`/`DirectLink`/`PsnLink`) | **{'PASSOU' if stuck['passed'] else 'FALHOU'}** | Retenção de referências validada em `_closing`/`peers`/`device`/`_connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858` |",
         f"| Isolamento de privacidade e áudio (5 sessões) | QA isolado (`FrameReceiver` + `ReceiverAudioTrack` + guards) | **{'PASSOU' if iso['passed'] else 'FALHOU'}** | 0 cross-talk em 5 frequências ortogonais; revogação imediata; 0 vazamento pós-rotação; risco real de fallback documentado em `webrtc.py:755-764` |",
         f"| Loopback controlado (guarda de host `assert_host_ready_for_benchmark`) | Host local (`PERF_QA_OPT_IN=1`) | **{loopback['status']}** | {loopback.get('blocked_reason') or 'Concluído com host livre'} |",
@@ -375,37 +399,53 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             "",
             "### 3.1 Rotação de 5 Sessões (`five_session_rotation`)",
             "",
-            "| Momento | Peers Ativos | `_closing` | Tasks Asyncio | Threads Python | Threads OS | Sockets Inet | Handles/FDs | Buffers | Encoders Vivos | RSS (MB) |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
-    b = rec["baseline"]
-    lines.append(
-        f"| `{b['label']}` | {b['peers_active']} | {b['peers_closing']} | {b['asyncio_tasks_total']} | "
-        f"{b['threads_python']} | {b['threads_os']} | {b['open_sockets_inet']} | {b['process_handles_or_fds']} | "
-        f"{b['buffers_pending_frames']} | {b['encoder_instances_alive']} | {b['rss_mb']:.2f} |"
-    )
-    for idx in range(len(rot["peak_snapshots"])):
-        pk = rot["peak_snapshots"][idx]
-        pre = rot["post_cycle_before_gc"][idx]
-        post = rot["post_cycle_after_gc"][idx]
-        for row in (pk, pre, post):
-            lines.append(
-                f"| `{row['label']}` | {row['peers_active']} | {row['peers_closing']} | {row['asyncio_tasks_total']} | "
-                f"{row['threads_python']} | {row['threads_os']} | {row['open_sockets_inet']} | {row['process_handles_or_fds']} | "
-                f"{row['buffers_pending_frames']} | {row['encoder_instances_alive']} | {row['rss_mb']:.2f} |"
-            )
+    if rot_blocked:
+        lines.extend(
+            [
+                f"- **Status:** **BLOCKED** — {rot.get('blocked_reason') or 'Cenário bloqueado por guarda fail-closed (PERF_QA_OPT_IN=1 + host livre).'}",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "| Momento | Peers Ativos | `_closing` | Tasks Asyncio | Threads Python | Threads OS | Sockets Inet | Handles/FDs | Buffers | Encoders Vivos | RSS (MB) |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        b = rec["baseline"]
+        lines.append(
+            f"| `{b['label']}` | {b['peers_active']} | {b['peers_closing']} | {b['asyncio_tasks_total']} | "
+            f"{b['threads_python']} | {b['threads_os']} | {b['open_sockets_inet']} | {b['process_handles_or_fds']} | "
+            f"{b['buffers_pending_frames']} | {b['encoder_instances_alive']} | {b['rss_mb']:.2f} |"
+        )
+        for idx in range(len(rot["peak_snapshots"])):
+            pk = rot["peak_snapshots"][idx]
+            pre = rot["post_cycle_before_gc"][idx]
+            post = rot["post_cycle_after_gc"][idx]
+            for row in (pk, pre, post):
+                lines.append(
+                    f"| `{row['label']}` | {row['peers_active']} | {row['peers_closing']} | {row['asyncio_tasks_total']} | "
+                    f"{row['threads_python']} | {row['threads_os']} | {row['open_sockets_inet']} | {row['process_handles_or_fds']} | "
+                    f"{row['buffers_pending_frames']} | {row['encoder_instances_alive']} | {row['rss_mb']:.2f} |"
+                )
 
-    rc_obs = rot["reference_cycle_observation"]
+        rc_obs = rot["reference_cycle_observation"]
+        lines.extend(
+            [
+                "",
+                f"- **Observação de ciclo de referência (`observe_sender`/`observe_network`):** "
+                f"`senders_retained_before_gc_cumulative={rc_obs['senders_retained_before_gc_cumulative']}`, "
+                f"`senders_alive_after_final_gc={rc_obs['senders_alive_after_final_gc']}`. {rc_obs['note']}",
+                f"- **Tendência RSS pós-ciclo:** `{rec['trends']['rss_slope_mb_per_cycle']:+.4f} MB/ciclo` "
+                f"(delta total `+{rec['deltas']['rss_mb']:.2f} MB`, violações: `{rot['violations']}`).",
+                "",
+            ]
+        )
     lines.extend(
         [
-            "",
-            f"- **Observação de ciclo de referência (`observe_sender`/`observe_network`):** "
-            f"`senders_retained_before_gc_cumulative={rc_obs['senders_retained_before_gc_cumulative']}`, "
-            f"`senders_alive_after_final_gc={rc_obs['senders_alive_after_final_gc']}`. {rc_obs['note']}",
-            f"- **Tendência RSS pós-ciclo:** `{rec['trends']['rss_slope_mb_per_cycle']:+.4f} MB/ciclo` "
-            f"(delta total `+{rec['deltas']['rss_mb']:.2f} MB`, violações: `{rot['violations']}`).",
-            "",
             "### 3.2 Simulação de Falha de Fechamento (`stuck_close_failure`)",
             "",
             "| Caso | Resultado | Detalhe |",
@@ -485,13 +525,38 @@ async def run_stability_suite(
     attempt_controlled_loopback: bool = True,
     report_dir: Path | None = None,
     write_reports: bool = True,
+    env: Mapping[str, str] | None = None,
+    host_guard_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute automated offline scenarios + fail-closed host check and generate JSON/MD reports."""
-    rotation = await run_five_session_rotation_scenario(
-        num_sessions=num_sessions,
-        cycles=cycles,
-        include_mid_reconnect=True,
-    )
+    source_env = os.environ if env is None else env
+    try:
+        rotation = await run_five_session_rotation_scenario(
+            num_sessions=num_sessions,
+            cycles=cycles,
+            include_mid_reconnect=True,
+            env=source_env,
+            host_guard_kwargs=host_guard_kwargs,
+        )
+    except SafetyError as exc:
+        rotation = {
+            "scenario": "five_session_rotation",
+            "mode": "offline_local_aiortc_cpu",
+            "status": "BLOCKED",
+            "num_sessions": num_sessions,
+            "cycles": cycles,
+            "sessions_opened_total": 0,
+            "reconnects_completed": 0,
+            "passed": None,
+            "blocked_reason": str(exc),
+            "violations": [],
+            "reference_cycle_observation": None,
+            "recovery": None,
+            "peak_snapshots": [],
+            "post_cycle_before_gc": [],
+            "post_cycle_after_gc": [],
+        }
+
     stuck_close = await run_stuck_close_failure_scenario()
     audio_privacy = await run_five_session_audio_privacy_isolation_scenario(
         num_sessions=num_sessions,
@@ -499,10 +564,17 @@ async def run_stability_suite(
 
     # Check controlled loopback strictly fail-closed (never force GPU/load when ConsoleAgent is active)
     if attempt_controlled_loopback:
-        if os.getenv("PERF_QA_OPT_IN", "").strip() == "1":
-            loopback = await run_controlled_loopback_5sessions(cycles=2)
+        if (source_env.get("PERF_QA_OPT_IN") or "").strip() == "1":
+            loopback = await run_controlled_loopback_5sessions(
+                cycles=2,
+                env=source_env,
+                host_guard_kwargs=host_guard_kwargs,
+            )
         else:
-            host_probe = check_host_readiness_for_stability(raise_on_blocked=False)
+            host_probe = check_host_readiness_for_stability(
+                raise_on_blocked=False,
+                **(host_guard_kwargs or {}),
+            )
             reason = (
                 "PERF_QA_OPT_IN=1 ausente"
                 + (f"; além disso host bloqueado: {host_probe['reason']}" if not host_probe["ready"] else ".")
@@ -533,7 +605,9 @@ async def run_stability_suite(
         "disclaimer": STABILITY_QA_DISCLAIMER,
         "host_metadata": _collect_host_metadata(),
         "automated_scenarios_passed": bool(
-            rotation["passed"] and stuck_close["passed"] and audio_privacy["passed"]
+            (rotation.get("passed") is not False)
+            and stuck_close["passed"]
+            and audio_privacy["passed"]
         ),
         "scenarios": {
             "five_session_rotation": rotation,

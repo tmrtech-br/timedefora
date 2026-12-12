@@ -15,7 +15,7 @@ import weakref
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Mapping
 
 import av
 import numpy as np
@@ -157,8 +157,19 @@ async def run_five_session_rotation_scenario(
     cycles: int = 3,
     include_mid_reconnect: bool = True,
     budget: ResourceBudget | None = None,
+    env: Mapping[str, str] | None = None,
+    host_guard_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Rotate 5 concurrent ConsoleAgent WebRtcHub sessions over multiple cycles (CPU/offline, 0 STUN)."""
+    """Rotate 5 concurrent ConsoleAgent WebRtcHub sessions over multiple cycles (loopback CPU, 0 STUN).
+
+    Fail-closed: requires PERF_QA_OPT_IN=1 and a ready host (assert_host_ready_for_benchmark)
+    before instantiating RTCPeerConnection peers or libx264 encoders.
+    """
+    assert_stability_opt_in(env)
+    check_host_readiness_for_stability(
+        raise_on_blocked=True,
+        **(host_guard_kwargs or {}),
+    )
     from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
     from aiortc.rtcrtpparameters import RTCRtpCodecParameters
 
@@ -785,10 +796,11 @@ async def run_controlled_loopback_5sessions(
     cycles: int = 2,
     duration_per_cycle_s: float = 1.5,
     hardware_mode: str = "libx264",
+    env: Mapping[str, str] | None = None,
     host_guard_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run controlled 5-session local loopback rotation ONLY if PERF_QA_OPT_IN=1 and host is free."""
-    assert_stability_opt_in()
+    assert_stability_opt_in(env)
     readiness = check_host_readiness_for_stability(
         raise_on_blocked=False,
         **(host_guard_kwargs or {}),
@@ -808,6 +820,8 @@ async def run_controlled_loopback_5sessions(
         num_sessions=DEFAULT_TARGET_SESSIONS,
         cycles=cycles,
         include_mid_reconnect=True,
+        env=env,
+        host_guard_kwargs=host_guard_kwargs,
     )
     return {
         "scenario": "controlled_loopback_5sessions",

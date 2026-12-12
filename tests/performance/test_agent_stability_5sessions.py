@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,8 @@ from agent_stability import (  # noqa: E402
 from agent_stability import runner as stability_runner  # noqa: E402
 from helpers.agent_bench import assert_host_ready_for_benchmark  # noqa: E402
 from helpers.safety import SafetyError  # noqa: E402
+
+_PERF_QA_OPT_IN_ENABLED = os.getenv("PERF_QA_OPT_IN", "").strip() == "1"
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +247,61 @@ def test_resource_recovery_flags_monotonic_rss_leak_slope() -> None:
 # ---------------------------------------------------------------------------
 # 3. 5-session rotation scenario (real WebRtcHub + FrameReceiver + PresetH264 CPU)
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("bad_val", [None, "", "0", "false", "true"])
+def test_five_session_rotation_blocks_without_opt_in(
+    monkeypatch: pytest.MonkeyPatch, bad_val: str | None
+) -> None:
+    if bad_val is None:
+        monkeypatch.delenv("PERF_QA_OPT_IN", raising=False)
+    else:
+        monkeypatch.setenv("PERF_QA_OPT_IN", bad_val)
+    with pytest.raises(SafetyError, match="PERF_QA_OPT_IN=1"):
+        asyncio.run(run_five_session_rotation_scenario(num_sessions=5, cycles=1))
+
+
+def test_five_session_rotation_blocks_when_host_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PERF_QA_OPT_IN", "1")
+    with pytest.raises(SafetyError, match="ConsoleAgent"):
+        asyncio.run(
+            run_five_session_rotation_scenario(
+                num_sessions=5,
+                cycles=1,
+                host_guard_kwargs={
+                    "cpu_sampler": lambda: 12.0,
+                    "ram_sampler": lambda: 40.0,
+                    "gpu_sampler": lambda: {"nvenc_sessions": 0},
+                    "nvidia_smi_available": lambda: True,
+                    "process_iter": lambda: [
+                        {"pid": 5555, "name": "python.exe", "cmdline": ["python.exe", "-m", "consoleagent"]}
+                    ],
+                    "current_pid": 100,
+                },
+            )
+        )
+
+    with pytest.raises(SafetyError, match="NVENC"):
+        asyncio.run(
+            run_five_session_rotation_scenario(
+                num_sessions=5,
+                cycles=1,
+                host_guard_kwargs={
+                    "cpu_sampler": lambda: 12.0,
+                    "ram_sampler": lambda: 40.0,
+                    "gpu_sampler": lambda: {"nvenc_sessions": 1},
+                    "nvidia_smi_available": lambda: True,
+                    "process_iter": lambda: [],
+                    "current_pid": 100,
+                },
+            )
+        )
+
+
+@pytest.mark.skipif(
+    not _PERF_QA_OPT_IN_ENABLED,
+    reason="Cenário real/loopback de rotação exige PERF_QA_OPT_IN=1 e host livre (fail-closed).",
+)
 def test_five_session_rotation_recovers_all_resources() -> None:
     res = asyncio.run(
         run_five_session_rotation_scenario(
@@ -372,9 +430,20 @@ def test_report_generation_and_blocked_stage_invariants(
             attempt_controlled_loopback=True,
             report_dir=tmp_path,
             write_reports=True,
+            host_guard_kwargs={
+                "cpu_sampler": lambda: 12.0,
+                "ram_sampler": lambda: 40.0,
+                "gpu_sampler": lambda: {"nvenc_sessions": 0},
+                "nvidia_smi_available": lambda: True,
+                "process_iter": lambda: [],
+                "current_pid": 100,
+            },
         )
     )
     assert report["automated_scenarios_passed"] is True
+    assert report["scenarios"]["five_session_rotation"]["status"] == "BLOCKED"
+    assert report["scenarios"]["five_session_rotation"]["passed"] is None
+    assert "PERF_QA_OPT_IN=1" in report["scenarios"]["five_session_rotation"]["blocked_reason"]
     assert report["report_violations"] == []
 
     json_file = tmp_path / DEFAULT_JSON_REPORT_NAME
