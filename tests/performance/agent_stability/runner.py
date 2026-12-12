@@ -104,8 +104,8 @@ def get_consoleagent_audit_findings() -> list[dict[str, Any]]:
         },
         {
             "id": "STAB-274-03",
-            "severity": "ALTO",
-            "category": "retencao_encoder_nvenc_vram",
+            "severity": "BAIXO/MEDIO",
+            "category": "ciclo_referencia_sender",
             "related": ["AUD-023", "Card #264"],
             "files": [
                 "agent/consoleagent/media_telemetry.py:182",
@@ -113,23 +113,24 @@ def get_consoleagent_audit_findings() -> list[dict[str, Any]]:
                 "agent/consoleagent/webrtc.py:416",
                 "agent/consoleagent/webrtc.py:456-457",
                 "agent/consoleagent/webrtc.py:804-897",
-                "agent/consoleagent/video_encoder.py:98-152",
             ],
-            "title": "Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender e av.CodecContext (NVENC/VRAM) até GC cíclico",
+            "title": "Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender até GC cíclico (NVENC não evidenciado)",
             "evidence": (
                 "`observe_sender` (media_telemetry.py:412) e `observe_network` (media_telemetry.py:182) atribuem closures "
                 "que capturam `sender` diretamente em `sender._next_encoded_frame` e `sender._handle_rtcp_packet` "
-                "(idem `attach_fps_adapter` em webrtc.py:416 e `connect_passthrough_feedback` em webrtc.py:456-457). "
-                "Como `RTCRtpSender.stop()` no `aiortc 1.17.0` não limpa `_RTCRtpSender__encoder` e `WebRtcHub.close()` "
-                "não chama `encoder.reset()`/`codec.close()`, `av.CodecContext` (sessão NVENC + ~70 MiB VRAM ou threads "
-                "`libx264`) permanece vivo após `confirm_closed()` até uma coleta geracional de GC (`alive_before_gc=True`, "
-                "`alive_after_gc=False`). Em rotação rápida de 5 sessões com `h264_nvenc`, sessões antigas podem esgotar "
-                "slots NVENC e acionar fallback silencioso para `libx264` (video_encoder.py:147-151)."
+                "(idem `attach_fps_adapter` em webrtc.py:416 e `connect_passthrough_feedback` em webrtc.py:456-457), "
+                "criando ciclo `sender <-> closure` coletado apenas pelo GC geracional "
+                "(`senders_retained_before_gc_cumulative=18`, `senders_alive_after_final_gc=0`). "
+                "Ressalva metodológica: no `aiortc 1.17.0`, `RTCRtpSender` limpa `self.__encoder = None` ao término "
+                "da task RTP (`aiortc/rtcrtpsender.py:593-594`) e `encoder_instances_alive=0` em todos os ciclos; "
+                "portanto, retenção de NVENC/VRAM/`av.CodecContext` NÃO foi evidenciada neste cenário sintético CPU "
+                "e exige medição direta com `h264_nvenc` real em host livre."
             ),
             "recommendation": (
-                "Encaminhar ao Codex: em `WebRtcHub._close_peer()` (após `pc.close()`/`dispose()`), chamar explicitamente "
-                "`encoder.reset()` e `codec.close()` em cada `transceiver.sender._RTCRtpSender__encoder`, limpar hooks "
-                "monkeypatched (`_next_encoded_frame`, `_handle_rtcp_packet`, `_send_rtp`) ou usar `weakref.ref(sender)`."
+                "Encaminhar ao Codex: usar `weakref.ref(sender)` ou limpar hooks monkeypatched "
+                "(`_next_encoded_frame`, `_handle_rtcp_packet`, `_send_rtp`) em `WebRtcHub._close_peer()` para liberar "
+                "objetos `RTCRtpSender` sem depender de GC cíclico; medir separadamente liberação de `h264_nvenc` real "
+                "quando houver janela autorizada em host livre."
             ),
         },
         {
@@ -220,6 +221,11 @@ def validate_stability_report(report: dict[str, Any]) -> list[str]:
     if "PS5" not in disclaimer or "BLOQUEADAS" not in disclaimer.upper():
         violations.append("Disclaimer obrigatório sobre etapas bloqueadas e PS5 físico ausente.")
 
+    if report.get("hardware_validated") is not False:
+        violations.append("Campo 'hardware_validated' deve ser False enquanto bancada física 5 PS5 estiver BLOQUEADA.")
+    if report.get("long_windows_validated") is not False:
+        violations.append("Campo 'long_windows_validated' deve ser False enquanto janelas 30min/2h/4h estiverem BLOQUEADAS.")
+
     long_stages = report.get("long_and_hardware_stages")
     if not isinstance(long_stages, list) or len(long_stages) < 4:
         violations.append("Matriz 'long_and_hardware_stages' deve conter 30min, 2h, 4h e bancada_fisica_5_ps5.")
@@ -232,8 +238,8 @@ def validate_stability_report(report: dict[str, Any]) -> list[str]:
         for item in long_stages:
             if item.get("mock_approved") is not False:
                 violations.append(f"Etapa {item.get('stage')}: mock_approved deve ser False.")
-            if item.get("approved") is True:
-                violations.append(f"Etapa {item.get('stage')}: não pode estar aprovada sem hardware/janela autorizada.")
+            if item.get("approved") is not False:
+                violations.append(f"Etapa {item.get('stage')}: não pode estar aprovada sem hardware/janela autorizada (approved deve ser False).")
             if "BLOQUEADO" not in str(item.get("status") or "").upper():
                 violations.append(f"Etapa {item.get('stage')}: status deve sinalizar BLOQUEADO explicitamente.")
 
@@ -314,8 +320,8 @@ def build_trello_comment(report: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "**3. Etapas BLOQUEADAS / PENDENTES (nunca aprovadas por mock):**",
-            "- `30min`, `2h`, `4h` (gate `PERF_STABILITY_LONG_AUTH`) e **bancada física com 5 PS5 reais** (`PERF_STABILITY_PHYSICAL_BENCH_AUTH`): **BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA**.",
+            "**3. Etapas BLOQUEADAS / PENDENTES (nunca aprovadas por mock — card não validado em hardware físico nem janelas longas):**",
+            "- `30min`, `2h`, `4h` (gate `PERF_STABILITY_LONG_AUTH`) e **bancada física com 5 PS5 reais** (`PERF_STABILITY_PHYSICAL_BENCH_AUTH`): **BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA** (`approved=False`, `mock_approved=False`).",
             "",
             f"Relatório completo: `tests/performance/reports/{DEFAULT_MD_REPORT_NAME}` e `{DEFAULT_JSON_REPORT_NAME}`.",
         ]
@@ -508,7 +514,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             "",
             "## 4. Etapas Prolongadas e Bancada Física (BLOQUEADAS)",
             "",
-            "Nenhuma etapa prolongada ou física foi simulada como aprovada. Todas exigem janela dedicada, host livre de `ConsoleAgent` e autorização explícita do owner:",
+            "Nenhuma etapa prolongada ou física foi simulada como aprovada (`hardware_validated=False`, `long_windows_validated=False`). Todas permanecem explicitamente **BLOQUEADAS** até janela dedicada, host livre de `ConsoleAgent` e autorização explícita do owner:",
             "",
             "| Etapa | Duração | Sessões | Status | Gate Obrigatório |",
             "|---|---:|---:|---|---|",
@@ -633,6 +639,8 @@ async def run_stability_suite(
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "disclaimer": STABILITY_QA_DISCLAIMER,
         "host_metadata": _collect_host_metadata(),
+        "hardware_validated": False,
+        "long_windows_validated": False,
         "automated_scenarios_passed": bool(
             (rotation.get("passed") is not False)
             and stuck_close["passed"]

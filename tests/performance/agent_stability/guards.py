@@ -215,7 +215,7 @@ def build_blocked_long_stages_matrix() -> list[dict[str, Any]]:
             "required_gate": f"PERF_QA_OPT_IN=1 + {LONG_STAGE_AUTH_ENV}=30m (ou 1) + host livre sem ConsoleAgent",
             "reason": (
                 "Janela contínua de 30 minutos com 5 sessões reais/dedicadas não autorizada neste ciclo "
-                "e bloqueada enquanto ConsoleAgent estiver ativo no host."
+                "e bloqueada enquanto o guarda fail-closed detectar processo compatível com ConsoleAgent no host (inferência por nome/cmdline)."
             ),
         },
         {

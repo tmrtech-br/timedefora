@@ -579,4 +579,32 @@ def test_committed_stability_reports_pass_strict_validator() -> None:
 
     # Markdown report must stay 100% consistent with JSON rendering
     assert render_markdown_report(data).replace("\r\n", "\n") == md_text.replace("\r\n", "\n")
+    assert stability_runner.build_trello_comment(data) == data["trello_comment_ready"]
+
+    # R5: 30min, 2h, 4h and physical 5-PS5 bench must stay explicitly BLOCKED (never approved)
+    assert data["hardware_validated"] is False
+    assert data["long_windows_validated"] is False
+    stages_by_name = {item["stage"]: item for item in data["long_and_hardware_stages"]}
+    assert set(stages_by_name.keys()) == {"30min", "2h", "4h", "bancada_fisica_5_ps5"}
+    for stage_name in ("30min", "2h", "4h", "bancada_fisica_5_ps5"):
+        item = stages_by_name[stage_name]
+        assert item["approved"] is False
+        assert item["mock_approved"] is False
+        assert item["status"] == BLOCKED_LONG_STAGE_STATUS
+
+    # Validator must reject tampering of ANY of the 4 blocked stages or top-level validation flags
+    for idx in range(4):
+        tampered_stage = copy.deepcopy(data)
+        tampered_stage["long_and_hardware_stages"][idx]["approved"] = True
+        assert any("aprovada" in v for v in validate_stability_report(tampered_stage))
+        tampered_status = copy.deepcopy(data)
+        tampered_status["long_and_hardware_stages"][idx]["status"] = "PASSOU"
+        assert any("BLOQUEADO" in v for v in validate_stability_report(tampered_status))
+
+    tampered_hw = copy.deepcopy(data)
+    tampered_hw["hardware_validated"] = True
+    tampered_hw["long_windows_validated"] = True
+    hw_violations = validate_stability_report(tampered_hw)
+    assert any("hardware_validated" in v for v in hw_violations)
+    assert any("long_windows_validated" in v for v in hw_violations)
 

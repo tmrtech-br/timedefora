@@ -19,6 +19,8 @@
       "nvenc_avg_latency_us": 0.0
     }
   },
+  "hardware_validated": false,
+  "long_windows_validated": false,
   "automated_scenarios_passed": true,
   "scenarios": {
     "five_session_rotation": {
@@ -433,8 +435,8 @@
       },
       {
         "id": "STAB-274-03",
-        "severity": "ALTO",
-        "category": "retencao_encoder_nvenc_vram",
+        "severity": "BAIXO/MEDIO",
+        "category": "ciclo_referencia_sender",
         "related": [
           "AUD-023",
           "Card #264"
@@ -444,12 +446,11 @@
           "agent/consoleagent/media_telemetry.py:412",
           "agent/consoleagent/webrtc.py:416",
           "agent/consoleagent/webrtc.py:456-457",
-          "agent/consoleagent/webrtc.py:804-897",
-          "agent/consoleagent/video_encoder.py:98-152"
+          "agent/consoleagent/webrtc.py:804-897"
         ],
-        "title": "Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender e av.CodecContext (NVENC/VRAM) até GC cíclico",
-        "evidence": "`observe_sender` (media_telemetry.py:412) e `observe_network` (media_telemetry.py:182) atribuem closures que capturam `sender` diretamente em `sender._next_encoded_frame` e `sender._handle_rtcp_packet` (idem `attach_fps_adapter` em webrtc.py:416 e `connect_passthrough_feedback` em webrtc.py:456-457). Como `RTCRtpSender.stop()` no `aiortc 1.17.0` não limpa `_RTCRtpSender__encoder` e `WebRtcHub.close()` não chama `encoder.reset()`/`codec.close()`, `av.CodecContext` (sessão NVENC + ~70 MiB VRAM ou threads `libx264`) permanece vivo após `confirm_closed()` até uma coleta geracional de GC (`alive_before_gc=True`, `alive_after_gc=False`). Em rotação rápida de 5 sessões com `h264_nvenc`, sessões antigas podem esgotar slots NVENC e acionar fallback silencioso para `libx264` (video_encoder.py:147-151).",
-        "recommendation": "Encaminhar ao Codex: em `WebRtcHub._close_peer()` (após `pc.close()`/`dispose()`), chamar explicitamente `encoder.reset()` e `codec.close()` em cada `transceiver.sender._RTCRtpSender__encoder`, limpar hooks monkeypatched (`_next_encoded_frame`, `_handle_rtcp_packet`, `_send_rtp`) ou usar `weakref.ref(sender)`."
+        "title": "Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender até GC cíclico (NVENC não evidenciado)",
+        "evidence": "`observe_sender` (media_telemetry.py:412) e `observe_network` (media_telemetry.py:182) atribuem closures que capturam `sender` diretamente em `sender._next_encoded_frame` e `sender._handle_rtcp_packet` (idem `attach_fps_adapter` em webrtc.py:416 e `connect_passthrough_feedback` em webrtc.py:456-457), criando ciclo `sender <-> closure` coletado apenas pelo GC geracional (`senders_retained_before_gc_cumulative=18`, `senders_alive_after_final_gc=0`). Ressalva metodológica: no `aiortc 1.17.0`, `RTCRtpSender` limpa `self.__encoder = None` ao término da task RTP (`aiortc/rtcrtpsender.py:593-594`) e `encoder_instances_alive=0` em todos os ciclos; portanto, retenção de NVENC/VRAM/`av.CodecContext` NÃO foi evidenciada neste cenário sintético CPU e exige medição direta com `h264_nvenc` real em host livre.",
+        "recommendation": "Encaminhar ao Codex: usar `weakref.ref(sender)` ou limpar hooks monkeypatched (`_next_encoded_frame`, `_handle_rtcp_packet`, `_send_rtp`) em `WebRtcHub._close_peer()` para liberar objetos `RTCRtpSender` sem depender de GC cíclico; medir separadamente liberação de `h264_nvenc` real quando houver janela autorizada em host livre."
       },
       {
         "id": "STAB-274-04",
@@ -518,7 +519,7 @@
       "approved": false,
       "mock_approved": false,
       "required_gate": "PERF_QA_OPT_IN=1 + PERF_STABILITY_LONG_AUTH=30m (ou 1) + host livre sem ConsoleAgent",
-      "reason": "Janela contínua de 30 minutos com 5 sessões reais/dedicadas não autorizada neste ciclo e bloqueada enquanto ConsoleAgent estiver ativo no host."
+      "reason": "Janela contínua de 30 minutos com 5 sessões reais/dedicadas não autorizada neste ciclo e bloqueada enquanto o guarda fail-closed detectar processo compatível com ConsoleAgent no host (inferência por nome/cmdline)."
     },
     {
       "stage": "2h",
@@ -551,6 +552,6 @@
       "reason": "Proibido usar rede de clientes ou hardware físico sem autorização expressa; testes offline/loopback nunca substituem nem aprovam validação física de 5 PS5."
     }
   ],
-  "trello_comment_ready": "**Card #274 — QA Estabilidade Prolongada e Recuperação de Recursos (5 Sessões PS5)**\n\n**1. Escopo executado (QA isolado, sem produção e sem PS5 físico):**\n- Rotação 5 sessões (3 ciclos × 5 sessões + 3 reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **PASSOU (3 ciclos sinteticos em loopback, sem PS5 fisico)** (pós-GC: peers=0, `_closing`=0, delta tasks=0, delta threads Python=0, buffers=0, encoders=0, delta RSS=+7.44 MB, slope=+2.426 MB/ciclo).\n- Falha de fechamento (`close` travado / timeout): **PASSOU (detecção + retenção confirmadas)** — referências ativas preservadas em `_closing`, `peers`, `DirectLink.device` e `PsnLink._connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858`.\n- Isolamento de privacidade e áudio (5 sessões simultâneas + revogação + rotação): **PASSOU** (0 cross-talk espectral entre 5 trilhas `ReceiverAudioTrack`, corte imediato em `guard_track`/`guard_transport`, 0 vazamento pós-rotação).\n- Loopback controlado com guarda de host (`assert_host_ready_for_benchmark`): **BLOCKED** — `[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=<anonimizado>, name='python.exe'). Aborte para proteger jogadores.` (correto: guarda fail-closed detectou processo compatível com `ConsoleAgent` por nome/cmdline no host; carga GPU/pesada não disparada).\n\n**2. Achados da auditoria somente leitura em `agent/consoleagent/` (para encaminhar ao Codex — produto não alterado):**\n- **[ALTO] STAB-274-01** (`agent/consoleagent/webrtc.py:755-764`, `agent/consoleagent/webrtc.py:320-386`): Fallback silencioso para LoopbackAudioTrack (saída global do PC) quando link.audio_track() retorna None.\n- **[ALTO] STAB-274-02** (`agent/consoleagent/webrtc.py:836-862`, `agent/consoleagent/webrtc.py:885-912`): Task falha de transport_disposal (e control_stop_task) fica em cache permanente impedindo retry em confirm_closed().\n- **[ALTO] STAB-274-03** (`agent/consoleagent/media_telemetry.py:182`, `agent/consoleagent/media_telemetry.py:412`): Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender e av.CodecContext (NVENC/VRAM) até GC cíclico.\n- **[MEDIO] STAB-274-04** (`agent/consoleagent/links.py:353-358`, `agent/consoleagent/links.py:610-626`): DirectLink.stop()/PsnLink.stop() não encerram event loop nem thread daemon 'remoteplay-loop' ao trocar método do console.\n- **[BAIXO] STAB-274-05** (`agent/consoleagent/webrtc.py:611-613`, `agent/consoleagent/runtime.py:879-895`): Task fire-and-forget no fechamento de DataChannel, timers empilháveis em retry ocioso e mapas sem poda.\n\n**3. Etapas BLOQUEADAS / PENDENTES (nunca aprovadas por mock):**\n- `30min`, `2h`, `4h` (gate `PERF_STABILITY_LONG_AUTH`) e **bancada física com 5 PS5 reais** (`PERF_STABILITY_PHYSICAL_BENCH_AUTH`): **BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA**.\n\nRelatório completo: `tests/performance/reports/RELATORIO_ESTABILIDADE_5_SESSOES.md` e `agent_stability_5sessions.json`.",
+  "trello_comment_ready": "**Card #274 — QA Estabilidade Prolongada e Recuperação de Recursos (5 Sessões PS5)**\n\n**1. Escopo executado (QA isolado, sem produção e sem PS5 físico):**\n- Rotação 5 sessões (3 ciclos × 5 sessões + 3 reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **PASSOU (3 ciclos sinteticos em loopback, sem PS5 fisico)** (pós-GC: peers=0, `_closing`=0, delta tasks=0, delta threads Python=0, buffers=0, encoders=0, delta RSS=+7.44 MB, slope=+2.426 MB/ciclo).\n- Falha de fechamento (`close` travado / timeout): **PASSOU (detecção + retenção confirmadas)** — referências ativas preservadas em `_closing`, `peers`, `DirectLink.device` e `PsnLink._connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858`.\n- Isolamento de privacidade e áudio (5 sessões simultâneas + revogação + rotação): **PASSOU** (0 cross-talk espectral entre 5 trilhas `ReceiverAudioTrack`, corte imediato em `guard_track`/`guard_transport`, 0 vazamento pós-rotação).\n- Loopback controlado com guarda de host (`assert_host_ready_for_benchmark`): **BLOCKED** — `[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=<anonimizado>, name='python.exe'). Aborte para proteger jogadores.` (correto: guarda fail-closed detectou processo compatível com `ConsoleAgent` por nome/cmdline no host; carga GPU/pesada não disparada).\n\n**2. Achados da auditoria somente leitura em `agent/consoleagent/` (para encaminhar ao Codex — produto não alterado):**\n- **[ALTO] STAB-274-01** (`agent/consoleagent/webrtc.py:755-764`, `agent/consoleagent/webrtc.py:320-386`): Fallback silencioso para LoopbackAudioTrack (saída global do PC) quando link.audio_track() retorna None.\n- **[ALTO] STAB-274-02** (`agent/consoleagent/webrtc.py:836-862`, `agent/consoleagent/webrtc.py:885-912`): Task falha de transport_disposal (e control_stop_task) fica em cache permanente impedindo retry em confirm_closed().\n- **[BAIXO/MEDIO] STAB-274-03** (`agent/consoleagent/media_telemetry.py:182`, `agent/consoleagent/media_telemetry.py:412`): Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender até GC cíclico (NVENC não evidenciado).\n- **[MEDIO] STAB-274-04** (`agent/consoleagent/links.py:353-358`, `agent/consoleagent/links.py:610-626`): DirectLink.stop()/PsnLink.stop() não encerram event loop nem thread daemon 'remoteplay-loop' ao trocar método do console.\n- **[BAIXO] STAB-274-05** (`agent/consoleagent/webrtc.py:611-613`, `agent/consoleagent/runtime.py:879-895`): Task fire-and-forget no fechamento de DataChannel, timers empilháveis em retry ocioso e mapas sem poda.\n\n**3. Etapas BLOQUEADAS / PENDENTES (nunca aprovadas por mock — card não validado em hardware físico nem janelas longas):**\n- `30min`, `2h`, `4h` (gate `PERF_STABILITY_LONG_AUTH`) e **bancada física com 5 PS5 reais** (`PERF_STABILITY_PHYSICAL_BENCH_AUTH`): **BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA** (`approved=False`, `mock_approved=False`).\n\nRelatório completo: `tests/performance/reports/RELATORIO_ESTABILIDADE_5_SESSOES.md` e `agent_stability_5sessions.json`.",
   "report_violations": []
 }
