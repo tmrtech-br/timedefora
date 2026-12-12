@@ -187,6 +187,42 @@ def test_reassembly_and_fec_paths_preserve_output(monkeypatch, enabled):
         assert row['fec_attempts'] == 3 and row['fec_recovered'] == 1 and row['fec_failed'] == 2
 
 
+def _visible_yuv420p_planes(frame):
+    """Compare 8-bit Y/U/V pixels, excluding row padding and buffer tails."""
+    assert frame.format.name == 'yuv420p'
+    result = []
+    for plane in frame.planes:
+        data = bytes(plane)
+        result.append(b''.join(
+            data[row * plane.line_size:row * plane.line_size + plane.width]
+            for row in range(plane.height)
+        ))
+    return result
+
+
+@pytest.mark.parametrize('changed_plane', [0, 1, 2])
+def test_visible_yuv420p_planes_ignore_padding_but_detect_pixels(changed_plane):
+    import av
+    first, second = (av.VideoFrame(18, 10, 'yuv420p') for _ in range(2))
+    for frame, padding in ((first, 0), (second, 190)):
+        for plane in frame.planes:
+            assert plane.line_size > plane.width
+            data = bytearray([padding]) * plane.buffer_size
+            for row in range(plane.height):
+                start = row * plane.line_size
+                data[start:start + plane.width] = bytes([128]) * plane.width
+            plane.update(data)
+    assert [bytes(p) for p in first.planes] != [bytes(p) for p in second.planes]
+    assert _visible_yuv420p_planes(first) == _visible_yuv420p_planes(second)
+    assert [len(p) for p in _visible_yuv420p_planes(first)] == [180, 45, 45]
+
+    plane = second.planes[changed_plane]
+    data = bytearray(plane)
+    data[(plane.height - 1) * plane.line_size + plane.width - 1] = 129
+    plane.update(data)
+    assert _visible_yuv420p_planes(first) != _visible_yuv420p_planes(second)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [False, True])
 async def test_pipeline_identical_and_flag_independent(monkeypatch, enabled):
@@ -216,7 +252,7 @@ async def test_pipeline_identical_and_flag_independent(monkeypatch, enabled):
         first, second = await track.recv(), await track.recv()
         assert first.width == second.width == 64 and first.height == second.height == 36
         assert first.pts == second.pts == 99
-        assert [bytes(p) for p in first.planes] == [bytes(p) for p in second.planes]
+        assert _visible_yuv420p_planes(first) == _visible_yuv420p_planes(second)
         assert track.source_metrics is None  # CONTROL_TRACE remains off
         if enabled:
             row = d.snapshot()
