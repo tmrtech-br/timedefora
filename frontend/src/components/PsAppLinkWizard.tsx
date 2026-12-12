@@ -41,17 +41,18 @@ function SonyLink({ url, label }: { url: string; label: string }) {
   </span>;
 }
 
-/** Mensagens simples por código de erro da API; o texto do servidor é o último recurso. */
+/** Mensagens do vínculo selecionadas por código de erro da API. */
 export function friendlyError(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Não foi possível concluir agora. Tente novamente.';
   const map: Record<string, string> = {
     mfa_setup_required: 'Ative a verificação em duas etapas na sua conta antes de vincular.',
     mfa_required: 'Confirme a verificação em duas etapas nesta sessão e tente de novo.',
-    wrong_password: 'Senha incorreta. Confira e tente de novo.',
+    wrong_password: 'Não foi possível autenticar. Verifique a senha da sua conta LocaPlay e tente novamente.',
     password_required: 'Defina uma senha na sua conta antes de vincular.',
     rate_limited: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
     psapp_identity: 'A conta PlayStation deste código não é a conta cadastrada aqui. Entre na conta correta no site da PlayStation e gere um novo código.',
-    psapp_unavailable: 'A PlayStation não respondeu. O cadastro fica incompleto até você tentar de novo.',
+    psapp_unavailable: 'Falha temporária no vínculo PSN. Aguarde um pouco e tente novamente.',
+    psn_unavailable: 'Falha temporária no vínculo PSN. Aguarde um pouco e tente novamente.',
     psapp_incomplete: 'Não foi possível concluir. O cadastro ficou incompleto; recomece o vínculo.',
     psapp_relink: 'Já existe um vínculo. Desvincule o anterior e aguarde a limpeza antes de vincular de novo.',
     psapp_revision: 'Os dados mudaram. Feche e abra o passo a passo de novo.',
@@ -60,7 +61,7 @@ export function friendlyError(error: unknown): string {
     app_link_invalid: 'O tempo para concluir acabou (são 2 minutos depois da senha). Refaça a partir do código de acesso.',
     not_found: 'O vínculo do PlayStation App ainda não está liberado para uso.',
   };
-  return map[error.code] ?? error.message;
+  return Object.hasOwn(map, error.code) ? map[error.code] : 'Não foi possível concluir agora. Tente novamente.';
 }
 
 function Art({ kind }: { kind: 'link' | 'aviso' | 'codigo' | 'senha' | 'nome' | 'pronto' }) {

@@ -219,6 +219,18 @@ class AppClient:
         return httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=8,
                                  transport=self._transport)
 
+    @staticmethod
+    def _json_object(response):
+        if response.headers.get('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json':
+            raise _Failure('invalid_response')
+        try:
+            data = response.json()
+        except ValueError:
+            raise _Failure('invalid_response') from None
+        if not isinstance(data, dict):
+            raise _Failure('invalid_response')
+        return data
+
     async def _token(self, client, **grant):
         response = await self._request(client, 'POST', AUTH + 'token',
             headers={'Authorization': 'Basic ' + PUBLIC_BASIC},
@@ -228,14 +240,14 @@ class AppClient:
             rejected = response.status_code == 401
             if response.status_code == 400:
                 try:
-                    body = response.json()
-                    rejected = isinstance(body, dict) and body.get('error') == 'invalid_grant'
-                except ValueError:
+                    body = self._json_object(response)
+                    rejected = body.get('error') == 'invalid_grant'
+                except _Failure:
                     pass
             if rejected:
                 raise OAuthCredentialsRejected('credentials_rejected')
             raise _Failure(f'http_{response.status_code}')
-        data = response.json()
+        data = self._json_object(response)
         access = data.get('access_token')
         refresh = data.get('refresh_token', grant.get('refresh_token', ''))
         expires = data.get('expires_in')
@@ -335,7 +347,7 @@ class AppPresence(AppClient):
         response = await self._request(client, 'GET', ACCOUNT, headers=headers)
         if response.status_code != 200:
             raise _Failure(f'http_{response.status_code}')
-        account = _encoded_account(_field(response.json(), 'accountId'))
+        account = _encoded_account(_field(self._json_object(response), 'accountId'))
         # Confere a conta antes de consultar o perfil de quem quer que seja.
         if account != expected or self._remote_account() != expected:
             raise _Failure('account_mismatch')
@@ -343,7 +355,7 @@ class AppPresence(AppClient):
                                        headers=headers)
         if response.status_code != 200:
             raise _Failure(f'profile_http_{response.status_code}')
-        online = _field(response.json(), 'onlineId')
+        online = _field(self._json_object(response), 'onlineId')
         if not isinstance(online, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{2,15}', online):
             raise _Failure('invalid_identity')
         return account, online
