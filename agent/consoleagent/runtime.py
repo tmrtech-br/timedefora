@@ -885,7 +885,7 @@ class ConsoleRuntime:
                 timer.cancel()
 
     def _schedule_idle_release(self, job):
-        # Uma ?nica tentativa pendente; callback j? despachado tamb?m precisa validar posse.
+        # Uma única tentativa pendente; callback já despachado também precisa validar posse.
         with self._lock:
             self._cancel_idle_release()
             def release():

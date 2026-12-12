@@ -403,7 +403,7 @@ class DirectLink:
         if thread is not None:
             thread.join(timeout=3)
             if thread.is_alive():
-                raise LinkError('Encerramento do loop Remote Play n?o confirmado.')
+                raise LinkError('Encerramento do loop Remote Play não confirmado.')
         with self._loop_lock:
             if self._loop is loop and self._thread is thread:
                 self._loop = self._thread = None

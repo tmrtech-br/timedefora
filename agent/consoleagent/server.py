@@ -74,7 +74,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     kinds: dict[str, str] = {}
     runtime_lock = threading.RLock()
     lease_guard = LeaseGuard()
-    # Cada comando/watcher mant?m refer?ncia forte durante posse e espera.
+    # Cada comando/watcher mantém referência forte durante posse e espera.
     lease_commands = weakref.WeakValueDictionary()
     def lease_command_lock(console_id):
         return lease_commands.setdefault(console_id, asyncio.Lock())

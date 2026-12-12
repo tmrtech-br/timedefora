@@ -568,7 +568,7 @@ class WebRtcHub:
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
         self._closing: dict[str, list[dict]] = {}
-        # Locais de answer mant?m o lock vivo, inclusive enquanto aguardam a vez.
+        # Locais de answer mantêm o lock vivo, inclusive enquanto aguardam a vez.
         self._negotiating = weakref.WeakValueDictionary()
         self.max_kbps = max_kbps
 
