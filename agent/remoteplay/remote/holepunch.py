@@ -39,7 +39,20 @@ class _ProbeReceiver(asyncio.DatagramProtocol):
 
 
 class PunchFailed(ConnectionError):
-    pass
+    def __init__(self, message='', *, stage='control_udp', reason='udp_blocked'):
+        # A mensagem externa nunca deve chegar à UI protegida.
+        self.stage = stage if stage in ('control_udp', 'media_udp') else 'control_udp'
+        self.reason = reason if reason in ('udp_blocked', 'symmetric_nat', 'invalid_candidates') else 'udp_blocked'
+        super().__init__(message or self.safe_message)
+
+    @property
+    def safe_message(self):
+        channel = 'controle' if self.stage == 'control_udp' else 'mídia'
+        detail = ('STUN indica NAT simétrico. ' if self.reason == 'symmetric_nat' else
+                  'A oferta não contém candidatos UDP válidos. ' if self.reason == 'invalid_candidates' else '')
+        return (f'Falha UDP de {channel}. {detail}'
+                'Verifique bloqueio UDP, firewall no perfil ativo e possível CGNAT/NAT simétrico. '
+                'Tente outra rede; dois NATs simétricos sem porta aberta podem exigir relay ou túnel.')
 
 
 class CandidatePunch:

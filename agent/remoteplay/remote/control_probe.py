@@ -62,9 +62,12 @@ async def select_control_candidate(stun, own: dict, peer: dict, *, timeout: floa
         identity = _identity(own, peer)
         expected = _identity(peer, own)
     except (KeyError, TypeError, ValueError) as exc:
-        raise PunchFailed('A oferta PSN não contém identificadores UDP válidos.') from exc
+        raise PunchFailed('A oferta PSN não contém identificadores UDP válidos.', reason='invalid_candidates') from exc
     candidates = {}
-    for candidate in peer['candidate'][:32]:
+    announced = peer.get('candidate')
+    if not isinstance(announced, list):
+        raise PunchFailed(reason='invalid_candidates')
+    for candidate in announced[:32]:
         try:
             address, port = ipaddress.IPv4Address(candidate['addr']), candidate['port']
             if address.is_unspecified or address.is_multicast or address.is_loopback or address.is_link_local:
@@ -74,7 +77,7 @@ async def select_control_candidate(stun, own: dict, peer: dict, *, timeout: floa
         except (KeyError, TypeError, ValueError):
             continue
     if not candidates:
-        raise PunchFailed('O console não anunciou candidatos IPv4 utilizáveis.')
+        raise PunchFailed('O console não anunciou candidatos IPv4 utilizáveis.', reason='invalid_candidates')
 
     nonce = secrets.token_bytes(5)
     request = _packet(REQUEST, identity, nonce)
@@ -95,4 +98,4 @@ async def select_control_candidate(stun, own: dict, peer: dict, *, timeout: floa
                 stun.transport.sendto(_packet(RESPONSE, identity, data[75:80], endpoint), endpoint)
             if data[:4] == RESPONSE and secrets.compare_digest(data[75:80], nonce):
                 return candidates[endpoint]
-    raise PunchFailed('Nenhum candidato do console respondeu ao desafio UDP de controle.')
+    raise PunchFailed(reason='symmetric_nat' if getattr(stun, 'nat_kind', None) == 'symmetric' else 'udp_blocked')

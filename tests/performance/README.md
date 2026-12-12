@@ -9,17 +9,20 @@ tests/performance/
   helpers/
     safety.py                  # Bloqueio obrigatório contra produção/URLs externas
     metrics.py                 # Percentis (p50/p90/p95/p99), RPS, erros vs negócio
+    agent_bench.py             # Pacer monotônico, pool de gameplay, filas, probe NVENC e auditoria (Card #264)
     db_monitor.py              # Coleta de pg_stat_activity, pg_locks, pg_stat_database
     sys_monitor.py             # Coleta de CPU, RAM, disco, rede e nvidia-smi
     charts.py                  # Geração de gráficos SVG sem dependências externas
-    load_engine.py             # Motor assíncrono (asyncio + httpx)
+    load_engine.py             # Motor assíncrono (asyncio + httpx + event loop lag)
+    soak_analysis.py           # Perfis 30m/2h/4h, orçamento, early-stop, vazamentos e integridade
   load/run_load.py             # Teste de carga progressiva (+ k6_load.js opcional)
   stress/run_stress.py         # Teste de estresse até saturação + recuperação
   spike/run_spike.py           # Teste de pico (10 -> 100 -> 200 -> 10 VUs)
-  soak/run_soak.py             # Teste de resistência sustentada
+  soak/run_soak.py             # Teste de resistência progressivo (custom ou --profile 30m/2h/4h)
   concurrency/test_concurrency_critical.py  # CT-CONC-001 .. CT-CONC-008 + IA
-  agent/test_agent_capacity_sim.py          # Capacidade simulada do ConsoleAgent (1..6 sessões)
-  reports/                     # JSONs e gráficos SVG gerados
+  agent/test_agent_capacity_sim.py          # Capacidade simulada do ConsoleAgent (libx264 vs NVENC, 30/60 FPS)
+  test_agent_capacity_benchmark.py          # Testes unitários/funcionais da metodologia do benchmark do agente
+  reports/                     # JSONs separados por perfil e gráficos SVG gerados
 ```
 
 ## Segurança e Isolamento (Bloqueado por padrão)
@@ -49,10 +52,10 @@ Todos os executores (`load`, `stress`, `spike`, `soak`) avaliam cada estágio e 
 | `3` | `safety_blocked` | Bloqueio por guarda de segurança, falta de `PERF_QA_OPT_IN=1`, argumento CLI inválido ou teto excedido. |
 | `130` | `interrupted` | Encerramento manual seguro via `Ctrl+C` (`SIGINT`). |
 
-## Validação dos guardas e executores (sem gerar carga)
+## Validação dos guardas, executores e benchmark do agente (sem gerar carga externa)
 
 ```powershell
-pytest -q tests/performance/test_safety_guards.py tests/performance/test_runner_thresholds.py
+pytest -q tests/performance/test_safety_guards.py tests/performance/test_runner_thresholds.py tests/performance/test_soak_analysis.py tests/performance/test_agent_capacity_benchmark.py
 ```
 
 ## Uso em CI (informativo — NÃO é gate de merge)
@@ -94,6 +97,7 @@ python tests/performance/soak/run_soak.py --base-url http://127.0.0.1:8019 --vus
 # 7. Testes críticos de concorrência (CT-CONC-001..008 + IA)
 pytest -q tests/performance/concurrency/test_concurrency_critical.py
 
-# 8. Capacidade simulada do agente (1 a 6 sessões PS5 simuladas)
-python tests/performance/agent/test_agent_capacity_sim.py --max-sessions 6 --duration 10 --fps 30
+# 8. Capacidade simulada do agente (libx264 vs NVENC, 30/60 FPS, 1..6 sessões, warm-up + repetições)
+$env:PERF_QA_OPT_IN="1"; $env:PERF_AGENT_MAX_SESSIONS="6"
+python -u tests/performance/agent/test_agent_capacity_sim.py --compare --fps-list 30,60 --max-sessions 6 --duration 10 --warmup 2 --cooldown 1.0 --repeats 2 --bitrate-kbps 4000
 ```
