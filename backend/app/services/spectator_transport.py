@@ -15,7 +15,7 @@ def offer(user_id, reservation_id, token, description):
         ref = console_ref(conn, grant['console_id'])
     adapter = get_adapter(ref.method)
     payload = {'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
-               'generation': grant['media_generation'], 'lease_until': time.time() + 2}
+               'generation': grant['media_generation'], 'lease_ms': 2000}
     result = adapter.spectator_call(ref, 'offer', {**payload, 'offer': description})
     try:
         with tx() as conn:
@@ -37,7 +37,7 @@ def renew(user_id, reservation_id, token):
         ref = console_ref(conn, grant['console_id'])
     result = get_adapter(ref.method).spectator_call(ref, 'renew', {
         'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
-        'generation': grant['media_generation'], 'lease_until': time.time()+2})
+        'generation': grant['media_generation'], 'lease_ms': 2000})
     try:
         with tx() as conn:
             authority.validate(conn, user_id, reservation_id, token)

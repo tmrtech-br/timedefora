@@ -29,6 +29,11 @@ SPECTATOR_OVERLAY_PHRASES = (
     'pressione o botao ps', 'press the ps button', 'bate papo', 'bate-papo',
     'chat', 'party', 'grupo de voz', 'entrou no grupo', 'enviar mensagem', 'send message',
     'centro de controle', 'central de controle', 'control center', 'alternar usuario', 'switch user',
+    'trofeu', 'trofeus', 'trophy', 'trophies', 'convite', 'invitation', 'invite',
+    'amigo online', 'amigo esta online', 'friend online', 'friend is online',
+    'gravacao', 'recording', 'captura', 'screenshot', 'video clip',
+    'download', 'atualizacao', 'update', 'bateria', 'battery',
+    'id psn', 'psn id', 'online id', 'id online',
 )
 
 

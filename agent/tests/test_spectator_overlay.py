@@ -57,6 +57,7 @@ def test_source_never_uses_window_capture_and_guard_off_denies():
 
 
 def test_monitor_notification_cuts_only_spectator_and_never_resurrects_old_source(monkeypatch):
+    monkeypatch.setattr('consoleagent.spectators.REVIEW_APPROVED',True)
     import threading
     import time
     from consoleagent.runtime import ConsoleRuntime
@@ -83,3 +84,16 @@ def test_monitor_notification_cuts_only_spectator_and_never_resurrects_old_sourc
     monkeypatch.setattr('consoleagent.vision.read_text',lambda image:[])
     ConsoleRuntime._poll_screen(runtime)
     assert not source.allowed()
+
+
+def test_closed_gate_does_not_run_extra_ocr_or_classification(monkeypatch):
+    import threading
+    from consoleagent.runtime import ConsoleRuntime
+    from consoleagent.screen_guard import ScreenMonitor
+    monkeypatch.setattr('consoleagent.spectators.REVIEW_APPROVED',False)
+    runtime=SimpleNamespace(session_id='s',video_generation=1,cfg=SimpleNamespace(screen_guard_enabled=True),
+        _lock=threading.RLock(),_screen_interrupted=False,_screen_monitor=ScreenMonitor('Synthetic game'),
+        _screen_text=lambda:['Synthetic game'])
+    monkeypatch.setattr('consoleagent.screen_guard.spectator_overlay_verdict',lambda *a:pytest.fail('Extra spectator OCR'))
+    ConsoleRuntime._poll_screen(runtime)
+    assert not runtime._screen_interrupted

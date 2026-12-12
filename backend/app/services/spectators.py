@@ -1,6 +1,6 @@
 """MEL-0133 policy and offline reference registry. HTTP uses spectator_authority.
 
-The independent review gate remains closed: OCR is not proof of safe content.
+HTTP honors the explicit release gate; finite OCR is not proof of safe content.
 """
 from dataclasses import dataclass
 from hashlib import sha256
@@ -14,8 +14,7 @@ REVIEW_APPROVED = False  # Code review required; no configuration/env bypass.
 
 
 def effective_enabled(global_flag, console_flag, *, production):
-    # Deliberately not configurable: OCR game title != safe screen attestation.
-    return False
+    return REVIEW_APPROVED and global_flag is True and console_flag is True
 
 
 class Denied(Exception):
@@ -102,7 +101,7 @@ class SpectatorRegistry:
         with self._lock:
             self._expire()
             return {'active': len(self._grants), 'rejections': self.rejections,
-                    'production_block': PRIVACY_BLOCK}
+                    'production_block': None if REVIEW_APPROVED else PRIVACY_BLOCK}
 
 
 def room_state(*, can_join=False, eligible=False):

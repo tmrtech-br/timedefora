@@ -1,14 +1,41 @@
-"""MEL-0133 video-only prototype. Never opens a Remote Play connection.
+"""MEL-0133 video-only distribution. Never opens a Remote Play connection.
 
-Live sources are intentionally rejected, independently of backend flags. The
-existing OCR cannot attest safe content. Only the generated laboratory source
-is accepted; no agent config/environment setting bypasses this guard.
+The explicit release gate is independent of backend flags. A live source still
+requires raw PS5 frames, trusted current screen samples and an authorized lease.
+Finite OCR heuristics are not proof that every sensitive screen is excluded.
 """
 import asyncio
 import math
 import time
 
 REVIEW_APPROVED = False  # Independent hard gate, no config/env bypass.
+
+
+def lease_seconds(lease_ms):
+    if type(lease_ms) is not int or not 0<lease_ms<=2000:
+        raise ValueError('Relative spectator lease must be 1..2000 ms')
+    return lease_ms/1000
+
+
+class PeerLease:
+    """Negotiation never authorizes media; first renew starts the short lease."""
+    def __init__(self,*,clock=time.monotonic):
+        self.clock=clock
+        self.expires=clock()+10
+        self.negotiating=True
+
+    def valid(self):
+        return self.clock()<self.expires
+
+    def media_allowed(self):
+        return not self.negotiating and self.valid()
+
+    def renew_ms(self,duration):
+        seconds=lease_seconds(duration)
+        if not self.valid():
+            raise PermissionError('Expired spectator lease')
+        self.negotiating=False
+        self.expires=self.clock()+seconds
 
 
 def validate_offer(offer):
@@ -130,11 +157,11 @@ class SpectatorHub:
         except Exception:
             return False
 
-    async def answer(self, binding, offer, source, allowed, *, lease_seconds=10):
+    async def answer(self, binding, offer, source, allowed, *, lease_seconds=2):
         validate_offer(offer)
         if type(source) is not SyntheticSource and not (REVIEW_APPROVED and type(source) is ExistingVideoSource):
             raise PermissionError('privacy_not_proven: live source blocked')
-        if not 0 < lease_seconds <= 10 or not self.healthy() or not allowed() or not source.allowed():
+        if not 0 < lease_seconds <= 2 or not self.healthy() or not allowed() or not source.allowed():
             raise PermissionError('Spectator unavailable')
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
         from aiortc.mediastreams import MediaStreamError
@@ -166,14 +193,20 @@ class SpectatorHub:
                 entry['task'] = asyncio.create_task(produce())
             queue = entry['frames'].subscribe()
             pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-            expires = self.clock() + lease_seconds
+            lease = PeerLease(clock=self.clock)
             def live():
-                return (self.clock() < record['expires'] and allowed() and self.healthy() and source.allowed()
+                return (lease.valid() and allowed() and self.healthy() and source.allowed()
                         and self.peers.get(binding) is record and not entry['frames'].closed)
+            def media_live():
+                return lease.media_allowed() and live()
             class Track(VideoStreamTrack):
                 async def recv(self):
+                    while not lease.media_allowed():
+                        if not live():
+                            raise MediaStreamError
+                        await asyncio.sleep(.01)
                     frame = await queue.get()
-                    if frame is None:
+                    if frame is None or not media_live():
                         raise MediaStreamError
                     # Each encoder gets its own frame/PTS; never mutate player media.
                     copy = frame.reformat(width=320, height=180).to_ndarray(format='rgb24')
@@ -182,7 +215,7 @@ class SpectatorHub:
                     out.pts, out.time_base = int(time.monotonic() * 90000), Fraction(1, 90000)
                     return out
             track = guard_track(Track(), live)
-            record = {'pc': pc, 'track': track, 'source': key, 'queue': queue, 'expires': expires}
+            record = {'pc': pc, 'track': track, 'source': key, 'queue': queue, 'lease': lease,'answer_ready':False}
             self.peers[binding] = record
         @pc.on('datachannel')
         def unexpected(channel):
@@ -204,11 +237,20 @@ class SpectatorHub:
         try:
             await asyncio.wait_for(pc.setRemoteDescription(RTCSessionDescription(**offer)), 5)
             sender = pc.addTrack(track)
+            send=sender.transport._send_rtp
+            async def send_authorized(packet):
+                while lease.negotiating and live():
+                    await asyncio.sleep(.01)
+                if not media_live():
+                    raise ConnectionError('Spectator media lease unavailable')
+                await send(packet)
+            sender.transport._send_rtp=send_authorized
             guard_transport(sender.transport, live)
             answer = await pc.createAnswer()
             await asyncio.wait_for(pc.setLocalDescription(answer), 5)
             if not live():
                 raise PermissionError('Spectator revoked during negotiation')
+            record['answer_ready']=True
             return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}
         except BaseException:
             await self.close(binding, record)
@@ -241,6 +283,6 @@ class SpectatorHub:
         if not 0 < lease_seconds <= 2:
             raise PermissionError('Invalid spectator lease')
         entry = self.peers.get(binding)
-        if entry is None or self.clock() >= entry['expires'] or not self.healthy():
+        if entry is None or not entry['answer_ready'] or not entry['lease'].valid() or not self.healthy():
             raise PermissionError('Expired spectator peer')
-        entry['expires'] = self.clock() + lease_seconds
+        entry['lease'].renew_ms(round(lease_seconds*1000))

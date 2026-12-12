@@ -462,8 +462,9 @@ class ConsoleRuntime:
             token = (self.session_id, self.video_generation, self._screen_monitor)
             if not token[0] or token[2] is None or self._screen_interrupted:
                 return
+        from .spectators import REVIEW_APPROVED
         try:
-            watching = self._spectator_watch_until > time.monotonic()
+            watching = REVIEW_APPROVED and self._spectator_watch_until > time.monotonic()
             image = self.link.frame().image if watching else None
             lines = self._screen_text(image) if watching else self._screen_text()
             overlay='DESCONHECIDA'
@@ -473,17 +474,19 @@ class ConsoleRuntime:
                 overlay=('SOBREPOSICAO_PRIVADA' if spectator_overlay_text(lines)
                          else spectator_overlay_verdict(image,read_text))
         except Exception:
-            self.spectator_screen_gate.observe(token[0], token[1], 'DESCONHECIDA')
-            self.spectator_overlay_gate.observe(token[0], token[1], 'DESCONHECIDA')
+            if REVIEW_APPROVED:
+                self.spectator_screen_gate.observe(token[0], token[1], 'DESCONHECIDA')
+                self.spectator_overlay_gate.observe(token[0], token[1], 'DESCONHECIDA')
             raise
         interrupted = False
         with self._lock:
             if token != (self.session_id, self.video_generation, self._screen_monitor):
                 return
-            from .screen_guard import classify_screen
-            self.spectator_screen_gate.observe(token[0], token[1],
-                classify_screen(lines, token[2].expected_title))
-            self.spectator_overlay_gate.observe(token[0],token[1],overlay)
+            if REVIEW_APPROVED:
+                from .screen_guard import classify_screen
+                self.spectator_screen_gate.observe(token[0], token[1],
+                    classify_screen(lines, token[2].expected_title))
+                self.spectator_overlay_gate.observe(token[0],token[1],overlay)
             if token[2].observe(lines, time.monotonic()):
                 self._screen_interrupted = True
                 self._profile_confirmed = False

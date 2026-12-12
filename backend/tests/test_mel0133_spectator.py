@@ -59,7 +59,7 @@ def test_preference_race_cannot_leave_new_session_opted_in(world, freeze, monkey
     assert blocked,'Creation must lock the reservation before copying the preference'
 
 
-def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
+def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatch):
     player, viewer = make_user('spectator_player'), make_user('spectator_viewer')
     playing_api, viewer_api = login(player), login(viewer)
     first = reserve(playing_api, world, 10)
@@ -84,7 +84,9 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
         token,grant=spectator_authority.issue(conn,viewer['id'],UUID(queued['id']))
     with tx() as conn:
         assert spectator_authority.validate(conn,viewer['id'],UUID(queued['id']),token)['id']==grant['id']
-    denied=viewer_api.post(f'/reservations/{queued["id"]}/spectator-token',json={'attempt_id':str(grant['id'])})
+    with monkeypatch.context() as m:
+        m.setattr('app.services.spectators.REVIEW_APPROVED',False)
+        denied=viewer_api.post(f'/reservations/{queued["id"]}/spectator-token',json={'attempt_id':str(grant['id'])})
     assert denied.status_code == 403 and denied.json()['code']=='privacy_not_proven'
     opted=playing_api.put(f'/reservations/{first["id"]}/spectator-preference',json={'allowed':False})
     assert opted.status_code == 200, opted.text
@@ -96,7 +98,9 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
                           json={'allowed':True}).status_code==404
     with tx() as conn:
         with pytest.raises(Denied): spectator_authority.validate(conn,viewer['id'],UUID(queued['id']),token)
-    room=viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
+    with monkeypatch.context() as m:
+        m.setattr('app.services.spectators.REVIEW_APPROVED',True)
+        room=viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
     assert room.status_code == 200, room.text
     assert room.json()['spectator']['state']=='player_opted_out'
     assert room.json()['spectator']['enabled'] is False
@@ -105,10 +109,23 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
 def test_only_superadmin_can_change_spectator_flag_and_allowlist():
     from conftest import admin_api
     admin,_=admin_api('spectator_admin',role='admin')
-    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[])]:
+    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2)]:
         response=admin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
         assert response.status_code==403,response.text
     superadmin,_=admin_api('spectator_superadmin')
-    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[])]:
+    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2)]:
         response=superadmin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
         assert response.status_code==200,response.text
+
+
+def test_waiting_room_closed_gate_does_not_query_spectator_authority(world,monkeypatch):
+    api=login(make_user('closed_gate_viewer'))
+    response=reserve(api,world,10)
+    assert response.status_code==201,response.text
+    rid=response.json()['id']
+    assert pay(api,rid).status_code==200
+    monkeypatch.setattr('app.services.spectators.REVIEW_APPROVED',False)
+    monkeypatch.setattr(spectator_authority,'eligible',lambda *a,**k:pytest.fail('Closed gate must not query authority'))
+    room=api.get(f'/reservations/{rid}/waiting-room')
+    assert room.status_code==200,room.text
+    assert room.json()['spectator']['enabled'] is False

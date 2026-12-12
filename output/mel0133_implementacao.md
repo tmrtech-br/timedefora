@@ -1,4 +1,74 @@
-# MEL-0133 — etapa 2 integrada sob bloqueio de revisão
+# MEL-0133 — implementação e evidências por rodada
+
+## R3 — correções antes da liberação autorizada pelo owner (12/12/2026)
+
+Tarefa `task_f921c992bad6`, despacho `ctx_0735e3f47c95`, base `c9c00d7`.
+Owner autorizou gates ligados e migrations 099–102; **o executor não aplica em
+produção nem abre PR**. Os blocos antigos abaixo são históricos. Nesta rodada
+as correções são commitadas com gates False, seguidas de último commit pequeno
+somente com gates True e contrato de teste ajustado; hashes no retorno do worker.
+Autorização de liberação não equivale a prova de OCR/PS5 real ou parecer jurídico.
+
+### Correções (FATO de código e QA)
+
+- **M1:** contrato API→agente usa `lease_ms` inteiro entre 1 e 2000, nunca
+  timestamp de parede. `PeerLease` mede com relógio monotônico local. Negociação
+  tem teto duro de 10 s, **sem envio de vídeo/RTP antes do primeiro renew**;
+  renew só é aceito após answer pronto. Depois disso cada autorização dura
+  no máximo 2 s, sem ressurreição de lease expirado. Track/transporte aguardam
+  autorização inicial e continuam cortando por sessão, tela, CPU e expiração.
+  Testes simulam skew de parede ±10^12 s, handshake de 5 s, teto de 10 s,
+  expiração e durações inválidas. HTTP também prova contrato relativo com skew.
+- **M3b:** `set local lock_timeout='3s'` prefixa 099, 100, 101 e 102. O migrator
+  já envolve cada arquivo em transação. Teste segura lock em reservations e
+  comprova LockNotAvailable em vez de espera indefinida (statement_timeout
+  secundário de 5 s só no teste).
+- **B1:** 100 revoga explicitamente anon/authenticated nas três tabelas, cada
+  papel condicionado à própria existência. QA simula default privileges do
+  Supabase e verifica SELECT/INSERT/UPDATE/DELETE efetivamente revogados.
+- **B2:** 102 trata DELETE usando OLD.key e revoga quando a chave some; string
+  JSON "true", null e qualquer valor diferente do booleano true também revogam.
+- **B5:** gate fechado evita eligible na sala e evita classificação/OCR/observações
+  extras de espectador no monitor; testes falham se esses caminhos forem chamados.
+- **B7:** cap `spectator_max_per_console` entra em CRITICAL_SETTINGS; teste confirma
+  admin 403 e superadmin 200 também para o limite.
+- **B8:** novo job obrigatório `spectator-database` em ci.yml provisiona PostgreSQL
+  16 próprio na porta 55439, DSN `mel0133_ci_test`, e roda a suíte unittest de banco
+  com MEL0133_TEST_DSN. Agregador CI e resumo dependem dele. gate.yml intocado.
+- **B6:** descrição de PR preparada em `output/mel0133_pr_body.md`, com rollback
+  funcional preferido e SQL estrutural manual, sem executar rollback nem abrir PR.
+- **M2:** detector inclui troféu/trophy, convite/invitation, amigo online, gravação/
+  recording, captura/screenshot, download/atualização/update, bateria/battery e
+  ID PSN/online ID. Fixtures PT/EN sintéticas cobrem as novas assinaturas. Continuam
+  existindo falsos negativos e possíveis falsos positivos; não é reconhecimento
+  universal de nomes/IDs ou de qualquer banner.
+- Aviso não afirma mais “permanece bloqueado”: explica fallback sem proteção válida,
+  preservando limites de detecção, retenção pendente e opção de retirada durante jogo.
+
+### Evidência e limites
+
+Antes do flip: suíte leve de agente/núcleo/transporte/HTTP passou (106 testes;
+teste HTTP adicional de skew também passou), banco passou com novos casos de
+permissões/DELETE/valores inválidos e schema real passou com quatro casos. Testes
+finais exatos após flip constam no handoff; resultados repetidos não são somados.
+`node --test` de sessão/fallback: 10 passaram; `tsc --noEmit` passou.
+
+**Loopback real sintético passou nesta rodada:** CPU amostrada em 1,4%, apenas
+127.0.0.1, duas conexões de espectador com fonte gerada, entrega de frame, revogação
+e isolamento de peer; 1 teste passou em 1,99 s. Não é PS5, hardware, WAN, OCR WinRT
+ou benchmark de impacto no jogador. Matriz/performance e prova D2 continuam pendentes.
+
+Migrations modificadas só foram aplicadas em bancos QA descartáveis exclusivos
+da worktree (`127.0.0.1:55439`). **Checksums 099–102 mudaram por instrução do owner**:
+se outro ambiente já aplicou versões anteriores, o migrator vai recusar divergência.
+Não editar checksums nem contornar proteção: coordenador precisa plano forward ou
+reconciliação autorizado. O rascunho de PR destaca isso e o rollback.
+
+CI foi configurado e validado localmente como YAML, mas não foi executado em GitHub
+nesta branch (sem PR). Nenhum resultado de CI remoto foi inventado. Nenhuma migration
+em produção, restart de serviço existente, sessão de cliente ou console real foi usado.
+
+---
 
 ## Atualização: decisões D1–D5 e fonte exclusiva PS5 (12/12/2026)
 

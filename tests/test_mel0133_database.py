@@ -46,6 +46,11 @@ class Database(unittest.TestCase):
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
                 create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
                 create table global_settings(key text primary key,value jsonb)''')
+            c.execute('''do $$ begin
+                if not exists(select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
+                if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
+                end $$;
+                alter default privileges in schema public grant select,insert,update,delete on tables to anon,authenticated''')
             for name in ('099_spectator_preference.sql', '100_spectator_grants.sql','101_spectator_outbox_retry.sql',
                          '102_spectator_screen_guard.sql'):
                 c.execute((ROOT / 'backend/migrations' / name).read_text(encoding='utf-8'))
@@ -71,6 +76,35 @@ class Database(unittest.TestCase):
             with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
             with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
             self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_guard_delete_and_non_boolean_values_revoke(self):
+        for statement in ("delete from global_settings where key='screen_guard_enabled'",
+                          "update global_settings set value='\"true\"' where key='screen_guard_enabled'",
+                          "update global_settings set value='null' where key='screen_guard_enabled'"):
+            with self.subTest(statement=statement):
+                self.setUp()
+                with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
+                with self.connect() as c: c.execute(statement)
+                with self.connect() as c:
+                    with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+                    self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_explicit_role_revokes_override_supabase_default_privileges(self):
+        with self.connect() as c:
+            for role in ('anon','authenticated'):
+                for table in ('spectator_grants','spectator_attempts','spectator_revocations'):
+                    for permission in ('SELECT','INSERT','UPDATE','DELETE'):
+                        self.assertFalse(c.execute('select has_table_privilege(%s,%s,%s) allowed',
+                                                   (role,'public.'+table,permission)).fetchone()['allowed'])
+
+    def test_migration099_lock_timeout_prevents_indefinite_queueing(self):
+        from psycopg.errors import LockNotAvailable
+        with self.connect() as held:
+            held.execute('lock table reservations in access share mode')
+            with self.assertRaises(LockNotAvailable):
+                with self.connect() as c:
+                    c.execute("set local statement_timeout='5s'")
+                    c.execute((ROOT/'backend/migrations/099_spectator_preference.sql').read_text(encoding='utf-8'))
 
     def test_independent_connections_validate_and_optout_revokes(self):
         with self.connect() as c: token, grant = authority.issue(c,self.viewer,self.queue)
@@ -221,11 +255,13 @@ class Database(unittest.TestCase):
         with patch.object(play,'tx',qa_tx):
             client=TestClient(app)
             attempt=uuid4()
-            response=client.post(f'/reservations/{self.queue}/spectator-token',json={'attempt_id':str(attempt)})
+            with patch('app.services.spectators.REVIEW_APPROVED',False):
+                response=client.post(f'/reservations/{self.queue}/spectator-token',json={'attempt_id':str(attempt)})
             self.assertEqual(response.status_code,403)
             self.assertEqual(response.json()['code'],'privacy_not_proven')
             for action,body in [('spectator-offer',{'type':'offer','sdp':'synthetic'}),('spectator-renew',{})]:
-                response=client.post(f'/reservations/{self.queue}/{action}',json=body)
+                with patch('app.services.spectators.REVIEW_APPROVED',False):
+                    response=client.post(f'/reservations/{self.queue}/{action}',json=body)
                 self.assertEqual(response.status_code,403)
             with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue,attempt)
             response=client.post(f'/reservations/{self.queue}/spectator-close',json={'attempt_id':str(attempt)})

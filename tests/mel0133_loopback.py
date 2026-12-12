@@ -87,8 +87,9 @@ async def scenario(players, spectators, seconds):
                 await pc.setLocalDescription(await pc.createOffer())
                 answer = await hub.answer((str(index % players), 'synthetic', 1, str(index)),
                     {'type': 'offer', 'sdp': pc.localDescription.sdp}, SyntheticSource(),
-                    lambda: not stop.is_set(), lease_seconds=10)
+                    lambda: not stop.is_set(), lease_seconds=2)
                 await pc.setRemoteDescription(RTCSessionDescription(**answer))
+                hub.renew((str(index % players),'synthetic',1,str(index)),2)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=seconds)
             except asyncio.TimeoutError: pass

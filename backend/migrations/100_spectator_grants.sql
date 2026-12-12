@@ -1,3 +1,4 @@
+set local lock_timeout = '3s';
 -- MEL-0133: durable authority, independent from player input credentials.
 -- Written only: production application requires separate owner authorization.
 create table public.spectator_attempts (
@@ -91,3 +92,12 @@ alter table public.spectator_grants enable row level security;
 alter table public.spectator_attempts enable row level security;
 alter table public.spectator_revocations enable row level security;
 revoke all on public.spectator_grants, public.spectator_revocations, public.spectator_attempts from public;
+do $$
+declare role_name text;
+begin
+    foreach role_name in array array['anon','authenticated'] loop
+        if exists (select 1 from pg_roles where rolname=role_name) then
+            execute format('revoke all on table public.spectator_grants, public.spectator_revocations, public.spectator_attempts from %I',role_name);
+        end if;
+    end loop;
+end $$;

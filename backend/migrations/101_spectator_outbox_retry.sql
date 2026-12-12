@@ -1,3 +1,4 @@
+set local lock_timeout = '3s';
 -- MEL-0133 A3: retry schedule and short claims, never network under a row lock.
 alter table public.spectator_revocations
     add column attempts integer not null default 0 check (attempts>=0),

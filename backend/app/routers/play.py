@@ -435,7 +435,7 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                            eligible=r['status'] == 'confirmed' and r['mode'] == 'queue'),
                            'broadcast_allowed': r['spectator_broadcast_allowed'],
                            'configured': get_settings(conn)['spectator_mode_enabled'] is True}
-        if not v['can_join'] and v['spectator']['configured']:
+        if spectators.REVIEW_APPROVED and not v['can_join'] and v['spectator']['configured']:
             from ..services.spectator_authority import eligible
             try:
                 source, _ = eligible(conn, p.user_id, rid)

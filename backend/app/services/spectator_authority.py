@@ -125,7 +125,8 @@ def before_prepare(conn, console_id):
 
 
 def metrics(conn):
+    from .spectators import REVIEW_APPROVED
     row=conn.execute('''select count(*) filter (where revoked_at is null and expires_at>clock_timestamp()) active,
         count(*) filter (where revoked_at is not null) revoked from spectator_grants''').fetchone()
     pending=conn.execute('select count(*) n from spectator_revocations where delivered_at is null').fetchone()['n']
-    return {**row, 'pending_revocations':pending, 'production_block':'privacy_not_proven'}
+    return {**row, 'pending_revocations':pending, 'production_block':None if REVIEW_APPROVED else 'privacy_not_proven'}

@@ -134,9 +134,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
 
     @app.post('/v1/spectators/{console_id}/{action}')
     async def spectator_command(console_id: str, action: str, request: Request):
-        import time
-        import math
-        from .spectators import REVIEW_APPROVED, ExistingVideoSource
+        from .spectators import REVIEW_APPROVED, ExistingVideoSource, lease_seconds
         if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
             return _error(401, 'unauthorized', 'Credencial inválida.')
         if action not in ('offer', 'renew', 'close'):
@@ -158,12 +156,10 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if not REVIEW_APPROVED:
             return _error(403, 'privacy_not_proven', 'Transmissão privada aguardando revisão independente.')
         try:
-            generation, until = body['generation'], body['lease_until']
-            if type(generation) is not int or generation < 0 or type(until) not in (int,float) or not math.isfinite(until):
+            generation = body['generation']
+            if type(generation) is not int or generation < 0:
                 raise ValueError()
-            seconds = until-time.time()
-            if not 0 < seconds <= 2:
-                raise ValueError()
+            seconds = lease_seconds(body['lease_ms'])
             binding = (physical, sid, generation, grant_id)
             r = existing_rt(console_id, body)  # Never rt(): cannot start Remote Play.
             if r is None or r.session_id != sid or not r.streaming:

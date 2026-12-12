@@ -38,7 +38,7 @@ export default function SpectatorPreference({ reservationId, allowed, onSaved, o
       <p>Telas sensíveis não são conteúdo autorizado para a fila. A proteção de tela precisa estar ligada:
         ao detectar troca de perfil, menu do sistema, notificação ou chat, buscamos cortar o vídeo
         e exibir a transmissão cadastrada. A detecção tem limites e pode falhar ou demorar;
-        não há garantia de identificar toda tela sensível. O recurso permanece bloqueado para validação.</p>
+        não há garantia de identificar toda tela sensível. Sem proteção válida, a fila recebe a transmissão cadastrada.</p>
       <p>Registramos e mantemos identificadores, datas e resultados de tentativas de espectadores para segurança.
         Não gravamos o vídeo. O prazo de retenção desses registros e os termos de uso estão em validação
         e precisam ser definidos antes da liberação.</p>

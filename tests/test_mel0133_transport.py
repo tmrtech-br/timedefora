@@ -60,7 +60,8 @@ class Transport(unittest.TestCase):
             consumer.return_value.join.assert_called_once_with(timeout=1)
 
     def test_closed_review_gate_keeps_revocation_thread_idle(self):
-        with patch.object(spectator_transport,'flush_revocations',side_effect=AssertionError('Unexpected network')):
+        with patch('app.services.spectators.REVIEW_APPROVED',False), \
+             patch.object(spectator_transport,'flush_revocations',side_effect=AssertionError('Unexpected network')):
             spectator_transport.RevocationWorker().run()
     def test_revoked_during_offer_or_renew_closes_exact_peer_after_transaction(self):
         for operation in ('offer','renew'):
@@ -76,6 +77,9 @@ class Transport(unittest.TestCase):
                 def network(ref,action,payload):
                     self.assertFalse(active[0], 'Network must not hold DB locks')
                     self.assertEqual(payload['grant_id'],'peer')
+                    if action in ('offer','renew'):
+                        self.assertEqual(payload['lease_ms'],2000)
+                        self.assertNotIn('lease_until',payload)
                     return {'answer':{'type':'answer','sdp':'synthetic'}}
                 adapter.spectator_call.side_effect=network
                 with patch('app.core.db.tx',transaction), \
@@ -88,7 +92,8 @@ class Transport(unittest.TestCase):
                 self.assertEqual([c.args[1] for c in adapter.spectator_call.call_args_list],[operation,'close'])
 
     def test_review_gate_does_not_dispatch_outbox(self):
-        with patch('app.core.db.tx',side_effect=AssertionError('Unexpected DB access')):
+        with patch('app.services.spectators.REVIEW_APPROVED',False), \
+             patch('app.core.db.tx',side_effect=AssertionError('Unexpected DB access')):
             self.assertEqual(spectator_transport.flush_revocations(),0)
 
 

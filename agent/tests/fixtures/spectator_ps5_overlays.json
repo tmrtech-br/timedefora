@@ -5,5 +5,19 @@
   {"name":"chat_left_en","region":"chat_left","lines":["Party chat","Send message"],"blocked":true},
   {"name":"ps5_control_center","region":"chat_right","lines":["Central de controle","Alternar usuário"],"blocked":true},
   {"name":"game_hud","region":"banner","lines":["Objetivo: capture o ponto","120 XP"],"blocked":false},
-  {"name":"empty_banner","region":"banner","lines":[],"blocked":false}
+  {"name":"empty_banner","region":"banner","lines":[],"blocked":false},
+  {"name":"trophy_pt","region":"banner","lines":["Troféu conquistado"],"blocked":true},
+  {"name":"trophy_en","region":"banner","lines":["Trophy earned"],"blocked":true},
+  {"name":"invite_pt","region":"banner","lines":["Convite para jogar"],"blocked":true},
+  {"name":"invite_en","region":"banner","lines":["Game invitation"],"blocked":true},
+  {"name":"friend_pt","region":"banner","lines":["Seu amigo está online"],"blocked":true},
+  {"name":"friend_en","region":"banner","lines":["Your friend is online"],"blocked":true},
+  {"name":"recording_pt","region":"banner","lines":["Gravação iniciada"],"blocked":true},
+  {"name":"capture_en","region":"banner","lines":["Screenshot saved"],"blocked":true},
+  {"name":"download_pt","region":"banner","lines":["Download concluído"],"blocked":true},
+  {"name":"update_pt","region":"banner","lines":["Atualização instalada"],"blocked":true},
+  {"name":"update_en","region":"banner","lines":["Update installed"],"blocked":true},
+  {"name":"battery_pt","region":"banner","lines":["Bateria do controle baixa"],"blocked":true},
+  {"name":"battery_en","region":"banner","lines":["Controller battery low"],"blocked":true},
+  {"name":"psn_identifier","region":"chat_right","lines":["ID PSN: usuario_sintetico"],"blocked":true}
 ]

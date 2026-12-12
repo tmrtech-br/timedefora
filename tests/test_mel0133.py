@@ -24,9 +24,17 @@ class Authorization(unittest.TestCase):
         self.registry = SpectatorRegistry(clock=lambda: self.now)
         self.binding = Binding('user', 'queue', 'console', 'session', 1)
 
-    def test_production_cannot_enable_even_with_all_flags(self):
-        self.assertFalse(effective_enabled(True, True, production=True))
-        self.assertFalse(effective_enabled(True, True, production=False))
+    def test_release_policy_requires_both_flags(self):
+        from app.services.spectators import REVIEW_APPROVED
+        self.assertEqual(effective_enabled(True,True,production=True),REVIEW_APPROVED)
+        self.assertFalse(effective_enabled(False,True,production=False))
+        self.assertFalse(effective_enabled(True,False,production=False))
+
+    def test_repository_release_gates_match_owner(self):
+        from app.services.spectators import REVIEW_APPROVED as backend_gate
+        from consoleagent.spectators import REVIEW_APPROVED as agent_gate
+        self.assertFalse(backend_gate)
+        self.assertFalse(agent_gate)
 
     def test_no_consent_no_grant(self):
         with self.assertRaises(Denied):
@@ -219,6 +227,7 @@ class Media(unittest.IsolatedAsyncioTestCase):
                 lambda: allowed[index])
             from aiortc import RTCSessionDescription
             await pc.setRemoteDescription(RTCSessionDescription(**answer))
+            hub.renew(('console','session',1,str(index)),2)
         try:
             await connect(0)
             await connect(1)
