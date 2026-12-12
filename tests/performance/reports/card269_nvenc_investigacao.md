@@ -30,6 +30,25 @@ ganho demonstrado nem validação real para justificar a mudança.
 Não foi adicionado opt-in para subir esse level. Testes de contexto 720p60
 landscape/portrait falharam antes da restauração e passaram após ela.
 
+## Revisão R3 — teste completo do fallback
+
+Adicionada cobertura parametrizada para 4K30 e 1080p120 (fora da tabela), mais
+1080p60 (bloqueio R1), atravessando os métodos reais `_encode_frame`, `_open` e
+`_open_hardware`. Só o contexto externo de codec e packetização são simulados:
+nenhum contexto NVENC é criado, apenas libx264 simulado. Os testes verificam
+ausência de exceção externa, warning com classe/resolução/FPS/fallback,
+encoder efetivo de software e primeiro quadro IDR. Não alegam suporte real
+de software a esses modos nem validam seu SPS; erros reais de software continuam
+propagando conforme teste já existente. O fallback fora da tabela já funcionava,
+portanto R3 acrescenta cobertura sem mudança de lógica nem vermelho artificial.
+
+Validação desta revisão: comando offline `python -I -B -m pytest -p
+no:cacheprovider -o pythonpath=agent agent/tests/test_nvenc_levels.py
+agent/tests/test_encoder_framerate.py` usando o ambiente agent-win313.
+Resultado: 20 testes aprovados em 1,49s; `git diff --check` sem erros.
+Nenhuma mudança no `except` nesta revisão. Rebase com #268 permanece pendente
+do merge, preservando `lease.software()` junto da mensagem contextual.
+
 ## Fatos observados
 
 - `HardwareH264._open_hardware` escolhia level somente por FPS: 3.1/3.2.

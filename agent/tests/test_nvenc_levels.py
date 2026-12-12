@@ -95,3 +95,34 @@ def test_qsv_options_unchanged(monkeypatch):
     encoder._open_hardware(SimpleNamespace(width=1280, height=720), 4_000_000)
     assert context.options['level'] == '32'
     assert context.options['preset'] == 'veryfast'
+
+
+@pytest.mark.parametrize('width,height,fps,error_class', [
+    (3840, 2160, 30, 'ValueError'),
+    (1920, 1080, 120, 'ValueError'),
+    (1920, 1080, 60, 'NVENCLevel42Disabled'),
+])
+def test_unsupported_mode_falls_back_visibly_without_escaping_error(
+        monkeypatch, caplog, width, height, fps, error_class):
+    # Exercise the real _encode_frame -> _open -> _open_hardware -> fallback
+    # chain; only the external codec context is mocked, never the decision.
+    software = SimpleNamespace(open=Mock(), encode=Mock(return_value=[b'encoded']))
+    create = Mock(return_value=software)
+    monkeypatch.setattr(ve.av, 'CodecContext', SimpleNamespace(create=create))
+    encoder = ve.HardwareH264(8000, None, 'nvenc')
+    monkeypatch.setattr(encoder, '_frame_rate', lambda: fps)
+    monkeypatch.setattr(encoder, '_split_bitstream', lambda data: iter([data]))
+    frame = SimpleNamespace(width=width, height=height,
+                            format=SimpleNamespace(name='yuv420p'))
+
+    assert list(encoder._encode_frame(frame, False)) == [b'encoded']
+    assert encoder.hardware is None
+    assert encoder.codec is software
+    create.assert_called_once_with('libx264', 'w')
+    software.open.assert_called_once()
+    software.encode.assert_called_once_with(frame)
+    assert frame.pict_type == ve.av.video.frame.PictureType.I
+    assert f'{width}x{height}' in caplog.text
+    assert f'{fps}fps' in caplog.text
+    assert error_class in caplog.text
+    assert 'fallback libx264' in caplog.text
