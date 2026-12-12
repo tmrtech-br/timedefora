@@ -119,6 +119,8 @@ def f3b_adapter(monkeypatch):
 def test_f3b_adapter_checks_real_agent_announcement(
         monkeypatch, f3b_adapter, agent_guard, api_guard, accepted):
     adapter_module, contract = f3b_adapter
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST',
+                       '{"http://127.0.0.1:8765":["127.0.0.1/32"]}')
     ref = contract.ConsoleRef(
         console_id='qa', platform_code='PS4', method='remote_play_direct',
         agent_endpoint='http://127.0.0.1:8765', agent_token='test-command',
@@ -128,13 +130,13 @@ def test_f3b_adapter_checks_real_agent_announcement(
     posts = []
     with agent_client(agent_guard) as client:
         # Substitui somente o transporte HTTP; GET e POST executam as rotas reais.
-        monkeypatch.setattr(adapter_module.httpx, 'get', client.get)
+        monkeypatch.setattr(adapter_module.endpoint_http, 'get', client.get)
 
         def post(url, **kwargs):
             posts.append(url)
             return client.post(url, **kwargs)
 
-        monkeypatch.setattr(adapter_module.httpx, 'post', post)
+        monkeypatch.setattr(adapter_module.endpoint_http, 'post', post)
         adapter = adapter_module.DirectRemotePlayAdapter()
         if accepted:
             result = adapter.health_check(ref)
