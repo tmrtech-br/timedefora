@@ -1,5 +1,40 @@
 # MEL-0133 — implementação e evidências por rodada
 
+## Correção do CI do PR 393 (12/12/2026)
+
+Tarefa `task_c7580e1926c8`, despacho `ctx_a8167242768d`, base `c42bbb9`.
+Logs lidos dos jobs `150722685771` e `150722685743`; ambas as falhas foram
+reproduzidas localmente antes da alteração.
+
+- `waiting_room`: reserva parcial sem `mode` ou coluna de preferência agora
+  deixa a funcionalidade opcional de espectador desligada, sem leitura extra de
+  settings/autoridade. Ausência de metadados **não concede** transmissão. O
+  comportamento de pausa/preparo e as asserções de BUG-0069 foram preservados;
+  novos asserts confirmam configured/broadcast_allowed/enabled False.
+- `test_migration_preserves_existing_overlaps`: a falha era do fixture que volta
+  às dependências de 061, não do caminho forward de migrations. Ele já removia
+  objetos aditivos 070/084/092, mas mantinha `spectator_console_changed` de 100
+  dependente da coluna a remover, e o FK dos grants para a identidade física.
+  O fixture agora retira o módulo aditivo de espectador **apenas dentro da
+  transação force_rollback do teste**, reexecuta 062 e mantém as verificações de
+  reservas/sobreposições. Novos asserts após rollback provam que tabela e trigger
+  modernos foram restaurados. Não foi removida restrição de produção, alterada
+  migration antiga ou contornado checksum/migrator.
+
+Verde local, PostgreSQL descartável exclusivo `127.0.0.1:55439`:
+
+```
+pytest -q backend/unit_tests/test_bug0069.py                              # 8 passaram
+pytest -q backend/tests/test_physical_console.py backend/tests/test_mel0133_spectator.py
+                                                                       # 18 passaram
+```
+
+Gates autorizados True preservados. Nenhuma migration ou alteração em produção;
+nenhuma etiqueta/aprovação aplicada. O push na branch do PR dispara nova CI;
+resultado/link do run final consta no retorno do worker e em `gh pr checks 393`.
+
+---
+
 ## R3 — correções antes da liberação autorizada pelo owner (12/12/2026)
 
 Tarefa `task_f921c992bad6`, despacho `ctx_0735e3f47c95`, base `c9c00d7`.
