@@ -1,7 +1,7 @@
 'use client';
 import { cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import type { ApiError } from '@/lib/api';
+import { safeErrorMessage, type ApiError } from '@/lib/api';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { SystemAlert, InlineNotice, updateNoticeDialog, type NoticeKind } from './Toaster';
 
@@ -16,15 +16,17 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
 
 /** `inline`: informação que não pode sumir (destino de pagamento, bloqueio, erro de tela). Sem ela, é aviso flutuante. */
 export function Alert({ kind = 'info', children, dismissible = true, inline = false }: { kind?: NoticeKind; children: React.ReactNode; dismissible?: boolean; inline?: boolean }) {
-  if (inline) return <InlineNotice kind={kind}>{children}</InlineNotice>;
-  return <SystemAlert key={typeof children === 'string' ? `${kind}:${children}` : kind} kind={kind} dismissible={dismissible}>{children}</SystemAlert>;
+  const content = kind === 'error' && typeof children === 'string' ? safeErrorMessage(children) : children;
+  if (inline) return <InlineNotice kind={kind}>{content}</InlineNotice>;
+  return <SystemAlert key={typeof content === 'string' ? `${kind}:${content}` : kind} kind={kind} dismissible={dismissible}>{content}</SystemAlert>;
 }
 
 export function ErrorBox({ error, onRetry }: { error: ApiError | Error | null; onRetry?: () => void }) {
   if (!error) return null;
+  const message = safeErrorMessage(error);
   return (
-    <Alert key={error.message} kind="error" dismissible={!onRetry}>
-      <span>{error.message} {onRetry && <button className="btn sm" onClick={onRetry} style={{ marginLeft: 8 }}>Tentar novamente</button>}</span>
+    <Alert key={message} kind="error" dismissible={!onRetry}>
+      <span>{message} {onRetry && <button className="btn sm" onClick={onRetry} style={{ marginLeft: 8 }}>Tentar novamente</button>}</span>
     </Alert>
   );
 }
