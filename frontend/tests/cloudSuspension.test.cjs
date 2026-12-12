@@ -30,6 +30,7 @@ function loadConsolesModule({ useApiImpl }) {
     '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
     '@/app/configuracoes/settings.module.css': { default: {} },
     '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
+    '@/components/console-edit/ConsoleEditShell': {},
     react: {
       createContext: () => ({ Provider: () => null }),
       useContext: () => null,

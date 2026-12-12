@@ -109,7 +109,7 @@ for (const viewport of [
     await page.goto('/proprietario#cadastro');
     await page.getByRole('button', { name: 'Continuar cadastro' }).click();
 
-    const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+    const tabs = page.getByRole('navigation', { name: viewport.width < 901 ? 'Progresso do cadastro' : 'Etapas do cadastro' });
 
     await tabs.getByRole('button', { name: 'Dados do console' }).click();
     await expect(page.getByRole('heading', { name: '1. Dados do console' })).toBeVisible();

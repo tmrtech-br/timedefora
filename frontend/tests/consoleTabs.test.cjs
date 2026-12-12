@@ -33,6 +33,7 @@ const { consoleTabs } = load('components/admin/Consoles.tsx', {
   '@/components/DateFilter': { default: () => null },
   '@/app/configuracoes/settings.module.css': { default: {} },
   '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
+  '@/components/console-edit/ConsoleEditShell': {},
   react: {
     createContext: () => ({ Provider: () => null }),
     useContext: () => null,

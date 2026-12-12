@@ -29,7 +29,7 @@ for (const published of [false, true]) {
     });
     await page.goto('/proprietario#cadastro');
     await page.getByRole('button', { name: 'Continuar cadastro' }).click();
-    const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+    const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
     await expect(tabs.getByRole('button', { name: 'Teste', exact: false })).toHaveAttribute('aria-current', 'step');
     await expect(tabs.getByRole('button', { name: 'Detectar jogo' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Avançar', exact: true })).toBeDisabled();
@@ -155,7 +155,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await progress.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(review.getByText('Diagnóstico cancelado.', { exact: true })).toBeVisible();
 
-  await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Disponibilidade' }).click();
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Disponibilidade' }).click();
   await expect(page.getByRole('heading', { name: 'Calendário do dia' })).toBeVisible();
   await expect(page.locator('.owner-calendar .cal2-ev')).toContainText(window.title);
   await page.getByRole('button', { name: 'Próximo dia' }).click();
@@ -163,7 +163,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
   await review.getByRole('button', { name: 'Enviar para análise' }).click();
   expect(submittedHours).toBe(true);
-  await expect(page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: /Teste/ })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: /Teste/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
   await expect(page.getByText('Aguardando aprovação', { exact: true })).toBeVisible();
   reviewStatus = 'rejected';
@@ -176,7 +176,7 @@ test('proprietário acompanha as etapas do console, o diagnóstico e os período
   validated = true;
   await page.reload();
   await page.getByRole('button', { name: 'Continuar cadastro' }).click();
-  await page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
+  await page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Detectar jogo' }).click();
   await expect(page.getByText(/Jogos ocultos ao cliente por falta de reconhecimento aprovado: Jogo sem reconhecimento/)).toBeVisible();
   await expect(review.getByRole('button', { name: 'Publicar para aluguel' })).toBeEnabled();
   await review.getByRole('button', { name: 'Publicar para aluguel' }).click();
