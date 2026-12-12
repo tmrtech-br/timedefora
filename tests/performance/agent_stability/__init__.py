@@ -11,6 +11,7 @@ from agent_stability.guards import (
     assert_stability_opt_in,
     build_blocked_long_stages_matrix,
     check_host_readiness_for_stability,
+    sanitize_host_guard_reason,
 )
 from agent_stability.runner import (
     DEFAULT_JSON_REPORT_NAME,
@@ -56,5 +57,6 @@ __all__ = [
     "run_five_session_rotation_scenario",
     "run_stability_suite",
     "run_stuck_close_failure_scenario",
+    "sanitize_host_guard_reason",
     "validate_stability_report",
 ]

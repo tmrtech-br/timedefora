@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import platform
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from agent_stability.guards import (  # noqa: E402
     assert_long_stage_authorized,
     build_blocked_long_stages_matrix,
     check_host_readiness_for_stability,
+    sanitize_host_guard_reason,
 )
 from agent_stability.scenarios import (  # noqa: E402
     run_controlled_loopback_5sessions,
@@ -243,6 +245,9 @@ def validate_stability_report(report: dict[str, Any]) -> list[str]:
 
     if not report.get("trello_comment_ready"):
         violations.append("Comentário pronto para o Trello ausente.")
+    serialized = json.dumps(report, ensure_ascii=False)
+    if re.search(r"\bpid=\d+\b", serialized, re.IGNORECASE):
+        violations.append("Relatório contém PID numérico de processo do host sem anonimização.")
     return violations
 
 
@@ -280,7 +285,12 @@ def build_trello_comment(report: dict[str, Any]) -> str:
         f"- Isolamento de privacidade e áudio (5 sessões simultâneas + revogação + rotação): **{'PASSOU' if iso['passed'] else 'FALHOU'}** "
         "(0 cross-talk espectral entre 5 trilhas `ReceiverAudioTrack`, corte imediato em `guard_track`/`guard_transport`, 0 vazamento pós-rotação).",
         f"- Loopback controlado com guarda de host (`assert_host_ready_for_benchmark`): **{loopback['status']}**"
-        + (f" — `{loopback['blocked_reason']}` (correto: `ConsoleAgent` ativo no host; carga GPU/pesada não disparada)." if loopback["status"] == "BLOCKED" else "."),
+        + (
+            f" — `{sanitize_host_guard_reason(loopback['blocked_reason'])}` "
+            "(correto: guarda fail-closed detectou processo compatível com `ConsoleAgent` por nome/cmdline no host; carga GPU/pesada não disparada)."
+            if loopback["status"] == "BLOCKED"
+            else "."
+        ),
         "",
         "**2. Achados da auditoria somente leitura em `agent/consoleagent/` (para encaminhar ao Codex — produto não alterado):**",
     ]
@@ -548,7 +558,7 @@ async def run_stability_suite(
             "sessions_opened_total": 0,
             "reconnects_completed": 0,
             "passed": None,
-            "blocked_reason": str(exc),
+            "blocked_reason": sanitize_host_guard_reason(str(exc)),
             "violations": [],
             "reference_cycle_observation": None,
             "recovery": None,
@@ -575,7 +585,7 @@ async def run_stability_suite(
                 raise_on_blocked=False,
                 **(host_guard_kwargs or {}),
             )
-            reason = (
+            reason = sanitize_host_guard_reason(
                 "PERF_QA_OPT_IN=1 ausente"
                 + (f"; além disso host bloqueado: {host_probe['reason']}" if not host_probe["ready"] else ".")
             )

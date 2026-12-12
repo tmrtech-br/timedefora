@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -26,6 +27,14 @@ ABSOLUTE_MAX_ROTATION_CYCLES = 100
 LONG_STAGE_AUTH_ENV = "PERF_STABILITY_LONG_AUTH"
 PHYSICAL_BENCH_AUTH_ENV = "PERF_STABILITY_PHYSICAL_BENCH_AUTH"
 BLOCKED_LONG_STAGE_STATUS = "BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA"
+_PID_PATTERN = re.compile(r"\bpid=\d+\b", re.IGNORECASE)
+
+
+def sanitize_host_guard_reason(reason: str | None) -> str | None:
+    """Anonymize host-specific numeric PIDs (e.g. pid=16064) before logging or persisting reports."""
+    if reason is None:
+        return None
+    return _PID_PATTERN.sub("pid=<anonimizado>", reason)
 
 STABILITY_QA_DISCLAIMER = (
     "Validação automatizada de QA isolado (offline/unitário e, quando o host estiver livre, "
@@ -174,12 +183,13 @@ def check_host_readiness_for_stability(
         )
         return {"ready": True, "status": "READY", "reason": None, "snapshot": snap}
     except SafetyError as exc:
+        sanitized = sanitize_host_guard_reason(str(exc)) or str(exc)
         if raise_on_blocked:
-            raise
+            raise SafetyError(sanitized) from exc
         return {
             "ready": False,
             "status": "BLOCKED",
-            "reason": str(exc),
+            "reason": sanitized,
             "snapshot": None,
         }
 

@@ -19,6 +19,7 @@ import asyncio
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ from agent_stability import (  # noqa: E402
     run_five_session_rotation_scenario,
     run_stability_suite,
     run_stuck_close_failure_scenario,
+    sanitize_host_guard_reason,
     validate_stability_report,
 )
 from agent_stability import runner as stability_runner  # noqa: E402
@@ -448,6 +450,17 @@ def test_controlled_loopback_blocks_without_opt_in_or_when_consoleagent_active(
     assert blocked["status"] == "BLOCKED"
     assert blocked["gpu_load_executed"] is False
     assert "ConsoleAgent" in blocked["blocked_reason"]
+    assert "5555" not in blocked["blocked_reason"]
+    assert "pid=<anonimizado>" in blocked["blocked_reason"]
+
+
+def test_host_guard_reason_anonymizes_numeric_pid() -> None:
+    raw = "[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=16064, name='python.exe')."
+    sanitized = sanitize_host_guard_reason(raw)
+    assert sanitized is not None
+    assert "16064" not in sanitized
+    assert "pid=<anonimizado>" in sanitized
+    assert sanitize_host_guard_reason(None) is None
 
 
 def test_check_host_readiness_helper_returns_blocked_dict_without_raising() -> None:
@@ -526,12 +539,22 @@ def test_committed_stability_reports_pass_strict_validator() -> None:
     assert json_path.is_file(), f"Relatório JSON ausente: {json_path}"
     assert md_path.is_file(), f"Relatório Markdown ausente: {md_path}"
 
-    data = json.loads(json_path.read_text(encoding="utf-8"))
+    data_text = json_path.read_text(encoding="utf-8")
+    data = json.loads(data_text)
     assert validate_stability_report(data) == []
     assert data["automated_scenarios_passed"] is True
     assert data["consoleagent_readonly_audit"]["product_code_modified"] is False
+    assert re.search(r"\bpid=\d+\b", data_text, re.IGNORECASE) is None
+
+    # Governance validator must reject raw host PIDs in any report field
+    leaked_pid = copy.deepcopy(data)
+    leaked_pid["scenarios"]["controlled_loopback_5sessions"]["blocked_reason"] = (
+        "[BLOQUEADO POR SEGURANÇA] ConsoleAgent detectado (pid=16064, name='python.exe')."
+    )
+    assert any("PID" in v for v in validate_stability_report(leaked_pid))
 
     md_text = md_path.read_text(encoding="utf-8")
+    assert re.search(r"\bpid=\d+\b", md_text, re.IGNORECASE) is None
     assert BLOCKED_LONG_STAGE_STATUS in md_text
     assert "30min" in md_text and "2h" in md_text and "4h" in md_text
     assert "bancada_fisica_5_ps5" in md_text
