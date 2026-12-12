@@ -1,0 +1,3055 @@
+﻿{
+  "measurement_kind": "virtual_time_model",
+  "hardware_validated": false,
+  "resource_measurements": null,
+  "scenarios": {
+    "executor_slow": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "baseline": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": null
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "injected": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": {
+            "kind": "executor_slow",
+            "target": 0,
+            "at_ms": 400,
+            "duration_ms": 600
+          }
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 1,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 70,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "bystanders": [
+        {
+          "slot": 1,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 2,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 3,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 4,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        }
+      ],
+      "unaffected_sessions_unchanged": true
+    },
+    "failure": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "baseline": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": null
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "injected": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": {
+            "kind": "failure",
+            "target": 0,
+            "at_ms": 400,
+            "duration_ms": 600
+          }
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 1,
+            "injections": 1,
+            "frames": 99,
+            "loss_pct": 1.0,
+            "latency_ms": {
+              "count": 99,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 199,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 99,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "bystanders": [
+        {
+          "slot": 1,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 2,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 3,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 4,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        }
+      ],
+      "unaffected_sessions_unchanged": true
+    },
+    "loop_block": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "baseline": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": null
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "injected": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": {
+            "kind": "loop_block",
+            "target": 0,
+            "at_ms": 400,
+            "duration_ms": 600
+          }
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 1,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 70,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 4.286,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 600.0
+            },
+            "executor_wait_ms": {
+              "count": 70,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 4.286,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 600.0
+            },
+            "executor_wait_ms": {
+              "count": 70,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 4.286,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 600.0
+            },
+            "executor_wait_ms": {
+              "count": 70,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 4.286,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 600.0
+            },
+            "executor_wait_ms": {
+              "count": 70,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "bystanders": [
+        {
+          "slot": 1,
+          "unchanged": false,
+          "delta_p99_ms": 186.0,
+          "freeze_count": 1,
+          "errors": 0,
+          "max_loop_lag_ms": 600.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 2,
+          "unchanged": false,
+          "delta_p99_ms": 186.0,
+          "freeze_count": 1,
+          "errors": 0,
+          "max_loop_lag_ms": 600.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 3,
+          "unchanged": false,
+          "delta_p99_ms": 186.0,
+          "freeze_count": 1,
+          "errors": 0,
+          "max_loop_lag_ms": 600.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 4,
+          "unchanged": false,
+          "delta_p99_ms": 186.0,
+          "freeze_count": 1,
+          "errors": 0,
+          "max_loop_lag_ms": 600.0,
+          "max_executor_wait_ms": 0.0
+        }
+      ],
+      "unaffected_sessions_unchanged": false
+    },
+    "reconnect": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "baseline": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": null
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "injected": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": {
+            "kind": "reconnect",
+            "target": 0,
+            "at_ms": 400,
+            "duration_ms": 600
+          }
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 2,
+            "errors": 0,
+            "injections": 1,
+            "frames": 69,
+            "loss_pct": 31.0,
+            "latency_ms": {
+              "count": 69,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 69,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 640.0,
+              "total_freeze_ms": 640.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 640.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "bystanders": [
+        {
+          "slot": 1,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 2,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 3,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 4,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        }
+      ],
+      "unaffected_sessions_unchanged": true
+    },
+    "slow": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "baseline": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": null
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "injected": {
+        "measurement_kind": "virtual_time_model",
+        "hardware_validated": false,
+        "resource_measurements": null,
+        "parameters": {
+          "window_ms": 2000,
+          "period_ms": 20,
+          "executor_workers": 5,
+          "injection": {
+            "kind": "slow",
+            "target": 0,
+            "at_ms": 400,
+            "duration_ms": 600
+          }
+        },
+        "sessions": [
+          {
+            "slot": 0,
+            "generation": 1,
+            "errors": 0,
+            "injections": 1,
+            "frames": 70,
+            "loss_pct": 30.0,
+            "latency_ms": {
+              "count": 70,
+              "min": 1.0,
+              "mean": 9.571,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 187.0,
+              "max": 601.0
+            },
+            "loop_lag_ms": {
+              "count": 140,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 69,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 1,
+              "max_freeze_ms": 620.0,
+              "total_freeze_ms": 620.0,
+              "events": [
+                {
+                  "kind": "inter_frame_freeze",
+                  "start_offset_s": 0.381,
+                  "duration_ms": 620.0
+                }
+              ]
+            }
+          },
+          {
+            "slot": 1,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 2,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 3,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          },
+          {
+            "slot": 4,
+            "generation": 1,
+            "errors": 0,
+            "injections": 0,
+            "frames": 100,
+            "loss_pct": 0.0,
+            "latency_ms": {
+              "count": 100,
+              "min": 1.0,
+              "mean": 1.0,
+              "p50": 1.0,
+              "p95": 1.0,
+              "p99": 1.0,
+              "max": 1.0
+            },
+            "loop_lag_ms": {
+              "count": 200,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "executor_wait_ms": {
+              "count": 100,
+              "min": 0.0,
+              "mean": 0.0,
+              "p50": 0.0,
+              "p95": 0.0,
+              "p99": 0.0,
+              "max": 0.0
+            },
+            "freezes": {
+              "threshold_ms": 500.0,
+              "count": 0,
+              "max_freeze_ms": 0.0,
+              "total_freeze_ms": 0,
+              "events": []
+            }
+          }
+        ]
+      },
+      "bystanders": [
+        {
+          "slot": 1,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 2,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 3,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        },
+        {
+          "slot": 4,
+          "unchanged": true,
+          "delta_p99_ms": 0.0,
+          "freeze_count": 0,
+          "errors": 0,
+          "max_loop_lag_ms": 0.0,
+          "max_executor_wait_ms": 0.0
+        }
+      ],
+      "unaffected_sessions_unchanged": true
+    }
+  },
+  "saturated_executor": {
+    "measurement_kind": "virtual_time_model",
+    "hardware_validated": false,
+    "resource_measurements": null,
+    "baseline": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "parameters": {
+        "window_ms": 2000,
+        "period_ms": 20,
+        "executor_workers": 1,
+        "injection": null
+      },
+      "sessions": [
+        {
+          "slot": 0,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 100,
+          "loss_pct": 0.0,
+          "latency_ms": {
+            "count": 100,
+            "min": 1.0,
+            "mean": 1.0,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 1.0,
+            "max": 1.0
+          },
+          "loop_lag_ms": {
+            "count": 200,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 100,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 0,
+            "max_freeze_ms": 0.0,
+            "total_freeze_ms": 0,
+            "events": []
+          }
+        },
+        {
+          "slot": 1,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 100,
+          "loss_pct": 0.0,
+          "latency_ms": {
+            "count": 100,
+            "min": 2.0,
+            "mean": 2.0,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 2.0,
+            "max": 2.0
+          },
+          "loop_lag_ms": {
+            "count": 200,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 100,
+            "min": 1.0,
+            "mean": 1.0,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 1.0,
+            "max": 1.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 0,
+            "max_freeze_ms": 0.0,
+            "total_freeze_ms": 0,
+            "events": []
+          }
+        },
+        {
+          "slot": 2,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 100,
+          "loss_pct": 0.0,
+          "latency_ms": {
+            "count": 100,
+            "min": 3.0,
+            "mean": 3.0,
+            "p50": 3.0,
+            "p95": 3.0,
+            "p99": 3.0,
+            "max": 3.0
+          },
+          "loop_lag_ms": {
+            "count": 200,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 100,
+            "min": 2.0,
+            "mean": 2.0,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 2.0,
+            "max": 2.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 0,
+            "max_freeze_ms": 0.0,
+            "total_freeze_ms": 0,
+            "events": []
+          }
+        },
+        {
+          "slot": 3,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 100,
+          "loss_pct": 0.0,
+          "latency_ms": {
+            "count": 100,
+            "min": 4.0,
+            "mean": 4.0,
+            "p50": 4.0,
+            "p95": 4.0,
+            "p99": 4.0,
+            "max": 4.0
+          },
+          "loop_lag_ms": {
+            "count": 200,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 100,
+            "min": 3.0,
+            "mean": 3.0,
+            "p50": 3.0,
+            "p95": 3.0,
+            "p99": 3.0,
+            "max": 3.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 0,
+            "max_freeze_ms": 0.0,
+            "total_freeze_ms": 0,
+            "events": []
+          }
+        },
+        {
+          "slot": 4,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 100,
+          "loss_pct": 0.0,
+          "latency_ms": {
+            "count": 100,
+            "min": 5.0,
+            "mean": 5.0,
+            "p50": 5.0,
+            "p95": 5.0,
+            "p99": 5.0,
+            "max": 5.0
+          },
+          "loop_lag_ms": {
+            "count": 200,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 100,
+            "min": 4.0,
+            "mean": 4.0,
+            "p50": 4.0,
+            "p95": 4.0,
+            "p99": 4.0,
+            "max": 4.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 0,
+            "max_freeze_ms": 0.0,
+            "total_freeze_ms": 0,
+            "events": []
+          }
+        }
+      ]
+    },
+    "injected": {
+      "measurement_kind": "virtual_time_model",
+      "hardware_validated": false,
+      "resource_measurements": null,
+      "parameters": {
+        "window_ms": 2000,
+        "period_ms": 20,
+        "executor_workers": 1,
+        "injection": {
+          "kind": "executor_slow",
+          "target": 0,
+          "at_ms": 400,
+          "duration_ms": 600
+        }
+      },
+      "sessions": [
+        {
+          "slot": 0,
+          "generation": 1,
+          "errors": 0,
+          "injections": 1,
+          "frames": 70,
+          "loss_pct": 30.0,
+          "latency_ms": {
+            "count": 70,
+            "min": 1.0,
+            "mean": 9.571,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 187.0,
+            "max": 601.0
+          },
+          "loop_lag_ms": {
+            "count": 140,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 70,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 1,
+            "max_freeze_ms": 620.0,
+            "total_freeze_ms": 620.0,
+            "events": [
+              {
+                "kind": "inter_frame_freeze",
+                "start_offset_s": 0.381,
+                "duration_ms": 620.0
+              }
+            ]
+          }
+        },
+        {
+          "slot": 1,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 70,
+          "loss_pct": 30.0,
+          "latency_ms": {
+            "count": 70,
+            "min": 2.0,
+            "mean": 10.571,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 188.0,
+            "max": 602.0
+          },
+          "loop_lag_ms": {
+            "count": 140,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 70,
+            "min": 1.0,
+            "mean": 9.571,
+            "p50": 1.0,
+            "p95": 1.0,
+            "p99": 187.0,
+            "max": 601.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 1,
+            "max_freeze_ms": 620.0,
+            "total_freeze_ms": 620.0,
+            "events": [
+              {
+                "kind": "inter_frame_freeze",
+                "start_offset_s": 0.382,
+                "duration_ms": 620.0
+              }
+            ]
+          }
+        },
+        {
+          "slot": 2,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 70,
+          "loss_pct": 30.0,
+          "latency_ms": {
+            "count": 70,
+            "min": 3.0,
+            "mean": 11.571,
+            "p50": 3.0,
+            "p95": 3.0,
+            "p99": 189.0,
+            "max": 603.0
+          },
+          "loop_lag_ms": {
+            "count": 140,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 70,
+            "min": 2.0,
+            "mean": 10.571,
+            "p50": 2.0,
+            "p95": 2.0,
+            "p99": 188.0,
+            "max": 602.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 1,
+            "max_freeze_ms": 620.0,
+            "total_freeze_ms": 620.0,
+            "events": [
+              {
+                "kind": "inter_frame_freeze",
+                "start_offset_s": 0.383,
+                "duration_ms": 620.0
+              }
+            ]
+          }
+        },
+        {
+          "slot": 3,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 70,
+          "loss_pct": 30.0,
+          "latency_ms": {
+            "count": 70,
+            "min": 4.0,
+            "mean": 12.571,
+            "p50": 4.0,
+            "p95": 4.0,
+            "p99": 190.0,
+            "max": 604.0
+          },
+          "loop_lag_ms": {
+            "count": 140,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 70,
+            "min": 3.0,
+            "mean": 11.571,
+            "p50": 3.0,
+            "p95": 3.0,
+            "p99": 189.0,
+            "max": 603.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 1,
+            "max_freeze_ms": 620.0,
+            "total_freeze_ms": 620.0,
+            "events": [
+              {
+                "kind": "inter_frame_freeze",
+                "start_offset_s": 0.384,
+                "duration_ms": 620.0
+              }
+            ]
+          }
+        },
+        {
+          "slot": 4,
+          "generation": 1,
+          "errors": 0,
+          "injections": 0,
+          "frames": 70,
+          "loss_pct": 30.0,
+          "latency_ms": {
+            "count": 70,
+            "min": 5.0,
+            "mean": 13.571,
+            "p50": 5.0,
+            "p95": 5.0,
+            "p99": 191.0,
+            "max": 605.0
+          },
+          "loop_lag_ms": {
+            "count": 140,
+            "min": 0.0,
+            "mean": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0
+          },
+          "executor_wait_ms": {
+            "count": 70,
+            "min": 4.0,
+            "mean": 12.571,
+            "p50": 4.0,
+            "p95": 4.0,
+            "p99": 190.0,
+            "max": 604.0
+          },
+          "freezes": {
+            "threshold_ms": 500.0,
+            "count": 1,
+            "max_freeze_ms": 620.0,
+            "total_freeze_ms": 620.0,
+            "events": [
+              {
+                "kind": "inter_frame_freeze",
+                "start_offset_s": 0.385,
+                "duration_ms": 620.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "bystanders": [
+      {
+        "slot": 1,
+        "unchanged": false,
+        "delta_p99_ms": 186.0,
+        "freeze_count": 1,
+        "errors": 0,
+        "max_loop_lag_ms": 0.0,
+        "max_executor_wait_ms": 601.0
+      },
+      {
+        "slot": 2,
+        "unchanged": false,
+        "delta_p99_ms": 186.0,
+        "freeze_count": 1,
+        "errors": 0,
+        "max_loop_lag_ms": 0.0,
+        "max_executor_wait_ms": 602.0
+      },
+      {
+        "slot": 3,
+        "unchanged": false,
+        "delta_p99_ms": 186.0,
+        "freeze_count": 1,
+        "errors": 0,
+        "max_loop_lag_ms": 0.0,
+        "max_executor_wait_ms": 603.0
+      },
+      {
+        "slot": 4,
+        "unchanged": false,
+        "delta_p99_ms": 186.0,
+        "freeze_count": 1,
+        "errors": 0,
+        "max_loop_lag_ms": 0.0,
+        "max_executor_wait_ms": 604.0
+      }
+    ],
+    "unaffected_sessions_unchanged": false
+  }
+}
