@@ -106,3 +106,53 @@ async def test_successful_disposal_keeps_peer_and_lease_until_original_close_fin
     lease.release.assert_called_once()
     pc.close.assert_awaited_once()
     transport.stop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure_type', [OSError, asyncio.CancelledError])
+async def test_peer_failure_after_disposal_is_terminal_without_retry(deadline, caplog, failure_type):
+    hub = WebRtcHub()
+    released = asyncio.Event()
+
+    async def close():
+        await released.wait()
+        raise failure_type('detalhe privado simulado')
+
+    transport = Mock(stop=AsyncMock(), transport=Mock(stop=AsyncMock()))
+    pc = Mock(close=AsyncMock(side_effect=close), sctp=None)
+    pc.getTransceivers.return_value = [SimpleNamespace(
+        sender=SimpleNamespace(transport=transport), receiver=SimpleNamespace(transport=transport))]
+    lease = Mock()
+    entry = dict(session_id='s', pc=pc, video=None, audio=None, resource_lease=lease)
+    hub.peers['peer-r1'] = entry
+    try:
+        with pytest.raises(TimeoutError):
+            await hub.confirm_closed('peer-r1')
+        assert entry['transport_disposal'].done()
+        assert entry['transport_disposal'].exception() is None
+        original, closing = entry['peer_close_task'], entry['closing_task']
+        assert not original.done()
+        released.set()
+        with pytest.raises(failure_type):
+            await hub.confirm_closed('peer-r1')
+        assert entry['peer_close_terminal'] is True
+        for _ in range(3):
+            with pytest.raises(RuntimeError, match='peer.*terminal'):
+                await hub.confirm_closed('peer-r1')
+        assert entry['closing_task'] is closing
+        assert entry['peer_close_task'] is original
+        assert entry in hub._closing['peer-r1']
+        assert original.cancelled() is (failure_type is asyncio.CancelledError)
+        lease.release.assert_not_called()
+        pc.close.assert_awaited_once()
+        transport.stop.assert_awaited_once()
+        transport.transport.stop.assert_awaited_once()
+        errors = [r for r in caplog.records if r.levelname == 'ERROR']
+        assert len(errors) == 1
+        assert 'card=291' in errors[0].getMessage()
+        assert 'peer=peer-r1' in errors[0].getMessage()
+        assert f'motivo={failure_type.__name__}' in errors[0].getMessage()
+        assert 'detalhe privado' not in errors[0].getMessage()
+    finally:
+        released.set()
+        await asyncio.gather(entry['closing_task'], entry['peer_close_task'], return_exceptions=True)

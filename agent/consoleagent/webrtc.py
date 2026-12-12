@@ -935,6 +935,8 @@ class WebRtcHub:
 
     def _close_peer(self, console_id, entry):
         async def close():
+            if entry.get('peer_close_terminal'):
+                raise RuntimeError('Fechamento WebRTC: peer em estado terminal; recursos preservados.')
             if entry.get('transport_disposal_terminal'):
                 raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
             peer_task = entry.get('peer_close_task')
@@ -968,7 +970,18 @@ class WebRtcHub:
                 raise
             # Descartar transportes nao conclui o close do peer nem o encoder.
             # Conserva _closing e o Future original ate a conclusao real.
-            await asyncio.shield(peer_task)
+            try:
+                await asyncio.shield(peer_task)
+            except (Exception, asyncio.CancelledError):
+                # Cancelamento do chamador nao e falha do peer protegido.
+                # Nao repetir close apos descarte: preserve recursos e exponha
+                # a falha final sem recriar tasks a cada confirmacao.
+                if peer_task.done() and (peer_task.cancelled() or peer_task.exception() is not None):
+                    entry['peer_close_terminal'] = True
+                    reason = 'CancelledError' if peer_task.cancelled() else type(peer_task.exception()).__name__
+                    log.error('WebRTC card=291 peer=%s motivo=%s estado=peer_close_terminal '
+                              'resources_retained=true', console_id[:8], reason)
+                raise
 
         async def dispose():
             pc = entry['pc']
@@ -1024,13 +1037,16 @@ class WebRtcHub:
         for entry in list(self._closing.get(console_id, [])):
             if session_id and entry['session_id'] != session_id:
                 continue
+            if entry.get('peer_close_terminal'):
+                raise RuntimeError('Fechamento WebRTC: peer em estado terminal; recursos preservados.')
             if entry.get('transport_disposal_terminal'):
                 raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
             task = entry['closing_task']
             try:
                 await asyncio.wait_for(asyncio.shield(task), 20)
             except (Exception, asyncio.CancelledError):
-                if task.done() and not entry.get('transport_disposal_terminal'):
+                if (task.done() and not entry.get('transport_disposal_terminal')
+                        and not entry.get('peer_close_terminal')):
                     # A tentativa seguinte reaproveita o mesmo peer, sem perder sockets pendentes.
                     entry['closing_task'] = self._close_peer(console_id, entry)
                 raise
