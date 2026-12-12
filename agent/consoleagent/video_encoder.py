@@ -1,5 +1,6 @@
 """Adaptação por sender para as implementações de vídeo do aiortc 1.17.0."""
 import logging
+import os
 import time
 from fractions import Fraction
 from inspect import signature
@@ -9,6 +10,25 @@ import av
 from aiortc.codecs import get_encoder, h264, vpx
 
 log = logging.getLogger(__name__)
+
+
+class NVENCLevel42Disabled(ValueError):
+    """Level 4.2 requires SDP and receiver validation before enabling NVENC."""
+
+
+def nvenc_level(width, height, fps, bitrate):
+    """H.264 Annex A frame/second and Baseline bitrate limits, up to 1080p60."""
+    macroblocks = ((width + 15) // 16) * ((height + 15) // 16)
+    for level, max_frame, max_second, max_bitrate in (
+        ('3.1', 3600, 108000, 14_000_000),
+        ('3.2', 5120, 216000, 20_000_000),
+        ('4.0', 8192, 245760, 20_000_000),
+        ('4.1', 8192, 245760, 50_000_000),
+        ('4.2', 8704, 522240, 50_000_000),
+    ):
+        if macroblocks <= max_frame and macroblocks * fps <= max_second and bitrate <= max_bitrate:
+            return level
+    raise ValueError('Frame rate, dimensions or bitrate exceed supported NVENC H.264 levels')
 
 
 class SessionBitrate:
@@ -100,6 +120,11 @@ class HardwareH264(PresetH264):
         super().__init__(max_kbps, preset or 'veryfast', limit_bitrate)
         self.hardware = hardware
         self._opened_at = 0.0
+        # Experimental, process opt-in; unset restores the existing p4 baseline.
+        self.nvenc_preset = os.environ.get('CONSOLEAGENT_NVENC_PRESET', 'p4')
+        if self.nvenc_preset not in {f'p{i}' for i in range(1, 8)}:
+            log.warning('CONSOLEAGENT_NVENC_PRESET invalido; mantendo p4.')
+            self.nvenc_preset = 'p4'
 
     def _needs_reset(self, frame, bitrate):
         if self.hardware and (frame.width, frame.height) == (self.codec.width, self.codec.height):
@@ -115,18 +140,23 @@ class HardwareH264(PresetH264):
         return super()._open(frame, bitrate)
 
     def _open_hardware(self, frame, bitrate):
+        level = None
+        if self.hardware == 'nvenc':
+            level = nvenc_level(frame.width, frame.height, self._frame_rate(), bitrate)
+            if level == '4.2':
+                raise NVENCLevel42Disabled('NVENC level 4.2 disabled pending SDP and receiver validation')
         context = av.CodecContext.create(f'h264_{self.hardware}', 'w')
         context.width, context.height = frame.width, frame.height
         context.bit_rate = bitrate
         context.pix_fmt = 'nv12'
         context.framerate = Fraction(self._frame_rate())
         context.time_base = 1 / context.framerate
-        fast = self._frame_rate() > 30          # 720p60 exige nível 3.2 (3.1 o NVENC recusa)
+        fast = self._frame_rate() > 30
         context.gop_size = 60
         context.max_b_frames = 0
         rb = str(bitrate)
         if self.hardware == 'nvenc':
-            context.options = {'profile': 'baseline', 'level': '3.2' if fast else '3.1', 'preset': 'p4', 'tune': 'ull',
+            context.options = {'profile': 'baseline', 'level': level, 'preset': self.nvenc_preset, 'tune': 'ull',
                                'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
                                'rc-lookahead': '0', 'delay': '0', 'maxrate': rb, 'bufsize': rb}
         else:
@@ -147,8 +177,8 @@ class HardwareH264(PresetH264):
             lease = getattr(self, 'resource_lease', None)
             if lease is not None:
                 lease.software()  # #268: reservar antes de abrir fallback; falha afeta só este sender.
-            log.warning('Encoder %s falhou (%s). Ativando fallback libx264 nesta sessão.',
-                        self.hardware, type(error).__name__)
+            log.warning('Encoder %s falhou (%s, %sx%s %sfps). Ativando fallback libx264 nesta sessão.',
+                        self.hardware, type(error).__name__, frame.width, frame.height, self._frame_rate())
             self.hardware = None
             self.reset()
             yield from super()._encode_frame(frame, True)

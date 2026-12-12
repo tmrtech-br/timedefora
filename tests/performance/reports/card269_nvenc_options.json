@@ -1,0 +1,531 @@
+{
+  "pyav": "19.0.2",
+  "libraries": {
+    "libavutil": [
+      61,
+      1,
+      102
+    ],
+    "libavcodec": [
+      63,
+      1,
+      102
+    ],
+    "libavformat": [
+      63,
+      1,
+      102
+    ],
+    "libavdevice": [
+      63,
+      1,
+      102
+    ],
+    "libavfilter": [
+      12,
+      1,
+      102
+    ],
+    "libswscale": [
+      10,
+      1,
+      102
+    ],
+    "libswresample": [
+      7,
+      1,
+      102
+    ]
+  },
+  "scope": "build AVOptions only; hardware support unverified",
+  "options": [
+    {
+      "name": "preset",
+      "help": "Set the encoding preset"
+    },
+    {
+      "name": "slow",
+      "help": "hq 2 passes"
+    },
+    {
+      "name": "medium",
+      "help": "hq 1 pass"
+    },
+    {
+      "name": "fast",
+      "help": "hp 1 pass"
+    },
+    {
+      "name": "p1",
+      "help": "fastest (lowest quality)"
+    },
+    {
+      "name": "p2",
+      "help": "faster (lower quality)"
+    },
+    {
+      "name": "p3",
+      "help": "fast (low quality)"
+    },
+    {
+      "name": "p4",
+      "help": "medium (default)"
+    },
+    {
+      "name": "p5",
+      "help": "slow (good quality)"
+    },
+    {
+      "name": "p6",
+      "help": "slower (better quality)"
+    },
+    {
+      "name": "p7",
+      "help": "slowest (best quality)"
+    },
+    {
+      "name": "tune",
+      "help": "Set the encoding tuning info"
+    },
+    {
+      "name": "hq",
+      "help": "High quality"
+    },
+    {
+      "name": "ll",
+      "help": "Low latency"
+    },
+    {
+      "name": "ull",
+      "help": "Ultra low latency"
+    },
+    {
+      "name": "lossless",
+      "help": "Lossless"
+    },
+    {
+      "name": "profile",
+      "help": "Set the encoding profile"
+    },
+    {
+      "name": "baseline",
+      "help": null
+    },
+    {
+      "name": "main",
+      "help": null
+    },
+    {
+      "name": "high",
+      "help": null
+    },
+    {
+      "name": "high10",
+      "help": null
+    },
+    {
+      "name": "high422",
+      "help": null
+    },
+    {
+      "name": "high444p",
+      "help": null
+    },
+    {
+      "name": "level",
+      "help": "Set the encoding level restriction"
+    },
+    {
+      "name": "auto",
+      "help": null
+    },
+    {
+      "name": "1",
+      "help": null
+    },
+    {
+      "name": "1.0",
+      "help": null
+    },
+    {
+      "name": "1b",
+      "help": null
+    },
+    {
+      "name": "1.0b",
+      "help": null
+    },
+    {
+      "name": "1.1",
+      "help": null
+    },
+    {
+      "name": "1.2",
+      "help": null
+    },
+    {
+      "name": "1.3",
+      "help": null
+    },
+    {
+      "name": "2",
+      "help": null
+    },
+    {
+      "name": "2.0",
+      "help": null
+    },
+    {
+      "name": "2.1",
+      "help": null
+    },
+    {
+      "name": "2.2",
+      "help": null
+    },
+    {
+      "name": "3",
+      "help": null
+    },
+    {
+      "name": "3.0",
+      "help": null
+    },
+    {
+      "name": "3.1",
+      "help": null
+    },
+    {
+      "name": "3.2",
+      "help": null
+    },
+    {
+      "name": "4",
+      "help": null
+    },
+    {
+      "name": "4.0",
+      "help": null
+    },
+    {
+      "name": "4.1",
+      "help": null
+    },
+    {
+      "name": "4.2",
+      "help": null
+    },
+    {
+      "name": "5",
+      "help": null
+    },
+    {
+      "name": "5.0",
+      "help": null
+    },
+    {
+      "name": "5.1",
+      "help": null
+    },
+    {
+      "name": "5.2",
+      "help": null
+    },
+    {
+      "name": "6.0",
+      "help": null
+    },
+    {
+      "name": "6.1",
+      "help": null
+    },
+    {
+      "name": "6.2",
+      "help": null
+    },
+    {
+      "name": "rc",
+      "help": "Override the preset rate-control"
+    },
+    {
+      "name": "constqp",
+      "help": "Constant QP mode"
+    },
+    {
+      "name": "vbr",
+      "help": "Variable bitrate mode"
+    },
+    {
+      "name": "cbr",
+      "help": "Constant bitrate mode"
+    },
+    {
+      "name": "rc-lookahead",
+      "help": "Number of frames to look ahead for rate-control"
+    },
+    {
+      "name": "surfaces",
+      "help": "Number of concurrent surfaces"
+    },
+    {
+      "name": "gpu",
+      "help": "Selects which NVENC capable GPU to use. First GPU is 0, second is 1, and so on."
+    },
+    {
+      "name": "any",
+      "help": "Pick the first device available"
+    },
+    {
+      "name": "list",
+      "help": "List the available devices"
+    },
+    {
+      "name": "rgb_mode",
+      "help": "Configure how nvenc handles packed RGB input."
+    },
+    {
+      "name": "yuv420",
+      "help": "Convert to yuv420"
+    },
+    {
+      "name": "yuv444",
+      "help": "Convert to yuv444"
+    },
+    {
+      "name": "disabled",
+      "help": "Disables support, throws an error."
+    },
+    {
+      "name": "delay",
+      "help": "Delay frame output by the given amount of frames"
+    },
+    {
+      "name": "no-scenecut",
+      "help": "When lookahead is enabled, set this to 1 to disable adaptive I-frame insertion at scene cuts"
+    },
+    {
+      "name": "forced-idr",
+      "help": "If forcing keyframes, force them as IDR frames."
+    },
+    {
+      "name": "b_adapt",
+      "help": "When lookahead is enabled, set this to 0 to disable adaptive B-frame decision"
+    },
+    {
+      "name": "spatial-aq",
+      "help": "set to 1 to enable Spatial AQ"
+    },
+    {
+      "name": "temporal-aq",
+      "help": "set to 1 to enable Temporal AQ"
+    },
+    {
+      "name": "zerolatency",
+      "help": "Set 1 to indicate zero latency operation (no reordering delay)"
+    },
+    {
+      "name": "nonref_p",
+      "help": "Set this to 1 to enable automatic insertion of non-reference P-frames"
+    },
+    {
+      "name": "strict_gop",
+      "help": "Set 1 to minimize GOP-to-GOP rate fluctuations"
+    },
+    {
+      "name": "aq-strength",
+      "help": "When Spatial AQ is enabled, this field is used to specify AQ strength. AQ strength scale is from 1 (low) - 15 (aggressive)"
+    },
+    {
+      "name": "cq",
+      "help": "Set target quality level (0 to 51, 0 means automatic) for constant quality mode in VBR rate control"
+    },
+    {
+      "name": "aud",
+      "help": "Use access unit delimiters"
+    },
+    {
+      "name": "bluray-compat",
+      "help": "Bluray compatibility workarounds"
+    },
+    {
+      "name": "init_qpP",
+      "help": "Initial QP value for P frame"
+    },
+    {
+      "name": "init_qpB",
+      "help": "Initial QP value for B frame"
+    },
+    {
+      "name": "init_qpI",
+      "help": "Initial QP value for I frame"
+    },
+    {
+      "name": "qp",
+      "help": "Constant quantization parameter rate control method"
+    },
+    {
+      "name": "qp_cb_offset",
+      "help": "Quantization parameter offset for cb channel"
+    },
+    {
+      "name": "qp_cr_offset",
+      "help": "Quantization parameter offset for cr channel"
+    },
+    {
+      "name": "qmin",
+      "help": "Specifies the minimum QP used for rate control"
+    },
+    {
+      "name": "qmax",
+      "help": "Specifies the maximum QP used for rate control"
+    },
+    {
+      "name": "weighted_pred",
+      "help": "Set 1 to enable weighted prediction"
+    },
+    {
+      "name": "coder",
+      "help": "Coder type"
+    },
+    {
+      "name": "default",
+      "help": null
+    },
+    {
+      "name": "auto",
+      "help": null
+    },
+    {
+      "name": "cabac",
+      "help": null
+    },
+    {
+      "name": "cavlc",
+      "help": null
+    },
+    {
+      "name": "ac",
+      "help": null
+    },
+    {
+      "name": "vlc",
+      "help": null
+    },
+    {
+      "name": "b_ref_mode",
+      "help": "Use B frames as references"
+    },
+    {
+      "name": "disabled",
+      "help": "B frames will not be used for reference"
+    },
+    {
+      "name": "each",
+      "help": "Each B frame will be used for reference"
+    },
+    {
+      "name": "middle",
+      "help": "Only (number of B frames)/2 will be used for reference"
+    },
+    {
+      "name": "a53cc",
+      "help": "Use A53 Closed Captions (if available)"
+    },
+    {
+      "name": "s12m_tc",
+      "help": "Use timecode (if available)"
+    },
+    {
+      "name": "dpb_size",
+      "help": "Specifies the DPB size used for encoding (0 means automatic)"
+    },
+    {
+      "name": "multipass",
+      "help": "Set the multipass encoding"
+    },
+    {
+      "name": "disabled",
+      "help": "Single Pass"
+    },
+    {
+      "name": "qres",
+      "help": "Two Pass encoding is enabled where first Pass is quarter resolution"
+    },
+    {
+      "name": "fullres",
+      "help": "Two Pass encoding is enabled where first Pass is full resolution"
+    },
+    {
+      "name": "highbitdepth",
+      "help": "Enable 10 bit encode for 8 bit input"
+    },
+    {
+      "name": "ldkfs",
+      "help": "Low delay key frame scale; Specifies the Scene Change frame size increase allowed in case of single frame VBV and CBR"
+    },
+    {
+      "name": "extra_sei",
+      "help": "Pass on extra SEI data (e.g. a53 cc) to be included in the bitstream"
+    },
+    {
+      "name": "udu_sei",
+      "help": "Pass on user data unregistered SEI if available"
+    },
+    {
+      "name": "intra-refresh",
+      "help": "Use Periodic Intra Refresh instead of IDR frames"
+    },
+    {
+      "name": "single-slice-intra-refresh",
+      "help": "Use single slice intra refresh"
+    },
+    {
+      "name": "max_slice_size",
+      "help": "Maximum encoded slice size in bytes"
+    },
+    {
+      "name": "constrained-encoding",
+      "help": "Enable constrainedFrame encoding where each slice in the constrained picture is independent of other slices"
+    },
+    {
+      "name": "cbr_padding",
+      "help": "Pad the bitstream to ensure bitrate does not drop below the target in CBR mode"
+    },
+    {
+      "name": "tf_level",
+      "help": "Specifies the strength of the temporal filtering"
+    },
+    {
+      "name": "0",
+      "help": null
+    },
+    {
+      "name": "4",
+      "help": null
+    },
+    {
+      "name": "lookahead_level",
+      "help": "Specifies the lookahead level. Higher level may improve quality at the expense of performance."
+    },
+    {
+      "name": "auto",
+      "help": null
+    },
+    {
+      "name": "0",
+      "help": null
+    },
+    {
+      "name": "1",
+      "help": null
+    },
+    {
+      "name": "2",
+      "help": null
+    },
+    {
+      "name": "3",
+      "help": null
+    }
+  ]
+}
