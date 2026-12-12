@@ -48,10 +48,20 @@ def refresh(conn, reservation_id) -> None:
     base = reservation['total_cents']
     share = reservation['owner_share_bps']
     amount = (max(0, base - refunded) * share + 5000) // 10000
-    if refunded >= base or any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
+    console_approvals = [i['owner_approved_cents'] for i in incidents
+                         if i['resolved_at'] and i['owner_fault'] == 'console'
+                         and i['owner_approved_cents'] is not None]
+    if any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         status, amount = 'cancelled', 0
     elif any(i['resolved_at'] is None or i['owner_fault'] is None for i in incidents):
         status = 'held'
+    elif console_approvals:
+        # A decisão administrativa é um teto: o estorno também reduz o aprovado.
+        # No estorno integral, o pagamento já pode estar marcado como refunded.
+        amount = min(amount, *console_approvals)
+        status = 'eligible' if amount > 0 else 'cancelled'
+    elif refunded >= base:
+        status, amount = 'cancelled', 0
     elif not incidents and session['end_reason'] in ('failure', 'admin', 'no_show'):
         status = 'held'
     elif not payment:

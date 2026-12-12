@@ -87,6 +87,37 @@ def test_multiple_refunds_reconcile_atomically(financial, last_amount, expected,
         assert error.value.code == 'payout_cancelled'
 
 
+@pytest.mark.parametrize('refund,share,approvals,pending,fault,expected,status', [
+    (2000, 10000, [1500], False, 'console', 0, 'cancelled'),
+    (1000, 5000, [1500], False, 'console', 500, 'eligible'),
+    (1000, 10000, [400], False, 'console', 400, 'eligible'),
+    (1000, 10000, [0], False, 'console', 0, 'cancelled'),
+    (2000, 10000, [1500], True, 'console', 0, 'held'),
+    (1000, 10000, [1500], False, 'renter', 0, 'cancelled'),
+    (1000, 10000, [1500, 300], False, 'console', 300, 'eligible'),
+    (2000, 10000, [None], True, None, 0, 'held'),
+])
+def test_incident_approval_capped_by_net_refunds(
+        financial, refund, share, approvals, pending, fault, expected, status):
+    f = financial
+    f.monitor.execute('update reservations set owner_share_bps=%s', (share,))
+    for approved in approvals:
+        f.monitor.execute('''insert into service_incidents
+            (reservation_id,resolved_at,owner_fault,owner_approved_cents)
+            values (%s,now(),%s,%s)''', (f.rid, fault, approved))
+    if pending:
+        f.monitor.execute('insert into service_incidents (reservation_id) values (%s)', (f.rid,))
+    with f.transaction() as conn:
+        f.finish(conn, refund)
+    assert f.monitor.execute('select owner_cents,status from owner_settlements').fetchone() == {
+        'owner_cents': expected, 'status': status}
+    payout = f.monitor.execute('select amount_cents,status from owner_payouts').fetchone()
+    if status == 'eligible':
+        assert payout == {'amount_cents': expected, 'status': 'scheduled'}
+    else:
+        assert payout['status'] == 'cancelled'
+
+
 @pytest.mark.parametrize('amount', [700, 2000])
 def test_refund_preserves_already_paid_settlement(financial, amount):
     f = financial
