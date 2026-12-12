@@ -18,6 +18,7 @@ from app.services import cloud_suspension as service
 CID = UUID('00000000-0000-0000-0000-000000000075')
 PATH = f'/admin/consoles/{CID}/cloud-suspension'
 ACTIVE = dict(active=True, blocked_until=4102444800, operation_id='operation')
+_REAL_COMMAND = service._command
 
 
 def test_service_uses_registered_adapter_without_http(monkeypatch):
@@ -233,3 +234,58 @@ def test_invalid_agent_status_rejected(monkeypatch, body):
     with pytest.raises(AppError) as error:
         service._command(ref, 'status')
     assert error.value.status == 502
+
+
+@pytest.mark.parametrize('ref_kwargs', [
+    {'method': 'unconfigured', 'platform_code': 'PS5', 'agent_endpoint': None, 'agent_token': None},
+    {'method': 'remote_play_native', 'platform_code': 'PS5', 'agent_endpoint': None, 'agent_token': None},
+    {'method': 'remote_play_native', 'platform_code': 'XBOX_SERIES', 'agent_endpoint': 'https://agent.invalid', 'agent_token': 'synthetic'},
+])
+def test_unconfigured_or_unsupported_console_status_returns_inactive(rig, monkeypatch, ref_kwargs):
+    from app.gamebridge import ConsoleRef
+    client, _, _ = rig
+    ref = ConsoleRef(console_id=str(CID), **ref_kwargs)
+    monkeypatch.setattr(service, 'console_ref', lambda *a: ref)
+    monkeypatch.setattr(service, '_command', _REAL_COMMAND)
+    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: pytest.fail('console sem agente não deve chamar HTTP'))
+    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('console sem agente não deve chamar HTTP'))
+
+    res = client.get(PATH)
+    assert res.status_code == 200
+    assert res.json() == {'active': False, 'blocked_until': None}
+
+
+@pytest.mark.parametrize('code,expected_status', [
+    ('agent_unavailable', 502),
+    ('suspension_agent_error', 502),
+    ('suspension_invalid_receipt', 502),
+    ('suspension_changed', 409),
+])
+def test_configured_console_real_status_errors_preserved(rig, monkeypatch, code, expected_status):
+    from app.gamebridge import ConsoleRef
+    client, _, _ = rig
+    ref = ConsoleRef(console_id=str(CID), platform_code='PS5', method='remote_play_native',
+                     agent_endpoint='https://agent.invalid', agent_token='synthetic')
+    def fail(r):
+        raise AdapterError(code, 'Falha real do agente')
+    monkeypatch.setattr(service, 'console_ref', lambda *a: ref)
+    monkeypatch.setattr(service, '_command', _REAL_COMMAND)
+    monkeypatch.setattr(service, 'get_adapter', lambda method: SimpleNamespace(cloud_suspension_status=fail))
+
+    res = client.get(PATH)
+    assert res.status_code == expected_status
+    assert res.json() == {'code': code}
+
+
+def test_release_still_requires_configured_agent(rig, monkeypatch):
+    from app.gamebridge import ConsoleRef
+    client, state, _ = rig
+    ref = ConsoleRef(console_id=str(CID), platform_code='PS5', method='unconfigured',
+                     agent_endpoint=None, agent_token=None)
+    monkeypatch.setattr(service, 'console_ref', lambda *a: ref)
+    monkeypatch.setattr(service, '_command', _REAL_COMMAND)
+
+    res = release(client)
+    assert res.status_code == 502
+    assert res.json() == {'code': 'not_configured'}
+    assert not state['writes']
