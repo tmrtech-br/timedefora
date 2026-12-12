@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Caminhos UDP por sessão; nenhuma alteração de rota ou de firewall."""
 import asyncio
 import ipaddress
