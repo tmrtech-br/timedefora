@@ -27,6 +27,7 @@ from agent_stability.guards import (  # noqa: E402
     assert_long_stage_authorized,
     build_blocked_long_stages_matrix,
     check_host_readiness_for_stability,
+    format_rotation_pass_qualifier,
     sanitize_host_guard_reason,
 )
 from agent_stability.scenarios import (  # noqa: E402
@@ -245,6 +246,17 @@ def validate_stability_report(report: dict[str, Any]) -> list[str]:
 
     if not report.get("trello_comment_ready"):
         violations.append("Comentário pronto para o Trello ausente.")
+    rot = report.get("scenarios", {}).get("five_session_rotation", {})
+    if isinstance(rot, dict) and rot.get("passed") is True:
+        expected_q = format_rotation_pass_qualifier(int(rot.get("cycles") or 3))
+        if expected_q not in str(rot.get("status") or "") or expected_q not in str(rot.get("result_qualifier") or ""):
+            violations.append(
+                f"Cenário de rotação com passed=True deve declarar qualificador explícito '{expected_q}' em status e result_qualifier."
+            )
+        if expected_q not in str(report.get("trello_comment_ready") or ""):
+            violations.append(
+                f"Comentário do Trello deve qualificar PASSOU da rotação com '{expected_q}'."
+            )
     serialized = json.dumps(report, ensure_ascii=False)
     if re.search(r"\bpid=\d+\b", serialized, re.IGNORECASE):
         violations.append("Relatório contém PID numérico de processo do host sem anonimização.")
@@ -267,8 +279,10 @@ def build_trello_comment(report: dict[str, Any]) -> str:
     else:
         rec = rot["recovery"]
         deltas = rec["deltas"]
+        qualifier = rot.get("result_qualifier") or format_rotation_pass_qualifier(int(rot.get("cycles") or 3))
+        rot_status_md = f"PASSOU ({qualifier})" if rot["passed"] else "FALHOU"
         rot_line = (
-            f"- Rotação 5 sessões ({rot['cycles']} ciclos × 5 sessões + {rot['reconnects_completed']} reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **{'PASSOU' if rot['passed'] else 'FALHOU'}** "
+            f"- Rotação 5 sessões ({rot['cycles']} ciclos × 5 sessões + {rot['reconnects_completed']} reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **{rot_status_md}** "
             f"(pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, "
             f"delta tasks={deltas['asyncio_tasks']}, delta threads Python={deltas['threads_python']}, "
             f"buffers={rec['final']['buffers_pending_frames']}, encoders={rec['final']['encoder_instances_alive']}, "
@@ -327,9 +341,11 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             f"**BLOCKED** | {rot.get('blocked_reason') or 'Bloqueado por guarda fail-closed'} |"
         )
     else:
+        qualifier = rot.get("result_qualifier") or format_rotation_pass_qualifier(int(rot.get("cycles") or 3))
+        rot_status_md = f"PASSOU ({qualifier})" if rot["passed"] else "FALHOU"
         rot_table_row = (
             f"| Rotação 5 sessões ({rot['cycles']} ciclos + {rot['reconnects_completed']} reconexões) | QA isolado (`iceServers=[]`, CPU `libx264`, 0 GPU) | "
-            f"**{'PASSOU' if rot['passed'] else 'FALHOU'}** | Pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, "
+            f"**{rot_status_md}** | Pós-GC: peers={rec['final']['peers_active']}, `_closing`={rec['final']['peers_closing']}, "
             f"tasks Δ={rec['deltas']['asyncio_tasks']}, threads Python Δ={rec['deltas']['threads_python']}, "
             f"buffers={rec['final']['buffers_pending_frames']}, encoders={rec['final']['encoder_instances_alive']}, RSS Δ={rec['deltas']['rss_mb']:+.2f} MB |"
         )
@@ -443,9 +459,12 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                 )
 
         rc_obs = rot["reference_cycle_observation"]
+        qualifier = rot.get("result_qualifier") or format_rotation_pass_qualifier(int(rot.get("cycles") or 3))
+        rot_status_md = f"PASSOU ({qualifier})" if rot["passed"] else "FALHOU"
         lines.extend(
             [
                 "",
+                f"- **Status da rotação:** **{rot_status_md}** (não comprova ausência de drift em 30min/2h/4h nem comportamento em NVENC/PS5 físico).",
                 f"- **Observação de ciclo de referência (`observe_sender`/`observe_network`):** "
                 f"`senders_retained_before_gc_cumulative={rc_obs['senders_retained_before_gc_cumulative']}`, "
                 f"`senders_alive_after_final_gc={rc_obs['senders_alive_after_final_gc']}`. {rc_obs['note']}",

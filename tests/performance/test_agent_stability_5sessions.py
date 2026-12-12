@@ -39,6 +39,7 @@ from agent_stability import (  # noqa: E402
     DEFAULT_MD_REPORT_NAME,
     LONG_STAGE_AUTH_ENV,
     PHYSICAL_BENCH_AUTH_ENV,
+    ROTATION_PASS_QUALIFIER,
     ResourceBudget,
     ResourceSnapshot,
     assert_long_stage_authorized,
@@ -558,4 +559,24 @@ def test_committed_stability_reports_pass_strict_validator() -> None:
     assert BLOCKED_LONG_STAGE_STATUS in md_text
     assert "30min" in md_text and "2h" in md_text and "4h" in md_text
     assert "bancada_fisica_5_ps5" in md_text
+
+    # R4: every rotation PASSOU/PASSED occurrence must carry explicit synthetic loopback qualifier
+    rot = data["scenarios"]["five_session_rotation"]
+    assert rot["status"] == f"PASSED ({ROTATION_PASS_QUALIFIER})"
+    assert rot["result_qualifier"] == ROTATION_PASS_QUALIFIER
+    assert f"**PASSOU ({ROTATION_PASS_QUALIFIER})**" in data["trello_comment_ready"]
+    assert md_text.count(f"**PASSOU ({ROTATION_PASS_QUALIFIER})**") == 3
+    for line in md_text.splitlines():
+        if "Rotação 5 sessões" in line or "Status da rotação" in line:
+            assert ROTATION_PASS_QUALIFIER in line
+            assert "**PASSOU**" not in line
+
+    # Validator must reject rotation report missing the synthetic loopback qualifier
+    unqualified = copy.deepcopy(data)
+    unqualified["scenarios"]["five_session_rotation"]["status"] = "PASSED"
+    unqualified["scenarios"]["five_session_rotation"]["result_qualifier"] = ""
+    assert any(ROTATION_PASS_QUALIFIER in v for v in validate_stability_report(unqualified))
+
+    # Markdown report must stay 100% consistent with JSON rendering
+    assert render_markdown_report(data).replace("\r\n", "\n") == md_text.replace("\r\n", "\n")
 

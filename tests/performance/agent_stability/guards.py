@@ -27,7 +27,15 @@ ABSOLUTE_MAX_ROTATION_CYCLES = 100
 LONG_STAGE_AUTH_ENV = "PERF_STABILITY_LONG_AUTH"
 PHYSICAL_BENCH_AUTH_ENV = "PERF_STABILITY_PHYSICAL_BENCH_AUTH"
 BLOCKED_LONG_STAGE_STATUS = "BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA"
+ROTATION_PASS_QUALIFIER = "3 ciclos sinteticos em loopback, sem PS5 fisico"
 _PID_PATTERN = re.compile(r"\bpid=\d+\b", re.IGNORECASE)
+
+
+def format_rotation_pass_qualifier(cycles: int = 3) -> str:
+    """Return explicit scope qualifier for synthetic loopback rotation PASSOU/PASSED labels."""
+    if cycles == 3:
+        return ROTATION_PASS_QUALIFIER
+    return f"{cycles} ciclos sinteticos em loopback, sem PS5 fisico"
 
 
 def sanitize_host_guard_reason(reason: str | None) -> str | None:

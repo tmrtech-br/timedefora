@@ -14,7 +14,7 @@
 
 | Etapa / Cenário | Ambiente | Status | Evidência / Motivo |
 |---|---|---|---|
-| Rotação 5 sessões (3 ciclos + 3 reconexões) | QA isolado (`iceServers=[]`, CPU `libx264`, 0 GPU) | **PASSOU** | Pós-GC: peers=0, `_closing`=0, tasks Δ=0, threads Python Δ=0, buffers=0, encoders=0, RSS Δ=+7.44 MB |
+| Rotação 5 sessões (3 ciclos + 3 reconexões) | QA isolado (`iceServers=[]`, CPU `libx264`, 0 GPU) | **PASSOU (3 ciclos sinteticos em loopback, sem PS5 fisico)** | Pós-GC: peers=0, `_closing`=0, tasks Δ=0, threads Python Δ=0, buffers=0, encoders=0, RSS Δ=+7.44 MB |
 | Falha de fechamento (`close` travado / timeout) | QA isolado (offline em `WebRtcHub`/`DirectLink`/`PsnLink`) | **PASSOU** | Retenção de referências validada em `_closing`/`peers`/`device`/`_connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858` |
 | Isolamento de privacidade e áudio (5 sessões) | QA isolado (`FrameReceiver` + `ReceiverAudioTrack` + guards) | **PASSOU** | 0 cross-talk em 5 frequências ortogonais; revogação imediata; 0 vazamento pós-rotação; risco real de fallback documentado em `webrtc.py:755-764` |
 | Loopback controlado (guarda de host `assert_host_ready_for_benchmark`) | Host local (`PERF_QA_OPT_IN=1`) | **BLOCKED** | [BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=<anonimizado>, name='python.exe'). Aborte para proteger jogadores. |
@@ -87,6 +87,7 @@
 | `cycle_3_post_close_before_gc` | 0 | 0 | 3 | 13 | 76 | 4 | 366 | 0 | 0 | 121.10 |
 | `cycle_3_post_close_after_gc` | 0 | 0 | 3 | 13 | 36 | 4 | 326 | 0 | 0 | 111.34 |
 
+- **Status da rotação:** **PASSOU (3 ciclos sinteticos em loopback, sem PS5 fisico)** (não comprova ausência de drift em 30min/2h/4h nem comportamento em NVENC/PS5 físico).
 - **Observação de ciclo de referência (`observe_sender`/`observe_network`):** `senders_retained_before_gc_cumulative=18`, `senders_alive_after_final_gc=0`. Ciclo de referência forte em observe_sender/observe_network (media_telemetry.py:182,412) retém RTCRtpSender até ciclo de GC geracional; liberado após gc.collect().
 - **Tendência RSS pós-ciclo:** `+2.4260 MB/ciclo` (delta total `+7.44 MB`, violações: `[]`).
 
@@ -135,7 +136,7 @@ Nenhuma etapa prolongada ou física foi simulada como aprovada. Todas exigem jan
 **Card #274 — QA Estabilidade Prolongada e Recuperação de Recursos (5 Sessões PS5)**
 
 **1. Escopo executado (QA isolado, sem produção e sem PS5 físico):**
-- Rotação 5 sessões (3 ciclos × 5 sessões + 3 reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **PASSOU** (pós-GC: peers=0, `_closing`=0, delta tasks=0, delta threads Python=0, buffers=0, encoders=0, delta RSS=+7.44 MB, slope=+2.426 MB/ciclo).
+- Rotação 5 sessões (3 ciclos × 5 sessões + 3 reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **PASSOU (3 ciclos sinteticos em loopback, sem PS5 fisico)** (pós-GC: peers=0, `_closing`=0, delta tasks=0, delta threads Python=0, buffers=0, encoders=0, delta RSS=+7.44 MB, slope=+2.426 MB/ciclo).
 - Falha de fechamento (`close` travado / timeout): **PASSOU (detecção + retenção confirmadas)** — referências ativas preservadas em `_closing`, `peers`, `DirectLink.device` e `PsnLink._connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858`.
 - Isolamento de privacidade e áudio (5 sessões simultâneas + revogação + rotação): **PASSOU** (0 cross-talk espectral entre 5 trilhas `ReceiverAudioTrack`, corte imediato em `guard_track`/`guard_transport`, 0 vazamento pós-rotação).
 - Loopback controlado com guarda de host (`assert_host_ready_for_benchmark`): **BLOCKED** — `[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=<anonimizado>, name='python.exe'). Aborte para proteger jogadores.` (correto: guarda fail-closed detectou processo compatível com `ConsoleAgent` por nome/cmdline no host; carga GPU/pesada não disparada).

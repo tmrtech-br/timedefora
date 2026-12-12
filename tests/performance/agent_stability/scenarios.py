@@ -32,6 +32,7 @@ from agent_stability.guards import (  # noqa: E402
     STABILITY_QA_DISCLAIMER,
     assert_stability_opt_in,
     check_host_readiness_for_stability,
+    format_rotation_pass_qualifier,
 )
 from agent_stability.telemetry import (  # noqa: E402
     ResourceBudget,
@@ -373,9 +374,12 @@ async def run_five_session_rotation_scenario(
             f"RTCRtpSender retido mesmo após gc.collect(): {alive_senders_final} instância(s)."
         )
 
+    qualifier = format_rotation_pass_qualifier(cycles)
     return {
         "scenario": "five_session_rotation",
         "mode": "offline_local_aiortc_cpu",
+        "status": f"PASSED ({qualifier})" if eval_res["passed"] else "FAILED",
+        "result_qualifier": qualifier,
         "num_sessions": num_sessions,
         "cycles": cycles,
         "sessions_opened_total": sessions_opened,
