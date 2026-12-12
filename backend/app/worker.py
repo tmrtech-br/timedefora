@@ -234,6 +234,8 @@ def _step(out: dict, name: str, fn, *args):
 
 
 def tick() -> dict:
+    from .services.spectator_transport import flush_revocations
+    flush_revocations()
     n = timeutil.now()
     out = {}
     with _tick_lock() as acquired:

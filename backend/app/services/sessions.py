@@ -34,6 +34,8 @@ def prepare_session(conn, r: dict) -> dict:
     """Libera o console para a reserva (chamado pelo worker no início ou no primeiro acesso)."""
     from .spectators import registry as spectator_registry
     spectator_registry.revoke_console(str(r['console_id']))
+    from .spectator_authority import before_prepare
+    before_prepare(conn, r['console_id'])
     # Serializa a liberação do console com a troca da configuração de conexão.
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
@@ -110,6 +112,11 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
     with tx() as conn:
         r0 = conn.execute('''select r.user_id, r.starts_at, r.ends_at, r.status, p.status p_status from reservations r
                              left join console_preparations p on p.reservation_id=r.id where r.id=%s''', (reservation_id,)).fetchone()
+        if r0 and str(r0['user_id']) == user.user_id:
+            from .spectator_authority import revoke
+            revoke(conn, user.user_id, reservation_id)
+    from .spectator_transport import flush_revocations
+    flush_revocations()  # after commit, before ensure_now can expose preparation screens
     # Preparação em andamento vale mesmo após o fim original: o tempo do cliente só começa com o console pronto.
     if (r0 and str(r0['user_id']) == user.user_id and r0['status'] == 'confirmed' and r0['starts_at'] <= n
             and (n < r0['ends_at'] or r0['p_status'] == 'pending')):

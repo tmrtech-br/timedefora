@@ -1,0 +1,110 @@
+"""Database-backed spectator authority. All HTTP media paths retain review gate.
+
+No cached settings, local tokens or caller-supplied console/session identities.
+The connection must be in a transaction; no network operation inside this module.
+"""
+from hashlib import sha256
+import secrets
+
+from .spectators import Denied
+
+
+def settings(conn):
+    rows = conn.execute("""select key,value from global_settings
+        where key in ('spectator_mode_enabled','spectator_console_ids','spectator_max_per_console')
+        for share""").fetchall()
+    values = {'spectator_mode_enabled': True, 'spectator_console_ids': [], 'spectator_max_per_console': 1}
+    values.update({r['key']: r['value'] for r in rows})
+    return values
+
+
+def eligible(conn, user_id, reservation_id, *, lock=False):
+    # Resolve the physical device on the server, then serialize all admissions on it.
+    device = conn.execute('''select c.physical_device_id from reservations r
+        join consoles c on c.id=r.console_id where r.id=%s and r.user_id=%s''',
+        (reservation_id, user_id)).fetchone()
+    if not device:
+        raise Denied('Spectator unavailable')
+    if lock:
+        conn.execute('select id from physical_console_devices where id=%s for update',
+                     (device['physical_device_id'],))
+    suffix = ' for share of r,u,c,s,playing,player' if lock else ''
+    row = conn.execute('''select r.id reservation_id,r.user_id,c.physical_device_id,
+        s.id session_id,s.console_id,s.console_video_generation media_generation,
+        s.spectator_broadcast_allowed broadcast_allowed,s.contract_ends_at,
+        clock_timestamp() instant
+        from reservations r join users u on u.id=r.user_id
+        join consoles c on c.id=r.console_id
+        join consoles pc on pc.physical_device_id=c.physical_device_id
+        join game_sessions s on s.console_id=pc.id
+        join reservations playing on playing.id=s.reservation_id
+        join users player on player.id=s.user_id
+        where r.id=%s and r.user_id=%s and r.mode='queue' and r.status='confirmed'
+          and u.status='active' and u.deleted_at is null
+          and player.status='active' and player.deleted_at is null
+          and r.starts_at>clock_timestamp() and r.ends_at>clock_timestamp()
+          and playing.game_id=r.game_id and playing.status='active'
+          and s.user_id<>r.user_id and s.status='active'
+          and s.contract_starts_at<=clock_timestamp() and s.contract_ends_at>clock_timestamp()
+          and not exists (select 1 from console_preparations prep
+            join consoles cp on cp.id=prep.console_id
+            where cp.physical_device_id=c.physical_device_id and prep.status='pending')
+        order by s.id limit 1''' + suffix, (reservation_id, user_id)).fetchone()
+    if not row:
+        raise Denied('Spectator unavailable')
+    cfg = settings(conn)
+    if (cfg['spectator_mode_enabled'] is not True or
+            str(row['console_id']) not in cfg['spectator_console_ids']):
+        raise Denied('Spectator unavailable')
+    return row, cfg
+
+
+def issue(conn, user_id, reservation_id):
+    row, cfg = eligible(conn, user_id, reservation_id, lock=True)
+    if row['broadcast_allowed'] is not True:
+        raise Denied('Spectator unavailable')
+    # Cross-console user lock prevents racing browser tabs from getting two grants.
+    conn.execute('select id from users where id=%s for update', (user_id,))
+    limit = cfg['spectator_max_per_console']
+    if type(limit) is not int or not 1 <= limit <= 10:
+        raise Denied('Spectator unavailable')
+    count = conn.execute('''select count(*) n from spectator_grants
+        where physical_device_id=%s and revoked_at is null and expires_at>clock_timestamp()''',
+        (row['physical_device_id'],)).fetchone()['n']
+    recent = conn.execute('''select 1 from spectator_grants where user_id=%s and
+        (created_at>clock_timestamp()-interval '10 seconds' or
+         (revoked_at is null and expires_at>clock_timestamp())) limit 1''', (user_id,)).fetchone()
+    if count >= limit or recent:
+        raise Denied('Spectator unavailable')
+    token = secrets.token_urlsafe(32)
+    grant = conn.execute('''insert into spectator_grants(token_hash,user_id,reservation_id,
+        console_id,physical_device_id,session_id,media_generation,created_at,expires_at)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,least(%s+interval '60 seconds',%s)) returning *''',
+        (sha256(token.encode()).hexdigest(), user_id, reservation_id, row['console_id'],
+         row['physical_device_id'], row['session_id'], row['media_generation'], row['instant'],
+         row['instant'], row['contract_ends_at'])).fetchone()
+    return token, grant
+
+
+def validate(conn, user_id, reservation_id, token):
+    if not isinstance(token, str) or not 32 <= len(token) <= 128:
+        raise Denied('Spectator unavailable')
+    row, _ = eligible(conn, user_id, reservation_id)
+    grant = conn.execute('''select * from spectator_grants where token_hash=%s and
+        user_id=%s and reservation_id=%s and revoked_at is null and expires_at>clock_timestamp()''',
+        (sha256(token.encode()).hexdigest(), user_id, reservation_id)).fetchone()
+    if (not grant or row['broadcast_allowed'] is not True or
+        any(grant[key] != row[key] for key in ('console_id','physical_device_id','session_id','media_generation'))):
+        raise Denied('Spectator unavailable')
+    return grant
+
+
+def revoke(conn, user_id, reservation_id):
+    conn.execute('''update spectator_grants set revoked_at=clock_timestamp(),revoke_reason='viewer_closed'
+        where user_id=%s and reservation_id=%s and revoked_at is null''', (user_id, reservation_id))
+
+
+def before_prepare(conn, console_id):
+    conn.execute('''update spectator_grants set revoked_at=clock_timestamp(),revoke_reason='preparation'
+        where physical_device_id=(select physical_device_id from consoles where id=%s)
+        and revoked_at is null''', (console_id,))

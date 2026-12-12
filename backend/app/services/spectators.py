@@ -1,8 +1,6 @@
-"""MEL-0133: ephemeral laboratory grants; private production media is blocked.
+"""MEL-0133 policy and offline reference registry. HTTP uses spectator_authority.
 
-No media, tokens or consent are persisted. Restart denies every old grant.
-This registry is NOT a distributed authorization store: the production gate must
-remain closed until durable revocation and trusted safe frames are implemented.
+The independent review gate remains closed: OCR is not proof of safe content.
 """
 from dataclasses import dataclass
 from hashlib import sha256
@@ -12,6 +10,7 @@ import time
 
 
 PRIVACY_BLOCK = 'privacy_not_proven'
+REVIEW_APPROVED = False  # Code review required; no configuration/env bypass.
 
 
 def effective_enabled(global_flag, console_flag, *, production):

@@ -435,6 +435,16 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                            eligible=r['status'] == 'confirmed' and r['mode'] == 'queue'),
                            'broadcast_allowed': r['spectator_broadcast_allowed'],
                            'configured': get_settings(conn)['spectator_mode_enabled'] is True}
+        if not v['can_join'] and v['spectator']['configured']:
+            from ..services.spectator_authority import eligible
+            try:
+                source, _ = eligible(conn, p.user_id, rid)
+                v['spectator'].update(
+                    state='available' if source['broadcast_allowed'] and spectators.REVIEW_APPROVED else
+                          'unavailable' if source['broadcast_allowed'] else 'player_opted_out',
+                    enabled=bool(source['broadcast_allowed'] and spectators.REVIEW_APPROVED))
+            except spectators.Denied:
+                pass
         v['allocation_policy'] = ('O intervalo contratado é exclusivo. Atrasos do jogador não estendem o término; '
                                   'é possível reconectar até o fim do período. Falhas da plataforma são compensadas.')
     return v
@@ -446,7 +456,7 @@ class SpectatorPreferenceIn(BaseModel):
 
 @router.put('/reservations/{rid}/spectator-preference')
 def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
-                         response: Response, p: Principal = Depends(current_user)):
+                         response: Response, background: BackgroundTasks, p: Principal = Depends(current_user)):
     response.headers['Cache-Control'] = 'no-store'
     with tx() as conn:
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
@@ -458,7 +468,9 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
             raise forbidden('Reserva encerrada.') from None
         audit_event(conn, 'spectator.preference', 'reservations', rid,
                     details={'allowed': body.allowed})
-        return result
+    from ..services.spectator_transport import flush_revocations
+    background.add_task(flush_revocations)
+    return result
 
 
 @router.post('/reservations/{rid}/spectator-token')
@@ -466,10 +478,66 @@ def spectator_token(rid: uuid.UUID, response: Response, p: Principal = Depends(c
     response.headers['Cache-Control'] = 'no-store'
     with tx() as conn:
         _own_reservation(conn, rid, p)
-    # Hard server-side guard, independent of UI, stored settings and deployment env.
-    # No token/agent call can be issued until safe content + durable revocation exist.
-    raise forbidden('Modo Espectador indisponível: proteção de telas em validação.',
-                    code=spectators.PRIVACY_BLOCK)
+    _spectator_review_gate()
+    from ..services import spectator_authority
+    try:
+        with tx() as conn:
+            token, grant = spectator_authority.issue(conn, p.user_id, rid)
+        return {'token': token, 'expires_at': grant['expires_at'].isoformat()}
+    except spectators.Denied:
+        raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
+
+
+def _spectator_review_gate():
+    if not spectators.REVIEW_APPROVED:
+        raise forbidden('Modo Espectador indisponível: proteção de telas em validação.',
+                        code=spectators.PRIVACY_BLOCK)
+
+
+class SpectatorOfferIn(BaseModel):
+    type: Literal['offer']
+    sdp: str = Field(min_length=1, max_length=32768)
+
+
+@router.post('/reservations/{rid}/spectator-offer')
+def spectator_offer(rid: uuid.UUID, body: SpectatorOfferIn, response: Response,
+                    x_spectator_token: str = Header(default='', max_length=128),
+                    p: Principal = Depends(current_user)):
+    response.headers['Cache-Control'] = 'no-store'
+    _spectator_review_gate()
+    from ..services.spectator_transport import offer
+    from ..gamebridge import AdapterError
+    try:
+        return offer(p.user_id, rid, x_spectator_token, body.model_dump())
+    except (spectators.Denied, AdapterError):
+        raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
+
+
+@router.post('/reservations/{rid}/spectator-renew')
+def spectator_renew(rid: uuid.UUID, response: Response,
+                    x_spectator_token: str = Header(default='', max_length=128),
+                    p: Principal = Depends(current_user)):
+    response.headers['Cache-Control'] = 'no-store'
+    _spectator_review_gate()
+    from ..services.spectator_transport import renew
+    from ..gamebridge import AdapterError
+    try:
+        return renew(p.user_id, rid, x_spectator_token)
+    except (spectators.Denied, AdapterError):
+        raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
+
+
+@router.post('/reservations/{rid}/spectator-close')
+def spectator_close(rid: uuid.UUID, response: Response, background: BackgroundTasks,
+                    p: Principal = Depends(current_user)):
+    from ..services.spectator_authority import revoke
+    from ..services.spectator_transport import flush_revocations
+    response.headers['Cache-Control'] = 'no-store'
+    with tx() as conn:
+        _own_reservation(conn, rid, p)
+        revoke(conn, p.user_id, rid)
+    background.add_task(flush_revocations)
+    return {'ok': True}
 
 
 class RescheduleIn(BaseModel):

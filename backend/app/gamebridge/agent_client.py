@@ -19,6 +19,22 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     operational = False  # só após validação real com hardware e autorização
     timeout = 5.0
 
+    def spectator_call(self, ref, action, payload):
+        """Read-only media channel; never acquires/replaces the player's lease."""
+        if action not in ('offer', 'renew', 'close'):
+            raise AdapterError('invalid_action', 'Ação de espectador inválida.')
+        self._check(ref)
+        try:
+            result = httpx.post(f'{ref.agent_endpoint.rstrip("/")}/v1/spectators/{ref.console_id}/{action}',
+                headers={'Authorization': f'Bearer {ref.agent_token}'},
+                json={'target': self._target(ref), **payload}, timeout=8 if action == 'offer' else 2)
+            body = result.json()
+            if result.status_code != 200 or not isinstance(body, dict) or body.get('ok') is not True:
+                raise AdapterError('spectator_unavailable', 'Transmissão de espectador indisponível.')
+            return body.get('data') or {}
+        except (httpx.HTTPError, ValueError):
+            raise AdapterError('spectator_unavailable', 'Transmissão de espectador indisponível.') from None
+
     def cloud_suspension_status(self, ref: ConsoleRef) -> AdapterResult:
         return self._cloud_suspension(ref, 'status')
 
