@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { connection } from 'next/server';
 import '@fontsource/poppins/latin-400.css';
 import '@fontsource/poppins/latin-500.css';
 import '@fontsource/poppins/latin-600.css';
@@ -28,7 +29,9 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { themeColor: '#101015', width: 'device-width', initialScale: 1 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Nonces must be rendered per request, including in Report-Only mode.
+  await connection();
   return (
     <html lang="pt-BR">
       <body>
