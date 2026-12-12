@@ -343,6 +343,8 @@ class DirectLink:
         self._idr_on_loss_enabled = idr_on_loss_enabled is True
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
+        self._loop_lock = threading.RLock()
+        self._loop_stopping = False
         self.device = None
         self.receiver = None
         self.error = ''
@@ -351,11 +353,20 @@ class DirectLink:
 
     # ------------------------------------------------------------ infraestrutura
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
-        if self._loop is None or not self._thread or not self._thread.is_alive():
-            self._loop = asyncio.new_event_loop()
-            self._thread = threading.Thread(target=self._serve_loop, args=(self._loop,), daemon=True, name='remoteplay-loop')
-            self._thread.start()
-        return self._loop
+        with self._loop_lock:
+            if self._loop_stopping:
+                raise LinkError('Encerramento do loop Remote Play pendente.')
+            if self._loop is None or not self._thread or not self._thread.is_alive():
+                loop = asyncio.new_event_loop()
+                thread = threading.Thread(target=self._serve_loop, args=(loop,), daemon=True, name='remoteplay-loop')
+                self._loop, self._thread = loop, thread
+                try:
+                    thread.start()
+                except BaseException:
+                    self._loop = self._thread = None
+                    loop.close()
+                    raise
+            return self._loop
 
     @staticmethod
     def _serve_loop(loop):
@@ -380,20 +391,32 @@ class DirectLink:
             raise LinkError('Encerramento deve ser solicitado fora do loop Remote Play.')
 
     def _stop_loop(self):
-        loop, thread = self._loop, self._thread
-        if loop is None:
-            return
-        self._check_stop_thread()
-        if not loop.is_closed():
-            loop.call_soon_threadsafe(loop.stop)
+        with self._loop_lock:
+            loop, thread = self._loop, self._thread
+            if loop is None:
+                return
+            self._check_stop_thread()
+            self._loop_stopping = True
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(loop.stop)
+        # Join never holds the state lock: callbacks on this loop must not wait for it.
         if thread is not None:
             thread.join(timeout=3)
             if thread.is_alive():
                 raise LinkError('Encerramento do loop Remote Play n?o confirmado.')
-        self._loop = self._thread = None
+        with self._loop_lock:
+            if self._loop is loop and self._thread is thread:
+                self._loop = self._thread = None
+                self._loop_stopping = False
 
     def _run(self, coro, timeout: float):
-        return asyncio.run_coroutine_threadsafe(coro, self._ensure_loop()).result(timeout)
+        try:
+            with self._loop_lock:
+                future = asyncio.run_coroutine_threadsafe(coro, self._ensure_loop())
+        except BaseException:
+            coro.close()
+            raise
+        return future.result(timeout)
 
     @property
     def available(self) -> bool:
