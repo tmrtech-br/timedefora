@@ -26,5 +26,23 @@ class AgentHttp(unittest.TestCase):
         self.assertEqual(client.post('/v1/spectators/console/close',json=body,
             headers={'Authorization':'Bearer synthetic'}).status_code,200)
 
+    def test_revoke_action_cuts_spectator_before_runtime_work(self):
+        from fastapi.testclient import TestClient
+        from consoleagent.config import AgentConfig
+        from consoleagent.server import create_app
+        from unittest.mock import AsyncMock
+        app=create_app(AgentConfig('unused','synthetic','synthetic'))
+        physical,sid,peer=str(uuid4()),str(uuid4()),str(uuid4())
+        binding=(physical,sid,1,peer)
+        app.state.spectators.peers[binding]={}
+        async def close(value): app.state.spectators.peers.pop(value)
+        app.state.spectators.close=AsyncMock(side_effect=close)
+        client=TestClient(app)
+        response=client.post('/v1/consoles/console/input/revoke',headers={'Authorization':'Bearer synthetic'},
+            json={'session_id':sid,'target':{'physical_device_id':physical}})
+        self.assertEqual(response.status_code,200)
+        app.state.spectators.close.assert_awaited_once_with(binding)
+        self.assertFalse(app.state.runtimes)
+
 
 if __name__=='__main__': unittest.main()

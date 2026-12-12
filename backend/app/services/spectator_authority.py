@@ -121,3 +121,10 @@ def before_prepare(conn, console_id):
     conn.execute('''update spectator_grants set revoked_at=clock_timestamp(),revoke_reason='preparation'
         where physical_device_id=(select physical_device_id from consoles where id=%s)
         and revoked_at is null''', (console_id,))
+
+
+def metrics(conn):
+    row=conn.execute('''select count(*) filter (where revoked_at is null and expires_at>clock_timestamp()) active,
+        count(*) filter (where revoked_at is not null) revoked from spectator_grants''').fetchone()
+    pending=conn.execute('select count(*) n from spectator_revocations where delivered_at is null').fetchone()['n']
+    return {**row, 'pending_revocations':pending, 'production_block':'privacy_not_proven'}

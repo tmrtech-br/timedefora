@@ -2998,13 +2998,14 @@ CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full
 
 @router.get('/settings')
 def get_all_settings(p: Principal = Depends(ADMIN)):
-    from ..services.spectators import registry as spectator_registry
+    from ..services.spectator_authority import metrics as spectator_metrics
     with tx() as conn:
         current = get_settings(conn)
         unlinked = psapp_flow.unlinked_ps5_count(conn)
         doomed = psapp_flow.unlinked_ps5_reservations(conn)
+        spectator = spectator_metrics(conn)
     return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS),
-            'spectator': spectator_registry.metrics(), 'psapp_unlinked_ps5': unlinked,
+            'spectator': spectator, 'psapp_unlinked_ps5': unlinked,
             'psapp_unlinked_reservations': doomed}
 
 
