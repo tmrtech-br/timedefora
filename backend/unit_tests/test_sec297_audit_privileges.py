@@ -59,19 +59,28 @@ class AuditPrivileges(unittest.TestCase):
     def setUpClass(cls):
         cls.bin = postgres_bin()
         cls.temp = tempfile.TemporaryDirectory(prefix='sec297_')
+        cls.addClassCleanup(cls.temp.cleanup)
         cls.data = Path(cls.temp.name) / 'data'
+        cls.log = Path(cls.temp.name) / 'postgres.log'
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             cls.port = str(sock.getsockname()[1])
         cls.run_pg('initdb', '-D', str(cls.data), '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8')
-        cls.run_pg('pg_ctl', '-D', str(cls.data), '-l', str(Path(cls.temp.name) / 'postgres.log'),
-                   '-o', f'-h 127.0.0.1 -p {cls.port}', '-w', 'start')
+        options = f'-c listen_addresses=127.0.0.1 -p {cls.port}'
+        if os.name != 'nt':
+            # O runner nao pode escrever no socket global /var/run/postgresql.
+            options += f' -k "{cls.temp.name}"'
+        try:
+            cls.run_pg('pg_ctl', '-D', str(cls.data), '-l', str(cls.log),
+                       '-o', options, '-w', 'start')
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            log = cls.log.read_text(encoding='utf-8', errors='replace') if cls.log.exists() else '(log ausente)'
+            raise RuntimeError(f'Falha ao iniciar PostgreSQL SEC-297; postgres.log:\n{log}') from error
         cls.addClassCleanup(cls.cleanup)
 
     @classmethod
     def cleanup(cls):
         cls.run_pg('pg_ctl', '-D', str(cls.data), '-m', 'immediate', '-w', 'stop')
-        cls.temp.cleanup()
 
     @classmethod
     def run_pg(cls, name, *args, input=None, check=True):
