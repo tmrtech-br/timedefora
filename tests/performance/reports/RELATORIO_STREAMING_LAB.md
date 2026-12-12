@@ -1,12 +1,16 @@
 # Relatório Consolidado — QA Streaming Lab (Card #273)
 
 **Data/Hora (UTC):** 2026-12-12T01:12:02Z  
+**Status do Baseline:** **PENDENTE DE REGENERAÇÃO EM HOST OCIOSO** (gerado **antes da implementação do guard R1**; regeneração aguardando janela autorizada pelo owner)  
 **Host de QA:** Windows 11 | CPU 8 núcleos lógicos | RAM 15.84 GiB | GPU NVIDIA GeForce GTX 1650, 621.47  
 **Stack real:** `aiortc` 1.17.0 + `PyAV` 19.0.2 + `consoleagent.video_encoder` + `consoleagent.media_telemetry` (`libvmaf`: disponível)  
 **Reutilização:** helpers de `tests/performance/helpers/{safety,metrics,sys_monitor,charts}.py` + código de produto apenas em leitura (`agent/consoleagent/{video_encoder,media_telemetry,input_timing}.py`); sem merge da branch `orca/qa-264-fps-bench` para manter diff limpo e livre de conflitos.
 
 > **AVISO OBRIGATÓRIO — Escopo de Loopback Isolado vs Hardware Físico:**  
 > Validado exclusivamente em loopback local isolado aiortc (RTCConfiguration(iceServers=[]), sem STUN/TURN externo, sem rede de clientes, sem PS5 físico e sem capturadora HDMI). Latência medida refere-se ao pipeline de encode/loopback/impedância simulada em QA e NÃO substitui nem equivale a input-to-photon real em hardware físico.
+
+> **STATUS DO BASELINE — Pré-Guard R1 / Regeneração PENDENTE:**  
+> Este baseline ([streaming_lab_baseline.json](streaming_lab_baseline.json) e gráficos SVG) foi gerado **antes da implementação do guard R1** (`assert_host_ready_for_streaming_lab`) e da captura de exceção R2 (`nvenc_fallback_errors`), portanto não contém `preload_host_guard` nem evidência de exceção do encoder em runtime. A **regeneração em host ocioso está PENDENTE (aguardando janela autorizada pelo owner)** — não foi reexecutada agora porque há `ConsoleAgent` de produção ativo no host (o próprio guard R1 bloqueia a execução), e nenhum dado foi simulado.
 
 ## Artefatos Gerados
 - Baseline consolidado JSON: [streaming_lab_baseline.json](streaming_lab_baseline.json)

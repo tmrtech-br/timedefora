@@ -2,6 +2,14 @@
   "schema_version": "streaming_lab_v1",
   "card": "#273",
   "generated_at_utc": "2026-12-12T01:12:02Z",
+  "baseline_status": {
+    "generated_before_r1_guard": true,
+    "r1_host_guard_executed": false,
+    "r2_runtime_encoder_error_capture_active": false,
+    "regeneration_pending": true,
+    "regeneration_status": "PENDENTE - regeneracao em host ocioso aguardando janela autorizada pelo owner",
+    "note": "Este baseline foi gerado antes da implementacao do guard R1 (assert_host_ready_for_streaming_lab) e da captura de excecao R2 (nvenc_fallback_errors). A regeneracao em host ocioso esta PENDENTE (aguardando janela autorizada pelo owner) porque ha ConsoleAgent de producao ativo no host (o proprio guard R1 bloqueia a execucao). Nenhum dado foi simulado."
+  },
   "disclaimer": "Validado exclusivamente em loopback local isolado aiortc (RTCConfiguration(iceServers=[]), sem STUN/TURN externo, sem rede de clientes, sem PS5 físico e sem capturadora HDMI). Latência medida refere-se ao pipeline de encode/loopback/impedância simulada em QA e NÃO substitui nem equivale a input-to-photon real em hardware físico.",
   "environment": {
     "platform": "Windows 11",
