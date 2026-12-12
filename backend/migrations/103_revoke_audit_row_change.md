@@ -45,7 +45,13 @@ $env:PG_BIN = 'C:/Program Files/PostgreSQL/18/bin'
 python -m unittest discover -s backend/unit_tests -p test_sec297_audit_privileges.py -v
 ```
 
-PostgreSQL 18.4, um teste aprovado. O teste inicia um cluster exclusivo em
+PostgreSQL 18.4: teste de banco e teste de descoberta aprovados, sem PG_BIN.
+PostgreSQL e descoberto por PG_BIN opcional, PATH ou diretorios usuais de
+instalacao (incluindo /usr/lib/postgresql/*/bin no Ubuntu do CI).
+Sem instalacao local, ha skip explicito apenas fora do CI; no CI a ausencia
+dos binarios falha, garantindo que a validacao nao seja silenciosamente ignorada.
+O teste de descoberta cobre ausencia de binarios, CI e PG_BIN invalido.
+O teste de banco inicia um cluster exclusivo em
 diretorio temporario e porta livre de loopback, sem aceitar DSN externo.
 Verifica roles ausentes/presentes, grants diretos, heranca de PUBLIC,
 idempotencia, chamadas negadas com permission denied, auditoria INSERT/UPDATE/DELETE

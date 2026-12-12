@@ -1,24 +1,63 @@
 """SEC-297: PostgreSQL local efemero; nunca usa DSN ou banco existente.
 
 Executar: python -m unittest discover -s backend/unit_tests -p test_sec297_audit_privileges.py -v
-PG_BIN deve apontar para binarios PostgreSQL locais (initdb, pg_ctl, psql).
+PG_BIN opcional; procura tambem no PATH e nas instalacoes locais usuais.
 """
 import os
 from pathlib import Path
 import socket
+import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / 'migrations/103_revoke_audit_row_change.sql'
 
 
+def postgres_bin():
+    """Descobre uma instalacao completa; nunca conecta a um servidor existente."""
+    suffix = '.exe' if os.name == 'nt' else ''
+    if os.environ.get('PG_BIN'):
+        candidates = [Path(os.environ['PG_BIN'])]
+    else:
+        candidates = [Path(found).parent for name in ('pg_ctl', 'initdb')
+                      if (found := shutil.which(name))]
+        roots = (Path('/usr/lib/postgresql'), Path('/usr/pgsql'),
+                 Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'PostgreSQL')
+        candidates += [directory for root in roots for directory in sorted(root.glob('*/bin'), reverse=True)]
+        candidates += sorted(Path('/usr').glob('pgsql-*/bin'), reverse=True)
+        candidates += [Path('/opt/homebrew/opt/postgresql/bin'), Path('/usr/local/opt/postgresql/bin')]
+    for directory in candidates:
+        if all((directory / (name + suffix)).is_file() for name in ('initdb', 'pg_ctl', 'psql')):
+            return directory
+    if os.environ.get('PG_BIN'):
+        raise RuntimeError('PG_BIN definido, mas initdb, pg_ctl ou psql nao encontrados')
+    if os.environ.get('CI'):
+        raise RuntimeError('CI exige PostgreSQL local: teste SEC-297 nao pode ser ignorado')
+    raise unittest.SkipTest('PostgreSQL local indisponivel (initdb, pg_ctl, psql)')
+
+
+class PostgresDiscovery(unittest.TestCase):
+    def test_missing_installation_skips_only_outside_ci(self):
+        with patch.dict(os.environ, {}, clear=True), patch('shutil.which', return_value=None), \
+                patch.object(Path, 'glob', return_value=[]), patch.object(Path, 'is_file', return_value=False):
+            with self.assertRaises(unittest.SkipTest):
+                postgres_bin()
+            with patch.dict(os.environ, {'CI': 'true'}):
+                with self.assertRaisesRegex(RuntimeError, 'CI exige PostgreSQL'):
+                    postgres_bin()
+            with patch.dict(os.environ, {'PG_BIN': '/missing/postgres'}):
+                with self.assertRaisesRegex(RuntimeError, 'PG_BIN definido'):
+                    postgres_bin()
+
+
 class AuditPrivileges(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bin = Path(os.environ['PG_BIN'])
+        cls.bin = postgres_bin()
         cls.temp = tempfile.TemporaryDirectory(prefix='sec297_')
         cls.data = Path(cls.temp.name) / 'data'
         with socket.socket() as sock:
