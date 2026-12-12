@@ -12,6 +12,10 @@ from aiortc.codecs import get_encoder, h264, vpx
 log = logging.getLogger(__name__)
 
 
+class NVENCLevel42Disabled(ValueError):
+    """Level 4.2 requires SDP and receiver validation before enabling NVENC."""
+
+
 def nvenc_level(width, height, fps, bitrate):
     """H.264 Annex A frame/second and Baseline bitrate limits, up to 1080p60."""
     macroblocks = ((width + 15) // 16) * ((height + 15) // 16)
@@ -135,6 +139,11 @@ class HardwareH264(PresetH264):
         return super()._open(frame, bitrate)
 
     def _open_hardware(self, frame, bitrate):
+        level = None
+        if self.hardware == 'nvenc':
+            level = nvenc_level(frame.width, frame.height, self._frame_rate(), bitrate)
+            if level == '4.2':
+                raise NVENCLevel42Disabled('NVENC level 4.2 disabled pending SDP and receiver validation')
         context = av.CodecContext.create(f'h264_{self.hardware}', 'w')
         context.width, context.height = frame.width, frame.height
         context.bit_rate = bitrate
@@ -146,7 +155,6 @@ class HardwareH264(PresetH264):
         context.max_b_frames = 0
         rb = str(bitrate)
         if self.hardware == 'nvenc':
-            level = nvenc_level(frame.width, frame.height, context.framerate, bitrate)
             context.options = {'profile': 'baseline', 'level': level, 'preset': self.nvenc_preset, 'tune': 'ull',
                                'rc': 'cbr', 'forced-idr': '1', 'zerolatency': '1',
                                'rc-lookahead': '0', 'delay': '0', 'maxrate': rb, 'bufsize': rb}

@@ -3,6 +3,23 @@
 Base: `fd87384ac5fd5c413c2214bd4e12c8f631379102`, branch `orca/bug269-nvenc`.
 Somente worktree; sem carga NVENC, produção, console físico, instalação, serviço ou rede de aplicação.
 
+## Revisão R1 — estado vigente
+
+Decisão segura: NVENC que exige level 4.2 (inclusive 1080p60) fica explicitamente
+desligado, sem variável para contornar o bloqueio. `NVENCLevel42Disabled` é lançado
+antes de criar/abrir o contexto; o tratamento existente registra essa classe,
+resolução/FPS e ativa fallback. Não alteramos SDP nem o comportamento 720p30.
+A tabela continua calculando 4.2 como requisito matemático, sem autorizar emissão.
+Justificativa: não houve QA autorizado de SDP/receptor/Safari; um opt-in local
+não demonstraria capacidade negociada. O fallback software existente não passa
+a ser homologado para 1080p60 por esta decisão; o caminho de produto continua
+sujeito à seleção/limites preexistentes em webrtc/h264_negotiation.
+A matriz futura 1080p60 é planejamento bloqueado: não executar antes de mudança
+separada que alinhe SDP/capacidade do receptor e autorize a janela.
+Teste `test_nvenc_1080p60_disabled_until_sdp_and_receiver_validation`: vermelho
+antes do bloqueio (não lançava), verde depois; nenhum contexto GPU aberto.
+As seções abaixo descrevem a rodada original e seus dados de enumeração.
+
 ## Fatos observados
 
 - `HardwareH264._open_hardware` escolhia level somente por FPS: 3.1/3.2.

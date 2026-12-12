@@ -9,7 +9,7 @@ from consoleagent import video_encoder as ve
 
 @pytest.mark.parametrize('width,height,fps,level', [
     (1280, 720, 30, '3.1'), (1280, 720, 60, '4.0'),
-    (1920, 1080, 30, '4.0'), (1920, 1080, 60, '4.2'),
+    (1920, 1080, 30, '4.0'),
     (720, 1280, 60, '4.0'),
 ])
 def test_nvenc_level_matches_frame_limits(monkeypatch, width, height, fps, level):
@@ -22,6 +22,17 @@ def test_nvenc_level_matches_frame_limits(monkeypatch, width, height, fps, level
     assert context.framerate == fps
     assert context.max_b_frames == 0
     context.open.assert_called_once()
+
+
+def test_nvenc_1080p60_disabled_until_sdp_and_receiver_validation(monkeypatch):
+    create = Mock()
+    monkeypatch.setattr(ve.av, 'CodecContext', SimpleNamespace(create=create))
+    encoder = ve.HardwareH264(8000, None, 'nvenc')
+    encoder.frame_rate_source = lambda: 60
+    assert ve.nvenc_level(1920, 1080, 60, 4_000_000) == '4.2'
+    with pytest.raises(ValueError, match='SDP'):
+        encoder._open_hardware(SimpleNamespace(width=1920, height=1080), 4_000_000)
+    create.assert_not_called()
 
 
 def test_fallback_visible_and_retry_forces_keyframe(monkeypatch, caplog):
