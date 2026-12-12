@@ -8,7 +8,8 @@ import AccountDeletion from '@/components/AccountDeletion';
 import RequireAuth from '@/components/RequireAuth';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
-import { ApiError, api, del, patch, post } from '@/lib/api';
+import { ApiError, del, patch, post } from '@/lib/api';
+import { avatarUploadErrorMessage, uploadAvatarFile, validateAvatarFile } from '@/lib/avatar';
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, moneyWithCents } from '@/lib/format';
@@ -26,20 +27,39 @@ function Perfil() {
   const stats = useApi<Stats>('/me/stats');
   const links = useApi<Link_[]>('/me/linked-accounts');
   const [f, setF] = useState({ full_name: '', username: '' });
-  const [msg, setMsg] = useState<{ k: 'ok' | 'error'; t: string } | null>(sp.get('google') === 'vinculado' ? { k: 'ok', t: 'Conta Google vinculada.' } : sp.get('google') === 'ja_vinculado' ? { k: 'error', t: 'Esta conta Google já está vinculada a outro usuário.' } : null);
+  const msgSeq = useRef(1);
+  const [msg, setMsg] = useState<{ id: number; k: 'ok' | 'error'; t: string } | null>(sp.get('google') === 'vinculado' ? { id: 1, k: 'ok', t: 'Conta Google vinculada.' } : sp.get('google') === 'ja_vinculado' ? { id: 1, k: 'error', t: 'Esta conta Google já está vinculada a outro usuário.' } : null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [sure, confirmation] = useConfirm();
   const avatarInput = useRef<HTMLInputElement>(null);
   const [profile, setProfile] = useState({ provider: 'twitch', public_url: '' });
+  const showMsg = (k: 'ok' | 'error', t: string) => setMsg({ id: ++msgSeq.current, k, t });
   useEffect(() => { if (me) setF({ full_name: me.full_name, username: me.username }); }, [me]);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setMsg(null); setFields({});
-    try { await fn(); setMsg({ k: 'ok', t: ok }); await refresh(); } catch (e) { const a = e as ApiError; setMsg({ k: 'error', t: a.message }); setFields(a.fields || {}); }
+    try { await fn(); showMsg('ok', ok); await refresh(); } catch (e) { const a = e as ApiError; showMsg('error', a.message); setFields(a.fields || {}); }
   };
   async function upload(file: File) {
-    const fd = new FormData(); fd.append('file', file);
-    await run(() => api('/me/avatar', { method: 'POST', body: fd }), 'Avatar atualizado.');
+    const validationError = validateAvatarFile(file);
+    if (validationError) {
+      setFields({});
+      showMsg('error', validationError);
+      return;
+    }
+    setMsg(null);
+    setFields({});
+    setUploadingAvatar(true);
+    try {
+      await uploadAvatarFile(file);
+      showMsg('ok', 'Avatar atualizado.');
+      await refresh();
+    } catch (e) {
+      showMsg('error', avatarUploadErrorMessage(e));
+    } finally {
+      setUploadingAvatar(false);
+    }
   }
   async function removeLink(link: Link_) {
     const name = providerNames[link.provider] ?? link.provider;
@@ -52,18 +72,18 @@ function Perfil() {
   return (
     <div className="stack">
       <PageHeader title="Perfil" subtitle="Seus dados, contas vinculadas e estatísticas." />
-      {msg && <Alert kind={msg.k}>{msg.t}</Alert>}
+      {msg && <Alert key={msg.id} kind={msg.k}>{msg.t}</Alert>}
       <div className={styles.profileCards}>
         <section className={`card stack ${styles.compact} ${styles.personal}`}>
           <h2>Dados pessoais</h2>
-          <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" onClick={() => avatarInput.current?.click()}>
+          <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" aria-busy={uploadingAvatar || undefined} disabled={uploadingAvatar} onClick={() => avatarInput.current?.click()}>
             {me.avatar_url ? <img src={me.avatar_url} alt="" /> : <span aria-hidden>{me.username[0]?.toUpperCase()}</span>}
-            <span className={styles.avatarOverlay}><Camera size={18} aria-hidden /> Trocar avatar</span>
+            <span className={styles.avatarOverlay}><Camera size={18} aria-hidden /> {uploadingAvatar ? 'Enviando…' : 'Trocar avatar'}</span>
           </button>
           <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
-            if (file) void upload(file);
+            if (file && !uploadingAvatar) void upload(file);
           }} />
           <Field label="Nome completo (privado)" required error={fields.full_name}><input maxLength={120} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
           <Field label="Nome de usuário público" required hint="Aparece nas filas. Use 3 a 24 letras, números, _ ou . sem palavrões ou discriminação." error={fields.username}><input maxLength={24} value={f.username} onChange={(e) => { setF({ ...f, username: e.target.value }); setFields((current) => ({ ...current, username: '' })); }} /></Field>
@@ -72,7 +92,7 @@ function Perfil() {
               const miss: Record<string, string> = {};
               if (!f.full_name.trim()) miss.full_name = 'Preencha este campo.';
               if (!f.username.trim()) miss.username = 'Preencha este campo.';
-              if (Object.keys(miss).length) { setFields(miss); setMsg({ k: 'error', t: 'Preencha os campos obrigatórios.' }); return; }
+              if (Object.keys(miss).length) { setFields(miss); showMsg('error', 'Preencha os campos obrigatórios.'); return; }
               run(() => patch('/me', { full_name: f.full_name.trim(), username: f.username.trim() }), 'Perfil atualizado.');
             }}>Salvar</button>
             <button type="button" className="btn" onClick={() => setPasswordOpen(true)}>{passwordTitle}</button>
