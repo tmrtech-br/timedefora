@@ -495,3 +495,20 @@ def test_failed_profile_prepare_does_not_reopen_output(monkeypatch):
     assert job.state == 'failed'
     assert calls == []
     assert not r._profile_confirmed
+
+
+@pytest.mark.parametrize('diagnostic', ['absent', None, 'private'])
+def test_diagnostic_capture_legacy_fallback_preserves_explicit_none(monkeypatch, diagnostic):
+    from consoleagent import links, media
+    link = links.DirectLink()
+    output = SimpleNamespace(width=16, height=16)
+    private = SimpleNamespace(width=32, height=32)
+    link.receiver = SimpleNamespace(latest_video=output)
+    if diagnostic != 'absent':
+        link.receiver.diagnostic_video = private if diagnostic == 'private' else None
+    captured = []
+    monkeypatch.setattr(links, '_luma', lambda frame: captured.append(frame))
+    monkeypatch.setattr(media, 'frame_from_luma', lambda *args: media.Frame(True, 'live'))
+    result = link.frame()
+    assert result.ok is (diagnostic is not None)
+    assert captured == ([] if diagnostic is None else [private if diagnostic == 'private' else output])

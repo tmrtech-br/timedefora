@@ -793,7 +793,10 @@ class DirectLink:
                 self.check_connection(automation=False)
             except LinkError as error:
                 return media.Frame(False, str(error))
-        f = self.receiver.diagnostic_video if self.receiver else None
+        # Legacy receivers expose only latest_video. An explicit diagnostic
+        # None still means unavailable and must never fall back to output.
+        receiver = self.receiver
+        f = getattr(receiver, 'diagnostic_video', getattr(receiver, 'latest_video', None))
         if f is None:
             return media.Frame(False, 'Nenhum quadro de vídeo recebido do console ainda.')
         return media.frame_from_luma(_luma(f), (f.width, f.height))
