@@ -118,6 +118,8 @@ def assert_long_stage_authorized(
     allowed_tokens = {"1", "all"}
     if norm in STABILITY_LONG_STAGES:
         allowed_tokens.add(norm)
+        if norm == "30m":
+            allowed_tokens.add("30min")
     elif norm == "physical_5ps5":
         allowed_tokens.add("physical_5ps5")
 

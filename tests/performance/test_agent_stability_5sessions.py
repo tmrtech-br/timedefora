@@ -154,14 +154,62 @@ def test_long_stage_duration_over_120s_also_requires_gate() -> None:
     assert hw_ok["authorized"] is True
 
 
-@pytest.mark.parametrize("stage", ["30m", "2h", "4h", "physical_5ps5"])
+@pytest.mark.parametrize("stage", ["30min", "30m", "2h", "4h", "physical_5ps5"])
 def test_runner_cli_fails_closed_for_unauthorized_long_stages(
     monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
+    async def _forbid_short_suite(**_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("Suíte curta não pode ser executada para etapa longa/física.")
+
+    monkeypatch.setattr(stability_runner, "run_stability_suite", _forbid_short_suite)
     monkeypatch.delenv(LONG_STAGE_AUTH_ENV, raising=False)
     monkeypatch.delenv(PHYSICAL_BENCH_AUTH_ENV, raising=False)
     monkeypatch.delenv("PERF_QA_OPT_IN", raising=False)
     assert stability_runner.main(["--stage", stage, "--no-write"]) == 3
+
+    # Opt-in present, but PERF_STABILITY_LONG_AUTH still absent -> must also refuse fail-closed
+    monkeypatch.setenv("PERF_QA_OPT_IN", "1")
+    assert stability_runner.main(["--stage", stage, "--no-write"]) == 3
+
+
+@pytest.mark.parametrize(
+    "stage,auth_token,needs_hw",
+    [
+        ("30min", "30min", False),
+        ("30m", "30m", False),
+        ("2h", "2h", False),
+        ("4h", "4h", False),
+        ("physical_5ps5", "1", True),
+    ],
+)
+def test_runner_cli_refuses_long_stages_without_running_short_suite_even_with_auth(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stage: str,
+    auth_token: str,
+    needs_hw: bool,
+) -> None:
+    called = False
+
+    async def _forbid_short_suite(**_kwargs: Any) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        raise AssertionError("Suíte curta não pode substituir etapa longa/física.")
+
+    monkeypatch.setattr(stability_runner, "run_stability_suite", _forbid_short_suite)
+    monkeypatch.setenv("PERF_QA_OPT_IN", "1")
+    monkeypatch.setenv(LONG_STAGE_AUTH_ENV, auth_token)
+    if needs_hw:
+        monkeypatch.setenv(PHYSICAL_BENCH_AUTH_ENV, "1")
+    else:
+        monkeypatch.delenv(PHYSICAL_BENCH_AUTH_ENV, raising=False)
+
+    rc = stability_runner.main(["--stage", stage, "--no-write"])
+    err = capsys.readouterr().err
+    assert rc == 4
+    assert called is False
+    assert "suíte curta" in err.lower()
+    assert "BLOQUEADO" in err.upper()
 
 
 # ---------------------------------------------------------------------------

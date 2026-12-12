@@ -663,10 +663,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        assert_long_stage_authorized(args.stage)
+        stage_auth = assert_long_stage_authorized(args.stage)
     except SafetyError as exc:
         print(str(exc), file=sys.stderr)
         return 3
+
+    if stage_auth.get("long_gate_required"):
+        print(
+            f"[BLOQUEADO POR SEGURANÇA] Etapa '{stage_auth['stage']}' ({BLOCKED_LONG_STAGE_STATUS}): "
+            "execução prolongada/bancada física não implementada neste runner; "
+            "abortando fail-closed para NÃO executar a suíte curta no lugar.",
+            file=sys.stderr,
+        )
+        return 4
 
     report = asyncio.run(
         run_stability_suite(
