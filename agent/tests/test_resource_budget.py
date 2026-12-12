@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import pytest_asyncio
 
 from consoleagent.resource_budget import BudgetPolicy, ResourceBudget, Resources, ResourceDenied
 
@@ -357,4 +358,80 @@ async def test_cleanup_watchdog_marks_stalled_lease_without_premature_release():
     await hub.confirm_closed('c')
     await asyncio.sleep(0)
     assert controller.snapshot()['cleanup_pending'] == 0
+    assert controller.snapshot()['sessions'] == 0
+
+
+@pytest_asyncio.fixture
+async def offline_ice(monkeypatch):
+    """Peer aiortc real, sem iniciar ICE/DTLS/RTP nem encoder."""
+    from aiortc import RTCIceGatherer, RTCPeerConnection
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', AsyncMock())
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', AsyncMock())
+    gather = AsyncMock(side_effect=AssertionError('ICE real proibido'))
+    datagram = AsyncMock(side_effect=AssertionError('Socket proibido'))
+    monkeypatch.setattr(RTCIceGatherer, 'gather', gather)
+    monkeypatch.setattr(asyncio.get_running_loop(), 'create_datagram_endpoint', datagram)
+    encoder = Mock(side_effect=AssertionError('Encoder real proibido'))
+    monkeypatch.setattr('consoleagent.video_encoder.encoder_for', encoder)
+    yield
+    gather.assert_not_called()
+    datagram.assert_not_called()
+    encoder.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('hardware,count', [(False, 1), (True, 1), (True, 5)])
+async def test_real_hub_answer_reconnect_close_without_network_or_encoder(offline_ice, hardware, count):
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from consoleagent.webrtc import WebRtcHub
+    controller = budget()
+    hub = WebRtcHub(resource_budget=controller, audio=False, prefer_h264=hardware,
+                    video_h264_hardware='nvenc' if hardware else None)
+    browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    browser.addTransceiver('video', direction='recvonly')
+    description = await browser.createOffer()
+    offer = dict(type=description.type, sdp=description.sdp)
+    link = SimpleNamespace(video_max_width=1280, video_fps=30, running=False, video_frame=lambda: None)
+    try:
+        for i in range(count):
+            answer, _ = await hub.answer(str(i), 's', offer, link)
+            assert answer['type'] == 'answer'
+            sender = hub.peers[str(i)]['pc'].getSenders()[0]
+            assert sender._RTCRtpSender__encoder is None
+            assert sender._next_encoded_frame.__name__ == 'next_frame'
+        previous = dict(hub.peers)
+        assert controller.snapshot()['sessions'] == count
+        assert controller.snapshot()['software_sessions'] == (0 if hardware else 1)
+        await asyncio.gather(*(hub.answer(str(i), 's', offer, link) for i in range(count)))
+        for key, old in previous.items():
+            assert old['pc'].connectionState == 'closed'
+            assert hub.peers[key]['resource_lease'] is not old['resource_lease']
+        assert controller.snapshot()['sessions'] == count
+    finally:
+        await asyncio.gather(*(hub.confirm_closed(str(i)) for i in range(count)))
+        await browser.close()
+        await asyncio.sleep(0)
+    assert controller.snapshot()['sessions'] == 0
+
+
+@pytest.mark.asyncio
+async def test_real_hub_refuses_missing_observer_and_releases_budget(offline_ice, monkeypatch):
+    from aiortc import RTCConfiguration, RTCPeerConnection
+    from consoleagent import webrtc
+    controller = budget()
+    hub = webrtc.WebRtcHub(resource_budget=controller, audio=False)
+    browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    browser.addTransceiver('video', direction='recvonly')
+    description = await browser.createOffer()
+    observer = Mock(return_value=False)
+    monkeypatch.setattr(webrtc, 'observe_sender', observer)
+    link = SimpleNamespace(video_max_width=1280, video_fps=30, running=False, video_frame=lambda: None)
+    try:
+        with pytest.raises(webrtc.WebRtcUnavailable, match='Observador'):
+            await hub.answer('c', 's', dict(type='offer', sdp=description.sdp), link)
+        observer.assert_called_once()
+    finally:
+        await hub.confirm_closed('c')
+        await browser.close()
+        await asyncio.sleep(0)
     assert controller.snapshot()['sessions'] == 0

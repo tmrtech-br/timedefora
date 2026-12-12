@@ -24,7 +24,7 @@ Esta entrega NÃO homologa cinco consoles físicos nem ativa limites em produç�
 | Evidência | Fato | Limite da conclusão |
 | --- | --- | --- |
 | `video_encoder.py:147`, `HardwareH264._encode_frame` | Antes do gancho, cada falha de hardware abria libx264 sem árbitro global; regressão reproduzida offline | Não mede custo real de fallback |
-| `webrtc.py:558`, `WebRtcHub.answer` | Reserva atômica precede substituição; recusa mantém peers existentes | Reconexão saturada também pode ser recusada conservadoramente |
+| `WebRtcHub.answer` | Nova admissão é atômica; reconexão transfere reserva após cleanup comprovado | Falha real de cleanup impede reutilização segura do slot |
 | `webrtc.py:924`, callback de `_close_peer` | Reserva só libera após fechamento bem-sucedido do peer e fim de encode em voo; descarte de transporte sozinho não basta | Falha permanente de fechamento pode reter orçamento indefinidamente, de forma observável |
 | `links.py:717/1228`, `webrtc.py:235` | Vídeo decodificado publica o último frame, sem nova fila neste controlador | Fila nativa anterior ao decode não é limitada por este módulo |
 | `media_telemetry.py:397`, `observe_sender` | Factory é por sender; versão incompatível recusa o modo com orçamento | Não há troca global de encoder nem monkeypatch global da biblioteca |
@@ -64,7 +64,8 @@ capacidade anunciada/reservas, nem leitura de configuração de produção.
    sessões. Nunca anexar a hub com peers já existentes, que não foram contabilizados.
 2. Alimenta `budget.pressure(cpu=..., gpu=..., memory=...)` com frações de uso
    medidas no host. Ausência, valores inválidos ou idade acima de `sample_max_age`
-   bloqueiam novas admissões/fallback. O padrão de idade é 30 s e o limiar é 0,8;
+   bloqueiam novas admissões. Fallback de peer ativo trata amostra vencida como
+   desconhecida, preservando os limites estáticos. O padrão de idade é 30 s e o limiar é 0,8;
    esses parâmetros são ajustáveis e não homologam limites físicos. Sessões ativas
    não são encerradas por falta de amostra ou pico global.
 3. `admit(software=False)` reserva um peer, inclusive negociação/fechamento.
@@ -147,15 +148,43 @@ o fluxo de aprovação/publicação; executor não reinicia serviços.
 O modo desativado mantém o fallback legado sem limite; rollback abre mão desta
 proteção. Retenção por cleanup falho pode reduzir disponibilidade até recuperação
 dos cards próprios; é preferível a reutilizar recursos não comprovadamente livres.
-Reconectar na capacidade cheia exige liberar o peer anterior com segurança antes
-de tentar nova oferta, ou reservar margem explícita calibrada. O modo opt-in não
+Reconectar na capacidade cheia fecha o peer anterior com segurança e transfere a
+reserva sem readmissão nem margem extra; falha de cleanup retém o slot. O modo opt-in não
 se apresenta como correção ativada em produção nem como aceite de PS5 físico.
 
-## Revis�o R1 � substitui��o sem capacidade extra
-Reconex�o mant�m a reserva antiga durante cleanup e transfere atomicamente o custo para uma nova lease ap�s peer.close bem-sucedido e zero frames em voo. N�o h� sobreposi��o de peers nem janela para outra admiss�o roubar o slot. O teste de cinco reconex�es simult�neas em 5/5 falhou antes com session_limit e passou depois; 36 testes afetados passaram. Esta regra substitui a limita��o de reconex�o cheia descrita anteriormente; falha real de cleanup ainda impede substitui��o segura.
+## Revisão R1 — substituição sem capacidade extra
+Reconexão mantém a reserva antiga durante cleanup e transfere atomicamente o custo para uma nova lease após peer.close bem-sucedido e zero frames em voo. Não há sobreposição de peers nem janela para outra admissão roubar o slot. O teste de cinco reconexões simultâneas em 5/5 falhou antes com session_limit e passou depois; 36 testes afetados passaram. Esta regra substitui a limitação de reconexão cheia descrita anteriormente; falha real de cleanup ainda impede substituição segura.
 
-## Revis�o R2 � watchdog de fechamento
-Um watchdog por peer com or�amento (30 s, configur�vel no construtor) marca cleanup_quarantined e incrementa cleanup_pending no snapshot quando n�o existe prova de fechamento. Emite alarme resource_budget.cleanup_pending com a��o de recupera��o; n�o cancela pc.close nem libera CPU/GPU por timeout. A reserva continua contabilizada, inclusive em falha de controles ou de transporte; confirm_closed pode acompanhar cleanup e a conclus�o comprovada remove a quarentena. N�o altera retries dos cards STAB-274-02. Teste vermelho/verde cobre peer travado, marca��o sem libera��o e libera��o posterior comprovada; 37 testes afetados passaram.
+## Revisão R2 — watchdog de fechamento
+Um watchdog por peer com orçamento (30 s, configurável no construtor) marca cleanup_quarantined e incrementa cleanup_pending no snapshot quando não existe prova de fechamento. Emite alarme resource_budget.cleanup_pending com ação de recuperação; não cancela pc.close nem libera CPU/GPU por timeout. A reserva continua contabilizada, inclusive em falha de controles ou de transporte; confirm_closed pode acompanhar cleanup e a conclusão comprovada remove a quarentena. Não altera retries dos cards STAB-274-02. Teste vermelho/verde cobre peer travado, marcação sem liberação e liberação posterior comprovada; 37 testes afetados passaram.
 
-## Revis�o R3 � press�o desconhecida em sess�o ativa
-Amostra vencida, ausente ou inv�lida representa press�o desconhecida no fallback de peer j� admitido, n�o sobrecarga comprovada. Lease.software preserva o fallback quando os custos e o limite global permitem e registra active_pressure_unknown; press�o alta recente ainda � recusada. Nova admiss�o continua bloqueada por amostra ausente/vencida, sem relaxar slots globais, CPU, mem�ria ou filas. Os quatro testes de press�o falharam antes e passaram depois; 40 testes afetados passaram. Esta regra substitui a afirma��o anterior de que toda amostra vencida bloqueia fallback ativo.
+## Revisão R3 — pressão desconhecida em sessão ativa
+Amostra vencida, ausente ou inválida representa pressão desconhecida no fallback de peer já admitido, não sobrecarga comprovada. Lease.software preserva o fallback quando os custos e o limite global permitem e registra active_pressure_unknown; pressão alta recente ainda é recusada. Nova admissão continua bloqueada por amostra ausente/vencida, sem relaxar slots globais, CPU, memória ou filas. Os quatro testes de pressão falharam antes e passaram depois; 40 testes afetados passaram. Esta regra substitui a afirmação anterior de que toda amostra vencida bloqueia fallback ativo.
+## Revisão R5 e fechamento da rodada
+
+Quatro casos adicionais exercitam answer → _answer → close → release reais, sem
+substituir _answer: software, hardware configurado, cinco peers com reconexão
+simultânea em 5/5 e recusa quando observe_sender não pode ser instalado. Os objetos
+RTCPeerConnection, SDP, transceivers, sender e cleanup são reais; somente
+gather/connect internos são interceptados antes de ICE/DTLS/RTP. Guards de teste
+falham se RTCIceGatherer.gather, create_datagram_endpoint ou encoder_for forem
+chamados. Isso cobre negociação e orçamento sem validar transmissão ou desempenho.
+
+R4 foi lida: a classificação conservadora de hardware_path permanece sem calibração,
+conforme revisão, sem alterar seleção/level NVENC nem duplicar #269. O integrador
+ainda precisa de feeder de pressão e telemetria operacional; watchdog apenas
+sinaliza quarentena e não autoriza reinício nem reutilização sem prova.
+
+Validação final isolada:
+
+```powershell
+& E:/LocadoraOnline/_envs/agent-win313/Scripts/python.exe -I -B -m pytest -p no:cacheprovider -o pythonpath=agent agent/tests/test_resource_budget.py agent/tests/test_bug0088_peer_close.py -q
+# 44 passed
+& E:/LocadoraOnline/_envs/agent-win313/Scripts/python.exe -I -B -m pytest -p no:cacheprovider -o pythonpath=tests/performance tests/performance/test_streaming_lab.py -q -k 'safety_guards or host_guard or refuse_before_starting or physical_hardware'
+# 22 passed, 17 deselected
+```
+
+Total: 66 aprovados, sem encoder real, sockets de mídia, carga, instalação ou
+produção. R1/R2/R3 têm testes vermelhos anteriores e verdes posteriores; R5
+acrescenta cobertura do fluxo real. Revisão independente, CI e homologação física
+continuam pendentes. O relatório final usa UTF-8 também nas notas da rodada.
