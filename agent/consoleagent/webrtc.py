@@ -21,7 +21,7 @@ from collections import deque
 from collections.abc import Callable
 
 from . import winutil
-from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video
+from .media_telemetry import AudioTelemetry, VideoTelemetry, SourceTelemetry, trace_enabled, observe_sender, report_video, weak_callback, weak_owner
 
 log = logging.getLogger('consoleagent.webrtc')
 DEFAULT_ICE = [{'urls': 'stun:stun.l.google.com:19302'}]
@@ -411,7 +411,7 @@ def attach_fps_adapter(sender, track, controller):
     """MEL-0135: REMB e perda do navegador escolhem 30 ou 60 FPS; falha aqui nunca derruba o vídeo."""
     from aiortc import rtp
 
-    original = sender._handle_rtcp_packet
+    original = weak_callback(sender._handle_rtcp_packet)
     ssrc = sender._ssrc
     track.frame_rate = controller.fps
 
@@ -443,8 +443,8 @@ def connect_passthrough_feedback(sender, track):
                            unpack_remb_fci)
     from remoteplay.media.encoded_h264 import log_repasse
 
-    handle_feedback = sender._handle_rtcp_packet
-    send_keyframe = sender._send_keyframe
+    handle_feedback = weak_callback(sender._handle_rtcp_packet)
+    send_keyframe = weak_callback(sender._send_keyframe)
     track.on_fallback_frame = send_keyframe
 
     def keyframe():
@@ -479,6 +479,7 @@ def connect_passthrough_feedback(sender, track):
 
     next_frame = getattr(sender, '_next_encoded_frame', None)
     if next_frame is not None:
+        next_frame = weak_callback(next_frame)
         installed = False
         last_timestamp = -1
 
@@ -493,7 +494,7 @@ def connect_passthrough_feedback(sender, track):
             if not installed and not track.fallback and result and result.payloads:
                 # BUNDLE pode trocar o transporte durante a negociação da oferta.
                 transport = sender.transport
-                send_rtp = transport._send_rtp
+                send_rtp = weak_callback(transport._send_rtp)
 
                 async def sent_rtp(data):
                     passthrough = not track.fallback
@@ -509,6 +510,7 @@ def connect_passthrough_feedback(sender, track):
             return result
 
         sender._next_encoded_frame = observed_frame
+    sender = weak_owner(sender)
 
 
 def connection_ice_servers(offer: dict, fallback: list) -> list:
@@ -902,13 +904,24 @@ class WebRtcHub:
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
         if e.get('control') is not None:
+            if e.get('control_stop_terminal'):
+                raise RuntimeError('Fechamento do controle em estado terminal; recursos preservados.')
             control_task = e.get('control_stop_task')
-            if control_task is None:
+            if control_task is None or (control_task.done() and (
+                    control_task.cancelled() or control_task.exception() is not None)):
+                e['control_stop_attempts'] = e.get('control_stop_attempts', 0) + 1
                 control_task = e['control_stop_task'] = asyncio.create_task(e['control'].stop())
                 control_task.add_done_callback(lambda task: None if task.cancelled() else task.exception())
             # A próxima conexão só pode instalar controles após neutralizar os
             # anteriores. Timeout conserva o peer e a mesma task para repetir.
-            await asyncio.wait_for(asyncio.shield(control_task), 5)
+            try:
+                await asyncio.wait_for(asyncio.shield(control_task), 5)
+            except (Exception, asyncio.CancelledError):
+                if control_task.done() and (control_task.cancelled() or control_task.exception() is not None):
+                    if e['control_stop_attempts'] >= 3:
+                        e['control_stop_terminal'] = True
+                        log.error('WebRTC: controle em estado terminal apos 3 tentativas; recursos preservados.')
+                raise
         if self.peers.get(console_id) is not e:
             return  # Outra confirmação já encaminhou este peer para fechamento.
         self.peers.pop(console_id, None)
@@ -924,6 +937,10 @@ class WebRtcHub:
 
     def _close_peer(self, console_id, entry):
         async def close():
+            if entry.get('peer_close_terminal'):
+                raise RuntimeError('Fechamento WebRTC: peer em estado terminal; recursos preservados.')
+            if entry.get('transport_disposal_terminal'):
+                raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
             peer_task = entry.get('peer_close_task')
             disposal = entry.get('transport_disposal')
             if disposal is None:
@@ -944,10 +961,29 @@ class WebRtcHub:
                     raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
             # Repetições aguardam a MESMA limpeza, sem cancelar ICE.stop quando
             # ele já marcou state=closed mas ainda está fechando os sockets.
-            await asyncio.wait_for(asyncio.shield(disposal), 5)
-            # Os transportes comprovadamente fechados permitem confirmar o
-            # descarte, mas pc.close deve concluir sem envenenar __isClosed.
-            log.warning('WebRTC console %s: peer descartado após fechar transportes DTLS/ICE.', console_id[:8])
+            try:
+                await asyncio.wait_for(asyncio.shield(disposal), 5)
+            except (Exception, asyncio.CancelledError):
+                if disposal.done() and (disposal.cancelled() or disposal.exception() is not None):
+                    # ICE pode ter marcado closed antes da falha: repetir stop
+                    # nao comprova o descarte dos sockets parcialmente fechados.
+                    entry['transport_disposal_terminal'] = True
+                    log.error('WebRTC: descarte em estado terminal; recursos preservados.')
+                raise
+            # Descartar transportes nao conclui o close do peer nem o encoder.
+            # Conserva _closing e o Future original ate a conclusao real.
+            try:
+                await asyncio.shield(peer_task)
+            except (Exception, asyncio.CancelledError):
+                # Cancelamento do chamador nao e falha do peer protegido.
+                # Nao repetir close apos descarte: preserve recursos e exponha
+                # a falha final sem recriar tasks a cada confirmacao.
+                if peer_task.done() and (peer_task.cancelled() or peer_task.exception() is not None):
+                    entry['peer_close_terminal'] = True
+                    reason = 'CancelledError' if peer_task.cancelled() else type(peer_task.exception()).__name__
+                    log.error('WebRTC card=291 peer=%s motivo=%s estado=peer_close_terminal '
+                              'resources_retained=true', console_id[:8], reason)
+                raise
 
         async def dispose():
             pc = entry['pc']
@@ -1003,11 +1039,16 @@ class WebRtcHub:
         for entry in list(self._closing.get(console_id, [])):
             if session_id and entry['session_id'] != session_id:
                 continue
+            if entry.get('peer_close_terminal'):
+                raise RuntimeError('Fechamento WebRTC: peer em estado terminal; recursos preservados.')
+            if entry.get('transport_disposal_terminal'):
+                raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
             task = entry['closing_task']
             try:
                 await asyncio.wait_for(asyncio.shield(task), 20)
             except (Exception, asyncio.CancelledError):
-                if task.done():
+                if (task.done() and not entry.get('transport_disposal_terminal')
+                        and not entry.get('peer_close_terminal')):
                     # A tentativa seguinte reaproveita o mesmo peer, sem perder sockets pendentes.
                     entry['closing_task'] = self._close_peer(console_id, entry)
                 raise
