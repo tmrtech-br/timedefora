@@ -39,8 +39,10 @@ class _ProbeReceiver(asyncio.DatagramProtocol):
 
 
 class PunchFailed(ConnectionError):
-    def __init__(self, message='', *, stage='control_udp', reason='udp_blocked'):
+    def __init__(self, message='', *, stage='control_udp', reason='udp_blocked', all_symmetric=False):
         # A mensagem externa nunca deve chegar à UI protegida.
+        # all_symmetric: todas as redes sondadas têm NAT simétrico (nova tentativa não ajuda).
+        self.all_symmetric = all_symmetric is True and reason == 'symmetric_nat'
         self.stage = stage if stage in ('control_udp', 'media_udp') else 'control_udp'
         self.reason = reason if reason in ('udp_blocked', 'symmetric_nat', 'invalid_candidates') else 'udp_blocked'
         super().__init__(message or self.safe_message)
@@ -48,6 +50,12 @@ class PunchFailed(ConnectionError):
     @property
     def safe_message(self):
         channel = 'controle' if self.stage == 'control_udp' else 'mídia'
+        if self.all_symmetric:
+            return (f'Falha UDP de {channel}: todas as redes deste PC têm NAT simétrico (comum em Wi-Fi de hotel '
+                    'ou operadora com CGNAT), então a conexão pela PSN não deve fechar. '
+                    'Use outra rede (hotspot do celular ou outro Wi-Fi) ou a rota local. '
+                    'Só houve uma tentativa: se o console estava em repouso, tente novamente. '
+                    'Se a rede estiver como Public, confira também o firewall do Windows para o agente.')
         detail = ('STUN indica NAT simétrico. ' if self.reason == 'symmetric_nat' else
                   'A oferta não contém candidatos UDP válidos. ' if self.reason == 'invalid_candidates' else '')
         return (f'Falha UDP de {channel}. {detail}'
