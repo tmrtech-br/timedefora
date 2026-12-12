@@ -8,6 +8,7 @@ As importações pesadas são feitas sob demanda: o agente funciona sem aiortc (
 """
 from __future__ import annotations
 
+import weakref
 import asyncio
 import fractions
 import logging
@@ -567,7 +568,8 @@ class WebRtcHub:
         self.prefer_h264 = prefer_h264
         self.peers: dict[str, dict] = {}
         self._closing: dict[str, list[dict]] = {}
-        self._negotiating: dict[str, asyncio.Lock] = {}
+        # Locais de answer mant?m o lock vivo, inclusive enquanto aguardam a vez.
+        self._negotiating = weakref.WeakValueDictionary()
         self.max_kbps = max_kbps
 
     async def answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
@@ -684,7 +686,9 @@ class WebRtcHub:
 
                 @channel.on('close')
                 def _control_closed():
-                    asyncio.create_task(entry['control'].stop())
+                    if entry.get('control_stop_task') is None:
+                        task = entry['control_stop_task'] = asyncio.create_task(entry['control'].stop())
+                        task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
                 @channel.on('message')
                 def _message(payload):
