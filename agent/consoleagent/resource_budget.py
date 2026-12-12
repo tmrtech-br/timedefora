@@ -164,6 +164,7 @@ class ResourceBudget:
                         total=asdict(self.policy.total),
                         software_sessions=sum(x._software for x in self._leases.values()),
                         inflight=sum(x._inflight for x in self._leases.values()),
+                        cleanup_pending=sum(x._cleanup_pending for x in self._leases.values()),
                         pressure=self._pressure_reason() or 'normal',
                         last_decision=self._last_decision, decisions=dict(self._decisions),
                         max_sessions=self.policy.max_sessions,
@@ -179,6 +180,16 @@ class Lease:
         self._retiring = False
         self._replacement = False
         self._cleanup_proven = False
+        self._cleanup_pending = False
+
+    def mark_cleanup_pending(self):
+        """Watchdog põe reserva em quarentena; timeout nunca é prova de cleanup."""
+        with self._owner._lock:
+            if self._closed or self.replacement_ready() or self._cleanup_pending:
+                return False
+            self._cleanup_pending = True
+            self._owner._decision('cleanup_quarantined')
+            return True
 
     def hold_replacement(self):
         """Conserva o slot durante cleanup; nunca permite sobreposição de peers."""

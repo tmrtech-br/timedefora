@@ -306,3 +306,24 @@ async def test_transport_disposal_alone_does_not_release_encoder_budget(monkeypa
         await entry['peer_close_task']
         await asyncio.sleep(0)
     assert controller.snapshot()['sessions'] == 0
+
+
+@pytest.mark.asyncio
+async def test_cleanup_watchdog_marks_stalled_lease_without_premature_release():
+    from consoleagent.webrtc import WebRtcHub
+    controller = budget()
+    hub = WebRtcHub(resource_budget=controller, resource_cleanup_timeout=.01)
+    gate = asyncio.Event()
+    pc = SimpleNamespace(close=AsyncMock(side_effect=gate.wait))
+    hub.peers['c'] = dict(session_id='s', pc=pc, video=None, audio=None,
+                          resource_lease=controller.admit())
+    await hub.close('c')
+    await asyncio.sleep(.02)
+    assert controller.snapshot()['cleanup_pending'] == 1
+    assert controller.snapshot()['sessions'] == 1
+    assert controller.snapshot()['decisions']['cleanup_quarantined'] == 1
+    gate.set()
+    await hub.confirm_closed('c')
+    await asyncio.sleep(0)
+    assert controller.snapshot()['cleanup_pending'] == 0
+    assert controller.snapshot()['sessions'] == 0

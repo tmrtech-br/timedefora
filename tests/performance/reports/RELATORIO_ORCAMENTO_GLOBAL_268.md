@@ -153,3 +153,6 @@ se apresenta como correÃ§Ã£o ativada em produÃ§Ã£o nem como aceite de PS5 fÃ­sic
 
 ## Revisão R1 — substituição sem capacidade extra
 Reconexão mantém a reserva antiga durante cleanup e transfere atomicamente o custo para uma nova lease após peer.close bem-sucedido e zero frames em voo. Não há sobreposição de peers nem janela para outra admissão roubar o slot. O teste de cinco reconexões simultâneas em 5/5 falhou antes com session_limit e passou depois; 36 testes afetados passaram. Esta regra substitui a limitação de reconexão cheia descrita anteriormente; falha real de cleanup ainda impede substituição segura.
+
+## Revisão R2 — watchdog de fechamento
+Um watchdog por peer com orçamento (30 s, configurável no construtor) marca cleanup_quarantined e incrementa cleanup_pending no snapshot quando não existe prova de fechamento. Emite alarme resource_budget.cleanup_pending com ação de recuperação; não cancela pc.close nem libera CPU/GPU por timeout. A reserva continua contabilizada, inclusive em falha de controles ou de transporte; confirm_closed pode acompanhar cleanup e a conclusão comprovada remove a quarentena. Não altera retries dos cards STAB-274-02. Teste vermelho/verde cobre peer travado, marcação sem liberação e liberação posterior comprovada; 37 testes afetados passaram.

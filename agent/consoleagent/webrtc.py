@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import fractions
 import logging
+import math
 import queue
 import threading
 import time
@@ -524,7 +525,11 @@ class WebRtcHub:
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
                  video_fps_adaptive_enabled: bool = False,
                  performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None,
-                 resource_budget=None):
+                 resource_budget=None, resource_cleanup_timeout=30.0):
+        if (type(resource_cleanup_timeout) not in (int, float)
+                or not math.isfinite(resource_cleanup_timeout) or resource_cleanup_timeout <= 0):
+            raise ValueError('Timeout de cleanup de orçamento inválido.')
+        self.resource_cleanup_timeout = resource_cleanup_timeout
         self.resource_budget = resource_budget  # Opt-in; política calibrada/injetada pelo host.
         self.performance_diagnostics_enabled = performance_diagnostics_enabled
         self.performance_diagnostics_dir = performance_diagnostics_dir
@@ -862,6 +867,13 @@ class WebRtcHub:
         e = self.peers.get(console_id)
         if not e or (session_id and e['session_id'] != session_id):
             return
+        lease = e.get('resource_lease')
+        if lease is not None and 'resource_watchdog' not in e:
+            def expire():
+                if lease.mark_cleanup_pending():
+                    log.error('event=resource_budget.cleanup_pending action=quarantine '
+                              'resources_retained=true recovery=confirm_closed_after_peer_cleanup')
+            e['resource_watchdog'] = asyncio.get_running_loop().call_later(self.resource_cleanup_timeout, expire)
         if e.get('performance') is not None:
             e['performance'].close()
         if e.get('video_diagnostics_task') is not None:
@@ -948,7 +960,10 @@ class WebRtcHub:
                 if lease is not None:
                     def release_budget(peer_task):
                         if not peer_task.cancelled() and peer_task.exception() is None:
-                            lease.release()
+                            if lease.release() or lease.replacement_ready():
+                                watchdog = entry.get('resource_watchdog')
+                                if watchdog is not None:
+                                    watchdog.cancel()
                     peer_task = entry.get('peer_close_task')
                     if peer_task is not None:
                         # Descarte de transportes sozinho não prova fim do encoder.
