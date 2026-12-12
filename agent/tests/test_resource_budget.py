@@ -320,7 +320,7 @@ async def test_transport_disposal_alone_does_not_release_encoder_budget(monkeypa
     from consoleagent.webrtc import WebRtcHub
     wait_for = asyncio.wait_for
     async def short_wait(awaitable, timeout):
-        return await wait_for(awaitable, .01 if timeout == 5 else timeout)
+        return await wait_for(awaitable, .01 if timeout == 5 else .08 if timeout == 20 else timeout)
     monkeypatch.setattr(asyncio, 'wait_for', short_wait)
     controller = budget()
     hub = WebRtcHub(resource_budget=controller)
@@ -332,14 +332,17 @@ async def test_transport_disposal_alone_does_not_release_encoder_budget(monkeypa
     entry = dict(session_id='s', pc=pc, video=None, audio=None, resource_lease=controller.admit())
     hub.peers['c'] = entry
     try:
-        await hub.confirm_closed('c')
-        assert not hub._closing
+        with pytest.raises(TimeoutError):
+            await hub.confirm_closed('c')
+        assert entry in hub._closing['c']
         assert not entry['peer_close_task'].done()
         assert controller.snapshot()['sessions'] == 1
     finally:
         gate.set()
-        await entry['peer_close_task']
+        await hub.confirm_closed('c')
         await asyncio.sleep(0)
+    assert not entry['peer_close_task'].cancelled()
+    assert not hub._closing
     assert controller.snapshot()['sessions'] == 0
 
 
