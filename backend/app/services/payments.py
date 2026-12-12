@@ -7,9 +7,9 @@ Ordem dos locks de linha do fluxo financeiro (BUG-261):
 3. Incidente, se houver decisão administrativa, seguido dos estornos envolvidos.
 
 Checkout, cancelamentos, remarcações e notificações seguem essa ordem a cada
-transação. A reivindicação confirma antes da chamada ao provedor. O envio
-revalida e mantém reserva, pagamento e estorno travados durante a chamada,
-serializando com apply_status. A conclusão em nova transação adquire reserva,
+transação. A reivindicação e a revalidação pré-envio confirmam antes da
+chamada ao provedor, que ocorre sem transação nem locks locais. Uma reversão
+posterior à revalidação é tratada na conclusão, que adquire reserva,
 pagamento e estorno antes de chamar _finish_refund.
 """
 import time
@@ -302,10 +302,10 @@ def dispatch_refunds(payment_id=None, *, limit=20):
     return sum(_dispatch_refund(row['id']) for row in rows)
 
 
-def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None):
+def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False):
     # requested nunca foi enviado; processing pode ter sido aceito antes de
     # timeout/crash. Nesse caso não liberar o compromisso sem conciliação.
-    status = 'processing' if sent or rf['status'] == 'processing' else 'failed'
+    status = 'processing' if sent or (rf['status'] == 'processing' and not own_unsent) else 'failed'
     reason = f"Pagamento {p['status']}; estorno bloqueado" + (' para conciliação.' if status == 'processing' else '.')
     conn.execute('''update refunds set status=%s, error=%s, attempt_until=null,
                     provider_refund_id=coalesce(%s, provider_refund_id) where id=%s''',
@@ -324,6 +324,8 @@ def _dispatch_refund(refund_id):
         previous = conn.execute('select * from refunds where id=%s for update', (refund_id,)).fetchone()
         if previous['status'] not in ('requested', 'processing'):
             return False
+        if previous['status'] == 'processing' and previous['attempt_until'] is None:
+            return False  # Retido para conciliação, inclusive em chamada direta.
         if p['status'] != 'approved':
             _hold_reversed_refund(conn, p, previous)
             return False
@@ -341,15 +343,31 @@ def _dispatch_refund(refund_id):
             if current['status'] != 'processing' or current['attempt_until'] != rf['attempt_until']:
                 return False
             if p['status'] != 'approved':
-                _hold_reversed_refund(conn, p, current)
+                _hold_reversed_refund(conn, p, current, own_unsent=previous['status'] == 'requested')
                 return False
-            provider = get_provider(p['provider'])
-            pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
+        # Nenhuma conexão/lock (inclusive advisory compartilhado) durante HTTP.
+        # Reversão após esta checagem é inevitável sem atomicidade com o MP;
+        # a conclusão revalida e retém o compromisso para conciliação.
+        provider = get_provider(p['provider'])
+        pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
         with tx() as conn:
             conn.execute('''update refunds set status=%s, error=%s where id=%s and attempt_until=%s''',
                          ('failed' if error.code == 'mp_refund_error' else 'processing',
                           error.message, rf['id'], rf['attempt_until']))
+            if error.code == 'mp_refund_unknown':
+                # Sem coluna nova: idade do compromisso limita os replays de
+                # respostas não confirmadas, preservando linha/chave/saldo.
+                held = conn.execute('''update refunds set attempt_until=null, error=%s
+                    where id=%s and status='processing' and attempt_until=%s
+                      and created_at <= clock_timestamp() - interval '15 minutes'
+                    returning id''',
+                    ('Resultado não confirmado após idade máxima de 15 minutos; conciliação manual necessária.',
+                     rf['id'], rf['attempt_until'])).fetchone()
+                if held:
+                    audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'],
+                                reason='Resposta do provedor não confirmada; idade máxima excedida.',
+                                details={'max_age_minutes': 15, 'idempotency_key': f"refund-{rf['id']}"})
         return False
 
     try:

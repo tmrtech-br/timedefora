@@ -25,9 +25,11 @@ from app.services import payments
 def postgres():
     dsn = os.getenv('BUG261_TEST_DATABASE_URL')
     if not dsn:
-        pytest.skip('Requer PostgreSQL descartável em BUG261_TEST_DATABASE_URL')
+        pytest.fail('Requer PostgreSQL descartável explícito em BUG261_TEST_DATABASE_URL; nenhum fallback permitido')
     config = conninfo_to_dict(dsn)
     assert config.get('host') == '127.0.0.1' and config.get('dbname') == 'bug261_test'
+    assert config.get('port', '').isdigit(), 'Exige porta descartável explícita'
+    assert 1024 <= int(config['port']) <= 65535 and int(config['port']) not in (5432, 8000)
     assert not config.get('service') and config.get('hostaddr', '127.0.0.1') == '127.0.0.1'
     schema = sql.Identifier(f'bug261_{uuid4().hex}')
     with psycopg.connect(dsn, hostaddr='127.0.0.1', autocommit=True, row_factory=dict_row) as monitor:

@@ -5,6 +5,7 @@ import hmac
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, DecimalException
 
 import httpx
 
@@ -118,6 +119,14 @@ class MercadoPagoProvider:
         if (type(refund_id) not in (str, int) or not str(refund_id).strip()
                 or result.get('status') != 'approved'):
             raise AppError(502, 'mp_refund_unknown', 'O provedor ainda não confirmou o resultado do estorno.')
+        if 'amount' in result:
+            try:
+                amount = Decimal(str(result['amount']))
+                matches = amount.is_finite() and amount * 100 == amount_cents
+            except (DecimalException, ValueError):
+                matches = False
+            if not matches:
+                raise AppError(502, 'mp_refund_unknown', 'O valor do estorno não foi confirmado pelo provedor.')
         return str(refund_id)
 
 

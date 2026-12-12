@@ -19,6 +19,8 @@ def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypat
         yield True
     monkeypatch.setattr(worker, 'tx', transaction)
     monkeypatch.setattr(worker, '_tick_lock', tick_lock)
+    # Falha fechada: este teste unitário nunca deve abrir o pool padrão.
+    monkeypatch.setattr(worker.operational_leases, 'recover_orphans', Mock(return_value=True))
     monkeypatch.setattr(worker.operational_leases, 'recover_preparations',
                         Mock(side_effect=RuntimeError('token=segredo') if cleanup_error else None))
     def failed(*args):

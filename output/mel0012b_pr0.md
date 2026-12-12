@@ -1,5 +1,7 @@
 # MEL-0012B — PR 0: proteção de refund contra reversão
 
+> Histórico da primeira entrega (`ad8720e`). O estado final após revisão A1/A2/A3/A4/A7 está em `output/mel0012b_pr0_revisao.md`; em particular, a chamada ao gateway agora ocorre fora de qualquer transação local.
+
 Sessão: `7b1b0de3-ff2c-494e-8728-acdf5b3c027b`. Task: `task_08ca88d45d71`.
 Branch: `fase12/codex-MEL-0012B-pr0`, criada de `origin/main` (`8f1c3b788ee2ad699e58223759f808e16249dbcd`).
 Escopo sensível, conforme autorização específica do despacho: implementação, commit, push e PR sem etiquetas; revisão independente e aprovação humana continuam pendentes.

@@ -33,3 +33,23 @@ def test_approved_response_keeps_idempotency_key(monkeypatch):
     assert provider.refund('payment', 100, 'refund-stable') == '123'
     assert provider.refund('payment', 100, 'refund-stable') == '123'
     assert keys == ['refund-stable', 'refund-stable']
+
+
+@pytest.mark.parametrize('amount', [1.01, '1.001', None, True, 'invalid', 'NaN', 'Infinity', '1e9999999', -1])
+def test_mismatched_or_invalid_amount_is_uncertain(monkeypatch, amount):
+    provider = MercadoPagoProvider()
+    monkeypatch.setattr(provider, '_headers', lambda key: {})
+    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: httpx.Response(201,
+        json={'id': 123, 'status': 'approved', 'amount': amount}))
+    with pytest.raises(AppError) as error:
+        provider.refund('payment', 100, 'refund-stable')
+    assert error.value.code == 'mp_refund_unknown'
+
+
+@pytest.mark.parametrize('amount', [1, 1.0, '1.00'])
+def test_matching_amount_is_accepted(monkeypatch, amount):
+    provider = MercadoPagoProvider()
+    monkeypatch.setattr(provider, '_headers', lambda key: {})
+    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: httpx.Response(201,
+        json={'id': 123, 'status': 'approved', 'amount': amount}))
+    assert provider.refund('payment', 100, 'refund-stable') == '123'

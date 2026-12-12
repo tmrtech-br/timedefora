@@ -34,6 +34,19 @@ jobs:
     env:
       PYTHONPATH: backend:agent
       REQUIRE_JERASURE: '1'
+      # Instância efêmera do job; testes financeiros falham sem DSN explícita.
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55492/bug261_test
+      BUG261_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55492/bug261_test
+      PAYMENT_PROVIDER: simulated
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bug261_test
+        ports: ['55492:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
