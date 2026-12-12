@@ -15,7 +15,7 @@
 
 ## 1. Cronograma Progressivo de Janelas (`30m` / `2h` / `4h`)
 
-> **Regra de governança:** Janelas não executadas **nunca** são marcadas como aprovadas. As janelas de **2h** e **4h** estão estruturadas no runner (`--profile 2h` e `--profile 4h`) com tetos fail-closed explícitos e permanecem pendentes de janela autorizada.
+> **Regra de governança:** Janelas não executadas **nunca** são marcadas como aprovadas. As janelas de **2h** e **4h** estão estruturadas no runner (`--profile 2h` e `--profile 4h`) com tetos fail-closed explícitos e **gate dedicado de autorização (`PERF_SOAK_LONG_AUTH=<id_janela>`)**, permanecendo pendentes de janela autorizada.
 
 | Janela Progressiva | Perfil CLI | Composição | Carga Alvo | Status | Classificação / Aprovação |
 |---|---|---|---|---|---|
@@ -181,18 +181,20 @@ Em todas as 6 janelas sustentadas (`W1–W6`) de `soak_report.json`, o tempo má
 
 ## 8. Como Executar as Janelas Pendentes (`2h` e `4h`) Quando Autorizadas
 
-As janelas de **2h** e **4h** continuam bloqueadas por padrão pelos tetos baixos (`safety.py`). Quando houver janela autorizada em ambiente QA isolado (nunca produção):
+As janelas de **2h** e **4h** continuam bloqueadas por padrão pelos tetos baixos (`safety.py`) **e pelo gate explícito `PERF_SOAK_LONG_AUTH=<id_janela>`** (fail-closed: exportar apenas os tetos `PERF_MAX_*` não basta para liberar perfis `>= 2h`). Quando houver janela autorizada em ambiente QA isolado (nunca produção):
 
 ```powershell
 # Perfil 2h (12 x 600s + 120s recovery = 7.320s) — PENDENTE / AGUARDANDO JANELA AUTORIZADA
 $env:PERF_QA_OPT_IN="1"; $env:APP_ENV="test"; $env:PAYMENT_PROVIDER="simulated"; $env:EMAIL_PROVIDER="dev"
 $env:PERF_BASE_URL="http://127.0.0.1:8029"; $env:PERF_FRONTEND_URL="http://127.0.0.1:3029"
 $env:PERF_DATABASE_URL="postgresql://postgres@127.0.0.1:5449/locaplay_soak_perf"
+$env:PERF_SOAK_LONG_AUTH="janela-265-2h-autorizada"
 $env:PERF_MAX_VUS="20"; $env:PERF_MAX_RPS="50"; $env:PERF_MAX_DURATION_S="7320"
 $env:PERF_MAX_VU_SECONDS="120000"; $env:PERF_MAX_REQUESTS="300000"
 python tests/performance/soak/run_soak.py --profile 2h --target-pid <PID_API_QA> --watch-path "<log_api>" --watch-path "<pgdata_qa>"
 
 # Perfil 4h (16 x 885s + 240s recovery = 14.400s) — PENDENTE / AGUARDANDO JANELA AUTORIZADA
+$env:PERF_SOAK_LONG_AUTH="janela-265-4h-autorizada"
 $env:PERF_MAX_DURATION_S="14400"; $env:PERF_MAX_VU_SECONDS="230000"; $env:PERF_MAX_REQUESTS="450000"
 python tests/performance/soak/run_soak.py --profile 4h --target-pid <PID_API_QA> --watch-path "<log_api>" --watch-path "<pgdata_qa>"
 ```
@@ -202,6 +204,6 @@ python tests/performance/soak/run_soak.py --profile 4h --target-pid <PID_API_QA>
 ## 9. Testes Automatizados Validados
 
 ```powershell
-pytest -q tests/performance/test_safety_guards.py tests/performance/test_runner_thresholds.py tests/performance/test_soak_analysis.py
+python -I -B -m pytest -p no:cacheprovider -q tests/performance/test_soak_analysis.py tests/performance/test_safety_guards.py tests/performance/test_runner_thresholds.py
 ```
-- **Resultado:** `178 passed` (guardas fail-closed, limites não ampliáveis por CLI, critérios de parada por janela e early-stop intra-janela, anti-flapping, agregação temporal, classificação objetiva de vazamentos/estabilidade, integridade de dados e monitoramento de logs/disco).
+- **Resultado:** `185 passed` (guardas fail-closed, gate `PERF_SOAK_LONG_AUTH` para perfis `>=2h`, limites não ampliáveis por CLI, critérios de parada de emergência por janela e early-stop intra-janela, detecção de requisição pendurada/in-flight crescente, anti-flapping, cookie CSRF `lp_csrf` + escrita `PUT /me/favorites/{id}`, classificação fail-closed de `INCONCLUSIVO`/`SUSPECTED_LEAK`/`DEGRADACAO_DETECTADA`/`recovery FAILED`, sensibilidade estatística em 30m vs 2h/4h, integridade de dados e monitoramento de logs/disco).

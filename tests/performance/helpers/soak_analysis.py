@@ -18,6 +18,7 @@ MEASURED_STABLE_VUS_LIMIT = 25
 SOAK_PROFILES: dict[str, dict[str, Any]] = {
     "30m": {
         "label": "30 minutos (janela inicial progressiva)",
+        "requires_long_soak_auth": False,
         "sustained_duration_s": 1800,
         "windows": 6,
         "window_duration_s": 300,
@@ -36,6 +37,7 @@ SOAK_PROFILES: dict[str, dict[str, Any]] = {
     },
     "2h": {
         "label": "2 horas (janela intermediaria — requer janela autorizada)",
+        "requires_long_soak_auth": True,
         "sustained_duration_s": 7200,
         "windows": 12,
         "window_duration_s": 600,
@@ -54,6 +56,7 @@ SOAK_PROFILES: dict[str, dict[str, Any]] = {
     },
     "4h": {
         "label": "4 horas (janela estendida — requer janela autorizada)",
+        "requires_long_soak_auth": True,
         "sustained_duration_s": 14160,
         "windows": 16,
         "window_duration_s": 885,
@@ -129,6 +132,7 @@ def build_soak_budget(
     profile: str | None = None,
     app_pool_size: int | None = None,
     cooldown_s: int = 0,
+    long_soak_auth_id: str | None = None,
 ) -> dict[str, Any]:
     """Build explicit pre-run budget and early-stop criteria contract for soak execution."""
     total_duration_s = sum(int(st.get("duration_s", 0)) for st in stages)
@@ -143,6 +147,8 @@ def build_soak_budget(
 
     return {
         "profile": profile or "custom",
+        "long_soak_auth_required": bool((profile in ("2h", "4h")) or total_duration_s >= 7200),
+        "long_soak_auth_id": long_soak_auth_id,
         "measured_stable_vus_limit": MEASURED_STABLE_VUS_LIMIT,
         "load_below_stable_limit": peak_vus < MEASURED_STABLE_VUS_LIMIT,
         "windows_count": len(soak_windows),
@@ -1361,6 +1367,7 @@ def build_progressive_schedule_status(
                 "recovery_duration_s": spec["recovery_duration_s"],
                 "recommended_vus": spec["recommended_vus"],
                 "recommended_max_rps": spec["recommended_max_rps"],
+                "requires_long_soak_auth": bool(spec.get("requires_long_soak_auth", False)),
                 "required_env_ceilings": spec["required_env_ceilings"],
             }
         else:
@@ -1376,6 +1383,7 @@ def build_progressive_schedule_status(
                 "recovery_duration_s": spec["recovery_duration_s"],
                 "recommended_vus": spec["recommended_vus"],
                 "recommended_max_rps": spec["recommended_max_rps"],
+                "requires_long_soak_auth": bool(spec.get("requires_long_soak_auth", False)),
                 "required_env_ceilings": spec["required_env_ceilings"],
             }
     return schedule

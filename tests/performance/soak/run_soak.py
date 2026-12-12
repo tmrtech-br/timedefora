@@ -26,6 +26,7 @@ from helpers.metrics import (  # noqa: E402
 )
 from helpers.safety import (  # noqa: E402
     SafetyError,
+    assert_long_soak_authorization,
     assert_safe_load_limits,
     assert_valid_cli_params,
     sanitize_message,
@@ -64,6 +65,7 @@ def _build_stages(args: argparse.Namespace, cfg: PerfConfig) -> list[dict[str, A
             recovery_s=recovery_s,
         )
         total_dur = sum(int(st["duration_s"]) for st in stages)
+        assert_long_soak_authorization(profile=profile, total_duration_s=total_dur)
         assert_valid_cli_params(
             vus=vus,
             duration_s=total_dur,
@@ -81,6 +83,7 @@ def _build_stages(args: argparse.Namespace, cfg: PerfConfig) -> list[dict[str, A
     if isinstance(recovery_s, bool) or not isinstance(recovery_s, int) or recovery_s < 0:
         raise SafetyError("[BLOQUEADO POR SEGURANÇA] --recovery-s deve ser inteiro >= 0.")
 
+    assert_long_soak_authorization(profile=None, total_duration_s=args.duration_s + recovery_s)
     assert_valid_cli_params(
         vus=vus,
         duration_s=args.duration_s + recovery_s,
@@ -152,6 +155,10 @@ def main() -> int:
         assert_safe_load_limits(stages, cfg)
 
         profile = args.profile
+        long_soak_auth_id = assert_long_soak_authorization(
+            profile=profile,
+            total_duration_s=sum(int(st["duration_s"]) for st in stages),
+        )
         cooldown_s = (
             int(args.cooldown_s)
             if args.cooldown_s is not None
@@ -163,6 +170,7 @@ def main() -> int:
             profile=profile,
             app_pool_size=args.app_pool_size,
             cooldown_s=cooldown_s,
+            long_soak_auth_id=long_soak_auth_id,
         )
         print(
             f"[soak] orçamento pré-execução: profile={budget_contract['profile']} "

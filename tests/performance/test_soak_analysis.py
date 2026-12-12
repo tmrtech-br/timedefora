@@ -154,6 +154,7 @@ def clean_soak_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "PERF_MAX_REQUESTS",
         "PERF_MAX_VU_SECONDS",
         "PERF_MAX_COST_BRL",
+        "PERF_SOAK_LONG_AUTH",
     ):
         monkeypatch.delenv(var, raising=False)
     for k, v in {
@@ -716,6 +717,47 @@ def test_r4_hung_request_detection_in_window_live_and_analysis() -> None:
     assert ev_grow["soak_analysis"]["classifications"]["hung_request_stability"]["status"] == "DEGRADED"
     assert ev_grow["soak_analysis"]["overall_classification"] == "DEGRADACAO_DETECTADA"
     assert ev_grow["exit_code"] == 1
+
+
+@pytest.mark.parametrize("profile", ["2h", "4h"])
+def test_r7_long_soak_profiles_blocked_without_dedicated_auth_even_with_ceilings(
+    clean_soak_env: None, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    for env_key, env_val in SOAK_PROFILES[profile]["required_env_ceilings"].items():
+        monkeypatch.setenv(env_key, str(env_val))
+
+    called = False
+
+    async def fail_if_called(**_kwargs: Any) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(run_soak, "run_suite", fail_if_called)
+    monkeypatch.setattr(sys, "argv", ["run_soak.py", "--profile", profile])
+
+    # Missing PERF_SOAK_LONG_AUTH -> blocked (exit 3)
+    assert run_soak.main() == 3
+    assert called is False
+
+    # Trivial / malformed values are also rejected fail-closed
+    for bad_auth in ("", "   ", "1", "true", "ok", "bad id with spaces!"):
+        monkeypatch.setenv("PERF_SOAK_LONG_AUTH", bad_auth)
+        assert run_soak.main() == 3
+        assert called is False
+
+    # Valid window authorization ID allows stage build and passes safety gate
+    monkeypatch.setenv("PERF_SOAK_LONG_AUTH", f"janela-265-{profile}")
+    auth_id = safety.assert_long_soak_authorization(profile=profile)
+    assert auth_id == f"janela-265-{profile}"
+
+    # 30m does NOT require PERF_SOAK_LONG_AUTH
+    monkeypatch.delenv("PERF_SOAK_LONG_AUTH", raising=False)
+    assert safety.assert_long_soak_authorization(profile="30m", total_duration_s=1860) is None
+
+    # Custom soak >= 7200s ALSO requires PERF_SOAK_LONG_AUTH
+    with pytest.raises(SafetyError, match="PERF_SOAK_LONG_AUTH"):
+        safety.assert_long_soak_authorization(profile=None, total_duration_s=7200)
 
 
 def test_db_integrity_fail_closed_and_evaluation() -> None:
