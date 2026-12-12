@@ -473,8 +473,12 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
     return result
 
 
+class SpectatorAttemptIn(BaseModel):
+    attempt_id: uuid.UUID
+
+
 @router.post('/reservations/{rid}/spectator-token')
-def spectator_token(rid: uuid.UUID, response: Response, p: Principal = Depends(current_user)):
+def spectator_token(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response, p: Principal = Depends(current_user)):
     response.headers['Cache-Control'] = 'no-store'
     with tx() as conn:
         _own_reservation(conn, rid, p)
@@ -482,7 +486,7 @@ def spectator_token(rid: uuid.UUID, response: Response, p: Principal = Depends(c
     from ..services import spectator_authority
     try:
         with tx() as conn:
-            token, grant = spectator_authority.issue(conn, p.user_id, rid)
+            token, grant = spectator_authority.issue(conn, p.user_id, rid, body.attempt_id)
         return {'token': token, 'expires_at': grant['expires_at'].isoformat()}
     except spectators.Denied:
         raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
@@ -528,14 +532,14 @@ def spectator_renew(rid: uuid.UUID, response: Response,
 
 
 @router.post('/reservations/{rid}/spectator-close')
-def spectator_close(rid: uuid.UUID, response: Response, background: BackgroundTasks,
+def spectator_close(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response, background: BackgroundTasks,
                     p: Principal = Depends(current_user)):
     from ..services.spectator_authority import revoke
     from ..services.spectator_transport import flush_revocations
     response.headers['Cache-Control'] = 'no-store'
     with tx() as conn:
         _own_reservation(conn, rid, p)
-        revoke(conn, p.user_id, rid)
+        revoke(conn, p.user_id, rid, body.attempt_id)
     background.add_task(flush_revocations)
     return {'ok': True}
 

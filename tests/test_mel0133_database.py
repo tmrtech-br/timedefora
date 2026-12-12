@@ -112,5 +112,15 @@ class Database(unittest.TestCase):
         with self.connect() as c:
             with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
 
+    def test_close_before_issue_tombstone_and_old_close_cannot_revoke_new_attempt(self):
+        old,new=uuid4(),uuid4()
+        with self.connect() as c: authority.revoke(c,self.viewer,self.queue,old)
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue,old)
+        with self.connect() as c: token,grant=authority.issue(c,self.viewer,self.queue,new)
+        with self.connect() as c: authority.revoke(c,self.viewer,self.queue,old)
+        with self.connect() as c:
+            self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'],grant['id'])
+
 
 if __name__ == '__main__': unittest.main()

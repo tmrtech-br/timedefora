@@ -1,5 +1,12 @@
 -- MEL-0133: durable authority, independent from player input credentials.
 -- Written only: production application requires separate owner authorization.
+create table public.spectator_attempts (
+    id uuid primary key,
+    user_id uuid not null references public.users(id) on delete cascade,
+    reservation_id uuid not null references public.reservations(id) on delete cascade,
+    cancelled boolean not null default false,
+    created_at timestamptz not null default clock_timestamp()
+);
 create table public.spectator_grants (
     id uuid primary key default gen_random_uuid(),
     token_hash text not null unique check (length(token_hash)=64),
@@ -41,7 +48,8 @@ create function public.spectator_authority_changed() returns trigger language pl
 begin
     if TG_TABLE_NAME='users' then
         update public.spectator_grants set revoked_at=clock_timestamp(),revoke_reason='user_changed'
-        where user_id=NEW.id and revoked_at is null;
+        where revoked_at is null and (user_id=NEW.id or session_id in (
+            select id from public.game_sessions where user_id=NEW.id));
     elsif TG_TABLE_NAME='reservations' then
         update public.spectator_grants g set revoked_at=clock_timestamp(),revoke_reason='reservation_changed'
         where revoked_at is null and (g.reservation_id=NEW.id or
@@ -80,5 +88,6 @@ for each row execute function public.spectator_authority_changed();
 
 -- No browser/PostgREST access, including hashed credentials.
 alter table public.spectator_grants enable row level security;
+alter table public.spectator_attempts enable row level security;
 alter table public.spectator_revocations enable row level security;
-revoke all on public.spectator_grants, public.spectator_revocations from public;
+revoke all on public.spectator_grants, public.spectator_revocations, public.spectator_attempts from public;

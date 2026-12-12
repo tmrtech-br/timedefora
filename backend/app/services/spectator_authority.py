@@ -5,6 +5,7 @@ The connection must be in a transaction; no network operation inside this module
 """
 from hashlib import sha256
 import secrets
+from uuid import uuid4
 
 from .spectators import Denied
 
@@ -59,12 +60,19 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
     return row, cfg
 
 
-def issue(conn, user_id, reservation_id):
+def issue(conn, user_id, reservation_id, attempt_id=None):
+    conn.execute('select id from users where id=%s for update', (user_id,))
     row, cfg = eligible(conn, user_id, reservation_id, lock=True)
     if row['broadcast_allowed'] is not True:
         raise Denied('Spectator unavailable')
     # Cross-console user lock prevents racing browser tabs from getting two grants.
-    conn.execute('select id from users where id=%s for update', (user_id,))
+    attempt_id = attempt_id or uuid4()
+    conn.execute('''insert into spectator_attempts(id,user_id,reservation_id) values(%s,%s,%s)
+        on conflict do nothing''', (attempt_id,user_id,reservation_id))
+    attempt = conn.execute('select * from spectator_attempts where id=%s for update', (attempt_id,)).fetchone()
+    if (attempt['cancelled'] or str(attempt['user_id']) != str(user_id) or
+            str(attempt['reservation_id']) != str(reservation_id)):
+        raise Denied('Spectator unavailable')
     limit = cfg['spectator_max_per_console']
     if type(limit) is not int or not 1 <= limit <= 10:
         raise Denied('Spectator unavailable')
@@ -77,10 +85,10 @@ def issue(conn, user_id, reservation_id):
     if count >= limit or recent:
         raise Denied('Spectator unavailable')
     token = secrets.token_urlsafe(32)
-    grant = conn.execute('''insert into spectator_grants(token_hash,user_id,reservation_id,
+    grant = conn.execute('''insert into spectator_grants(id,token_hash,user_id,reservation_id,
         console_id,physical_device_id,session_id,media_generation,created_at,expires_at)
-        values (%s,%s,%s,%s,%s,%s,%s,%s,least(%s+interval '60 seconds',%s)) returning *''',
-        (sha256(token.encode()).hexdigest(), user_id, reservation_id, row['console_id'],
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,least(%s+interval '60 seconds',%s)) returning *''',
+        (attempt_id,sha256(token.encode()).hexdigest(), user_id, reservation_id, row['console_id'],
          row['physical_device_id'], row['session_id'], row['media_generation'], row['instant'],
          row['instant'], row['contract_ends_at'])).fetchone()
     return token, grant
@@ -99,9 +107,14 @@ def validate(conn, user_id, reservation_id, token):
     return grant
 
 
-def revoke(conn, user_id, reservation_id):
+def revoke(conn, user_id, reservation_id, attempt_id=None):
+    if attempt_id is not None:
+        conn.execute('''insert into spectator_attempts(id,user_id,reservation_id,cancelled) values(%s,%s,%s,true)
+            on conflict (id) do update set cancelled=true where spectator_attempts.user_id=excluded.user_id
+            and spectator_attempts.reservation_id=excluded.reservation_id''', (attempt_id,user_id,reservation_id))
     conn.execute('''update spectator_grants set revoked_at=clock_timestamp(),revoke_reason='viewer_closed'
-        where user_id=%s and reservation_id=%s and revoked_at is null''', (user_id, reservation_id))
+        where user_id=%s and reservation_id=%s and revoked_at is null
+        and (%s::uuid is null or id=%s)''', (user_id, reservation_id, attempt_id, attempt_id))
 
 
 def before_prepare(conn, console_id):
