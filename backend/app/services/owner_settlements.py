@@ -55,8 +55,9 @@ def refresh(conn, reservation_id) -> None:
         status, amount = 'cancelled', 0
     elif any(i['resolved_at'] is None or i['owner_fault'] is None for i in incidents):
         status = 'held'
-    elif console_approvals:
+    elif console_approvals and (payment or refunded > 0):
         # A decisão administrativa é um teto: o estorno também reduz o aprovado.
+        # O teto não libera repasse sem pagamento aprovado ou estorno concluído.
         # No estorno integral, o pagamento já pode estar marcado como refunded.
         amount = min(amount, *console_approvals)
         status = 'eligible' if amount > 0 else 'cancelled'

@@ -118,6 +118,25 @@ def test_incident_approval_capped_by_net_refunds(
         assert payout['status'] == 'cancelled'
 
 
+@pytest.mark.parametrize('payment_status', ['charged_back', 'pending', 'rejected', 'refunded'])
+@pytest.mark.parametrize('refund_status', [None, 'requested', 'processing', 'failed'])
+def test_console_approval_without_approved_payment_or_completed_refund_is_held(
+        financial, payment_status, refund_status):
+    f = financial
+    f.monitor.execute('update payments set status=%s', (payment_status,))
+    f.monitor.execute('''insert into service_incidents
+        (reservation_id,resolved_at,owner_fault,owner_approved_cents)
+        values (%s,now(),'console',1500)''', (f.rid,))
+    if refund_status:
+        f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents)
+            values (%s,%s,%s,1000)''', (uuid4(), f.pid, refund_status))
+    with f.transaction() as conn:
+        owner_settlements.refresh(conn, f.rid)
+    assert f.monitor.execute('select status,owner_cents from owner_settlements').fetchone() == {
+        'status': 'held', 'owner_cents': 2000}
+    assert f.monitor.execute('select status from owner_payouts').fetchone() == {'status': 'cancelled'}
+
+
 @pytest.mark.parametrize('amount', [700, 2000])
 def test_refund_preserves_already_paid_settlement(financial, amount):
     f = financial
