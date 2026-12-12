@@ -54,7 +54,7 @@ chave como `false`. A validação em console real fica para bancada com o dono.
 | **Controle virtual DS4** para o jogador (botão PS e touchpad bloqueados) | ✅ implementado · ⏳ validar |
 | **Preparação** antes da sessão: acordar + conectar + roteiro para abrir o jogo | ✅ implementado · ⏳ validar |
 | **Testes do painel**: imagem (captura real da janela), áudio (pico real) e controles (a tela precisa reagir) | ✅ implementado · ⏳ validar |
-| **Vídeo e áudio no navegador do jogador (WebRTC)**: captura da janela do chiaki-ng (até 30 qps) + som do PC | ✅ testado com janela real e Edge real (VP8, 30 qps) · ⏳ validar com o PS4 |
+| **Vídeo e áudio no navegador do jogador (WebRTC)**: captura da janela do chiaki-ng (até 30 qps); áudio somente de faixa isolada do link | ✅ testes offline · ⏳ validar áudio com consoles físicos |
 | Analógicos do controle do jogador (zona morta, ~15 envios/s por eixo) | ✅ implementado |
 
 Regras de honestidade: o agente **nunca simula**. "Pronto" só com imagem real capturada; o teste de imagem/áudio só
@@ -170,8 +170,15 @@ Painel → Consoles e conexão → (console) → Testes: **Verificar heartbeat �
 - Navegador → API (`/sessions/{id}/webrtc`, só com o token de controle da sessão) → agente → resposta. O vídeo vai **direto**
   do agente para o navegador; os comandos continuam passando pela API (que valida cada um).
 - **Remote Play direto:** a imagem e o som vêm da própria sessão de cada console (sem captura de tela, sem misturar sons).
-- **chiaki-ng:** a janela precisa ficar **visível** (nem minimizada nem coberta) e o áudio é toda a saída de som do PC.
-  `stream_audio: false` desliga o áudio.
+- **chiaki-ng:** a janela precisa ficar **visível** (nem minimizada nem coberta). Sem faixa de áudio isolada
+  do link, a sessão segue sem áudio e registra `event=audio.unavailable motivo=link_sem_audio`.
+  `stream_audio: false` desliga o áudio. Nenhuma sessão de jogador captura a saída global do Windows.
+- **Diagnóstico local isolado:** a fábrica interna `make_audio_track(allow_global_loopback=True)` conserva
+  a captura global apenas para diagnóstico explícito, fora das sessões de jogadores. A chave local é um
+  argumento Python, desligado por padrão; não é opção de oferta WebRTC, API ou configuração de sessão.
+  Ela captura todo o som do PC: usar somente em ambiente de desenvolvimento isolado, sem jogadores.
+  `stop()` aguarda a thread por até 1 segundo; se o driver travar, registra `event=audio.loopback_stop_timeout`.
+  A thread libera COM ao sair; o timeout não força o encerramento de um driver bloqueado.
 - Rede: `ice_servers` (agente) e `WEBRTC_ICE_SERVERS` (API) iguais. Para jogadores em 4G/NAT restritivo, configure um **TURN**.
 - Banda de subida do local do agente: ~3–6 Mbit/s por jogador em 720p.
 

@@ -165,7 +165,7 @@ def test_real_webrtc_encoding_rate_and_technical_limit(monkeypatch, fps, h264_on
                                    requested_fps=fps, video_frame=frame, audio_track=lambda: None)
             answer, message = await hub.answer('c1', 's1', {'type': 'offer', 'sdp': peer.localDescription.sdp}, link)
             assert message.startswith('Limitado a 30 FPS:') == (expected != fps)
-            assert '(áudio indisponível: instale soundcard no agente)' in message
+            assert '(audio indisponivel no link; sessao sem audio)' in message
             await peer.setRemoteDescription(RTCSessionDescription(**answer))
             track = await asyncio.wait_for(received.get(), 3)
             frames = [await asyncio.wait_for(track.recv(), 3) for _ in range(12)]
