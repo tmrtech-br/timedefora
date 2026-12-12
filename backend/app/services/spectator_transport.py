@@ -37,8 +37,13 @@ def renew(user_id, reservation_id, token):
     result = get_adapter(ref.method).spectator_call(ref, 'renew', {
         'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
         'generation': grant['media_generation'], 'lease_until': time.time()+2})
-    with tx() as conn:
-        authority.validate(conn, user_id, reservation_id, token)
+    try:
+        with tx() as conn:
+            authority.validate(conn, user_id, reservation_id, token)
+    except BaseException:
+        get_adapter(ref.method).spectator_call(ref, 'close', {
+            'grant_id': str(grant['id']), 'session_id': str(grant['session_id'])})
+        raise
     return result
 
 

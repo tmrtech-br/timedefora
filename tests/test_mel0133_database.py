@@ -122,5 +122,42 @@ class Database(unittest.TestCase):
         with self.connect() as c:
             self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'],grant['id'])
 
+    def test_http_review_gate_and_scoped_cleanup(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from fastapi.responses import JSONResponse
+        from app.routers import play
+        from app.core.errors import AppError
+        app=FastAPI()
+        app.include_router(play.router)
+        @app.exception_handler(AppError)
+        async def error(request, exc):
+            return JSONResponse(status_code=exc.status,content={'code':exc.code,'detail':exc.message})
+        app.dependency_overrides[play.current_user]=lambda: SimpleNamespace(user_id=str(self.viewer))
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        with patch.object(play,'tx',qa_tx):
+            client=TestClient(app)
+            attempt=uuid4()
+            response=client.post(f'/reservations/{self.queue}/spectator-token',json={'attempt_id':str(attempt)})
+            self.assertEqual(response.status_code,403)
+            self.assertEqual(response.json()['code'],'privacy_not_proven')
+            for action,body in [('spectator-offer',{'type':'offer','sdp':'synthetic'}),('spectator-renew',{})]:
+                response=client.post(f'/reservations/{self.queue}/{action}',json=body)
+                self.assertEqual(response.status_code,403)
+            with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue,attempt)
+            response=client.post(f'/reservations/{self.queue}/spectator-close',json={'attempt_id':str(attempt)})
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers.get('cache-control'),'no-store')
+            with self.connect() as c:
+                with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            app.dependency_overrides[play.current_user]=lambda: SimpleNamespace(user_id=str(self.player))
+            self.assertEqual(client.post(f'/reservations/{self.queue}/spectator-token',
+                json={'attempt_id':str(uuid4())}).status_code,404)
+
 
 if __name__ == '__main__': unittest.main()

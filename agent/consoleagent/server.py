@@ -312,6 +312,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 UUID(str(target['physical_device_id']))
             except (ValueError, TypeError, AttributeError):
                 return _error(422, 'invalid_target', 'Identidade física inválida.')
+        if action in ('console/prepare', 'stream/stop', 'input/revoke', 'disconnect'):
+            # Cut this physical source BEFORE preparation can expose account screens.
+            physical = str(target.get('physical_device_id') or '')
+            for binding in tuple(spectator_hub.peers):
+                if binding[0] == physical:
+                    await spectator_hub.close(binding)
         if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')
