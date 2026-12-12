@@ -20,6 +20,11 @@ _reserved_devices = set()
 _reservation_lock = Lock()
 
 
+def all_networks_symmetric(networks):
+    """Só 'symmetric' comprovado em todas; 'unknown' (STUN inconclusivo) nunca conta."""
+    return bool(networks) and all(n is not None and getattr(n[0], 'nat_kind', None) == 'symmetric' for n in networks)
+
+
 @asynccontextmanager
 async def _open_udp_path(client, token, peer, platform, notifications, offer, progress,
                          *, stage='control_udp', local_identity=None):
@@ -30,6 +35,11 @@ async def _open_udp_path(client, token, peer, platform, notifications, offer, pr
             local = (next((c['addr'] for c in local_identity['candidate'] if c['type'] == 'LOCAL'), None)
                      if local_identity else None)
             networks = await stack.enter_async_context(open_networks(local_address=local))
+            if all_networks_symmetric(networks):
+                # Aviso imediato: a tentativa abaixo é a única confirmação (o runtime não repete).
+                progress('network_symmetric', 'Todas as redes testadas indicam NAT simétrico; '
+                         'a conexão provavelmente falhará. Tentando uma vez para confirmar; '
+                         'se falhar, use outra rede (hotspot) ou a rota local.')
         else:
             networks = [None]
         for index, network in enumerate(networks):
@@ -54,6 +64,8 @@ async def _open_udp_path(client, token, peer, platform, notifications, offer, pr
                            PunchFailed(reason='symmetric_nat' if getattr(udp, 'nat_kind', None) == 'symmetric'
                                        else 'udp_blocked'))
                     exc.stage = stage
+                    if exc.reason == 'symmetric_nat' and all_networks_symmetric(networks):
+                        exc.all_symmetric = True
                     if exc.reason != 'invalid_candidates' and index + 1 < len(networks):
                         progress('network_fallback', f'UDP sem resposta na rede {index + 1}; tentando próxima rede.')
                         continue

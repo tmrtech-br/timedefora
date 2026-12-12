@@ -930,6 +930,8 @@ class PsnLink(DirectLink):
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
             error.retryable = not isinstance(exc, ValueError)
             _copy_psn_diagnostics(exc, error)
+            if error.all_symmetric:
+                error.retryable = False  # todas as redes simétricas: repetir só gasta tempo
             raise error from exc
 
     async def _open_owned(self, target):
@@ -1116,6 +1118,7 @@ def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
     dst.stage = stage if stage in STAGE_LABELS else None
     dst.reason = reason if reason in REASONS else None
     dst.http_status = _safe_int(getattr(src, 'http_status', 0))
+    dst.all_symmetric = getattr(src, 'all_symmetric', False) is True and dst.reason == 'symmetric_nat'
     dst.members = _safe_int(getattr(src, 'members', 0))
     dst.ignored_platform = _safe_int(getattr(src, 'ignored_platform', 0))
     dst.ignored_duid = _safe_int(getattr(src, 'ignored_duid', 0))
@@ -1125,7 +1128,8 @@ def _safe_psn_network_message(error):
     from remoteplay.remote.holepunch import PunchFailed
     stage, reason = getattr(error, 'stage', None), getattr(error, 'reason', None)
     if stage in ('control_udp', 'media_udp') and reason in ('udp_blocked', 'symmetric_nat', 'invalid_candidates'):
-        return PunchFailed(stage=stage, reason=reason).safe_message
+        return PunchFailed(stage=stage, reason=reason,
+                           all_symmetric=getattr(error, 'all_symmetric', False)).safe_message
     if reason == 'stun_timeout':
         return 'Nenhuma rede respondeu ao STUN. Verifique bloqueio UDP e firewall Windows no perfil ativo Private/Public.'
     return None

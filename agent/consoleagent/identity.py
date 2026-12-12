@@ -77,7 +77,7 @@ def transport_failure(exc):
     from .links import LinkError, _copy_psn_diagnostics, _safe_psn_network_message
     error = LinkError(_safe_psn_network_message(exc) or 'Falha de transporte na conexão protegida de QA.')
     _copy_psn_diagnostics(exc, error)
-    error.retryable = getattr(exc, 'retryable', not isinstance(exc, ValueError))
+    error.retryable = getattr(exc, 'retryable', not isinstance(exc, ValueError)) and not error.all_symmetric
     raise error from None
 
 
