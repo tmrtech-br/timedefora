@@ -1,0 +1,49 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+
+function component(name) {
+  const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,`../src/components/${name}.tsx`),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX},
+  }).outputText;
+  const exports={};
+  vm.runInNewContext(code,{exports,require:(id)=>{
+    if(id==='@/lib/api') return {api:async()=>{},put:async()=>{},ApiError:Error};
+    if(id==='@/lib/spectator-session') return {SpectatorSession:class{}};
+    if(id==='@/components/ShareStream') return {__esModule:true,default:()=>null};
+    if(id.startsWith('@/components/')) return {__esModule:true,default:component(id.slice('@/components/'.length))};
+    return require(id);
+  }});
+  return exports.default;
+}
+
+const Viewer=component('SpectatorVideo');
+function render(channel,state={}) {
+  return renderToStaticMarkup(React.createElement(Viewer,{
+    reservationId:'queue',title:'Synthetic game',sharePath:'/jogos/synthetic',publicStream:channel,
+    onSaved:()=>{},onSavingChange:()=>{},canJoin:false,
+    state:{state:'player_opted_out',configured:true,enabled:false,broadcast_allowed:true,reason:'privacy_not_proven',...state},
+  }));
+}
+test('active player opt-out displays existing registered public stream without private peer',()=>{
+  const html=render({provider:'twitch',channel_name:'synthetic-channel',external_url:null,status:'live'});
+  assert.match(html,/jogador escolheu não transmitir/);
+  assert.match(html,/player\.twitch\.tv/);
+  assert.match(html,/synthetic-channel/);
+  assert.ok(!html.includes('<video'));
+});
+test('missing public stream preserves waiting-room empty state',()=>{
+  const html=render(null);
+  assert.match(html,/Transmissão pública não configurada/);
+  assert.ok(!html.includes('<iframe'));
+  assert.ok(!html.includes('<video'));
+});
+test('review gate and arrival of turn cannot render a private video element',()=>{
+  assert.ok(!render(null,{state:'unavailable',enabled:false}).includes('<video'));
+  assert.match(render(null,{state:'your_turn',enabled:false}),/Chegou sua vez/);
+});
