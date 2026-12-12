@@ -1,0 +1,85 @@
+# Supervisor da API — card #288
+
+Pacote preparado para instalação manual pelo coordenador/owner. **Não executar
+os launchers no worktree:** conservam os caminhos, porta e inicialização reais
+dos scripts locais de origem. Nenhum arquivo de produção foi alterado.
+
+## Instalação e rollback
+
+1. Revisar os três arquivos PowerShell e comparar a configuração dos launchers
+   com as versões locais atuais, pois podem ter mudado desde a cópia. Não copiar
+   credenciais para o repositório. O helper não contém configuração de banco.
+2. Obter autorização e janela sem sessões para interromper **os vigias legados
+   e seus filhos identificados**. Eles desconhecem o mutex; a primeira instalação
+   não pode adotar/substituir esses processos automaticamente. Não matar por nome
+   ou apenas pelo número da porta. Não executar `Iniciar-Tudo.ps1` para instalar.
+3. Fazer backup de `Iniciar-Api.ps1` e `Iniciar-Tudo.ps1` em
+   `%LOCALAPPDATA%\Timedefora`. Copiar para esse diretório os dois novos launchers
+   e `Api-Supervisor.ps1` juntos. Preservar arquivos DPAPI e as ACLs restritas ao
+   usuário operacional; `logs` e `supervisor-state` devem ter a mesma proteção.
+4. Iniciar uma única API pelo fluxo operacional autorizado. Conferir eventos
+   JSON e prontidão pelo procedimento do owner. O pacote não faz deploy,
+   migração, reinício de painel, ConsoleAgent ou túnel automaticamente.
+5. Rollback: em outra janela autorizada, parar ordenadamente o supervisor novo
+   e seu filho, restaurar os dois backups e iniciar um único vigia legado.
+   Manter os logs para diagnóstico; remover o helper somente após restaurar os
+   launchers. Não restaurar DPAPI nem banco.
+
+## Comportamento
+
+`Global\Timedefora.Api.8000` é mantido desde antes da configuração até o fim do
+loop, inclusive nas esperas. Falta de permissão no namespace falha de modo
+fechado. Todos os launchers da instância devem usar esse mesmo nome. Um
+candidato duplicado encerra sem inicializar dependências ou matar processos.
+O launcher geral consulta o mutex além do listener; o mutex no launcher da API
+é a garantia contra a corrida entre consulta e lançamento.
+
+`-ReplaceProcessId` aceita somente um filho atualmente publicado pelo supervisor
+novo. O pedido contém PID e instante de criação; o proprietário valida ambos,
+encerra seu próprio objeto Process, registra `replacement` e libera o mutex.
+O candidato aguarda até 30 segundos pela posse antes de inicializar. PID
+desconhecido, estado ausente, listener órfão ou mudança de identidade falham de
+modo fechado. Não há fallback para matar listener externo. Se o supervisor
+morrer abruptamente, o mutex pode ser recuperado, mas um filho órfão vivo
+continua protegido pela verificação de porta e requer intervenção coordenada.
+
+Esse parâmetro é de **uso manual**, somente em janela autorizada sem sessões;
+não é uma troca sem indisponibilidade. O proprietário encerra a API antes que o
+candidato execute `Initialize`: a porta fica sem dono durante leitura de
+configuração/DPAPI e consulta de status de migrações (até aproximadamente cinco
+minutos de tentativas com `-Watch`, além de outras esperas). Se a inicialização
+falhar, a API anterior já terá parado e o novo vigia poderá encerrar sem API.
+Confirmar previamente os requisitos e acompanhar a subida; em falha, executar a
+recuperação/rollback autorizado acima. Não automatizar novas substituições em
+sequência. A inicialização permanece após a aquisição exclusiva para impedir
+candidatos concorrentes de inicializar dependências antes de obter a posse.
+
+Porta ocupada gera `bind_occupied` e espera de 60 segundos. Saída 3 do Uvicorn
+sem listener é `startup_failure` e usa o recuo curto de cinco segundos, sem
+afirmar erro 10048 não observado. O recuo maior se aplica apenas ao conflito
+confirmado com listener presente. Demais saídas usam cinco segundos. O supervisor não prova prontidão
+pelo nascimento do processo e não corrige a causa original dos crashes.
+
+Os eventos ficam em `logs/supervisor-<PID>.jsonl`: UTC, tipo, PID da API, PID pai
+(supervisor), código decimal e hexadecimal, motivo de enumeração fixa. Não se
+registram argumentos, mensagens de exceção, URLs ou conteúdo de requisição.
+Cada escritor gira a 1 MiB, mantendo três arquivos anteriores (o último evento
+pode ultrapassar ligeiramente o limite). Arquivos de PIDs antigos são preservados
+para investigação: retenção global deve seguir a política operacional do owner.
+Escrita e rotação são best-effort: qualquer falha é ignorada, sem tentativas
+adicionais ou recursão, e não encerra a API nem altera o loop do supervisor.
+Nesse caso podem faltar eventos; disponibilidade não comprova entrega de logs.
+Os logs normais da aplicação continuam no fluxo existente e podem conter dados
+restritos; não devem ser confundidos com esse JSON sanitizado.
+
+## Testes locais
+
+Windows PowerShell 5.1 e Python 3, sem pacotes extras:
+
+```powershell
+python -m unittest discover -s scripts/ops/tests -v
+```
+
+O harness chama apenas o helper com inicialização e API simuladas, diretórios
+temporários, mutex exclusivo por teste e porta dinâmica diferente de 8000.
+Não executa os launchers reais, Uvicorn, banco, migrações ou consoles.
