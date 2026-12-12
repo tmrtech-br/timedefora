@@ -85,17 +85,34 @@ def test_multiple_refunds_reconcile_atomically(financial, last_amount, expected,
         assert error.value.code == 'payout_cancelled'
 
 
-def test_refund_preserves_already_paid_settlement(financial):
+@pytest.mark.parametrize('amount', [700, 2000])
+def test_refund_preserves_already_paid_settlement(financial, amount):
     f = financial
     f.monitor.execute("update owner_settlements set status='paid'")
     f.monitor.execute("update owner_payouts set status='paid'")
     with f.transaction() as conn:
-        f.finish(conn, 2000)
+        f.finish(conn, amount)
     assert f.monitor.execute('select status,owner_cents from owner_settlements').fetchone() == {
         'status': 'paid', 'owner_cents': 2000}
     assert f.monitor.execute('select status,amount_cents from owner_payouts').fetchone() == {
         'status': 'paid', 'amount_cents': 2000}
-    assert not any(action.startswith('owner.') for action, _ in f.audits)
+    alerts = [details for action, details in f.audits if action == 'owner.settlement_paid_refund_after']
+    assert len(alerts) == 1
+    assert alerts[0]['details'] == dict(reservation_id=str(f.rid), owner_cents=2000,
+                                      refunded_cents=amount)
+    assert not any(action in ('owner.settlement_changed', 'owner.payout_adjusted',
+                             'owner.payout_cancelled') for action, _ in f.audits)
+
+
+def test_paid_without_completed_refunds_has_no_alert(financial):
+    f = financial
+    f.monitor.execute("update owner_settlements set status='paid'")
+    f.monitor.execute("update owner_payouts set status='paid'")
+    f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents)
+        values (%s,%s,'failed',999),(%s,%s,'processing',888)''', (uuid4(), f.pid, uuid4(), f.pid))
+    with f.transaction() as conn:
+        owner_settlements.refresh(conn, f.rid)
+    assert f.audits == []
 
 
 def test_refund_serializes_manual_payment_and_uses_new_amount(financial, monkeypatch):

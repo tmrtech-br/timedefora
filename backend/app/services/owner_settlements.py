@@ -21,7 +21,16 @@ def refresh(conn, reservation_id) -> None:
                     where st.reservation_id=%s for update of p''', (reservation_id,)).fetchall()
     previous = one(conn, 'select id, status, owner_cents from owner_settlements where reservation_id=%s for update',
                    (reservation_id,))
+    refunded = one(conn, '''
+        select coalesce(sum(rf.amount_cents),0) refunded_cents
+        from refunds rf join payments p on p.id=rf.payment_id
+        where p.reservation_id=%s and rf.status='completed'
+    ''', (reservation_id,))['refunded_cents']
     if previous and previous['status'] == 'paid':
+        if refunded > 0:
+            audit_event(conn, 'owner.settlement_paid_refund_after', 'owner_settlements', previous['id'],
+                        details={'reservation_id': str(reservation_id),
+                                 'owner_cents': previous['owner_cents'], 'refunded_cents': refunded})
         return
     if previous:
         # schedule_due pode ter criado um repasse enquanto esperávamos a apuração.
@@ -38,11 +47,6 @@ def refresh(conn, reservation_id) -> None:
     ''', (reservation_id,))
     base = reservation['total_cents']
     share = reservation['owner_share_bps']
-    refunded = one(conn, '''
-        select coalesce(sum(rf.amount_cents),0) refunded_cents
-        from refunds rf join payments p on p.id=rf.payment_id
-        where p.reservation_id=%s and rf.status='completed'
-    ''', (reservation_id,))['refunded_cents']
     amount = (max(0, base - refunded) * share + 5000) // 10000
     if refunded >= base or any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         status, amount = 'cancelled', 0
