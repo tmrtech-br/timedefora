@@ -144,6 +144,9 @@ class HardwareH264(PresetH264):
         except (av.FFmpegError, ValueError) as error:
             if self.hardware is None:
                 raise
+            lease = getattr(self, 'resource_lease', None)
+            if lease is not None:
+                lease.software()  # #268: reservar antes de abrir fallback; falha afeta só este sender.
             log.warning('Encoder %s falhou (%s). Ativando fallback libx264 nesta sessão.',
                         self.hardware, type(error).__name__)
             self.hardware = None
