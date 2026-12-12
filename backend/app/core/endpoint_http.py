@@ -73,7 +73,8 @@ def _allowed(address, networks):
         return False
     if ip.is_multicast or ip.is_unspecified or ip.is_link_local:
         return False  # metadata/link-local never permitted, even by exception
-    return (ip.is_global and not ip.is_reserved) or any(ip in n for n in networks)
+    site_local = isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local
+    return (ip.is_global and not ip.is_reserved and not site_local) or any(ip in n for n in networks)
 
 
 def _resolve(host, port, networks, timeout=DNS_TIMEOUT):

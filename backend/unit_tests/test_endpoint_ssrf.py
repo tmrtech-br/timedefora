@@ -33,6 +33,19 @@ def test_rejects_unsafe_endpoints(validator, url):
         validator(url)
 
 
+@pytest.mark.parametrize('address', [
+    'fec0::1', 'feff:ffff::1', '::', '::1', 'fc00::1', 'fe80::1',
+    'ff02::1', '::ffff:127.0.0.1', '2002:0808:0808::1', '2001::1',
+    '64:ff9b::a00:1', '64:ff9b:1::1', '100::1', '2001:2::1',
+    '2001:db8::1', '3fff::1', '0.0.0.0', '0.1.2.3', '127.0.0.1',
+    '10.0.0.1', '172.16.0.1', '192.168.0.1', '169.254.169.254',
+    '100.64.0.1', '192.0.0.8', '192.0.0.170', '192.0.2.1', '198.18.0.1',
+    '198.51.100.1', '203.0.113.1', '224.0.0.1', '240.0.0.1', '255.255.255.255',
+])
+def test_special_ip_blocks_are_not_public(address):
+    assert net._allowed(address, []) is False
+
+
 def dns(monkeypatch, *addresses):
     monkeypatch.setattr(socket, 'getaddrinfo', lambda *a, **k: [
         (socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443))
