@@ -14,6 +14,7 @@ export class SpectatorSession {
   private token: string | null = null;
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private leaseTimer: ReturnType<typeof setTimeout> | null = null;
   private stream: MediaStream | null = null;
   private closing = false;
   private attempt: string | null = null;
@@ -25,7 +26,9 @@ export class SpectatorSession {
     const attempt = this.attempt; this.attempt = null;
     this.abort?.abort(); this.abort = null;
     if (this.timer) clearTimeout(this.timer);
+    if (this.leaseTimer) clearTimeout(this.leaseTimer);
     this.timer = null;
+    this.leaseTimer = null;
     this.token = null;
     const pc = this.pc; this.pc = null;
     if (pc) {
@@ -95,12 +98,22 @@ export class SpectatorSession {
       if (!current()) return;
       await pc.setRemoteDescription(answer.answer);
       if (!current()) return;
+      const armLease = () => {
+        if (this.leaseTimer) clearTimeout(this.leaseTimer);
+        this.leaseTimer = setTimeout(() => {
+          if (current()) this.stop('error', 'A autorização para assistir foi interrompida.');
+        }, 1800);
+      };
+      armLease();
       const renew = async () => {
         if (!current() || !this.token) return;
         try {
           await this.options.request(`/reservations/${this.reservation}/spectator-renew`, {
             method: 'POST', json: {}, headers: { 'X-Spectator-Token': this.token }, signal: abort.signal });
-          if (current()) this.timer = setTimeout(() => { void renew(); }, 700);
+          if (current()) {
+            armLease();
+            this.timer = setTimeout(() => { void renew(); }, 700);
+          }
         } catch {
           if (current()) this.stop('error', 'A autorização para assistir foi encerrada.');
         }

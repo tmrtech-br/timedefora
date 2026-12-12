@@ -12,6 +12,8 @@ function harness(request) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
   vm.runInNewContext(code, { exports, AbortController, crypto: { randomUUID: () => `attempt-${++counter}` },
+    navigator:{mediaDevices:{getDisplayMedia:()=>assert.fail('User screen capture forbidden'),
+      getUserMedia:()=>assert.fail('User camera/microphone capture forbidden')}},
     setTimeout: (fn) => { const id=++counter; timers.set(id,fn); return id; }, clearTimeout: (id) => timers.delete(id) });
   const events=[], calls=[];
   const pc={ iceGatheringState:'complete',connectionState:'new',closed:0,
@@ -83,5 +85,20 @@ test('renewal refusal stops local media and requires explicit retry',async()=>{
   await Promise.resolve(); await Promise.resolve();
   assert.equal(h.pc.closed,1);
   assert.ok(h.events.some(e=>e[0]==='status' && e[1]==='error'));
+  assert.equal(h.timers.size,0);
+});
+
+test('stalled renewal locally cuts video and selects fallback without waiting for network',async()=>{
+  const h=harness(async(url)=>{
+    if(url.endsWith('spectator-token')) return {token:'fake'};
+    if(url.endsWith('spectator-offer')) return {answer:{type:'answer',sdp:'synthetic'}};
+    if(url.endsWith('spectator-renew')) return new Promise(()=>{});
+    return {ok:true};
+  });
+  await h.session.start();
+  assert.equal(h.timers.size,1);
+  h.timers.values().next().value();
+  assert.equal(h.pc.closed,1);
+  assert.ok(h.events.some(e=>e[0]==='status'&&e[1]==='error'));
   assert.equal(h.timers.size,0);
 });

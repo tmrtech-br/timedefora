@@ -46,7 +46,8 @@ class Database(unittest.TestCase):
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
                 create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
                 create table global_settings(key text primary key,value jsonb)''')
-            for name in ('099_spectator_preference.sql', '100_spectator_grants.sql','101_spectator_outbox_retry.sql'):
+            for name in ('099_spectator_preference.sql', '100_spectator_grants.sql','101_spectator_outbox_retry.sql',
+                         '102_spectator_screen_guard.sql'):
                 c.execute((ROOT / 'backend/migrations' / name).read_text(encoding='utf-8'))
             c.execute('insert into users values (%s,\'active\',null),(%s,\'active\',null)', (self.viewer, self.player))
             c.execute('insert into physical_console_devices values (%s)', (self.device,))
@@ -60,6 +61,16 @@ class Database(unittest.TestCase):
                 contract_ends_at,console_video_generation) values(%s,%s,%s,%s,'active',clock_timestamp()-interval '10 minutes',
                 clock_timestamp()+interval '10 minutes',1)''', (self.session,self.playing,self.player,self.console))
             c.execute('insert into global_settings values (\'spectator_console_ids\',%s)', (Jsonb([str(self.console)]),))
+            c.execute("insert into global_settings values ('screen_guard_enabled','true')")
+
+    def test_screen_guard_off_revokes_and_denies_new_issuance(self):
+        with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c:
+            c.execute("update global_settings set value='false' where key='screen_guard_enabled'")
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
 
     def test_independent_connections_validate_and_optout_revokes(self):
         with self.connect() as c: token, grant = authority.issue(c,self.viewer,self.queue)

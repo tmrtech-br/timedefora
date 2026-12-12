@@ -47,3 +47,25 @@ test('review gate and arrival of turn cannot render a private video element',()=
   assert.ok(!render(null,{state:'unavailable',enabled:false}).includes('<video'));
   assert.match(render(null,{state:'your_turn',enabled:false}),/Chegou sua vez/);
 });
+
+test('consent states PS5 source, withdrawal during play, fallback, records and guard limits',()=>{
+  const html=render(null);
+  for(const term of [/vídeo que o PS5 envia/,/Não capturamos nem transmitimos a tela/,
+    /a qualquer momento, inclusive durante a partida/,/transmissão pública cadastrada/,
+    /Registramos e mantemos identificadores/,/prazo de retenção/,/pode falhar ou demorar/,
+    /proteção de tela precisa estar ligada/]) assert.match(html,term);
+  const Preference=component('SpectatorPreference');
+  const optout=renderToStaticMarkup(React.createElement(Preference,{
+    reservationId:'active-queue',allowed:false,onSaved:()=>{},
+  }));
+  assert.ok(!optout.includes('checked=""'));
+  const player=fs.readFileSync(path.join(__dirname,'../src/app/jogar/[sessionId]/page.tsx'),'utf8');
+  assert.match(player,/<SpectatorPreference/);
+});
+
+test('disabled protection uses registered fallback with no private video',()=>{
+  const html=render({provider:'kick',channel_name:'synthetic-channel',external_url:null,status:'live'},
+                    {state:'unavailable',enabled:false,reason:'screen_guard_disabled'});
+  assert.match(html,/player\.kick\.com/);
+  assert.ok(!html.includes('<video'));
+});

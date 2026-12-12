@@ -521,7 +521,8 @@ def disconnect(user, session_id) -> None:
 def session_state(user, session_id) -> dict:
     from ..core.deps import authorize_staff
     with tx() as conn:
-        s = conn.execute("""select s.*, r.code, r.minutes, r.starts_at, r.ends_at, g.title, g.slug, c.name console_name
+        s = conn.execute("""select s.*, r.code, r.minutes, r.starts_at, r.ends_at,
+                            r.spectator_broadcast_allowed reservation_broadcast_allowed, g.title, g.slug, c.name console_name
                             from game_sessions s join reservations r on r.id=s.reservation_id join games g on g.id=r.game_id
                             join consoles c on c.id=s.console_id where s.id=%s""", (session_id,)).fetchone()
         if not s or (str(s['user_id']) != user.user_id and not user.is_staff):
@@ -551,6 +552,7 @@ def session_state(user, session_id) -> dict:
     except AdapterError:
         metrics = None
     return {'id': str(s['id']), 'status': s['status'], 'game': s['title'], 'slug': s['slug'], 'console': s['console_name'],
+            'spectator_broadcast_allowed': s['spectator_broadcast_allowed'] and s['reservation_broadcast_allowed'],
             **({'profile_state': 'interrompida' if s.get('profile_interrupted_at') else None,
                 'profile_guard_enabled': True, 'profile_generation': s['profile_generation'],
                 'profile_unavailable_since': s['profile_unavailable_since'].isoformat() if s.get('profile_unavailable_since') else None}

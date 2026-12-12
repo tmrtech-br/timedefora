@@ -119,10 +119,11 @@ class Media(unittest.IsolatedAsyncioTestCase):
         gate = SpectatorScreenGate(clock=lambda: now[0])
         frame = object()
         reads = []
-        link = SimpleNamespace(video_frame=lambda: reads.append(1) or frame)
+        link = SimpleNamespace(raw_remote_play_video=True,video_frame=lambda: reads.append(1) or frame)
         runtime = SimpleNamespace(link=link,video_generation=2,session_id='s',
             cfg=SimpleNamespace(screen_guard_enabled=True),spectator_screen_gate=gate,
-            media_allowed=lambda s,g: s=='s' and g==2)
+            media_allowed=lambda s,g: s=='s' and g==2,spectator_overlay_gate=gate,
+            _target=SimpleNamespace(platform='PS5'))
         gate.observe('s',2,'JOGO_ESPERADO')
         source = ExistingVideoSource(runtime,'s')
         self.assertIs(source.frame(0),frame)

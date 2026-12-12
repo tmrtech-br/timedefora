@@ -1,4 +1,4 @@
-"""Proteção experimental por OCR. Sem I/O, comandos ou inferência de perfil no jogo."""
+"""Classificação experimental por OCR, sem comandos nem gravação de imagens/texto."""
 from __future__ import annotations
 
 import re
@@ -16,6 +16,47 @@ SYSTEM_PHRASES = (
     'seja bem vindo ao playstation', 'o aplicativo sera fechado',
     'seja bem vindo de volta ao playstation', 'seja bem vindo ao ps4',
 )
+
+# Heuristic locations in the decoded PS5 picture, not desktop/browser regions.
+PS5_SPECTATOR_REGIONS = {
+    'banner': (.50, .00, 1.00, .30),
+    'chat_right': (.50, .20, 1.00, .95),
+    'chat_left': (.00, .20, .50, .95),
+}
+SPECTATOR_OVERLAY_PHRASES = (
+    'notificacao', 'notificacoes', 'notification', 'notifications',
+    'nova mensagem', 'mensagem recebida', 'new message', 'message received',
+    'pressione o botao ps', 'press the ps button', 'bate papo', 'bate-papo',
+    'chat', 'party', 'grupo de voz', 'entrou no grupo', 'enviar mensagem', 'send message',
+    'centro de controle', 'central de controle', 'control center', 'alternar usuario', 'switch user',
+)
+
+
+def spectator_overlay_text(lines):
+    if not isinstance(lines,(list,tuple)) or any(not isinstance(line,str) for line in lines):
+        raise ValueError('Invalid spectator OCR result')
+    text=normalize(' '.join(lines))
+    return any(re.search(r'(?<!\w)'+re.escape(phrase)+r'(?!\w)',text)
+               for phrase in SPECTATOR_OVERLAY_PHRASES)
+
+
+def spectator_overlay_verdict(image, ocr):
+    """Additional fail-closed cutoff; finite OCR heuristics are not a privacy proof.
+
+    No images/text are recorded. OCR failure or missing pixels cannot authorize.
+    Empty banner text is normal, so the independent game/screen gate is required.
+    """
+    try:
+        if image is None or min(image.size)<32:
+            return 'DESCONHECIDA'
+        width,height=image.size
+        for box in PS5_SPECTATOR_REGIONS.values():
+            crop=image.crop(tuple(round(n*size) for n,size in zip(box,(width,height,width,height))))
+            if spectator_overlay_text(ocr(crop)):
+                return 'SOBREPOSICAO_PRIVADA'
+        return 'JOGO_ESPERADO'
+    except Exception:
+        return 'DESCONHECIDA'
 
 
 class SpectatorScreenGate:

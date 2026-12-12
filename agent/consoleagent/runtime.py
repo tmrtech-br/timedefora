@@ -260,6 +260,8 @@ class ConsoleRuntime:
         self._screen_monitor = None
         from .screen_guard import SpectatorScreenGate
         self.spectator_screen_gate = SpectatorScreenGate()
+        self.spectator_overlay_gate = SpectatorScreenGate()
+        self._spectator_watch_until = 0.0
         self._screen_interrupted = False
         self._profile_confirmed = False
         self._profile_proof_at = 0.0
@@ -461,9 +463,18 @@ class ConsoleRuntime:
             if not token[0] or token[2] is None or self._screen_interrupted:
                 return
         try:
-            lines = self._screen_text()
+            watching = self._spectator_watch_until > time.monotonic()
+            image = self.link.frame().image if watching else None
+            lines = self._screen_text(image) if watching else self._screen_text()
+            overlay='DESCONHECIDA'
+            if watching:
+                from .screen_guard import spectator_overlay_verdict, spectator_overlay_text
+                from .vision import read_text
+                overlay=('SOBREPOSICAO_PRIVADA' if spectator_overlay_text(lines)
+                         else spectator_overlay_verdict(image,read_text))
         except Exception:
             self.spectator_screen_gate.observe(token[0], token[1], 'DESCONHECIDA')
+            self.spectator_overlay_gate.observe(token[0], token[1], 'DESCONHECIDA')
             raise
         interrupted = False
         with self._lock:
@@ -472,6 +483,7 @@ class ConsoleRuntime:
             from .screen_guard import classify_screen
             self.spectator_screen_gate.observe(token[0], token[1],
                 classify_screen(lines, token[2].expected_title))
+            self.spectator_overlay_gate.observe(token[0],token[1],overlay)
             if token[2].observe(lines, time.monotonic()):
                 self._screen_interrupted = True
                 self._profile_confirmed = False

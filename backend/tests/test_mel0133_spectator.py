@@ -73,9 +73,14 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
     freeze(at(2,8,0))
     joined=playing_api.post(f'/reservations/{first["id"]}/join',json={'input_device':'gamepad'})
     assert joined.status_code == 200, joined.text
+    sid=joined.json()['session_id']
+    snapshot=playing_api.get(f'/sessions/{sid}')
+    assert snapshot.status_code==200,snapshot.text
+    assert snapshot.json()['spectator_broadcast_allowed'] is True
     with tx() as conn:
         conn.execute("insert into global_settings(key,value) values ('spectator_console_ids',%s)",
                      (Jsonb([str(world['console']['id'])]),))
+        conn.execute("insert into global_settings(key,value) values('screen_guard_enabled','true')")
         token,grant=spectator_authority.issue(conn,viewer['id'],UUID(queued['id']))
     with tx() as conn:
         assert spectator_authority.validate(conn,viewer['id'],UUID(queued['id']),token)['id']==grant['id']
@@ -83,9 +88,27 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
     assert denied.status_code == 403 and denied.json()['code']=='privacy_not_proven'
     opted=playing_api.put(f'/reservations/{first["id"]}/spectator-preference',json={'allowed':False})
     assert opted.status_code == 200, opted.text
+    snapshot=playing_api.get(f'/sessions/{sid}')
+    assert snapshot.status_code==200,snapshot.text
+    assert snapshot.json()['spectator_broadcast_allowed'] is False
+    assert snapshot.json()['status']=='active'
+    assert viewer_api.put(f'/reservations/{first["id"]}/spectator-preference',
+                          json={'allowed':True}).status_code==404
     with tx() as conn:
         with pytest.raises(Denied): spectator_authority.validate(conn,viewer['id'],UUID(queued['id']),token)
     room=viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
     assert room.status_code == 200, room.text
     assert room.json()['spectator']['state']=='player_opted_out'
     assert room.json()['spectator']['enabled'] is False
+
+
+def test_only_superadmin_can_change_spectator_flag_and_allowlist():
+    from conftest import admin_api
+    admin,_=admin_api('spectator_admin',role='admin')
+    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[])]:
+        response=admin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
+        assert response.status_code==403,response.text
+    superadmin,_=admin_api('spectator_superadmin')
+    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[])]:
+        response=superadmin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
+        assert response.status_code==200,response.text

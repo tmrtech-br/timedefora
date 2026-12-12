@@ -4,6 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarPlus, Gamepad2, Headphones, Keyboard, ListOrdered, Maximize, Menu, Power, Unplug, X } from 'lucide-react';
 import ConsoleVideo, { type VideoStats } from '@/components/ConsoleVideo';
+import SpectatorPreference from '@/components/SpectatorPreference';
 import TouchGamepad from '@/components/TouchGamepad';
 import { addWebRtcMouse, resetWebRtcControls, sendWebRtcControl } from '@/lib/webrtc-controls';
 import { CustomizeLink, KeyLegend } from '@/components/KeyBindings';
@@ -29,6 +30,7 @@ import { currentTuning, lockPointer } from '@/lib/tuning';
 import { computeVideoDiagnostic, isVideoDiagEnabled, type VideoDiagnostic } from '@/lib/video-diagnostics';
 
 type State = { id: string; status: string; game: string; slug?: string; console: string; reservation_id?: string; contract_ends_at: string; server_time: string;
+  spectator_broadcast_allowed: boolean;
   remaining_seconds: number; input_device: string; simulated: boolean; metrics: StreamMetrics | null; end_reason: string | null;
   profile_guard_enabled?: boolean; profile_generation?: number; profile_state?: string | null; profile_unavailable_since?: string | null;
   console_connection?: { state: string; since: string | null; deadline: string | null; video_generation: number;
@@ -474,6 +476,11 @@ function Player() {
             <button className="btn" onClick={async () => { await post(`/sessions/${sessionId}/disconnect`); setToken(null); router.push('/sessoes'); }}><Unplug size={16} />Sair (posso voltar)</button>
             <button className="btn danger" onClick={() => setConfirmEnd(true)}><Power size={16} />Encerrar sessão</button>
           </div>
+          {features?.spectator_mode_enabled === true && s.reservation_id && <section className="card small">
+            <h3>Transmissão para a fila</h3>
+            <SpectatorPreference key={s.reservation_id} reservationId={s.reservation_id}
+              allowed={s.spectator_broadcast_allowed} onSaved={reload} />
+          </section>}
           <section className="card small"><h3>Métricas</h3>
             {(() => { const m = { ...(s.metrics || {}), ...Object.fromEntries(Object.entries(vstats || {}).filter(([, v]) => v !== null)) } as Partial<VideoStats>;
               const v = (x: number | null | undefined, unit: string) => (x === null || x === undefined ? 'não disponível' : `${x}${unit}`);

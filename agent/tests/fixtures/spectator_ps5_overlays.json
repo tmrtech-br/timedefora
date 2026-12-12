@@ -1,0 +1,9 @@
+[
+  {"name":"banner_message_pt","region":"banner","lines":["Nova mensagem","Jogador sintético"],"blocked":true},
+  {"name":"banner_notification_en","region":"banner","lines":["Notification","Press the PS button"],"blocked":true},
+  {"name":"chat_right_pt","region":"chat_right","lines":["Bate-papo de voz","Entrou no grupo"],"blocked":true},
+  {"name":"chat_left_en","region":"chat_left","lines":["Party chat","Send message"],"blocked":true},
+  {"name":"ps5_control_center","region":"chat_right","lines":["Central de controle","Alternar usuário"],"blocked":true},
+  {"name":"game_hud","region":"banner","lines":["Objetivo: capture o ponto","120 XP"],"blocked":false},
+  {"name":"empty_banner","region":"banner","lines":[],"blocked":false}
+]

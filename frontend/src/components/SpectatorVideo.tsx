@@ -1,7 +1,8 @@
 'use client';
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { api, ApiError, put } from '@/lib/api';
+import { api } from '@/lib/api';
+import SpectatorPreference from '@/components/SpectatorPreference';
 import { SpectatorSession, type ViewerStatus } from '@/lib/spectator-session';
 import PublicStreamCard from '@/components/PublicStreamCard';
 import type { PublicStreamChannel } from '@/components/PublicStream';
@@ -23,9 +24,6 @@ type Props = { reservationId: string; state?: SpectatorState; onSaved: () => voi
 const SpectatorVideo = forwardRef<SpectatorHandle, Props>(function SpectatorVideo({
   reservationId, state, onSaved, onSavingChange, publicStream, title, sharePath, canJoin,
 }, ref) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [allowed, setAllowed] = useState(state?.broadcast_allowed ?? true);
   const [status, setStatus] = useState<ViewerStatus>('idle');
   const [viewerError, setViewerError] = useState('');
   const video = useRef<HTMLVideoElement>(null);
@@ -50,17 +48,6 @@ const SpectatorVideo = forwardRef<SpectatorHandle, Props>(function SpectatorVide
     };
   }, [reservationId]);
   useEffect(() => { if (!eligible) controller.current?.stop(); }, [eligible]);
-  useEffect(() => { setAllowed(state?.broadcast_allowed ?? true); }, [state?.broadcast_allowed]);
-  async function change(value: boolean) {
-    if (saving) return;
-    setSaving(true); onSavingChange(true); setError('');
-    try {
-      await put(`/reservations/${reservationId}/spectator-preference`, { allowed: value });
-      setAllowed(value); onSaved();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Não foi possível salvar sua escolha.');
-    } finally { setSaving(false); onSavingChange(false); }
-  }
   return <>
   {state?.configured && <section className="card small" aria-labelledby="spectator-title">
     <h3 id="spectator-title">Modo Espectador</h3>
@@ -81,15 +68,10 @@ const SpectatorVideo = forwardRef<SpectatorHandle, Props>(function SpectatorVide
       </div>
     </>}
     {viewerError && <p role="alert">{viewerError}</p>}
-    <label className="row">
-      <input type="checkbox" checked={allowed} disabled={saving}
-        onChange={(event) => { void change(event.target.checked); }} />
-      <span>Permitir que pessoas na fila assistam à minha partida</span>
-    </label>
-    <p className="dim">Sua escolha vale para esta reserva. Você pode desmarcar para não transmitir.</p>
-    {error && <p role="alert">{error}</p>}
+    <SpectatorPreference reservationId={reservationId} allowed={state.broadcast_allowed}
+      onSaved={onSaved} onSavingChange={onSavingChange} />
   </section>}
-  {(!eligible || status === 'error') && <PublicStreamCard className="waiting-card-live"
+  {(!eligible || status === 'error' || status === 'stopped') && <PublicStreamCard className="waiting-card-live"
     title={title} channel={publicStream} sharePath={sharePath} />}
   </>;
 });

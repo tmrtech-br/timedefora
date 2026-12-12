@@ -89,13 +89,24 @@ class ExistingVideoSource:
         self.link = runtime.link
         self.generation = runtime.video_generation
         self.epoch = runtime.spectator_screen_gate.epoch
+        self.overlay_epoch = runtime.spectator_overlay_gate.epoch
+        self._request_watch()
+
+    def _request_watch(self):
+        if (getattr(self.link,'raw_remote_play_video',False) is True and
+                getattr(getattr(self.runtime,'_target',None),'platform',None)=='PS5'):
+            self.runtime._spectator_watch_until = time.monotonic()+3
 
     def allowed(self):
         r = self.runtime
-        return (r.cfg.screen_guard_enabled is True and r.session_id == self.session
+        self._request_watch()
+        return (getattr(self.link,'raw_remote_play_video',False) is True
+                and getattr(getattr(r,'_target',None),'platform',None)=='PS5'
+                and r.cfg.screen_guard_enabled is True and r.session_id == self.session
                 and r.video_generation == self.generation and r.link is self.link
                 and r.media_allowed(self.session, self.generation)
-                and r.spectator_screen_gate.allowed(self.session, self.generation, self.epoch))
+                and r.spectator_screen_gate.allowed(self.session, self.generation, self.epoch)
+                and r.spectator_overlay_gate.allowed(self.session,self.generation,self.overlay_epoch))
 
     def frame(self, index):
         if not self.allowed():

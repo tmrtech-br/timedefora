@@ -1,5 +1,117 @@
 # MEL-0133 — etapa 2 integrada sob bloqueio de revisão
 
+## Atualização: decisões D1–D5 e fonte exclusiva PS5 (12/12/2026)
+
+Tarefa `task_a0c938739e40`, despacho `ctx_4abb0a1fe0e0`, base `01a9e7e`.
+Incorpora os esclarecimentos `msg_097f9922775f`, `msg_da379aeebc4f` e
+`msg_cb87321376f9` do coordenador/owner. Ambos `REVIEW_APPROVED` permanecem False.
+
+**FATO — D4:** componente `SpectatorPreference.tsx` compartilhado entre a sala
+`sessoes/[id]` e o jogador ativo em `jogar/[sessionId]`. A preferência continua
+exclusiva do dono e pode ser desmarcada durante a partida. O estado da sessão
+expõe a conjunção das preferências da reserva/sessão. Teste no schema real verifica
+True→False via API durante sessão ativa, concessão revogada, jogador permanecendo
+ativo e tentativa de alteração por outro usuário negada. Trigger/outbox/lease
+existentes fazem o corte; isso não prova “zero milissegundo” em falha de rede.
+
+**FATO — D5:** `spectator_mode_enabled` e `spectator_console_ids` entram em
+`CRITICAL_SETTINGS`: somente superadmin pode alterá-los, incluindo ligar e mudar
+allowlist. Admin comum recebe 403; superadmin recebeu 200 no QA, com auditoria.
+
+**FATO — D1/D3:** o aviso/consentimento compartilhado informa vídeo do PS5 para
+pessoas da fila, retirada a qualquer momento inclusive durante o jogo, fallback
+no canal cadastrado (ou estado vazio), registro/retenção de identificadores/datas/
+resultados de tentativas e ausência de gravação do vídeo. Explica que telas
+sensíveis não são conteúdo autorizado, o guard precisa estar ligado e pode falhar
+ou demorar. Prazo de retenção e avaliação LGPD/PlayStation seguem pendentes antes
+da liberação: não foi inventado prazo nem prometida garantia. Texto é aviso da UI,
+não uma nova versão publicada dos termos jurídicos. Default true foi preservado;
+nenhuma ação retroativa ou aplicação em produção foi feita.
+
+### Fonte e captura: confirmado no código
+
+`DirectLink.raw_remote_play_video=True` identifica frames do receiver Remote Play;
+`PsnLink` herda esse caminho. `ExistingVideoSource.allowed` exige essa capacidade,
+target PS5, mesmo link/sessão/geração, guard e dois gates de tela válidos. Lê apenas
+`link.video_frame()`. O legado `ChiakiLink.video_frame()` pode capturar janela/tela
+do host e **não é admitido para espectadores**. Não há getDisplayMedia,
+getUserMedia, câmera ou captura do navegador do jogador no fluxo espectador.
+Testes recusam fonte de janela antes de ler frame; o harness do browser falha se
+qualquer captura de tela/câmera/microfone for solicitada.
+
+### Guard obrigatório e detecção de overlays
+
+`spectator_authority.eligible` exige `screen_guard_enabled=True`, inclusive para
+renovação. Migration **102_spectator_screen_guard.sql**, aplicada só em QA,
+revoga concessões/outbox ao desligar o guard global. Guard local desligado também
+nega `ExistingVideoSource`; sem proteção a sala usa a transmissão cadastrada.
+
+O screen_guard existente já reconhece assinaturas de conectar controle, uso por
+outro usuário, seleção/lista de perfis, boas-vindas/fechar aplicativo, “Menu
+inicial/Menu do PS4/Menu do PS5”, menu rápido/energia e heurísticas de home PS4.
+Não significa que todo menu PS5 ou todo overlay seja identificado. O corte por
+sessão/geração/perfil do F3 é herdado por `media_allowed` e pelos gates de envio.
+
+Novas heurísticas **somente para o espectador**, sem mudar a política do jogador:
+OCR no quadro do console, com regiões normalizadas típicas PS5:
+
+- banner superior direito: `(0.50,0.00,1.00,0.30)`;
+- chat lateral direito: `(0.50,0.20,1.00,0.95)`;
+- chat lateral esquerdo: `(0.00,0.20,0.50,0.95)`.
+
+Assinaturas PT/EN incluem notificação, nova mensagem/mensagem recebida, botão PS,
+bate-papo/chat/party, grupo de voz/entrada no grupo, enviar mensagem, centro de
+controle e alternar usuário. Full-frame OCR também é verificado. Missing pixels,
+erro/tipo inválido de OCR e amostra vencida negam. Epoch impede que uma fonte
+antiga ressuscite após o overlay sumir. Regiões são lidas apenas quando uma fonte
+PS5 solicita monitoramento; imagens e textos não são gravados. Primeira conexão
+pode precisar aguardar/repetir após a primeira amostra de regiões: inicialmente
+o gate extra é fechado. Custo e falsos positivos/negativos não medidos em hardware.
+
+Fixtures em `agent/tests/fixtures/spectator_ps5_overlays.json` usam imagens/textos
+sintéticos de mensagem, notificação EN, chat nas duas laterais, central de controle,
+HUD e banner vazio. Teste integrado do monitor mostra fonte cortada por mensagem,
+sem interromper a política do jogador e sem reativar a fonte velha.
+
+### Tempo de corte: alvo da prova D2, não garantia ponta a ponta
+
+- Depois de **classificar** como não confiável, `allowed()` nega o próximo frame/
+  RTP/retransmissão; watcher tenta fechar o peer a cada 50 ms, sujeito ao scheduler.
+- Se API/revogação não alcançar o agente, lease local é de até **2 s** desde a
+  última autorização; gate de envio expira mesmo antes do cleanup do peer.
+- Monitor é periódico (`MONITOR_INTERVAL=1 s`) e amostras expiram em 1,5 s;
+  tempo de OCR/scheduler e falsos negativos impedem afirmar máximo universal
+  de dois segundos desde o **aparecimento** da tela/overlay.
+- No navegador, watchdog de 1,8 s sem renovação bem-sucedida fecha mídia e aciona
+  fallback sem esperar indefinidamente por HTTP/ICE. Timer e buffers do navegador
+  também precisam medição real; fallback de erro usa `PublicStreamCard`.
+
+Na bancada, medir separadamente aparição→veredicto, veredicto→último RTP/frame
+apresentado e último lease→corte/fallback, incluindo perda da API, troca de perfil,
+menu sobre jogo, notificação/chat nas regiões e variantes fora delas. Teste finito
+não certifica ausência universal de dados sensíveis. Gates ficam fechados.
+
+### Testes desta rodada (FATO)
+
+- Agente: overlays (10), screen_guard existente (45) e núcleo MEL-0133 sem
+  `real_webrtc` (16): **71 passaram**, um teste WebRTC desmarcado explicitamente.
+- Banco/HTTP isolado: **11 passaram**, incluindo guard off/revogação e migration 102.
+- Schema/API completo: **3 passaram**, incluindo opt-out ativo e papéis admin/superadmin.
+- Transporte/backend: **6 passaram**; HTTP agente: **2 passaram**.
+- Frontend: **10 passaram** (consentimento, fonte, fallback, SDP, cancelamento e
+  watchdog de renovação); `tsc --noEmit` passou.
+- Total distinto: **103 testes passaram**, sem mídia/hardware real. `compileall`
+  e `git diff --check` passaram. Novo detector inicialmente falhou por ausência
+  da função; fixtures depois passaram. Testes usam OCR injetado, não OCR WinRT real.
+
+QA exclusivo reutilizado em `127.0.0.1:55439`, bancos descartáveis da worktree;
+102 aplicada apenas ali, inclusive pela cadeia real. Cluster encerrado ao final.
+Sem PR, deploy, restart de serviços existentes ou migration em produção.
+Pendentes: prova D2/PS5 e performance, privacidade fora das heurísticas, revisão
+independente, retenção e jurídico. Nenhuma decisão do owner abre os gates nesta entrega.
+
+---
+
 ## Atualização: correções da revisão independente A1–A3 (12/12/2026)
 
 Tarefa `task_0921d5eb6fd7`, despacho `ctx_2b813b84898d`, mesma sessão/worktree.

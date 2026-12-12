@@ -12,9 +12,10 @@ from .spectators import Denied
 
 def settings(conn):
     rows = conn.execute("""select key,value from global_settings
-        where key in ('spectator_mode_enabled','spectator_console_ids','spectator_max_per_console')
+        where key in ('spectator_mode_enabled','spectator_console_ids','spectator_max_per_console','screen_guard_enabled')
         for share""").fetchall()
-    values = {'spectator_mode_enabled': True, 'spectator_console_ids': [], 'spectator_max_per_console': 1}
+    values = {'spectator_mode_enabled': True, 'spectator_console_ids': [], 'spectator_max_per_console': 1,
+              'screen_guard_enabled':False}
     values.update({r['key']: r['value'] for r in rows})
     return values
 
@@ -54,7 +55,7 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
     if not row:
         raise Denied('Spectator unavailable')
     cfg = settings(conn)
-    if (cfg['spectator_mode_enabled'] is not True or
+    if (cfg['spectator_mode_enabled'] is not True or cfg['screen_guard_enabled'] is not True or
             str(row['console_id']) not in cfg['spectator_console_ids']):
         raise Denied('Spectator unavailable')
     return row, cfg
