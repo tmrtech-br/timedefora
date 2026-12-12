@@ -1,129 +1,142 @@
-# MEL-0133 — implementação parcial, bloqueada para liberação
+# MEL-0133 — etapa 2 integrada sob bloqueio de revisão
 
-Data: 12/12/2026. Base `c727b6aeb2336d68f9b734b982f616d97751f658`.
-Branch `orca/mel133-impl`; sessão `orca_session_id:1b8725ff-317d-4bb0-af19-03ce15fbe96c`;
-tarefa `task_f07a2b36576d`, despacho `ctx_c2b88d61d74c`.
+12/12/2026. Worktree `mel133-impl`, branch `orca/mel133-impl`.
+Base desta rodada: `0cd6a5937fae4c5dcda6ef41072f82fec95bc66f`.
+Sessão `orca_session_id:1b8725ff-317d-4bb0-af19-03ce15fbe96c`;
+tarefa `task_21554afa810c`, despacho `ctx_6f79625add23`.
 
-## Regra atual (substitui a especificação inicial)
+**Regra vigente do owner:** flag global configurada ligada; preferência do jogador
+marcada por padrão, alterável somente pelo dono da reserva. Opt-out persiste na
+reserva/sessão, com fallback na transmissão pública cadastrada para o jogo.
+**LGPD/termos PlayStation pendentes**, especialmente opt-out. Revisão independente
+e humana obrigatórias; nenhuma aprovação do próprio trabalho.
 
-**FATO — decisão recebida do coordenador, mensagem `msg_744046f102cd`:** flag
-configurada ligada por padrão; opção do jogador marcada por padrão, com opt-out
-na sala de espera. Escolha por reserva e sessão, exclusiva do dono. Transmissão
-pública cadastrada permanece como fallback, respeitando `public_streams_enabled`.
-**PENDENTE:** validação jurídica de LGPD e termos PlayStation para opt-out.
-Nada deste relatório constitui essa validação ou aprovação independente.
+## FATO — autoridade distribuída e banco
 
-## Implementado (FATO de código, não demonstração em produção)
+`backend/app/services/spectator_authority.py:eligible/issue/validate` resolve no
+servidor reserva/fila confirmada, usuário ativo, mesmo jogo e aparelho físico da
+sessão ativa. Nega no início da própria reserva, durante preparo, ao jogador da
+própria sessão, a conta suspensa/excluída e sem allowlist/flag. A fila é a reserva
+real, não sua posição recalculável. Revalida preferência, geração, prazo e escopo
+em toda oferta/renovação; não aceita console/sessão enviados pelo navegador.
 
-- `backend/migrations/099_spectator_preference.sql`: migração aditiva com preferência
-  `true` em reservas e sessões. Somente escrita; **não aplicada em nenhum banco**.
-- `backend/app/routers/play.py:447`, `spectator_preference`: autenticação existente,
-  reserva bloqueada para escrita, propriedade revalidada, booleano estrito, auditoria.
-  `services/spectators.py:set_preference` atualiza reserva e sessão pronta/ativa na
-  mesma transação. Espectador diferente não pode alterar a opção do jogador.
-- `services/sessions.py:prepare_session` copia a preferência; `join` revoga concessões
-  locais do usuário antes de `ensure_now`; preparo revoga as do console. Não há
-  alteração de cobrança, relógio, prioridade ou tokens de controle existentes.
-- `services/settings_store.py`: flag configurada `spectator_mode_enabled=true`,
-  allowlist vazia `spectator_console_ids`, cap inicial 1. Admin valida limites/UUIDs;
-  desligar limpa o registro local. `/admin/settings` expõe contagem/rejeições e
-  `production_block=privacy_not_proven`, sem token ou conteúdo.
-- `services/spectators.py:SpectatorRegistry`: protótipo offline de concessões
-  opacas, somente hash em memória, TTL máximo 60 s, vínculo imutável
-  usuário/fila/console/sessão/geração, cap/intervalo de emissão e revogação atômica.
-  Locks impedem duplicação de abas no processo. Reinício perde as concessões.
-- `agent/consoleagent/spectators.py:LatestFrames`: fanout com um slot por leitor,
-  descarte para leitor lento e fechamento separado. `SpectatorHub`: mapa separado,
-  cap por console, vídeo gerado 320×180/10 fps, sem áudio, SDP apenas recvonly,
-  rejeição de SCTP/application e fechamento de tracks/canais inesperados; usa
-  `guard_track`/`guard_transport` existentes para lease/revogação e CPU desconhecida
-  ou acima de 70% impede admissão. Não altera o hub ou a conexão do jogador.
-- **Guard explícito e independente:** `/spectator-token` sempre nega e não emite
-  credencial; o agente nega ações `spectator/*`; o hub recusa toda fonte que não
-  seja exatamente `SyntheticSource`. Flag configurada true **não libera mídia**.
-  O bloqueio vale também fora de produção; não existe env/config para contorná-lo.
-- `frontend/src/components/SpectatorVideo.tsx`: seção de estado e checkbox
-  persistido, marcado conforme a reserva. Integrado à sala de espera. Mantém o
-  `PublicStreamCard` existente, inclusive quando o jogador desmarca. Sem mídia
-  pública cadastrada, preserva o estado já apresentado pelo componente atual.
-  Não cria DataChannel, player privado, gravação ou credencial em URL/storage.
+Token opaco de 32 bytes aleatórios, somente hash SHA-256 no banco, TTL até 60 s
+limitado pelo fim da sessão. Não usa `session_input_tokens` nem concede controles.
+Locks de usuário/aparelho serializam cap por console e concessão única por usuário;
+intervalo mínimo de dez segundos entre emissões. Tentativa imutável identifica peer:
+fechamento antecipado cria tombstone, emissão atrasada não reabre e close antigo
+não revoga nova tentativa.
 
-## O que NÃO está concluído (FATO; impede considerar etapa 2 pronta)
+`backend/migrations/100_spectator_grants.sql`: tabelas `spectator_attempts`,
+`spectator_grants` e outbox `spectator_revocations`, RLS e sem permissão pública.
+Triggers revogam por mudança da reserva, jogador/espectador, sessão/geração,
+configuração, aparelho ou preparo. Preferência permanece na 099. **099/100 aplicadas
+somente em QA descartável**, nunca em produção.
 
-1. O registro de tokens é **somente protótipo local**: não está conectado à
-   autorização de fila no banco, suspensão/exclusão/cancelamento nem a um protocolo
-   distribuído API→agente. Não há renovação, SDP/ICE ou emissão de tokens utilizáveis
-   pela API; a rota fica fechada. Não é autorização completa de produção.
-2. Não há fanout do fluxo Remote Play real nem integração do monitor de tela no
-   ramo espectador. O hub só aceita pixels gerados. O OCR existente pode reconhecer
-   título atrás de overlay e tem tolerância temporal: **não atesta privacidade**.
-   Cortar sempre, com guard explícito, é a proteção demonstrável nesta entrega.
-3. Não há player recvonly privado no frontend nem todos os estados operacionais de
-   assistir/parar/renovar/vez. A seção atual comunica indisponibilidade e salva a
-   preferência; não deve ser apresentada como funcionalidade de mídia concluída.
-4. Allowlist/cap administrativos são parâmetros preparados; não governam tráfego
-   real, pois não existe caminho de mídia privado liberado. Métricas locais não
-   representam contadores distribuídos, TURN, NVENC ou sessões de clientes.
-5. Necessários: revisão de desenho de persistência/revogação e ordem de locks,
-   integração real protegida, testes DB/HTTP/UI e revisão independente/humana.
+`spectator_transport.py:offer/renew` usa autorização em transação, rede fora dela,
+revalidação no retorno e close do peer revogado. Outbox enviado após opt-out/close,
+antes do preparo no join e pelo worker; falha mantém recibo pendente. Administração
+lê métricas persistidas, não o registro local de referência.
 
-## Testes e desempenho: FATO x HIPÓTESE
+**Limite factual:** revogação no banco é transacional; entrega do close depende da
+rede. Lease do agente dura até **dois segundos**, com renovação autorizada. Não
+demonstramos corte instantâneo de mídia em partição API→agente. Essa janela requer
+revisão; não deve ser descrita como revogação instantânea em qualquer falha.
 
-**FATO — vermelho inicial:** `python -m unittest discover -s tests -p test_mel0133.py`
-falhou por ausência do módulo novo antes da implementação. O teste integra emissão,
-validação, revogação, concorrência entre abas e fanout; não substitui teste DB/HTTP.
+## FATO — fonte existente e monitor
 
-**FATO — verde offline:** mesmo comando: **15 testes, 14 passaram, 1 pulado**
-(sem aiortc no Python global). Casos: escopo, expiração, ausência de consentimento
-efetivo, troca de sessão, kill switch, hash, múltiplas abas, proprietário, SDP,
-buffer limitado, fonte real recusada, CPU desconhecida e contratos dos guards.
-`python -m compileall -q` nos Python alterados e `git diff --check`: passaram.
+`agent/consoleagent/spectators.py:ExistingVideoSource` lê somente `video_frame()`
+do link existente, sem connect/start, nova conexão Remote Play, áudio ou comando.
+Vincula link/sessão/geração. Um produtor por fonte, filas de um quadro e descarte
+por leitor lento; cópia por sender evita alterar o frame do jogador.
 
-**FATO — dependências de laboratório:** `.venv` exclusiva deste worktree, ignorada
-pelo git, com aiortc 1.17.0, PyAV 18.1.1, numpy 2.4.6 e psutil 7.2.2. Nenhuma
-instalação em produção ou mudança no pin do projeto.
+`screen_guard.py:SpectatorScreenGate` recebe classificação em `runtime.py:_poll_screen`.
+Sem tolerância para espectador: desconhecido/sistema/falha OCR corta; amostra com
+mais de 1,5 s também nega. Troca de sessão/geração/link nega. Fonte revogada não
+ressuscita com amostra positiva posterior. Política do jogador foi preservada.
 
-**FATO — tentativa WebRTC:** primeira oferta recvonly gerada por aiortc revelou
-rejeição indevida de declarações SSRC; corrigida preservando a proibição de
-sendrecv/sendonly/audio/application. A tentativa seguinte foi interrompida sem
-conclusão. Descoberta: aioice enumera interfaces locais por padrão; o teste foi
-corrigido para vincular UDP exclusivamente a `127.0.0.1`, sem STUN/TURN. Não houve
-acesso à API 8000, ConsoleAgent real, console físico ou sessões de clientes.
+`server.py:spectator_command` separa offer/renew/close autenticados API→agente,
+sem adquirir/substituir concessão operacional do jogador. Usa `existing_rt`, nunca
+cria runtime. Valida UUIDs, sessão, geração e lease. Apenas vídeo recvonly, rejeita
+SCTP/application/áudio; canal/track inesperado fecha peer. Preparo/stop/revoke/
+disconnect cortam antes do trabalho do runtime. Tela inválida, CPU desconhecida
+ou >70%, expiração e revogação cortam track/transporte, inclusive retransmissão.
 
-**FATO — guarda de CPU:** na execução posterior com `.venv`, a amostra inicial
-ultrapassou **70%** e o teste WebRTC foi **pulado**. Não repeti carga após o corte.
-Não há evidência verde de entrega de quadros WebRTC/revogação RTP nesta entrega.
+## FATO — player e fallback
 
-**FATO — harness escrito:** `tests/mel0133_loopback.py`, matriz declarada
-`1/0,1/1,1/3,1/5,2/0,2/6,2/10`; execução automática restrita a `1/0,1/1`, 1 s
-por cenário, máximo 2 s, vídeo gerado e CPU amostrada a cada 100 ms; para >70%
-encerra. Sem destinos/configurações de rede externos. Não executado após a guarda
-acionar. Comando para futura janela autorizada e host sem pressão:
+`frontend/src/lib/spectator-session.ts:SpectatorSession`: vídeo recvonly, token em
+memória/header, sem URL/storage. Estados idle/connecting/watching/stopped/error,
+assistir/parar explícitos. Ocultar aba, sair, chegar a vez, erro ou recusa de
+renovação fecham localmente e descartam SDP atrasado. Join fecha antes do preparo
+e aguarda gravação pendente da preferência. Close é por tentativa individual.
 
-```
-.venv/Scripts/python.exe tests/mel0133_loopback.py --seconds 1 --output output/mel0133_perf.json
-```
+`SpectatorVideo.tsx` e sala compõem `PublicStreamCard` existente: opt-out do jogador
+ativo -> canal público cadastrado; sem canal -> estado vazio existente.
+`public_streams_enabled` continua filtrando o canal recebido do catálogo. Sem URL
+administrativa, áudio de console, controles ou compartilhamento de credencial.
 
-**HIPÓTESE, não resultado:** o fanout limitado pode isolar leitores lentos; não
-demonstra custo de encoders, atraso do jogador, upload, NVENC ou escala aprovada.
-O baseline do harness e os espectadores usam fontes geradas independentes: ele
-mede transporte/encode sintético, **não** reutilização de um fluxo privado real.
-Não mede comando ponta a ponta ou latência óptica. Aceites de +5 ms p95 comandos
-e +10 ms p95 vídeo **pendentes**. Matriz completa e PS5 real ficam com o owner.
+## FATO — bloqueios independentes mantidos
 
-**Não executados:** CI, testes DB/HTTP, tsc/build/e2e (sem node_modules no worktree),
-matriz completa ou qualquer validação em produção. Não houve deploy, restart,
-aplicação de migração, PR, merge, acesso Trello ou aprovação do próprio código.
+`backend/app/services/spectators.py:REVIEW_APPROVED=False` bloqueia emissão, oferta
+e renovação HTTP, independentemente da flag global ligada.
+`agent/consoleagent/spectators.py:REVIEW_APPROVED=False` bloqueia rota privada e
+admissão da fonte existente, independentemente da API. Rota antiga `spectator/*`
+também nega. Não há env/config de bypass. Close continua permitido para limpeza.
+Reconhecer título por OCR não prova ausência de overlays, perfis, chat ou terceiros.
 
-## Handoff e decisões
+## FATO — testes e ambiente
 
-Entregar como **DEVOLVER / implementação parcial**, não como etapa 2 concluída.
-Preservar guard fechado; não ativar produção. Coordenador deve reservar continuidade
-de integração e QA em janela de CPU segura, revisar migração 099 antes de qualquer
-aplicação e obter revisão independente/humana e avaliação jurídica. Nenhuma
-autorização de migração, deploy ou hardware real é inferida deste commit.
+| Comando/validação | Resultado |
+|---|---|
+| `python -m unittest discover -s tests -p test_mel0133.py` | 16 passaram, 1 opcional pulado sem aiortc no Python global |
+| `.venv/Scripts/python.exe -m unittest discover -s tests -p test_mel0133_database.py` | 7 passaram: PostgreSQL, concorrência, escopo, revogação, HTTP e tombstone |
+| `... -m unittest discover -s tests -p test_mel0133_agent_http.py` | 2 passaram: bloqueio HTTP, zero runtime, corte antes de revoke |
+| `... -m unittest discover -s tests -p test_mel0133_transport.py` | 2 passaram: oferta/renovação revogadas, rede fora da transação |
+| `... -m pytest -q backend/tests/test_mel0133_spectator.py` | 1 passou: schema real, reserva paga, fila, join simulado, opt-out e sala |
+| `... -m pytest -q agent/tests/test_screen_guard.py` | 45 passaram, offline/dublês |
+| `node --test tests/spectator-session.test.cjs tests/spectator-fallback.test.cjs` em frontend | 7 passaram: ciclo, SDP, cancelamento, renovação e renderização do fallback |
+| `npm run lint` em frontend | `tsc --noEmit` passou |
+| `compileall` dos Python alterados; `git diff --check` | passaram |
 
-Arquivos/contratos adicionais: migração 099 e novos módulos/testes acima. Não há
-alterações em gate.yml, regressivo centralizado, autenticação/pagamento ou termos.
-Um commit local do item; push somente na branch despachada conforme autorização
-expressa da tarefa. Hash e confirmação de push constam no retorno final.
+PostgreSQL 18 iniciado **dentro de output desta worktree**, em `127.0.0.1:55439`,
+max_connections=10, shared_buffers=16MB. Bancos `mel0133_disposable_test` (contrato
+mínimo) e `mel0133_schema_test` (schema/fixture real). A cadeia completa de 99
+arquivos de migrations, incluindo 099/100, aplicou em QA. Fixture de limpeza inclui
+as novas tabelas. Cluster descartável encerrado ao final; nenhuma conexão com
+produção, porta 8000, ConsoleAgent real ou console físico.
+
+**WebRTC/performance:** amostra antes do teste = **59,9%** de CPU; checagem interna
+seguinte encontrou **>70%** e pulou o teste. Não repetimos carga após o corte.
+Não há resultado aprovado de entrega de vídeo WebRTC nesta rodada. Harness e
+matriz permanecem escritos, sem execução nesta janela. Primeiro teste do schema
+real corrigiu uso do fixture `reserve` (Response, não dict); fluxo final passou.
+
+Instalações somente em `.venv`/`frontend/node_modules` da worktree, ignoradas pelo
+git. Pins do produto preservados. Laboratório ajustou pyOpenSSL 25.3.0 para
+compatibilidade com cryptography 46.0.7 e aiortc 1.17.0. Warnings locais de
+depreciação FastAPI/Starlette não são falha de CI ou aprovação de hardware.
+
+## HIPÓTESES e pendências
+
+1. Integração implementada, porém entrega/cleanup de peer real pendentes de janela
+   com CPU segura. Sem E2E em browser ou hardware real.
+2. Produtor e filas limitadas não demonstram ausência de prejuízo ao jogador.
+   Cada peer continua tendo encoder/SRTP/upload próprios; performance não aprovada.
+3. OCR é periódico e não cobre todas as telas sensíveis. **Manter gates fechados**
+   até revisão independente, prova adequada de privacidade e decisão jurídica.
+4. Sem STUN/TURN externos ou quota TURN de espectador; modo atual é direto, sem
+   infraestrutura/gasto novo. WAN/NAT restrito pode falhar com segurança.
+5. Revisar lock order com caminhos existentes e stress entre consoles/usuários;
+   PG aborta deadlocks, mas stress cruzado não foi executado. Retenção de metadados/
+   outbox e métricas de NVENC/upload dependem de decisão operacional.
+6. Matriz 1/0,1/1,1/3,1/5,2/0,2/6,2/10 com PS5 real fica para owner. Aceites
+   +5 ms p95 comandos e +10 ms p95 vídeo não foram medidos/aprovados.
+
+## Commits e handoff
+
+`ab0afc7`: autoridade/banco/transporte; `4678002`: fonte e monitor;
+`e24e3b3`: tentativa/tombstone; `36483bd`: player/fallback;
+`93b5fed`: gates HTTP/corte antes do preparo; `4b63128`: negociação e métricas.
+Commit final inclui teste de schema real, fixture e relatório; hash no retorno.
+Entrega para **revisão independente com mídia privada bloqueada**. Sem PR, deploy,
+restart de serviço existente, aplicação em produção, Trello ou aprovação própria.

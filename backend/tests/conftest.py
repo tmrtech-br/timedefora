@@ -101,6 +101,7 @@ BUSINESS_TABLES = ['operational_leases', 'session_events', 'session_input_tokens
 
 
 BUSINESS_TABLES += ['account_deletion_outbox', 'deletion_idempotency', 'deleted_email_blocks', 'deleted_email_key_versions']
+BUSINESS_TABLES += ['spectator_revocations', 'spectator_grants', 'spectator_attempts']
 
 
 @pytest.fixture(autouse=True)
