@@ -849,8 +849,9 @@ class PsnLink(DirectLink):
             self.stop()
             if identity.enabled(t):
                 identity.transport_failure(exc)
-            error = LinkError('Falha no protótipo PS5 PSN; consulte a etapa da bancada.' if t.platform == 'PS5'
-                              else str(exc) or 'A conexão com o PS4 pela PSN expirou.')
+            message = ((_safe_psn_network_message(exc) or 'Falha no protótipo PS5 PSN; consulte a etapa da bancada.')
+                       if t.platform == 'PS5' else str(exc) or 'A conexão com o PS4 pela PSN expirou.')
+            error = LinkError(message)
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
             error.retryable = not isinstance(exc, ValueError)
             _copy_psn_diagnostics(exc, error)
@@ -1043,6 +1044,16 @@ def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
     dst.ignored_duid = _safe_int(getattr(src, 'ignored_duid', 0))
 
 
+def _safe_psn_network_message(error):
+    from remoteplay.remote.holepunch import PunchFailed
+    stage, reason = getattr(error, 'stage', None), getattr(error, 'reason', None)
+    if stage in ('control_udp', 'media_udp') and reason in ('udp_blocked', 'symmetric_nat', 'invalid_candidates'):
+        return PunchFailed(stage=stage, reason=reason).safe_message
+    if reason == 'stun_timeout':
+        return 'Nenhuma rede respondeu ao STUN. Verifique bloqueio UDP e firewall Windows no perfil ativo Private/Public.'
+    return None
+
+
 def _log_psn_end_safe(task, *, attempt=None):
     if not task.cancelled() and task.exception() is not None:
         # Só rótulos fechados e nomes de classe: a mensagem pode carregar dados da conta ou da rede.
@@ -1065,6 +1076,9 @@ def _log_psn_end_safe(task, *, attempt=None):
             _safe_int(getattr(error, 'ignored_duid', 0)),
             type(cause).__name__ if cause else '-',
         )
+        diagnostic = _safe_psn_network_message(error)
+        if diagnostic:
+            log.warning('PSN: %s', diagnostic)
 
 
 _BUSY_REASONS = (

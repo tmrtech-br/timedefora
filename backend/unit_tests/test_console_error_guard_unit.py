@@ -140,7 +140,6 @@ def test_failure_offers_choices_without_automatic_refund(monkeypatch):
     conn.execute.return_value.fetchone.return_value = {'title': 'Jogo'}
     s = dict(id='s', status='active', user_id='u', reservation_id='r', console_id='c', uncredited_seconds=30)
     monkeypatch.setattr(sessions, 'lock_session', lambda *a: s)
-    monkeypatch.setattr(sessions, 'close_on_end', lambda c, s, n: s)
     monkeypatch.setattr(sessions, 'used_seconds', lambda *a: 120)
     for name in ('_event', 'incident'):
         monkeypatch.setattr(sessions, name, Mock())

@@ -105,19 +105,41 @@ def _execute_agent_action(account_id, target, suffix, lease, *, method='POST', b
 def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = None, method='POST') -> dict:
     base, token = target
     url = base + suffix
+    linking = suffix.startswith(('/login/', '/app-link/'))
     try:
         with httpx.Client(timeout=65, follow_redirects=False) as c:
             response = c.request(method, url, headers={'Authorization': f'Bearer {token}'},
                                  json=payload if payload is not None else {})
-    except httpx.HTTPError as e:
-        raise AppError(502, 'agent_unreachable', 'O agente não respondeu. Confira se o programa está executando no PC.') from e
-    try:
-        data = response.json()
-    except ValueError:
-        raise AppError(502, 'agent_invalid_response', 'O agente devolveu uma resposta inválida.')
-    if not isinstance(data, dict):
+    except httpx.HTTPError:
+        if linking:
+            raise psn_oauth.unavailable() from None
+        raise AppError(502, 'agent_unreachable', 'O agente não respondeu. Confira se o programa está executando no PC.') from None
+    if linking:
+        if response.status_code == 429:
+            raise psn_oauth.rate_limited(response)
+        if not (response.is_success or 400 <= response.status_code < 500):
+            raise psn_oauth.unavailable()
+    data = psn_oauth.json_object(response)
+    if data is None:
+        if linking:
+            raise psn_oauth.unavailable()
         raise AppError(502, 'agent_invalid_response', 'O agente devolveu uma resposta inválida.')
     if not response.is_success:
+        if suffix.startswith('/login/'):
+            code = data.get('code')
+            if response.status_code == 409 and code == 'login_expired':
+                raise conflict('login_expired', 'Inicie o login Sony novamente.')
+            if response.status_code == 422 and code == 'psn_token_expired':
+                raise unprocessable('psn_token_expired', 'A autorização expirou ou já foi usada. Inicie o login Sony novamente.')
+            if response.status_code == 422 and code == 'psn_login_failed':
+                raise unprocessable('psn_login_failed', 'Não foi possível concluir. Confira a URL de retorno da Sony e tente novamente.')
+            if response.status_code == 422 and code == 'psn_account_error':
+                message = data.get('message')
+                if isinstance(message, str) and 0 < len(message) <= 500 and '<' not in message and '>' not in message:
+                    raise unprocessable('psn_account_error', message)
+                raise unprocessable('psn_account_error', 'Verifique a conta PSN no ConsoleAgent antes de refazer o vínculo.')
+            raise unprocessable('psn_login_failed',
+                                'O ConsoleAgent recusou o vínculo. Verifique a conta PSN e inicie o login novamente.')
         message = str(data.get('message') or 'Ocorreu uma falha no agente.')[0:500]
         raise AppError(response.status_code if 400 <= response.status_code < 500 else 502,
                        str(data.get('code') or 'agent_error')[:80], message)

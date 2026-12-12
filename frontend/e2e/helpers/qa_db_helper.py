@@ -1117,27 +1117,45 @@ def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_
                 pass
             else:
                 close_pool()
-                return {"settlement": None, "payout": None, "audits": []}
+                return {"settlement": None, "payout": None, "payout_count": 0, "payment": None, "refunds": [], "audits": []}
         if action == "adjust_cents" and new_owner_cents is not None:
             conn.execute("UPDATE owner_settlements SET owner_cents=%s WHERE id=%s", (new_owner_cents, st["id"]))
-        elif action == "hold":
+        elif action in ("hold", "hold_only"):
             conn.execute("UPDATE owner_settlements SET status='held' WHERE id=%s", (st["id"],))
+        elif action in ("cancel_settlement", "cancel_only"):
+            conn.execute("UPDATE owner_settlements SET status='cancelled', owner_cents=0 WHERE id=%s", (st["id"],))
         elif action == "eligible":
             conn.execute("UPDATE owner_settlements SET status='eligible' WHERE id=%s", (st["id"],))
 
-    if action in ("hold", "eligible", "reconcile", "start_ready"):
+    if action in ("hold", "cancel_settlement", "eligible", "reconcile", "start_ready"):
         worker.tick()
+    elif action == "concurrent_ticks":
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [pool.submit(worker.tick), pool.submit(worker.tick)]
+            for f in futs:
+                f.result()
 
     with tx() as conn:
         st = one(conn, "SELECT * FROM owner_settlements WHERE reservation_id=%s", (reservation_id,))
         po = one(conn, "SELECT * FROM owner_payouts WHERE settlement_id=%s", (st["id"],)) if st else None
+        payout_count = (
+            one(conn, "SELECT count(*)::int AS cnt FROM owner_payouts WHERE settlement_id=%s", (st["id"],))["cnt"]
+            if st
+            else 0
+        )
+        pay = one(conn, "SELECT id, status, amount_cents, provider FROM payments WHERE reservation_id=%s ORDER BY created_at DESC LIMIT 1", (reservation_id,))
+        refunds = all_(conn, "SELECT id, status, amount_cents FROM refunds WHERE reservation_id=%s ORDER BY created_at ASC", (reservation_id,))
+        record_ids = [rid for rid in ([str(po["id"])] if po else []) + ([str(st["id"])] if st else []) + [str(r["id"]) for r in refunds]]
         audits = (
             all_(
                 conn,
-                "SELECT action, table_name, record_id, details FROM audit_logs WHERE record_id=%s ORDER BY id ASC",
-                (str(po["id"]),),
+                "SELECT action, table_name, record_id, reason, details, (actor_user_id IS NOT NULL) AS has_actor "
+                "FROM audit_logs WHERE record_id = ANY(%s) ORDER BY id ASC",
+                (record_ids,),
             )
-            if po
+            if record_ids
             else []
         )
 
@@ -1159,8 +1177,44 @@ def cmd_aud0003_action(db_url: str, action: str, reservation_id: str, new_owner_
         }
         if po
         else None,
+        "payout_count": payout_count,
+        "payment": {
+            "id": str(pay["id"]),
+            "status": pay["status"],
+            "amount_cents": pay["amount_cents"],
+            "provider": pay["provider"],
+        }
+        if pay
+        else None,
+        "refunds": [{"id": str(r["id"]), "status": r["status"], "amount_cents": r["amount_cents"]} for r in refunds],
         "audits": [dict(a) for a in audits],
     }
+
+
+def cmd_aud0003_lock_reduce(db_url: str, reservation_id: str, new_owner_cents: int, hold_ms: int = 800) -> dict[str, Any]:
+    """Acquire FOR UPDATE on owner_settlements, update owner_cents, signal LOCKED, hold, and commit."""
+    import time
+    import psycopg
+    from psycopg.rows import dict_row
+
+    safe_db = _bootstrap_env(db_url)
+    with psycopg.connect(safe_db, autocommit=True, row_factory=dict_row) as check_conn:
+        verify_live_db(check_conn)
+    with psycopg.connect(safe_db, row_factory=dict_row) as conn:
+        with conn.transaction():
+            st = conn.execute(
+                "SELECT id, status, owner_cents FROM owner_settlements WHERE reservation_id=%s FOR UPDATE",
+                (reservation_id,),
+            ).fetchone()
+            if not st:
+                raise RuntimeError("owner_settlements not found for reservation")
+            conn.execute(
+                "UPDATE owner_settlements SET owner_cents=%s, updated_at=now() WHERE id=%s",
+                (new_owner_cents, st["id"]),
+            )
+            print("LOCKED", flush=True)
+            time.sleep(max(0.1, hold_ms / 1000.0))
+    return {"locked_and_committed": True, "settlement_id": str(st["id"]), "new_owner_cents": new_owner_cents}
 
 
 def main() -> None:
@@ -1189,6 +1243,11 @@ def main() -> None:
         rid = sys.argv[3]
         cents = int(sys.argv[4]) if len(sys.argv) > 4 else None
         res = cmd_aud0003_action(db_url, action, rid, cents)
+    elif cmd == "aud0003-lock-reduce":
+        rid = sys.argv[2]
+        cents = int(sys.argv[3])
+        hold_ms = int(sys.argv[4]) if len(sys.argv) > 4 else 800
+        res = cmd_aud0003_lock_reduce(db_url, rid, cents, hold_ms)
     elif cmd == "totp":
         import pyotp
         from app.core import timeutil

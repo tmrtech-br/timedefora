@@ -15,14 +15,14 @@ import secrets
 import socket
 import uuid
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
 import aiohttp
 import httpx
 
-from ..remote.stun import StunClient
+from ..remote.stun import StunClient, classify_nat
 from ..remote.control_probe import answer_control_probes, control_probe_responder
 from ..remote.rudp import MAGIC, SceRudp
 from .session_manager import RemoteSession, SessionManagerError, acknowledge_offer, create_session, delete_session, send_session_message
@@ -39,6 +39,8 @@ SESSION_MESSAGE_CREATED = 'psn:sessionManager:sys:rps:sessionMessage:created'
 DUID = re.compile(r'[0-9a-fA-F]{64}')
 SONY_FQDN = re.compile(r'(?:[a-zA-Z0-9-]+\.)+playstation\.net')
 STAGE_LABELS = {
+    'control_udp': 'Validar UDP de controle',
+    'media_udp': 'Validar UDP de mídia',
     'push_lookup': 'Localizar notificações',
     'push_connect': 'Abrir canal de notificações',
     'session_create': 'Criar sessão na Sony',
@@ -55,6 +57,7 @@ STAGE_LABELS = {
     'cleanup': 'Limpar sessão PSN',
 }
 REASONS = frozenset({
+    'udp_blocked', 'symmetric_nat', 'invalid_candidates',
     'timeout',
     'session_deleted',
     'channel_closed',
@@ -208,24 +211,27 @@ async def confirm_control_offer(client, token: str, peer: RemotePeer, platform: 
 @asynccontextmanager
 async def open_control_candidates(client, token: str, peer: RemotePeer, platform: str,
                                   notifications, offer: ControlOffer, *, timeout: float = 12,
-                                  local_identity: dict | None = None):
+                                  local_identity: dict | None = None, network=None):
     """Mantenha a porta anunciada aberta após o RESULT do console."""
     console_sid = offer.request['connRequest'].get('sid')
     if type(console_sid) is not int or not -(2**31) <= console_sid < 2**32:
         raise NegotiationError('client_offer', 'A oferta do console não contém um identificador de sessão válido.',
                                reason='offer_refused')
-    async with StunClient() as stun:
+    async with (nullcontext(network[0]) if network is not None else StunClient()) as stun:
         try:
-            mappings = await stun.probe_many()
+            mappings = network[1] if network is not None else await stun.probe_many()
         except TimeoutError as exc:
             raise NegotiationError('client_offer', 'Nenhum servidor STUN respondeu na porta UDP do agente.',
                                    reason='stun_timeout') from exc
+        stun.nat_kind = classify_nat(mappings)
         address, port = mappings[0].address, mappings[0].port
         candidates = [{'type': 'STUN', 'addr': address, 'port': port,
                        'mappedAddr': '0.0.0.0', 'mappedPort': 0}]
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
-            route.connect((address, port))
-            local = route.getsockname()[0]
+        local = getattr(stun, 'local_address', '0.0.0.0')
+        if local == '0.0.0.0':
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                route.connect((address, port))
+                local = route.getsockname()[0]
         candidates.append({'type': 'LOCAL', 'addr': local, 'port': stun.local_port,
                            'mappedAddr': '0.0.0.0', 'mappedPort': 0})
         request_id = secrets.randbelow(2**31 - 1) + 1
@@ -234,7 +240,9 @@ async def open_control_candidates(client, token: str, peer: RemotePeer, platform
             'connRequest': {
                 'sid': local_identity['sid'] if local_identity else secrets.randbelow(65535) + 1,
                 'peerSid': console_sid & 0xffff,
-                'skey': base64.b64encode(bytes(16)).decode(), 'natType': 2,
+                'skey': base64.b64encode(bytes(16)).decode(),
+                # PS4 mantém a oferta já validada; novos valores são exclusivos PS5.
+                'natType': {'stable': 2, 'symmetric': 3, 'unknown': 0}[stun.nat_kind] if platform == 'PS5' else 2,
                 'candidate': candidates, 'defaultRouteMacAddr': '',
                 'localPeerAddr': {'accountId': peer.session.account_id, 'platform': 'REMOTE_PLAY'},
                 'localHashedId': (local_identity['localHashedId'] if local_identity

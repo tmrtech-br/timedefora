@@ -446,14 +446,14 @@ def _own_reservation(conn, rid, p) -> dict:
     r = one(conn, 'select * from reservations where id=%s', (rid,))
     if not r or str(r['user_id']) != p.user_id:
         raise not_found('Reserva não encontrada.')
-    return recovery.lock_reservation(conn, r)
+    return r
 
 
 @router.get('/reservations/{rid}/recovery')
 def recovery_options(rid: uuid.UUID, p: Principal = Depends(verified_user)):
     """Falha da plataforma: próximo horário do mesmo jogo, outros jogos com a mesma duração e valor do estorno."""
     with tx() as conn:
-        return recovery.options(conn, _own_reservation(conn, rid, p))
+        return recovery.options(conn, recovery.lock_reservation(conn, _own_reservation(conn, rid, p)))
 
 
 @router.post('/reservations/{rid}/reschedule')

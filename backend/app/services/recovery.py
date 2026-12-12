@@ -37,14 +37,18 @@ def _paid(conn, r: dict) -> dict | None:
                         (root['id'],)).fetchone()
 
 
-def lock_payment(conn, r: dict) -> None:
-    root = _root(conn, r)
-    conn.execute('select id from payments where reservation_id=%s order by id for update', (root['id'],)).fetchall()
-
-
 def lock_reservation(conn, r: dict) -> dict:
-    lock_payment(conn, r)
-    return conn.execute('select * from reservations where id=%s for update', (r['id'],)).fetchone()
+    """Trava reserva e raiz antes dos pagamentos, na ordem financeira canônica."""
+    reservation_ids = [r['id'], _root(conn, r)['id']]
+    reservations = conn.execute(
+        'select * from reservations where id=any(%s) order by id for update', (reservation_ids,),
+    ).fetchall()
+    current = next((row for row in reservations if row['id'] == r['id']), None)
+    if current is not None:
+        conn.execute(
+            'select id from payments where reservation_id=any(%s) order by id for update', (reservation_ids,),
+        ).fetchall()
+    return current
 
 
 def eligibility(conn, r: dict) -> dict | None:

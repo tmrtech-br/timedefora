@@ -118,11 +118,15 @@ def _transport(conn, account_id):
 
 def _send(target, action, payload):
     from ..routers.psn_accounts import _send_agent
+    from .psn_oauth import UNAVAILABLE_MESSAGE
+
     try:
         return _send_agent(target, '/app-link/' + action, payload)
-    except Exception:
+    except AppError as error:
+        if error.status == 429:
+            raise
         # Nunca propagar mensagem/código livre retornado pelo agente ou pela Sony.
-        raise AppError(503, 'psapp_unavailable', 'Cadastro incompleto. Refaça o vínculo PS App.') from None
+        raise AppError(503, 'psapp_unavailable', UNAVAILABLE_MESSAGE) from None
 
 
 def _locked(conn, p, account_id, revision, owner_scope):
@@ -219,10 +223,12 @@ def confirm(p, account_id, body, *, owner_scope=False):
             from .psapp_inventory import schedule_refresh
             schedule_refresh(conn, account_id)
             return row
-    except Exception:
+    except Exception as error:
         _cleanup(p, account_id, target, ref)
         with tx(p.user_id) as conn:
             audit_event(conn, 'psn.app_link.incomplete', 'psn_accounts', account_id)
+        if isinstance(error, AppError) and error.code in ('psapp_unavailable', 'rate_limited'):
+            raise
         raise AppError(409, 'psapp_incomplete', 'Cadastro incompleto. Consulte o estado e refaça o vínculo.') from None
 
 

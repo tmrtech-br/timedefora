@@ -66,10 +66,18 @@ def incident(conn, s):
         dedupe=f"console_recovery:{s['id']}", link=f"/sessoes/{s['reservation_id']}")
 
 
-def close_on_end(conn, s, n):
-    if not s.get('console_down_since'):
+def close_on_end(conn, s, n, reason):
+    down_since = s.get('console_down_since')
+    if not down_since:
         return s
-    lost = math.ceil(max(0, (min(n, s['contract_ends_at']) - s['console_down_since']).total_seconds()))
+    lost = math.ceil(max(0, (min(n, s['contract_ends_at']) - down_since).total_seconds()))
+    # O join abre a espera pelo primeiro quadro junto com a confirmação do agente.
+    # Se o jogador sair durante essa espera, feche o intervalo sem somá-lo às quedas técnicas.
+    if (reason == 'user_ended' and s['console_agent_video_at'] == down_since
+            and s['first_connected_at'] in (None, down_since) and n < player_video_deadline(s)
+            and not conn.execute('''select 1 from session_console_outages
+                                    where session_id=%s and ended_at is not null limit 1''', (s['id'],)).fetchone()):
+        lost = 0
     conn.execute('update session_console_outages set ended_at=%s where session_id=%s and ended_at is null', (n, s['id']))
     return conn.execute("""update game_sessions set console_down_since=null, console_reconnect_deadline=null, console_agent_video_at=null,
         uncredited_seconds=uncredited_seconds+%s where id=%s returning *""", (lost, s['id'])).fetchone()
