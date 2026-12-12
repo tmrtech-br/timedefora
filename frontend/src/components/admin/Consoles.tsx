@@ -801,24 +801,48 @@ function ConsoleSummary({ console: c }: { console: AdminConsole }) {
   </div>;
 }
 
+const NON_AGENT_METHODS = new Set(['unconfigured', 'simulated', 'native_remote_play']);
+
+export function canHaveCloudSuspension(consoleRow: { platform_code?: unknown; connection?: Partial<Conn> | null }): boolean {
+  if (consoleRow.platform_code !== 'PS5') return false;
+  const conn = consoleRow.connection;
+  if (!conn || !conn.method || NON_AGENT_METHODS.has(conn.method)) return false;
+  if (conn.agent_id === null || conn.agent_id === '') return false;
+  return true;
+}
+
+function isTransientCloudPollError(error: unknown, hasLoadedData: boolean): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { status?: unknown; code?: unknown };
+  const status = typeof err.status === 'number' ? err.status : null;
+  const code = typeof err.code === 'string' ? err.code : '';
+  if (status === 0 || status === 503 || status === 504) return true;
+  if (code === 'timeout' || code === 'network' || code === 'service_unavailable') return true;
+  if (hasLoadedData && status === 502) return true;
+  return false;
+}
+
 export function CloudSuspension({ console: c, onChange }: {
-  console: { id: string; name: string }; onChange: () => void;
+  console: { id: string; name: string; configured?: boolean }; onChange: () => void;
 }) {
-  const path = `/admin/consoles/${c.id}/cloud-suspension`;
+  const configured = c.configured !== false;
+  const path = configured ? `/admin/consoles/${c.id}/cloud-suspension` : null;
   const suspension = useApi<{ active: boolean; blocked_until: string | null }>(path, 20000);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [now, setNow] = useState(Date.now);
   const { run, msg, busy } = useAction();
   const until = suspension.data?.blocked_until;
-  const active = !suspension.error && suspension.data?.active && !!until && Date.parse(until) > now;
+  const showError = Boolean(suspension.error) && !isTransientCloudPollError(suspension.error, Boolean(suspension.data));
+  const active = !showError && suspension.data?.active && !!until && Date.parse(until) > now;
   useEffect(() => {
+    if (!configured) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [configured]);
   const validReason = reason.trim().length >= 10 && reason.trim().length <= 500;
   async function release() {
-    if (!active || !validReason || busy) return;
+    if (!path || !active || !validReason || busy) return;
     const ok = await run(async () => {
       await post(`${path}/release`, { reason: reason.trim() });
       return true;
@@ -831,9 +855,9 @@ export function CloudSuspension({ console: c, onChange }: {
     void suspension.reload();
   }
   const localUntil = until ? new Date(until).toLocaleString('pt-BR') : '';
-  if (!suspension.error && !active && !open && !msg) return null;
+  if (!configured || (!showError && !active && !open && !msg)) return null;
   return <div className="console-cloud-suspension">
-    {suspension.error && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {safeErrorMessage(suspension.error)}</span>}
+    {showError && <span className="small muted console-cloud-msg" role="status">Suspensão cloud: {safeErrorMessage(suspension.error)}</span>}
     {active && <>
       <span className="small console-cloud-msg">Abertura pela nuvem suspensa até {localUntil} (horário local).</span>
       <button type="button" className="btn sm" onClick={() => { setReason(''); setOpen(true); }}>Liberar suspensão</button>
@@ -916,7 +940,9 @@ export default function Consoles({ registration = false }: { registration?: bool
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
             { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
           ]} />
-          {isSuperadmin && r.platform_code === 'PS5' && <CloudSuspension console={{ id: String(r.id), name: String(r.name) }} onChange={() => { void list.reload(); }} />}
+          {isSuperadmin && canHaveCloudSuspension(r as { platform_code?: unknown; connection?: Partial<Conn> | null }) && (
+            <CloudSuspension console={{ id: String(r.id), name: String(r.name), configured: true }} onChange={() => { void list.reload(); }} />
+          )}
         </div>]]} /></section>
       {viewing && <Modal title={viewing.name} onClose={() => setViewing(null)} allowEscape>
         <ConsoleSummary console={viewing} />

@@ -30,7 +30,14 @@ def status(cid):
         if not one(conn, 'select id from consoles where id=%s and deleted_at is null', (cid,)):
             raise not_found('Console não encontrado.')
         ref = console_ref(conn, cid)
-    result = _command(ref, 'status')
+    if getattr(ref, 'method', None) == 'unconfigured':
+        return {'active': False, 'blocked_until': None}
+    try:
+        result = _command(ref, 'status')
+    except AppError as exc:
+        if exc.code in ('not_configured', 'unsupported_platform'):
+            return {'active': False, 'blocked_until': None}
+        raise
     return {'active': result['active'], 'blocked_until':
             datetime.fromtimestamp(result['blocked_until'], timezone.utc).isoformat() if result['active'] else None}
 
