@@ -75,7 +75,7 @@ test('o cadastro salva um rascunho incompleto e libera somente etapas já alcan�
   });
   await page.goto('/proprietario#cadastro');
   await page.getByRole('button', { name: 'Novo cadastro' }).click();
-  const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
+  const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
   await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toBeDisabled();
   await page.getByLabel('Nome *', { exact: true }).fill('Console de teste');
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();

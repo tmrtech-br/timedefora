@@ -112,6 +112,7 @@ function ConsoleForm({ console: c, onSave }: { console?: OwnerConsole; onSave: (
     {msg}
     <Alert inline kind="info">{OWNER_RENTAL_ONLY_NOTICE}</Alert>
     <ConsoleDataFields locked={locked || busy} platformFieldLabel="Plataforma" platformLabel={platformLabel}
+      platformHint={c ? undefined : 'No momento aceitamos apenas PlayStation 5 (PS5).'}
       value={{ ...form, platform_code: platformCode }} onChange={(next) => setForm({ ...form, ...next, code: form.code })}
       extra={<Field label="Código do console" hint={c ? undefined : 'Use de 3 a 30 letras, números ou hífens.'}>
         <input required pattern="[A-Z0-9\x2D]{3,30}" maxLength={30} value={form.code} readOnly={!!c}

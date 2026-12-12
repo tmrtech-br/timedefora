@@ -14,22 +14,35 @@ export type ConsoleMenuItem = {
   done?: boolean; danger?: boolean; disabled?: boolean; hint?: string;
 };
 
-/** Ilustração do console (sem depender de arquivo de imagem). */
+/** Ilustração original do console (PS5 branco/preto + DualSense); sem arquivo de imagem nem material de terceiros. */
 function ConsoleArt({ platform }: { platform: string }) {
-  const ps = platform.startsWith('PS');
-  return <svg className="ce-art" viewBox="0 0 150 130" aria-hidden focusable="false">
+  const ps5 = platform === 'PS5';
+  const id = useId();
+  return <svg className="ce-art" viewBox="0 0 170 130" aria-hidden focusable="false">
     <defs>
-      <linearGradient id="ce-body" x1="0" x2="1"><stop offset="0" stopColor="#f4f1fb" /><stop offset="1" stopColor="#c9c2dd" /></linearGradient>
-      <linearGradient id="ce-glow" x1="0" x2="1"><stop offset="0" stopColor="#8d5bff" stopOpacity=".0" /><stop offset=".5" stopColor="#a66bff" stopOpacity=".7" /><stop offset="1" stopColor="#8d5bff" stopOpacity="0" /></linearGradient>
+      <linearGradient id={`${id}-w`} x1="0" x2="1"><stop offset="0" stopColor="#ffffff" /><stop offset=".6" stopColor="#e9e6f2" /><stop offset="1" stopColor="#bdb6d1" /></linearGradient>
+      <linearGradient id={`${id}-k`} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#2b2542" /><stop offset="1" stopColor="#0d0a1a" /></linearGradient>
+      <linearGradient id={`${id}-g`} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#7c5cff" stopOpacity="0" /><stop offset=".5" stopColor="#8fa8ff" /><stop offset="1" stopColor="#7c5cff" stopOpacity="0" /></linearGradient>
     </defs>
-    <ellipse cx="75" cy="122" rx="62" ry="6" fill="#000" opacity=".4" />
-    {ps ? <>
-      <path d="M44 8c8 0 12 6 12 14v82c0 8-6 14-14 14s-14-6-14-14V24c0-9 7-16 16-16z" fill="url(#ce-body)" />
-      <path d="M62 14c6 0 10 5 10 12v76c0 7-4 12-10 12" fill="#ebe7f6" />
-      <rect x="44" y="18" width="4" height="92" rx="2" fill="url(#ce-glow)" />
-    </> : <rect x="26" y="22" width="60" height="90" rx="10" fill="url(#ce-body)" />}
-    <path d="M92 86c0-10 8-16 18-16s14 8 18 8 6-4 10-4c8 0 10 12 6 22-3 8-8 12-14 12s-8-6-14-6-8 6-14 6c-8 0-14-8-14-22z" fill="#f6f4fc" />
-    <circle cx="106" cy="86" r="4" fill="#2a2342" /><circle cx="128" cy="86" r="4" fill="#2a2342" />
+    <ellipse cx="68" cy="124" rx="52" ry="5" fill="#000" opacity=".45" />
+    {ps5 ? <>
+      <path d="M38 118c-8-2-10-10-10-20V30c0-12 4-22 14-26 4-2 10 2 12 8l3 14v82c0 8-4 12-10 12z" fill={`url(#${id}-w)`} />
+      <path d="M98 118c8-2 10-10 10-20V30c0-12-4-22-14-26-4-2-10 2-12 8l-3 14v82c0 8 4 12 10 12z" fill={`url(#${id}-w)`} />
+      <path d="M57 14h22c3 0 5 2 5 5v92c0 3-2 5-5 5H57c-3 0-5-2-5-5V19c0-3 2-5 5-5z" fill={`url(#${id}-k)`} />
+      <rect x="66" y="20" width="3" height="84" rx="1.5" fill={`url(#${id}-g)`} opacity=".8" />
+      <ellipse cx="68" cy="119" rx="34" ry="4" fill="#d8d3e6" />
+    </> : <>
+      <rect x="34" y="16" width="68" height="100" rx="10" fill={`url(#${id}-k)`} />
+      <rect x="40" y="24" width="56" height="6" rx="3" fill="#3a3158" />
+    </>}
+    {/* controle (DualSense) */}
+    <path d="M100 86c4-12 17-15 24-11h8c7-4 20-1 24 11 5 14 3 32-8 32-8 0-9-11-17-15h-6c-8 4-9 15-17 15-11 0-12-18-8-32z" fill={`url(#${id}-w)`} stroke="#cfc8e0" strokeWidth=".6" />
+    <path d="M118 76c5 6 15 6 20 0v14c-5 5-15 5-20 0z" fill={`url(#${id}-k)`} />
+    <path d="M118 78c6 5 14 5 20 0" fill="none" stroke="#6fa0ff" strokeWidth="1.6" strokeLinecap="round" />
+    <rect x="125" y="88" width="6" height="3" rx="1.5" fill="#cfc8e0" />
+    <circle cx="116" cy="98" r="4.2" fill="#1a1530" /><circle cx="140" cy="98" r="4.2" fill="#1a1530" />
+    <path d="M108 86v6M105 89h6" stroke="#2a2342" strokeWidth="1.6" strokeLinecap="round" />
+    <circle cx="150" cy="86" r="1.4" fill="#2a2342" /><circle cx="154" cy="90" r="1.4" fill="#2a2342" /><circle cx="150" cy="94" r="1.4" fill="#2a2342" /><circle cx="146" cy="90" r="1.4" fill="#2a2342" />
   </svg>;
 }
 
@@ -97,10 +110,10 @@ export function ConsoleEditLayout({ menu, tabs, children }: { menu: ReactNode; t
 export type ConsoleDataValue = { platform_code: string; name: string; model: string; serial_number: string; location: string; description: string };
 
 /** Quadros "Identificação" e "Informações operacionais". Os campos e limites são os que já existiam. */
-export function ConsoleDataFields({ value, onChange, platforms, platformLabel, platformFieldLabel = 'Tipo de console', locked = false, extra }: {
+export function ConsoleDataFields({ value, onChange, platforms, platformLabel, platformFieldLabel = 'Tipo de console', platformHint, platformHelp, locked = false, extra }: {
   value: ConsoleDataValue; onChange: (next: ConsoleDataValue) => void;
   /** Sem lista, o tipo aparece somente leitura (proprietário). */
-  platforms?: string[]; platformLabel?: string; platformFieldLabel?: string; locked?: boolean; extra?: ReactNode;
+  platforms?: string[]; platformLabel?: string; platformFieldLabel?: string; platformHint?: string; platformHelp?: string; locked?: boolean; extra?: ReactNode;
 }) {
   const set = (key: keyof ConsoleDataValue, text: string) => onChange({ ...value, [key]: text });
   return <fieldset className="ce-fields" disabled={locked}>
@@ -109,7 +122,7 @@ export function ConsoleDataFields({ value, onChange, platforms, platformLabel, p
       <div className="ce-grid ce-grid-ident">
         {extra}
         <Field label="Nome" required><input maxLength={60} minLength={2} value={value.name} placeholder="Ex.: PS5 da sala 1" onChange={(e) => set('name', e.target.value)} /></Field>
-        <Field label={platformFieldLabel} required>
+        <Field label={platformFieldLabel} required={!!platforms} hint={platformHint} help={platformHelp}>
           {platforms
             ? <select value={value.platform_code} onChange={(e) => set('platform_code', e.target.value)}>{platforms.map((code) => <option key={code}>{code}</option>)}</select>
             : <input readOnly value={platformLabel ?? value.platform_code} aria-readonly="true" />}
@@ -133,13 +146,18 @@ export function ConsoleFormFooter({ dirty, busy, canSave, onCancel, onSave, save
   dirty: boolean; busy?: boolean; canSave?: boolean; onCancel: () => void; onSave?: () => void; saveLabel?: string; saveType?: 'button' | 'submit';
 }) {
   const id = useId();
+  // aria-disabled (e não disabled): o botão continua alcançável por teclado/leitor de tela, que ouvem o motivo em #id.
+  const cancelOff = Boolean(busy) || !dirty;
+  const saveOff = Boolean(busy) || !dirty || canSave === false;
   return <footer className="ce-footer">
     <p id={id} className={`ce-pending${dirty ? ' dirty' : ''}`} role="status">
       {dirty ? <Info size={18} aria-hidden /> : <CircleCheck size={18} aria-hidden />}{dirty ? 'Há alterações não salvas' : 'Nenhuma alteração pendente'}
     </p>
     <div className="ce-footer-actions">
-      <button type="button" className="btn" disabled={busy || !dirty} onClick={onCancel}>Cancelar</button>
-      <button type={saveType} className="btn primary" aria-describedby={id} disabled={busy || !dirty || canSave === false} onClick={saveType === 'button' ? onSave : undefined}>
+      <button type="button" className="btn" aria-disabled={cancelOff || undefined} aria-describedby={id}
+        onClick={() => { if (!cancelOff) onCancel(); }}>Cancelar</button>
+      <button type={saveType} className="btn primary" aria-describedby={id} aria-disabled={saveOff || undefined}
+        onClick={(event) => { if (saveOff) event.preventDefault(); else if (saveType === 'button') onSave?.(); }}>
         <Save size={17} aria-hidden />{saveLabel}</button>
     </div>
   </footer>;

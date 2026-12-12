@@ -83,7 +83,7 @@ test('admin: cabeçalho, menu em três grupos, quadros e rodapé de alterações
   await expect(page.getByText('Nenhuma alteração pendente')).toBeVisible();
 });
 
-for (const [name, width, height] of [['tablet', 820, 1100], ['mobile', 390, 844]] as const) {
+for (const [name, width, height] of [['tablet', 820, 1100], ['mobile', 390, 844], ['mobile-320', 320, 700]] as const) {
   test(`admin ${name}: menu vira abas e não há rolagem lateral`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await mock(page, 'admin');
@@ -115,4 +115,60 @@ test('proprietário: mesma apresentação, sem ação exclusiva do admin', async
   expect(await noOverflow(page)).toBe(true);
   await page.waitForTimeout(600);
   await page.screenshot({ path: shot('owner-mobile') });
+});
+
+for (const [name, width, height] of [['tablet', 820, 1100], ['celular', 390, 844]] as const) {
+  test(`proprietário ${name}: navegação por abas troca de etapa sem rolagem lateral`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await mock(page, 'owner');
+    await page.goto('/proprietario#cadastro');
+    await page.getByRole('button', { name: 'Editar' }).first().click();
+    await expect(page.getByRole('navigation', { name: 'Etapas do cadastro' })).toBeHidden();
+    const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
+    await expect(tabs.getByRole('button', { name: 'Dados do console' })).toHaveAttribute('aria-current', 'step');
+    await expect(tabs.getByRole('button', { name: 'Revisão' })).toBeDisabled();
+    await tabs.getByRole('button', { name: 'Conexão e transmissão' }).click();
+    await expect(tabs.getByRole('button', { name: 'Conexão e transmissão' })).toHaveAttribute('aria-current', 'step');
+    await expect(page.getByRole('heading', { name: /2\. Conexão e transmissão/ })).toBeVisible();
+    expect(await noOverflow(page)).toBe(true);
+  });
+}
+
+test('textos de orientação de plataforma e rodapé acessível', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, 'owner');
+  await page.goto('/proprietario#cadastro');
+  await page.getByRole('button', { name: /Novo cadastro/i }).click();
+  await expect(page.getByText('No momento aceitamos apenas PlayStation 5 (PS5).')).toBeVisible();
+  await expect(page.locator('#owner-console-form').getByLabel('Plataforma')).not.toHaveAttribute('aria-required', 'true');
+  const admin = await page.context().newPage();
+  await mock(admin, 'admin');
+  await admin.setViewportSize({ width: 1440, height: 900 });
+  await admin.goto('/admin/consoles');
+  await admin.getByRole('button', { name: 'Novo cadastro' }).click();
+  await expect(admin.getByRole('button', { name: 'Ajuda sobre o campo' }).first()).toBeVisible();
+  const save = admin.getByRole('button', { name: 'Salvar e continuar' });
+  await expect(save).toHaveAttribute('aria-disabled', 'true');
+  await save.focus();
+  await expect(save).toBeFocused();
+});
+
+test('admin desktop: rodapé fica visível na base do modal sem rolar a página', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, 'admin');
+  await openAdminEditor(page);
+  const box = await page.getByRole('button', { name: 'Salvar alterações' }).boundingBox();
+  expect(box && box.y + box.height <= 900).toBe(true);
+  const menu = page.getByRole('navigation', { name: 'Etapas do cadastro' });
+  await menu.getByRole('button', { name: /Excluir console/ }).scrollIntoViewIfNeeded().catch(() => {});
+});
+
+test('proprietário 320px: sem conteúdo cortado nas bordas', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await mock(page, 'owner');
+  await page.goto('/proprietario#cadastro');
+  await page.getByRole('button', { name: 'Editar' }).first().click();
+  expect(await noOverflow(page)).toBe(true);
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: shot('owner-mobile-320') });
 });

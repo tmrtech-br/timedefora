@@ -74,10 +74,10 @@ test('proprietário cadastra e conecta a conta PSN pelo console sem agente', asy
   await expect(consoleCard.getByText('Conectada', { exact: true })).toBeVisible();
   expect(submittedRedirect).toEqual({ redirect_url: redirectUrl });
   await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
-  await expect(page.getByRole('navigation', { name: 'Etapas do cadastro' }).getByRole('button', { name: 'Jogos vinculados' })).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByRole('navigation', { name: 'Progresso do cadastro' }).getByRole('button', { name: 'Jogos vinculados' })).toHaveAttribute('aria-current', 'step');
   await expect(page.getByLabel('Preço (R$)')).toHaveCount(0);
   await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
-  const tabs = page.getByRole('navigation', { name: 'Etapas do cadastro' });
+  const tabs = page.getByRole('navigation', { name: 'Progresso do cadastro' });
   await expect(tabs.getByRole('button', { name: 'Preço' })).toHaveAttribute('aria-current', 'step');
   await expect(tabs.getByRole('button', { name: 'Disponibilidade' })).toBeDisabled();
   await page.getByLabel('Preço (R$)').fill('2,00');

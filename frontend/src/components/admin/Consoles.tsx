@@ -746,6 +746,7 @@ function NewConsoleForm({ onCreated }: { onCreated: (c: AdminConsole) => void })
   }}>
     {msg}
     <ConsoleDataFields value={f} onChange={(next) => setF({ ...f, ...next })} platforms={PLATFORMS}
+      platformHelp="O administrador pode cadastrar qualquer plataforma; o proprietário só PS4/PS5."
       extra={<Field label="Código do console" required hint="3 a 30 letras, números ou hífens (ex.: PS5-05)." error={f.code && !codeOk ? 'Use de 3 a 30 letras, números ou hífens.' : undefined}>
         <input maxLength={30} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} /></Field>} />
     <ConsoleFormFooter dirty={dirty} busy={busy} canSave={codeOk && f.name.trim().length >= 2} saveType="submit" saveLabel="Salvar e continuar" onCancel={() => setF(EMPTY_NEW)} />

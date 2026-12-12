@@ -104,3 +104,30 @@
   .ce-step-heading h3 { font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .ce-box { animation: none; } .ce-item { transition: none; } }
+
+.ce-footer-actions .btn[aria-disabled='true'] { opacity: .5; cursor: not-allowed; }
+.ce-footer-actions .btn { white-space: nowrap; }
+
+/* Modal do admin (desktop): a superfície tem altura própria; menu e conteúdo rolam por dentro e o rodapé fica fixo na base. */
+@media (min-width: 901px) {
+  .admin-console-wizard .ce-surface { height: clamp(420px, calc(100dvh - 300px), 760px); }
+  .admin-console-wizard .ce-menu-rail { overflow-y: auto; }
+  .admin-console-wizard .ce-content { overflow-y: auto; padding-bottom: 0; }
+  .admin-console-wizard .ce-footer { bottom: 0; margin-top: auto; border-radius: 12px 12px 0 0; border-bottom: 0; }
+}
+/* Celular/tablet: rodapé no fluxo (não cobre campos) */
+@media (max-width: 900px) { .ce-footer { position: static; } }
+
+/* Celular estreito: menos recuos aninhados para o conteúdo não ficar espremido/cortado nas bordas */
+@media (max-width: 560px) {
+  .ce-surface { border-radius: 12px; }
+  .ce-content { padding: 10px 8px; }
+  .ce-box { padding: 12px 10px 6px; }
+  #owner-console-form.card { padding: 0; border: 0; background: none; }
+  .ce-layout, .ce-surface, .ce-content, .ce-box, .ce-grid > * { min-width: 0; max-width: 100%; }
+  .ce-step-heading { gap: 10px; }
+  .ce-hero-text h3 { font-size: 20px; }
+  .ce-hero { padding-right: 12px; }
+}
+@media (max-width: 400px) { .ce-step-heading > span { display: none; } .ce-art { width: 72px; height: 62px; } }
+@media (max-width: 900px) { .ce-content .owner-wizard-footer { position: static; } .ce-content .owner-wizard-footer .btn { flex: 1 1 auto; } }

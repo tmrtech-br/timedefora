@@ -20,3 +20,11 @@ Escopo entregue: somente apresentação (admin + proprietário), componentes com
 - `tsc --noEmit`: OK.
 - Novo `e2e/mel0130-console-edit.spec.ts` (4 testes, mockados): passam.
 - Falhas pré-existentes confirmadas em worktree limpo (HEAD sem alterações): `mel0068-registration` (botão "Editar" admin, seleção de plataforma), `minimum-duration`, `owner-registration-ps5`, `tests/consoleTabs.test.cjs` (stubs de import incompletos).
+
+## Rodada 2 (revisão + decisões do owner)
+- Limites 120 de Modelo/Série mantidos (decisão do owner).
+- Ilustração SVG refeita (PS5 branco/preto + DualSense, arte original; não há imagem de PS5 em `frontend/public`).
+- Rodapé fixo na base do modal desktop (superfície com altura própria, rolagem interna); estático em ≤900px.
+- Hints restaurados (somente PS5 para novo console do proprietário; help de plataformas no admin); Plataforma somente leitura sem asterisco; Salvar/Cancelar com `aria-disabled`.
+- Mobile 390/320: recuos reduzidos, sem overflow; capturas `mel0130-*-320.png`.
+- `owner-validation.spec.ts:50` falha também no baseline (botão Salvar e continuar da etapa Conexão desabilitado), não relacionada.
