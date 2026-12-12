@@ -551,6 +551,28 @@ def test_r1_fail_closed_for_recovery_failed_suspected_leak_and_degradation() -> 
     assert ev_deg["exit_code"] == 1
 
 
+def test_r2_short_window_no_leak_reports_statistical_sensitivity_caveat() -> None:
+    cfg = PerfConfig()
+    stages_30m = [_soak_stage(f"soak_window_{i}", duration_s=300.0, rss_start=86.0, rss_end=85.8) for i in range(1, 7)]
+    stages_30m.append(_soak_stage("recovery_post_soak", vus=5, duration_s=60.0))
+    sa_30m = analyze_soak_report(stages_30m, cfg, integrity={"passed": True}, profile="30m")
+    mem_30m = sa_30m["classifications"]["memory_leak"]
+    assert mem_30m["status"] == "NO_LEAK"
+    assert "sem vazamento detectável acima do limiar estatístico" in mem_30m["reason"].lower()
+    assert "2h/4h" in mem_30m["reason"]
+    assert "10 mb/h" in mem_30m["reason"].lower()
+    assert mem_30m["sensitivity_mb_per_hour"]["statistical_power"] == "limited_short_window"
+    assert mem_30m["sensitivity_mb_per_hour"]["suspected_leak_min_mb_per_hour"] == pytest.approx(30.0, abs=0.5)
+
+    stages_2h = [_soak_stage(f"soak_window_{i}", duration_s=600.0, rss_start=86.0, rss_end=86.1) for i in range(1, 13)]
+    stages_2h.append(_soak_stage("recovery_post_soak", vus=5, duration_s=120.0))
+    sa_2h = analyze_soak_report(stages_2h, cfg, integrity={"passed": True}, profile="2h")
+    mem_2h = sa_2h["classifications"]["memory_leak"]
+    assert mem_2h["status"] == "NO_LEAK"
+    assert mem_2h["sensitivity_mb_per_hour"]["statistical_power"] == "adequate"
+    assert mem_2h["sensitivity_mb_per_hour"]["suspected_leak_min_mb_per_hour"] == pytest.approx(7.5, abs=0.5)
+
+
 def test_db_integrity_fail_closed_and_evaluation() -> None:
     with pytest.raises(SafetyError):
         snapshot_db_integrity("postgresql://postgres:pw@db.prod.supabase.co:5432/postgres")

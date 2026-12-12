@@ -637,6 +637,20 @@ def analyze_soak_report(
     )
     priv_slope = _linear_slope(private_end_series) if len(private_end_series) >= 2 else None
 
+    short_window = total_duration_soak_s < 7200.0
+    duration_min = round(total_duration_soak_s / 60.0, 1)
+    mem_sensitivity_mb_per_hour = (
+        {
+            "watch_min_mb_per_hour": round(5.0 / hours, 1),
+            "suspected_leak_min_mb_per_hour": round(15.0 / hours, 1),
+            "confirmed_leak_min_mb_per_hour": round(30.0 / hours, 1),
+            "statistical_power": "limited_short_window" if short_window else "adequate",
+        }
+        if total_duration_soak_s > 0
+        else None
+    )
+    mem_label: str | None = None
+
     if not rss_end_series:
         mem_status = "NOT_MEASURED"
         mem_reason = "PID alvo não monitorado (proc_rss_mb ausente)."
@@ -675,7 +689,26 @@ def analyze_soak_report(
             )
         else:
             mem_status = "NO_LEAK"
-            mem_reason = f"RSS estável e limitado (delta={rss_delta_mb:+.2f} MB, slope={rss_slope} MB/janela)."
+            if short_window and total_duration_soak_s > 0:
+                susp_rate = round(15.0 / hours, 1)
+                conf_rate = round(30.0 / hours, 1)
+                mem_label = (
+                    f"Sem vazamento detectável acima do limiar estatístico em {duration_min:.0f} min"
+                )
+                mem_reason = (
+                    f"Sem vazamento detectável acima do limiar estatístico em {duration_min:.0f} min "
+                    f"(suspeita >= {susp_rate} MB/h, confirmação >= {conf_rate} MB/h; "
+                    f"delta={rss_delta_mb:+.2f} MB, slope={rss_slope} MB/janela). "
+                    "Apenas janelas 2h/4h têm poder estatístico para vazamentos lentos (~10 MB/h)."
+                )
+            else:
+                susp_rate = round(15.0 / hours, 1) if total_duration_soak_s > 0 else None
+                mem_label = "Sem vazamento detectável"
+                mem_reason = (
+                    f"Sem vazamento detectável na janela de {round(hours, 2)}h "
+                    f"(limiar suspeita >= {susp_rate} MB/h; "
+                    f"delta={rss_delta_mb:+.2f} MB, slope={rss_slope} MB/janela)."
+                )
 
     # --- 2. DB connections / pool leak classification ---
     db_conn_delta = round(db_conn_end_series[-1] - db_conn_end_series[0], 2) if len(db_conn_end_series) >= 2 else None
@@ -867,7 +900,12 @@ def analyze_soak_report(
 
     # --- 9. Overall stability classification ---
     classifications = {
-        "memory_leak": {"status": mem_status, "reason": mem_reason},
+        "memory_leak": {
+            "status": mem_status,
+            "label": mem_label or mem_status,
+            "reason": mem_reason,
+            "sensitivity_mb_per_hour": mem_sensitivity_mb_per_hour,
+        },
         "db_connection_leak": {"status": db_status, "reason": db_reason},
         "resource_handle_leak": {"status": res_status, "reason": res_reason},
         "latency_stability": {"status": lat_status, "reason": lat_reason},

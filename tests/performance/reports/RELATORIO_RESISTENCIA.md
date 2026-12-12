@@ -109,7 +109,7 @@ python tests/performance/soak/run_soak.py --profile 30m --target-pid 16096 --wat
 
 | Dimensão | Classificação | Tendência / Evidência Objetiva (`W1 → W6`) |
 |---|---|---|
-| **Memória (RSS / Private Heap)** | **`NO_LEAK`** | RSS `86,30 → 85,61 MB` (`Δ = -0,69 MB`, slope `-0,2066 MB/janela`, projeção `-1,37 MB/h`); Private `72,41 → 72,05 MB` (`Δ = -0,36 MB`, slope `-0,1571 MB/janela`). |
+| **Memória (RSS / Private Heap)** | **`NO_LEAK`** *(sem vazamento detectável acima do limiar estatístico em 30 min)* | RSS `86,30 → 85,61 MB` (`Δ = -0,69 MB`, slope `-0,2066 MB/janela`, projeção `-1,37 MB/h`); Private `72,41 → 72,05 MB` (`Δ = -0,36 MB`, slope `-0,1571 MB/janela`). **Limite estatístico de 30 min:** com 6 pontos de 300s (`0,5h`), o classificador só acusa `SUSPECTED_LEAK` acima de `~30 MB/h` (`Δ >= 15 MB`) e `CONFIRMED_LEAK` acima de `~60 MB/h` (`Δ >= 30 MB`); vazamentos lentos (`~10 MB/h`) podem passar abaixo do limiar de confirmação. **Apenas as janelas de `2h` e `4h` oferecem poder estatístico adequado para descartar vazamentos lentos (`~10 MB/h`).** |
 | **Pool / Conexões DB** | **`NO_LEAK`** | Conexões totais `11 → 9` (`Δ = -2`), ativas médias `0,23 → 0,12` (slope `-0,026`), `stuck_idle_in_tx = 0`, `waiting_lock = 0`, `deadlocks = 0`. |
 | **Threads / Handles / Sockets** | **`NO_LEAK`** | Threads `15 → 14` (`Δ = -1`), handles `361 → 357` (`Δ = -4`), `CLOSE_WAIT = 0` em todas as janelas. |
 | **Latência e Vazão** | **`STABLE`** | `P95 Δ = -0,03 ms` (`0,999×`), `P99 Δ = +0,90 ms` (`1,02×`), `RPS Δ = -0,37%` (`30,07 → 29,96 RPS`). |
