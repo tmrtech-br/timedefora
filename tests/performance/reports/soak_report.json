@@ -4,10 +4,10 @@
   "frontend_url": "http://127.0.0.1:3031",
   "qa_identity": {
     "qa_run_id": "c8af65692154",
-    "runner_pid": 14444,
+    "runner_pid": "<anonimizado>",
     "worktree": "E:\\LocadoraOnline\\_worktrees\\qa-265-soak",
     "target_process": {
-      "pid": 24188,
+      "pid": "<anonimizado>",
       "cwd": "E:\\LocadoraOnline\\_worktrees\\qa-265-soak\\backend",
       "inspected_env": true
     }

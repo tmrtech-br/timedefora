@@ -7,7 +7,7 @@
   - **Janela `30m` (inicial):** `2026-12-11T20:24` – `2026-12-11T20:55:31-0300` (duração total `31m25s`, `exit_code=0`, `ESTAVEL` — workload predominantemente de leitura)
   - **Janela `2h` (intermediária — ativa nos artefatos):** `2026-12-11T22:56:55-0300` – `2026-12-12T00:59:30-0300` (duração total `2h02m35s`, `exit_code=0`, `ESTAVEL_COM_OBSERVACOES` — leitura + escrita autenticada `PUT /me/favorites/{id}` e `POST /agents/heartbeat`)
 - **Ambiente QA isolado da janela `2h` (descartável, fail-closed):**
-  - API: `http://127.0.0.1:8031` (Uvicorn 1 processo, `PID=24188`, `APP_ENV=test`, `PAYMENT_PROVIDER=simulated`, `EMAIL_PROVIDER=dev`, `RUN_WORKER=true`, `--no-access-log --log-level warning`)
+  - API: `http://127.0.0.1:8031` (Uvicorn 1 processo, `PID=<PID_API_QA>`, `APP_ENV=test`, `PAYMENT_PROVIDER=simulated`, `EMAIL_PROVIDER=dev`, `RUN_WORKER=true`, `--no-access-log --log-level warning`)
   - Banco: PostgreSQL 18.4 local descartável `127.0.0.1:5451/locaplay_soak_2h_test` (`max_connections=150`, pool API `10+2=12`)
   - Host pré-soak / pós-soak: CPU `1–24%`, RAM `70,5% → 59,1%` (`4,8–6,6 GB` livres), GPU GTX 1650 `0%` / `0` sessões NVENC / `0` processos de streaming ativos
   - Worktree isolada: `E:\LocadoraOnline\_worktrees\qa-265-soak` (produção `E:\LocadoraOnline\locaplay` intocada; processos isolados encerrados e diretório temporário `<qa_dir>` removido após o teste)
@@ -78,7 +78,7 @@ $env:PERF_DATABASE_URL="postgresql://postgres@127.0.0.1:5451/locaplay_soak_2h_te
 $env:PERF_SOAK_LONG_AUTH="owner-20261211-2h"
 $env:PERF_MAX_VUS="20"; $env:PERF_MAX_RPS="50"; $env:PERF_MAX_DURATION_S="7320"
 $env:PERF_MAX_VU_SECONDS="120000"; $env:PERF_MAX_REQUESTS="300000"
-python -u tests/performance/soak/run_soak.py --profile 2h --target-pid 24188 --watch-path "<qa_dir>\api.log" --watch-path "<qa_dir>\pgdata"
+python -u tests/performance/soak/run_soak.py --profile 2h --target-pid <PID_API_QA> --watch-path "<qa_dir>\api.log" --watch-path "<qa_dir>\pgdata"
 ```
 
 ### 3.1 Latência, Vazão, Erros, Fila / Event Loop e Escrita `PUT /me/favorites/{id}`
