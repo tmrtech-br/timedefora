@@ -10,6 +10,7 @@ from app.services import ps5_psn, sessions
 from app.services import operational_leases
 from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
 import httpx
+from app.core import endpoint_http
 from test_ps5_adapter_association import private_selection
 
 
@@ -28,13 +29,13 @@ def test_real_adapter_drains_after_flag_disabled(monkeypatch, private_selection)
     monkeypatch.setattr(ps5_psn, 'get_settings', lambda c: {})
     monkeypatch.setattr(ps5_psn, 'one', lambda conn, sql, args: {'id': 'admitted'} if 'from game_sessions' in sql else row)
     monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: {'generation': 7})
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: NS(status_code=200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: NS(status_code=200,
         json=lambda: {'capabilities': ['ps5_psn_v1', operational_leases.CAPABILITY]}))
     sent = []
     def post(*a, **kw):
         sent.append(kw['json'])
         return NS(status_code=200, json=lambda: {'ok': True})
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     result = NativePsnOrLanRemotePlayAdapter()._call(ref, 'stream/webrtc', {'session_id': 'admitted'})
     assert result['ok'] and sent[0]['operational_lease']['generation'] == 7
 

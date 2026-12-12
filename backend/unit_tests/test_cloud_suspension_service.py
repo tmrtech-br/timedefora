@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
+from app.core import endpoint_http
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -32,8 +33,8 @@ def test_service_uses_registered_adapter_without_http(monkeypatch):
             return AdapterResult(ok=True, simulated=False, data={'released': True, 'request_id': request_id})
 
     monkeypatch.setattr(service, 'get_adapter', lambda method: Adapter() if method == 'registered' else pytest.fail(method))
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: pytest.fail('serviço fez HTTP'))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('serviço fez HTTP'))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: pytest.fail('serviço fez HTTP'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('serviço fez HTTP'))
     ref = SimpleNamespace(method='registered')
     assert service._command(ref, 'status') == ACTIVE
     assert service._command(ref, 'release', {'expected': ACTIVE, 'request_id': 'receipt'}) == {
@@ -52,7 +53,7 @@ def test_adapter_errors_keep_api_status(monkeypatch, code, status):
 
 
 def test_unsupported_adapter_cannot_fabricate_release(monkeypatch):
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('simulador enviou comando'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('simulador enviou comando'))
     with pytest.raises(AppError) as error:
         service._command(SimpleNamespace(method='simulated'), 'release', {'expected': ACTIVE, 'request_id': 'r'})
     assert error.value.code == 'not_implemented'
@@ -79,8 +80,8 @@ def test_registered_agent_adapter_uses_only_journal_channel(monkeypatch, action)
         assert kwargs['json'] == {'target': {'console_identifier': 'local-console'},
                                   **(payload if action == 'release' else {})}
         return httpx.Response(200, json={'ok': True, 'simulated': False, 'data': data})
-    monkeypatch.setattr(httpx, 'get', probe)
-    monkeypatch.setattr(httpx, 'post', command)
+    monkeypatch.setattr(endpoint_http, 'get', probe)
+    monkeypatch.setattr(endpoint_http, 'post', command)
     monkeypatch.setattr(get_adapter(ref.method), '_call', lambda *a, **kw: pytest.fail('despacho de transporte'))
     assert service._command(ref, action, payload if action == 'release' else None) == data
     assert calls == ['probe', action]
@@ -197,8 +198,8 @@ def test_old_agent_is_probed_before_post(monkeypatch):
     from app.gamebridge.contract import ConsoleRef
     ref = ConsoleRef(console_id=str(CID), platform_code='PS5', method='remote_play_native',
                      agent_endpoint='https://agent.invalid', agent_token='synthetic')
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: httpx.Response(200, json={'capabilities': []}))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('agente antigo recebeu comando'))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: httpx.Response(200, json={'capabilities': []}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('agente antigo recebeu comando'))
     with pytest.raises(AppError) as error:
         service._command(ref, 'release', {'expected': ACTIVE, 'request_id': 'receipt'})
     assert error.value.code == 'not_implemented'
@@ -211,10 +212,10 @@ def test_transport_unavailable_is_error(monkeypatch, response):
     from app.gamebridge.contract import ConsoleRef
     ref = ConsoleRef(console_id=str(CID), platform_code='PS5', method='remote_play_native',
                      agent_endpoint='https://agent.invalid', agent_token='synthetic')
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: response)
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: response)
     def fail(*a, **kw):
         raise httpx.ConnectError('offline')
-    monkeypatch.setattr(httpx, 'post', fail)
+    monkeypatch.setattr(endpoint_http, 'post', fail)
     with pytest.raises(AppError) as error:
         service._command(ref, 'release', {'expected': ACTIVE, 'request_id': 'receipt'})
     assert error.value.status == 502
@@ -227,8 +228,8 @@ def test_invalid_agent_status_rejected(monkeypatch, body):
     from app.gamebridge.contract import ConsoleRef
     ref = ConsoleRef(console_id=str(CID), platform_code='PS5', method='remote_play_native',
                      agent_endpoint='https://agent.invalid', agent_token='synthetic')
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: httpx.Response(200, json={'capabilities': ['cloud_suspension_v1']}))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: httpx.Response(200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: httpx.Response(200, json={'capabilities': ['cloud_suspension_v1']}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: httpx.Response(200,
         json={'ok': True, 'simulated': False, 'data': body}))
     with pytest.raises(AppError) as error:
         service._command(ref, 'status')

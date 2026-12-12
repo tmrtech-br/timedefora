@@ -4,6 +4,7 @@ from threading import Barrier
 
 import pytest
 
+from app.core import endpoint_http
 from app.core.db import tx, insert, one
 from app.core.errors import AppError
 from app.services import operational_leases as leases
@@ -31,13 +32,13 @@ def test_expired_orphan_recovery_requires_agent_receipt(selected_world, monkeypa
     with tx() as conn:
         conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '1 second'")
     calls = []
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
         json=lambda: {'capabilities': [leases.CAPABILITY, 'idle_cleanup_v1']}))
     def post(url, **kw):
         calls.append(kw['json'])
         receipt = {'generation': old['generation'], 'binding': old['binding'] if receipt_ok else 'wrong'}
         return SimpleNamespace(status_code=200, json=lambda: {'ok': True, 'data': {'operational_cleanup': receipt}})
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     assert leases.recover_orphans(selected_world['console']['id']) is receipt_ok
     assert calls[0]['idle_only'] is True
     assert calls[0]['operational_lease']['generation'] == old['generation']
@@ -51,7 +52,7 @@ def test_expired_orphan_recovery_requires_agent_receipt(selected_world, monkeypa
 def test_orphan_recovery_never_dispatches_live_lease(selected_world, monkeypatch):
     import httpx
     claim(selected_world)
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('Lease viva não pode ser limpa'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('Lease viva não pode ser limpa'))
     assert leases.recover_orphans(selected_world['console']['id']) is True
 
 
@@ -297,8 +298,8 @@ def test_backend_agent_cleanup_receipt_roundtrip(selected_world, monkeypatch, tm
         ref = console_ref(conn, selected_world['console']['id'])
     adapter = NativePsnOrLanRemotePlayAdapter()
     with TestClient(app) as client:
-        monkeypatch.setattr(httpx, 'get', lambda url, **kw: client.get('/', headers=kw['headers']))
-        monkeypatch.setattr(httpx, 'post', lambda url, **kw: client.post(url.removeprefix('https://agent.invalid'),
+        monkeypatch.setattr(endpoint_http, 'get', lambda url, **kw: client.get('/', headers=kw['headers']))
+        monkeypatch.setattr(endpoint_http, 'post', lambda url, **kw: client.post(url.removeprefix('https://agent.invalid'),
                                                                       json=kw['json'], headers=kw['headers']))
         # The roundtrip tests cleanup of an existing operational grant.
         leases.for_dispatch(ref, 'connect')

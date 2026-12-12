@@ -11,6 +11,7 @@ import re
 import uuid
 
 import httpx
+from ..core import endpoint_http
 
 from ..core import security
 from ..core.db import all_, audit_event, one
@@ -112,16 +113,16 @@ def _call_provider(cfg: dict, key: str, system: str, messages: list[dict]) -> st
     provider, model, endpoint = cfg['provider'], cfg['model'], (cfg['endpoint'] or '').rstrip('/')
     if provider == 'anthropic':
         url = (endpoint or 'https://api.anthropic.com') + '/v1/messages'
-        r = httpx.post(url, timeout=PROVIDER_TIMEOUT, headers={'x-api-key': key, 'anthropic-version': '2023-06-01'},
+        r = endpoint_http.request('POST', url, timeout=PROVIDER_TIMEOUT, headers={'x-api-key': key, 'anthropic-version': '2023-06-01'},
                        json={'model': model, 'max_tokens': 700, 'system': system, 'messages': messages})
         r.raise_for_status()
         return ''.join(b.get('text', '') for b in r.json().get('content', []) if b.get('type') == 'text')
     url = (endpoint or 'https://api.openai.com/v1') + '/chat/completions'
     body = {'model': model, 'max_tokens': 700, 'messages': [{'role': 'system', 'content': system}, *messages]}
-    r = httpx.post(url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'}, json=body)
+    r = endpoint_http.request('POST', url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'}, json=body)
     if r.status_code == 400 and 'max_tokens' in r.text:   # modelos novos da OpenAI exigem max_completion_tokens
         body['max_completion_tokens'] = body.pop('max_tokens')
-        r = httpx.post(url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'}, json=body)
+        r = endpoint_http.request('POST', url, timeout=PROVIDER_TIMEOUT, headers={'Authorization': f'Bearer {key}'}, json=body)
     r.raise_for_status()
     return r.json()['choices'][0]['message']['content'] or ''
 

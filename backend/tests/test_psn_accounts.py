@@ -1,10 +1,16 @@
 import uuid
 
 import httpx
+import pytest
 
 from app.core.db import insert, tx
 from app.routers import psn_accounts
 from conftest import Api, admin_api, login, make_user
+
+
+@pytest.fixture(autouse=True)
+def local_agent_exception(monkeypatch):
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:18765":["127.0.0.1/32"]}')
 
 
 def test_admin_manages_psn_metadata_and_agent_failures(monkeypatch):
@@ -44,7 +50,7 @@ def test_admin_manages_psn_metadata_and_agent_failures(monkeypatch):
     real_client = httpx.Client
 
     def open_agent(**kwargs):
-        return real_client(transport=httpx.MockTransport(lambda request: response), **kwargs)
+        return real_client(**{**kwargs, 'transport': httpx.MockTransport(lambda request: response)})
 
     monkeypatch.setattr(psn_accounts.httpx, 'Client', open_agent)
     assert admin.post(path + '/test').status_code == 502
