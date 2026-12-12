@@ -4,6 +4,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from threading import Lock
 
 from ..remote.control_probe import select_control_candidate
+from ..remote.holepunch import PunchFailed
 from .media import open_ps4_media
 from .negotiation import (
     accept_control_candidate, confirm_control_offer, open_control_candidates, open_control_rudp,
@@ -17,6 +18,51 @@ from consoleagent import identity
 _reserved_accounts = set()
 _reserved_devices = set()
 _reservation_lock = Lock()
+
+
+@asynccontextmanager
+async def _open_udp_path(client, token, peer, platform, notifications, offer, progress,
+                         *, stage='control_udp', local_identity=None):
+    """Tenta caminhos isolados sem alterar a rota global do host."""
+    from .network import open_networks
+    async with AsyncExitStack() as stack:
+        if platform == 'PS5':
+            local = (next((c['addr'] for c in local_identity['candidate'] if c['type'] == 'LOCAL'), None)
+                     if local_identity else None)
+            networks = await stack.enter_async_context(open_networks(local_address=local))
+        else:
+            networks = [None]
+        for index, network in enumerate(networks):
+            # Contexto separado fecha a oferta anterior antes de anunciar outra rede.
+            async with AsyncExitStack() as attempt:
+                args = {'local_identity': local_identity} if local_identity else {}
+                if network is not None:
+                    args['network'] = network
+                    kind = network[0].nat_kind
+                    progress('network_probe', f'Rede UDP {index + 1}/{len(networks)}: '
+                             + {'stable': 'mapeamento STUN estável (CGNAT não descartado).',
+                                'unknown': 'resultado STUN inconclusivo.',
+                                'symmetric': 'indício de NAT simétrico; tentando como fallback.'}[kind])
+                    if getattr(network[0], 'shared_address', False):
+                        progress('network_probe', 'Endereço compartilhado RFC 6598 detectado; possível CGNAT, tentativa mantida como fallback.')
+                udp, message = await attempt.enter_async_context(
+                    open_control_candidates(client, token, peer, platform, notifications, offer, **args))
+                try:
+                    selected = await select_control_candidate(udp, message['connRequest'], offer.request['connRequest'])
+                except OSError as failure:
+                    exc = (failure if isinstance(failure, PunchFailed) else
+                           PunchFailed(reason='symmetric_nat' if getattr(udp, 'nat_kind', None) == 'symmetric'
+                                       else 'udp_blocked'))
+                    exc.stage = stage
+                    if exc.reason != 'invalid_candidates' and index + 1 < len(networks):
+                        progress('network_fallback', f'UDP sem resposta na rede {index + 1}; tentando próxima rede.')
+                        continue
+                    progress(stage, exc.safe_message)
+                    if exc is failure:
+                        raise
+                    raise exc from failure
+                yield udp, message, selected
+                return
 
 
 @contextmanager
@@ -78,7 +124,9 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
     async with AsyncExitStack() as stack:
         if platform == 'PS5':
             from .private_logs import private_ps5_logs
+            from .network import monitor_firewall
             stack.enter_context(private_ps5_logs())
+            await stack.enter_async_context(monitor_firewall(progress))
         peer_args = {'duid': duid, 'progress': progress, 'expected_account': expected_account} if platform == 'PS5' else {}
         peer, notifications = await stack.enter_async_context(open_remote_peer(client, token, platform, **peer_args))
         if platform == 'PS5' and (peer.duid.lower() != duid or peer.session.account_id != expected_account):
@@ -90,11 +138,10 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         offer = await confirm_control_offer(client, token, peer, platform, notifications)
         count = len(offer.request['connRequest']['candidate'])
         progress('control_ack', f'Oferta de controle com {count} candidato(s) confirmada.')
-        udp, message = await stack.enter_async_context(
-            open_control_candidates(client, token, peer, platform, notifications, offer)
+        udp, message, selected = await stack.enter_async_context(
+            _open_udp_path(client, token, peer, platform, notifications, offer, progress)
         )
         own, remote = message['connRequest'], offer.request['connRequest']
-        selected = await select_control_candidate(udp, own, remote)
         kind = selected.get('type')
         kind = kind if kind in ('LOCAL', 'STATIC', 'STUN', 'DERIVED') else 'desconhecido'
         progress('control_udp', f'O {platform} respondeu ao desafio UDP ({kind}).')
@@ -115,11 +162,11 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         progress('control_authenticated', f'O {platform} autenticou o canal de controle.')
 
         media_offer = await wait_for_media_offer(client, token, peer, notifications, offer, **profile)
-        media_udp, media_message = await stack.enter_async_context(
-            open_control_candidates(client, token, peer, platform, notifications, media_offer, local_identity=own)
+        media_udp, media_message, media_selected = await stack.enter_async_context(
+            _open_udp_path(client, token, peer, platform, notifications, media_offer, progress,
+                           stage='media_udp', local_identity=own)
         )
         media_own, media_remote = media_message['connRequest'], media_offer.request['connRequest']
-        media_selected = await select_control_candidate(media_udp, media_own, media_remote)
         await accept_control_candidate(
             client, token, peer, platform, notifications, media_udp, media_message, media_remote, media_selected,
         )

@@ -2053,9 +2053,7 @@ class AdminCancelIn(BaseModel):
 def admin_cancel(rid: uuid.UUID, body: AdminCancelIn, background: BackgroundTasks, p: Principal = Depends(ADMIN)):
     with tx() as conn:
         hint = one(conn, 'select * from reservations where id=%s', (rid,))
-        if hint:
-            recovery.lock_payment(conn, hint)
-        r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+        r = recovery.lock_reservation(conn, hint) if hint else None
         if not r or r['status'] not in ('pending_payment', 'confirmed', 'active', 'needs_resolution'):
             raise conflict('not_cancellable', 'Reserva não pode ser cancelada neste estado.')
         s = one(conn, "select * from game_sessions where reservation_id=%s and status in ('ready','active')", (rid,))
@@ -2087,9 +2085,7 @@ def admin_reschedule(rid: uuid.UUID, body: RescheduleIn, background: BackgroundT
     with tx() as conn:
         maintenance.lock(conn, shared=True)
         hint = one(conn, 'select * from reservations where id=%s', (rid,))
-        if hint:
-            recovery.lock_payment(conn, hint)
-        r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+        r = recovery.lock_reservation(conn, hint) if hint else None
         if not r or r['status'] not in ('confirmed', 'needs_resolution'):
             raise conflict('not_reschedulable', 'Reserva não pode ser remarcada neste estado.')
         payment = recovery._paid(conn, r)
@@ -2318,16 +2314,11 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
     if body.refund_cents is not None and body.refund_cents <= 0:
         raise unprocessable('validation_error', 'Valor de reembolso deve ser maior que zero.')
     with tx() as conn:
-        hint = one(conn, 'select r.* from reservations r join service_incidents i on i.reservation_id=r.id where i.id=%s', (iid,))
-        if hint:
-            recovery.lock_payment(conn, hint)
-        i = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
+        i, r = _lock_incident_resolution(conn, iid)
         if not i:
             raise not_found()
         if i['resolved_at'] is not None:
             raise conflict('incident_resolved', 'O incidente já foi decidido.')
-        r = one(conn, 'select owner_user_id, total_cents, owner_share_bps from reservations where id=%s for update',
-                (i['reservation_id'],)) if i['reservation_id'] else None
         owned = r and r['owner_user_id'] is not None
         if owned and (not body.owner_fault or len(body.compensation_notes.strip()) < 3):
             raise unprocessable('owner_decision_required', 'Informe a causa e justifique a decisão do incidente.')
@@ -2361,10 +2352,17 @@ def resolve_incident(iid: uuid.UUID, body: ResolveIncidentIn, p: Principal = Dep
     if refund['status'] != 'completed':
         return {'ok': False, 'message': 'O estorno ainda não foi confirmado. O incidente permanece aberto.'}
     with tx() as conn:
-        current = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
+        current, _ = _lock_incident_resolution(conn, iid)
         if current and current['resolved_at'] is None:
             _record_incident_resolution(conn, iid, current, body, compensation, owned)
     return {'ok': True}
+
+
+def _lock_incident_resolution(conn, iid):
+    hint = one(conn, 'select r.* from reservations r join service_incidents i on i.reservation_id=r.id where i.id=%s', (iid,))
+    reservation = recovery.lock_reservation(conn, hint) if hint else None
+    incident = one(conn, 'select * from service_incidents where id=%s for update', (iid,))
+    return incident, reservation
 
 
 def _record_incident_resolution(conn, iid, i, body, compensation, owned):

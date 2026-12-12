@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { assertNotProduction, isProductionTarget } from '../helpers/env';
 import { installMockApi, makeUserSession } from '../fixtures/mockApi';
-import { createQaBackendContext, runDbHelper, type QaApiClient } from '../helpers/qaBackend';
+import { createQaBackendContext, runDbHelper, startDbLockAndReduce, type QaApiClient } from '../helpers/qaBackend';
 
 type SeedAud0003 = {
   owner: { id: string; email: string; password: string };
@@ -16,7 +16,17 @@ type SeedAud0003 = {
 type Aud0003Inspect = {
   settlement: { id: string; status: string; owner_cents: number; base_cents: number } | null;
   payout: { id: string; status: string; amount_cents: number; provider: string } | null;
-  audits: Array<{ action: string; table_name: string; record_id: string; details: Record<string, unknown> }>;
+  payout_count: number;
+  payment: { id: string; status: string; amount_cents: number; provider: string } | null;
+  refunds: Array<{ id: string; status: string; amount_cents: number }>;
+  audits: Array<{
+    action: string;
+    table_name: string;
+    record_id: string;
+    reason?: string | null;
+    has_actor?: boolean;
+    details: Record<string, unknown>;
+  }>;
 };
 
 async function loginAdminWithMfa(adminApi: QaApiClient, seed: SeedAud0003, databaseUrl: string): Promise<void> {
@@ -174,31 +184,49 @@ test.describe('[AUD-0003] Repasses financeiros: visual + integração real em ba
     await expect(page.getByText('Repasse marcado como pago.')).toBeVisible();
   });
 
-  test('[AUD-0003][CT-02][REAL] Fluxo válido R$20, concorrência/lock no mark-paid, duplicidade e auditoria', async ({ request }) => {
-    const qa = await createQaBackendContext(request, 'aud0003-valid-concurrency');
+  test('[AUD-0003][CT-02][REAL] Cenários (4)(5)(6): Repasse válido R$20 sem alteração, idempotência no mark-paid e auditoria completa', async ({
+    request,
+  }) => {
+    const qa = await createQaBackendContext(request, 'aud0003-valid-idempotency-audit');
     const seed = runDbHelper<SeedAud0003>('seed-aud0003', [], qa.databaseUrl);
     const { ownerApi, adminApi, reservationId, payoutId } = await createScheduledPayout20Brl(qa, seed);
 
-    // Concorrência: duas confirmações simultâneas só podem liquidar uma vez (lock FOR UPDATE)
-    const payload = { proof_url: 'https://banco.local/comprovante-20', notes: 'Pix QA concorrencia' };
-    const [r1, r2] = await Promise.all([
-      adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, payload),
-      adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, payload),
-    ]);
-    const statuses = [r1.status(), r2.status()].sort((a, b) => a - b);
-    expect(statuses).toEqual([200, 409]);
+    // Cenário (4): Repasse válido R$20 sem alteração posterior -> liquidação 200
+    const payload = { proof_url: 'https://banco.local/comprovante-20', notes: 'Pix QA valido R$20' };
+    const payRes = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, payload);
+    expect(payRes.status()).toBe(200);
 
-    // Duplicidade sequencial também deve ser bloqueada com 409 already_paid
+    // Cenário (5): Marcar como pago duas vezes (idempotência -> 409 already_paid, sem duplicidade)
     const dupRes = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, payload);
     expect(dupRes.status()).toBe(409);
     expect((await dupRes.json()).code).toBe('already_paid');
 
-    // Estado final e trilha de auditoria no banco descartável
+    // Cenário (6): Estado final e trilha de auditoria completa no banco descartável
     const after = runDbHelper<Aud0003Inspect>('aud0003-action', ['inspect', reservationId], qa.databaseUrl);
+    expect(after.payout_count).toBe(1);
     expect(after.settlement?.status).toBe('paid');
     expect(after.payout?.status).toBe('paid');
     expect(after.payout?.amount_cents).toBe(2000);
-    expect(after.audits.some((a) => a.action === 'owner.payout_paid' && a.details?.amount_cents === 2000)).toBe(true);
+    const paidAudits = after.audits.filter((a) => a.action === 'owner.payout_paid');
+    expect(paidAudits).toHaveLength(1);
+    expect(paidAudits[0]).toMatchObject({
+      table_name: 'owner_payouts',
+      record_id: payoutId,
+      reason: 'Pix QA valido R$20',
+      has_actor: true,
+    });
+    expect(paidAudits[0].details).toMatchObject({
+      amount_cents: 2000,
+      proof_url: 'https://banco.local/comprovante-20',
+    });
+    expect(
+      after.audits.some(
+        (a) =>
+          a.action === 'owner.settlement_changed' &&
+          a.details?.to === 'eligible' &&
+          a.details?.owner_cents === 2000,
+      ),
+    ).toBe(true);
 
     const ownerPayoutsRes = await ownerApi.get('/owner/payouts');
     expect(ownerPayoutsRes.status()).toBe(200);
@@ -206,7 +234,7 @@ test.describe('[AUD-0003] Repasses financeiros: visual + integração real em ba
     expect(ownerRows.find((r) => r.id === payoutId)).toMatchObject({ status: 'paid', amount_cents: 2000 });
   });
 
-  test('[AUD-0003][CT-03][REAL] Retido/cancelado bloqueia pagamento, reativa com estorno R$20 -> R$10 via incidente e liquida R$10', async ({
+  test('[AUD-0003][CT-03][REAL] Cenários (2)(3)(6): Retido/cancelado via incidente bloqueia pagamento, reativa com R$10 e liquida R$10', async ({
     request,
   }) => {
     const qa = await createQaBackendContext(request, 'aud0003-hold-cancel-adjust');
@@ -260,20 +288,58 @@ test.describe('[AUD-0003] Repasses financeiros: visual + integração real em ba
     const finalState = runDbHelper<Aud0003Inspect>('aud0003-action', ['inspect', reservationId], qa.databaseUrl);
     expect(finalState.payout?.status).toBe('paid');
     expect(finalState.payout?.amount_cents).toBe(1000);
+    expect(finalState.audits.some((a) => a.action === 'owner.payout_paid' && a.details?.amount_cents === 1000)).toBe(true);
   });
 
-  test('[AUD-0003][CT-04][REAL] Lock settlement_changed impede pagar R$20 desatualizado e valida idempotência de estorno (intent_id)', async ({
+  test('[AUD-0003][CT-04][REAL] Cenários (2)(3)(8): Bloqueio em apuração retida/cancelada, redução R$20->R$10 sem valor antigo e idempotência de estorno', async ({
     request,
   }) => {
-    const qa = await createQaBackendContext(request, 'aud0003-lock-idempotency');
+    const qa = await createQaBackendContext(request, 'aud0003-hold-cancel-reduce');
     const seed = runDbHelper<SeedAud0003>('seed-aud0003', [], qa.databaseUrl);
     const { adminApi, reservationId, paymentId, payoutId } = await createScheduledPayout20Brl(qa, seed);
 
-    // Reduz apuração para R$10 antes do worker rodar: mark-paid não pode pagar R$20 desatualizado
+    // Cenário (3a): Apuração retida antes do worker rodar -> mark-paid bloqueado (409 settlement_changed)
+    runDbHelper('aud0003-action', ['hold_only', reservationId], qa.databaseUrl);
+    const payWhileHeld = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, { notes: 'Tentativa apuracao held' });
+    expect(payWhileHeld.status()).toBe(409);
+    expect((await payWhileHeld.json()).code).toBe('settlement_changed');
+
+    // Cenário (3b): Apuração cancelada antes do worker rodar -> mark-paid bloqueado (409 settlement_changed)
+    runDbHelper('aud0003-action', ['cancel_only', reservationId], qa.databaseUrl);
+    const payWhileSettlementCancelled = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, {
+      notes: 'Tentativa apuracao cancelled',
+    });
+    expect(payWhileSettlementCancelled.status()).toBe(409);
+    expect((await payWhileSettlementCancelled.json()).code).toBe('settlement_changed');
+
+    // Após worker-tick, repasse também passa a cancelled -> 409 payout_cancelled
+    const cancelledByWorker = runDbHelper<Aud0003Inspect>('aud0003-action', ['reconcile', reservationId], qa.databaseUrl);
+    expect(cancelledByWorker.payout?.status).toBe('cancelled');
+    const payAfterWorkerCancel = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, {
+      notes: 'Tentativa payout cancelled',
+    });
+    expect(payAfterWorkerCancel.status()).toBe(409);
+    expect((await payAfterWorkerCancel.json()).code).toBe('payout_cancelled');
+
+    // Cenário (2): Reativa para eligible com R$20 e reduz apuração diretamente para R$10
+    runDbHelper('aud0003-action', ['adjust_cents', reservationId, '2000'], qa.databaseUrl);
+    runDbHelper('aud0003-action', ['eligible', reservationId], qa.databaseUrl);
     runDbHelper('aud0003-action', ['adjust_cents', reservationId, '1000'], qa.databaseUrl);
+
+    // Antes do worker recalcular, mark-paid não pode pagar R$20 antigo (409 settlement_changed)
     const stalePay = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, { notes: 'Tentativa valor antigo' });
     expect(stalePay.status()).toBe(409);
     expect((await stalePay.json()).code).toBe('settlement_changed');
+
+    // Após worker recalcular, repasse ajusta de R$20 para R$10 e liquida somente R$10
+    const reconciled = runDbHelper<Aud0003Inspect>('aud0003-action', ['reconcile', reservationId], qa.databaseUrl);
+    expect(reconciled.payout?.status).toBe('awaiting_manual');
+    expect(reconciled.payout?.amount_cents).toBe(1000);
+    const payReduced = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, { notes: 'Pix R$10 apos reducao direta' });
+    expect(payReduced.status()).toBe(200);
+    const paidState = runDbHelper<Aud0003Inspect>('aud0003-action', ['inspect', reservationId], qa.databaseUrl);
+    expect(paidState.payout?.status).toBe('paid');
+    expect(paidState.payout?.amount_cents).toBe(1000);
 
     // Idempotência do estorno via intent_id (não gera estorno duplicado em retry)
     const intentId = randomUUID();
@@ -305,7 +371,7 @@ test.describe('[AUD-0003] Repasses financeiros: visual + integração real em ba
     expect((await refConflict.json()).code).toBe('refund_intent_changed');
   });
 
-  test('[AUD-0003][CT-05][REAL] Estorno parcial direto de R$10 após agendar R$20 deve reduzir apuração e repasse para R$10', async ({
+  test('[AUD-0003][CT-05][REAL] Cenário (1-parcial): Estorno parcial direto de R$10 após agendar R$20 deve reduzir apuração e repasse para R$10', async ({
     request,
   }) => {
     const qa = await createQaBackendContext(request, 'aud0003-direct-partial-refund');
@@ -328,5 +394,93 @@ test.describe('[AUD-0003] Repasses financeiros: visual + integração real em ba
 
     const payRes = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, { notes: 'Pix R$10' });
     expect(payRes.status()).toBe(200);
+  });
+
+  test('[AUD-0003][CT-06][REAL] Cenário (1-total): Estorno total direto de R$20 após agendar R$20 deve cancelar apuração/repasse e bloquear mark-paid', async ({
+    request,
+  }) => {
+    const qa = await createQaBackendContext(request, 'aud0003-direct-full-refund');
+    const seed = runDbHelper<SeedAud0003>('seed-aud0003', [], qa.databaseUrl);
+    const { adminApi, reservationId, paymentId, payoutId } = await createScheduledPayout20Brl(qa, seed);
+
+    const refundRes = await adminApi.post(`/admin/payments/${paymentId}/refund`, {
+      amount_cents: 2000,
+      reason: 'Estorno total direto após agendar repasse de R$20',
+      intent_id: randomUUID(),
+    });
+    expect(refundRes.status()).toBe(200);
+    expect((await refundRes.json()).status).toBe('completed');
+
+    runDbHelper('worker-tick', ['0'], qa.databaseUrl);
+    const after = runDbHelper<Aud0003Inspect>('aud0003-action', ['inspect', reservationId], qa.databaseUrl);
+    expect(after.payment?.status).toBe('refunded');
+    expect(after.settlement?.status, 'Apuração não pode permanecer eligible após estorno total do pagamento').not.toBe('eligible');
+    expect(after.payout?.status, 'Repasse deveria ser cancelado após estorno total do pagamento').toBe('cancelled');
+
+    const payRes = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, { notes: 'Tentativa após estorno total' });
+    expect(payRes.status(), 'mark-paid não pode liquidar repasse cujo pagamento foi totalmente estornado').toBe(409);
+  });
+
+  test('[AUD-0003][CT-07][REAL] Cenários (6)(7): Concorrência em worker.tick() e mark-paid simultâneo sem duplicidade', async ({
+    request,
+  }) => {
+    const qa = await createQaBackendContext(request, 'aud0003-concurrency');
+    const seed = runDbHelper<SeedAud0003>('seed-aud0003', [], qa.databaseUrl);
+    const { adminApi, reservationId, payoutId } = await createScheduledPayout20Brl(qa, seed);
+
+    // Ticks concorrentes não podem criar registros duplicados em owner_payouts
+    const afterTicks = runDbHelper<Aud0003Inspect>('aud0003-action', ['concurrent_ticks', reservationId], qa.databaseUrl);
+    expect(afterTicks.payout_count).toBe(1);
+
+    // Duas chamadas simultâneas mark-paid só podem liquidar uma vez (lock FOR UPDATE)
+    const payload = { proof_url: 'https://banco.local/comprovante-concorrente', notes: 'Pix QA concorrencia' };
+    const [r1, r2] = await Promise.all([
+      adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, payload),
+      adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, payload),
+    ]);
+    const bodies = await Promise.all([r1.json(), r2.json()]);
+    const pairs = [
+      { status: r1.status(), code: bodies[0]?.code ?? null },
+      { status: r2.status(), code: bodies[1]?.code ?? null },
+    ].sort((a, b) => a.status - b.status);
+    expect(pairs).toEqual([
+      { status: 200, code: null },
+      { status: 409, code: 'already_paid' },
+    ]);
+
+    const after = runDbHelper<Aud0003Inspect>('aud0003-action', ['inspect', reservationId], qa.databaseUrl);
+    expect(after.payout_count).toBe(1);
+    expect(after.payout?.status).toBe('paid');
+    expect(after.payout?.amount_cents).toBe(2000);
+    expect(after.audits.filter((a) => a.action === 'owner.payout_paid')).toHaveLength(1);
+  });
+
+  test('[AUD-0003][CT-08][REAL] Cenário (8): Revalidação sob contenção real de lock FOR UPDATE em owner_settlements', async ({
+    request,
+  }) => {
+    const qa = await createQaBackendContext(request, 'aud0003-lock-contention');
+    const seed = runDbHelper<SeedAud0003>('seed-aud0003', [], qa.databaseUrl);
+    const { adminApi, reservationId, payoutId } = await createScheduledPayout20Brl(qa, seed);
+
+    // Abre transação que segura FOR UPDATE em owner_settlements por 800ms alterando owner_cents para 1000
+    const lockHandle = await startDbLockAndReduce(reservationId, 1000, 800, qa.databaseUrl);
+    const startedAt = Date.now();
+    const markPaidRes = await adminApi.post(`/admin/owner-payouts/${payoutId}/mark-paid`, {
+      notes: 'Tentativa concorrente sob lock FOR UPDATE',
+    });
+    const elapsedMs = Date.now() - startedAt;
+    const lockDone = await lockHandle.done;
+
+    expect(lockDone.locked_and_committed).toBe(true);
+    expect(lockDone.new_owner_cents).toBe(1000);
+    expect(elapsedMs).toBeGreaterThanOrEqual(400);
+    expect(markPaidRes.status()).toBe(409);
+    expect((await markPaidRes.json()).code).toBe('settlement_changed');
+
+    const after = runDbHelper<Aud0003Inspect>('aud0003-action', ['inspect', reservationId], qa.databaseUrl);
+    expect(after.settlement?.owner_cents).toBe(1000);
+    expect(after.payout?.status).toBe('awaiting_manual');
+    expect(after.payout?.amount_cents).toBe(2000);
+    expect(after.audits.filter((a) => a.action === 'owner.payout_paid')).toHaveLength(0);
   });
 });

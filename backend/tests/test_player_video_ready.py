@@ -8,8 +8,8 @@ import pytest
 
 from app.core.db import tx, one
 from app.gamebridge.contract import StreamMetrics
-from app.services import recovery, sessions
-from conftest import at, login, make_user, pay, reserve
+from app.services import console_reconnect, recovery, sessions
+from conftest import admin_api, at, login, make_user, pay, reserve
 from test_console_reconnect import active, observe, row
 
 
@@ -222,9 +222,10 @@ def _real_console(world, monkeypatch):
         def stop_stream(self, ref, session_id, **kw):
             return type('Res', (), {'ok': True})()
 
-    orig = sessions.get_adapter
-    monkeypatch.setattr(sessions, 'get_adapter',
-                        lambda method: RealStub() if method == 'remote_play_native' else orig(method))
+    for service in (sessions, console_reconnect):
+        original = service.get_adapter
+        monkeypatch.setattr(service, 'get_adapter',
+                            lambda method, original=original: RealStub() if method == 'remote_play_native' else original(method))
 
 
 def _as_real_session(rid):
@@ -233,6 +234,92 @@ def _as_real_session(rid):
         conn.execute("""update console_connection_configs set method='remote_play_native'
                         where console_id=(select console_id from reservations where id=%s)""", (rid,))
         conn.execute("update game_sessions set adapter_method='remote_play_native' where reservation_id=%s", (rid,))
+
+
+@pytest.fixture
+def initial_media_wait(world, freeze, monkeypatch, request):
+    _real_console(world, monkeypatch)
+    started = freeze(at(2, 8))
+    if hasattr(request, 'param'):
+        admin, _ = admin_api()
+        response = admin.put('/admin/settings/console_reconnect_timeout_seconds', json={'value': request.param})
+        assert response.status_code == 200, response.text
+    api = login(make_user('voluntary_end'))
+    rid = reserve(api, world, 30).json()['id']
+    assert pay(api, rid).status_code == 200
+    _as_real_session(rid)
+    joined = api.post(f'/reservations/{rid}/join', json={'input_device': 'gamepad'})
+    assert joined.status_code == 200, joined.text
+    sid = joined.json()['session_id']
+    assert row(sid)['console_down_since'] == started
+    assert row(sid)['console_agent_video_at'] == started
+    return api, rid, sid
+
+
+def assert_voluntary_end_credit(api, rid, sid, ended_at, seconds, minutes):
+    response = api.post(f'/sessions/{sid}/end')
+    assert response.status_code == 200, response.text
+    s = row(sid)
+    assert s['status'] == 'ended' and s['end_reason'] == 'user_ended'
+    assert s['seconds_used'] == 0 and s['uncredited_seconds'] == seconds
+    assert s['console_down_since'] is None
+    with tx() as conn:
+        outage = one(conn, 'select ended_at from session_console_outages where session_id=%s', (sid,))
+        assert outage['ended_at'] == ended_at
+        assert one(conn, 'select count(*) n from refunds where reservation_id=%s', (rid,))['n'] == 0
+        payment = one(conn, 'select amount_cents, status from payments where reservation_id=%s', (rid,))
+        assert payment['status'] == 'approved'
+    state = api.get(f'/sessions/{sid}').json()
+    assert state['console_connection']['recovery_available'] is bool(minutes)
+    options = api.get(f'/reservations/{rid}/recovery')
+    if minutes:
+        assert options.status_code == 200, options.text
+        assert options.json()['minutes'] == minutes
+        assert options.json()['refund_cents'] == (payment['amount_cents'] * minutes + 29) // 30
+    else:
+        assert options.status_code == 409 and options.json()['code'] == 'not_recoverable'
+        refund = api.post(f'/reservations/{rid}/platform-refund')
+        assert refund.status_code == 409 and refund.json()['code'] == 'not_refundable'
+
+
+@pytest.mark.parametrize(('offset', 'expected_seconds', 'expected_minutes'), [(-1, 0, 0), (0, 120, 2), (1, 121, 3)])
+def test_voluntary_end_at_initial_video_deadline(initial_media_wait, freeze, offset, expected_seconds, expected_minutes):
+    api, rid, sid = initial_media_wait
+    deadline = row(sid)['console_reconnect_deadline']
+    ended_at = freeze(deadline + timedelta(seconds=offset))
+    assert_voluntary_end_credit(api, rid, sid, ended_at, expected_seconds, expected_minutes)
+
+
+@pytest.mark.parametrize('initial_media_wait', [15], indirect=True)
+@pytest.mark.parametrize(('elapsed', 'expected_seconds'), [(14, 0), (15, 0), (16, 0), (19, 0), (20, 20), (21, 21)])
+def test_voluntary_end_at_initial_browser_grace(initial_media_wait, freeze, elapsed, expected_seconds):
+    api, rid, sid = initial_media_wait
+    s = row(sid)
+    started = s['console_down_since']
+    assert s['console_reconnect_deadline'] == started + timedelta(seconds=15)
+    ended_at = freeze(started + timedelta(seconds=elapsed))
+    assert_voluntary_end_credit(api, rid, sid, ended_at, expected_seconds, int(expected_seconds > 0))
+
+
+@pytest.mark.parametrize('elapsed', [19, 20, 21])
+def test_voluntary_end_preserves_confirmed_media_outage_at_browser_grace(initial_media_wait, freeze, elapsed):
+    api, rid, sid = initial_media_wait
+    deadline = row(sid)['console_reconnect_deadline']
+    observe(sid, freeze(deadline - timedelta(seconds=10)))
+    assert row(sid)['console_agent_video_at'] is None
+    observe(sid, freeze(deadline), streaming=True)
+    assert row(sid)['console_agent_video_at'] == deadline
+    ended_at = freeze(deadline + timedelta(seconds=elapsed))
+    assert_voluntary_end_credit(api, rid, sid, ended_at, 120 + elapsed, 3)
+
+
+def test_voluntary_end_preserves_active_media_failure_before_deadline(initial_media_wait, freeze):
+    api, rid, sid = initial_media_wait
+    start = row(sid)['console_down_since']
+    observe(sid, freeze(start + timedelta(seconds=10)))
+    assert row(sid)['console_agent_video_at'] is None
+    ended_at = freeze(start + timedelta(seconds=11))
+    assert_voluntary_end_credit(api, rid, sid, ended_at, 11, 1)
 
 
 def test_initial_connection_waits_for_video_ready_and_credits_wait(world, freeze, monkeypatch):

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import base64
 import logging
+import math
 import secrets
 import time
+from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
@@ -30,6 +32,41 @@ class OAuthError(RuntimeError):
 
 class OAuthCredentialsRejected(OAuthError):
     pass
+
+
+class OAuthUnavailable(OAuthError):
+    def __init__(self):
+        super().__init__('Falha temporária no vínculo PSN. Aguarde um pouco e tente novamente.')
+
+
+class OAuthRateLimited(OAuthUnavailable):
+    def __init__(self, response: httpx.Response):
+        super().__init__()
+        retry = response.headers.get('Retry-After', '').strip()
+        if retry.isascii() and retry.isdigit() and len(retry) <= 9:
+            seconds = int(retry)
+        else:
+            try:
+                seconds = math.ceil(parsedate_to_datetime(retry).timestamp() - time.time())
+            except (ValueError, OverflowError, OSError):
+                seconds = 60
+        self.retry_after = max(1, seconds)
+
+
+def _json_object(response: httpx.Response, allowed_statuses: tuple[int, ...]) -> dict:
+    if response.status_code == 429:
+        raise OAuthRateLimited(response)
+    if response.status_code not in allowed_statuses:
+        raise OAuthUnavailable()
+    if response.headers.get('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json':
+        raise OAuthUnavailable()
+    try:
+        data = response.json()
+    except ValueError:
+        raise OAuthUnavailable() from None
+    if not isinstance(data, dict):
+        raise OAuthUnavailable()
+    return data
 
 
 def _hide_token_url(record: logging.LogRecord) -> bool:
@@ -80,40 +117,35 @@ async def request_token(client: httpx.AsyncClient, *, code: str | None = None, r
     try:
         res = await client.post(TOKEN_URL, auth=(CLIENT_ID, CLIENT_SECRET),
                                 data=payload, headers={'Content-Type': 'application/x-www-form-urlencoded'}, timeout=20)
-    except httpx.HTTPError as e:
-        raise OAuthError('A Sony não respondeu durante a autenticação. Tente novamente.') from e
+    except httpx.HTTPError:
+        raise OAuthUnavailable() from None
+    data = _json_object(res, (200, 400))
     if res.status_code != 200:
-        try:
-            details = res.json()
-        except ValueError:
-            details = None
-        if isinstance(details, dict) and details.get('error') == 'invalid_grant':
+        if data.get('error') == 'invalid_grant':
             raise OAuthCredentialsRejected('A Sony recusou a autorização (invalid_grant). Vincule a conta novamente.')
         raise OAuthError(f'A Sony recusou a solicitação de autenticação (HTTP {res.status_code}).')
     try:
-        data = res.json()
-    except ValueError as e:
-        raise OAuthError('Resposta inválida do serviço de login Sony.') from e
-    if not data.get('access_token'):
-        raise OAuthError('O serviço Sony não retornou um token de acesso.')
-    return {'access_token': str(data['access_token']),
-            'refresh_token': str(data.get('refresh_token') or refresh_token or ''),
-            'expires_at': int(time.time()) + max(0, int(data.get('expires_in', 3600))) }
+        expires_at = int(time.time()) + max(0, int(data.get('expires_in', 3600)))
+    except (TypeError, ValueError, OverflowError):
+        raise OAuthUnavailable() from None
+    access = data.get('access_token')
+    refresh = data.get('refresh_token') or refresh_token or ''
+    if not isinstance(access, str) or not access or not isinstance(refresh, str):
+        raise OAuthUnavailable()
+    return {'access_token': access, 'refresh_token': refresh, 'expires_at': expires_at}
 
 
 async def account_info(client: httpx.AsyncClient, access_token: str) -> dict:
     try:
         # Endpoint already used by the incorporated pyremoteplay library.
         res = await client.get(f'{TOKEN_URL}/{access_token}', auth=(CLIENT_ID, CLIENT_SECRET), timeout=20)
-    except httpx.HTTPError as e:
-        raise OAuthError('Não foi possível consultar o perfil PSN na Sony.') from e
+    except httpx.HTTPError:
+        raise OAuthUnavailable() from None
+    info = _json_object(res, (200, 401, 403))
     if res.status_code in (401, 403):
         raise OAuthCredentialsRejected('A Sony recusou o token de acesso. Vincule a conta novamente.')
-    if res.status_code != 200:
-        raise OAuthError(f'A Sony não retornou os dados da conta (HTTP {res.status_code}).')
-    info = res.json()
     user_id = str(info.get('user_id') or '')
-    if not user_id.isdecimal():
-        raise OAuthError('A Sony retornou um account-id inválido.')
+    if not user_id.isascii() or not user_id.isdecimal() or len(user_id) > 20 or int(user_id) >= 2**64:
+        raise OAuthUnavailable()
     return {'account_id': base64.b64encode(int(user_id).to_bytes(8, 'little')).decode('ascii'),
             'online_id': str(info.get('online_id') or info.get('username') or '')}

@@ -41,6 +41,64 @@ async function open(page: Page) {
   await page.getByRole('button', { name: 'Ações', exact: true }).click();
 }
 
+test('HTML do gateway não vira alerta de suspensão e permite tentar novamente', async ({ page }) => {
+  const calls = await mock(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Vincular PlayStation App' }).click();
+  await page.getByRole('button', { name: 'Começar' }).click();
+  await page.getByRole('switch', { name: /autorizo o vínculo/ }).check();
+  const next = page.getByRole('button', { name: 'Continuar' });
+  await next.click();
+  await page.getByLabel('Código de acesso (NPSSO)').fill('codigo-de-teste');
+  await next.click();
+  await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
+  const start = page.getByRole('button', { name: 'Confirmar e consultar a conta' });
+  await page.route('**/app-link/start', route => route.fulfill({
+    status: 502, contentType: 'text/html', body: '<html>Cloudflare: conta suspensa</html>',
+  }), { times: 1 });
+  await start.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Falha temporária' })).toBeVisible();
+  await expect(page.getByText(/Cloudflare: conta suspensa/)).toHaveCount(0);
+  expect(calls.some(call => call.path === 'identify')).toBe(false);
+  await expect(start).toBeEnabled();
+  await page.route('**/app-link/start', route => route.fulfill({
+    status: 403, json: { code: 'wrong_password', detail: 'Senha incorreta.' },
+  }), { times: 1 });
+  await start.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Verifique a senha da sua conta LocaPlay' })).toBeVisible();
+  expect(calls.some(call => call.path === 'identify' || call.path === 'confirm')).toBe(false);
+  await start.click();
+  await expect(page.getByText('JogadorTeste')).toBeVisible();
+});
+
+test('o vínculo respeita Retry-After mesmo se o operador clicar novamente', async ({ page }) => {
+  await page.clock.install();
+  const calls = await mock(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Vincular PlayStation App' }).click();
+  await page.getByRole('button', { name: 'Começar' }).click();
+  await page.getByRole('switch', { name: /autorizo o vínculo/ }).check();
+  const next = page.getByRole('button', { name: 'Continuar' });
+  await next.click();
+  await page.getByLabel('Código de acesso (NPSSO)').fill('codigo-de-teste');
+  await next.click();
+  await page.getByLabel('Sua senha').fill('Senha-de-teste-1');
+  const start = page.getByRole('button', { name: 'Confirmar e consultar a conta' });
+  await page.route('**/app-link/start', route => route.fulfill({
+    status: 429, headers: { 'Retry-After': '120' }, contentType: 'text/html', body: '<html>Limite</html>',
+  }), { times: 1 });
+  await start.click();
+  const limited = page.getByRole('alert').filter({ hasText: 'Muitas tentativas' });
+  await expect(limited).toBeVisible();
+  await start.click();
+  await expect(limited).toBeVisible();
+  expect(calls.some(call => call.path === 'start')).toBe(false);
+  await page.clock.fastForward(120_000);
+  await start.click();
+  await expect(page.getByText('JogadorTeste')).toBeVisible();
+  expect(calls.filter(call => call.path === 'start')).toHaveLength(1);
+});
+
 for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 740 }]) {
   test.describe(`vínculo PlayStation App ${viewport.width}px`, () => {
     test.use({ viewport });

@@ -19,7 +19,7 @@ def test_admin_cancel_queues_scoped_preparation_cleanup_after_commit(monkeypatch
         committed.append(True)
     monkeypatch.setattr(admin, 'tx', tx)
     monkeypatch.setattr(admin, 'one', lambda conn, sql, args: r if 'from reservations' in sql else None)
-    monkeypatch.setattr(admin.recovery, 'lock_payment', lambda *a: None)
+    monkeypatch.setattr(admin.recovery, 'lock_reservation', lambda conn, hint: hint)
     monkeypatch.setattr(admin.scheduling, 'release_reservation', lambda *a: None)
     monkeypatch.setattr(admin.notifications, 'notify', lambda *a, **kw: None)
     monkeypatch.setattr(admin, 'audit_event', lambda *a, **kw: None)

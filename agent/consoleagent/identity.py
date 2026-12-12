@@ -74,8 +74,9 @@ class IdentityError(ValueError):
 def transport_failure(exc):
     """Sanitize transport failures without turning them into identity refusals."""
     # Import at call time: links itself imports this module.
-    from .links import LinkError
-    error = LinkError('Falha de transporte na conexão protegida de QA.')
+    from .links import LinkError, _copy_psn_diagnostics, _safe_psn_network_message
+    error = LinkError(_safe_psn_network_message(exc) or 'Falha de transporte na conexão protegida de QA.')
+    _copy_psn_diagnostics(exc, error)
     error.retryable = getattr(exc, 'retryable', not isinstance(exc, ValueError))
     raise error from None
 

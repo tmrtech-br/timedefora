@@ -125,7 +125,11 @@ def _stage_role(suite_name: str, stage_dict: dict[str, Any]) -> str:
     if explicit in ("nominal", "intentional_stress", "recovery"):
         return str(explicit)
     name = str(stage_dict.get("stage") or "").strip().lower()
-    if suite_name in ("load", "soak"):
+    if suite_name == "load":
+        return "nominal"
+    if suite_name == "soak":
+        if name.startswith("recovery"):
+            return "recovery"
         return "nominal"
     if suite_name == "stress":
         if name.startswith("recovery"):
@@ -399,11 +403,30 @@ def evaluate_suite_report(suite_name: str, report: Any, cfg: Any) -> dict[str, A
         stage_evals = [_evaluate_stage(suite_name, st, cfg) for st in raw_stages]
 
     any_interrupted = any(s.get("interrupted") for s in stage_evals)
+    soak_extra: dict[str, Any] = {}
+    if suite_name == "soak" and isinstance(raw_stages, list) and raw_stages:
+        from helpers.soak_analysis import analyze_soak_report
+
+        raw_profile = report.get("profile")
+        if not isinstance(raw_profile, str) or not raw_profile.strip():
+            budget = report.get("soak_budget")
+            if isinstance(budget, dict) and isinstance(budget.get("profile"), str):
+                raw_profile = budget.get("profile")
+        soak_profile = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else None
+
+        soak_extra["soak_analysis"] = analyze_soak_report(
+            raw_stages,
+            cfg,
+            aborted_reasons=aborted_reasons,
+            integrity=report.get("integrity") if isinstance(report.get("integrity"), dict) else None,
+            profile=soak_profile,
+        )
+
     if aborted_reasons or any_interrupted:
         reasons = list(aborted_reasons)
         if any_interrupted and not reasons:
             reasons.append("Execução interrompida antes da conclusão de todos os estágios.")
-        return _result("aborted", EXIT_ABORTED, reasons, aborted_reasons, stage_evals)
+        return _result("aborted", EXIT_ABORTED, reasons, aborted_reasons, stage_evals, extra=soak_extra or None)
 
     if malformed_aborted:
         return _result(
@@ -450,7 +473,7 @@ def evaluate_suite_report(suite_name: str, report: Any, cfg: Any) -> dict[str, A
         if not s["passed"]
     ]
 
-    extra: dict[str, Any] = {}
+    extra: dict[str, Any] = dict(soak_extra)
     if suite_name == "soak" and len(stage_evals) >= 2:
         p95s = [s["metrics"]["p95_ms"] for s in stage_evals if s["metrics"].get("p95_ms") is not None]
         p99s = [s["metrics"]["p99_ms"] for s in stage_evals if s["metrics"].get("p99_ms") is not None]
@@ -460,8 +483,65 @@ def evaluate_suite_report(suite_name: str, report: Any, cfg: Any) -> dict[str, A
                 "p99_delta_ms": round(p99s[-1] - p99s[0], 2),
             }
 
+    inconclusive_reasons: list[str] = []
+    if suite_name == "soak" and "soak_analysis" in extra:
+        sa = extra["soak_analysis"]
+        overall_cls = sa.get("overall_classification")
+        cls_map = sa.get("classifications") or {}
+        if overall_cls == "VAZAMENTO_CONFIRMADO":
+            leaks = [
+                f"{k}: {v.get('reason')}"
+                for k, v in cls_map.items()
+                if isinstance(v, dict) and v.get("status") == "CONFIRMED_LEAK"
+            ]
+            failed_reasons.append(f"Vazamento confirmado no soak ({'; '.join(leaks)})")
+        elif overall_cls == "DEGRADACAO_DETECTADA":
+            deg_items: list[str] = []
+            for k, v in cls_map.items():
+                if not isinstance(v, dict):
+                    continue
+                st_val = v.get("status")
+                if st_val in ("SUSPECTED_LEAK", "DEGRADED", "EXCESSIVE_GROWTH", "FAILED"):
+                    detail = v.get("reason") or (
+                        "; ".join(str(x) for x in v.get("issues", []))
+                        if v.get("issues")
+                        else st_val
+                    )
+                    deg_items.append(f"{k}={st_val} ({detail})")
+            failed_reasons.append(
+                f"Degradação/suspeita detectada no soak ({'; '.join(deg_items) or overall_cls})"
+            )
+        elif overall_cls == "INCONCLUSIVO":
+            missing = sa.get("missing_telemetry") or []
+            inconclusive_reasons.append(
+                "Resultado inconclusivo no soak por telemetria/verificações ausentes "
+                f"({', '.join(str(m) for m in missing) or 'incompleto'})"
+            )
+
+        integrity = report.get("integrity")
+        if isinstance(integrity, dict) and integrity.get("passed") is False:
+            anomalies = integrity.get("anomalies") or ["falha de integridade"]
+            failed_reasons.append(f"Integridade de dados falhou ({'; '.join(str(a) for a in anomalies)})")
+
     if failed_reasons:
-        return _result("failed", EXIT_THRESHOLD_FAILED, failed_reasons, aborted_reasons, stage_evals, extra=extra)
+        return _result(
+            "failed",
+            EXIT_THRESHOLD_FAILED,
+            failed_reasons + inconclusive_reasons,
+            aborted_reasons,
+            stage_evals,
+            extra=extra,
+        )
+
+    if inconclusive_reasons:
+        return _result(
+            "inconclusive",
+            EXIT_THRESHOLD_FAILED,
+            inconclusive_reasons,
+            aborted_reasons,
+            stage_evals,
+            extra=extra,
+        )
 
     return _result("passed", EXIT_PASSED, [], aborted_reasons, stage_evals, extra=extra)
 
