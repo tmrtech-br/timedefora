@@ -73,8 +73,14 @@ async def lifespan(app: FastAPI):
     close_pool()
 
 
+def _harden_public_endpoints() -> bool:
+    """Local exposure policy only; does not change payment/environment validation."""
+    return settings.env.strip().lower() in ('production', 'commercial', 'comercial')
+
+
 app = FastAPI(title='LocaPlay API', version='1.0.0', lifespan=lifespan,
-              docs_url=None if settings.is_production else '/docs', redoc_url=None)
+              docs_url=None if _harden_public_endpoints() else '/docs',
+              openapi_url=None if _harden_public_endpoints() else '/openapi.json', redoc_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
                    allow_headers=['Content-Type', 'X-CSRF-Token', 'X-Input-Token'])
