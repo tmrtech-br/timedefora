@@ -69,8 +69,10 @@ class SupervisorTests(unittest.TestCase):
         kernel.OpenProcess.restype = ctypes.c_void_p
         kernel.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
         kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-        for e in self.starts():
-            handle = kernel.OpenProcess(1, False, e['api_pid'])
+        fixture_pids = self.root / 'fixture-pids'
+        pids = set(map(int, fixture_pids.read_text().splitlines())) if fixture_pids.exists() else set()
+        for child_pid in pids:
+            handle = kernel.OpenProcess(1, False, child_pid)
             if handle:
                 kernel.TerminateProcess(handle, 0)
                 kernel.CloseHandle(handle)
@@ -123,13 +125,52 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(len(self.starts()), 1)
         self.assertEqual([e['reason'] for e in self.events() if e['event'] == 'api_exit'], ['bind_occupied'])
 
-    def test_startup_code_three_backs_off_even_without_listener(self):
+    def test_startup_code_three_without_listener_uses_short_recovery(self):
         self.release_port()
         self.launch('-Watch', '-Mode', 'startupfail', '-Lifetime', .1, '-Conflict', 4, '-Recovery', .1)
         self.wait(lambda: any(e['event'] == 'api_exit' for e in self.events()))
-        time.sleep(.6)
-        self.assertEqual(len(self.starts()), 1)
-        self.assertEqual([e['reason'] for e in self.events() if e['event'] == 'api_exit'], ['startup_failure'])
+        self.wait(lambda: len(self.starts()) >= 2, timeout=2)
+        self.assertTrue(all(e['reason'] == 'startup_failure' for e in self.events() if e['event'] == 'api_exit'))
+
+    def assert_fixture_keeps_serving(self, proc):
+        self.wait(lambda: (self.root / 'fixture-pids').exists())
+        time.sleep(.5)  # Allow the supervisor to attempt the failing event write.
+        self.assertIsNone(proc.poll(), 'Log failure terminated supervisor')
+        with socket.create_connection(('127.0.0.1', self.port), timeout=1):
+            pass  # Only the isolated fixture port; proves the child remains listening.
+        candidate = self.launch('-Watch')
+        self.assertEqual(candidate.wait(timeout=5), 0)
+        self.assertIsNone(proc.poll())
+        self.assertEqual(len((self.root / 'fixture-pids').read_text().splitlines()), 1)
+
+    def test_unwritable_log_directory_does_not_stop_supervisor_or_api(self):
+        self.release_port()
+        (self.root / 'logs').write_text('file instead of directory')
+        proc = self.launch('-Watch')
+        self.assert_fixture_keeps_serving(proc)
+
+    def test_unwritable_event_file_does_not_stop_supervisor_or_api(self):
+        self.release_port()
+        (self.root / 'logs').mkdir()
+        proc = self.launch('-Watch', '-InitializeDelay', 1)
+        # Directory in place of this writer's event file makes AppendAllText fail.
+        (self.root / 'logs' / f'supervisor-{proc.pid}.jsonl').mkdir()
+        self.assert_fixture_keeps_serving(proc)
+
+    def test_rotation_failure_does_not_escape_logger(self):
+        command = (
+            "$ErrorActionPreference = 'Stop'; "
+            f". '{HERE.parent / 'Api-Supervisor.ps1'}'; "
+            f"$dir = '{self.root / 'logs'}'; [IO.Directory]::CreateDirectory($dir) | Out-Null; "
+            "$path = Join-Path $dir ('supervisor-' + $PID + '.jsonl'); "
+            "[IO.File]::WriteAllText($path, 'rotate'); "
+            "$locked = [IO.File]::Open($path, 'Open', 'ReadWrite', 'None'); "
+            "try { Write-ApiSupervisorEvent -Directory $dir -Event api_exit "
+            "-Reason normal_exit -MaxBytes 1 } finally { $locked.Dispose() }; "
+            "[IO.File]::WriteAllText((Join-Path $dir 'survived'), 'yes')"
+        )
+        subprocess.run(['powershell.exe', '-NoProfile', '-Command', command], check=True, capture_output=True)
+        self.assertEqual((self.root / 'logs' / 'survived').read_text(), 'yes')
 
     def test_rotation_and_negative_exit_code(self):
         command = (

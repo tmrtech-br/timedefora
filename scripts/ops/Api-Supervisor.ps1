@@ -21,23 +21,29 @@ function Test-ApiPortBusy {
 function Write-ApiSupervisorEvent {
     param([string]$Directory, [string]$Event, [string]$Reason, [int]$ChildId = 0,
         [Nullable[long]]$ExitCode = $null, [long]$MaxBytes = 1048576)
-    [IO.Directory]::CreateDirectory($Directory) | Out-Null
-    $path = Join-Path $Directory "supervisor-$PID.jsonl"
-    # One writer per PID, three bounded archives. Keep JSON free of exception messages.
-    if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -ge $MaxBytes) {
-        for ($i = 3; $i -ge 1; $i--) {
-            $source = if ($i -eq 1) { $path } else { "$path.$($i - 1)" }
-            if (Test-Path -LiteralPath $source) { Move-Item -LiteralPath $source -Destination "$path.$i" -Force }
+    try {
+        # Local to this function: catch cmdlet errors as well as IO exceptions.
+        $ErrorActionPreference = 'Stop'
+        [IO.Directory]::CreateDirectory($Directory) | Out-Null
+        $path = Join-Path $Directory "supervisor-$PID.jsonl"
+        # One writer per PID, three bounded archives. Keep JSON free of exception messages.
+        if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -ge $MaxBytes) {
+            for ($i = 3; $i -ge 1; $i--) {
+                $source = if ($i -eq 1) { $path } else { "$path.$($i - 1)" }
+                if (Test-Path -LiteralPath $source) { Move-Item -LiteralPath $source -Destination "$path.$i" -Force }
+            }
         }
+        $hex = if ($null -eq $ExitCode) { $null } else {
+            '0x{0:X8}' -f ([long]$ExitCode -band 4294967295L)
+        }
+        $row = [ordered]@{ utc = [DateTime]::UtcNow.ToString('o'); event = $Event;
+            supervisor_pid = $PID; api_pid = $ChildId; parent_pid = $PID;
+            exit_decimal = $ExitCode; exit_hex = $hex; reason = $Reason }
+        [IO.File]::AppendAllText($path, (($row | ConvertTo-Json -Compress) + [Environment]::NewLine),
+            [Text.UTF8Encoding]::new($false))
+    } catch {
+        # Event delivery is best-effort. Never recurse, retry, or log exception text.
     }
-    $hex = if ($null -eq $ExitCode) { $null } else {
-        '0x{0:X8}' -f ([long]$ExitCode -band 4294967295L)
-    }
-    $row = [ordered]@{ utc = [DateTime]::UtcNow.ToString('o'); event = $Event;
-        supervisor_pid = $PID; api_pid = $ChildId; parent_pid = $PID;
-        exit_decimal = $ExitCode; exit_hex = $hex; reason = $Reason }
-    [IO.File]::AppendAllText($path, (($row | ConvertTo-Json -Compress) + [Environment]::NewLine),
-        [Text.UTF8Encoding]::new($false))
 }
 
 function Invoke-ApiSupervisor {
@@ -125,9 +131,8 @@ function Invoke-ApiSupervisor {
             $state.api_pid = 0; $state.child_ticks = 0
             [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Compress))
             if ($replacing -or -not $Watch) { return }
-            # Uvicorn exits 3 on bind/startup failure. Even when the conflicting
-            # listener has already disappeared, never retry this at the fast rate.
-            $delay = if ($code -eq 3) { $ConflictSeconds } else { $RecoverySeconds }
+            # Only a confirmed listener conflict justifies the longer delay.
+            $delay = if ($reason -eq 'bind_occupied') { $ConflictSeconds } else { $RecoverySeconds }
             # Keep ownership through the entire recovery wait.
             Start-Sleep -Milliseconds ([int]($delay * 1000))
         } while ($Watch)

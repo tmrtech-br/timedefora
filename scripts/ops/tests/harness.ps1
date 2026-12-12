@@ -14,5 +14,8 @@ Invoke-ApiSupervisor -Port $Port -MutexName "Local\Timedefora.Test.$([IO.Path]::
     } -StartChild {
         [IO.File]::WriteAllText((Join-Path $Root 'starting'), 'starting')
         if ($StartDelay) { Start-Sleep -Milliseconds ([int]($StartDelay * 1000)) }
-        Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $PSScriptRoot 'child.py')`"", $Port, $Mode, $Lifetime -NoNewWindow -PassThru
+        $fixture = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $PSScriptRoot 'child.py')`"", $Port, $Mode, $Lifetime -NoNewWindow -PassThru
+        # Independent fixture inventory: cleanup also works when event logging fails.
+        [IO.File]::AppendAllText((Join-Path $Root 'fixture-pids'), "$($fixture.Id)`n")
+        $fixture
     }
