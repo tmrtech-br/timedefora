@@ -1,0 +1,557 @@
+{
+  "schema_version": 1,
+  "card": 274,
+  "trello_url": "https://trello.com/c/CNnDWDAB",
+  "generated_at_utc": "2026-12-12T01:35:21Z",
+  "disclaimer": "Validação automatizada de QA isolado (offline/unitário e, quando o host estiver livre, loopback local aiortc sem STUN externo). NÃO substitui nem aprova bancada física de 5 consoles PS5 reais nem janelas prolongadas de 30min, 2h e 4h, que permanecem BLOQUEADAS até autorização e hardware.",
+  "host_metadata": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.13.5",
+    "cpu_logical_cores": 8,
+    "ram_total_mib": 16215.1,
+    "nvidia_smi_snapshot": {
+      "gpu_util_pct": 0.0,
+      "vram_util_pct": 0.0,
+      "vram_used_mib": 0.0,
+      "vram_total_mib": 4096.0,
+      "nvenc_sessions": 0,
+      "nvenc_avg_fps": 0.0,
+      "nvenc_avg_latency_us": 0.0
+    }
+  },
+  "hardware_validated": false,
+  "long_windows_validated": false,
+  "automated_scenarios_passed": true,
+  "scenarios": {
+    "five_session_rotation": {
+      "scenario": "five_session_rotation",
+      "mode": "offline_local_aiortc_cpu",
+      "status": "PASSED (3 ciclos sinteticos em loopback, sem PS5 fisico)",
+      "result_qualifier": "3 ciclos sinteticos em loopback, sem PS5 fisico",
+      "num_sessions": 5,
+      "cycles": 3,
+      "sessions_opened_total": 18,
+      "reconnects_completed": 3,
+      "passed": true,
+      "violations": [],
+      "reference_cycle_observation": {
+        "senders_retained_before_gc_cumulative": 18,
+        "senders_alive_after_final_gc": 0,
+        "encoders_retained_before_gc_cumulative": 0,
+        "note": "Ciclo de referência forte em observe_sender/observe_network (media_telemetry.py:182,412) retém RTCRtpSender até ciclo de GC geracional; liberado após gc.collect()."
+      },
+      "recovery": {
+        "passed": true,
+        "violations": [],
+        "cycles_evaluated": 3,
+        "baseline": {
+          "label": "baseline",
+          "ts_monotonic": 45847.556,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 36,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 326,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 103.9,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        "final": {
+          "label": "cycle_3_post_close_after_gc",
+          "ts_monotonic": 45849.2419,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 36,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 326,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 111.34,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        "deltas": {
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks": 0,
+          "threads_python": 0,
+          "threads_os": 0,
+          "open_sockets_inet": 0,
+          "process_handles_or_fds": 0,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 7.44,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        "trends": {
+          "rss_slope_mb_per_cycle": 2.426,
+          "tasks_per_cycle": [
+            3,
+            3,
+            3
+          ],
+          "threads_python_per_cycle": [
+            13,
+            13,
+            13
+          ],
+          "peers_closing_per_cycle": [
+            0,
+            0,
+            0
+          ],
+          "encoders_alive_per_cycle": [
+            0,
+            0,
+            0
+          ],
+          "rss_mb_per_cycle": [
+            111.14,
+            113.08,
+            111.34
+          ]
+        }
+      },
+      "peak_snapshots": [
+        {
+          "label": "cycle_1_peak_active",
+          "ts_monotonic": 45847.9661,
+          "peers_active": 5,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 67,
+          "threads_python": 21,
+          "threads_os": 140,
+          "open_sockets_inet": 24,
+          "process_handles_or_fds": 474,
+          "buffers_pending_frames": 11,
+          "encoder_instances_alive": 0,
+          "rss_mb": 146.23,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        {
+          "label": "cycle_2_peak_active",
+          "ts_monotonic": 45848.5607,
+          "peers_active": 5,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 67,
+          "threads_python": 21,
+          "threads_os": 140,
+          "open_sockets_inet": 24,
+          "process_handles_or_fds": 474,
+          "buffers_pending_frames": 11,
+          "encoder_instances_alive": 0,
+          "rss_mb": 147.54,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        {
+          "label": "cycle_3_peak_active",
+          "ts_monotonic": 45849.0942,
+          "peers_active": 5,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 66,
+          "threads_python": 21,
+          "threads_os": 140,
+          "open_sockets_inet": 24,
+          "process_handles_or_fds": 474,
+          "buffers_pending_frames": 11,
+          "encoder_instances_alive": 0,
+          "rss_mb": 148.57,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        }
+      ],
+      "post_cycle_before_gc": [
+        {
+          "label": "cycle_1_post_close_before_gc",
+          "ts_monotonic": 45848.076,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 76,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 366,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 119.88,
+          "vram_used_mib": null,
+          "nvenc_sessions": null,
+          "senders_alive_before_gc": 6
+        },
+        {
+          "label": "cycle_2_post_close_before_gc",
+          "ts_monotonic": 45848.6664,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 76,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 366,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 123.49,
+          "vram_used_mib": null,
+          "nvenc_sessions": null,
+          "senders_alive_before_gc": 6
+        },
+        {
+          "label": "cycle_3_post_close_before_gc",
+          "ts_monotonic": 45849.2075,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 76,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 366,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 121.1,
+          "vram_used_mib": null,
+          "nvenc_sessions": null,
+          "senders_alive_before_gc": 6
+        }
+      ],
+      "post_cycle_after_gc": [
+        {
+          "label": "cycle_1_post_close_after_gc",
+          "ts_monotonic": 45848.1092,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 36,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 326,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 111.14,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        {
+          "label": "cycle_2_post_close_after_gc",
+          "ts_monotonic": 45848.7009,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 36,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 326,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 113.08,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        },
+        {
+          "label": "cycle_3_post_close_after_gc",
+          "ts_monotonic": 45849.2419,
+          "peers_active": 0,
+          "peers_closing": 0,
+          "asyncio_tasks_total": 3,
+          "threads_python": 13,
+          "threads_os": 36,
+          "open_sockets_inet": 4,
+          "process_handles_or_fds": 326,
+          "buffers_pending_frames": 0,
+          "encoder_instances_alive": 0,
+          "rss_mb": 111.34,
+          "vram_used_mib": null,
+          "nvenc_sessions": null
+        }
+      ]
+    },
+    "stuck_close_failure": {
+      "scenario": "stuck_close_failure",
+      "passed": true,
+      "real_defects_confirmed": [
+        "agent/consoleagent/webrtc.py:839-858"
+      ],
+      "cases": {
+        "b2_stuck_close_preserves_reference": {
+          "passed": true,
+          "confirm_closed_raised": true,
+          "reference_retained_in_closing": true,
+          "peers_closing_count": 1,
+          "leak_detector_flagged_violation": true,
+          "violations_detected": [
+            "peers_closing retidos em _closing (1 > 0)."
+          ]
+        },
+        "b3_cached_failed_disposal_defect_repro": {
+          "defect_reproduced": true,
+          "location": "agent/consoleagent/webrtc.py:839-858",
+          "retry_raised": true,
+          "retry_error": "RuntimeError: Falha ao descartar transportes WebRTC.",
+          "dispose_calls_before_retry": 2,
+          "dispose_calls_after_retry": 2,
+          "still_stuck_in_closing": true,
+          "summary": "Defeito real confirmado em WebRtcHub._close_peer (webrtc.py:839-858): transport_disposal falho fica em cache sem checar disposal.done(); retry em confirm_closed() nunca reexecuta dispose() nem observa peer_close_task concluído."
+        },
+        "b4_dispose_succeeds_while_peer_close_dangling": {
+          "passed": true,
+          "closing_cleared_after_dispose": true,
+          "listeners_removed": true,
+          "peer_close_task_still_pending_after_confirm_closed": true,
+          "location": "agent/consoleagent/webrtc.py:849-895"
+        },
+        "b5_stuck_control_stop_preserves_peer": {
+          "passed": true,
+          "timeout_raised": true,
+          "peer_preserved_in_peers": true
+        },
+        "b6_link_stop_preserves_device_and_connection_on_failure": {
+          "passed": true,
+          "direct_link_raised_link_error": true,
+          "direct_link_device_preserved": true,
+          "psn_link_raised_link_error": true,
+          "psn_link_connection_preserved": true
+        }
+      }
+    },
+    "five_session_audio_privacy_isolation": {
+      "scenario": "five_session_audio_privacy_isolation",
+      "num_sessions": 5,
+      "passed": true,
+      "cross_talk_violations": [],
+      "per_session": [
+        {
+          "console_id": "console-ps5-01",
+          "expected_freq_hz": 500.0,
+          "observed_dominant_freq_hz": 500.0,
+          "rms": 8485.15,
+          "max_crosstalk_ratio": 0.0,
+          "isolated": true
+        },
+        {
+          "console_id": "console-ps5-02",
+          "expected_freq_hz": 1100.0,
+          "observed_dominant_freq_hz": 1100.0,
+          "rms": 8485.28,
+          "max_crosstalk_ratio": 3e-06,
+          "isolated": true
+        },
+        {
+          "console_id": "console-ps5-03",
+          "expected_freq_hz": 1700.0,
+          "observed_dominant_freq_hz": 1700.0,
+          "rms": 8485.28,
+          "max_crosstalk_ratio": 2e-06,
+          "isolated": true
+        },
+        {
+          "console_id": "console-ps5-04",
+          "expected_freq_hz": 2300.0,
+          "observed_dominant_freq_hz": 2300.0,
+          "rms": 8485.28,
+          "max_crosstalk_ratio": 5e-06,
+          "isolated": true
+        },
+        {
+          "console_id": "console-ps5-05",
+          "expected_freq_hz": 2900.0,
+          "observed_dominant_freq_hz": 2900.0,
+          "rms": 8485.28,
+          "max_crosstalk_ratio": 2e-06,
+          "isolated": true
+        }
+      ],
+      "revocation_guard": {
+        "audio_track_blocked_on_revoke": true,
+        "rtp_transport_blocked_on_revoke": true,
+        "packets_sent_after_revoke": 0
+      },
+      "rotation_zero_bleed": {
+        "passed": true,
+        "player2_initial_rms": 0.0
+      },
+      "multi_console_fallback_risk": {
+        "risk_confirmed": true,
+        "location": "agent/consoleagent/webrtc.py:755-764,348-350",
+        "chiaki_audio_track_is_none": true,
+        "direct_without_receiver_audio_track_is_none": true,
+        "summary": "Em webrtc.py:756 (`a = link.audio_track() or make_audio_track()`), quando link.audio_track() retorna None (ChiakiLink ou DirectLink sem receiver), ocorre fallback para LoopbackAudioTrack (saída global do PC via soundcard), violando isolamento de áudio em host com 5 consoles."
+      }
+    },
+    "controlled_loopback_5sessions": {
+      "scenario": "controlled_loopback_5sessions",
+      "status": "BLOCKED",
+      "passed": null,
+      "blocked_reason": "[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=<anonimizado>, name='python.exe'). Aborte para proteger jogadores.",
+      "disclaimer": "Validação automatizada de QA isolado (offline/unitário e, quando o host estiver livre, loopback local aiortc sem STUN externo). NÃO substitui nem aprova bancada física de 5 consoles PS5 reais nem janelas prolongadas de 30min, 2h e 4h, que permanecem BLOQUEADAS até autorização e hardware.",
+      "gpu_load_executed": false
+    }
+  },
+  "consoleagent_readonly_audit": {
+    "product_code_modified": false,
+    "findings_count": 5,
+    "findings": [
+      {
+        "id": "STAB-274-01",
+        "severity": "ALTO",
+        "category": "privacidade_isolamento_audio",
+        "related": [
+          "AUD-023",
+          "5-sessoes-ps5"
+        ],
+        "files": [
+          "agent/consoleagent/webrtc.py:755-764",
+          "agent/consoleagent/webrtc.py:320-386",
+          "agent/consoleagent/links.py:142-143",
+          "agent/consoleagent/links.py:730-731"
+        ],
+        "title": "Fallback silencioso para LoopbackAudioTrack (saída global do PC) quando link.audio_track() retorna None",
+        "evidence": "Em webrtc.py:756 (`a = link.audio_track() or make_audio_track()`), se `link` for `ChiakiLink` (links.py:142-143 sempre retorna None) ou `DirectLink`/`PsnLink` momentaneamente sem `self.receiver` (links.py:730-731), o agente abre `sc.default_speaker()` com `include_loopback=True` (webrtc.py:348-350), capturando TODO o áudio do Windows e violando isolamento entre 5 jogadores. Além disso, `LoopbackAudioTrack` cria thread daemon `audio-loopback` sem referência/join (webrtc.py:341), chama `CoInitializeEx` sem `CoUninitialize` (webrtc.py:347) e não verifica `readyState != 'live'` em `recv()`.",
+        "recommendation": "Encaminhar ao Codex: proibir fallback para `make_audio_track()` em modo multi-console/DirectLink/PsnLink (falhar fechado sem áudio ou exigir trilha dedicada por console), adicionar `CoUninitialize()` em `finally`, armazenar/fazer join da thread e checar `readyState != 'live'` em `LoopbackAudioTrack.recv()` e `ReceiverAudioTrack.recv()` (links.py:1353-1382)."
+      },
+      {
+        "id": "STAB-274-02",
+        "severity": "ALTO",
+        "category": "recuperacao_fechamento_travado",
+        "related": [
+          "BUG-0088",
+          "BUG-0107"
+        ],
+        "files": [
+          "agent/consoleagent/webrtc.py:836-862",
+          "agent/consoleagent/webrtc.py:885-912",
+          "agent/consoleagent/webrtc.py:815-822"
+        ],
+        "title": "Task falha de transport_disposal (e control_stop_task) fica em cache permanente impedindo retry em confirm_closed()",
+        "evidence": "Em `WebRtcHub._close_peer()` (webrtc.py:839-858), quando `pc.close()` estoura o timeout de 5s, `entry['transport_disposal'] = asyncio.create_task(dispose())` é salvo. Se `dispose()` falhar (ex.: erro transitório em `transport.stop()` ou ausência de transportes), `entry` é preservado em `self._closing[console_id]` (webrtc.py:888-895), mas no retry de `confirm_closed()` (webrtc.py:911) a linha 840 checa apenas `if disposal is None:` (sem `or disposal.done()`). O retry apenas reaguarda a Task já falha e relança a mesma exceção para sempre, mesmo que o transporte se recupere ou `peer_close_task` conclua. O mesmo padrão existe em `control_stop_task` (webrtc.py:815-822). Além disso, se `dispose()` sucede enquanto `peer_close_task` continua preso, `entry` é removido de `_closing` (webrtc.py:891-895) deixando `peer_close_task` pendente em background segurando referência forte a `pc`.",
+        "recommendation": "Encaminhar ao Codex: recriar `transport_disposal` (e `control_stop_task`) quando `task.done()` com exceção ou verificar primeiro se `peer_task.done()` concluiu com sucesso; rastrear `peer_close_task` pendentes em métrica dedicada até a conclusão."
+      },
+      {
+        "id": "STAB-274-03",
+        "severity": "BAIXO/MEDIO",
+        "category": "ciclo_referencia_sender",
+        "related": [
+          "AUD-023",
+          "Card #264"
+        ],
+        "files": [
+          "agent/consoleagent/media_telemetry.py:182",
+          "agent/consoleagent/media_telemetry.py:412",
+          "agent/consoleagent/webrtc.py:416",
+          "agent/consoleagent/webrtc.py:456-457",
+          "agent/consoleagent/webrtc.py:804-897"
+        ],
+        "title": "Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender até GC cíclico (NVENC não evidenciado)",
+        "evidence": "`observe_sender` (media_telemetry.py:412) e `observe_network` (media_telemetry.py:182) atribuem closures que capturam `sender` diretamente em `sender._next_encoded_frame` e `sender._handle_rtcp_packet` (idem `attach_fps_adapter` em webrtc.py:416 e `connect_passthrough_feedback` em webrtc.py:456-457), criando ciclo `sender <-> closure` coletado apenas pelo GC geracional (`senders_retained_before_gc_cumulative=18`, `senders_alive_after_final_gc=0`). Ressalva metodológica: no `aiortc 1.17.0`, `RTCRtpSender` limpa `self.__encoder = None` ao término da task RTP (`aiortc/rtcrtpsender.py:593-594`) e `encoder_instances_alive=0` em todos os ciclos; portanto, retenção de NVENC/VRAM/`av.CodecContext` NÃO foi evidenciada neste cenário sintético CPU e exige medição direta com `h264_nvenc` real em host livre.",
+        "recommendation": "Encaminhar ao Codex: usar `weakref.ref(sender)` ou limpar hooks monkeypatched (`_next_encoded_frame`, `_handle_rtcp_packet`, `_send_rtp`) em `WebRtcHub._close_peer()` para liberar objetos `RTCRtpSender` sem depender de GC cíclico; medir separadamente liberação de `h264_nvenc` real quando houver janela autorizada em host livre."
+      },
+      {
+        "id": "STAB-274-04",
+        "severity": "MEDIO",
+        "category": "vazamento_thread_event_loop",
+        "related": [
+          "AUD-023"
+        ],
+        "files": [
+          "agent/consoleagent/links.py:353-358",
+          "agent/consoleagent/links.py:610-626",
+          "agent/consoleagent/links.py:989-1000",
+          "agent/consoleagent/server.py:133-167"
+        ],
+        "title": "DirectLink.stop()/PsnLink.stop() não encerram event loop nem thread daemon 'remoteplay-loop' ao trocar método do console",
+        "evidence": "`DirectLink._ensure_loop()` (links.py:353-358) cria `asyncio.new_event_loop()` e thread daemon `remoteplay-loop`. Nem `DirectLink.stop()` (links.py:610-626) nem `PsnLink.stop()` (links.py:989-1000) param o loop ou fazem `join()` da thread. Quando `server.py:133-167` troca o método de um console (`direct`/`psn`/`chiaki`) e substitui `runtimes[console_id]`, o loop anterior, sua thread e o par de sockets internos do selector permanecem abertos até o término do processo.",
+        "recommendation": "Encaminhar ao Codex: adicionar método explícito `close_loop()` chamado em `server.py:138-167` ao substituir um `ConsoleRuntime`, parando `self._loop` (`call_soon_threadsafe(loop.stop)`), fechando-o e fazendo `join()`."
+      },
+      {
+        "id": "STAB-274-05",
+        "severity": "BAIXO",
+        "category": "higiene_tasks_timers_dicionarios",
+        "related": [
+          "BUG-0107"
+        ],
+        "files": [
+          "agent/consoleagent/webrtc.py:611-613",
+          "agent/consoleagent/runtime.py:879-895",
+          "agent/consoleagent/webrtc.py:543",
+          "agent/consoleagent/server.py:71-79"
+        ],
+        "title": "Task fire-and-forget no fechamento de DataChannel, timers empilháveis em retry ocioso e mapas sem poda",
+        "evidence": "`_control_closed` (webrtc.py:611-613) cria `asyncio.create_task(entry['control'].stop())` sem referência ou callback de exceção; `_schedule_idle_release` (runtime.py:879-895) cria novo `threading.Timer(15.0, ...)` sem cancelar timer anterior em falhas repetidas de `disconnect_if_idle`; `_negotiating` (webrtc.py:543) e `runtimes`/`kinds`/`lease_commands` (server.py:71-79) nunca removem chaves obsoletas (estável para 5 consoles fixos, mas cresce se houver IDs efêmeros).",
+        "recommendation": "Encaminhar ao Codex: guardar referência + done callback da task em `_control_closed`, deduplicar/cancelar timer anterior em `_schedule_idle_release` e manter poda defensiva caso consoles sejam removidos."
+      }
+    ],
+    "verified_protections": [
+      {
+        "area": "Retenção fail-closed em falha de stop de link",
+        "location": "agent/consoleagent/links.py:610-625, 989-1000",
+        "detail": "`DirectLink.stop()` e `PsnLink.stop()` preservam `self.device` e `self._connection` quando `_shutdown_device`/`_stop_remote` falham ou expiram, levantando `LinkError`."
+      },
+      {
+        "area": "Retenção de peer em `_closing` e `peers` em falhas iniciais",
+        "location": "agent/consoleagent/webrtc.py:815-822, 888-895",
+        "detail": "`WebRtcHub.close()` mantém o peer em `self.peers` se `control_stop_task` expirar e mantém `entry` em `self._closing` se `close`/`dispose` falharem."
+      },
+      {
+        "area": "Revogação imediata de vídeo, áudio e RTP/NACK",
+        "location": "agent/consoleagent/webrtc.py:69-107",
+        "detail": "`guard_track` e `guard_transport` cortam `recv()` e `_send_rtp()` (inclusive retransmissões NACK) assim que `media_allowed()` retorna `False`."
+      },
+      {
+        "area": "Buffers de áudio e histórico de sessões limitados",
+        "location": "agent/consoleagent/links.py:1168-1326; agent/consoleagent/runtime.py:372,1914-1915",
+        "detail": "`FrameReceiver` limita áudio em `deque(maxlen=50)` e teto de 120 ms (trim para 20 ms); `_retired_sessions` tem teto de 2048 e `_console_error_outages` de 100."
+      }
+    ]
+  },
+  "long_and_hardware_stages": [
+    {
+      "stage": "30min",
+      "duration_s": 1800,
+      "sessions": 5,
+      "status": "BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA",
+      "approved": false,
+      "mock_approved": false,
+      "required_gate": "PERF_QA_OPT_IN=1 + PERF_STABILITY_LONG_AUTH=30m (ou 1) + host livre sem ConsoleAgent",
+      "reason": "Janela contínua de 30 minutos com 5 sessões reais/dedicadas não autorizada neste ciclo e bloqueada enquanto o guarda fail-closed detectar processo compatível com ConsoleAgent no host (inferência por nome/cmdline)."
+    },
+    {
+      "stage": "2h",
+      "duration_s": 7200,
+      "sessions": 5,
+      "status": "BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA",
+      "approved": false,
+      "mock_approved": false,
+      "required_gate": "PERF_QA_OPT_IN=1 + PERF_STABILITY_LONG_AUTH=2h (ou 1) + host livre sem ConsoleAgent",
+      "reason": "Janela prolongada de 2 horas para detecção de drift lento de RAM/VRAM/handles/FDs pendente de janela dedicada autorizada pelo owner."
+    },
+    {
+      "stage": "4h",
+      "duration_s": 14400,
+      "sessions": 5,
+      "status": "BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA",
+      "approved": false,
+      "mock_approved": false,
+      "required_gate": "PERF_QA_OPT_IN=1 + PERF_STABILITY_LONG_AUTH=4h (ou 1) + host livre sem ConsoleAgent",
+      "reason": "Janela de resistência estendida de 4 horas pendente de janela dedicada e autorização do owner."
+    },
+    {
+      "stage": "bancada_fisica_5_ps5",
+      "duration_s": null,
+      "sessions": 5,
+      "status": "BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA",
+      "approved": false,
+      "mock_approved": false,
+      "required_gate": "PERF_QA_OPT_IN=1 + PERF_STABILITY_LONG_AUTH=1 + PERF_STABILITY_PHYSICAL_BENCH_AUTH=1 + 5 consoles PS5 físicos em bancada autorizada pelo owner",
+      "reason": "Proibido usar rede de clientes ou hardware físico sem autorização expressa; testes offline/loopback nunca substituem nem aprovam validação física de 5 PS5."
+    }
+  ],
+  "trello_comment_ready": "**Card #274 — QA Estabilidade Prolongada e Recuperação de Recursos (5 Sessões PS5)**\n\n**1. Escopo executado (QA isolado, sem produção e sem PS5 físico):**\n- Rotação 5 sessões (3 ciclos × 5 sessões + 3 reconexões mid-session, `iceServers=[]`, CPU `libx264` 0 GPU): **PASSOU (3 ciclos sinteticos em loopback, sem PS5 fisico)** (pós-GC: peers=0, `_closing`=0, delta tasks=0, delta threads Python=0, buffers=0, encoders=0, delta RSS=+7.44 MB, slope=+2.426 MB/ciclo).\n- Falha de fechamento (`close` travado / timeout): **PASSOU (detecção + retenção confirmadas)** — referências ativas preservadas em `_closing`, `peers`, `DirectLink.device` e `PsnLink._connection`; defeito real reproduzido em `agent/consoleagent/webrtc.py:839-858`.\n- Isolamento de privacidade e áudio (5 sessões simultâneas + revogação + rotação): **PASSOU** (0 cross-talk espectral entre 5 trilhas `ReceiverAudioTrack`, corte imediato em `guard_track`/`guard_transport`, 0 vazamento pós-rotação).\n- Loopback controlado com guarda de host (`assert_host_ready_for_benchmark`): **BLOCKED** — `[BLOQUEADO POR SEGURANÇA] Processo ativo de console/ConsoleAgent detectado no host (pid=<anonimizado>, name='python.exe'). Aborte para proteger jogadores.` (correto: guarda fail-closed detectou processo compatível com `ConsoleAgent` por nome/cmdline no host; carga GPU/pesada não disparada).\n\n**2. Achados da auditoria somente leitura em `agent/consoleagent/` (para encaminhar ao Codex — produto não alterado):**\n- **[ALTO] STAB-274-01** (`agent/consoleagent/webrtc.py:755-764`, `agent/consoleagent/webrtc.py:320-386`): Fallback silencioso para LoopbackAudioTrack (saída global do PC) quando link.audio_track() retorna None.\n- **[ALTO] STAB-274-02** (`agent/consoleagent/webrtc.py:836-862`, `agent/consoleagent/webrtc.py:885-912`): Task falha de transport_disposal (e control_stop_task) fica em cache permanente impedindo retry em confirm_closed().\n- **[BAIXO/MEDIO] STAB-274-03** (`agent/consoleagent/media_telemetry.py:182`, `agent/consoleagent/media_telemetry.py:412`): Ciclo de referência forte em observe_sender/observe_network retém RTCRtpSender até GC cíclico (NVENC não evidenciado).\n- **[MEDIO] STAB-274-04** (`agent/consoleagent/links.py:353-358`, `agent/consoleagent/links.py:610-626`): DirectLink.stop()/PsnLink.stop() não encerram event loop nem thread daemon 'remoteplay-loop' ao trocar método do console.\n- **[BAIXO] STAB-274-05** (`agent/consoleagent/webrtc.py:611-613`, `agent/consoleagent/runtime.py:879-895`): Task fire-and-forget no fechamento de DataChannel, timers empilháveis em retry ocioso e mapas sem poda.\n\n**3. Etapas BLOQUEADAS / PENDENTES (nunca aprovadas por mock — card não validado em hardware físico nem janelas longas):**\n- `30min`, `2h`, `4h` (gate `PERF_STABILITY_LONG_AUTH`) e **bancada física com 5 PS5 reais** (`PERF_STABILITY_PHYSICAL_BENCH_AUTH`): **BLOQUEADO / PENDENTE DE HARDWARE E JANELA AUTORIZADA** (`approved=False`, `mock_approved=False`).\n\nRelatório completo: `tests/performance/reports/RELATORIO_ESTABILIDADE_5_SESSOES.md` e `agent_stability_5sessions.json`.",
+  "report_violations": []
+}
