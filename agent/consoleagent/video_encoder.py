@@ -21,6 +21,7 @@ def nvenc_level(width, height, fps, bitrate):
     macroblocks = ((width + 15) // 16) * ((height + 15) // 16)
     for level, max_frame, max_second, max_bitrate in (
         ('3.1', 3600, 108000, 14_000_000),
+        ('3.2', 5120, 216000, 20_000_000),
         ('4.0', 8192, 245760, 20_000_000),
         ('4.1', 8192, 245760, 50_000_000),
         ('4.2', 8704, 522240, 50_000_000),

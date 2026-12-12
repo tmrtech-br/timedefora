@@ -20,6 +20,16 @@ Teste `test_nvenc_1080p60_disabled_until_sdp_and_receiver_validation`: vermelho
 antes do bloqueio (não lançava), verde depois; nenhum contexto GPU aberto.
 As seções abaixo descrevem a rodada original e seus dados de enumeração.
 
+## Revisão R2 — preservação de 720p60
+
+Restaurado level 3.2 para 720p60 (inclusive orientação portrait equivalente),
+com limites de 5120 macroblocos/quadro, 216000/s e 20 Mbps Baseline.
+720p30 continua 3.1 e 1080p30 continua 4.0 no bitrate padrão.
+A decisão anterior de usar 4.0 em 720p60 fica rejeitada nesta rodada: não há
+ganho demonstrado nem validação real para justificar a mudança.
+Não foi adicionado opt-in para subir esse level. Testes de contexto 720p60
+landscape/portrait falharam antes da restauração e passaram após ela.
+
 ## Fatos observados
 
 - `HardwareH264._open_hardware` escolhia level somente por FPS: 3.1/3.2.

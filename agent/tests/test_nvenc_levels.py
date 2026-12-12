@@ -8,9 +8,9 @@ from consoleagent import video_encoder as ve
 
 
 @pytest.mark.parametrize('width,height,fps,level', [
-    (1280, 720, 30, '3.1'), (1280, 720, 60, '4.0'),
+    (1280, 720, 30, '3.1'), (1280, 720, 60, '3.2'),
     (1920, 1080, 30, '4.0'),
-    (720, 1280, 60, '4.0'),
+    (720, 1280, 60, '3.2'),
 ])
 def test_nvenc_level_matches_frame_limits(monkeypatch, width, height, fps, level):
     context = SimpleNamespace(open=Mock())
