@@ -580,6 +580,238 @@ def test_r1_host_guard_blocks_active_consoleagent_or_chiaki(proc_entry: dict[str
 
 
 @pytest.mark.parametrize(
+    "proc_entry,expected_match",
+    [
+        (
+            {
+                "pid": 601,
+                "ppid": 1,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "consoleagent", "--config", "C:\\worktrees\\streaming_lab\\config.json"],
+            },
+            "ConsoleAgent/Chiaki",
+        ),
+        (
+            {
+                "pid": 602,
+                "ppid": 1,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "consoleagent.server", "--workdir", "C:\\tmp\\pytest\\run"],
+            },
+            "ConsoleAgent/Chiaki",
+        ),
+        (
+            {
+                "pid": 603,
+                "ppid": 1,
+                "name": "powershell.exe",
+                "cmdline": ["powershell.exe", "-File", "C:\\pytest\\streaming_lab\\iniciar-agente.ps1"],
+            },
+            "ConsoleAgent/Chiaki",
+        ),
+        (
+            {
+                "pid": 604,
+                "ppid": 50,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "streaming_lab", "--baseline"],
+            },
+            "concorrente|Streaming Lab",
+        ),
+        (
+            {
+                "pid": 605,
+                "ppid": 1,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "tests\\performance\\streaming_lab\\runner.py", "--profile", "720p60"],
+            },
+            "concorrente|Streaming Lab",
+        ),
+        (
+            {
+                "pid": 606,
+                "ppid": 1,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "streaming_lab.runner"],
+            },
+            "concorrente|Streaming Lab",
+        ),
+    ],
+)
+def test_r1_host_guard_does_not_ignore_other_pid_with_pytest_or_streaming_lab_in_cmdline(
+    proc_entry: dict[str, Any],
+    expected_match: str,
+) -> None:
+    tree = [
+        {"pid": 10, "ppid": 1, "name": "powershell.exe", "cmdline": ["powershell.exe"]},
+        {"pid": 50, "ppid": 10, "name": "python.exe", "cmdline": ["python.exe", "-m", "pytest"]},
+        {"pid": 100, "ppid": 50, "name": "python.exe", "cmdline": ["python.exe", "-m", "pytest"]},
+        proc_entry,
+    ]
+    with pytest.raises(SafetyError, match=expected_match):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: tree,
+            current_pid=100,
+        )
+
+
+def test_r1_host_guard_excludes_only_self_pid_and_ancestors_in_process_tree() -> None:
+    ancestors_and_self = [
+        {
+            "pid": 10,
+            "ppid": 1,
+            "name": "powershell.exe",
+            "cmdline": ["powershell.exe", "-Command", "python -m streaming_lab --baseline; # consoleagent.server"],
+        },
+        {
+            "pid": 50,
+            "ppid": 10,
+            "name": "python.exe",
+            "cmdline": ["python.exe", "-m", "streaming_lab", "--baseline"],
+        },
+        {
+            "pid": 100,
+            "ppid": 50,
+            "name": "python.exe",
+            "cmdline": ["python.exe", "-m", "pytest", "-k", "consoleagent.server or iniciar-agente"],
+        },
+        {"pid": 700, "ppid": 1, "name": "explorer.exe", "cmdline": ["explorer.exe"]},
+    ]
+    snap = assert_host_ready_for_streaming_lab(
+        cpu_sampler=lambda: 15.0,
+        ram_sampler=lambda: 40.0,
+        gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+        nvidia_smi_available=lambda: True,
+        process_iter=lambda: ancestors_and_self,
+        current_pid=100,
+    )
+    assert snap["active_console_processes"] == []
+
+    # Cycle in ppid graph must terminate cleanly without hanging
+    cyclic = [
+        {"pid": 50, "ppid": 100, "name": "python.exe", "cmdline": ["python.exe", "-m", "streaming_lab"]},
+        {"pid": 100, "ppid": 50, "name": "python.exe", "cmdline": ["python.exe", "-m", "pytest"]},
+    ]
+    snap_cycle = assert_host_ready_for_streaming_lab(
+        cpu_sampler=lambda: 15.0,
+        ram_sampler=lambda: 40.0,
+        gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+        nvidia_smi_available=lambda: True,
+        process_iter=lambda: cyclic,
+        current_pid=100,
+    )
+    assert snap_cycle["active_console_processes"] == []
+
+    # Sibling sharing the exact same parent (ppid=50) must NOT be excluded
+    with_sibling_agent = [
+        *ancestors_and_self,
+        {
+            "pid": 101,
+            "ppid": 50,
+            "name": "python.exe",
+            "cmdline": ["python.exe", "-m", "consoleagent", "--tag", "pytest"],
+        },
+    ]
+    with pytest.raises(SafetyError, match="ConsoleAgent/Chiaki"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: with_sibling_agent,
+            current_pid=100,
+        )
+
+
+def test_r1_host_guard_os_process_tree_excludes_real_self_and_ancestors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psutil
+    from types import SimpleNamespace
+
+    self_pid = os.getpid()
+    parent_pid = self_pid + 10000
+    grandparent_pid = self_pid + 20000
+    other_pid = self_pid + 30000
+
+    class _FakeProc:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def parent(self) -> Any:
+            if self.pid == self_pid:
+                return _FakeProc(parent_pid)
+            if self.pid == parent_pid:
+                return _FakeProc(grandparent_pid)
+            if self.pid == grandparent_pid:
+                raise psutil.AccessDenied(self.pid)
+            return None
+
+    fake_entries = [
+        SimpleNamespace(
+            info={
+                "pid": grandparent_pid,
+                "ppid": 1,
+                "name": "powershell.exe",
+                "cmdline": ["powershell.exe", "-Command", "python -m streaming_lab --baseline"],
+            }
+        ),
+        SimpleNamespace(
+            info={
+                "pid": parent_pid,
+                "ppid": grandparent_pid,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "pytest", "-k", "consoleagent.server"],
+            }
+        ),
+        SimpleNamespace(
+            info={
+                "pid": self_pid,
+                "ppid": parent_pid,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "streaming_lab", "--profile", "720p60"],
+            }
+        ),
+    ]
+
+    monkeypatch.setattr(psutil, "Process", _FakeProc)
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: list(fake_entries))
+
+    snap = assert_host_ready_for_streaming_lab(
+        cpu_sampler=lambda: 15.0,
+        ram_sampler=lambda: 40.0,
+        gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+        nvidia_smi_available=lambda: True,
+    )
+    assert snap["active_console_processes"] == []
+
+    # Add an unrelated PID whose cmdline includes pytest/streaming_lab + consoleagent -> MUST block
+    fake_entries_with_other = [
+        *fake_entries,
+        SimpleNamespace(
+            info={
+                "pid": other_pid,
+                "ppid": parent_pid,
+                "name": "python.exe",
+                "cmdline": ["python.exe", "-m", "consoleagent", "--dir", "pytest/streaming_lab"],
+            }
+        ),
+    ]
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: list(fake_entries_with_other))
+    with pytest.raises(SafetyError, match="ConsoleAgent/Chiaki"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+            nvidia_smi_available=lambda: True,
+        )
+
+
+@pytest.mark.parametrize(
     "block_reason",
     [
         "[BLOQUEADO POR SEGURANÇA] Sessão NVENC ativa detectada no host (nvenc_sessions=1).",

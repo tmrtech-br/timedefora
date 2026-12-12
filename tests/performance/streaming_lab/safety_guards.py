@@ -41,6 +41,14 @@ ACTIVE_CONSOLE_CMDLINE_MARKERS = (
     "consoleagent\\__main__.py",
     "iniciar-agente",
 )
+ACTIVE_CONCURRENT_RUNNER_CMDLINE_MARKERS = (
+    "-m streaming_lab",
+    "streaming_lab.runner",
+    "streaming_lab/__main__.py",
+    "streaming_lab\\__main__.py",
+    "streaming_lab/runner.py",
+    "streaming_lab\\runner.py",
+)
 
 SUPPORTED_PROFILES: dict[str, tuple[int, int, int, int]] = {
     # profile_name: (width, height, fps, default_bitrate_kbps)
@@ -183,6 +191,65 @@ def _validate_preload_ceiling(name: str, val: float, absolute_cap: float) -> flo
     return float(val)
 
 
+def _collect_self_and_ancestor_pids(
+    self_pid: int,
+    proc_infos: Sequence[dict[str, Any]],
+    *,
+    use_os_tree: bool,
+    explicit_ancestors: Iterable[int] | None = None,
+) -> set[int]:
+    """Return {self_pid} union its ancestors in the process tree (no cmdline substring exclusion)."""
+    excluded: set[int] = {self_pid}
+    if explicit_ancestors is not None:
+        for apid in explicit_ancestors:
+            if isinstance(apid, int) and not isinstance(apid, bool) and apid > 0:
+                excluded.add(apid)
+        return excluded
+
+    if use_os_tree:
+        try:
+            cur_proc: psutil.Process | None = psutil.Process(self_pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            cur_proc = None
+        depth = 0
+        while cur_proc is not None and depth < 64:
+            depth += 1
+            try:
+                parent_proc = cur_proc.parent()
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                break
+            if parent_proc is None or parent_proc.pid in excluded:
+                break
+            excluded.add(parent_proc.pid)
+            cur_proc = parent_proc
+        return excluded
+
+    ppid_by_pid: dict[int, int] = {}
+    for info in proc_infos:
+        p = info.get("pid")
+        pp = info.get("ppid")
+        if (
+            isinstance(p, int)
+            and not isinstance(p, bool)
+            and isinstance(pp, int)
+            and not isinstance(pp, bool)
+            and pp > 0
+            and pp != p
+        ):
+            ppid_by_pid[p] = pp
+
+    cur = self_pid
+    depth = 0
+    while cur in ppid_by_pid and depth < 64:
+        depth += 1
+        parent_pid = ppid_by_pid[cur]
+        if parent_pid in excluded:
+            break
+        excluded.add(parent_pid)
+        cur = parent_pid
+    return excluded
+
+
 def assert_host_ready_for_streaming_lab(
     *,
     max_gpu_util_pct: float = DEFAULT_PRELOAD_MAX_GPU_UTIL_PCT,
@@ -194,6 +261,7 @@ def assert_host_ready_for_streaming_lab(
     ram_sampler: Callable[[], float] | None = None,
     process_iter: Callable[[], Iterable[Any]] | None = None,
     current_pid: int | None = None,
+    ancestor_pids: Iterable[int] | None = None,
 ) -> dict[str, Any]:
     """Fail-closed pre-run host guard: blocks active NVENC, high GPU/CPU/RAM, or active ConsoleAgent/Chiaki."""
     gpu_cap = _validate_preload_ceiling("max_gpu_util_pct", max_gpu_util_pct, ABSOLUTE_PRELOAD_MAX_GPU_UTIL_PCT)
@@ -317,19 +385,35 @@ def assert_host_ready_for_streaming_lab(
         )
 
     self_pid = os.getpid() if current_pid is None else current_pid
+    if isinstance(self_pid, bool) or not isinstance(self_pid, int) or self_pid <= 0:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] PID atual inválido ao inspecionar processos do host: {self_pid!r}."
+        )
     try:
-        procs = (
+        raw_procs = (
             process_iter()
             if process_iter is not None
-            else psutil.process_iter(["pid", "name", "cmdline"])
+            else psutil.process_iter(["pid", "ppid", "name", "cmdline"])
         )
-        for proc in procs:
+        proc_infos: list[dict[str, Any]] = []
+        for proc in raw_procs:
             try:
                 info = proc if isinstance(proc, dict) else proc.info
             except (psutil.NoSuchProcess, psutil.ZombieProcess):
                 continue
+            if isinstance(info, dict):
+                proc_infos.append(info)
+
+        excluded_pids = _collect_self_and_ancestor_pids(
+            self_pid,
+            proc_infos,
+            use_os_tree=(process_iter is None),
+            explicit_ancestors=ancestor_pids,
+        )
+
+        for info in proc_infos:
             pid = info.get("pid")
-            if pid == self_pid:
+            if isinstance(pid, int) and not isinstance(pid, bool) and pid in excluded_pids:
                 continue
             raw_name = str(info.get("name") or "").strip()
             stem = raw_name.lower()
@@ -339,16 +423,19 @@ def assert_host_ready_for_streaming_lab(
             if isinstance(raw_cmd, (list, tuple)):
                 cmdline_str = " ".join(str(part) for part in raw_cmd).lower()
             elif isinstance(raw_cmd, str):
-                cmdline_str = raw_cmd.lower()
+                cmdline_str = " ".join(raw_cmd.split()).lower()
             else:
                 cmdline_str = ""
             is_name_match = stem in ACTIVE_CONSOLE_PROCESS_NAMES
-            if not is_name_match and ("pytest" in cmdline_str or "streaming_lab" in cmdline_str):
-                continue
             if is_name_match or any(marker in cmdline_str for marker in ACTIVE_CONSOLE_CMDLINE_MARKERS):
                 raise SafetyError(
                     f"[BLOQUEADO POR SEGURANÇA] Processo ativo de ConsoleAgent/Chiaki detectado no host "
                     f"(pid={pid}, name={raw_name!r}). Aborte para proteger jogadores."
+                )
+            if any(marker in cmdline_str for marker in ACTIVE_CONCURRENT_RUNNER_CMDLINE_MARKERS):
+                raise SafetyError(
+                    f"[BLOQUEADO POR SEGURANÇA] Outro runner concorrente do Streaming Lab detectado no host "
+                    f"(pid={pid}, name={raw_name!r}). Aborte para evitar contenda de recursos."
                 )
     except SafetyError:
         raise
