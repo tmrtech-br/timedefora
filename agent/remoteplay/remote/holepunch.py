@@ -54,6 +54,7 @@ class PunchFailed(ConnectionError):
             return (f'Falha UDP de {channel}: todas as redes deste PC têm NAT simétrico (comum em Wi-Fi de hotel '
                     'ou operadora com CGNAT), então a conexão pela PSN não deve fechar. '
                     'Use outra rede (hotspot do celular ou outro Wi-Fi) ou a rota local. '
+                    'Só houve uma tentativa: se o console estava em repouso, tente novamente. '
                     'Se a rede estiver como Public, confira também o firewall do Windows para o agente.')
         detail = ('STUN indica NAT simétrico. ' if self.reason == 'symmetric_nat' else
                   'A oferta não contém candidatos UDP válidos. ' if self.reason == 'invalid_candidates' else '')

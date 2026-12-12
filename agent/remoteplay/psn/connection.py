@@ -64,6 +64,8 @@ async def _open_udp_path(client, token, peer, platform, notifications, offer, pr
                            PunchFailed(reason='symmetric_nat' if getattr(udp, 'nat_kind', None) == 'symmetric'
                                        else 'udp_blocked'))
                     exc.stage = stage
+                    # Só 'symmetric_nat' marca all_symmetric. 'udp_blocked' em rede simétrica mantém o fluxo
+                    # antigo (retentativas): direção segura, pois a ausência de resposta não prova o NAT.
                     if exc.reason == 'symmetric_nat' and all_networks_symmetric(networks):
                         exc.all_symmetric = True
                     if exc.reason != 'invalid_candidates' and index + 1 < len(networks):

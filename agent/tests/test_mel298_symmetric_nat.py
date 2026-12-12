@@ -108,43 +108,91 @@ def psn_target():
                   nickname='ps5', psn_account_id='acc')
 
 
-class SymLink:
-    kind = 'direct'
-    available = True
-    unavailable_reason = ''
-    running = False
-
-    def __init__(self, all_symmetric):
-        self.flag, self.starts = all_symmetric, 0
-
-    def stop(self):
-        pass
-
-    def log_tail(self):
-        return ''
-
-    def new_pad(self):
-        return type('Pad', (), {'reset': lambda s: None, 'close': lambda s: None})()
-
-    def start(self, t, sleep=None):
-        self.starts += 1
-        e = LinkError('falha')
-        e.all_symmetric = self.flag
-        e.retryable = not self.flag
-        raise e
+def _ps5_target():
+    t = psn_target()
+    t.platform = 'PS5'
+    return t
 
 
-def test_runtime_stops_after_first_attempt_when_all_symmetric():
-    link = SymLink(True)
+def _real_link(monkeypatch, error):
+    """PsnLink real: só a abertura remota é trocada; start() e a conversão de erro (links.py) são os reais."""
+    import remoteplay.psn.native as native
+    monkeypatch.setattr(native, 'validate_target', lambda t: None)
+    monkeypatch.setattr(links, '_rp', lambda: (None, None, object))
+    monkeypatch.setattr(links, '_make_receiver', lambda *a, **k: SimpleNamespace(close=lambda: None))
+    link = links.PsnLink(ps5_psn_native_enabled=True)
+    calls = []
+
+    async def fake_open(self, target):
+        calls.append(1)
+        raise error()
+
+    monkeypatch.setattr(links.PsnLink, '_open_owned', fake_open)
+    return link, calls
+
+
+@pytest.mark.parametrize('error, retryable, symmetric', [
+    (lambda: PunchFailed(reason='symmetric_nat', all_symmetric=True), False, True),
+    (lambda: PunchFailed(reason='symmetric_nat'), True, False),
+    (lambda: PunchFailed(reason='udp_blocked', all_symmetric=True), True, False),
+    (lambda: PunchFailed(reason='udp_blocked'), True, False),
+])
+def test_psnlink_start_sets_retryable_from_all_symmetric(monkeypatch, error, retryable, symmetric):
+    link, calls = _real_link(monkeypatch, error)
+    try:
+        with pytest.raises(LinkError) as raised:
+            link.start(_ps5_target(), lambda s: None)
+    finally:
+        link.stop()
+    assert raised.value.retryable is retryable and raised.value.all_symmetric is symmetric
+    assert 'outra rede' in str(raised.value) or not symmetric
+
+
+@pytest.mark.parametrize('error, starts', [
+    (lambda: PunchFailed(reason='symmetric_nat', all_symmetric=True), 1),
+    (lambda: PunchFailed(reason='symmetric_nat'), 3),
+    (lambda: PunchFailed(reason='udp_blocked'), 3),
+])
+def test_runtime_with_real_psnlink_retries_only_when_not_all_symmetric(monkeypatch, error, starts):
+    link, calls = _real_link(monkeypatch, error)
     rt = ConsoleRuntime(cfg(psn_connect_attempts=3), Deps(link=link, sleep=lambda s: None))
-    with pytest.raises(LinkError):
-        rt._bringup(psn_target(), Job('connect', None))
-    assert link.starts == 1
+    try:
+        with pytest.raises(LinkError):
+            rt._bringup(_ps5_target(), Job('connect', None))
+    finally:
+        link.stop()
+    assert len(calls) == starts
 
 
-def test_runtime_still_retries_when_not_all_symmetric():
-    link = SymLink(False)
-    rt = ConsoleRuntime(cfg(psn_connect_attempts=3), Deps(link=link, sleep=lambda s: None))
-    with pytest.raises(LinkError):
-        rt._bringup(psn_target(), Job('connect', None))
-    assert link.starts == 3
+def test_message_tells_user_to_retry_if_console_was_resting():
+    msg = PunchFailed(reason='symmetric_nat', all_symmetric=True).safe_message
+    assert 'tente novamente' in msg and 'repouso' in msg
+
+
+@pytest.mark.asyncio
+async def test_ps4_has_no_network_probe_warning_or_flag(monkeypatch):
+    progress = []
+
+    @asynccontextmanager
+    async def candidates(*args, **kwargs):
+        assert 'network' not in kwargs                       # PS4: networks=[None]
+        yield SimpleNamespace(nat_kind=None), {'connRequest': {}}
+
+    async def select(udp, *args):
+        raise PunchFailed(reason='symmetric_nat')
+
+    from remoteplay.psn import network
+
+    @asynccontextmanager
+    async def boom(**kwargs):
+        pytest.fail('PS4 não deve sondar redes')
+        yield
+
+    monkeypatch.setattr(network, 'open_networks', boom)
+    monkeypatch.setattr(connection, 'open_control_candidates', candidates)
+    monkeypatch.setattr(connection, 'select_control_candidate', select)
+    with pytest.raises(PunchFailed) as raised:
+        async with connection._open_udp_path(None, None, None, 'PS4', None, OFFER, lambda *a: progress.append(a)):
+            pass
+    assert not raised.value.all_symmetric
+    assert not any(p[0] in ('network_symmetric', 'network_probe') for p in progress)
