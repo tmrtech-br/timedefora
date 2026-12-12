@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from psycopg.errors import LockNotAvailable
 
 from app.services import owner_payouts, owner_settlements, payments
 from app.core.errors import AppError
@@ -15,6 +16,7 @@ from test_payment_lock_order_postgres import postgres, wait_for_lock, surface_de
 def financial(postgres, monkeypatch):
     monitor, transaction = postgres
     monitor.execute('''
+        alter table refunds add column created_at timestamptz default now();
         alter table game_sessions add column id uuid, add column ended_at timestamptz,
             add column end_reason text;
         create table service_incidents (reservation_id uuid, resolved_at timestamptz,
@@ -149,3 +151,72 @@ def test_refund_serializes_manual_payment_and_uses_new_amount(financial, monkeyp
         surface_deadlock(refunded, paid)
         assert paid.result()['status'] == 'paid'
     assert paid_amounts == [1000]
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+def test_refund_nowait_retries_completion_or_resumes_later(financial, monkeypatch, persistent):
+    f = financial
+    refund_id = uuid4()
+    f.monitor.execute("update payments set provider='simulated'")
+    f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents,reason)
+        values (%s,%s,'requested',1000,'BUG287 R3')''', (refund_id, f.pid))
+    calls, refunded_keys, attempts = [], set(), []
+
+    def provider_refund(payment_id, amount, key):
+        calls.append((amount, key))
+        refunded_keys.add(key)  # Provedor idempotente: uma operação por chave.
+        return 'simulated-refund'
+
+    monkeypatch.setattr(payments, 'tx', f.transaction)
+    monkeypatch.setattr(payments, 'get_provider', lambda *a: SimpleNamespace(refund=provider_refund))
+    refresh = owner_settlements.refresh
+    clock = payments.time
+    # Esgota o prazo sem aguardar 5 s no teste de contenção persistente.
+    if persistent:
+        ticks = iter([0, 0, 6])
+        monkeypatch.setattr(payments, 'time', SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None))
+
+    with f.transaction() as blocker:
+        blocker.execute('select id from owner_payouts where id=%s for update', (f.poid,))
+
+        def contended_refresh(conn, rid):
+            attempts.append(conn.info.backend_pid)
+            try:
+                # Reproduz a aquisição NOWAIT de um repasse recém-criado sem
+                # travar antes o repasse, como ocorre na janela de schedule_due.
+                conn.execute('select id from owner_payouts where settlement_id=%s for update nowait', (f.stid,))
+            except LockNotAvailable:
+                if not persistent:
+                    blocker.rollback()
+                raise
+            refresh(conn, rid)
+
+        monkeypatch.setattr(owner_settlements, 'refresh', contended_refresh)
+        # Exercita também o callback usado pelo endpoint administrativo:
+        # contenção esgotada retorna processing, em vez de propagar erro 5xx.
+        monkeypatch.setattr(payments, 'after_commit', lambda conn, action: action())
+        refund = f.monitor.execute('select * from refunds where id=%s', (refund_id,)).fetchone()
+        response = payments.refund_after_commit(f.monitor, refund)
+        assert response['status'] == ('processing' if persistent else 'completed')
+        assert len(calls) == 1
+        state = f.monitor.execute('select * from refunds where id=%s', (refund_id,)).fetchone()
+        assert state['status'] == ('processing' if persistent else 'completed')
+        if persistent:
+            assert state['completed_at'] is None
+            assert state['error']
+            assert f.monitor.execute('select owner_cents from owner_settlements').fetchone()['owner_cents'] == 2000
+
+    monkeypatch.setattr(payments, 'time', clock)
+    monkeypatch.setattr(owner_settlements, 'refresh', refresh)
+    assert len(attempts) == 2
+    if persistent:
+        # Retomada normal do worker após expirar a reivindicação anterior.
+        f.monitor.execute("update refunds set attempt_until=clock_timestamp() - interval '1 second' where id=%s", (refund_id,))
+        assert payments.dispatch_refunds(f.pid) == 1
+    assert refunded_keys == {f'refund-{refund_id}'}
+    assert len(calls) == (2 if persistent else 1)
+    assert f.monitor.execute('select status from refunds where id=%s', (refund_id,)).fetchone()['status'] == 'completed'
+    assert f.monitor.execute('select owner_cents from owner_settlements').fetchone()['owner_cents'] == 1000
+    assert f.monitor.execute('select amount_cents from owner_payouts').fetchone()['amount_cents'] == 1000
+    assert payments._dispatch_refund(refund_id) is False
+    assert len(calls) == (2 if persistent else 1)
