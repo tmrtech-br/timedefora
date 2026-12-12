@@ -796,5 +796,142 @@ def test_report_generation_writes_json_svg_and_markdown_with_blocked_section(tmp
     assert paths["fps_svg"].exists()
     md_text = paths["markdown"].read_text(encoding="utf-8")
     assert PHYSICAL_HARDWARE_BLOCKED_LABEL in md_text
-    assert "video_encoder.py:124-131" in md_text
+    assert "video_encoder.py:123-131" in md_text
+    assert "hipótese/inferência provável" in md_text
+    assert "level='32'" in md_text
+    assert "QSV/AMF" in md_text
+
+
+def test_r2_encoder_proxy_captures_real_open_hardware_exception_and_warning() -> None:
+    import logging
+    from types import SimpleNamespace
+
+    from streaming_lab.runner import LabEncoderProxy, SessionRecorder
+
+    enc_logger = logging.getLogger("consoleagent.video_encoder")
+
+    class _FakeHardwareEncoder:
+        def __init__(self) -> None:
+            self.hardware: str | None = "nvenc"
+            self.codec: Any = None
+            self.target_bitrate = 8_000_000
+
+        def _open_hardware(self, frame: Any, bitrate: int) -> Any:
+            raise ValueError("Invalid argument: level 3.2 unsupported for 1920x1080@60")
+
+        def encode(self, frame: Any, force_keyframe: bool = False) -> tuple[list[bytes], int]:
+            try:
+                self._open_hardware(frame, self.target_bitrate)
+            except ValueError as err:
+                enc_logger.warning(
+                    "Encoder %s falhou (%s). Ativando fallback libx264 nesta sessão.",
+                    self.hardware,
+                    type(err).__name__,
+                )
+                self.hardware = None
+                self.codec = SimpleNamespace(name="libx264")
+                return [b"\x00\x00\x00\x01"], 1234
+            return [b"\x00\x00\x00\x01"], 1234
+
+        def pack(self, packet: Any) -> tuple[list[bytes], int]:
+            return [], 0
+
+    recorder = SessionRecorder(
+        session_idx=0,
+        requested_encoder="nvenc",
+        target_fps=60,
+        bitrate_kbps=8000,
+    )
+    proxy = LabEncoderProxy(_FakeHardwareEncoder(), recorder)
+    fake_frame = SimpleNamespace(width=1920, height=1080)
+
+    payloads, ts = proxy.encode(fake_frame)
+    assert payloads and ts == 1234
+    assert recorder.nvenc_fallback_detected is True
+    assert recorder.effective_encoder == "libx264"
+    assert recorder.nvenc_fallback_error is not None
+    assert recorder.nvenc_fallback_error["stage"] == "_open_hardware"
+    assert recorder.nvenc_fallback_error["exception_type"] == "ValueError"
+    assert "level 3.2 unsupported" in recorder.nvenc_fallback_error["message"]
+    assert recorder.nvenc_fallback_error["resolution"] == [1920, 1080]
+    assert "Ativando fallback libx264" in recorder.nvenc_fallback_error.get("log_warning", "")
+    assert len(recorder.encoder_errors) == 1
+
+
+def test_r2_markdown_report_distinguishes_captured_error_vs_probable_hypothesis() -> None:
+    from streaming_lab.runner import render_markdown_report
+
+    sc_no_err = _sample_scenario(scenario_id="1080p60_nvenc_1s_stable")
+    sc_no_err.update(
+        {
+            "profile": "1080p60",
+            "resolution": [1920, 1080],
+            "bitrate_target_kbps": 8000,
+            "sessions_count": 1,
+            "quality_attribution": {"additional_loss_vs_clean_loopback": None},
+            "regression": evaluate_scenario_regression(sc_no_err),
+            "sessions": [],
+        }
+    )
+    sc_no_err["aggregate"].update(
+        {
+            "effective_encoders": ["libx264"],
+            "nvenc_fallback_sessions": 1,
+            "fps_produced_mean": 60.0,
+            "fps_encoded_mean": 60.0,
+            "fps_sent_mean": 60.0,
+            "encode_p50_ms": 8.0,
+            "encode_p99_ms": 14.0,
+            "pipeline_e2e_p95_ms": 30.0,
+            "vmaf_mean": 77.0,
+        }
+    )
+
+    base_no_err = {
+        "generated_at_utc": "2026-12-12T00:00:00Z",
+        "environment": {
+            "platform": "Windows",
+            "cpu_logical_cores": 8,
+            "ram_total_gb": 16.0,
+            "gpu_name": "Test GPU",
+            "aiortc_version": "1.17.0",
+            "av_version": "19.0.2",
+            "libvmaf_available": True,
+        },
+        "nvenc_probe": {"available": True, "supports_720p60": True, "supports_1080p60_level42": True},
+        "scenarios": [sc_no_err],
+        "physical_hardware_blocked": physical_hardware_blocked_scenarios(),
+    }
+    md_hyp = render_markdown_report(base_no_err)
+    assert "hipótese/inferência provável" in md_hyp
+    assert "nenhuma exceção/mensagem de erro do encoder foi capturada em runtime" in md_hyp
+    assert "video_encoder.py:123-131" in md_hyp
+    assert "level='32'" in md_hyp and "QSV/AMF" in md_hyp
+    assert "evidência de erro capturada em runtime" not in md_hyp
+
+    sc_with_err = {
+        **sc_no_err,
+        "aggregate": {
+            **sc_no_err["aggregate"],
+            "nvenc_fallback_errors": [
+                {
+                    "session_idx": 0,
+                    "stage": "_open_hardware",
+                    "exception_type": "ValueError",
+                    "message": "Invalid argument: level 3.2 rejected by h264_nvenc",
+                }
+            ],
+        },
+    }
+    md_evid = render_markdown_report({**base_no_err, "scenarios": [sc_with_err]})
+    assert "evidência de erro capturada em runtime" in md_evid
+    assert "1080p60_nvenc_1s_stable" in md_evid
+    assert "ValueError" in md_evid
+    assert "Invalid argument: level 3.2 rejected by h264_nvenc" in md_evid
+    assert "level='32'" in md_evid and "QSV/AMF" in md_evid
+
+    committed_md = (_PERF_DIR / "reports" / "RELATORIO_STREAMING_LAB.md").read_text(encoding="utf-8")
+    assert "hipótese/inferência provável" in committed_md
+    assert "video_encoder.py:123-131" in committed_md
+    assert "level='32'" in committed_md and "QSV/AMF" in committed_md
 

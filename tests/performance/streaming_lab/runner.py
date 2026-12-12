@@ -7,6 +7,7 @@ import contextlib
 import ctypes
 import gc
 import json
+import logging
 import math
 import os
 import platform
@@ -256,6 +257,8 @@ class SessionRecorder:
 
     effective_encoder: str | None = None
     nvenc_fallback_detected: bool = False
+    nvenc_fallback_error: dict[str, Any] | None = None
+    encoder_errors: list[dict[str, Any]] = field(default_factory=list)
 
     encode_ms: list[float] = field(default_factory=list)
     pipeline_e2e_ms: list[float] = field(default_factory=list)
@@ -313,6 +316,31 @@ class SessionRecorder:
         if self.measuring:
             self.measure_end_s = time.monotonic()
             self.measuring = False
+
+    def record_encoder_error(
+        self,
+        *,
+        stage: str,
+        exc_type: str,
+        message: str,
+        hardware: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        log_warning: str | None = None,
+    ) -> None:
+        entry: dict[str, Any] = {
+            "stage": stage,
+            "exception_type": exc_type,
+            "message": message,
+            "hardware": hardware,
+            "resolution": [width, height] if width is not None and height is not None else None,
+        }
+        if log_warning:
+            entry["log_warning"] = log_warning
+        if len(self.encoder_errors) < 16:
+            self.encoder_errors.append(entry)
+        if self.nvenc_fallback_error is None:
+            self.nvenc_fallback_error = entry
 
 
 class TaggedGameplayTrack(MediaStreamTrack):
@@ -422,12 +450,43 @@ class TaggedGameplayTrack(MediaStreamTrack):
         super().stop()
 
 
+class _EncoderWarningCapture(logging.Handler):
+    """Captures warning log lines from consoleagent.video_encoder during a single encode call."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.messages.append(record.getMessage())
+        except Exception:
+            pass
+
+
 class LabEncoderProxy:
     """Thin QA measurement proxy around real consoleagent.video_encoder encoder."""
 
     def __init__(self, inner: Any, recorder: SessionRecorder) -> None:
         self._inner = inner
         self._recorder = recorder
+        orig_open_hw = getattr(inner, "_open_hardware", None)
+        if callable(orig_open_hw):
+            def _observed_open_hardware(frame: Any, bitrate: int) -> Any:
+                try:
+                    return orig_open_hw(frame, bitrate)
+                except Exception as exc:
+                    self._recorder.record_encoder_error(
+                        stage="_open_hardware",
+                        exc_type=type(exc).__name__,
+                        message=str(exc),
+                        hardware=getattr(inner, "hardware", None),
+                        width=getattr(frame, "width", None),
+                        height=getattr(frame, "height", None),
+                    )
+                    raise
+
+            setattr(inner, "_open_hardware", _observed_open_hardware)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
@@ -441,8 +500,34 @@ class LabEncoderProxy:
         self._inner.target_bitrate = value
 
     def encode(self, frame: Any, force_keyframe: bool = False) -> tuple[list[bytes], int]:
+        watch_warnings = (
+            self._recorder.requested_encoder == "nvenc"
+            and not self._recorder.nvenc_fallback_detected
+        )
+        warn_handler: _EncoderWarningCapture | None = None
+        enc_logger: logging.Logger | None = None
+        if watch_warnings:
+            warn_handler = _EncoderWarningCapture()
+            enc_logger = logging.getLogger("consoleagent.video_encoder")
+            enc_logger.addHandler(warn_handler)
+
         t0 = time.perf_counter()
-        payloads, timestamp = self._inner.encode(frame, force_keyframe)
+        try:
+            payloads, timestamp = self._inner.encode(frame, force_keyframe)
+        except Exception as exc:
+            self._recorder.record_encoder_error(
+                stage="encode",
+                exc_type=type(exc).__name__,
+                message=str(exc),
+                hardware=getattr(self._inner, "hardware", None),
+                width=getattr(frame, "width", None),
+                height=getattr(frame, "height", None),
+                log_warning=warn_handler.messages[0] if warn_handler and warn_handler.messages else None,
+            )
+            raise
+        finally:
+            if enc_logger is not None and warn_handler is not None:
+                enc_logger.removeHandler(warn_handler)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         codec_ctx = getattr(self._inner, "codec", None)
@@ -450,6 +535,19 @@ class LabEncoderProxy:
         self._recorder.effective_encoder = actual_name
         if self._recorder.requested_encoder == "nvenc" and actual_name != "h264_nvenc":
             self._recorder.nvenc_fallback_detected = True
+            if warn_handler and warn_handler.messages:
+                if self._recorder.nvenc_fallback_error is not None:
+                    self._recorder.nvenc_fallback_error.setdefault("log_warning", warn_handler.messages[0])
+                else:
+                    self._recorder.record_encoder_error(
+                        stage="video_encoder_log",
+                        exc_type="LoggedWarning",
+                        message=warn_handler.messages[0],
+                        hardware="nvenc",
+                        width=getattr(frame, "width", None),
+                        height=getattr(frame, "height", None),
+                        log_warning=warn_handler.messages[0],
+                    )
 
         if self._recorder.measuring:
             self._recorder.encode_ms.append(round(elapsed_ms, 3))
@@ -860,6 +958,8 @@ class LoopbackStreamingSession:
             "requested_encoder": self.encoder_mode,
             "effective_encoder": r.effective_encoder,
             "nvenc_fallback_detected": r.nvenc_fallback_detected,
+            "nvenc_fallback_error": r.nvenc_fallback_error,
+            "encoder_errors": list(r.encoder_errors),
             "fps": {
                 "target": self.fps,
                 "produced": round(r.frames_produced / eff_dur, 2),
@@ -1083,6 +1183,11 @@ async def run_scenario(
 
     effective_encoders = sorted({str(sr["effective_encoder"]) for sr in session_reports if sr.get("effective_encoder")})
     nvenc_fallback_sessions = sum(1 for sr in session_reports if sr.get("nvenc_fallback_detected"))
+    nvenc_fallback_errors = [
+        {"session_idx": sr["session_idx"], **sr["nvenc_fallback_error"]}
+        for sr in session_reports
+        if isinstance(sr.get("nvenc_fallback_error"), dict)
+    ]
 
     agg_psnr = _mean_or_none([sr["quality"]["psnr_y_db"]["mean"] for sr in session_reports])
     agg_ssim = _mean_or_none([sr["quality"]["ssim_y"]["mean"] for sr in session_reports])
@@ -1092,6 +1197,7 @@ async def run_scenario(
         "sessions_count": sessions_count,
         "effective_encoders": effective_encoders,
         "nvenc_fallback_sessions": nvenc_fallback_sessions,
+        "nvenc_fallback_errors": nvenc_fallback_errors,
         "fps_produced_mean": _mean_or_none([sr["fps"]["produced"] for sr in session_reports]),
         "fps_encoded_mean": _mean_or_none([sr["fps"]["encoded"] for sr in session_reports]),
         "fps_sent_mean": _mean_or_none([sr["fps"]["sent"] for sr in session_reports]),
@@ -1237,6 +1343,82 @@ def _fmt(val: Any, suffix: str = "", digits: int = 2) -> str:
     return f"{val}{suffix}"
 
 
+def _collect_nvenc_fallback_errors(scenarios: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extract deduplicated runtime encoder errors recorded across scenarios/sessions."""
+    found: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for sc in scenarios:
+        sc_id = str(sc.get("scenario_id") or "")
+        candidates: list[dict[str, Any]] = []
+        agg_errs = sc.get("aggregate", {}).get("nvenc_fallback_errors")
+        if isinstance(agg_errs, list):
+            candidates.extend(e for e in agg_errs if isinstance(e, dict))
+        for sr in sc.get("sessions", []):
+            if isinstance(sr, dict) and isinstance(sr.get("nvenc_fallback_error"), dict):
+                candidates.append(sr["nvenc_fallback_error"])
+        for err in candidates:
+            exc_type = str(err.get("exception_type") or "").strip()
+            msg = str(err.get("message") or "").strip()
+            if not exc_type and not msg:
+                continue
+            key = (sc_id, exc_type, msg)
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(
+                {
+                    "scenario_id": sc_id,
+                    "stage": err.get("stage"),
+                    "exception_type": exc_type,
+                    "message": msg,
+                }
+            )
+    return found
+
+
+def _render_nvenc_fallback_finding(scenarios: Sequence[dict[str, Any]]) -> str:
+    """Render Section 1 NVENC fallback finding distinguishing runtime error evidence vs probable hypothesis."""
+    captured = _collect_nvenc_fallback_errors(scenarios)
+    qsv_amf_note = (
+        "Observação adicional (somente leitura, sem alteração de produto): `video_encoder.py:132-135` "
+        "também fixa `level='32'` para backends QSV/AMF quando `fps > 30`, com potencial limitação "
+        "equivalente em 1080p60 (não testado neste host)."
+    )
+    if captured:
+        parts = [
+            f"`{e['scenario_id']}`: `{e['exception_type']}` ({e['message']})"
+            if e["message"]
+            else f"`{e['scenario_id']}`: `{e['exception_type']}`"
+            for e in captured[:5]
+        ]
+        evidence_str = "; ".join(parts)
+        return (
+            "- **Achado no código de produto (somente leitura, sem alteração) com evidência de erro capturada em runtime:** "
+            "em `agent/consoleagent/video_encoder.py:123-131`, `HardwareH264._open_hardware` fixa `level='3.2'` "
+            "para `fps > 30` no NVENC sem considerar resolução (`_encode_frame`, linhas 141-151, captura "
+            "`av.FFmpegError`/`ValueError` e ativa fallback silencioso para `libx264`). "
+            f"Exceção/mensagem real registrada no JSON durante o fallback em runtime: {evidence_str}. "
+            f"{qsv_amf_note} "
+            "O laboratório registra essa falha explicitamente em `nvenc_fallback_detected=True` / `nvenc_fallback_error` "
+            "e **reprova** o gate em vez de mascarar."
+        )
+    return (
+        "- **Achado no código de produto (somente leitura, sem alteração) e hipótese provável para fallback em 1080p60:** "
+        "em `agent/consoleagent/video_encoder.py:123-131`, `HardwareH264._open_hardware` fixa `level='3.2'` "
+        "para `fps > 30` no NVENC sem considerar resolução (`_encode_frame`, linhas 141-151, captura "
+        "`av.FFmpegError`/`ValueError` e ativa fallback silencioso para `libx264`). "
+        "Como nenhuma exceção/mensagem de erro do encoder foi capturada em runtime no JSON desta execução, "
+        "a causa exata do fallback em **1080p60** (ex.: rejeição de `level='3.2'` com `ArgumentError` pelo driver NVENC, "
+        "já que 1080p60 exige nível H.264 >= 4.2) é tratada explicitamente como **hipótese/inferência provável**, "
+        "sustentada pela correlação medida resolução x fallback (fallback em 1/3/5 sessões 1080p60 vs nenhum fallback "
+        "em 720p60, enquanto o probe direto confirma `supports_1080p60_level42=True`) e pela leitura de "
+        "`video_encoder.py:123-131`. "
+        f"{qsv_amf_note} "
+        "O laboratório registra o fallback explicitamente em `nvenc_fallback_detected=True` (e grava `nvenc_fallback_error` "
+        "quando a exceção é capturada em runtime) e **reprova** o gate em vez de mascarar."
+    )
+
+
 def render_markdown_report(baseline: dict[str, Any]) -> str:
     """Render consolidated Markdown report separating QA loopback evidence from physical PS5 blocks."""
     env = baseline.get("environment", {})
@@ -1268,10 +1450,7 @@ def render_markdown_report(baseline: dict[str, Any]) -> str:
         "## 1. Verificação Real de Encoder (`h264_nvenc` vs `consoleagent/video_encoder.py`)",
         f"- **Probe direto do hardware `h264_nvenc`:** `available={nvenc.get('available')}`, "
         f"`supports_720p60={nvenc.get('supports_720p60')}`, `supports_1080p60_level42={nvenc.get('supports_1080p60_level42')}`.",
-        "- **Achado real no código de produto (somente leitura, sem alteração):** "
-        "em `agent/consoleagent/video_encoder.py:124-131`, `HardwareH264._open_hardware` fixa `level='3.2'` para `fps > 30`. "
-        "No perfil **1080p60**, o driver NVENC rejeita `level=3.2` com `ArgumentError` (1080p60 exige nível ≥ 4.2), acionando fallback silencioso para `libx264` em CPU. "
-        "O laboratório registra essa falha explicitamente em `nvenc_fallback_detected=True` e **reprova** o gate em vez de mascarar.",
+        _render_nvenc_fallback_finding(scenarios),
         "",
         "## 2. Matriz em Rede Estável (Loopback Isolado QA — 1, 3 e 5 Sessões)",
         "",
