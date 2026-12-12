@@ -61,6 +61,9 @@ def _timed_maintenance_status(queued_at):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings.validate()
+    log.warning('Política SSRF estrita para ConsoleAgent: agentes em loopback/LAN exigem '
+                'origem e CIDR explícitos em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend; '
+                'confirme a configuração antes do rollout. Consulte backend/docs/CONF05_ROLLOUT.md.')
     get_pool()
     worker = None
     if settings.run_worker:

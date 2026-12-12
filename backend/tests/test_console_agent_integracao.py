@@ -59,6 +59,7 @@ def test_api_fala_com_agente_real_e_heartbeat_marca_online(freeze, tmp_path, mon
     freeze(at(1, 10))
     api, _ = admin_api()
     port = _free_port()
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:%s":["127.0.0.1/32"]}' % port)
     created = api.post('/admin/agents', json={'name': 'pc-ps4', 'host_name': 'pc', 'endpoint_url': f'http://127.0.0.1:{port}'})
     assert created.status_code == 201, created.text
     tokens = created.json()

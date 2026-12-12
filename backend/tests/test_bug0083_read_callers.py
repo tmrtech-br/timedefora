@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from app.core import endpoint_http
 from app.core import security
 from app.core.db import tx, insert
 from app.services import operational_leases as leases, ps5_psn
@@ -18,7 +19,7 @@ def ps5_transport(selected_world, monkeypatch):
         conn.execute("update console_agents set endpoint_url='https://agent.invalid',outbound_token_enc=%s where id=%s",
             (security.encrypt('synthetic'), w['agent']['id']))
     monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'})
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: SimpleNamespace(status_code=200,
         json=lambda: {'capabilities': [leases.CAPABILITY, 'ps5_psn_v1', 'diagnostic_cleanup_v1']}))
     return w
 
@@ -42,7 +43,7 @@ def test_panel_discover_dispatches_and_releases_diagnostic_lease(ps5_transport, 
         assert action == 'disconnect'
         receipt = {'generation': grant['generation'], 'binding': grant['binding']}
         return SimpleNamespace(status_code=200, json=lambda: {'ok': True, 'data': {'operational_cleanup': receipt}})
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     response = api.post(f"/admin/consoles/{w['console']['id']}/tests/discover")
     assert response.status_code == 200, response.text
     assert response.json()['result'] == ('failed' if failure else 'passed')
@@ -55,7 +56,7 @@ def test_panel_discover_dispatches_and_releases_diagnostic_lease(ps5_transport, 
 
 def test_panel_latency_without_lease_is_not_available(ps5_transport, monkeypatch):
     api, _ = admin_api('latency_operator')
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('latency must not create ownership or dispatch'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('latency must not create ownership or dispatch'))
     response = api.post(f"/admin/consoles/{ps5_transport['console']['id']}/tests/latency")
     assert response.status_code == 200, response.text
     assert response.json()['result'] == 'not_available'
@@ -74,7 +75,7 @@ def test_session_metrics_without_lease_are_unavailable_without_state_change(worl
         conn.execute("update console_agents set endpoint_url='https://agent.invalid',outbound_token_enc=%s where id=%s",
             (security.encrypt('synthetic'), world['agent']['id']))
         before = conn.execute('select * from game_sessions where id=%s', (sid,)).fetchone()
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('session metrics must not dispatch without ownership'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('session metrics must not dispatch without ownership'))
     response = api.get(f'/sessions/{sid}')
     assert response.status_code == 200, response.text
     assert response.json()['metrics'] is None

@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 
 import httpx
+from app.core import endpoint_http
 import pytest
 
 from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
@@ -27,13 +28,13 @@ def ref():
 def test_enabled_adapter_sends_private_backend_association(monkeypatch):
     monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'}, raising=False)
     monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: {'generation': 1})
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: NS(status_code=200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: NS(status_code=200,
         json=lambda: {'capabilities': ['ps5_psn_v1', operational_leases.CAPABILITY]}))
     calls = []
     def post(*a, **kw):
         calls.append(kw['json'])
         return NS(status_code=200, json=lambda: {'ok': True})
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     assert NativePsnOrLanRemotePlayAdapter()._call(ref(), 'connect')['ok']
     assert calls[0]['target']['ps5_association'] == {'contract': 'ps5_psn_v1'}
     assert calls[0]['operational_lease'] == {'generation': 1}
@@ -44,8 +45,8 @@ def test_cleanup_available_after_product_disabled(monkeypatch, action):
     target = ref()
     target.settings['central_exclusion_enabled'] = False
     monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: None)
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: pytest.fail('limpeza não depende de anúncio'))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: NS(status_code=200, json=lambda: {'ok': True}))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: pytest.fail('limpeza não depende de anúncio'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: NS(status_code=200, json=lambda: {'ok': True}))
     assert NativePsnOrLanRemotePlayAdapter()._call(target, action)['ok']
 
 
@@ -54,9 +55,9 @@ def test_cleanup_available_after_product_disabled(monkeypatch, action):
 def test_missing_capability_or_grant_never_dispatches(monkeypatch, capabilities, grant):
     monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'})
     monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: grant)
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: NS(status_code=200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: NS(status_code=200,
                         json=lambda: {'capabilities': capabilities}))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('não despachar'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('não despachar'))
     with pytest.raises(AdapterError):
         NativePsnOrLanRemotePlayAdapter()._call(ref(), 'connect')
 
@@ -103,7 +104,7 @@ def test_oauth_storage_dispatch_and_agent_contract(monkeypatch, private_selectio
     config = AgentConfig('unused', 'synthetic', 'synthetic', ps5_psn_native_enabled=True)
     monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: {
         'console_id': cid, 'resources': ['physical:'+pid]})
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: NS(status_code=200,
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: NS(status_code=200,
         json=lambda: {'capabilities': ['ps5_psn_v1', operational_leases.CAPABILITY]}))
     accepted = []
     def post(*args, **kwargs):
@@ -114,7 +115,7 @@ def test_oauth_storage_dispatch_and_agent_contract(monkeypatch, private_selectio
         assert parsed.ps5_psn_authorized
         accepted.append(parsed)
         return NS(status_code=200, json=lambda: {'ok': True})
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     result = NativePsnOrLanRemotePlayAdapter()._call(target, 'connect')
     assert len(accepted) == 1 and result == {'ok': True}
     assert row['account_id'] not in caplog.text + json.dumps(result)

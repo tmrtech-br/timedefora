@@ -1,7 +1,7 @@
 """Serviço de configuração do assistente de IA (MEL-0086 Fase 1)."""
 from __future__ import annotations
 
-from urllib.parse import urlparse
+from ..core.endpoint_http import validate_endpoint
 
 from ..core import security
 from ..core.db import audit_event, one
@@ -23,13 +23,10 @@ def validate_https_endpoint(endpoint: str) -> str:
         return ''
     if len(cleaned) > MAX_ENDPOINT_LEN:
         raise unprocessable('invalid_endpoint', f'O endpoint deve ter no máximo {MAX_ENDPOINT_LEN} caracteres.')
-    parsed = urlparse(cleaned)
-    if parsed.scheme.lower() != 'https' or not parsed.netloc:
-        raise unprocessable('invalid_endpoint', 'O endpoint deve começar com https:// e conter um host válido.')
-    if parsed.username is not None or parsed.password is not None:
-        raise unprocessable('invalid_endpoint', 'O endpoint não pode conter usuário ou senha na URL.')
-    if parsed.query or '?' in cleaned or parsed.fragment or '#' in cleaned:
-        raise unprocessable('invalid_endpoint', 'O endpoint não pode conter query string ou fragmento.')
+    try:
+        validate_endpoint(cleaned)
+    except ValueError:
+        raise unprocessable('invalid_endpoint', 'Endpoint HTTPS público não autorizado ou indisponível.') from None
     return cleaned
 
 

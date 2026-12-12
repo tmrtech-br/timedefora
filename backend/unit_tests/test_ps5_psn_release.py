@@ -146,7 +146,9 @@ def test_owner_still_rejects_ps5_psn(monkeypatch, released_connection):
     ('PS5', 'internet_psn', False),
 ])
 def test_adapter_behavior_is_preserved(monkeypatch, released_connection, platform, route, accepted):
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:8765":["127.0.0.1/32"]}')
     import httpx
+    from app.core import endpoint_http
     from app.gamebridge import agent_client
     from app.gamebridge.contract import AdapterError, ConsoleRef
 
@@ -154,7 +156,7 @@ def test_adapter_behavior_is_preserved(monkeypatch, released_connection, platfor
     def post(url, **kwargs):
         calls.append(kwargs['json'])
         return httpx.Response(200, json={'ok': True})
-    monkeypatch.setattr(agent_client.httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     ref = ConsoleRef('synthetic', platform, 'remote_play_native',
                      agent_endpoint='http://127.0.0.1:8765', agent_token='synthetic',
                      settings={'network_route': route, 'ps5_psn_enabled': True})

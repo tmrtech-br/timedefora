@@ -241,7 +241,7 @@ def test_actual_server_parser_and_transport(env, monkeypatch, caplog):
             'name': 'Sala', 'enabledFeatures': ['remotePlay']}}]})
 
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original_async_client(
-        transport=httpx.MockTransport(handler), **kw))
+        **{**kw, 'transport': httpx.MockTransport(handler)}))
     caplog.set_level(logging.DEBUG)
     devices, refreshed = service._server_devices(security.encrypt(json.dumps({
         'access_token': 'private-token', 'expires_at': 99999999999})))
@@ -259,7 +259,7 @@ def test_actual_agent_transport_does_not_log_identifiers(env, monkeypatch, caplo
     def handler(request):
         assert request.headers['authorization'] == 'Bearer agent-secret'
         return httpx.Response(200, json={'devices': []})
-    monkeypatch.setattr(httpx, 'Client', lambda **kw: original_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(httpx, 'Client', lambda **kw: original_client(**{**kw, 'transport': httpx.MockTransport(handler)}))
     caplog.set_level(logging.DEBUG)
     assert service._agent_request(('https://agent.invalid', 'agent-secret'),
                                   '/v1/psn/accounts/private-account/devices') == {'devices': []}
@@ -310,8 +310,8 @@ def test_server_refresh_keeps_rotated_credentials_even_if_discovery_fails(env, m
             return httpx.Response(200, json={'access_token': 'new-access', 'refresh_token': 'rotated-refresh', 'expires_in': 3600})
         assert request.headers['authorization'] == 'Bearer new-access'
         return httpx.Response(503 if query_fails else 200, json={'clients': []})
-    monkeypatch.setattr(httpx, 'Client', lambda **kw: original_sync(transport=httpx.MockTransport(handler), **kw))
-    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original_async(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(httpx, 'Client', lambda **kw: original_sync(**{**kw, 'transport': httpx.MockTransport(handler)}))
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original_async(**{**kw, 'transport': httpx.MockTransport(handler)}))
     credentials = security.encrypt(json.dumps({'access_token': 'expired', 'refresh_token': 'old-refresh', 'expires_at': 0}))
     if query_fails:
         with pytest.raises(Exception) as exc:

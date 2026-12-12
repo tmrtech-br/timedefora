@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 import httpx
+from ..core import endpoint_http
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 
@@ -107,9 +108,9 @@ def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = Non
     url = base + suffix
     linking = suffix.startswith(('/login/', '/app-link/'))
     try:
-        with httpx.Client(timeout=65, follow_redirects=False) as c:
-            response = c.request(method, url, headers={'Authorization': f'Bearer {token}'},
-                                 json=payload if payload is not None else {})
+        response = endpoint_http.request(method, url, agent=True, timeout=65,
+                                         headers={'Authorization': f'Bearer {token}'},
+                                         json=payload if payload is not None else {})
     except httpx.HTTPError:
         if linking:
             raise psn_oauth.unavailable() from None

@@ -16,7 +16,7 @@ def test_owner_link_discards_html_without_writing_credentials(monkeypatch, statu
     real_client = httpx.Client
     transport = httpx.MockTransport(lambda request: httpx.Response(
         status, text='<html>Conta suspensa</html>', headers={'Content-Type': 'text/html'}))
-    monkeypatch.setattr(psn_oauth.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    monkeypatch.setattr(psn_oauth.httpx, 'Client', lambda **kw: real_client(**{**kw, 'transport': transport}))
     monkeypatch.setattr(psn_accounts, 'tx', lambda: nullcontext(object()))
     monkeypatch.setattr(psn_accounts, '_account', lambda *a, **kw: {
         'status': 'pending', 'login_started_at': datetime.now(timezone.utc),
@@ -38,7 +38,7 @@ def test_psapp_transport_rejects_untrusted_receipt(monkeypatch, status, content_
                               content=b'{"ok":true,"message":"Conta suspensa"}')
     transport = httpx.MockTransport(lambda request: response)
     real_client = httpx.Client
-    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(**{**kw, 'transport': transport}))
 
     with pytest.raises(AppError) as error:
         psapp_flow._send(('https://agent.invalid', 'ficticio'), 'identify', {})
@@ -84,7 +84,7 @@ def test_login_transport_preserves_actionable_account_error(monkeypatch, contain
     transport = httpx.MockTransport(lambda request: httpx.Response(
         422, json={'code': 'psn_account_error', 'message': agent_message}))
     real_client = httpx.Client
-    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(**{**kw, 'transport': transport}))
     with pytest.raises(AppError) as error:
         psn_accounts._send_agent(('https://agent.invalid', 'ficticio'), '/login/finish', {})
     expected = 'Verifique a conta PSN no ConsoleAgent antes de refazer o vínculo.' if contains_html else message
@@ -108,7 +108,7 @@ def test_login_agent_rejection_does_not_change_browser_session(monkeypatch, agen
         agent_status, json={'code': 'agent_error', 'message': 'detalhe interno'}))
     real_client = httpx.Client
     client = TestClient(app)
-    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(**{**kw, 'transport': transport}))
     body = {'redirect_url': f'{psn_oauth.REDIRECT}?code=ficticio'} if operation == 'finish' else {}
 
     with client:

@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 import httpx
+from app.core import endpoint_http
 import pytest
 
 from app.gamebridge.agent_client import DirectRemotePlayAdapter
@@ -68,17 +69,17 @@ def ref(enabled=True):
 
 @pytest.mark.parametrize('capabilities', [[], ['strict_pairing_v1'], ['screen_guard']])
 def test_pairing_alone_is_not_screen_support(monkeypatch, capabilities):
-    monkeypatch.setattr(httpx, 'get', lambda *a, **k: httpx.Response(200, json={'capabilities': capabilities}))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **k: pytest.fail('agente incompatível recebeu comando'))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **k: httpx.Response(200, json={'capabilities': capabilities}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **k: pytest.fail('agente incompatível recebeu comando'))
     with pytest.raises(AdapterError):
         DirectRemotePlayAdapter().prepare_console(ref(), {})
 
 
 def test_supported_agent_receives_profile_contract(monkeypatch):
-    monkeypatch.setattr(httpx, 'get', lambda *a, **k: httpx.Response(200, json={
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **k: httpx.Response(200, json={
         'capabilities': ['strict_pairing_v1', 'screen_guard']}))
     sent = []
-    monkeypatch.setattr(httpx, 'post', lambda *a, **k: sent.append(k['json']) or httpx.Response(200, json={'ok': True}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **k: sent.append(k['json']) or httpx.Response(200, json={'ok': True}))
     DirectRemotePlayAdapter().prepare_console(ref(), {'title_id': 'QA'})
     assert sent[0]['target']['expected_profile_name'] == 'Nome exato'
     assert sent[0]['target']['profile_version'] == 2
@@ -86,9 +87,9 @@ def test_supported_agent_receives_profile_contract(monkeypatch):
 
 
 def test_disabled_retains_legacy_target_and_no_probe(monkeypatch):
-    monkeypatch.setattr(httpx, 'get', lambda *a, **k: pytest.fail('sondagem no modo legado'))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **k: pytest.fail('sondagem no modo legado'))
     sent = []
-    monkeypatch.setattr(httpx, 'post', lambda *a, **k: sent.append(k['json']) or httpx.Response(200, json={'ok': True}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **k: sent.append(k['json']) or httpx.Response(200, json={'ok': True}))
     DirectRemotePlayAdapter().prepare_console(ref(False), {})
     assert 'expected_profile_name' not in sent[0]['target']
 
@@ -134,10 +135,10 @@ def test_preparation_cannot_reuse_proof_from_previous_generation(monkeypatch):
 
 
 def test_input_sends_pinned_generation(monkeypatch):
-    monkeypatch.setattr(httpx, 'get', lambda *a, **k: httpx.Response(200, json={
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **k: httpx.Response(200, json={
         'capabilities': ['strict_pairing_v1', 'screen_guard']}))
     sent = []
-    monkeypatch.setattr(httpx, 'post', lambda *a, **k: sent.append(k['json']) or httpx.Response(200, json={'ok': True}))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **k: sent.append(k['json']) or httpx.Response(200, json={'ok': True}))
     target = ref()
     target.settings['profile_generation'] = 7
     DirectRemotePlayAdapter().send_input(target, 'session', {'type': 'button', 'name': 'cross'})

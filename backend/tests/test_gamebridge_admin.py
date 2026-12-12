@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core import endpoint_http
 from app.core.db import one, tx
 from app.gamebridge import AdapterError, ConsoleRef, ConsoleStreamingAdapter, get_adapter
 from app.gamebridge.registry import _ADAPTERS
@@ -13,6 +14,29 @@ from conftest import admin_api, at, login, make_user, pay, reserve
 
 CONTRACT = ['discover_console', 'pair_console', 'connect', 'start_stream', 'stop_stream', 'get_stream_status',
             'get_metrics', 'send_input', 'revoke_input', 'disconnect', 'health_check']
+
+
+@pytest.fixture(autouse=True)
+def public_endpoint_dns(monkeypatch):
+    import socket
+    monkeypatch.setattr(endpoint_http, '_lookup_dns', lambda *a, **kw: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 443))])
+
+
+def test_endpoint_dns_fixture_preserves_other_clients(monkeypatch):
+    import socket
+    calls = []
+    def database_lookup(host, port, *args, **kwargs):
+        calls.append((host, port))
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', port))]
+    monkeypatch.setattr(socket, 'getaddrinfo', database_lookup)
+    # Simulate a concurrent database client resolving localhost while the
+    # endpoint fixture is active, with no DNS or database network access.
+    with pytest.MonkeyPatch.context() as endpoint_patch:
+        public_endpoint_dns.__wrapped__(endpoint_patch)
+        result = socket.getaddrinfo('localhost', 5432, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    assert result[0][4] == ('127.0.0.1', 5432)
+    assert calls == [('localhost', 5432)]
 
 
 @pytest.mark.parametrize('method', list(_ADAPTERS))
@@ -113,7 +137,11 @@ def _new_console(api, code='PS5-09', platform='PS5'):
     return r.json()
 
 
-def test_hdmi_exige_capturadora_e_controle_separado_e_canal_exclusivo(freeze):
+def test_hdmi_exige_capturadora_e_controle_separado_e_canal_exclusivo(freeze, monkeypatch):
+    import httpx
+    def unavailable(*args, **kwargs):
+        raise httpx.ConnectError('Agente fictício indisponível')
+    monkeypatch.setattr(endpoint_http, 'post', unavailable)
     freeze(at(1, 10))
     api, _ = admin_api()
     c1, c2 = _new_console(api, 'PS5-10'), _new_console(api, 'PS5-11')
@@ -298,11 +326,12 @@ def test_recusa_de_negocio_do_agente_nao_vira_erro_de_credencial(monkeypatch):
     import httpx
 
     from app.gamebridge.agent_client import DirectRemotePlayAdapter
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:9":["127.0.0.1/32"]}')
     ref = ConsoleRef('c', 'PS4', 'remote_play_direct', 'http://127.0.0.1:9', 'tok', settings={'network_route': 'lan'})
     replies = {'input_revoked': httpx.Response(403, json={'code': 'input_revoked', 'message': 'sessão'}),
                'unauthorized': httpx.Response(401, json={'code': 'unauthorized', 'message': 'x'})}
     for code, resp in replies.items():
-        monkeypatch.setattr(httpx, 'post', lambda *a, _r=resp, **k: _r)
+        monkeypatch.setattr(endpoint_http, 'post', lambda *a, _r=resp, **k: _r)
         with pytest.raises(AdapterError) as e:
             DirectRemotePlayAdapter().webrtc_offer(ref, 's1', {'type': 'offer', 'sdp': 'v=0'})
         assert e.value.code == ('input_revoked' if code == 'input_revoked' else 'agent_error')
@@ -353,6 +382,7 @@ class _Resp:
 
 def _agent_console(api, monkeypatch, replies):
     """Console PS4 com Remote Play apontando para um agente local cujas respostas são controladas pelo teste."""
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:8765":["127.0.0.1/32"]}')
     import app.gamebridge.agent_client as ac
     ag = api.post('/admin/agents', json={'name': 'pc-local', 'host_name': 'pc', 'endpoint_url': 'http://127.0.0.1:8765'})
     assert ag.status_code == 201, ag.text
@@ -367,18 +397,23 @@ def _agent_console(api, monkeypatch, replies):
         seen.append((action, headers.get('Authorization', '').startswith('Bearer ')))
         return _Resp(*replies.get(action, (501, {'code': 'not_implemented', 'message': 'Parte 2'})))
 
-    monkeypatch.setattr(ac.httpx, 'post', fake_post)
+    monkeypatch.setattr(endpoint_http, 'post', fake_post)
     return c, seen
 
 
-def test_agente_local_http_em_dev_e_https_em_producao(freeze, monkeypatch):
+def test_agente_local_http_exige_excecao_explicita(freeze, monkeypatch):
     from app.config import settings as s
     freeze(at(1, 10))
     api, _ = admin_api()
-    assert api.post('/admin/agents', json={'name': 'a1', 'host_name': 'h', 'endpoint_url': 'http://127.0.0.1:8765'}).status_code == 201
-    assert api.post('/admin/agents', json={'name': 'a2', 'host_name': 'h', 'endpoint_url': 'http://192.168.0.5:8765'}).status_code == 422
+    monkeypatch.delenv('AGENT_ENDPOINT_ALLOWLIST', raising=False)
+    body = {'name': 'a1', 'host_name': 'h', 'endpoint_url': 'http://127.0.0.1:8765'}
+    assert api.post('/admin/agents', json=body).status_code == 422
+    monkeypatch.setenv('AGENT_ENDPOINT_ALLOWLIST', '{"http://127.0.0.1:8765":["127.0.0.1/32"]}')
+    assert api.post('/admin/agents', json=body).status_code == 201
+    assert api.post('/admin/agents', json={**body, 'endpoint_url': 'http://192.168.0.5:8765'}).status_code == 422
     monkeypatch.setattr(s, 'env', 'production')
-    assert api.post('/admin/agents', json={'name': 'a3', 'host_name': 'h', 'endpoint_url': 'http://127.0.0.1:8765'}).status_code == 422
+    monkeypatch.delenv('AGENT_ENDPOINT_ALLOWLIST')
+    assert api.post('/admin/agents', json=body).status_code == 422
 
 
 def test_agente_real_descobre_e_parte2_fica_nao_disponivel(freeze, monkeypatch):

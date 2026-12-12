@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import httpx
+from app.core import endpoint_http
 import pytest
 
 from app.gamebridge.agent_client import NativePsnOrLanRemotePlayAdapter
@@ -18,8 +19,8 @@ def unavailable(monkeypatch):
         'central_exclusion_enabled': True, 'screen_guard_enabled': True})
     adapter = NativePsnOrLanRemotePlayAdapter()
     monkeypatch.setattr(operational_leases, 'for_dispatch', lambda *a: None)
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: pytest.fail('read without ownership must not dispatch'))
-    monkeypatch.setattr(httpx, 'post', lambda *a, **kw: pytest.fail('read without ownership must not dispatch'))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: pytest.fail('read without ownership must not dispatch'))
+    monkeypatch.setattr(endpoint_http, 'post', lambda *a, **kw: pytest.fail('read without ownership must not dispatch'))
     return adapter, ref
 
 
@@ -91,11 +92,11 @@ def test_reconnect_latest_unavailable_does_not_replace_observation_with_idle(mon
     grant = {'generation': 1, 'binding': 'opaque'}
     monkeypatch.setattr(operational_leases, 'for_dispatch', Mock(side_effect=[grant, grant, None]))
     monkeypatch.setattr(ps5_psn, 'association_for_dispatch', lambda *a: {'contract': 'ps5_psn_v1'})
-    monkeypatch.setattr(httpx, 'get', lambda *a, **kw: httpx.Response(200, json={
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **kw: httpx.Response(200, json={
         'capabilities': ['strict_pairing_v1', 'screen_guard', 'ps5_psn_v1', operational_leases.CAPABILITY]}))
     post = Mock(side_effect=[httpx.Response(200, json={'ok': True, 'data': initial}),
         httpx.Response(200, json={'ok': True, 'data': checked})])
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     monkeypatch.setattr(adapter, 'prepare_console', lambda *a: AdapterResult(True, False, data={'profile_check': proof}))
     monkeypatch.setattr(adapter, 'start_stream', lambda *a: AdapterResult(True, False))
     monkeypatch.setattr(console_reconnect, 'get_adapter', lambda *a: adapter)

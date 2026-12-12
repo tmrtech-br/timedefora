@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from app.core import endpoint_http
 from app.core import timeutil
 from app.core.db import insert, tx
 from app.gamebridge.contract import AdapterResult
@@ -88,13 +89,13 @@ def test_cleanup_retries_without_releasing_until_receipt(diagnostic_transport, m
         body['data'].pop('operational_cleanup', None)
         return SimpleNamespace(status_code=response.status_code, json=lambda: body)
 
-    monkeypatch.setattr(httpx, 'post', failed)
+    monkeypatch.setattr(endpoint_http, 'post', failed)
     for _ in range(2):
         assert not leases.recover_preparations(r['console_id'])
         with tx() as conn:
             assert conn.execute('select 1 from operational_lease_resources').fetchone()
             assert conn.execute('select released_at from operational_leases').fetchone()['released_at'] is None
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     assert leases.recover_preparations(r['console_id'])
 
 
@@ -185,7 +186,7 @@ def test_async_preparation_survives_repeated_ensure_and_worker_until_ready(diagn
                 data={'running': not ready}))
         return post(url, **kw)
 
-    monkeypatch.setattr(httpx, 'post', asynchronous_agent)
+    monkeypatch.setattr(endpoint_http, 'post', asynchronous_agent)
     for seconds in (0, 15, 30, 45, 60, 75):
         timeutil.set_now(r['starts_at']+timedelta(seconds=seconds))
         assert preparation.ensure_now(r['id']) == 'pending'
@@ -231,7 +232,7 @@ def test_pending_lease_waits_for_expiry_grace_before_cleanup(diagnostic_transpor
             stops.append(kw['json']['operational_lease']['generation'])
         return post(url, **kw)
 
-    monkeypatch.setattr(httpx, 'post', observed)
+    monkeypatch.setattr(endpoint_http, 'post', observed)
     with tx() as conn:
         conn.execute("update operational_leases set expires_at=clock_timestamp()-interval '29 seconds'")
     assert leases.recover_preparations(r['console_id'])

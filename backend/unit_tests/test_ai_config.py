@@ -10,6 +10,14 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core.errors import AppError  # noqa: E402
 from app.services import ai_config  # noqa: E402
+from app.core import endpoint_http  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    import socket
+    monkeypatch.setattr(endpoint_http, '_lookup_dns', lambda *a, **k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 443))])
 
 
 def _base_current(**overrides):

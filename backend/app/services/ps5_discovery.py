@@ -19,6 +19,7 @@ import sys
 import time
 
 import httpx
+from ..core import endpoint_http
 
 from ..core import security
 from ..core.db import one, tx
@@ -131,10 +132,10 @@ def _agent_target(conn, agent_id):
 def _agent_request(target, suffix, method='POST'):
     url, token = target
     # Nunca propagar mensagens, códigos, corpos HTTP ou exceções do agente.
-    with httpx.Client(timeout=40, follow_redirects=False) as client:
-        response = client.request(method, url + suffix, headers={'Authorization': f'Bearer {token}'})
-        response.raise_for_status()
-        data = response.json()
+    response = endpoint_http.request(method, url + suffix, agent=True, timeout=40,
+                                     headers={'Authorization': f'Bearer {token}'})
+    response.raise_for_status()
+    data = response.json()
     if not isinstance(data, dict):
         raise ValueError()
     return data

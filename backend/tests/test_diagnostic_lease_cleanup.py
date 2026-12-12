@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import diagnostic_worker as worker
+from app.core import endpoint_http
 from app.core import timeutil
 from app.core.db import insert, tx
 from app.core.errors import conflict
@@ -41,12 +42,12 @@ def diagnostic_transport(selected_world, monkeypatch, tmp_path):
         conn.execute("update console_agents set endpoint_url='https://agent.invalid',outbound_token_enc=%s where id=%s",
                      (leases.security.encrypt('synthetic'), selected_world['agent']['id']))
     with TestClient(app) as client:
-        monkeypatch.setattr(httpx, 'get', lambda url, **kw: client.get('/', headers=kw['headers']))
+        monkeypatch.setattr(endpoint_http, 'get', lambda url, **kw: client.get('/', headers=kw['headers']))
 
         def post(url, **kw):
             return client.post(url.removeprefix('https://agent.invalid'), json=kw['json'], headers=kw['headers'])
 
-        monkeypatch.setattr(httpx, 'post', post)
+        monkeypatch.setattr(endpoint_http, 'post', post)
         yield selected_world, NativePsnOrLanRemotePlayAdapter(), post
         for slot in list(guard.slots.values()):
             guard.finish(slot['grant'], confirmed=True)
@@ -112,12 +113,12 @@ def test_preexisting_expired_lease_requires_receipt_then_recovers(diagnostic_tra
         body['data'].pop('operational_cleanup', None)
         return SimpleNamespace(status_code=response.status_code, json=lambda: body)
 
-    monkeypatch.setattr(httpx, 'post', failed_post)
+    monkeypatch.setattr(endpoint_http, 'post', failed_post)
     assert not leases.recover_diagnostics(w['console']['id'])
     with tx() as conn:
         assert conn.execute('select released_at from operational_leases').fetchone()['released_at'] is None
         assert conn.execute('select 1 from operational_lease_resources').fetchone()
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     assert leases.recover_diagnostics(w['console']['id'])
     with tx() as conn:
         assert conn.execute('select released_at from operational_leases').fetchone()['released_at'] is not None

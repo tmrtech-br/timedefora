@@ -8,6 +8,7 @@ import math
 from datetime import datetime, timezone
 
 import httpx
+from ..core import endpoint_http
 from fastapi.encoders import jsonable_encoder
 
 from .contract import (AdapterError, AdapterResult, ConsoleRef, ConsoleStreamingAdapter, StreamMetrics, StreamState,
@@ -31,13 +32,13 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         headers = {'Authorization': f'Bearer {ref.agent_token}'}
         base = ref.agent_endpoint.rstrip('/')
         try:
-            probe = httpx.get(base + '/', headers=headers, timeout=self.timeout)
+            probe = endpoint_http.get(base + '/', headers=headers, timeout=self.timeout)
             capabilities = probe.json().get('capabilities')
             if probe.status_code != 200:
                 raise AdapterError('agent_unavailable', 'Agente indisponível para consultar a suspensão.')
             if not isinstance(capabilities, list) or 'cloud_suspension_v1' not in capabilities:
                 raise AdapterError('not_implemented', 'Atualize o agente para reconciliar a suspensão cloud.')
-            response = httpx.post(f'{base}/v1/cloud-suspensions/{ref.console_id}/{action}',
+            response = endpoint_http.post(f'{base}/v1/cloud-suspensions/{ref.console_id}/{action}',
                 headers=headers, timeout=self.timeout, json={'target': {
                     'console_identifier': (ref.settings or {}).get('console_identifier')}, **(payload or {})})
             result = response.json()
@@ -73,8 +74,11 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             raise AdapterError('not_configured', 'Diagnóstico de tela deve ser booleano explícito.')
         if not ref.agent_endpoint or not ref.agent_token:
             raise AdapterError('not_configured', 'ConsoleAgent não configurado (endpoint/credencial ausentes).')
-        if not ref.agent_endpoint.startswith('https://') and not ref.agent_endpoint.startswith('http://127.0.0.1'):
-            raise AdapterError('not_configured', 'O endpoint do ConsoleAgent deve usar HTTPS.')
+        try:
+            endpoint_http.validate_endpoint(ref.agent_endpoint, agent=True, resolve=False)
+        except ValueError:
+            raise AdapterError('not_configured', 'Endpoint do ConsoleAgent bloqueado.') from None
+
 
     @staticmethod
     def _target(ref: ConsoleRef) -> dict:
@@ -131,7 +135,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             linked_recognition = ((payload or {}).get('game') or {}).get('row_name_verified') is True
             if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or idle_cleanup or preparation_cleanup or linked_recognition:
                 # Não enviar comandos a uma versão que ignore o campo novo.
-                probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
+                probe = endpoint_http.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                 try:
                     capabilities = probe.json().get('capabilities', [])
@@ -168,7 +172,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 raise AdapterError(exc.code, exc.message) from None
             if grant and not needs_lease:
                 if capabilities is None:
-                    probe = httpx.get(ref.agent_endpoint.rstrip('/') + '/',
+                    probe = endpoint_http.get(ref.agent_endpoint.rstrip('/') + '/',
                                       headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
                     try:
                         capabilities = probe.json().get('capabilities', []) if probe.status_code == 200 else []
@@ -182,7 +186,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 body['target'] = self._target(ref) | {'ps5_association': association}
             if grant:
                 body['operational_lease'] = grant
-            r = httpx.post(url, json=body,
+            r = endpoint_http.post(url, json=body,
                            headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=timeout or self.timeout)
         except httpx.TimeoutException:
             raise AdapterError('agent_unreachable', 'O console demorou para responder (pode estar reconectando). Tente de novo em alguns segundos.')

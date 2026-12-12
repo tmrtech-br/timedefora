@@ -244,12 +244,13 @@ def test_download_denies_player_owner_before_reading_object(monkeypatch):
 @pytest.mark.parametrize('supports', [False, True])
 def test_opt_in_requires_compatible_agent(monkeypatch, supports):
     import httpx
+    from app.core import endpoint_http
     from app.gamebridge.agent_client import DirectRemotePlayAdapter
     from app.gamebridge.contract import ConsoleRef, AdapterError
     capabilities = ['strict_pairing_v1'] + (['console_error_guard'] if supports else [])
-    monkeypatch.setattr(httpx, 'get', lambda *a, **k: httpx.Response(200, json={'capabilities': capabilities}))
+    monkeypatch.setattr(endpoint_http, 'get', lambda *a, **k: httpx.Response(200, json={'capabilities': capabilities}))
     post = Mock(return_value=httpx.Response(200, json={'ok': True}))
-    monkeypatch.setattr(httpx, 'post', post)
+    monkeypatch.setattr(endpoint_http, 'post', post)
     ref = ConsoleRef('s', 'PS4', 'remote_play_direct', agent_endpoint='https://agent.invalid',
                      agent_token='synthetic', settings={'console_error_guard_enabled': True})
     if supports:

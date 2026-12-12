@@ -535,13 +535,16 @@ def review_agent_capacity(cid: uuid.UUID, p: Principal = Depends(ADMIN)):
 
 
 def _check_agent_endpoint(url: str | None) -> None:
-    """HTTPS obrigatório; em desenvolvimento aceita o agente no mesmo PC (http://127.0.0.1:porta)."""
     if not url:
         return
-    local_dev = settings.env != 'production' and url.startswith('http://127.0.0.1')
-    if not (url.startswith('https://') or local_dev):
-        raise unprocessable('validation_error', 'O endpoint do agente deve usar HTTPS'
-                            + ('.' if settings.env == 'production' else ' (em desenvolvimento: http://127.0.0.1:porta).'))
+    from ..core.endpoint_http import validate_endpoint
+    try:
+        validate_endpoint(url, agent=True)
+    except ValueError:
+        raise unprocessable('validation_error', 'Endpoint do agente bloqueado pela política de saída. '
+                            'Para um agente interno autorizado, configure a origem exata (esquema, host e porta) '
+                            'e seu IP/CIDR em AGENT_ENDPOINT_ALLOWLIST no ambiente do backend. '
+                            'Consulte backend/docs/CONF05_ROLLOUT.md.') from None
 
 
 @router.post('/agents', status_code=201)
