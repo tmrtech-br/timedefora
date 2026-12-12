@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { FileText, Info, LockKeyhole, Settings2, UserRound } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
 import GoogleButton from '@/components/GoogleButton';
@@ -46,33 +47,71 @@ export default function Cadastro() {
     } finally { setBusy(false); }
   }
   return (
-    <AuthCard wide title="Criar conta" subtitle="Seu nome de usuário é o único dado exibido nas filas públicas.">
+    <AuthCard wide title="Criar conta" subtitle="Crie sua conta no Time de Fora para entrar nas filas, jogar e muito mais.">
       {features?.signup_enabled === false && <Alert kind="warn">Novos cadastros estão desativados no momento. Tente novamente mais tarde.</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
-      <div className={styles.columns}>
-      <form id="signup-form" className={`stack ${styles.form}`} onSubmit={submit} noValidate>
-        <Field label="Nome completo" required error={errors.full_name}><input maxLength={120} autoComplete="name" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} required /></Field>
-        <Field label="Nome de usuário público" required error={errors.username} hint="3 a 24 caracteres: letras, números, _ ou ."><input maxLength={24} autoComplete="username" value={f.username} onChange={(e) => set('username', e.target.value)} required /></Field>
-        <Field label="E-mail" required error={errors.email}><input maxLength={254} type="email" autoComplete="email" value={f.email} onChange={(e) => set('email', e.target.value)} required /></Field>
-        <PasswordField label="Senha" value={f.password} onChange={(value) => set('password', value)}
-          describedBy={requirementsId} error={errors.password} />
-        <PasswordRequirements password={f.password} id={requirementsId} />
-        <PasswordField label="Confirmar senha" value={f.password_confirm} onChange={(value) => set('password_confirm', value)}
-          describedBy={confirmationId} invalid={mismatch} error={errors.password_confirm} />
-        <PasswordConfirmation id={confirmationId} value={f.password_confirm} mismatch={mismatch} />
-      </form>
-      <div className={styles.side}>
-        <div className={styles.consents}>
-          <label className={settingsStyles.switchRow}><span>Li e aceito os <Link className="link-purple" href="/termos" target="_blank">termos de uso</Link> e a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} /></label>
-          <label className={settingsStyles.switchRow}><span>Li e aceito a <Link className="link-purple" href="/privacidade" target="_blank">política de privacidade</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_privacy} onChange={(e) => set('accept_privacy', e.target.checked)} /></label>
-          <label className={settingsStyles.switchRow}><span>Tenho interesse em <b>alugar o meu console</b> e ganhar dinheiro com ele (opcional). <Link className="link-purple" href="/alugue-seu-console" target="_blank">Saiba como</Link></span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.owner_interest} onChange={(e) => set('owner_interest', e.target.checked)} /></label>
-          <label className={settingsStyles.switchRow}><span>Quero receber novidades e promoções por e-mail (opcional).</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.marketing_opt_in} onChange={(e) => set('marketing_opt_in', e.target.checked)} /></label>
+      <form id="signup-form" className={styles.form} onSubmit={submit} noValidate>
+        <div className={styles.top}>
+          <section className={styles.section} aria-labelledby="cad-dados">
+            <header className={styles.head}>
+              <span className={styles.icon} aria-hidden><UserRound size={20} /></span>
+              <div><h2 id="cad-dados">Dados pessoais</h2><p>Informações básicas da sua conta.</p></div>
+            </header>
+            <div className={styles.fields}>
+              <Field label="Nome completo" required error={errors.full_name}><input maxLength={120} autoComplete="name" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} required /></Field>
+              <div>
+                <Field label="Nome de usuário público" required error={errors.username} hint="3 a 24 caracteres: letras, números, _ ou ."><input maxLength={24} autoComplete="username" value={f.username} onChange={(e) => set('username', e.target.value)} required /></Field>
+                <p className={styles.notice}><Info size={14} aria-hidden /><span>Apenas o nome de usuário público é exibido nas filas públicas.</span></p>
+              </div>
+              <Field label="E-mail" required error={errors.email}><input maxLength={254} type="email" autoComplete="email" value={f.email} onChange={(e) => set('email', e.target.value)} required /></Field>
+            </div>
+          </section>
+          <section className={`${styles.section} ${styles.divided}`} aria-labelledby="cad-seguranca">
+            <header className={styles.head}>
+              <span className={styles.icon} aria-hidden><LockKeyhole size={20} /></span>
+              <div><h2 id="cad-seguranca">Segurança da conta</h2><p>Defina uma senha forte para proteger sua conta.</p></div>
+            </header>
+            <div className={styles.fields}>
+              <PasswordField label="Senha" value={f.password} onChange={(value) => set('password', value)}
+                describedBy={requirementsId} error={errors.password} />
+              <div>
+                <PasswordField label="Confirmar senha" value={f.password_confirm} onChange={(value) => set('password_confirm', value)}
+                  describedBy={confirmationId} invalid={mismatch} error={errors.password_confirm} />
+                <PasswordConfirmation id={confirmationId} value={f.password_confirm} mismatch={mismatch} />
+              </div>
+              <PasswordRequirements password={f.password} id={requirementsId} />
+            </div>
+          </section>
         </div>
-        <button type="submit" form="signup-form" className="btn primary block" disabled={busy || !meetsRequirements || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
-        {features?.signup_enabled !== false && <GoogleButton label="Cadastrar com Google" />}
-        <p className="small muted" style={{ textAlign: 'center', margin: 0 }}>Já tem conta? <Link className="link-purple" href="/entrar">Entrar</Link></p>
-      </div>
-      </div>
+        <hr className={styles.rule} />
+        <div className={styles.prefs}>
+          <section className={styles.section} aria-labelledby="cad-termos">
+            <header className={`${styles.head} ${styles.headSmall}`}>
+              <span className={styles.icon} aria-hidden><FileText size={20} /></span>
+              <h2 id="cad-termos">Termos obrigatórios</h2>
+            </header>
+            <div className={styles.consents}>
+              <label className={settingsStyles.switchRow}><span>Li e aceito os <Link className="link-purple" href="/termos" target="_blank">termos de uso</Link> e a <Link className="link-purple" href="/politica-cancelamento" target="_blank">política de cancelamento e reembolso</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_terms} onChange={(e) => set('accept_terms', e.target.checked)} /></label>
+              <label className={settingsStyles.switchRow}><span>Li e aceito a <Link className="link-purple" href="/privacidade" target="_blank">política de privacidade</Link>.</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.accept_privacy} onChange={(e) => set('accept_privacy', e.target.checked)} /></label>
+            </div>
+          </section>
+          <section className={`${styles.section} ${styles.divided}`} aria-labelledby="cad-opcionais">
+            <header className={`${styles.head} ${styles.headSmall}`}>
+              <span className={styles.icon} aria-hidden><Settings2 size={20} /></span>
+              <h2 id="cad-opcionais">Preferências opcionais</h2>
+            </header>
+            <div className={styles.consents}>
+              <label className={settingsStyles.switchRow}><span>Tenho interesse em <b>alugar o meu console</b> e ganhar dinheiro com ele (opcional). <Link className="link-purple" href="/alugue-seu-console" target="_blank">Saiba como</Link></span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.owner_interest} onChange={(e) => set('owner_interest', e.target.checked)} /></label>
+              <label className={settingsStyles.switchRow}><span>Quero receber novidades e promoções por e-mail (opcional).</span><input className={`switch ${settingsStyles.toggle}`} type="checkbox" role="switch" checked={f.marketing_opt_in} onChange={(e) => set('marketing_opt_in', e.target.checked)} /></label>
+            </div>
+          </section>
+        </div>
+        <div className={styles.actions}>
+          <button type="submit" className="btn primary block" disabled={busy || !meetsRequirements || f.password !== f.password_confirm || features?.signup_enabled === false}>{busy ? 'Criando conta…' : 'Cadastrar'}</button>
+          {features?.signup_enabled !== false && <GoogleButton label="Cadastrar com Google" />}
+          <p className="small muted" style={{ textAlign: 'center', margin: 0 }}>Já tem conta? <Link className="link-purple" href="/entrar">Entrar</Link></p>
+        </div>
+      </form>
     </AuthCard>
   );
 }

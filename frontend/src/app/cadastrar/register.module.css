@@ -1,25 +1,30 @@
-.form {
-  gap: 5px;
-}
+/* MEL-0128: card unico em secoes. Dados | Seguranca, linha, Termos | Preferencias, acoes. */
+.form { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.top, .prefs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-items: start; }
+.top > *, .prefs > * { min-width: 0; }
 
-.form :global(.field) {
-  gap: 3px;
-}
+.section { display: flex; flex-direction: column; gap: 16px; }
+.head { display: flex; align-items: flex-start; gap: 12px; }
+.head h2 { margin: 0; font-size: 18px; line-height: 1.25; }
+.head p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.headSmall { align-items: center; }
+.headSmall h2 { font-size: 16px; }
+.icon { display: grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; border-radius: 10px; color: var(--purple); background: rgb(177 60 255 / 10%); border: 1px solid rgb(177 60 255 / 22%); }
 
-.consents {
-  display: grid;
-  gap: 7px;
-  margin: 4px 0 6px;
-}
+.fields { display: flex; flex-direction: column; gap: 14px; }
+.notice { display: flex; align-items: center; gap: 7px; margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.notice svg { flex: 0 0 auto; }
 
+.rule { width: 100%; height: 1px; margin: 0; border: 0; background: var(--line); }
+
+.consents { display: grid; gap: 14px; }
 /* o link faz parte da frase: sem caixa propria, para nao quebrar a linha de forma estranha */
 .consents :global(.link-purple) { display: inline; min-height: 0; font-size: inherit; }
 
-/* MEL-0125: dados a esquerda, aceites e botoes a direita; empilha no celular e no tablet em pe. */
-.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 28px; align-items: start; }
-.columns > * { min-width: 0; }
-.side { display: flex; flex-direction: column; gap: 12px; }
+.actions { display: flex; flex-direction: column; gap: 12px; }
+
 @media (min-width: 861px) {
-  .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .side { padding-left: 28px; border-left: 1px solid var(--line); align-self: stretch; justify-content: center; }
+  .top, .prefs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
+  .divided { padding-left: 32px; border-left: 1px solid var(--line); align-self: stretch; }
+  .prefs .divided { border-left: 1px solid var(--line); }
 }
