@@ -78,6 +78,7 @@ from helpers.agent_bench import (  # noqa: E402
     hardware_arg_for_encoder,
     normalize_hardware,
     probe_nvenc_availability,
+    statistical_confidence_summary,
     summarize_gpu_samples,
     summarize_session,
     validate_benchmark_report,
@@ -976,6 +977,7 @@ def run_profile_benchmark(
     budget_ms = frame_budget_ms(fps)
     profile_id = f"{mode}_{fps}fps"
     host_meta = _collect_host_metadata()
+    stat_meta = statistical_confidence_summary(repeats)
 
     nvenc_probe: dict[str, Any] | None = None
     if mode == "nvenc":
@@ -1006,6 +1008,7 @@ def run_profile_benchmark(
                 "configured_duration_s": duration_s,
                 "cooldown_s": cooldown_s,
                 "repeats": repeats,
+                **stat_meta,
                 "content_profile": frame_pool.profile.to_dict(),
                 "host": host_meta,
                 "preload_host_guard": host_guard,
@@ -1081,6 +1084,7 @@ def run_profile_benchmark(
         "configured_duration_s": duration_s,
         "cooldown_s": cooldown_s,
         "repeats": repeats,
+        **stat_meta,
         "content_profile": frame_pool.profile.to_dict(),
         "host": host_meta,
         "preload_host_guard": host_guard,
@@ -1190,6 +1194,61 @@ def _validate_cli_safety(args: argparse.Namespace, cfg: PerfConfig) -> list[int]
         normalize_hardware(args.hardware)
 
     return fps_values
+
+
+def _build_level_comparison_entry(lvl: dict[str, Any]) -> dict[str, Any]:
+    """Build comparison summary row exposing both median and min/max bounds for key metrics."""
+    summary = lvl.get("summary") if isinstance(lvl.get("summary"), dict) else {}
+
+    def _bound(metric: str, key: str, digits: int = 2) -> float | None:
+        bucket = summary.get(metric)
+        if isinstance(bucket, dict) and bucket.get(key) is not None:
+            return round(float(bucket[key]), digits)
+        top_key = f"{key}_{metric}"
+        if lvl.get(top_key) is not None:
+            return round(float(lvl[top_key]), digits)
+        return None
+
+    return {
+        "n_sessions": lvl["n_sessions"],
+        "repeats_count": lvl.get("repeats_count"),
+        "encoder_status": lvl["encoder_status"],
+        "within_budget_p95": lvl["within_budget_p95"],
+        "within_budget_p99": lvl["within_budget_p99"],
+        "median_produced_fps": lvl["median_produced_fps"],
+        "min_produced_fps": _bound("produced_fps", "min"),
+        "max_produced_fps": _bound("produced_fps", "max"),
+        "median_encoded_fps": lvl["median_encoded_fps"],
+        "min_encoded_fps": _bound("encoded_fps", "min"),
+        "max_encoded_fps": _bound("encoded_fps", "max"),
+        "median_sent_fps": lvl["median_sent_fps"],
+        "min_sent_fps": _bound("sent_fps", "min"),
+        "max_sent_fps": _bound("sent_fps", "max"),
+        "median_received_fps": lvl["median_received_fps"],
+        "min_received_fps": _bound("received_fps", "min"),
+        "max_received_fps": _bound("received_fps", "max"),
+        "median_worst_encode_p95_ms": lvl["median_worst_encode_p95_ms"],
+        "min_worst_encode_p95_ms": _bound("worst_encode_p95_ms", "min"),
+        "max_worst_encode_p95_ms": _bound("worst_encode_p95_ms", "max"),
+        "median_worst_encode_p99_ms": lvl["median_worst_encode_p99_ms"],
+        "min_worst_encode_p99_ms": _bound("worst_encode_p99_ms", "min"),
+        "max_worst_encode_p99_ms": _bound("worst_encode_p99_ms", "max"),
+        "median_encode_over_budget_pct": lvl["median_encode_over_budget_pct"],
+        "median_total_drops": lvl["median_total_drops"],
+        "min_total_drops": _bound("total_drops", "min", 1),
+        "max_total_drops": _bound("total_drops", "max", 1),
+        "median_total_sent_mbps": lvl["median_total_sent_mbps"],
+        "median_cpu_host_avg_pct": lvl["median_cpu_host_avg_pct"],
+        "min_cpu_host_avg_pct": _bound("cpu_host_avg_pct", "min"),
+        "max_cpu_host_avg_pct": _bound("cpu_host_avg_pct", "max"),
+        "median_proc_ram_peak_mb": lvl["median_proc_ram_peak_mb"],
+        "min_proc_ram_peak_mb": _bound("proc_ram_peak_mb", "min"),
+        "max_proc_ram_peak_mb": _bound("proc_ram_peak_mb", "max"),
+        "median_ram_retained_delta_mb": lvl["median_ram_retained_delta_mb"],
+        "median_loop_lag_p95_ms": lvl.get("median_loop_lag_p95_ms"),
+        "min_loop_lag_p95_ms": _bound("loop_lag_p95_ms", "min"),
+        "max_loop_lag_p95_ms": _bound("loop_lag_p95_ms", "max"),
+    }
 
 
 def _determine_exit_code(profile_reports: dict[str, dict[str, Any]]) -> tuple[int, list[str]]:
@@ -1332,26 +1391,11 @@ def main() -> int:
                     "blocked_reason": rep.get("blocked_reason"),
                     "target_fps": rep["target_fps"],
                     "frame_budget_ms": rep["frame_budget_ms"],
+                    "repeats": rep.get("repeats"),
+                    **statistical_confidence_summary(int(rep.get("repeats") or 1)),
                     "methodology_violations": rep.get("methodology_violations", []),
                     "levels_summary": [
-                        {
-                            "n_sessions": lvl["n_sessions"],
-                            "encoder_status": lvl["encoder_status"],
-                            "within_budget_p95": lvl["within_budget_p95"],
-                            "within_budget_p99": lvl["within_budget_p99"],
-                            "median_produced_fps": lvl["median_produced_fps"],
-                            "median_encoded_fps": lvl["median_encoded_fps"],
-                            "median_sent_fps": lvl["median_sent_fps"],
-                            "median_received_fps": lvl["median_received_fps"],
-                            "median_worst_encode_p95_ms": lvl["median_worst_encode_p95_ms"],
-                            "median_worst_encode_p99_ms": lvl["median_worst_encode_p99_ms"],
-                            "median_encode_over_budget_pct": lvl["median_encode_over_budget_pct"],
-                            "median_total_drops": lvl["median_total_drops"],
-                            "median_total_sent_mbps": lvl["median_total_sent_mbps"],
-                            "median_cpu_host_avg_pct": lvl["median_cpu_host_avg_pct"],
-                            "median_proc_ram_peak_mb": lvl["median_proc_ram_peak_mb"],
-                            "median_ram_retained_delta_mb": lvl["median_ram_retained_delta_mb"],
-                        }
+                        _build_level_comparison_entry(lvl)
                         for lvl in rep.get("levels", [])
                     ],
                 }

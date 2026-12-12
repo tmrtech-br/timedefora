@@ -403,11 +403,29 @@ def test_aggregate_level_repetitions_and_validator() -> None:
         [_rep(1, 6.0, 9.0, 29.8, 2), _rep(2, 8.0, 12.0, 30.0, 0), _rep(3, 7.0, 10.0, 29.9, 1)],
     )
     assert lvl["median_worst_encode_p95_ms"] == 7.0
+    assert lvl["min_worst_encode_p95_ms"] == 6.0
+    assert lvl["max_worst_encode_p95_ms"] == 8.0
+    assert lvl["min_received_fps"] == 29.8
+    assert lvl["max_received_fps"] == 30.0
+    assert lvl["min_total_drops"] == 0.0
+    assert lvl["max_total_drops"] == 2.0
+    assert lvl["statistical_confidence"] == "low_indicative"
+    assert lvl["recommended_min_repeats"] == 5
+    assert "indicativos" in lvl["statistical_note"]
     assert lvl["summary"]["worst_encode_p95_ms"]["min"] == 6.0
     assert lvl["summary"]["worst_encode_p95_ms"]["max"] == 8.0
     assert lvl["summary"]["worst_encode_p95_ms"]["stdev"] == pytest.approx(1.0, abs=1e-3)
     assert lvl["within_budget_p95"] is True
     assert lvl["within_budget_p99"] is True
+
+    lvl_n5 = aggregate_level_repetitions(
+        1,
+        30,
+        "libx264",
+        [_rep(i, 6.0 + i * 0.2, 9.0 + i * 0.2, 29.9, 0) for i in range(1, 6)],
+    )
+    assert lvl_n5["statistical_confidence"] == "standard"
+    assert lvl_n5["repeats_count"] == 5
 
     valid_report = {
         "simulated": True,

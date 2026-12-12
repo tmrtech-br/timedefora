@@ -26,6 +26,7 @@ DEFAULT_HEIGHT = 720
 DEFAULT_QUEUE_MAXSIZE = 2
 ABSOLUTE_MAX_AGENT_SESSIONS = 12
 ABSOLUTE_MAX_REPEATS = 10
+RECOMMENDED_MIN_REPEATS = 5
 ABSOLUTE_MAX_FPS = 120
 ABSOLUTE_MIN_BITRATE_KBPS = 500
 ABSOLUTE_MAX_BITRATE_KBPS = 50_000
@@ -737,6 +738,30 @@ def summarize_gpu_samples(samples: list[dict[str, Any]]) -> dict[str, Any] | Non
     }
 
 
+def statistical_confidence_summary(repeats: int) -> dict[str, Any]:
+    """Classify statistical confidence of repeated benchmark runs (n < 5 is indicative only)."""
+    n = int(repeats)
+    if n < RECOMMENDED_MIN_REPEATS:
+        note = (
+            f"Amostra reduzida (n={n} repetições; para n=2, mediana equivale à média). "
+            f"Os cortes de capacidade são indicativos (baixa confiança estatística); "
+            f"avalie os intervalos min–max e recomenda-se >= {RECOMMENDED_MIN_REPEATS} repetições em futuras rodadas."
+        )
+        return {
+            "statistical_confidence": "low_indicative",
+            "recommended_min_repeats": RECOMMENDED_MIN_REPEATS,
+            "statistical_note": note,
+        }
+    return {
+        "statistical_confidence": "standard",
+        "recommended_min_repeats": RECOMMENDED_MIN_REPEATS,
+        "statistical_note": (
+            f"Amostra com n={n} repetições (>= {RECOMMENDED_MIN_REPEATS}); "
+            "avalie mediana em conjunto com os intervalos min–max."
+        ),
+    }
+
+
 def aggregate_level_repetitions(
     n_sessions: int,
     target_fps: int,
@@ -777,6 +802,7 @@ def aggregate_level_repetitions(
 
     within_budget_p95 = summary["worst_encode_p95_ms"]["median"] <= budget_ms
     within_budget_p99 = summary["worst_encode_p99_ms"]["median"] <= budget_ms
+    stat_meta = statistical_confidence_summary(len(repetitions))
 
     return {
         "n_sessions": n_sessions,
@@ -788,22 +814,43 @@ def aggregate_level_repetitions(
         "within_budget_p95": within_budget_p95,
         "within_budget_p99": within_budget_p99,
         "repeats_count": len(repetitions),
+        **stat_meta,
         "summary": summary,
-        # Top-level median convenience fields for clean tables/charts
+        # Top-level median + min/max convenience fields so variance is never hidden behind n=2 medians
         "median_produced_fps": round(summary["produced_fps"]["median"], 2),
+        "min_produced_fps": round(summary["produced_fps"]["min"], 2),
+        "max_produced_fps": round(summary["produced_fps"]["max"], 2),
         "median_encoded_fps": round(summary["encoded_fps"]["median"], 2),
+        "min_encoded_fps": round(summary["encoded_fps"]["min"], 2),
+        "max_encoded_fps": round(summary["encoded_fps"]["max"], 2),
         "median_sent_fps": round(summary["sent_fps"]["median"], 2),
+        "min_sent_fps": round(summary["sent_fps"]["min"], 2),
+        "max_sent_fps": round(summary["sent_fps"]["max"], 2),
         "median_received_fps": round(summary["received_fps"]["median"], 2),
+        "min_received_fps": round(summary["received_fps"]["min"], 2),
+        "max_received_fps": round(summary["received_fps"]["max"], 2),
         "median_worst_encode_p95_ms": round(summary["worst_encode_p95_ms"]["median"], 2),
+        "min_worst_encode_p95_ms": round(summary["worst_encode_p95_ms"]["min"], 2),
+        "max_worst_encode_p95_ms": round(summary["worst_encode_p95_ms"]["max"], 2),
         "median_worst_encode_p99_ms": round(summary["worst_encode_p99_ms"]["median"], 2),
+        "min_worst_encode_p99_ms": round(summary["worst_encode_p99_ms"]["min"], 2),
+        "max_worst_encode_p99_ms": round(summary["worst_encode_p99_ms"]["max"], 2),
         "median_encode_over_budget_pct": round(summary["encode_over_budget_pct"]["median"], 2),
         "median_total_drops": round(summary["total_drops"]["median"], 1),
+        "min_total_drops": round(summary["total_drops"]["min"], 1),
+        "max_total_drops": round(summary["total_drops"]["max"], 1),
         "median_total_sent_mbps": round(summary["total_sent_mbps"]["median"], 3),
         "median_upload_pct_of_600mbps": round(summary["total_sent_mbps"]["median"] / 600.0 * 100.0, 2),
         "median_cpu_host_avg_pct": round(summary["cpu_host_avg_pct"]["median"], 2),
+        "min_cpu_host_avg_pct": round(summary["cpu_host_avg_pct"]["min"], 2),
+        "max_cpu_host_avg_pct": round(summary["cpu_host_avg_pct"]["max"], 2),
         "median_proc_ram_peak_mb": round(summary["proc_ram_peak_mb"]["median"], 2),
+        "min_proc_ram_peak_mb": round(summary["proc_ram_peak_mb"]["min"], 2),
+        "max_proc_ram_peak_mb": round(summary["proc_ram_peak_mb"]["max"], 2),
         "median_ram_retained_delta_mb": round(summary["ram_retained_delta_mb"]["median"], 2),
         "median_loop_lag_p95_ms": round(summary["loop_lag_p95_ms"]["median"], 2),
+        "min_loop_lag_p95_ms": round(summary["loop_lag_p95_ms"]["min"], 2),
+        "max_loop_lag_p95_ms": round(summary["loop_lag_p95_ms"]["max"], 2),
         "repetitions": repetitions,
     }
 
