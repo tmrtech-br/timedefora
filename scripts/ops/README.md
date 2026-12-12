@@ -43,10 +43,21 @@ modo fechado. Não há fallback para matar listener externo. Se o supervisor
 morrer abruptamente, o mutex pode ser recuperado, mas um filho órfão vivo
 continua protegido pela verificação de porta e requer intervenção coordenada.
 
+Esse parâmetro é de **uso manual**, somente em janela autorizada sem sessões;
+não é uma troca sem indisponibilidade. O proprietário encerra a API antes que o
+candidato execute `Initialize`: a porta fica sem dono durante leitura de
+configuração/DPAPI e consulta de status de migrações (até aproximadamente cinco
+minutos de tentativas com `-Watch`, além de outras esperas). Se a inicialização
+falhar, a API anterior já terá parado e o novo vigia poderá encerrar sem API.
+Confirmar previamente os requisitos e acompanhar a subida; em falha, executar a
+recuperação/rollback autorizado acima. Não automatizar novas substituições em
+sequência. A inicialização permanece após a aquisição exclusiva para impedir
+candidatos concorrentes de inicializar dependências antes de obter a posse.
+
 Porta ocupada gera `bind_occupied` e espera de 60 segundos. Saída 3 do Uvicorn
-também usa 60 segundos mesmo que o listener conflitante já tenha desaparecido;
-nesse caso o motivo conservador é `startup_failure`, sem afirmar erro 10048 não
-observado. Demais saídas usam cinco segundos. O supervisor não prova prontidão
+sem listener é `startup_failure` e usa o recuo curto de cinco segundos, sem
+afirmar erro 10048 não observado. O recuo maior se aplica apenas ao conflito
+confirmado com listener presente. Demais saídas usam cinco segundos. O supervisor não prova prontidão
 pelo nascimento do processo e não corrige a causa original dos crashes.
 
 Os eventos ficam em `logs/supervisor-<PID>.jsonl`: UTC, tipo, PID da API, PID pai
@@ -55,6 +66,9 @@ registram argumentos, mensagens de exceção, URLs ou conteúdo de requisição.
 Cada escritor gira a 1 MiB, mantendo três arquivos anteriores (o último evento
 pode ultrapassar ligeiramente o limite). Arquivos de PIDs antigos são preservados
 para investigação: retenção global deve seguir a política operacional do owner.
+Escrita e rotação são best-effort: qualquer falha é ignorada, sem tentativas
+adicionais ou recursão, e não encerra a API nem altera o loop do supervisor.
+Nesse caso podem faltar eventos; disponibilidade não comprova entrega de logs.
 Os logs normais da aplicação continuam no fluxo existente e podem conter dados
 restritos; não devem ser confundidos com esse JSON sanitizado.
 
