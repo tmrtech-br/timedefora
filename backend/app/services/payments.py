@@ -1,5 +1,16 @@
 """Pagamentos: criação idempotente no backend, máquina de estados, webhooks, conciliação e reembolsos.
-A sessão NUNCA é liberada por callback do navegador; somente por status confirmado no servidor."""
+A sessão NUNCA é liberada por callback do navegador; somente por status confirmado no servidor.
+
+Ordem dos locks de linha do fluxo financeiro (BUG-261):
+1. Reservas envolvidas, por ID, incluindo a raiz quando a operação trata seu crédito.
+2. Pagamentos das reservas, por ID quando houver mais de um.
+3. Incidente, se houver decisão administrativa, seguido dos estornos envolvidos.
+
+Checkout, cancelamentos, remarcações e notificações seguem essa ordem a cada
+transação. A reivindicação do estorno trava apenas o estorno e confirma antes
+da chamada ao provedor. A conclusão em nova transação adquire reserva,
+pagamento e estorno antes de chamar _finish_refund.
+"""
 import time
 from functools import wraps
 
@@ -105,16 +116,18 @@ def start_checkout(user, reservation_id, method: str, connection_consent: dict |
             'simulated': provider.name == 'simulated'}
 
 
+def _lock_payment_reservation(conn, payment_id):
+    return conn.execute(
+        'select r.* from payments p join reservations r on r.id=p.reservation_id '
+        'where p.id=%s for update of r', (payment_id,),
+    ).fetchone()
+
+
 def apply_status(conn, payment_id, new_status: str, source: str, details: dict | None = None,
                  provider_payment_id: str | None = None, amount_cents: int | None = None, method: str | None = None,
                  approved_at=None) -> str:
     maintenance.lock(conn, shared=True)
-    # O cancelamento trava a reserva antes de atualizar seus pagamentos.
-    reservation = conn.execute(
-        'select r.id from payments p join reservations r on r.id=p.reservation_id '
-        'where p.id=%s for update of r', (payment_id,),
-    ).fetchone()
-    if not reservation:
+    if not _lock_payment_reservation(conn, payment_id):
         raise not_found('Pagamento não encontrado.')
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
     if not p:
@@ -194,6 +207,8 @@ def apply_status(conn, payment_id, new_status: str, source: str, details: dict |
 
 
 def _request_refund(conn, payment_id, amount_cents, reason, by_user, *, incident_id=None, intent_id=None):
+    # A inserção do estorno também referencia a reserva por chave estrangeira.
+    _lock_payment_reservation(conn, payment_id)
     p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
     if intent_id is not None:
         intended = conn.execute('select * from refunds where payment_id=%s and intent_id=%s', (payment_id, intent_id)).fetchone()
@@ -255,7 +270,8 @@ def refund_after_commit(conn, refund):
     return refund
 
 
-def _finish_refund(conn, p, rf, pid):
+def _finish_refund(conn, reservation, p, rf, pid):
+    """Conclui com os locks de reserva, pagamento e estorno já adquiridos."""
     amount_cents = rf['amount_cents']
     by_user = rf['requested_by']
     reason = rf['reason']
@@ -267,10 +283,9 @@ def _finish_refund(conn, p, rf, pid):
         conn.execute("update payments set status='refunded' where id=%s", (p['id'],))
         insert(conn, 'payment_events', {'payment_id': p['id'], 'from_status': 'approved', 'to_status': 'refunded',
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
-    r = conn.execute('select * from reservations where id=%s', (p['reservation_id'],)).fetchone()
-    if r['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
-        conn.execute("update reservations set status='refunded' where id=%s", (r['id'],))
-    notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': r['code']},
+    if reservation['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
+        conn.execute("update reservations set status='refunded' where id=%s", (reservation['id'],))
+    notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
     audit_event(conn, 'refund.completed', 'refunds', rf['id'], reason=reason)
     return {**rf, 'status': 'completed'}
@@ -305,12 +320,17 @@ def _dispatch_refund(refund_id):
         return False
 
     with tx() as conn:
+        reservation = _lock_payment_reservation(conn, p['id'])
+        if not reservation:
+            return False
         p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
+        if not p:
+            return False
         current = conn.execute("select * from refunds where id=%s and status='processing' for update",
                                (rf['id'],)).fetchone()
         if not current or current['attempt_until'] != rf['attempt_until']:
             return False
-        _finish_refund(conn, p, rf, pid)
+        _finish_refund(conn, reservation, p, current, pid)
     return True
 
 
