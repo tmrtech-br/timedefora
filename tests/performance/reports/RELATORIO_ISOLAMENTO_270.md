@@ -10,7 +10,7 @@ latência com consumo aceitável. Nenhum código de produto foi alterado.
 Entregue: inspeção estática, harness offline de injeção em cinco sessões mock e
 testes deterministas. **Pendente: comprovar ausência de cascata, redução da cauda
 e consumo real em cinco sessões de QA/PS5.** Não declarar o aceite físico cumprido.
-O impedimento informado no despacho é ConsoleAgent de produção ativo (PID 16064);
+O impedimento informado no despacho é ConsoleAgent de produção ativo;
 não foi executado preflight nem carga real para reconfirmá-lo, nem houve contato
 com esse processo. Não executar carga enquanto a guarda do laboratório bloquear.
 
