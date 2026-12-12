@@ -47,23 +47,22 @@ def test_active_players_exige_token_e_devolve_apenas_usernames_do_agente():
     n = timeutil.now()
     with tx() as conn:
         plat = one(conn, "select id from platforms where code='PS5'")
-        ca = insert(conn, 'consoles', {'code': 'PS5-A1', 'name': 'PS5 A1', 'platform_id': plat['id'], 'status': 'online', 'agent_id': a['id']})
-        cb = insert(conn, 'consoles', {'code': 'PS5-B1', 'name': 'PS5 B1', 'platform_id': plat['id'], 'status': 'online', 'agent_id': b['id']})
-        insert(conn, 'console_connection_configs', {'console_id': ca['id'], 'method': 'simulated', 'agent_id': a['id'], 'connection_status': 'online'})
-        insert(conn, 'console_connection_configs', {'console_id': cb['id'], 'method': 'simulated', 'agent_id': b['id'], 'connection_status': 'online'})
         g = insert(conn, 'games', {'slug': 'jogo-ag', 'title': 'Jogo AG', 'status': 'published', 'is_demo': True, 'min_minutes': 10, 'max_minutes': 120})
-        aa = insert(conn, 'console_game_assignments', {'console_id': ca['id'], 'game_id': g['id'], 'starts_at': n, 'ends_at': n + timedelta(hours=2)})
-        ab = insert(conn, 'console_game_assignments', {'console_id': cb['id'], 'game_id': g['id'], 'starts_at': n, 'ends_at': n + timedelta(hours=2)})
-        ra = insert(conn, 'reservations', {'code': 'RES-A1', 'user_id': ua['id'], 'game_id': g['id'], 'console_id': ca['id'], 'assignment_id': aa['id'],
-                                           'mode': 'scheduled', 'minutes': 30, 'starts_at': n, 'ends_at': n + timedelta(minutes=30),
-                                           'blocked_until': n + timedelta(minutes=30), 'status': 'active'})
-        rb = insert(conn, 'reservations', {'code': 'RES-B1', 'user_id': ub['id'], 'game_id': g['id'], 'console_id': cb['id'], 'assignment_id': ab['id'],
-                                           'mode': 'scheduled', 'minutes': 30, 'starts_at': n, 'ends_at': n + timedelta(minutes=30),
-                                           'blocked_until': n + timedelta(minutes=30), 'status': 'active'})
-        insert(conn, 'game_sessions', {'reservation_id': ra['id'], 'user_id': ua['id'], 'console_id': ca['id'], 'status': 'active',
-                                       'adapter_method': 'simulated', 'contract_starts_at': n, 'contract_ends_at': n + timedelta(minutes=30)})
-        insert(conn, 'game_sessions', {'reservation_id': rb['id'], 'user_id': ub['id'], 'console_id': cb['id'], 'status': 'active',
-                                       'adapter_method': 'simulated', 'contract_starts_at': n, 'contract_ends_at': n + timedelta(minutes=30)})
+
+        def seed_active_session(agent_id, console_code, user, res_code):
+            c = insert(conn, 'consoles', {'code': console_code, 'name': console_code, 'platform_id': plat['id'], 'status': 'online', 'agent_id': agent_id})
+            insert(conn, 'console_connection_configs', {'console_id': c['id'], 'method': 'simulated', 'agent_id': agent_id, 'connection_status': 'online'})
+            a_win = insert(conn, 'console_game_assignments', {'console_id': c['id'], 'game_id': g['id'], 'starts_at': n, 'ends_at': n + timedelta(hours=2)})
+            res = insert(conn, 'reservations', {'code': res_code, 'user_id': user['id'], 'game_id': g['id'], 'console_id': c['id'],
+                                                'assignment_id': a_win['id'], 'mode': 'scheduled', 'minutes': 30, 'setup_minutes': 0,
+                                                'starts_at': n, 'ends_at': n + timedelta(minutes=30), 'blocked_until': n + timedelta(minutes=30),
+                                                'status': 'active', 'price_cents': 100, 'discount_cents': 0, 'total_cents': 100})
+            insert(conn, 'game_sessions', {'reservation_id': res['id'], 'user_id': user['id'], 'console_id': c['id'], 'status': 'active',
+                                           'adapter_method': 'simulated', 'contract_starts_at': n, 'contract_ends_at': n + timedelta(minutes=30)})
+            return c
+
+        ca = seed_active_session(a['id'], 'PS5-A1', ua, 'RES-A1')
+        cb = seed_active_session(b['id'], 'PS5-B1', ub, 'RES-B1')
     ra_resp = api.get('/agents/active-players', headers=_auth(a['agent_token']))
     assert ra_resp.status_code == 200 and ra_resp.json() == {'players': {str(ca['id']): 'PlayerAgentA'}}
     rb_resp = api.get('/agents/active-players', headers=_auth(b['agent_token']))
