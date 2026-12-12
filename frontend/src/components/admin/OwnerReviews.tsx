@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { Alert, Field, Modal, StatusPill } from '@/components/ui';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Alert, Field, Loading, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import ConsoleProfileReviews from './ConsoleProfileReviews';
 import { patch, post } from '@/lib/api';
@@ -39,16 +39,17 @@ function GameReview({ id, title, onClose, onPublished }: { id: string; title: st
   const { run, msg, busy } = useAction();
 
   return <Modal title={`Cadastro de ${title}`} onClose={onClose} allowEscape>
-    <div className="stack">
+    <div className="stack" style={{ minWidth: 0 }}>
       {msg}
+      {game.loading && !game.data && !game.error && <Loading label="Carregando jogo…" />}
       {game.error && <p className="small err" role="alert">{game.error.message}</p>}
       {game.data && <><GameSummary game={game.data} />
         {game.data.status !== 'published' && <div className="row">
-          <button className="btn primary" disabled={busy} onClick={() => run(async () => {
+          <button type="button" className="btn primary" style={{ height: 'auto', minHeight: 38, paddingBlock: 6, maxWidth: '100%', whiteSpace: 'normal' }} disabled={busy} onClick={() => run(async () => {
             await patch(`/admin/games/${id}`, { status: 'published' });
             await game.reload(); onPublished();
           }, 'Jogo publicado.')}>Publicar jogo</button>
-          <Link className="btn" href={`/admin/jogos?jogo=${id}`}>Editar cadastro e licença</Link>
+          <Link className="btn" style={{ height: 'auto', minHeight: 38, paddingBlock: 6, maxWidth: '100%', whiteSpace: 'normal', textAlign: 'center' }} href={`/admin/jogos?jogo=${id}`}>Editar cadastro e licença</Link>
         </div>}</>}
     </div>
   </Modal>;
@@ -91,13 +92,49 @@ type AgentProjection = {
   conflicts: { starts_at: string; ends_at: string; consoles: string[] }[];
 };
 
+const WRAP_BTN_STYLE: React.CSSProperties = {
+  height: 'auto',
+  minHeight: 38,
+  paddingBlock: 8,
+  maxWidth: '100%',
+  minWidth: 0,
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  textAlign: 'center',
+  lineHeight: 1.3,
+};
+
+const DECISION_CARD_STYLE: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 10,
+  minWidth: 0,
+  padding: 12,
+  borderRadius: 12,
+  border: '1px solid var(--line)',
+  background: 'rgba(255, 255, 255, .02)',
+};
+
 function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id: string; name: string }[]; onDone: () => void; superadmin: boolean }) {
+  const uid = useId();
   const [agent, setAgent] = useState(r.agent_id || '');
   const [notes, setNotes] = useState('');
-  const [analysis, setAnalysis] = useState('');
+  const [analysis, setAnalysis] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const aiBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreAiFocus = useRef(false);
   const [viewing, setViewing] = useState<Window | null>(null);
   const [tab, setTab] = useState<'summary' | 'games' | 'hours' | 'decision'>('summary');
   const { run, msg, busy } = useAction();
+  useEffect(() => {
+    if (!busy && !aiBusy && restoreAiFocus.current) {
+      restoreAiFocus.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body || active.tagName === 'DIALOG') {
+        aiBtnRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [busy, aiBusy]);
   const projections = useApi<AgentProjection[]>(tab === 'decision' ? `/admin/owner-reviews/${r.id}/agent-capacity` : null);
   const selected = projections.data?.find(item => item.id === agent);
   const allFull = projections.data?.length && projections.data.every(item => item.conflicts.length);
@@ -110,34 +147,46 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
   const hours = r.pending.hours ?? r.hours;
   const TABS = [['summary', 'Resumo', LayoutGrid], ['games', 'Jogos', Gamepad2, r.windows.length], ['hours', 'Horários', CalendarClock], ['decision', 'Decisão', Gavel]] as const;
   return (
-    <div className="rv">
+    <div className="rv" style={{ minWidth: 0 }}>
       {msg}
       {viewing && <GameReview id={viewing.game_id} title={viewing.title} onClose={() => setViewing(null)} onPublished={onDone} />}
       <header className="rv-hero">
         <span className="rv-hero-icon"><Gamepad2 size={30} aria-hidden /></span>
-        <div><h3>{r.name}</h3>
+        <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><h3>{r.name}</h3>
           <p>{r.code} · {r.platform_code} · {r.approved_at ? 'Alteração de console aprovado' : 'Console novo'}</p>
           <div className="row" style={{ marginTop: 8 }}><StatusPill status={r.status} map={REVIEW_STATUS} />
-            {r.submitted_at && <span className="pill">Enviado {dateTime(r.submitted_at)}</span>}
+            {r.submitted_at && <span className="pill" style={{ whiteSpace: 'normal', maxWidth: '100%' }}>Enviado {dateTime(r.submitted_at)}</span>}
             {r.approved_at && <span className={`pill ${r.is_published ? 'green' : 'amber'}`}>{r.is_published ? 'No ar' : 'Fora do ar'}</span>}</div></div>
         <ProgressRing value={done} total={checks.length} />
       </header>
-      <div className="rv-checks">{checks.map((c, i) => <div key={c.id} className={`rv-check ${c.ok ? 'ok' : 'todo'}`} style={{ '--i': i } as React.CSSProperties}>
-        <span>{c.ok ? <Check size={15} aria-hidden /> : <CircleDashed size={15} aria-hidden />}</span>
-        <div>{c.label}<small>{c.detail}</small></div></div>)}</div>
-      <div className="rv-tabs" role="tablist">{TABS.map(([id, label, Icon, count]) =>
-        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+      <div className="rv-checks" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))' }}>
+        {checks.map((c, i) => <div key={c.id} className={`rv-check ${c.ok ? 'ok' : 'todo'}`} style={{ '--i': i, minWidth: 0 } as React.CSSProperties}>
+          <span>{c.ok ? <Check size={15} aria-hidden /> : <CircleDashed size={15} aria-hidden />}</span>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{c.label}<small>{c.detail}</small></div></div>)}
+      </div>
+      <div className="rv-tabs" role="tablist" aria-label="Seções da análise" style={{ flexWrap: 'wrap', overflowX: 'visible' }}>{TABS.map(([id, label, Icon, count], idx) =>
+        <button key={id} id={`${uid}-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`${uid}-panel-${id}`}
+          onClick={() => setTab(id)}
+          onKeyDown={(e) => {
+            if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+            e.preventDefault();
+            const nextIdx = e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1
+              : (idx + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length;
+            const nextId = TABS[nextIdx][0];
+            setTab(nextId);
+            document.getElementById(`${uid}-tab-${nextId}`)?.focus();
+          }}>
           <Icon size={15} aria-hidden />{label}{count != null && <span className="pill">{count}</span>}</button>)}</div>
 
-      {tab === 'summary' && <div className="rv-panel" role="tabpanel"><div className="rv-cards">
-        <section className="rv-card" style={{ '--i': 0 } as React.CSSProperties}><h4><UserRound size={16} aria-hidden />Proprietário</h4><dl>
+      {tab === 'summary' && <div className="rv-panel" id={`${uid}-panel-summary`} role="tabpanel" aria-labelledby={`${uid}-tab-summary`}><div className="rv-cards">
+        <section className="rv-card" style={{ '--i': 0, minWidth: 0 } as React.CSSProperties}><h4><UserRound size={16} aria-hidden />Proprietário</h4><dl>
           <div><dt>Nome</dt><dd>{r.owner_name || '—'}</dd></div><div><dt>Usuário</dt><dd>{r.owner_username}</dd></div><div><dt>E-mail</dt><dd>{r.owner_email}</dd></div>
         </dl></section>
-        <section className="rv-card" style={{ '--i': 1 } as React.CSSProperties}><h4><Gamepad2 size={16} aria-hidden />Console</h4><dl>
+        <section className="rv-card" style={{ '--i': 1, minWidth: 0 } as React.CSSProperties}><h4><Gamepad2 size={16} aria-hidden />Console</h4><dl>
           <div><dt>Modelo</dt><dd>{r.model || '—'}</dd></div><div><dt>Local</dt><dd>{r.location || '—'}</dd></div>
           {r.description && <div><dt>Observações</dt><dd>{r.description}</dd></div>}
         </dl></section>
-        <section className="rv-card" style={{ '--i': 2 } as React.CSSProperties}><h4><Radio size={16} aria-hidden />Conexão e transmissão
+        <section className="rv-card" style={{ '--i': 2, minWidth: 0 } as React.CSSProperties}><h4 style={{ flexWrap: 'wrap' }}><Radio size={16} aria-hidden />Conexão e transmissão
           {r.pending.connection && r.approved_at && <span className="pill amber">alteração pedida</span>}</h4>
           {cn ? <dl>
             <div><dt>Método</dt><dd>Remote Play {cn.network_route === 'internet_psn' ? 'pela internet (PSN)' : cn.network_route ? `(${cn.network_route})` : ''}</dd></div>
@@ -145,7 +194,7 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
             <div><dt>Transmissão</dt><dd>{[cn.resolution, cn.fps && `${cn.fps} fps`, cn.bitrate_kbps && `${cn.bitrate_kbps} kbps`].filter(Boolean).join(' · ') || '—'}</dd></div>
             {cn.keep_awake_minutes != null && <div><dt>Energia</dt><dd>{cn.standby_after_session ? 'Repouso quando ocioso' : 'Sempre ligado'} · {cn.keep_awake_minutes} min</dd></div>}
           </dl> : <p className="small muted" style={{ margin: 0 }}>Não configurada.</p>}</section>
-        <section className="rv-card" style={{ '--i': 3 } as React.CSSProperties}><h4><Network size={16} aria-hidden />Conta PSN e tarifa</h4><dl>
+        <section className="rv-card" style={{ '--i': 3, minWidth: 0 } as React.CSSProperties}><h4><Network size={16} aria-hidden />Conta PSN e tarifa</h4><dl>
           <div><dt>Conta PSN</dt><dd>{r.psn_label ? `${r.psn_label}${r.psn_online_id ? ` (${r.psn_online_id})` : ''}` : '—'}</dd></div>
           <div><dt>Situação</dt><dd style={{ color: r.psn_status === 'linked' ? '#8ff0b9' : '#ffd98a' }}>{PSN_STATUS[r.psn_status ?? ''] ?? r.psn_status ?? '—'}</dd></div>
           <div><dt>Tarifa atual</dt><dd>{rateText(r)}</dd></div>
@@ -153,64 +202,102 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
         </dl></section>
       </div></div>}
 
-      {tab === 'games' && <div className="rv-panel" role="tabpanel">
-        {r.windows.length ? <div className="rv-games">{r.windows.map((w, i) => <button key={w.id} type="button" className="rv-game" style={{ '--i': i } as React.CSSProperties}
+      {tab === 'games' && <div className="rv-panel" id={`${uid}-panel-games`} role="tabpanel" aria-labelledby={`${uid}-tab-games`}>
+        {r.windows.length ? <div className="rv-games">{r.windows.map((w, i) => <button key={w.id} type="button" className="rv-game" style={{ '--i': i, minWidth: 0 } as React.CSSProperties}
           onClick={() => setViewing(w)} aria-label={`Ver cadastro de ${w.title}`}>
           {w.cover_url ? <img src={w.cover_url} alt="" /> : <span className="rv-noimg">sem capa</span>}
-          <div><b>{w.title}</b>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere', textAlign: 'left' }}><b>{w.title}</b>
             <span className="row">{w.status === 'pending_review' && <span className="pill amber">novo</span>}
               <span className={`pill ${w.game_status === 'published' ? 'green' : 'amber'}`}>{w.game_status === 'published' ? 'jogo publicado' : 'jogo pendente'}</span></span>
             <span className="muted">{dateTime(w.starts_at)} – {dateTime(w.ends_at)}</span>
             <span className="dim">{w.age_rating ? `Classificação ${w.age_rating}` : 'Sem classificação'} · {w.min_minutes}–{w.max_minutes} min</span>
           </div>
-        </button>)}</div> : <p className="small muted">Nenhum período.</p>}
+        </button>)}</div> : <p className="small muted" role="status">Nenhum período.</p>}
         {draftGames.length > 0 && <Alert inline kind="warn">Clique nos jogos pendentes para conferir as artes e publicar.</Alert>}
       </div>}
 
-      {tab === 'hours' && <div className="rv-panel" role="tabpanel">
+      {tab === 'hours' && <div className="rv-panel" id={`${uid}-panel-hours`} role="tabpanel" aria-labelledby={`${uid}-tab-hours`}>
         {r.pending.hours && r.approved_at && <span className="pill amber">alteração pedida</span>}
-        <div className="rv-week">{DAYS.map((d, weekday) => {
+        <div className="rv-week" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 76px), 1fr))' }}>{DAYS.map((d, weekday) => {
           const slot = hours.filter((h) => h.weekday === weekday);
           const on = !hours.length || slot.length > 0;
-          return <div key={d} className={on ? 'on' : ''}><b>{d}</b><small>{slot.length ? slot.map((h) => `${h.opens_at.slice(0, 5)}–${h.closes_at.slice(0, 5)}`).join(' ') : on ? 'Livre' : 'Fechado'}</small></div>;
+          return <div key={d} className={on ? 'on' : ''} style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b>{d}</b><small>{slot.length ? slot.map((h) => `${h.opens_at.slice(0, 5)}–${h.closes_at.slice(0, 5)}`).join(' ') : on ? 'Livre' : 'Fechado'}</small></div>;
         })}</div>
         {!hours.length && <p className="small muted" style={{ margin: 0 }}>Sem restrição de dia/horário: vale o período de cada jogo.</p>}
       </div>}
 
-      {tab === 'decision' && <div className="rv-panel" role="tabpanel"><div className="rv-decision">
-        <div className="grid2">
-          <Field label="Agente que vai controlar o console" hint="A aprovação vincula o console e a conta PSN a este agente."><select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!superadmin}>
-            <option value="">Selecione</option>{projections.data?.map(item => {
-              const first = item.conflicts[0];
-              const capacity = item.max_simultaneous_consoles;
-              return <option key={item.id} value={item.id} disabled={!!first}>
-                {item.name} · {first ? `lotado de ${dateTime(first.starts_at)} a ${dateTime(first.ends_at)} (${capacity}/${capacity})`
-                    : `pico ${item.peak}/${capacity}, passará a ${item.projected_peak}/${capacity}`}
-              </option>;
-            })}</select></Field>
-          {superadmin && <div className="stack" style={{ gap: 6 }}>
-            <div className="row"><button type="button" className="btn sm" disabled={busy} onClick={() => run(async () => {
-              const out = await post<{ content: string }>(`/admin/owner-reviews/${r.id}/ai-review`);
-              setAnalysis(out.content);
-            })}>Pré-análise da IA</button> <span className="small muted">A IA só recomenda; a decisão é sua.</span></div>
-            {analysis && <div className="card" style={{ whiteSpace: 'pre-wrap' }}>{analysis}</div>}</div>}
-          <Field label="Motivo da recusa / observações" hint="Obrigatório para recusar: o proprietário vê este texto para corrigir e reenviar."><textarea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+      {tab === 'decision' && <div className="rv-panel" id={`${uid}-panel-decision`} role="tabpanel" aria-labelledby={`${uid}-tab-decision`}><div className="rv-decision" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16, alignItems: 'start', minWidth: 0 }}>
+          <section aria-label="Vínculo do agente" style={DECISION_CARD_STYLE}>
+            <Field label="Agente que vai controlar o console" hint="A aprovação vincula o console e a conta PSN a este agente."><select style={{ width: '100%', maxWidth: '100%', minWidth: 0 }} value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!superadmin}>
+              <option value="">Selecione</option>{projections.data?.map(item => {
+                const first = item.conflicts[0];
+                const capacity = item.max_simultaneous_consoles;
+                return <option key={item.id} value={item.id} disabled={!!first}>
+                  {item.name} · {first ? `lotado de ${dateTime(first.starts_at)} a ${dateTime(first.ends_at)} (${capacity}/${capacity})`
+                      : `pico ${item.peak}/${capacity}, passará a ${item.projected_peak}/${capacity}`}
+                </option>;
+              })}</select></Field>
+            {projections.loading && !projections.error && <Loading label="Carregando capacidade dos agentes…" />}
+            {!projections.loading && !projections.error && projections.data?.length === 0 && <p className="small muted" role="status" style={{ margin: 0 }}>Nenhum agente cadastrado.</p>}
+            {projections.error && <Alert inline kind="error">{projections.error.message}</Alert>}
+            {!!allFull && <Alert inline kind="warn">Nenhum agente tem vaga em todas as faixas. Solicite ajustes nos horários e reavalie o cadastro.</Alert>}
+            {projections.data?.filter(item => item.conflicts.length).map(item => <details key={item.id}
+              style={{ minWidth: 0, overflowWrap: 'anywhere', padding: '8px 10px', borderRadius: 9, border: '1px solid var(--line)', background: 'rgba(15, 12, 32, .55)' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 500 }}>{item.name} · Faixas sem capacidade</summary>
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{item.conflicts.map(span => <li key={span.starts_at}>
+                {dateTime(span.starts_at)} a {dateTime(span.ends_at)} · {span.consoles.join(', ')}
+              </li>)}</ul>
+            </details>)}
+            {!superadmin && <p className="small muted" style={{ margin: 0 }}>Somente superadministradores aprovam e vinculam o agente.</p>}
+          </section>
+
+          <section aria-label="Observações da decisão" style={DECISION_CARD_STYLE}>
+            <Field label="Motivo da recusa / observações" hint="Obrigatório para recusar: o proprietário vê este texto para corrigir e reenviar."><textarea
+              style={{ width: '100%', maxWidth: '100%', minWidth: 0, minHeight: 90, boxSizing: 'border-box', resize: 'vertical' }}
+              maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          </section>
         </div>
-        {projections.error && <Alert inline kind="error">{projections.error.message}</Alert>}
-        {!!allFull && <Alert inline kind="warn">Nenhum agente tem vaga em todas as faixas. Solicite ajustes nos horários e reavalie o cadastro.</Alert>}
-        {projections.data?.filter(item => item.conflicts.length).map(item => <details key={item.id}>
-          <summary>{item.name} · Faixas sem capacidade</summary>
-          <ul>{item.conflicts.map(span => <li key={span.starts_at}>
-            {dateTime(span.starts_at)} a {dateTime(span.ends_at)} · {span.consoles.join(', ')}
-          </li>)}</ul>
-        </details>)}
-        {r.status === 'changes_pending' && <p className="small muted" style={{ margin: 0 }}>O proprietário ainda está editando; aprove depois que ele reenviar.</p>}
-        {psnPending && <p className="small muted" style={{ margin: 0 }}>O proprietário precisa concluir o login Sony para liberar a aprovação.</p>}
-        <div className="row">
-          <button className="btn primary" disabled={busy || !superadmin || r.status !== 'submitted' || !selected || !!selected.conflicts.length || !!draftGames.length || !r.windows.length || psnPending}
+
+        {superadmin && <section aria-label="Assistente de pré-análise" style={DECISION_CARD_STYLE}>
+          <div className="spread" style={{ gap: '8px 12px' }}>
+            <div className="row" style={{ gap: '8px 10px', minWidth: 0 }}>
+              <button ref={aiBtnRef} type="button" className="btn sm"
+                style={{ height: 'auto', minHeight: 32, paddingBlock: 5, maxWidth: '100%', whiteSpace: 'normal', textAlign: 'center' }}
+                disabled={busy} aria-busy={aiBusy || undefined}
+                onClick={() => {
+                  restoreAiFocus.current = document.activeElement === aiBtnRef.current;
+                  setAiBusy(true);
+                  void run(async () => {
+                    try {
+                      const out = await post<{ content: string }>(`/admin/owner-reviews/${r.id}/ai-review`);
+                      setAnalysis(out.content ?? '');
+                    } finally {
+                      setAiBusy(false);
+                    }
+                  });
+                }}>Pré-análise da IA</button>
+              <span className="small muted" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>A IA só recomenda; a decisão é sua.</span>
+            </div>
+            {aiBusy && <Loading label="Gerando pré-análise…" />}
+          </div>
+          {analysis !== null && (analysis.trim()
+            ? <div className="card" role="region" aria-label="Resultado da pré-análise da IA" tabIndex={0}
+                style={{ margin: 0, padding: '12px 14px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'break-word', minWidth: 0, maxWidth: '100%', maxHeight: 300, overflowY: 'auto', overflowX: 'hidden', lineHeight: 1.55 }}>{analysis}</div>
+            : <p className="small muted" role="status" style={{ margin: 0 }}>A pré-análise não retornou observações.</p>)}
+        </section>}
+
+        {(r.status === 'changes_pending' || psnPending) && <div className="stack" style={{ gap: 6, minWidth: 0 }}>
+          {r.status === 'changes_pending' && <p className="small muted" style={{ margin: 0 }}>O proprietário ainda está editando; aprove depois que ele reenviar.</p>}
+          {psnPending && <p className="small muted" style={{ margin: 0 }}>O proprietário precisa concluir o login Sony para liberar a aprovação.</p>}
+        </div>}
+
+        <div className="row" style={{ alignItems: 'stretch', gap: 10 }}>
+          <button type="button" className="btn primary" style={WRAP_BTN_STYLE}
+            disabled={busy || !superadmin || r.status !== 'submitted' || !selected || !!selected.conflicts.length || !!draftGames.length || !r.windows.length || psnPending}
             onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/approve`, { agent_id: agent || null, notes }); onDone(); }, 'Console aprovado e agente vinculado.')}>
-            <Check size={16} aria-hidden />Aprovar vínculo (agente + conta PSN)</button>
-          {!!allFull && <button className="btn" disabled={busy || r.status !== 'submitted'}
+            <Check size={16} aria-hidden style={{ flexShrink: 0 }} />Aprovar vínculo (agente + conta PSN)</button>
+          {!!allFull && <button type="button" className="btn" style={WRAP_BTN_STYLE} disabled={busy || r.status !== 'submitted'}
             onClick={() => run(async () => {
               const available = projections.data?.flatMap(item => item.suggestions.slice(0, 1).map(
                 span => `${item.name}: ${dateTime(span.starts_at)} a ${dateTime(span.ends_at)}`,
@@ -221,11 +308,10 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
               await post(`/admin/owner-reviews/${r.id}/await-capacity`, { notes: notes.trim() || suggested });
               onDone();
             }, 'Cadastro devolvido para ajustar os horários.')}>Devolver por falta de vaga</button>}
-          <button className="btn danger" disabled={busy || notes.trim().length < 5}
+          <button type="button" className="btn danger" style={WRAP_BTN_STYLE} disabled={busy || notes.trim().length < 5}
             onClick={() => run(async () => { await post(`/admin/owner-reviews/${r.id}/reject`, { notes }); onDone(); }, 'Ajustes solicitados ao proprietário.')}>
             Recusar com motivo</button>
         </div>
-        {!superadmin && <p className="small muted" style={{ margin: 0 }}>Somente superadministradores aprovam e vinculam o agente.</p>}
       </div></div>}
     </div>
   );
@@ -269,14 +355,14 @@ function GameChangeDecision({ change, onDone }: { change: GameChange; onDone: ()
     {msg}
     <p>O jogo continua no catálogo com a versão aprovada. Esta decisão altera somente o jogo.</p>
     {changed.length === 0 && <p>Nenhum campo foi alterado.</p>}
-    {changed.map((field) => <section className="card stack" key={field}>
-      <h3>{CHANGE_FIELDS[field]}</h3>
-      <div className="grid2"><div><h4>Antes</h4><ChangeValue field={field} value={change.before[field]} version="antes" /></div>
-        <div><h4>Depois</h4><ChangeValue field={field} value={change.after[field]} version="depois" /></div></div>
+    {changed.map((field) => <section className="card stack" key={field} style={{ minWidth: 0 }}>
+      <h3 style={{ overflowWrap: 'anywhere' }}>{CHANGE_FIELDS[field]}</h3>
+      <div className="grid2"><div style={{ minWidth: 0 }}><h4>Antes</h4><ChangeValue field={field} value={change.before[field]} version="antes" /></div>
+        <div style={{ minWidth: 0 }}><h4>Depois</h4><ChangeValue field={field} value={change.after[field]} version="depois" /></div></div>
     </section>)}
-    <Field label="Motivo da decisão (obrigatório para recusar)"><textarea maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-    <div className="row"><button className="btn primary" disabled={busy} onClick={() => void decide(true)}>Aprovar alteração</button>
-      <button className="btn danger" disabled={busy || notes.trim().length < 5} onClick={() => void decide(false)}>Recusar com motivo</button></div>
+    <Field label="Motivo da decisão (obrigatório para recusar)"><textarea style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+    <div className="row"><button type="button" className="btn primary" style={WRAP_BTN_STYLE} disabled={busy} onClick={() => void decide(true)}>Aprovar alteração</button>
+      <button type="button" className="btn danger" style={WRAP_BTN_STYLE} disabled={busy || notes.trim().length < 5} onClick={() => void decide(false)}>Recusar com motivo</button></div>
   </div>;
 }
 
@@ -288,8 +374,10 @@ function GameChanges() {
   return <section className="card stack"><h2>Alterações de jogos para conferir</h2>
     {changes.error && <Alert inline kind="error">{changes.error.message}</Alert>}
     <DataTable limit={8} rows={changes.data ?? (changes.error ? [] : null)} empty="Nenhuma alteração de jogo aguardando conferência." cols={[
-      ['Jogo', (r) => r.title], ['Console', (r) => r.console_name], ['Enviado em', (r) => dateTime(r.submitted_at)],
-      ['Ações', (r) => <button className="btn sm primary" onClick={() => setInspecting(r)}>Conferir alteração</button>],
+      ['Jogo', (r) => <span style={{ overflowWrap: 'anywhere' }}>{r.title}</span>],
+      ['Console', (r) => <span style={{ overflowWrap: 'anywhere' }}>{r.console_name}</span>],
+      ['Enviado em', (r) => dateTime(r.submitted_at)],
+      ['Ações', (r) => <button type="button" className="btn sm primary" style={{ height: 'auto', minHeight: 30, paddingBlock: 5, whiteSpace: 'normal' }} onClick={() => setInspecting(r)}>Conferir alteração</button>],
     ]} />
     {inspecting && <Modal title={`Alteração de ${inspecting.title}`} onClose={() => setInspecting(undefined)} allowEscape>
       <GameChangeDecision key={inspecting.revision_id} change={inspecting} onDone={() => { setInspecting(undefined); void changes.reload(); }} />
@@ -320,42 +408,42 @@ export default function OwnerReviews() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title="Aprovação de consoles" subtitle="O proprietário configura tudo. Aqui a equipe apenas confere, vincula o agente e aprova a conta PSN — ou recusa explicando o motivo." />
-      <section className="card review-filters">
-        <Field label="Buscar cadastro"><input type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
-        <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}>
+      <section className="card review-filters" style={{ minWidth: 0 }}>
+        <Field label="Buscar cadastro"><input style={{ width: '100%', minWidth: 0 }} type="search" placeholder="Console, código ou proprietário" value={query} onChange={(e) => setQuery(e.target.value)} /></Field>
+        <Field label="Situação"><select style={{ width: '100%', minWidth: 0 }} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Todas</option>
           {Object.entries(REVIEW_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>
-        <div className="row review-filter-actions"><button className="btn" onClick={() => { void list.reload(); void detections.reload(); }}>Atualizar status</button>
-          {(status || query) && <button className="btn" onClick={() => { setQuery(''); setStatus(''); }}>Limpar filtros</button>}</div>
+        <div className="row review-filter-actions"><button type="button" className="btn" style={{ height: 'auto', minHeight: 42, paddingBlock: 6, whiteSpace: 'normal' }} onClick={() => { void list.reload(); void detections.reload(); }}>Atualizar status</button>
+          {(status || query) && <button type="button" className="btn" style={{ height: 'auto', minHeight: 42, paddingBlock: 6, whiteSpace: 'normal' }} onClick={() => { setQuery(''); setStatus(''); }}>Limpar filtros</button>}</div>
       </section>
       {list.error && <Alert inline kind="error">{list.error.message}</Alert>}
-      <section className="card"><h2>Cadastros para aprovação</h2>
+      <section className="card" style={{ minWidth: 0 }}><h2>Cadastros para aprovação</h2>
         <DataTable limit={8} rows={rows ?? (list.error ? [] : null)} empty={status || normalized ? 'Nenhum cadastro corresponde aos filtros.' : 'Nenhum console aguardando análise.'} cols={[
-          ['Console', (r) => <div className="review-grid-name"><span><Gamepad2 size={17} aria-hidden /></span>
-            <div><b>{r.name}</b><small>{r.platform_code} · {r.approved_at ? 'Alteração' : 'Novo'}</small></div></div>],
-          ['Proprietário', (r) => <div><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
+          ['Console', (r) => <div className="review-grid-name" style={{ minWidth: 0, maxWidth: '100%' }}><span><Gamepad2 size={17} aria-hidden /></span>
+            <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b>{r.name}</b><small>{r.platform_code} · {r.approved_at ? 'Alteração' : 'Novo'}</small></div></div>],
+          ['Proprietário', (r) => <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
           ['Enviado em', (r) => r.submitted_at ? dateTime(r.submitted_at) : '—'],
           ['Situação', (r) => { const c = reviewChecks(r); const ok = c.filter((x) => x.ok).length;
-            return <div className="stack" style={{ gap: 6 }}><StatusPill status={r.status} map={REVIEW_STATUS} />
-              <div className="review-progress"><meter min={0} max={c.length} value={ok} aria-label="Itens validados" /><small>{ok}/{c.length}</small></div></div>; }],
+            return <div className="stack" style={{ gap: 6, minWidth: 0 }}><StatusPill status={r.status} map={REVIEW_STATUS} />
+              <div className="review-progress" style={{ minWidth: 0, width: '100%' }}><meter min={0} max={c.length} value={ok} aria-label="Itens validados" /><small>{ok}/{c.length}</small></div></div>; }],
           ['O que falta validar', (r) => { const todo = reviewChecks(r).filter((x) => !x.ok);
-            return todo.length ? <div className="review-missing">{todo.map((x) => <span key={x.id} className="pill amber" title={x.detail}>{x.label}</span>)}</div>
-              : <span className="pill green">Pronto para aprovar</span>; }],
-          ['Ações', (r) => <button className="btn sm primary" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}><Eye size={14} aria-hidden />Ver</button>],
+            return todo.length ? <div className="review-missing" style={{ maxWidth: '100%' }}>{todo.map((x) => <span key={x.id} className="pill amber" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' }} title={x.detail}>{x.label}</span>)}</div>
+              : <span className="pill green" style={{ whiteSpace: 'normal', maxWidth: '100%' }}>Pronto para aprovar</span>; }],
+          ['Ações', (r) => <button type="button" className="btn sm primary" aria-label={`Ver cadastro de ${r.name}`} onClick={() => setOpened(r.id)}><Eye size={14} aria-hidden />Ver</button>],
         ]} />
       </section>
       <GameChanges />
       <ConsoleProfileReviews />
       {detections.error && <Alert inline kind="error">{detections.error.message}</Alert>}
-      <section className="card"><h2>Reconhecimentos de jogos para conferir</h2>
+      <section className="card" style={{ minWidth: 0 }}><h2>Reconhecimentos de jogos para conferir</h2>
         <DataTable limit={8} rows={detections.data ?? (detections.error ? [] : null)} empty="Nenhum reconhecimento aguardando conferência." cols={[
-          ['Console', (r) => <div className="review-grid-name"><span><Gamepad2 size={17} aria-hidden /></span>
-            <div><b>{r.name}</b><small>{r.code}</small></div></div>],
-          ['Proprietário', (r) => <div><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
-          ['Jogos pendentes', (r) => <div className="review-missing">{r.games.map((g) => <span key={g.game_id} className="pill amber">{g.title}</span>)}</div>],
+          ['Console', (r) => <div className="review-grid-name" style={{ minWidth: 0, maxWidth: '100%' }}><span><Gamepad2 size={17} aria-hidden /></span>
+            <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b>{r.name}</b><small>{r.code}</small></div></div>],
+          ['Proprietário', (r) => <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}><div>{r.owner_name || r.owner_username}</div><small className="dim">{r.owner_email}</small></div>],
+          ['Jogos pendentes', (r) => <div className="review-missing" style={{ maxWidth: '100%' }}>{r.games.map((g) => <span key={g.game_id} className="pill amber" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '100%' }}>{g.title}</span>)}</div>],
           ['Enviado em', (r) => r.games[0]?.submitted_at ? dateTime(r.games[0].submitted_at) : '—'],
-          ['Ações', (r) => <button className="btn sm primary" aria-label={`Conferir reconhecimentos de ${r.name}`} onClick={() => setInspecting(r)}><Eye size={14} aria-hidden />Conferir</button>],
+          ['Ações', (r) => <button type="button" className="btn sm primary" style={{ height: 'auto', minHeight: 30, paddingBlock: 5, whiteSpace: 'normal' }} aria-label={`Conferir reconhecimentos de ${r.name}`} onClick={() => setInspecting(r)}><Eye size={14} aria-hidden />Conferir</button>],
         ]} />
       </section>
       {selected && <Modal title="Análise do cadastro" onClose={() => setOpened(undefined)} allowEscape>
