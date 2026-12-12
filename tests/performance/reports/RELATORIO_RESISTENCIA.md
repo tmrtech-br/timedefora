@@ -19,7 +19,7 @@
 
 | Janela Progressiva | Perfil CLI | Composição | Carga Alvo | Status | Classificação / Aprovação |
 |---|---|---|---|---|---|
-| **30 minutos** *(inicial)* | `--profile 30m` | `6 × 300s` + `10s` cooldown + `60s` recovery | `15 VUs` (< limite estável `25 VUs`), teto `35 RPS` | **EXECUTADO** (`exit_code=0`) | **`ESTAVEL` (APROVADO)** |
+| **30 minutos** *(inicial)* | `--profile 30m` | `6 × 300s` + `10s` cooldown + `60s` recovery | `15 VUs` (< limite estável `25 VUs`), teto `35 RPS` | **EXECUTADO** (`exit_code=0`) | **`ESTAVEL` (APROVADO — workload predominantemente de leitura)** |
 | **2 horas** *(intermediária)* | `--profile 2h` | `12 × 600s` + `15s` cooldown + `120s` recovery | `15 VUs`, teto `35 RPS` | **PENDENTE / AGUARDANDO JANELA AUTORIZADA** | Não executado (`approved=false`) |
 | **4 horas** *(estendida)* | `--profile 4h` | `16 × 885s` + `20s` cooldown + `240s` recovery | `15 VUs`, teto `30 RPS` | **PENDENTE / AGUARDANDO JANELA AUTORIZADA** | Não executado (`approved=false`) |
 
@@ -105,7 +105,8 @@ python tests/performance/soak/run_soak.py --profile 30m --target-pid 16096 --wat
 
 ## 5. Tendências e Classificação Objetiva de Vazamentos e Estabilidade
 
-**Classificação global da janela `30m`:** **`ESTAVEL`** (`exit_code = 0`)
+**Classificação global da janela `30m`:** **`ESTAVEL` (workload predominantemente de leitura)** (`exit_code = 0`)
+> **Escopo do workload na execução de 30 min:** Esta execução exerceu carga predominantemente de leitura (`GET`s autenticados/públicos + `POST /agents/heartbeat`), pois `PUT /me/favorites/{id}` não disparou naquela rodada devido à divergência do cookie CSRF (`locaplay_csrf` vs `lp_csrf`, já corrigida em `load_engine.py` para as próximas janelas `2h`/`4h`). Fluxos transacionais de escrita pesada (reservas, pagamentos e fila) também não fazem parte deste perfil; portanto, o veredito `ESTAVEL` e `Integridade PASSED` da rodada de 30 min aplicam-se explicitamente a **workload predominantemente de leitura**.
 
 | Dimensão | Classificação | Tendência / Evidência Objetiva (`W1 → W6`) |
 |---|---|---|
@@ -116,7 +117,7 @@ python tests/performance/soak/run_soak.py --profile 30m --target-pid 16096 --wat
 | **Event Loop e Filas** | **`STABLE`** | Runner `lag P95` estável (`13,12–13,47 ms`), `/net/ping P95` `5,78–6,04 ms`, `in_flight_peak = 11`. |
 | **Disco e Logs** | **`STABLE`** | `api.log` sem novos alertas na execução 30m (`0` linhas adicionadas); crescimento total `api.log + pgdata = +1,968 MB` (principalmente crescimento esperado de WAL/tabelas em `~166k` transações); disco `13,8%` usado (`715,16 GB` livres). |
 | **Recuperação Pós-Carga** | **`PASSED`** | `recovery_post_soak` (5 VUs, 60s): `P95 = 32,19 ms`, `P99 = 94,77 ms`, `0,0%` erros, CPU caiu para `7,13%`, DB ativas `0,04`, RSS estável (`85,73 → 86,03 MB`). |
-| **Integridade de Dados** | **`PASSED`** | `10/10` verificações aprovadas (ver Seção 6). |
+| **Integridade de Dados** | **`PASSED` *(workload de leitura)*** | `10/10` verificações aprovadas na rodada 30m (ver Seção 6). Sem escrita mutável de favoritos/reservas/pagamentos na rodada 30m, verificações de sobreposição de reservas, pagamentos duplicados e deadlocks de escrita não foram estressadas por mutações de aplicação. |
 
 ---
 
@@ -142,8 +143,9 @@ python tests/performance/soak/run_soak.py --profile 30m --target-pid 16096 --wat
    - `W1` (`9.016` reqs, P95 `22,57 ms`), `W2` (`9.044` reqs, P95 `24,22 ms`) e `W3` (`9.049` reqs, P95 `23,99 ms`) passaram com `0%` de erros e RSS estável (`84,72 → 85,01 MB`).
    - No instante `t=0` de `soak_window_4` (`ramp_up_s=0`), 15 VUs abriram sockets simultaneamente, produzindo 6 alertas `Espera no pool de conexões: 125.0–156.0 ms (max_size=10)` em `api.log` e `7` transações instantâneas em `state = 'idle in transaction'` (sub-milissegundo entre `SET LOCAL` e `SELECT`), acionando o early-stop (`DB idle_in_tx=7 > 3`). Inspeção imediata em `pg_stat_activity` confirmou 0 transações presas (todas retornaram para `idle`/`COMMIT`).
    - **Refinamento aplicado em `tests/performance/`:** `db_monitor.py` passou a separar `idle_in_tx` instantâneo de `stuck_idle_in_tx` (`> 5s`) e `soak_analysis.py` passou a usar `stuck_idle_in_tx` nos critérios de parada + `ramp_up_s=2` entre janelas, eliminando o falso positivo sem afrouxar a detecção de vazamento real.
-2. **Observação de cobertura do workload (`PUT /me/favorites/{id}`):**
-   - O cliente autenticado em `load_engine.py` executou todas as rotas autenticadas de leitura (`GET /me`, `/me/reservations`, `/me/queues`, `/ai/status`) normalmente, mas o endpoint mutável `PUT /me/favorites/{id}` não foi disparado porque o cookie CSRF retornado pela API difere da chave legada `locaplay_csrf` esperada em `load_engine.py:160`. Registrado como melhoria futura de workload (fora de alteração de código de produto).
+2. **Cobertura do workload (`PUT /me/favorites/{id}`) e correção de cookie CSRF:**
+   - Na execução de 30 min já concluída, o cliente autenticado em `load_engine.py` executou todas as rotas autenticadas de leitura (`GET /me`, `/me/reservations`, `/me/queues`, `/ai/status`) e `POST /agents/heartbeat`, mas o endpoint mutável `PUT /me/favorites/{id}` **não disparou** porque `load_engine.py:161` lia a chave legada `locaplay_csrf`, enquanto o backend (`backend/app/core/deps.py:19`, `backend/app/main.py:81`) emite e valida o cookie `lp_csrf` em conjunto com o cabeçalho `X-CSRF-Token`.
+   - **Correção aplicada em `tests/performance/helpers/load_engine.py` (sem alterar código de produto):** leitura atualizada para `lp_csrf`, com teste unitário validando o envio de `PUT /me/favorites/{id}` com cookie `lp_csrf` + header `X-CSRF-Token`. Assim, a execução de 30 min permanece registrada como **estável para workload predominantemente de leitura**, e as próximas janelas (`2h`/`4h`) passarão a exercer escrita simulada em `PUT /me/favorites/{id}`.
 
 ---
 

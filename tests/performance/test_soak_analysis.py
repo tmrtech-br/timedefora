@@ -573,6 +573,78 @@ def test_r2_short_window_no_leak_reports_statistical_sensitivity_caveat() -> Non
     assert mem_2h["sensitivity_mb_per_hour"]["suspected_leak_min_mb_per_hour"] == pytest.approx(7.5, abs=0.5)
 
 
+def test_r3_login_pool_reads_lp_csrf_and_vu_loop_executes_put_favorites(
+    clean_soak_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen_puts: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/auth/login":
+            return httpx.Response(
+                200,
+                json={"ok": True},
+                headers=[
+                    ("set-cookie", "lp_session=sess-token-123; Path=/; HttpOnly"),
+                    ("set-cookie", "lp_csrf=csrf-token-xyz; Path=/"),
+                ],
+            )
+        if request.method == "PUT" and request.url.path.startswith("/me/favorites/"):
+            hdr_csrf = request.headers.get("x-csrf-token")
+            cookie_hdr = request.headers.get("cookie", "")
+            seen_puts.append({"path": request.url.path, "x_csrf": hdr_csrf, "cookie": cookie_hdr})
+            if hdr_csrf == "csrf-token-xyz" and "lp_csrf=csrf-token-xyz" in cookie_hdr:
+                return httpx.Response(200, json={"ok": True})
+            return httpx.Response(403, json={"code": "csrf"})
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(handler)
+    manifest = {
+        "password": "qa-password-123",
+        "users": [{"email": "player1@qa.local"}],
+        "games": [{"id": "game-42", "slug": "astro-bot"}],
+    }
+
+    async def _run() -> tuple[list[dict[str, Any]], dict[str, metrics.EndpointStats]]:
+        sessions = await load_engine._login_pool(
+            "http://127.0.0.1:8019", manifest, max_sessions=5, transport=transport
+        )
+        assert len(sessions) == 1
+        assert sessions[0]["csrf"] == "csrf-token-xyz"
+        assert sessions[0]["cookies"].get("lp_csrf") == "csrf-token-xyz"
+
+        stats: dict[str, metrics.EndpointStats] = {
+            "PUT /me/favorites/{id}": metrics.EndpointStats()
+        }
+        stop_event = asyncio.Event()
+        req_counter = [0]
+        rps_limiter = load_engine._AsyncRpsLimiter(100.0)
+        # Force roll=0.99 to select the PUT /me/favorites/{id} branch
+        monkeypatch.setattr(load_engine.random, "random", lambda: 0.99)
+        await load_engine._vu_loop(
+            vu_id=0,
+            stop_at=load_engine.time.perf_counter() + 2.0,
+            ramp_delay_s=0.0,
+            base_url="http://127.0.0.1:8019",
+            manifest=manifest,
+            auth_sessions=sessions,
+            stats=stats,
+            think_ms=0,
+            req_counter=req_counter,
+            max_requests=2,
+            stop_event=stop_event,
+            rps_limiter=rps_limiter,
+            transport=transport,
+        )
+        return sessions, stats
+
+    _sessions, stats = asyncio.run(_run())
+    assert len(seen_puts) == 2
+    assert all(p["path"] == "/me/favorites/game-42" for p in seen_puts)
+    assert all(p["x_csrf"] == "csrf-token-xyz" for p in seen_puts)
+    assert stats["PUT /me/favorites/{id}"].statuses[200] == 2
+    assert stats["PUT /me/favorites/{id}"].statuses[403] == 0
+
+
 def test_db_integrity_fail_closed_and_evaluation() -> None:
     with pytest.raises(SafetyError):
         snapshot_db_integrity("postgresql://postgres:pw@db.prod.supabase.co:5432/postgres")

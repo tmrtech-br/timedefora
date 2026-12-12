@@ -39,6 +39,9 @@ from helpers.safety import (
 from helpers.sys_monitor import SysMonitor
 
 
+CSRF_COOKIE_NAME = "lp_csrf"
+
+
 class _AsyncRpsLimiter:
     """Thread/task-safe token pacing enforcing the configured max RPS ceiling."""
 
@@ -158,7 +161,7 @@ async def _login_pool(
             r = await client.post("/auth/login", json={"email": u["email"], "password": pw})
             if r.status_code == 200:
                 cookies = dict(r.cookies)
-                csrf = cookies.get("locaplay_csrf", "")
+                csrf = cookies.get(CSRF_COOKIE_NAME, "")
                 sessions.append({"email": u["email"], "cookies": cookies, "csrf": csrf})
                 client.cookies.clear()
     return sessions
