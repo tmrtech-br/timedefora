@@ -850,6 +850,31 @@ def agent_fleet(authorization: str = Header(default='')):
     return {'agents': agents}
 
 
+@router.get('/agents/active-players')
+def agent_active_players(request: Request, authorization: str = Header(default='')):
+    """Nome público (username) do jogador com sessão ativa nos consoles deste agente.
+    Só com token de agente; devolve apenas {console_id: username}, sem e-mail, nome civil ou dados sensíveis."""
+    security.rate_limit(f'agent-players-ip:{client_ip(request)}', 120, 60)
+    token = authorization.removeprefix('Bearer ').strip()
+    if not token:
+        raise AppError(401, 'auth_required', 'Token do agente ausente.')
+    with tx() as conn:
+        me = one(conn, 'select id from console_agents where credential_hash=%s', (security.sha256(token),))
+    if not me:
+        raise AppError(401, 'invalid_agent', 'Agente não autorizado.')
+    security.rate_limit(f'agent-players:{me["id"]}', 60, 60)
+    with tx() as conn:
+        rows = all_(conn, """select s.console_id, btrim(u.username) as username
+                               from game_sessions s
+                               join console_connection_configs c on c.console_id=s.console_id
+                               join users u on u.id=s.user_id
+                              where c.agent_id=%s
+                                and s.status in ('ready', 'active')
+                                and u.deleted_at is null
+                                and nullif(btrim(u.username), '') is not null""", (me['id'],))
+    return {'players': {str(r['console_id']): r['username'] for r in rows}}
+
+
 class HeartbeatIn(BaseModel):
     agent_version: str | None = None
     consoles: list[dict] = []

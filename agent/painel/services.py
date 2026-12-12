@@ -1,6 +1,7 @@
 """Estado e controle dos três serviços (agente, API, túnel). Consulta só quando a página pede."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -235,12 +236,53 @@ def _menu_item(name: str, linked: bool, live: dict | None) -> dict:
     data = (live or {}).get('dados') or {}
     alert = bool(live) and ((data.get('fps_enviado') or 99) < 25 or (data.get('rede_perda_max_pct') or 0) >= 1)
     return {'nome': name, 'console_id': (live or {}).get('id') or None, 'cadastrado': linked, 'estado': 'sessao' if live else 'livre', 'alerta': alert,
-            'idade_s': (live or {}).get('idade_s'), 'dados': data if live else None}
+            'idade_s': (live or {}).get('idade_s'), 'jogador': (live or {}).get('jogador'), 'dados': data if live else None}
 
 
 _vistos: dict[str, tuple[float, dict]] = {}
 _vistos_lock = threading.Lock()
 SESSION_GRACE_S = 45.0
+_players_lock = threading.Lock()
+_players_cache: dict = {'key': None, 'at': 0.0, 'players': {}}
+PLAYERS_CACHE_S = 5.0
+
+
+def _active_players() -> dict[str, str]:
+    """Consulta na API os usernames públicos dos jogadores em sessão nos consoles deste agente (cache curto).
+    Nunca grava identificadores em disco; se offline ou sem config, devolve {} sem bloquear o painel."""
+    try:
+        raw = json.loads(CONFIG.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    url = str(raw.get('api_url') or '').strip().rstrip('/')
+    token = str(raw.get('agent_token') or '').strip()
+    if not url or not token or token.startswith('COLE_'):
+        return {}
+    parsed = urllib.parse.urlparse(url)
+    if not (parsed.scheme == 'https' and parsed.hostname) and not (
+            parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost')):
+        return {}
+    now = time.monotonic()
+    token_digest = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    cache_key = (str(CONFIG), url, token_digest)
+    with _players_lock:
+        if _players_cache.get('key') == cache_key and now - _players_cache.get('at', 0.0) < PLAYERS_CACHE_S:
+            return dict(_players_cache['players'])
+    req = urllib.request.Request(f'{url}/agents/active-players', headers={'Authorization': f'Bearer {token}'})
+    players: dict[str, str] = {}
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as resp:  # noqa: S310 - url validada acima (https ou loopback)
+            payload = json.loads(resp.read(65536).decode('utf-8', 'replace'))
+        raw_players = payload.get('players') if isinstance(payload, dict) else None
+        if isinstance(raw_players, dict):
+            players = {str(k): str(v).strip() for k, v in raw_players.items() if k and isinstance(v, str) and v.strip()}
+    except (OSError, ValueError, urllib.error.URLError):
+        players = {}
+    with _players_lock:
+        _players_cache.update(key=cache_key, at=time.monotonic(), players=players)
+    return dict(players)
 
 
 def _com_memoria(rows: dict[str, dict]) -> dict[str, dict]:
@@ -264,12 +306,19 @@ def session_state() -> dict:
     """Consoles com vídeo sendo enviado agora (medição de vídeo com até 25 s) e os cadastrados no agente."""
     rows = _com_memoria(logs.video_metrics_by_console(agent_log()))
     linked = linked_consoles()
+    active_ids = [k for k, r in rows.items() if k and r['age_s'] <= SESSION_RECENT_S]
+    players = _active_players() if active_ids else {}
     sessions = []
     for key, row in sorted(rows.items(), key=lambda kv: kv[1]['age_s']):
         if row['age_s'] > SESSION_RECENT_S:
             continue
         name = row.get('nome') or (_short(key) if key else 'Console sem identificação')
-        sessions.append({'id': key, 'nome': name, 'cadastrado': key in linked or name in linked, 'idade_s': round(row['age_s']), 'dados': row['dados']})
+        data = dict(row['dados'])
+        player_name = players.get(key) or (str(data['jogador']).strip() if data.get('jogador') else '')
+        if player_name:
+            data['jogador'] = player_name
+        sessions.append({'id': key, 'nome': name, 'cadastrado': key in linked or name in linked, 'idade_s': round(row['age_s']),
+                         'jogador': player_name or None, 'dados': data})
     newest = min((r['age_s'] for r in rows.values()), default=None)
     first = sessions[0] if sessions else None
     by_name = {x['nome']: x for x in sessions}
