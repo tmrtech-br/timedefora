@@ -107,6 +107,9 @@ def open_linked_game(pad, state, frame_ok, expected, target, *, platform,
                 return False
             if kind != 'other':
                 return False
+            # Jogo real não mostra o título na abertura (logos, créditos): a presença com o código
+            # já prova qual aplicativo roda; aqui basta tela que não é inicial/Central/aviso, com imagem válida.
+            return frame_ok()
         elif ps4_home_screen(target, lines):
             return False
         return frame_ok() and name in {normalize(line) for line in lines}
