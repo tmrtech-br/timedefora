@@ -13,7 +13,7 @@ test('candidate only permits nonced scripts, denies handlers/eval and unknown or
   assert.deepEqual(directives['script-src-attr'], ["'none'"]);
   assert.deepEqual(directives['connect-src'], ["'self'", 'https://speed.cloudflare.com']);
   assert.deepEqual(directives['frame-src'], ['https://player.twitch.tv', 'https://player.kick.com']);
-  assert.deepEqual(directives['img-src'], ["'self'", 'data:', 'blob:']);
+  assert.deepEqual(directives['img-src'], ["'self'", 'data:', 'blob:', 'https:']);
   assert.deepEqual(directives['media-src'], ["'self'", 'blob:']);
   assert.deepEqual(directives['font-src'], ["'self'"]);
   assert.deepEqual(directives['object-src'], ["'none'"]);

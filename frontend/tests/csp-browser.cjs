@@ -8,12 +8,15 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 async function main() {
   const base = 'http://127.0.0.1:3026';
+  // This must match the flag used for npm run build (static vs dynamic HTML).
+  const enabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
   const enforcing = process.argv.includes('--enforce');
+  if (enforcing && !enabled) throw new Error('--enforce requires CSP_REPORT_ONLY_NONCE=1 at build and runtime');
   // Never attach to an existing service, even on loopback.
   try { await fetch(base, { signal: AbortSignal.timeout(1000) }); throw new Error('Port 3026 already in use'); }
   catch (error) { if (error.message === 'Port 3026 already in use') throw error; }
   const server = spawn(process.execPath, [require.resolve('next/dist/bin/next'), 'start', '-H', '127.0.0.1', '-p', '3026'], {
-    cwd: path.resolve(__dirname, '..'), env: { ...process.env, CSP_ENFORCE: enforcing ? '1' : '0' }, stdio: 'ignore', windowsHide: true,
+    cwd: path.resolve(__dirname, '..'), env: { ...process.env, CSP_REPORT_ONLY_NONCE: enabled ? '1' : '0', CSP_ENFORCE: enforcing ? '1' : '0' }, stdio: 'ignore', windowsHide: true,
   });
   let browser;
   try {
@@ -53,7 +56,7 @@ async function main() {
     });
     const results = [];
     let previousNonce;
-    for (const route of ['/', '/entrar', '/jogos', '/jogos/csp.fixture', '/checkout/csp-fixture', '/sessoes/csp-fixture', '/suporte/csp-fixture', '/jogar/csp-fixture']) {
+    for (const route of ['/', '/entrar', '/jogos', '/termos', '/privacidade', '/jogos/csp.fixture', '/checkout/csp-fixture', '/sessoes/csp-fixture', '/suporte/csp-fixture', '/jogar/csp-fixture']) {
       const page = await context.newPage();
       const response = await page.goto(base + route, { waitUntil: 'networkidle' });
       const headers = response.headers();
@@ -65,34 +68,45 @@ async function main() {
         ].join('; '), 'Entire legacy enforcement remains unchanged');
       }
       const candidate = headers[enforcing ? 'content-security-policy' : 'content-security-policy-report-only'];
-      assert.ok(candidate, 'Candidate header');
-      assert.ok(!candidate.includes('unsafe-eval'));
-      const nonce = candidate.match(/'nonce-([^']+)'/)[1];
-      assert.notEqual(nonce, previousNonce, 'Nonce changes for each document');
-      previousNonce = nonce;
       const scripts = await page.locator('script:not([type="application/ld+json"])').evaluateAll(nodes => nodes.map(n => n.nonce));
-      assert.ok(scripts.length && scripts.every(n => n === nonce), 'Next hydration scripts carry the response nonce');
+      if (enabled) {
+        assert.ok(candidate, 'Candidate header');
+        assert.ok(!candidate.includes('unsafe-eval'));
+        const nonce = candidate.match(/'nonce-([^']+)'/)[1];
+        assert.notEqual(nonce, previousNonce, 'Nonce changes for each document');
+        previousNonce = nonce;
+        assert.ok(scripts.length && scripts.every(n => n === nonce), 'Next hydration scripts carry the response nonce');
+      } else {
+        assert.equal(candidate, undefined, 'Default has no candidate CSP');
+        assert.ok(!headers['content-security-policy'].includes('nonce-'));
+        if (['/', '/entrar', '/jogos', '/termos', '/privacidade'].includes(route)) {
+          assert.ok(!/no-store/.test(headers['cache-control'] || ''), 'Default static pages remain cacheable');
+        }
+        assert.ok(scripts.length && scripts.every(n => n === ''), 'Default scripts have no nonce');
+      }
       const violations = await page.evaluate(() => window.__cspViolations);
       results.push({ route, finalPath: new URL(page.url()).pathname, coverage: route.includes('csp-fixture') ? 'anonymous auth guard only; authenticated flow pending' : 'public page with mocked API', violations });
       assert.deepEqual(violations, [], `Unexpected CSP violation on ${route}`);
       await page.close();
     }
-    const page = await context.newPage();
-    // Parser-inserted injection: strict-dynamic intentionally trusts scripts
-    // created by trusted scripts, so appendChild from evaluate is not a probe.
-    await page.route(base + '/entrar?csp-probe=1', async route => {
-      const response = await route.fetch();
-      const body = (await response.text()).replace('</head>', '<script>window.__cspProbe = true</script></head>');
-      await route.fulfill({ response, body });
-    });
-    await page.goto(base + '/entrar?csp-probe=1', { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => window.__cspViolations.some(v => v.directive.startsWith('script-src')));
-    assert.equal(await page.evaluate(() => window.__cspProbe), enforcing ? undefined : true, 'Probe only blocked in opt-in enforcement');
-    const probeViolations = await page.evaluate(() => window.__cspViolations);
-    assert.ok(probeViolations.some(v => v.disposition === (enforcing ? 'enforce' : 'report')));
-    results.push({ route: '/entrar', coverage: `intentional parser-inserted inline script; mode=${enforcing ? 'enforce' : 'report'}`, violations: probeViolations });
+    if (enabled) {
+      const page = await context.newPage();
+      // Parser-inserted injection: strict-dynamic intentionally trusts scripts
+      // created by trusted scripts, so appendChild from evaluate is not a probe.
+      await page.route(base + '/entrar?csp-probe=1', async route => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace('</head>', '<script>window.__cspProbe = true</script></head>');
+        await route.fulfill({ response, body });
+      });
+      await page.goto(base + '/entrar?csp-probe=1', { waitUntil: 'networkidle' });
+      await page.waitForFunction(() => window.__cspViolations.some(v => v.directive.startsWith('script-src')));
+      assert.equal(await page.evaluate(() => window.__cspProbe), enforcing ? undefined : true, 'Probe only blocked in opt-in enforcement');
+      const probeViolations = await page.evaluate(() => window.__cspViolations);
+      assert.ok(probeViolations.some(v => v.disposition === (enforcing ? 'enforce' : 'report')));
+      results.push({ route: '/entrar', coverage: `intentional parser-inserted inline script; mode=${enforcing ? 'enforce' : 'report'}`, violations: probeViolations });
+    }
     fs.mkdirSync(path.resolve(__dirname, '../test-results'), { recursive: true });
-    fs.writeFileSync(path.resolve(__dirname, `../test-results/conf06-csp-${enforcing ? 'enforce' : 'report'}.json`), JSON.stringify(results, null, 2));
+    fs.writeFileSync(path.resolve(__dirname, `../test-results/conf06-csp-${enabled ? (enforcing ? 'enforce' : 'report') : 'off'}.json`), JSON.stringify(results, null, 2));
     console.log(JSON.stringify(results, null, 2));
   } finally {
     await browser?.close();

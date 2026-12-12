@@ -9,9 +9,8 @@ export function buildCandidateCsp(nonce) {
     "script-src-attr 'none'",
     // React style={} and dynamic CSS variables cannot be authorized by a nonce.
     "style-src 'self' 'unsafe-inline'",
-    // Remote covers are configurable data, not an audited host inventory.
-    // Report unknown hosts before granting any additional image origin.
-    "img-src 'self' data: blob:",
+    // Remote covers/avatars/banners are configurable; preserve HTTPS support.
+    "img-src 'self' data: blob: https:",
     "font-src 'self'",
     "connect-src 'self' https://speed.cloudflare.com",
     "media-src 'self' blob:",

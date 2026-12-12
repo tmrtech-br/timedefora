@@ -3,12 +3,16 @@ import { signedClientHeaders } from './lib/server/clientIp.mjs';
 import { randomBytes } from 'node:crypto';
 import { buildCandidateCsp, candidateHeaderName } from './lib/server/csp.mjs';
 
+const nonceEnabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
+
 export function middleware(request: NextRequest) {
   if (request.nextUrl.pathname === '/api' || request.nextUrl.pathname.startsWith('/api/')) {
     const headers = signedClientHeaders(request.headers, process.env.TDF_CLIENT_IP_SECRET);
     // Encaminha apenas na requisição ao rewrite da API, sem expor no response.
     return NextResponse.next({ request: { headers } });
   }
+  // Preserve the original page/cache behavior unless explicitly opted in.
+  if (!nonceEnabled) return NextResponse.next();
   const policy = buildCandidateCsp(randomBytes(32).toString('base64'));
   const headers = new Headers(request.headers);
   // Next reads this request header to nonce its bootstrap/hydration scripts.

@@ -49,7 +49,7 @@ test('middleware entrega headers sobrescritos ao rewrite /api sem publicar heade
 });
 
 test('documentos sobrescrevem CSP forjada, isolam nonce por request e so promovem por opt-in', async () => {
-  for (const [env, promoted] of [[{}, false], [{ NODE_ENV: 'production', CSP_ENFORCE: '1' }, true]]) {
+  for (const [env, promoted] of [[{ CSP_REPORT_ONLY_NONCE: '1' }, false], [{ CSP_REPORT_ONLY_NONCE: '1', NODE_ENV: 'production', CSP_ENFORCE: '1' }, true]]) {
     const { middleware } = await loadMiddleware(env);
     const request = () => new NextRequest('https://fixture.example/entrar', {
       headers: { 'content-security-policy': "script-src * 'nonce-forged'", 'content-security-policy-report-only': 'script-src *' },
@@ -65,5 +65,37 @@ test('documentos sobrescrevem CSP forjada, isolam nonce por request e so promove
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.notEqual(middleware(request()).headers.get(name), policy);
     assert.equal(response.headers.get('x-tdf-client-sig'), null);
+  }
+});
+
+test('flag de nonce desligada preserva passagem sem CSP candidata, nonce ou no-store', async () => {
+  for (const flag of [undefined, '', '0', 'true', ' 1']) {
+    const { middleware } = await loadMiddleware({ CSP_REPORT_ONLY_NONCE: flag, CSP_ENFORCE: '1', NODE_ENV: 'production' });
+    const response = middleware(new NextRequest('https://fixture.example/termos'));
+    assert.equal(response.headers.get('x-middleware-next'), '1');
+    for (const header of ['content-security-policy', 'content-security-policy-report-only', 'cache-control', 'x-middleware-request-content-security-policy', 'x-middleware-override-headers']) {
+      assert.equal(response.headers.get(header), null, `${header} must be absent with flag=${flag}`);
+    }
+  }
+});
+
+test('RootLayout chama connection somente com flag de nonce exata ligada', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/app/layout.tsx'), 'utf8');
+  for (const flag of [undefined, '', '0', 'true', '1']) {
+    let connections = 0;
+    const context = {
+      exports: {}, URL,
+      process: { env: { CSP_REPORT_ONLY_NONCE: flag } },
+      require: name => {
+        if (name === 'next/server') return { connection: async () => { connections++; } };
+        if (name === 'react/jsx-runtime') return require(name);
+        return { default: () => null, AuthProvider: () => null };
+      },
+    };
+    vm.runInNewContext(ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText, context);
+    await context.exports.default({ children: null });
+    assert.equal(connections, flag === '1' ? 1 : 0, `connection count with flag=${flag}`);
   }
 });
