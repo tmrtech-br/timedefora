@@ -129,6 +129,12 @@ ABSOLUTE_MAX_REQUESTS = 500_000
 ABSOLUTE_MAX_VU_SECONDS = 2_000_000
 ABSOLUTE_MAX_COST_BRL = 0.0
 
+LONG_SOAK_MIN_DURATION_S = 7200  # >= 2h requires dedicated window authorization
+LONG_SOAK_AUTH_ENV_VAR = "PERF_SOAK_LONG_AUTH"
+LONG_SOAK_PROFILES = {"2h", "4h"}
+_LONG_SOAK_AUTH_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{2,63}$")
+_TRIVIAL_AUTH_PLACEHOLDERS = {"1", "0", "true", "false", "yes", "no", "sim", "nao", "ok", "on"}
+
 _CONNINFO_SECRET_RE = re.compile(r"(?i)\b(password|pass|token|secret|apikey|api_key|key)=([^\s]+)")
 _QUERY_SECRET_RE = re.compile(r"(?i)([?&](?:password|pass|token|secret|apikey|api_key|key)=)([^&\s]+)")
 _BEARER_RE = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._\-+/=]+")
@@ -196,6 +202,35 @@ def assert_perf_opt_in() -> None:
             "[BLOQUEADO POR SEGURANÇA] Execução de carga bloqueada por padrão. "
             "Defina PERF_QA_OPT_IN=1 explicitamente para autorizar QA em ambiente local isolado."
         )
+
+
+def assert_long_soak_authorization(
+    *,
+    profile: str | None = None,
+    total_duration_s: int | None = None,
+) -> str | None:
+    """Require dedicated PERF_SOAK_LONG_AUTH=<window_id> gate for >=2h soak runs (fail-closed)."""
+    is_long = (profile in LONG_SOAK_PROFILES) or (
+        total_duration_s is not None
+        and not isinstance(total_duration_s, bool)
+        and int(total_duration_s) >= LONG_SOAK_MIN_DURATION_S
+    )
+    if not is_long:
+        return None
+
+    raw = os.getenv(LONG_SOAK_AUTH_ENV_VAR)
+    val = raw.strip() if isinstance(raw, str) else ""
+    if (
+        not val
+        or val.lower() in _TRIVIAL_AUTH_PLACEHOLDERS
+        or not _LONG_SOAK_AUTH_ID_RE.fullmatch(val)
+    ):
+        scope = f"perfil={profile!r}" if profile else f"duração={total_duration_s}s"
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Soak longo (>=2h; {scope}) exige autorização explícita de janela "
+            f"via {LONG_SOAK_AUTH_ENV_VAR}=<id_janela> (3-64 chars alfanuméricos/._:-, ex.: janela-265-2h)."
+        )
+    return val
 
 
 def assert_no_external_proxy() -> None:

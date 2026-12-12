@@ -70,6 +70,34 @@ class PerfConfig:
     stop_ram_pct: float = 92.0
     stop_p95_ms: float = 5000.0
 
+    # Soak-specific EMERGENCY circuit-breaker thresholds (intra-window / window-boundary abort -> exit_code=2).
+    # Fine-grained degradation & leak detection is enforced post-run by analyze_soak_report + evaluate_suite_report (exit_code=1).
+    soak_stop_unexpected_error_rate: float = 0.01  # 1.0% unexpected errors in soak
+    soak_stop_http_5xx_per_window: int = 5
+    soak_stop_p95_degradation_ratio: float = 2.5  # vs baseline window (when p95 > floor)
+    soak_stop_p95_degradation_floor_ms: float = 250.0
+    soak_stop_p99_ms: float = 5000.0
+    soak_stop_p99_degradation_ratio: float = 3.0  # vs baseline window (when p99 > floor)
+    soak_stop_p99_degradation_floor_ms: float = 600.0
+    soak_stop_rss_growth_per_window_mb: float = 50.0
+    soak_stop_rss_total_growth_mb: float = 250.0
+    soak_stop_rss_peak_mb: float = 1024.0
+    soak_stop_db_pool_utilization_pct: float = 95.0
+    soak_stop_db_idle_in_tx: int = 3
+    soak_stop_db_waiting_lock: int = 5
+    soak_stop_db_max_active_query_ms: float = 10000.0
+    soak_stop_event_loop_lag_p95_ms: float = 250.0
+    soak_stop_backend_ping_p95_ms: float = 500.0
+    soak_stop_max_request_ms: float = 10000.0
+    soak_stop_hung_requests: int = 3
+    soak_watch_max_request_ms: float = 1500.0
+    soak_stop_close_wait_conns: int = 50
+    soak_stop_disk_used_pct: float = 92.0
+    soak_stop_disk_free_gb: float = 2.0
+    soak_stop_log_growth_per_window_mb: float = 200.0
+    soak_stop_log_growth_total_mb: float = 500.0
+    soak_stop_host_cpu_avg_pct: float = 88.0
+
     # Approval targets (Section 12)
     target_api_p95_ms: float = 500.0
     target_api_p99_ms: float = 1000.0
