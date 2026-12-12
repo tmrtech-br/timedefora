@@ -121,7 +121,7 @@ def test_unknown_pressure_preserves_active_encoder_fallback(sample, monkeypatch)
     monkeypatch.setattr(PresetH264, '_encode_frame', injected)
     encoder = HardwareH264(4000, 'veryfast', 'nvenc')
     encoder.resource_lease = lease
-    assert list(encoder._encode_frame(None, False)) == [b'qa']
+    assert list(encoder._encode_frame(SimpleNamespace(width=1280, height=720), False)) == [b'qa']
     assert controller.snapshot()['sessions'] == 2
     assert controller.snapshot()['software_sessions'] == 1
     with pytest.raises(ResourceDenied, match='software_limit'):
@@ -171,7 +171,7 @@ def test_invalid_resources_rejected(value):
         Resources(value, 1, 1, 1)
 
 
-def test_hardware_failure_reserves_software_before_fallback(monkeypatch):
+def test_hardware_failure_reserves_software_before_fallback(monkeypatch, caplog):
     from consoleagent.video_encoder import HardwareH264, PresetH264
     controller = budget()
     calls = []
@@ -183,11 +183,14 @@ def test_hardware_failure_reserves_software_before_fallback(monkeypatch):
     monkeypatch.setattr(PresetH264, '_encode_frame', injected)
     first, second = HardwareH264(4000, 'veryfast', 'nvenc'), HardwareH264(4000, 'veryfast', 'nvenc')
     first.resource_lease, second.resource_lease = controller.admit(), controller.admit()
-    assert list(first._encode_frame(None, False)) == [b'qa']
+    assert list(first._encode_frame(SimpleNamespace(width=1280, height=720), False)) == [b'qa']
     with pytest.raises(ResourceDenied, match='software_limit'):
-        list(second._encode_frame(None, False))
+        list(second._encode_frame(SimpleNamespace(width=1280, height=720), False))
     assert second.hardware == 'nvenc'
     assert calls == ['nvenc', None, 'nvenc']
+    assert '1280x720' in caplog.text
+    assert '30fps' in caplog.text
+    assert 'fallback libx264' in caplog.text
     assert controller.snapshot()['software_sessions'] == 1
 
 
