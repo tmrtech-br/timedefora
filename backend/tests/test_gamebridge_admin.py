@@ -121,7 +121,11 @@ def _new_console(api, code='PS5-09', platform='PS5'):
     return r.json()
 
 
-def test_hdmi_exige_capturadora_e_controle_separado_e_canal_exclusivo(freeze):
+def test_hdmi_exige_capturadora_e_controle_separado_e_canal_exclusivo(freeze, monkeypatch):
+    import httpx
+    def unavailable(*args, **kwargs):
+        raise httpx.ConnectError('Agente fictício indisponível')
+    monkeypatch.setattr(endpoint_http, 'post', unavailable)
     freeze(at(1, 10))
     api, _ = admin_api()
     c1, c2 = _new_console(api, 'PS5-10'), _new_console(api, 'PS5-11')
