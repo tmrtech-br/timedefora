@@ -1,6 +1,7 @@
 """Estado e controle dos três serviços (agente, API, túnel). Consulta só quando a página pede."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -264,7 +265,8 @@ def _active_players() -> dict[str, str]:
             parsed.scheme == 'http' and parsed.hostname in ('127.0.0.1', 'localhost')):
         return {}
     now = time.monotonic()
-    cache_key = (str(CONFIG), url, token)
+    token_digest = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    cache_key = (str(CONFIG), url, token_digest)
     with _players_lock:
         if _players_cache.get('key') == cache_key and now - _players_cache.get('at', 0.0) < PLAYERS_CACHE_S:
             return dict(_players_cache['players'])

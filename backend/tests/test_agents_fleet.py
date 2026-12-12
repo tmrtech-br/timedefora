@@ -1,5 +1,9 @@
 """MEL-0097: GET /agents/fleet, a lista de agentes e do PC de cada um para o painel do PC do agente."""
-from conftest import admin_api
+from datetime import timedelta
+
+from conftest import admin_api, make_user
+from app.core import timeutil
+from app.core.db import insert, one, tx
 
 
 def _auth(token):
@@ -35,7 +39,36 @@ def test_fleet_exige_token_de_agente_valido():
 def test_active_players_exige_token_e_devolve_apenas_usernames_do_agente():
     api, _ = admin_api('chefefleetc')
     a = api.post('/admin/agents', json={'name': 'pc-players-a', 'host_name': 'PC-PA'}).json()
+    b = api.post('/admin/agents', json={'name': 'pc-players-b', 'host_name': 'PC-PB'}).json()
     assert api.get('/agents/active-players').status_code == 401
     assert api.get('/agents/active-players', headers=_auth('token-que-nao-existe')).status_code == 401
-    r = api.get('/agents/active-players', headers=_auth(a['agent_token']))
-    assert r.status_code == 200 and r.json() == {'players': {}}
+    ua = make_user('PlayerAgentA')
+    ub = make_user('PlayerAgentB')
+    n = timeutil.now()
+    with tx() as conn:
+        plat = one(conn, "select id from platforms where code='PS5'")
+        ca = insert(conn, 'consoles', {'code': 'PS5-A1', 'name': 'PS5 A1', 'platform_id': plat['id'], 'status': 'online', 'agent_id': a['id']})
+        cb = insert(conn, 'consoles', {'code': 'PS5-B1', 'name': 'PS5 B1', 'platform_id': plat['id'], 'status': 'online', 'agent_id': b['id']})
+        insert(conn, 'console_connection_configs', {'console_id': ca['id'], 'method': 'simulated', 'agent_id': a['id'], 'connection_status': 'online'})
+        insert(conn, 'console_connection_configs', {'console_id': cb['id'], 'method': 'simulated', 'agent_id': b['id'], 'connection_status': 'online'})
+        g = insert(conn, 'games', {'slug': 'jogo-ag', 'title': 'Jogo AG', 'status': 'published', 'is_demo': True, 'min_minutes': 10, 'max_minutes': 120})
+        aa = insert(conn, 'console_game_assignments', {'console_id': ca['id'], 'game_id': g['id'], 'starts_at': n, 'ends_at': n + timedelta(hours=2)})
+        ab = insert(conn, 'console_game_assignments', {'console_id': cb['id'], 'game_id': g['id'], 'starts_at': n, 'ends_at': n + timedelta(hours=2)})
+        ra = insert(conn, 'reservations', {'code': 'RES-A1', 'user_id': ua['id'], 'game_id': g['id'], 'console_id': ca['id'], 'assignment_id': aa['id'],
+                                           'mode': 'scheduled', 'minutes': 30, 'starts_at': n, 'ends_at': n + timedelta(minutes=30),
+                                           'blocked_until': n + timedelta(minutes=30), 'status': 'active'})
+        rb = insert(conn, 'reservations', {'code': 'RES-B1', 'user_id': ub['id'], 'game_id': g['id'], 'console_id': cb['id'], 'assignment_id': ab['id'],
+                                           'mode': 'scheduled', 'minutes': 30, 'starts_at': n, 'ends_at': n + timedelta(minutes=30),
+                                           'blocked_until': n + timedelta(minutes=30), 'status': 'active'})
+        insert(conn, 'game_sessions', {'reservation_id': ra['id'], 'user_id': ua['id'], 'console_id': ca['id'], 'status': 'active',
+                                       'adapter_method': 'simulated', 'contract_starts_at': n, 'contract_ends_at': n + timedelta(minutes=30)})
+        insert(conn, 'game_sessions', {'reservation_id': rb['id'], 'user_id': ub['id'], 'console_id': cb['id'], 'status': 'active',
+                                       'adapter_method': 'simulated', 'contract_starts_at': n, 'contract_ends_at': n + timedelta(minutes=30)})
+    ra_resp = api.get('/agents/active-players', headers=_auth(a['agent_token']))
+    assert ra_resp.status_code == 200 and ra_resp.json() == {'players': {str(ca['id']): 'PlayerAgentA'}}
+    rb_resp = api.get('/agents/active-players', headers=_auth(b['agent_token']))
+    assert rb_resp.status_code == 200 and rb_resp.json() == {'players': {str(cb['id']): 'PlayerAgentB'}}
+    # Rate limit por agente (60/60s)
+    for _ in range(59):
+        assert api.get('/agents/active-players', headers=_auth(a['agent_token'])).status_code == 200
+    assert api.get('/agents/active-players', headers=_auth(a['agent_token'])).status_code == 429
