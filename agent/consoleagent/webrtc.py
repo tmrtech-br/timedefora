@@ -689,6 +689,7 @@ class WebRtcHub:
                 @channel.on('close')
                 def _control_closed():
                     if entry.get('control_stop_task') is None:
+                        entry['control_stop_attempts'] = entry.get('control_stop_attempts', 0) + 1
                         task = entry['control_stop_task'] = asyncio.create_task(entry['control'].stop())
                         task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 

@@ -77,13 +77,18 @@ async def test_negotiation_locks_pruned_after_success_failure_and_waiters(monkey
     assert not hub._negotiating
 
 @pytest.mark.asyncio
-async def test_control_close_tracks_one_task_reused_by_peer_cleanup(monkeypatch):
+@pytest.mark.parametrize('failure', [False, True])
+async def test_control_close_tracks_one_task_reused_by_peer_cleanup(monkeypatch, failure):
     from consoleagent import webrtc
-    from remoteplay.media.webrtc_control import ControlChannel
+    from remoteplay.media import webrtc_control
     release = asyncio.Event()
-    control = Mock(stop=AsyncMock(side_effect=release.wait))
+    async def stop_control():
+        await release.wait()
+        if failure:
+            raise RuntimeError('offline control stop failure')
+    control = Mock(stop=AsyncMock(side_effect=stop_control))
     control.start.return_value = control
-    monkeypatch.setattr(ControlChannel, '__new__', lambda *args, **kwargs: control)
+    monkeypatch.setattr(webrtc_control, 'ControlChannel', lambda *args, **kwargs: control)
     def no_video(*args, **kwargs):
         raise ValueError('offline video barrier')
     monkeypatch.setattr(webrtc, 'make_link_video_track', no_video)
@@ -113,8 +118,18 @@ async def test_control_close_tracks_one_task_reused_by_peer_cleanup(monkeypatch)
         assert not closing.done()
         assert entry['control_stop_task'] is task
         release.set()
-        await closing
-        assert control.stop.await_count == 1
+        if failure:
+            with pytest.raises(RuntimeError, match='offline control stop failure'):
+                await closing
+            assert entry['control_stop_attempts'] == 1
+            assert hub.peers['c'] is entry
+            control.stop.side_effect = None
+            await hub.confirm_closed('c')
+            assert entry['control_stop_attempts'] == 2
+            assert control.stop.await_count == 2
+        else:
+            await closing
+            assert control.stop.await_count == 1
         assert task.done() and not hub.peers and not hub._closing
     finally:
         release.set()
