@@ -7,6 +7,7 @@ import pytest
 from conftest import Api, admin_api, login, make_user
 
 from app.core import security
+from app.core import endpoint_http
 from app.core.db import get_pool, one, tx
 from app.migrate import MIGRATIONS_DIR
 
@@ -14,7 +15,7 @@ from app.migrate import MIGRATIONS_DIR
 @pytest.fixture(autouse=True)
 def public_endpoint_dns(monkeypatch):
     import socket
-    monkeypatch.setattr(socket, 'getaddrinfo', lambda *a, **kw: [
+    monkeypatch.setattr(endpoint_http, '_lookup_dns', lambda *a, **kw: [
         (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 443))])
 
 

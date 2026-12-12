@@ -1,5 +1,5 @@
 """Saída HTTP de endpoints configuráveis. Política aplicada novamente no connect."""
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures import Future, TimeoutError
 import ipaddress
 import json
 import os
@@ -16,8 +16,40 @@ import httpx
 DNS_TIMEOUT = 3.0
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_SECONDS = 65.0
-_resolver = ThreadPoolExecutor(max_workers=4, thread_name_prefix='endpoint-dns')
 _dns_slots = threading.BoundedSemaphore(4)
+
+
+class _DaemonResolver:
+    """No unbounded queue or interpreter-exit join of stalled OS resolvers.
+
+    _resolve owns the four slots, including timed-out DNS calls until they end.
+    A timeout cannot cancel getaddrinfo, so these bounded workers must be daemon
+    threads rather than ThreadPoolExecutor workers registered for atexit joins.
+    """
+
+    def submit(self, function, *args):
+        future = Future()
+
+        def run():
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                result = function(*args)
+            except BaseException as error:
+                future.set_exception(error)
+            else:
+                future.set_result(result)
+
+        threading.Thread(target=run, name='endpoint-dns', daemon=True).start()
+        return future
+
+
+_resolver = _DaemonResolver()
+
+
+def _lookup_dns(host, port):
+    """Dedicated seam: endpoint DNS mocks must not affect database clients."""
+    return socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
 
 
 def _invalid():
@@ -84,7 +116,7 @@ def _resolve(host, port, networks, timeout=DNS_TIMEOUT):
         if not _dns_slots.acquire(blocking=False):
             raise _invalid()
         try:
-            future = _resolver.submit(socket.getaddrinfo, host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+            future = _resolver.submit(_lookup_dns, host, port)
         except Exception:
             _dns_slots.release()
             raise

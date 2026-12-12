@@ -1,6 +1,9 @@
 """CONF-05: DNS e sockets sempre controlados, sem infraestrutura real."""
 import socket
 import json
+from pathlib import Path
+import subprocess
+import sys
 
 import httpcore
 import httpx
@@ -228,6 +231,35 @@ def test_dns_empty_failure_timeout_and_saturation(monkeypatch):
     monkeypatch.setattr(net._dns_slots, 'acquire', lambda **kw: False)
     with pytest.raises(ValueError):
         net.validate_endpoint('https://public.example')
+
+
+def test_blocked_dns_has_bounded_calls_and_does_not_hold_process_open():
+    backend = str(Path(__file__).resolve().parents[1])
+    code = f'''
+import sys, socket, threading, time
+sys.path.insert(0, {backend!r})
+from app.core import endpoint_http as net
+entered = []
+blocked = threading.Event()
+def stalled(*args):
+    entered.append(1)
+    blocked.wait()
+socket.getaddrinfo = stalled
+started = time.monotonic()
+for _ in range(5):
+    try:
+        net._resolve('blocked.example', 443, [], timeout=0.02)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('unresolved DNS accepted')
+assert len(entered) == 4, entered
+assert time.monotonic() - started < 0.5
+print('bounded DNS timeout; interpreter must exit', flush=True)
+'''
+    result = subprocess.run([sys.executable, '-I', '-B', '-c', code],
+                            capture_output=True, text=True, timeout=2, check=True)
+    assert 'bounded DNS timeout' in result.stdout
 
 
 def test_unsolicited_compression_rejected_before_decoding(monkeypatch):

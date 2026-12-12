@@ -54,6 +54,12 @@ fragmento, controles, barras invertidas e hostname malformado são rejeitados.
   solicitada é rejeitada antes da descompressão para impedir bombas de memória.
 - O resolvedor do sistema pode continuar ocupado após timeout; os quatro slots
   ficam ocupados até terminar, e chamadas adicionais falham de forma fechada.
+  Os workers são threads daemon: um DNS do sistema travado não impede a saída
+  do processo. Não há fila nem join de executor durante o encerramento.
+- Dublês de DNS de endpoints devem substituir apenas `endpoint_http._lookup_dns`.
+  Não substituir globalmente `socket.getaddrinfo` em suítes com PostgreSQL:
+  isso também modifica a resolução de `localhost` de outros clientes e pode
+  redirecionar a conexão do banco para o IP público sintético do teste.
 - A adaptação HTTPX usa o atributo `_pool` do transporte com ConnectionPool e
   NetworkBackend do HTTPcore. Ao atualizar essas dependências, executar os testes
   de IP efetivo, Host/SNI e deadline. HTTPcore foi declarado como dependência direta.

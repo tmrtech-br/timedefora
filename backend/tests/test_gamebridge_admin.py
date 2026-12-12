@@ -19,8 +19,24 @@ CONTRACT = ['discover_console', 'pair_console', 'connect', 'start_stream', 'stop
 @pytest.fixture(autouse=True)
 def public_endpoint_dns(monkeypatch):
     import socket
-    monkeypatch.setattr(socket, 'getaddrinfo', lambda *a, **kw: [
+    monkeypatch.setattr(endpoint_http, '_lookup_dns', lambda *a, **kw: [
         (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 443))])
+
+
+def test_endpoint_dns_fixture_preserves_other_clients(monkeypatch):
+    import socket
+    calls = []
+    def database_lookup(host, port, *args, **kwargs):
+        calls.append((host, port))
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', port))]
+    monkeypatch.setattr(socket, 'getaddrinfo', database_lookup)
+    # Simulate a concurrent database client resolving localhost while the
+    # endpoint fixture is active, with no DNS or database network access.
+    with pytest.MonkeyPatch.context() as endpoint_patch:
+        public_endpoint_dns.__wrapped__(endpoint_patch)
+        result = socket.getaddrinfo('localhost', 5432, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    assert result[0][4] == ('127.0.0.1', 5432)
+    assert calls == [('localhost', 5432)]
 
 
 @pytest.mark.parametrize('method', list(_ADAPTERS))
