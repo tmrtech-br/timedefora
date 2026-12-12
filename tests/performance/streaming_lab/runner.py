@@ -45,7 +45,7 @@ from consoleagent.media_telemetry import VideoDiagnostics, VideoTelemetry, obser
 from consoleagent.video_encoder import encoder_for  # noqa: E402
 from helpers.charts import write_bar_line_svg  # noqa: E402
 from helpers.metrics import EXIT_PASSED, EXIT_SAFETY_BLOCKED, EXIT_THRESHOLD_FAILED, percentile  # noqa: E402
-from helpers.safety import SafetyError  # noqa: E402
+from helpers.safety import SafetyError, assert_perf_opt_in  # noqa: E402
 from helpers.sys_monitor import SysMonitor, sample_nvidia_smi  # noqa: E402
 from streaming_lab import PHYSICAL_HARDWARE_BLOCKED_LABEL  # noqa: E402
 from streaming_lab.metrics_eval import (  # noqa: E402
@@ -75,6 +75,7 @@ from streaming_lab.quality import (  # noqa: E402
 from streaming_lab.safety_guards import (  # noqa: E402
     DEFAULT_RAM_ABORT_PCT,
     SUPPORTED_PROFILES,
+    assert_host_ready_for_streaming_lab,
     assert_streaming_lab_safe,
     normalize_encoder_mode,
 )
@@ -963,7 +964,7 @@ async def run_scenario(
     eff_bitrate = int(bitrate_kbps if bitrate_kbps is not None else default_kbps)
     norm_encoder = normalize_encoder_mode(encoder_mode)
 
-    assert_streaming_lab_safe(
+    safety_info = assert_streaming_lab_safe(
         sessions=sessions_count,
         duration_s=duration_s,
         warmup_s=warmup_s,
@@ -1147,6 +1148,7 @@ async def run_scenario(
         ),
         "aggregate": aggregate,
         "resources": resources,
+        "preload_host_guard": safety_info.get("host_guard"),
         "sessions": session_reports,
         "error": error_detail,
         "disclaimer": LOOPBACK_DISCLAIMER,
@@ -1414,6 +1416,8 @@ async def run_default_baseline(
     compute_vmaf: bool = True,
 ) -> dict[str, Any]:
     """Run the repeatable Card #273 Streaming Lab baseline matrix (1/3/5 sessions, 720p30/720p60/1080p60 + QA network sim)."""
+    assert_perf_opt_in()
+    host_guard = assert_host_ready_for_streaming_lab()
     nvenc_probe = probe_nvenc_support()
     has_nvenc = bool(nvenc_probe.get("available"))
     profiles = builtin_network_profiles()
@@ -1515,6 +1519,7 @@ async def run_default_baseline(
             "libvmaf_available": is_libvmaf_available(),
         },
         "nvenc_probe": nvenc_probe,
+        "preload_host_guard": host_guard,
         "thresholds": RegressionThresholds().to_dict(),
         "scenarios": scenario_results,
         "physical_hardware_blocked": physical_hardware_blocked_scenarios(),

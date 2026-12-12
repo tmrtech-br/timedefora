@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Iterable, Sequence
+
+import psutil
 
 from helpers.safety import (
     SafetyError,
@@ -13,6 +16,7 @@ from helpers.safety import (
     assert_no_real_credentials,
     assert_perf_opt_in,
 )
+from helpers.sys_monitor import sample_nvidia_smi
 
 ABSOLUTE_MAX_SESSIONS = 8
 ABSOLUTE_MAX_DURATION_S = 60
@@ -21,6 +25,22 @@ ABSOLUTE_MAX_FPS = 60
 ABSOLUTE_MIN_BITRATE_KBPS = 500
 ABSOLUTE_MAX_BITRATE_KBPS = 25_000
 DEFAULT_RAM_ABORT_PCT = 88.0
+
+DEFAULT_PRELOAD_MAX_GPU_UTIL_PCT = 50.0
+ABSOLUTE_PRELOAD_MAX_GPU_UTIL_PCT = 80.0
+DEFAULT_PRELOAD_MAX_CPU_PCT = 80.0
+ABSOLUTE_PRELOAD_MAX_CPU_PCT = 85.0
+DEFAULT_PRELOAD_MAX_RAM_PCT = 85.0
+ABSOLUTE_PRELOAD_MAX_RAM_PCT = 90.0
+ACTIVE_CONSOLE_PROCESS_NAMES = ("chiaki", "chiaki-ng", "consoleagent", "remoteplay")
+ACTIVE_CONSOLE_CMDLINE_MARKERS = (
+    "-m consoleagent",
+    "consoleagent.server",
+    "consoleagent.runtime",
+    "consoleagent/__main__.py",
+    "consoleagent\\__main__.py",
+    "iniciar-agente",
+)
 
 SUPPORTED_PROFILES: dict[str, tuple[int, int, int, int]] = {
     # profile_name: (width, height, fps, default_bitrate_kbps)
@@ -148,6 +168,209 @@ def assert_valid_lab_params(
             )
 
 
+def _validate_preload_ceiling(name: str, val: float, absolute_cap: float) -> float:
+    if (
+        isinstance(val, bool)
+        or not isinstance(val, (int, float))
+        or not math.isfinite(float(val))
+        or float(val) <= 0.0
+        or float(val) > absolute_cap
+    ):
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Limite pré-execução {name} inválido: {val!r} "
+            f"(permitido: >0..{absolute_cap}%)."
+        )
+    return float(val)
+
+
+def assert_host_ready_for_streaming_lab(
+    *,
+    max_gpu_util_pct: float = DEFAULT_PRELOAD_MAX_GPU_UTIL_PCT,
+    max_cpu_pct: float = DEFAULT_PRELOAD_MAX_CPU_PCT,
+    max_ram_pct: float = DEFAULT_PRELOAD_MAX_RAM_PCT,
+    gpu_sampler: Callable[[], dict[str, Any] | None] | None = None,
+    nvidia_smi_available: Callable[[], bool] | None = None,
+    cpu_sampler: Callable[[], float] | None = None,
+    ram_sampler: Callable[[], float] | None = None,
+    process_iter: Callable[[], Iterable[Any]] | None = None,
+    current_pid: int | None = None,
+) -> dict[str, Any]:
+    """Fail-closed pre-run host guard: blocks active NVENC, high GPU/CPU/RAM, or active ConsoleAgent/Chiaki."""
+    gpu_cap = _validate_preload_ceiling("max_gpu_util_pct", max_gpu_util_pct, ABSOLUTE_PRELOAD_MAX_GPU_UTIL_PCT)
+    cpu_cap = _validate_preload_ceiling("max_cpu_pct", max_cpu_pct, ABSOLUTE_PRELOAD_MAX_CPU_PCT)
+    ram_cap = _validate_preload_ceiling("max_ram_pct", max_ram_pct, ABSOLUTE_PRELOAD_MAX_RAM_PCT)
+
+    try:
+        raw_cpu = cpu_sampler() if cpu_sampler is not None else psutil.cpu_percent(interval=0.2)
+        if isinstance(raw_cpu, bool):
+            raise ValueError(f"bool inválido para CPU: {raw_cpu!r}")
+        cpu_pct = float(raw_cpu)
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao medir CPU do host antes da execução (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+    if not math.isfinite(cpu_pct) or cpu_pct < 0.0:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Leitura inválida de CPU do host antes da execução: {cpu_pct!r}."
+        )
+    if cpu_pct >= cpu_cap:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Pressão de CPU do host alta antes da execução "
+            f"({cpu_pct:.1f}% >= {cpu_cap:.1f}%). Aborte para proteger jogadores."
+        )
+
+    try:
+        raw_ram = ram_sampler() if ram_sampler is not None else float(psutil.virtual_memory().percent)
+        if isinstance(raw_ram, bool):
+            raise ValueError(f"bool inválido para RAM: {raw_ram!r}")
+        ram_pct = float(raw_ram)
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao medir RAM do host antes da execução (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+    if not math.isfinite(ram_pct) or ram_pct < 0.0:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Leitura inválida de RAM do host antes da execução: {ram_pct!r}."
+        )
+    if ram_pct >= ram_cap:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Pressão de RAM do host alta antes da execução "
+            f"({ram_pct:.1f}% >= {ram_cap:.1f}%). Aborte para proteger jogadores."
+        )
+
+    try:
+        has_nvidia_smi = (
+            bool(nvidia_smi_available())
+            if nvidia_smi_available is not None
+            else (shutil.which("nvidia-smi") is not None)
+        )
+        gpu_snapshot = gpu_sampler() if gpu_sampler is not None else sample_nvidia_smi()
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao consultar GPU/NVENC antes da execução (fail-closed): "
+            f"{type(exc).__name__}."
+        ) from exc
+
+    nvenc_sessions_val = 0
+    gpu_util_val: float | None = None
+    if gpu_snapshot is None:
+        if has_nvidia_smi:
+            raise SafetyError(
+                "[BLOQUEADO POR SEGURANÇA] nvidia-smi detectado mas falhou/retornou vazio ao verificar "
+                "GPU e sessões NVENC ativas antes da execução (fail-closed)."
+            )
+    elif isinstance(gpu_snapshot, dict):
+        raw_nv = gpu_snapshot.get("nvenc_sessions")
+        if raw_nv is None or isinstance(raw_nv, bool):
+            raise SafetyError(
+                "[BLOQUEADO POR SEGURANÇA] Telemetria nvidia-smi não informou 'nvenc_sessions' "
+                "antes da execução (fail-closed)."
+            )
+        try:
+            nvenc_sessions_val = int(raw_nv)
+        except (TypeError, ValueError) as exc:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Valor inválido de nvenc_sessions: {raw_nv!r}."
+            ) from exc
+        if nvenc_sessions_val < 0:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Valor negativo de nvenc_sessions: {nvenc_sessions_val}."
+            )
+        if nvenc_sessions_val > 0:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Sessão NVENC ativa detectada no host "
+                f"(nvenc_sessions={nvenc_sessions_val}). Aborte para proteger jogadores em andamento."
+            )
+
+        raw_gpu_util = gpu_snapshot.get("gpu_util_pct")
+        if raw_gpu_util is None or isinstance(raw_gpu_util, bool):
+            raise SafetyError(
+                "[BLOQUEADO POR SEGURANÇA] Telemetria nvidia-smi não informou 'gpu_util_pct' "
+                "antes da execução (fail-closed)."
+            )
+        try:
+            gpu_util_val = float(raw_gpu_util)
+        except (TypeError, ValueError) as exc:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Valor inválido de gpu_util_pct: {raw_gpu_util!r}."
+            ) from exc
+        if not math.isfinite(gpu_util_val) or gpu_util_val < 0.0:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Leitura inválida de gpu_util_pct: {gpu_util_val!r}."
+            )
+        if gpu_util_val >= gpu_cap:
+            raise SafetyError(
+                f"[BLOQUEADO POR SEGURANÇA] Utilização de GPU acima do teto antes da execução "
+                f"(gpu_util_pct={gpu_util_val:.1f}% >= {gpu_cap:.1f}%). Aborte para proteger jogadores."
+            )
+    else:
+        raise SafetyError(
+            "[BLOQUEADO POR SEGURANÇA] Resposta inválida de telemetria GPU antes da execução (fail-closed)."
+        )
+
+    self_pid = os.getpid() if current_pid is None else current_pid
+    try:
+        procs = (
+            process_iter()
+            if process_iter is not None
+            else psutil.process_iter(["pid", "name", "cmdline"])
+        )
+        for proc in procs:
+            try:
+                info = proc if isinstance(proc, dict) else proc.info
+            except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                continue
+            pid = info.get("pid")
+            if pid == self_pid:
+                continue
+            raw_name = str(info.get("name") or "").strip()
+            stem = raw_name.lower()
+            if stem.endswith(".exe"):
+                stem = stem[:-4]
+            raw_cmd = info.get("cmdline")
+            if isinstance(raw_cmd, (list, tuple)):
+                cmdline_str = " ".join(str(part) for part in raw_cmd).lower()
+            elif isinstance(raw_cmd, str):
+                cmdline_str = raw_cmd.lower()
+            else:
+                cmdline_str = ""
+            is_name_match = stem in ACTIVE_CONSOLE_PROCESS_NAMES
+            if not is_name_match and ("pytest" in cmdline_str or "streaming_lab" in cmdline_str):
+                continue
+            if is_name_match or any(marker in cmdline_str for marker in ACTIVE_CONSOLE_CMDLINE_MARKERS):
+                raise SafetyError(
+                    f"[BLOQUEADO POR SEGURANÇA] Processo ativo de ConsoleAgent/Chiaki detectado no host "
+                    f"(pid={pid}, name={raw_name!r}). Aborte para proteger jogadores."
+                )
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise SafetyError(
+            f"[BLOQUEADO POR SEGURANÇA] Falha ao inspecionar processos ConsoleAgent/Chiaki ativos "
+            f"(fail-closed): {type(exc).__name__}."
+        ) from exc
+
+    return {
+        "cpu_pct": round(cpu_pct, 2),
+        "ram_pct": round(ram_pct, 2),
+        "gpu_util_pct": round(gpu_util_val, 2) if gpu_util_val is not None else None,
+        "nvenc_sessions": nvenc_sessions_val,
+        "max_cpu_pct": cpu_cap,
+        "max_ram_pct": ram_cap,
+        "max_gpu_util_pct": gpu_cap,
+        "nvidia_smi_checked": bool(gpu_snapshot is not None),
+        "active_console_processes": [],
+    }
+
+
 def assert_streaming_lab_safe(
     *,
     sessions: int,
@@ -164,6 +387,9 @@ def assert_streaming_lab_safe(
     added_rtt_ms: float = 0.0,
     bandwidth_kbps: float | None = None,
     cwd: str | Path | None = None,
+    max_gpu_util_pct: float = DEFAULT_PRELOAD_MAX_GPU_UTIL_PCT,
+    max_cpu_pct: float = DEFAULT_PRELOAD_MAX_CPU_PCT,
+    max_ram_pct: float = DEFAULT_PRELOAD_MAX_RAM_PCT,
 ) -> dict[str, Any]:
     """Run complete fail-closed safety gate before starting any real loopback streaming run."""
     assert_perf_opt_in()
@@ -199,6 +425,11 @@ def assert_streaming_lab_safe(
         bandwidth_kbps=bandwidth_kbps,
         max_sessions_env=max_sessions_env,
     )
+    host_guard = assert_host_ready_for_streaming_lab(
+        max_gpu_util_pct=max_gpu_util_pct,
+        max_cpu_pct=max_cpu_pct,
+        max_ram_pct=max_ram_pct,
+    )
     return {
         "opt_in": True,
         "loopback_only": True,
@@ -208,4 +439,5 @@ def assert_streaming_lab_safe(
         "warmup_s": warmup_s,
         "fps": fps,
         "bitrate_kbps": bitrate_kbps,
+        "host_guard": host_guard,
     }

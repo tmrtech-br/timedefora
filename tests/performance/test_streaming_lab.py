@@ -57,6 +57,8 @@ from streaming_lab.quality import (
 from streaming_lab.safety_guards import (
     ABSOLUTE_MAX_DURATION_S,
     ABSOLUTE_MAX_SESSIONS,
+    ABSOLUTE_PRELOAD_MAX_GPU_UTIL_PCT,
+    assert_host_ready_for_streaming_lab,
     assert_loopback_ice_only,
     assert_no_physical_hardware_target,
     assert_not_in_production_tree,
@@ -441,6 +443,196 @@ def test_safety_guards_block_missing_opt_in_external_ice_prod_dir_and_hardware(m
         normalize_encoder_mode("unknown_codec")
 
 
+def _clean_host_guard_stub(**_kw: Any) -> dict[str, Any]:
+    return {
+        "cpu_pct": 12.0,
+        "ram_pct": 45.0,
+        "gpu_util_pct": 3.0,
+        "nvenc_sessions": 0,
+        "max_cpu_pct": 80.0,
+        "max_ram_pct": 85.0,
+        "max_gpu_util_pct": 50.0,
+        "nvidia_smi_checked": True,
+        "active_console_processes": [],
+    }
+
+
+def test_r1_host_guard_allows_clean_host_with_and_without_gpu() -> None:
+    snap_gpu = assert_host_ready_for_streaming_lab(
+        cpu_sampler=lambda: 18.5,
+        ram_sampler=lambda: 48.0,
+        gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 12.0},
+        nvidia_smi_available=lambda: True,
+        process_iter=lambda: [{"pid": 999, "name": "explorer.exe", "cmdline": ["explorer.exe"]}],
+        current_pid=100,
+    )
+    assert snap_gpu["cpu_pct"] == 18.5
+    assert snap_gpu["ram_pct"] == 48.0
+    assert snap_gpu["gpu_util_pct"] == 12.0
+    assert snap_gpu["nvenc_sessions"] == 0
+    assert snap_gpu["nvidia_smi_checked"] is True
+
+    snap_no_gpu = assert_host_ready_for_streaming_lab(
+        cpu_sampler=lambda: 15.0,
+        ram_sampler=lambda: 40.0,
+        gpu_sampler=lambda: None,
+        nvidia_smi_available=lambda: False,
+        process_iter=lambda: [],
+        current_pid=100,
+    )
+    assert snap_no_gpu["nvidia_smi_checked"] is False
+    assert snap_no_gpu["nvenc_sessions"] == 0
+    assert snap_no_gpu["gpu_util_pct"] is None
+
+
+def test_r1_host_guard_blocks_active_nvenc_and_unreadable_gpu_telemetry() -> None:
+    with pytest.raises(SafetyError, match="NVENC"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 1, "gpu_util_pct": 10.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+    with pytest.raises(SafetyError, match="nvidia-smi"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: None,
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+    with pytest.raises(SafetyError, match="nvenc_sessions"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"gpu_util_pct": 10.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+    with pytest.raises(SafetyError, match="gpu_util_pct"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+
+def test_r1_host_guard_blocks_high_gpu_cpu_ram_and_invalid_ceilings() -> None:
+    with pytest.raises(SafetyError, match="GPU"):
+        assert_host_ready_for_streaming_lab(
+            max_gpu_util_pct=50.0,
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 55.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+    with pytest.raises(SafetyError, match="CPU"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 85.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+    with pytest.raises(SafetyError, match="RAM"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 88.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [],
+        )
+
+    with pytest.raises(SafetyError, match="max_gpu_util_pct"):
+        assert_host_ready_for_streaming_lab(max_gpu_util_pct=ABSOLUTE_PRELOAD_MAX_GPU_UTIL_PCT + 1.0)
+
+
+@pytest.mark.parametrize(
+    "proc_entry",
+    [
+        {"pid": 501, "name": "chiaki-ng.exe", "cmdline": ["C:\\chiaki\\chiaki-ng.exe"]},
+        {"pid": 502, "name": "chiaki.exe", "cmdline": ["chiaki.exe"]},
+        {"pid": 503, "name": "consoleagent.exe", "cmdline": ["consoleagent.exe"]},
+        {"pid": 504, "name": "python.exe", "cmdline": ["python.exe", "-m", "consoleagent", "--config", "config.json"]},
+        {"pid": 505, "name": "python.exe", "cmdline": ["python.exe", "-m", "consoleagent.server"]},
+        {"pid": 506, "name": "powershell.exe", "cmdline": ["powershell.exe", "-File", "iniciar-agente.ps1"]},
+    ],
+)
+def test_r1_host_guard_blocks_active_consoleagent_or_chiaki(proc_entry: dict[str, Any]) -> None:
+    with pytest.raises(SafetyError, match="ConsoleAgent/Chiaki"):
+        assert_host_ready_for_streaming_lab(
+            cpu_sampler=lambda: 15.0,
+            ram_sampler=lambda: 40.0,
+            gpu_sampler=lambda: {"nvenc_sessions": 0, "gpu_util_pct": 5.0},
+            nvidia_smi_available=lambda: True,
+            process_iter=lambda: [proc_entry],
+            current_pid=100,
+        )
+
+
+@pytest.mark.parametrize(
+    "block_reason",
+    [
+        "[BLOQUEADO POR SEGURANÇA] Sessão NVENC ativa detectada no host (nvenc_sessions=1).",
+        "[BLOQUEADO POR SEGURANÇA] Utilização de GPU acima do teto antes da execução (gpu_util_pct=70.0% >= 50.0%).",
+        "[BLOQUEADO POR SEGURANÇA] Processo ativo de ConsoleAgent/Chiaki detectado no host (pid=1234, name='python.exe').",
+    ],
+)
+def test_r1_run_scenario_and_baseline_refuse_before_starting_when_host_busy(
+    monkeypatch: pytest.MonkeyPatch,
+    block_reason: str,
+) -> None:
+    import streaming_lab.runner as lab_runner
+    import streaming_lab.safety_guards as lab_guards
+    from helpers.metrics import EXIT_SAFETY_BLOCKED
+
+    monkeypatch.setenv("PERF_QA_OPT_IN", "1")
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+
+    def _block(**_kw: Any) -> dict[str, Any]:
+        raise SafetyError(block_reason)
+
+    monkeypatch.setattr(lab_guards, "assert_host_ready_for_streaming_lab", _block)
+    monkeypatch.setattr(lab_runner, "assert_host_ready_for_streaming_lab", _block)
+
+    def _must_not_run(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("Cenário/probe não deve iniciar quando o guard pré-execução bloqueia.")
+
+    monkeypatch.setattr(lab_runner, "StreamingSceneGenerator", _must_not_run)
+    monkeypatch.setattr(lab_runner, "LoopbackStreamingSession", _must_not_run)
+    monkeypatch.setattr(lab_runner, "probe_nvenc_support", _must_not_run)
+
+    with pytest.raises(SafetyError, match="BLOQUEADO POR SEGURANÇA"):
+        asyncio.run(
+            lab_runner.run_scenario(
+                profile_name="720p30",
+                sessions_count=1,
+                encoder_mode="libx264",
+                network_profile=builtin_network_profiles()["stable"],
+                duration_s=1.0,
+                warmup_s=0.2,
+                cooldown_s=0.0,
+            )
+        )
+
+    with pytest.raises(SafetyError, match="BLOQUEADO POR SEGURANÇA"):
+        asyncio.run(lab_runner.run_default_baseline(duration_s=1.0, warmup_s=0.2, cooldown_s=0.0))
+
+    assert lab_runner.main(["--profile", "720p30", "--sessions", "1", "--encoder", "libx264"]) == EXIT_SAFETY_BLOCKED
+    assert lab_runner.main(["--baseline"]) == EXIT_SAFETY_BLOCKED
+
+
 # ---------------------------------------------------------------------------
 # 7. Real aiortc Loopback End-to-End Functional Smoke Test
 # ---------------------------------------------------------------------------
@@ -448,12 +640,15 @@ def test_safety_guards_block_missing_opt_in_external_ice_prod_dir_and_hardware(m
 
 def test_loopback_streaming_lab_end_to_end_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercises real aiortc H.264 encode -> SRTP loopback -> decode -> visual tag -> PSNR/SSIM -> DataChannel."""
+    import streaming_lab.safety_guards as lab_guards
     from streaming_lab.runner import run_scenario
 
     monkeypatch.setenv("PERF_QA_OPT_IN", "1")
     monkeypatch.delenv("HTTP_PROXY", raising=False)
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("ALL_PROXY", raising=False)
+    # Isola o smoke leve 1-sessao CPU (libx264) do estado de daemons/GPU do host; o guard real e testado em test_r1_*.
+    monkeypatch.setattr(lab_guards, "assert_host_ready_for_streaming_lab", _clean_host_guard_stub)
 
     res = asyncio.run(
         run_scenario(
@@ -492,12 +687,14 @@ def test_loopback_streaming_lab_end_to_end_smoke(monkeypatch: pytest.MonkeyPatch
 
 def test_loopback_network_impairment_adds_rtt_and_loss_without_masking(monkeypatch: pytest.MonkeyPatch) -> None:
     """Validates isolated QA network impairment separates injected RTT/loss from local encode latency."""
+    import streaming_lab.safety_guards as lab_guards
     from streaming_lab.runner import run_scenario
 
     monkeypatch.setenv("PERF_QA_OPT_IN", "1")
     monkeypatch.delenv("HTTP_PROXY", raising=False)
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.setattr(lab_guards, "assert_host_ready_for_streaming_lab", _clean_host_guard_stub)
 
     imp = NetworkProfile(
         name="smoke_impaired",
