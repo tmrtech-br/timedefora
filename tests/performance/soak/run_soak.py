@@ -242,6 +242,8 @@ def main() -> int:
         print("[INTERROMPIDO] Soak encerrado com segurança via Ctrl+C.", file=sys.stderr)
         return EXIT_INTERRUPTED
 
+    if profile and "profile" not in report and "soak_budget" not in report:
+        report["profile"] = profile
     evaluation = evaluate_suite_report("soak", report, cfg)
     print(format_evaluation_summary(evaluation))
     if "soak_analysis" in evaluation:

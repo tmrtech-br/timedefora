@@ -440,6 +440,117 @@ def test_soak_analysis_detects_handle_and_db_leaks_and_recovery_failure() -> Non
     assert sa["overall_classification"] == "VAZAMENTO_CONFIRMADO"
 
 
+def test_r1_fail_closed_for_not_measured_and_not_executed_under_profile() -> None:
+    cfg = PerfConfig()
+    full_stages = [
+        _soak_stage(f"soak_window_{i}", rss_start=95.0, rss_end=95.2, priv_end=80.2)
+        for i in range(1, 4)
+    ] + [_soak_stage("recovery_post_soak", vus=5, duration_s=60.0, p95_ms=55.0, p99_ms=130.0)]
+    integrity_ok = {"passed": True, "checks": [], "anomalies": []}
+
+    # Complete telemetry under --profile 30m -> ESTAVEL + exit 0
+    rep_ok = {
+        "suite": "soak",
+        "aborted_reasons": [],
+        "soak_budget": {"profile": "30m"},
+        "stages": full_stages,
+        "integrity": integrity_ok,
+    }
+    ev_ok = metrics.evaluate_suite_report("soak", rep_ok, cfg)
+    assert ev_ok["soak_analysis"]["overall_classification"] == "ESTAVEL"
+    assert ev_ok["exit_code"] == 0
+    assert ev_ok["status"] == "passed"
+
+    # 1) memory NOT_MEASURED (e.g. missing --target-pid) -> INCONCLUSIVO + exit 1
+    no_mem_stages = [dict(st, sys_metrics={k: v for k, v in st["sys_metrics"].items() if not k.startswith("proc_rss") and not k.startswith("proc_private")}) for st in full_stages]
+    rep_no_mem = {**rep_ok, "stages": no_mem_stages}
+    ev_no_mem = metrics.evaluate_suite_report("soak", rep_no_mem, cfg)
+    assert ev_no_mem["soak_analysis"]["classifications"]["memory_leak"]["status"] == "NOT_MEASURED"
+    assert ev_no_mem["soak_analysis"]["overall_classification"] == "INCONCLUSIVO"
+    assert ev_no_mem["status"] == "inconclusive"
+    assert ev_no_mem["passed"] is False
+    assert ev_no_mem["exit_code"] == 1
+
+    # 2) resource/handles NOT_MEASURED -> INCONCLUSIVO + exit 1
+    no_res_stages = [dict(st, sys_metrics={k: v for k, v in st["sys_metrics"].items() if not k.startswith("proc_threads") and not k.startswith("proc_handles")}) for st in full_stages]
+    ev_no_res = metrics.evaluate_suite_report("soak", {**rep_ok, "stages": no_res_stages}, cfg)
+    assert ev_no_res["soak_analysis"]["classifications"]["resource_handle_leak"]["status"] == "NOT_MEASURED"
+    assert ev_no_res["soak_analysis"]["overall_classification"] == "INCONCLUSIVO"
+    assert ev_no_res["exit_code"] == 1
+
+    # 3) integrity NOT_EXECUTED (e.g. --skip-integrity) -> INCONCLUSIVO + exit 1
+    rep_no_int = {k: v for k, v in rep_ok.items() if k != "integrity"}
+    ev_no_int = metrics.evaluate_suite_report("soak", rep_no_int, cfg)
+    assert ev_no_int["soak_analysis"]["classifications"]["data_integrity"]["status"] == "NOT_EXECUTED"
+    assert ev_no_int["soak_analysis"]["overall_classification"] == "INCONCLUSIVO"
+    assert ev_no_int["exit_code"] == 1
+
+    # 4) recovery NOT_EXECUTED (e.g. --no-recovery) -> INCONCLUSIVO + exit 1
+    no_rec_stages = [st for st in full_stages if not st["stage"].startswith("recovery")]
+    ev_no_rec = metrics.evaluate_suite_report("soak", {**rep_ok, "stages": no_rec_stages}, cfg)
+    assert ev_no_rec["soak_analysis"]["classifications"]["recovery_post_load"]["status"] == "NOT_EXECUTED"
+    assert ev_no_rec["soak_analysis"]["overall_classification"] == "INCONCLUSIVO"
+    assert ev_no_rec["exit_code"] == 1
+
+
+def test_r1_fail_closed_for_recovery_failed_suspected_leak_and_degradation() -> None:
+    cfg = PerfConfig()
+    integrity_ok = {"passed": True, "checks": [], "anomalies": []}
+
+    # 1) recovery FAILED even when P95/P99 are within nominal limits (e.g. RSS keeps rising >15 MB in recovery)
+    rec_fail_stages = [
+        _soak_stage(f"soak_window_{i}", rss_start=95.0, rss_end=95.2) for i in range(1, 4)
+    ] + [_soak_stage("recovery_post_soak", vus=5, p95_ms=80.0, p99_ms=150.0, rss_start=95.2, rss_end=115.0)]
+    ev_rec_fail = metrics.evaluate_suite_report(
+        "soak",
+        {"suite": "soak", "aborted_reasons": [], "soak_budget": {"profile": "30m"}, "stages": rec_fail_stages, "integrity": integrity_ok},
+        cfg,
+    )
+    assert ev_rec_fail["soak_analysis"]["classifications"]["recovery_post_load"]["status"] == "FAILED"
+    assert ev_rec_fail["soak_analysis"]["overall_classification"] == "DEGRADACAO_DETECTADA"
+    assert ev_rec_fail["status"] == "failed"
+    assert ev_rec_fail["exit_code"] == 1
+
+    # 2) SUSPECTED_LEAK (slope >= 2 MB/window and delta >= 15 MB, below CONFIRMED_LEAK threshold) -> exit 1
+    suspected_stages = [
+        _soak_stage(
+            f"soak_window_{i}",
+            rss_start=100.0 + (i - 1) * 4.0,
+            rss_end=100.0 + i * 4.0,
+            rss_peak=101.0 + i * 4.0,
+            priv_start=85.0 + (i - 1) * 4.0,
+            priv_end=85.0 + i * 4.0,
+        )
+        for i in range(1, 6)
+    ] + [_soak_stage("recovery_post_soak", vus=5, rss_start=120.0, rss_end=120.5)]
+    ev_suspect = metrics.evaluate_suite_report(
+        "soak",
+        {"suite": "soak", "aborted_reasons": [], "soak_budget": {"profile": "30m"}, "stages": suspected_stages, "integrity": integrity_ok},
+        cfg,
+    )
+    assert ev_suspect["soak_analysis"]["classifications"]["memory_leak"]["status"] == "SUSPECTED_LEAK"
+    assert ev_suspect["soak_analysis"]["overall_classification"] == "DEGRADACAO_DETECTADA"
+    assert ev_suspect["status"] == "failed"
+    assert ev_suspect["exit_code"] == 1
+
+    # 3) DEGRADACAO_DETECTADA via latency drift (P95 ratio >= 1.5x and > 150ms, still below 500ms nominal cap) -> exit 1
+    deg_stages = [
+        _soak_stage("soak_window_1", p95_ms=80.0, p99_ms=160.0),
+        _soak_stage("soak_window_2", p95_ms=130.0, p99_ms=260.0),
+        _soak_stage("soak_window_3", p95_ms=180.0, p99_ms=340.0),
+        _soak_stage("recovery_post_soak", vus=5, p95_ms=80.0, p99_ms=160.0),
+    ]
+    ev_deg = metrics.evaluate_suite_report(
+        "soak",
+        {"suite": "soak", "aborted_reasons": [], "soak_budget": {"profile": "30m"}, "stages": deg_stages, "integrity": integrity_ok},
+        cfg,
+    )
+    assert ev_deg["soak_analysis"]["classifications"]["latency_stability"]["status"] == "DEGRADED"
+    assert ev_deg["soak_analysis"]["overall_classification"] == "DEGRADACAO_DETECTADA"
+    assert ev_deg["status"] == "failed"
+    assert ev_deg["exit_code"] == 1
+
+
 def test_db_integrity_fail_closed_and_evaluation() -> None:
     with pytest.raises(SafetyError):
         snapshot_db_integrity("postgresql://postgres:pw@db.prod.supabase.co:5432/postgres")

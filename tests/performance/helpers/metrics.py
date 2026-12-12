@@ -407,11 +407,19 @@ def evaluate_suite_report(suite_name: str, report: Any, cfg: Any) -> dict[str, A
     if suite_name == "soak" and isinstance(raw_stages, list) and raw_stages:
         from helpers.soak_analysis import analyze_soak_report
 
+        raw_profile = report.get("profile")
+        if not isinstance(raw_profile, str) or not raw_profile.strip():
+            budget = report.get("soak_budget")
+            if isinstance(budget, dict) and isinstance(budget.get("profile"), str):
+                raw_profile = budget.get("profile")
+        soak_profile = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else None
+
         soak_extra["soak_analysis"] = analyze_soak_report(
             raw_stages,
             cfg,
             aborted_reasons=aborted_reasons,
             integrity=report.get("integrity") if isinstance(report.get("integrity"), dict) else None,
+            profile=soak_profile,
         )
 
     if aborted_reasons or any_interrupted:
@@ -475,22 +483,65 @@ def evaluate_suite_report(suite_name: str, report: Any, cfg: Any) -> dict[str, A
                 "p99_delta_ms": round(p99s[-1] - p99s[0], 2),
             }
 
+    inconclusive_reasons: list[str] = []
     if suite_name == "soak" and "soak_analysis" in extra:
         sa = extra["soak_analysis"]
-        if sa.get("overall_classification") == "VAZAMENTO_CONFIRMADO":
+        overall_cls = sa.get("overall_classification")
+        cls_map = sa.get("classifications") or {}
+        if overall_cls == "VAZAMENTO_CONFIRMADO":
             leaks = [
                 f"{k}: {v.get('reason')}"
-                for k, v in (sa.get("classifications") or {}).items()
+                for k, v in cls_map.items()
                 if isinstance(v, dict) and v.get("status") == "CONFIRMED_LEAK"
             ]
             failed_reasons.append(f"Vazamento confirmado no soak ({'; '.join(leaks)})")
+        elif overall_cls == "DEGRADACAO_DETECTADA":
+            deg_items: list[str] = []
+            for k, v in cls_map.items():
+                if not isinstance(v, dict):
+                    continue
+                st_val = v.get("status")
+                if st_val in ("SUSPECTED_LEAK", "DEGRADED", "EXCESSIVE_GROWTH", "FAILED"):
+                    detail = v.get("reason") or (
+                        "; ".join(str(x) for x in v.get("issues", []))
+                        if v.get("issues")
+                        else st_val
+                    )
+                    deg_items.append(f"{k}={st_val} ({detail})")
+            failed_reasons.append(
+                f"Degradação/suspeita detectada no soak ({'; '.join(deg_items) or overall_cls})"
+            )
+        elif overall_cls == "INCONCLUSIVO":
+            missing = sa.get("missing_telemetry") or []
+            inconclusive_reasons.append(
+                "Resultado inconclusivo no soak por telemetria/verificações ausentes "
+                f"({', '.join(str(m) for m in missing) or 'incompleto'})"
+            )
+
         integrity = report.get("integrity")
         if isinstance(integrity, dict) and integrity.get("passed") is False:
             anomalies = integrity.get("anomalies") or ["falha de integridade"]
             failed_reasons.append(f"Integridade de dados falhou ({'; '.join(str(a) for a in anomalies)})")
 
     if failed_reasons:
-        return _result("failed", EXIT_THRESHOLD_FAILED, failed_reasons, aborted_reasons, stage_evals, extra=extra)
+        return _result(
+            "failed",
+            EXIT_THRESHOLD_FAILED,
+            failed_reasons + inconclusive_reasons,
+            aborted_reasons,
+            stage_evals,
+            extra=extra,
+        )
+
+    if inconclusive_reasons:
+        return _result(
+            "inconclusive",
+            EXIT_THRESHOLD_FAILED,
+            inconclusive_reasons,
+            aborted_reasons,
+            stage_evals,
+            extra=extra,
+        )
 
     return _result("passed", EXIT_PASSED, [], aborted_reasons, stage_evals, extra=extra)
 

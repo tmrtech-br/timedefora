@@ -475,9 +475,16 @@ def analyze_soak_report(
     *,
     aborted_reasons: Sequence[str] | None = None,
     integrity: dict[str, Any] | None = None,
+    profile: str | None = None,
+    require_complete_telemetry: bool | None = None,
 ) -> dict[str, Any]:
     """Compute window-by-window trends, leak classifications, recovery check, and overall soak stability."""
     aborted = list(aborted_reasons or [])
+    enforce_complete = (
+        bool(require_complete_telemetry)
+        if require_complete_telemetry is not None
+        else (profile in SOAK_PROFILES)
+    )
     soak_windows = [
         st for st in stages
         if isinstance(st, dict) and not str(st.get("stage", "")).startswith("recovery")
@@ -870,6 +877,17 @@ def analyze_soak_report(
         "data_integrity": {"status": integrity_status},
     }
 
+    missing_telemetry: list[str] = []
+    for dim_key, dim_status in (
+        ("memory_leak", mem_status),
+        ("db_connection_leak", db_status),
+        ("resource_handle_leak", res_status),
+        ("recovery_post_load", rec_status),
+        ("data_integrity", integrity_status),
+    ):
+        if dim_status in ("NOT_MEASURED", "NOT_EXECUTED"):
+            missing_telemetry.append(f"{dim_key}={dim_status}")
+
     leak_statuses = (mem_status, db_status, res_status)
     if aborted:
         overall = "INTERROMPIDO_POR_CRITERIO_DE_PARADA"
@@ -884,6 +902,8 @@ def analyze_soak_report(
         or integrity_failed
     ):
         overall = "DEGRADACAO_DETECTADA"
+    elif enforce_complete and missing_telemetry:
+        overall = "INCONCLUSIVO"
     elif (
         "WATCH" in (mem_status, res_status, loop_status, disk_status)
         or lat_status == "DRIFT_WATCH"
@@ -910,6 +930,9 @@ def analyze_soak_report(
 
     return {
         "overall_classification": overall,
+        "profile": profile,
+        "require_complete_telemetry": enforce_complete,
+        "missing_telemetry": missing_telemetry,
         "windows_analyzed": len(soak_windows),
         "sustained_duration_s": round(total_duration_soak_s, 2),
         "trends": {
