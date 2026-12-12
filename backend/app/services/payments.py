@@ -7,8 +7,9 @@ Ordem dos locks de linha do fluxo financeiro (BUG-261):
 3. Incidente, se houver decisão administrativa, seguido dos estornos envolvidos.
 
 Checkout, cancelamentos, remarcações e notificações seguem essa ordem a cada
-transação. A reivindicação do estorno trava apenas o estorno e confirma antes
-da chamada ao provedor. A conclusão em nova transação adquire reserva,
+transação. A reivindicação e a revalidação pré-envio confirmam antes da
+chamada ao provedor, que ocorre sem transação nem locks locais. Uma reversão
+posterior à revalidação é tratada na conclusão, que adquire reserva,
 pagamento e estorno antes de chamar _finish_refund.
 """
 import time
@@ -301,16 +302,52 @@ def dispatch_refunds(payment_id=None, *, limit=20):
     return sum(_dispatch_refund(row['id']) for row in rows)
 
 
+def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None, own_unsent=False):
+    # requested nunca foi enviado; processing pode ter sido aceito antes de
+    # timeout/crash. Nesse caso não liberar o compromisso sem conciliação.
+    status = 'processing' if sent or (rf['status'] == 'processing' and not own_unsent) else 'failed'
+    reason = f"Pagamento {p['status']}; estorno bloqueado" + (' para conciliação.' if status == 'processing' else '.')
+    conn.execute('''update refunds set status=%s, error=%s, attempt_until=null,
+                    provider_refund_id=coalesce(%s, provider_refund_id) where id=%s''',
+                 (status, reason, pid, rf['id']))
+    audit_event(conn, 'refund.payment_reversed', 'refunds', rf['id'], reason=reason,
+                details={'payment_status': p['status'], 'refund_status': status,
+                         'idempotency_key': f"refund-{rf['id']}"})
+
+
 def _dispatch_refund(refund_id):
     with tx() as conn:
+        candidate = conn.execute('select payment_id from refunds where id=%s', (refund_id,)).fetchone()
+        if not candidate or not _lock_payment_reservation(conn, candidate['payment_id']):
+            return False
+        p = conn.execute('select * from payments where id=%s for update', (candidate['payment_id'],)).fetchone()
+        previous = conn.execute('select * from refunds where id=%s for update', (refund_id,)).fetchone()
+        if previous['status'] not in ('requested', 'processing'):
+            return False
+        if previous['status'] == 'processing' and previous['attempt_until'] is None:
+            return False  # Retido para conciliação, inclusive em chamada direta.
+        if p['status'] != 'approved':
+            _hold_reversed_refund(conn, p, previous)
+            return False
         rf = conn.execute('''update refunds set status='processing', attempt_until=clock_timestamp() + interval '60 seconds'
                              where id=%s and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
                              returning *''', (refund_id,)).fetchone()
         if not rf:
             return False
-        p = conn.execute('select * from payments where id=%s', (rf['payment_id'],)).fetchone()
 
     try:
+        with tx() as conn:
+            _lock_payment_reservation(conn, p['id'])
+            p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
+            current = conn.execute('select * from refunds where id=%s for update', (refund_id,)).fetchone()
+            if current['status'] != 'processing' or current['attempt_until'] != rf['attempt_until']:
+                return False
+            if p['status'] != 'approved':
+                _hold_reversed_refund(conn, p, current, own_unsent=previous['status'] == 'requested')
+                return False
+        # Nenhuma conexão/lock (inclusive advisory compartilhado) durante HTTP.
+        # Reversão após esta checagem é inevitável sem atomicidade com o MP;
+        # a conclusão revalida e retém o compromisso para conciliação.
         provider = get_provider(p['provider'])
         pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
@@ -318,6 +355,19 @@ def _dispatch_refund(refund_id):
             conn.execute('''update refunds set status=%s, error=%s where id=%s and attempt_until=%s''',
                          ('failed' if error.code == 'mp_refund_error' else 'processing',
                           error.message, rf['id'], rf['attempt_until']))
+            if error.code == 'mp_refund_unknown':
+                # Sem coluna nova: idade do compromisso limita os replays de
+                # respostas não confirmadas, preservando linha/chave/saldo.
+                held = conn.execute('''update refunds set attempt_until=null, error=%s
+                    where id=%s and status='processing' and attempt_until=%s
+                      and created_at <= clock_timestamp() - interval '15 minutes'
+                    returning id''',
+                    ('Resultado não confirmado após idade máxima de 15 minutos; conciliação manual necessária.',
+                     rf['id'], rf['attempt_until'])).fetchone()
+                if held:
+                    audit_event(conn, 'refund.reconciliation_required', 'refunds', rf['id'],
+                                reason='Resposta do provedor não confirmada; idade máxima excedida.',
+                                details={'max_age_minutes': 15, 'idempotency_key': f"refund-{rf['id']}"})
         return False
 
     try:
@@ -348,6 +398,9 @@ def _complete_dispatched_refund(payment_id, rf, pid):
         current = conn.execute("select * from refunds where id=%s and status='processing' for update",
                                (rf['id'],)).fetchone()
         if not current or current['attempt_until'] != rf['attempt_until']:
+            return False
+        if p['status'] != 'approved':
+            _hold_reversed_refund(conn, p, current, sent=True, pid=pid)
             return False
         _finish_refund(conn, reservation, p, current, pid)
     return True

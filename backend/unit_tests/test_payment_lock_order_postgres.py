@@ -25,9 +25,11 @@ from app.services import payments
 def postgres():
     dsn = os.getenv('BUG261_TEST_DATABASE_URL')
     if not dsn:
-        pytest.skip('Requer PostgreSQL descartável em BUG261_TEST_DATABASE_URL')
+        pytest.fail('Requer PostgreSQL descartável explícito em BUG261_TEST_DATABASE_URL; nenhum fallback permitido')
     config = conninfo_to_dict(dsn)
     assert config.get('host') == '127.0.0.1' and config.get('dbname') == 'bug261_test'
+    assert config.get('port', '').isdigit(), 'Exige porta descartável explícita'
+    assert 1024 <= int(config['port']) <= 65535 and int(config['port']) not in (5432, 8000)
     assert not config.get('service') and config.get('hostaddr', '127.0.0.1') == '127.0.0.1'
     schema = sql.Identifier(f'bug261_{uuid4().hex}')
     with psycopg.connect(dsn, hostaddr='127.0.0.1', autocommit=True, row_factory=dict_row) as monitor:
@@ -204,8 +206,7 @@ def test_refund_completion_during_admin_cancellation(postgres, monkeypatch):
     @contextmanager
     def refund_transaction():
         with transaction() as conn:
-            if provider_calls:
-                finalization_backend.append(conn.info.backend_pid)
+            finalization_backend.append(conn.info.backend_pid)
             yield conn
 
     def provider_refund(payment_id, amount, idempotency_key):
@@ -229,6 +230,9 @@ def test_refund_completion_during_admin_cancellation(postgres, monkeypatch):
             assert locked.wait(5), 'O cancelamento não adquiriu o primeiro lock'
             refunded = pool.submit(payments._dispatch_refund, refund_id)
             wait_for_lock(monitor, finalization_backend)
+            # MEL-0012B: a reserva agora serializa também o envio, não só
+            # a conclusão. O provedor não deve ser chamado antes de liberá-la.
+            assert provider_calls == []
         finally:
             resume.set()
         surface_deadlock(cancelled, refunded)

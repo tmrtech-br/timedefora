@@ -5,6 +5,7 @@ import hmac
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, DecimalException
 
 import httpx
 
@@ -110,7 +111,23 @@ class MercadoPagoProvider:
             if r.status_code >= 500 or r.status_code in (408, 409, 429):
                 raise AppError(502, 'mp_unreachable', 'O provedor ainda não confirmou o resultado do estorno.')
             raise AppError(502, 'mp_refund_error', f'Estorno recusado pelo Mercado Pago (HTTP {r.status_code}).')
-        return str(r.json().get('id'))
+        try:
+            result = r.json()
+        except ValueError:
+            result = None
+        refund_id = result.get('id') if isinstance(result, dict) else None
+        if (type(refund_id) not in (str, int) or not str(refund_id).strip()
+                or result.get('status') != 'approved'):
+            raise AppError(502, 'mp_refund_unknown', 'O provedor ainda não confirmou o resultado do estorno.')
+        if 'amount' in result:
+            try:
+                amount = Decimal(str(result['amount']))
+                matches = amount.is_finite() and amount * 100 == amount_cents
+            except (DecimalException, ValueError):
+                matches = False
+            if not matches:
+                raise AppError(502, 'mp_refund_unknown', 'O valor do estorno não foi confirmado pelo provedor.')
+        return str(refund_id)
 
 
 def verify_mp_signature(x_signature: str, x_request_id: str, data_id: str, secret: str, max_age_seconds: int = 600) -> tuple[bool, int | None]:
