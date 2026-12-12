@@ -37,8 +37,25 @@ MAINTENANCE_OPEN = {
 
 
 def _maintenance_status():
-    with tx() as conn:
-        return maintenance.status(conn)
+    # A single read needs neither audit context nor the user lifecycle barrier.
+    # Keep it uncached: committed changes from every API process are visible.
+    started = monotonic()
+    with get_pool().connection() as conn:
+        entered = monotonic()
+        try:
+            return maintenance.status(conn)
+        finally:
+            log.debug('maintenance_probe connection_enter_ms=%.3f query_ms=%.3f',
+                      (entered - started) * 1000, (monotonic() - entered) * 1000)
+
+
+def _timed_maintenance_status(queued_at):
+    started = monotonic()
+    try:
+        return _maintenance_status()
+    finally:
+        log.debug('maintenance_dispatch thread_queue_ms=%.3f service_ms=%.3f',
+                  (started - queued_at) * 1000, (monotonic() - started) * 1000)
 
 
 @asynccontextmanager
@@ -94,7 +111,7 @@ async def security_middleware(request: Request, call_next):
     )
     current = None
     if not (superadmin or superadmin_mfa_session) and request.method != 'OPTIONS' and (request.method, path) not in MAINTENANCE_OPEN:
-        current = await run_in_threadpool(_maintenance_status)
+        current = await run_in_threadpool(_timed_maintenance_status, monotonic())
     if current and current['state'] == 'active':
         if request.method == 'GET' and path == '/me/session':
             response = JSONResponse({'authenticated': bool(principal)})
