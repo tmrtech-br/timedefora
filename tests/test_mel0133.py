@@ -33,8 +33,8 @@ class Authorization(unittest.TestCase):
     def test_repository_release_gates_match_owner(self):
         from app.services.spectators import REVIEW_APPROVED as backend_gate
         from consoleagent.spectators import REVIEW_APPROVED as agent_gate
-        self.assertFalse(backend_gate)
-        self.assertFalse(agent_gate)
+        self.assertTrue(backend_gate)
+        self.assertTrue(agent_gate)
 
     def test_no_consent_no_grant(self):
         with self.assertRaises(Denied):

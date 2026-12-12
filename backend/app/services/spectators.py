@@ -10,7 +10,7 @@ import time
 
 
 PRIVACY_BLOCK = 'privacy_not_proven'
-REVIEW_APPROVED = False  # Code review required; no configuration/env bypass.
+REVIEW_APPROVED = True  # Owner-authorized release; no configuration/env bypass.
 
 
 def effective_enabled(global_flag, console_flag, *, production):

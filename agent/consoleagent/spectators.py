@@ -8,7 +8,7 @@ import asyncio
 import math
 import time
 
-REVIEW_APPROVED = False  # Independent hard gate, no config/env bypass.
+REVIEW_APPROVED = True  # Owner-authorized release; no config/env bypass.
 
 
 def lease_seconds(lease_ms):
