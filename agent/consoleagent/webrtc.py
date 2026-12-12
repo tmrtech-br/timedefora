@@ -563,7 +563,30 @@ class WebRtcHub:
                     hardware_path = (self.prefer_h264 and self.video_h264_hardware in ('nvenc', 'qsv')
                                      and not self.experimental_h264_passthrough
                                      and getattr(link, 'video_max_width', 0) != 1920)
-                    lease = self.resource_budget.admit(software=not hardware_path)
+                    previous = self.peers.get(console_id)
+                    old_lease = previous.get('resource_lease') if previous else None
+                    if old_lease is not None:
+                        old_lease.hold_replacement()
+                        try:
+                            await self.confirm_closed(console_id)
+                            # Transportes fechados não bastam: aguardar encoder/peer.
+                            await asyncio.wait_for(asyncio.shield(previous['peer_close_task']), 20)
+                            old_lease.release()
+                            async def idle():
+                                while not old_lease.replacement_ready():
+                                    await asyncio.sleep(.01)
+                            await asyncio.wait_for(idle(), 5)
+                            lease = old_lease.replace()
+                        finally:
+                            old_lease.cancel_replacement()
+                        if not hardware_path:
+                            try:
+                                lease.software()
+                            except BaseException:
+                                lease.release()
+                                raise
+                    else:
+                        lease = self.resource_budget.admit(software=not hardware_path)
                 except ResourceDenied as error:
                     # Fora do cleanup: recusa nunca fecha o peer anterior.
                     raise WebRtcUnavailable(f'Orçamento de vídeo indisponível: {error}.') from None

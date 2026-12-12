@@ -177,6 +177,40 @@ class Lease:
         self._inflight = 0
         self._closed = False
         self._retiring = False
+        self._replacement = False
+        self._cleanup_proven = False
+
+    def hold_replacement(self):
+        """Conserva o slot durante cleanup; nunca permite sobreposição de peers."""
+        with self._owner._lock:
+            if self._closed or self._replacement:
+                raise ResourceDenied('replacement_unavailable')
+            self._replacement = True
+
+    def replacement_ready(self):
+        with self._owner._lock:
+            return self._cleanup_proven and not self._inflight
+
+    def replace(self):
+        """Transfere custo já reservado após prova de cleanup, sem readmissão."""
+        owner = self._owner
+        with owner._lock:
+            if not self._replacement or self._closed or not self.replacement_ready():
+                raise ResourceDenied('replacement_pending')
+            owner._serial += 1
+            successor = Lease(owner, owner._serial, self.resources)
+            successor._software = self._software
+            owner._leases.pop(self.token)
+            self._closed = True
+            owner._leases[successor.token] = successor
+            owner._decision('replaced')
+            return successor
+
+    def cancel_replacement(self):
+        with self._owner._lock:
+            self._replacement = False
+            if self._cleanup_proven:
+                self.release()
 
     def software(self):
         """Idempotente; conserva reserva GPU até fechamento comprovado."""
@@ -218,6 +252,9 @@ class Lease:
         """Somente chamador que comprovou cleanup pode liberar; nunca por timeout."""
         with self._owner._lock:
             self._retiring = True
+            self._cleanup_proven = True
+            if self._replacement:
+                return False
             if self._inflight:
                 self._owner._decision('release_pending')
                 return False

@@ -188,7 +188,7 @@ def test_cleanup_proof_during_encode_retains_budget_until_frame_ends():
 
 
 @pytest.mark.asyncio
-async def test_hub_denied_reconnect_preserves_five_peers():
+async def test_hub_denied_sixth_console_preserves_five_peers():
     from consoleagent.webrtc import WebRtcHub, WebRtcUnavailable
     controller = budget()
     hub = WebRtcHub(resource_budget=controller)
@@ -198,7 +198,7 @@ async def test_hub_denied_reconnect_preserves_five_peers():
     hub._answer = AsyncMock()
     hub.close = AsyncMock()
     with pytest.raises(WebRtcUnavailable, match='session_limit'):
-        await hub.answer('0', 's', {}, None)
+        await hub.answer('sixth', 's', {}, None)
     assert hub.peers == previous
     hub._answer.assert_not_awaited()
     hub.close.assert_not_awaited()
@@ -209,15 +209,38 @@ async def test_hub_failure_before_peer_attachment_returns_new_reservation():
     from consoleagent.webrtc import WebRtcHub
     controller = budget()
     hub = WebRtcHub(resource_budget=controller)
-    old = dict(session_id='s', resource_lease=controller.admit())
-    hub.peers['c'] = old
     hub._answer = AsyncMock(side_effect=ValueError('oferta injetada'))
     hub.close = AsyncMock()
     with pytest.raises(ValueError):
         await hub.answer('c', 's', {}, None)
-    assert hub.peers['c'] is old
-    assert controller.snapshot()['sessions'] == 1
+    assert not hub.peers
+    assert controller.snapshot()['sessions'] == 0
     hub.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_five_concurrent_reconnections_swap_without_extra_capacity():
+    from consoleagent.webrtc import WebRtcHub
+    controller = budget(total=Resources(5, 5, 500, 5))
+    hub = WebRtcHub(resource_budget=controller, prefer_h264=True, video_h264_hardware='nvenc')
+    old_leases = []
+    for i in range(5):
+        lease = controller.admit()
+        old_leases.append(lease)
+        hub.peers[str(i)] = dict(session_id='old', resource_lease=lease,
+                                 pc=SimpleNamespace(close=AsyncMock()), video=None, audio=None)
+    async def attach(console_id, session_id, *args, resource_lease, **kwargs):
+        assert controller.snapshot()['sessions'] == 5
+        assert controller.snapshot()['allocated'] == dict(cpu=5, encoder=5, memory=500, queues=5)
+        hub.peers[console_id] = dict(session_id=session_id, resource_lease=resource_lease,
+                                     pc=SimpleNamespace(close=AsyncMock()), video=None, audio=None)
+        return {}, 'qa'
+    hub._answer = attach
+    await asyncio.gather(*(hub.answer(str(i), 'new', {}, None) for i in range(5)))
+    assert all(hub.peers[str(i)]['resource_lease'] is not old_leases[i] for i in range(5))
+    await asyncio.gather(*(hub.confirm_closed(str(i)) for i in range(5)))
+    await asyncio.sleep(0)
+    assert controller.snapshot()['sessions'] == 0
 
 
 @pytest.mark.asyncio

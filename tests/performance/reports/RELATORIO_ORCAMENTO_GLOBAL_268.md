@@ -150,3 +150,6 @@ dos cards prÃ³prios; Ã© preferÃ­vel a reutilizar recursos nÃ£o comprovadamente l
 Reconectar na capacidade cheia exige liberar o peer anterior com seguranÃ§a antes
 de tentar nova oferta, ou reservar margem explÃ­cita calibrada. O modo opt-in nÃ£o
 se apresenta como correÃ§Ã£o ativada em produÃ§Ã£o nem como aceite de PS5 fÃ­sico.
+
+## Revisão R1 — substituição sem capacidade extra
+Reconexão mantém a reserva antiga durante cleanup e transfere atomicamente o custo para uma nova lease após peer.close bem-sucedido e zero frames em voo. Não há sobreposição de peers nem janela para outra admissão roubar o slot. O teste de cinco reconexões simultâneas em 5/5 falhou antes com session_limit e passou depois; 36 testes afetados passaram. Esta regra substitui a limitação de reconexão cheia descrita anteriormente; falha real de cleanup ainda impede substituição segura.
