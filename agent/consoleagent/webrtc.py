@@ -2,8 +2,7 @@
 
 - Vídeo: Remote Play direto até 60 quadros/s; captura do chiaki-ng até 30, largura máx. configurável.
   A janela precisa ficar visível (não minimizada nem coberta por outra janela).
-- Áudio: gravação "loopback" da saída de som padrão do PC (biblioteca soundcard). Captura TODO o som do PC:
-  deixe só o chiaki-ng tocando som. Sem a biblioteca, a transmissão segue só com vídeo (e o agente avisa).
+- Áudio: somente a faixa fornecida pelo link do console. Sem faixa, segue só com vídeo e aviso.
 - Uma conexão por console; uma nova oferta (reconexão) substitui a anterior. Revogar a sessão fecha a conexão.
 As importações pesadas são feitas sob demanda: o agente funciona sem aiortc (responde "vídeo indisponível").
 """
@@ -12,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import fractions
 import logging
+import math
 import queue
 import threading
 import time
@@ -317,8 +317,13 @@ class _AudioClock:
         return self.catch_up()
 
 
-def make_audio_track():
-    """Áudio da saída padrão do PC (loopback). None se a biblioteca soundcard não estiver instalada."""
+def make_audio_track(*, allow_global_loopback=False):
+    """Diagnóstico local isolado: captura global somente com opt-in explícito.
+
+    Nunca usar nas sessões WebRTC de jogadores. Desligado antes mesmo de importar soundcard.
+    """
+    if allow_global_loopback is not True:
+        return None
     try:
         import soundcard as sc
     except Exception:
@@ -338,13 +343,20 @@ def make_audio_track():
             self._run = True
             self._clock = _AudioClock()
             self._audio_metrics = AudioTelemetry()
-            threading.Thread(target=self._reader, daemon=True, name='audio-loopback').start()
+            self._thread = threading.Thread(target=self._reader, daemon=True, name='audio-loopback')
+            self._thread.start()
 
         def _reader(self):
+            com = None
             try:
                 if winutil.IS_WIN:
                     import ctypes
-                    ctypes.windll.ole32.CoInitializeEx(None, 0)
+                    ole32 = ctypes.windll.ole32
+                    result = ole32.CoInitializeEx(None, 0)
+                    # S_OK e S_FALSE exigem CoUninitialize na mesma thread.
+                    if result not in (0, 1):
+                        raise RuntimeError(f'CoInitializeEx falhou: {result}')
+                    com = ole32
                 spk = sc.default_speaker()
                 mic = sc.get_microphone(id=str(spk.name), include_loopback=True)
                 with mic.recorder(samplerate=RATE, channels=2, blocksize=BLOCK) as rec:
@@ -363,6 +375,9 @@ def make_audio_track():
                         self._audio_metrics.record(pending=self._q.qsize() * BLOCK / RATE)
             except Exception as e:
                 log.warning('captura de áudio parou: %s', e)
+            finally:
+                if com is not None:
+                    com.CoUninitialize()
 
         async def recv(self):
             skipped = await self._clock.wait()
@@ -381,7 +396,13 @@ def make_audio_track():
 
         def stop(self):
             self._run = False
-            super().stop()
+            try:
+                if threading.current_thread() is not self._thread:
+                    self._thread.join(timeout=1.0)
+                    if self._thread.is_alive():
+                        log.warning('event=audio.loopback_stop_timeout timeout=1.0')
+            finally:
+                super().stop()
 
     return LoopbackAudioTrack()
 
@@ -523,7 +544,13 @@ class WebRtcHub:
                  video_h264_hardware: str | None = None, video_h264_limit_bitrate: bool = False,
                  video_diagnostics_enabled: bool = False, video_frame_driven_enabled: bool = False,
                  video_fps_adaptive_enabled: bool = False,
-                 performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None):
+                 performance_diagnostics_enabled: bool = False, performance_diagnostics_dir=None,
+                 resource_budget=None, resource_cleanup_timeout=30.0):
+        if (type(resource_cleanup_timeout) not in (int, float)
+                or not math.isfinite(resource_cleanup_timeout) or resource_cleanup_timeout <= 0):
+            raise ValueError('Timeout de cleanup de orçamento inválido.')
+        self.resource_cleanup_timeout = resource_cleanup_timeout
+        self.resource_budget = resource_budget  # Opt-in; política calibrada/injetada pelo host.
         self.performance_diagnostics_enabled = performance_diagnostics_enabled
         self.performance_diagnostics_dir = performance_diagnostics_dir
         self.video_diagnostics_enabled = video_diagnostics_enabled
@@ -552,18 +579,63 @@ class WebRtcHub:
         """
         lock = self._negotiating.setdefault(console_id, asyncio.Lock())
         async with lock:
+            lease = None
+            if self.resource_budget is not None:
+                from .resource_budget import ResourceDenied
+                try:
+                    # Só o caminho H.264 de hardware conhecido dispensa reserva
+                    # software inicial; ofertas incertas usam custo conservador.
+                    hardware_path = (self.prefer_h264 and self.video_h264_hardware in ('nvenc', 'qsv')
+                                     and not self.experimental_h264_passthrough
+                                     and getattr(link, 'video_max_width', 0) != 1920)
+                    previous = self.peers.get(console_id)
+                    old_lease = previous.get('resource_lease') if previous else None
+                    if old_lease is not None:
+                        old_lease.hold_replacement()
+                        try:
+                            await self.confirm_closed(console_id)
+                            # Transportes fechados não bastam: aguardar encoder/peer.
+                            await asyncio.wait_for(asyncio.shield(previous['peer_close_task']), 20)
+                            old_lease.release()
+                            async def idle():
+                                while not old_lease.replacement_ready():
+                                    await asyncio.sleep(.01)
+                            await asyncio.wait_for(idle(), 5)
+                            lease = old_lease.replace()
+                        finally:
+                            old_lease.cancel_replacement()
+                        if not hardware_path:
+                            try:
+                                lease.software()
+                            except BaseException:
+                                lease.release()
+                                raise
+                    else:
+                        lease = self.resource_budget.admit(software=not hardware_path)
+                except ResourceDenied as error:
+                    # Fora do cleanup: recusa nunca fecha o peer anterior.
+                    raise WebRtcUnavailable(f'Orçamento de vídeo indisponível: {error}.') from None
             try:
                 extra = {'console_name': console_name} if console_name else {}
+                if lease is not None:
+                    extra['resource_lease'] = lease
                 if media_allowed is None:
                     return await self._answer(console_id, session_id, offer, link, on_input, **extra)
                 return await self._answer(console_id, session_id, offer, link, on_input, media_allowed, **extra)
             except (Exception, asyncio.CancelledError):
-                await self.close(console_id, session_id)
+                entry = self.peers.get(console_id)
+                if lease is None or (entry and entry.get('resource_lease') is lease):
+                    await self.close(console_id, session_id)
+                if lease is not None and not any(
+                        e.get('resource_lease') is lease for e in
+                        [*self.peers.values(), *(e for rows in self._closing.values() for e in rows)]):
+                    lease.release()  # Falha antes de criar/anexar o peer.
                 raise
 
     @_private_turn_transport
-    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None) -> tuple[dict, str]:
-        """link: video_frame() para a imagem e audio_track() (áudio do próprio console) ou None (saída de som do PC)."""
+    async def _answer(self, console_id: str, session_id: str, offer: dict, link, on_input=None, media_allowed=None, console_name=None,
+                      resource_lease=None) -> tuple[dict, str]:
+        """link: video_frame() para a imagem e audio_track() do próprio console ou None (sem áudio)."""
         _require()
         from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 
@@ -572,6 +644,8 @@ class WebRtcHub:
                    for s in connection_ice_servers(offer, self.ice)]
         pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
         entry = {'session_id': session_id, 'pc': pc, 'video': None, 'audio': None, 'control': None}
+        if resource_lease is not None:
+            entry['resource_lease'] = resource_lease
         self.peers[console_id] = entry
         performance = None
         if self.performance_diagnostics_enabled:
@@ -697,6 +771,15 @@ class WebRtcHub:
             metrics.performance = performance
             performance._sender = video_sender
         from .video_encoder import encoder_for
+        def make_encoder(codec):
+            encoder = encoder_for(codec, max_kbps, preset=self.video_h264_preset,
+                                  hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
+                                  experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264,
+                                  frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None)
+            if resource_lease is not None:
+                from .resource_budget import BudgetedEncoder
+                encoder = BudgetedEncoder(encoder, resource_lease)
+            return encoder
         h264_60 = self.prefer_h264 and (self.video_h264_hardware in ('nvenc', 'qsv') or bool(self.video_h264_preset))
         source_60 = decoded.frame_rate == 60     # MEL-0135: origem a 60 FPS → encoder acompanha a taxa real
         max_kbps = offer.get('max_kbps', self.max_kbps)
@@ -706,11 +789,9 @@ class WebRtcHub:
             except (ValueError, TypeError, OverflowError):
                 max_kbps = self.max_kbps
             max_kbps = max(1, max_kbps)
-        observed = observe_sender(video_sender, metrics,
-                                  lambda codec: encoder_for(codec, max_kbps, preset=self.video_h264_preset,
-                                                            hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
-                                                            experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264,
-                                                            frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None))
+        observed = observe_sender(video_sender, metrics, make_encoder)
+        if resource_lease is not None and not observed:
+            raise WebRtcUnavailable('Observador necessário para aplicar orçamento de vídeo.')
         if encoded is not None:
             if observed:
                 connect_passthrough_feedback(video_sender, encoded)
@@ -753,7 +834,7 @@ class WebRtcHub:
         await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
         note = 'vídeo'
         if self.audio:
-            a = link.audio_track() or make_audio_track()
+            a = link.audio_track()
             if a is not None:
                 guard_track(a, media_allowed)
                 entry['audio'] = a
@@ -763,7 +844,8 @@ class WebRtcHub:
                 guard_transport(audio_sender.transport, media_allowed)
                 note += ' e áudio'
             else:
-                note += ' (áudio indisponível: instale soundcard no agente)'
+                log.warning('event=audio.unavailable motivo=link_sem_audio acao=sessao_sem_audio')
+                note += ' (audio indisponivel no link; sessao sem audio)'
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
@@ -806,6 +888,13 @@ class WebRtcHub:
         e = self.peers.get(console_id)
         if not e or (session_id and e['session_id'] != session_id):
             return
+        lease = e.get('resource_lease')
+        if lease is not None and 'resource_watchdog' not in e:
+            def expire():
+                if lease.mark_cleanup_pending():
+                    log.error('event=resource_budget.cleanup_pending action=quarantine '
+                              'resources_retained=true recovery=confirm_closed_after_peer_cleanup')
+            e['resource_watchdog'] = asyncio.get_running_loop().call_later(self.resource_cleanup_timeout, expire)
         if e.get('performance') is not None:
             e['performance'].close()
         if e.get('video_diagnostics_task') is not None:
@@ -888,6 +977,18 @@ class WebRtcHub:
             if task.cancelled() or task.exception() is not None:
                 log.warning('WebRTC console %s: fechamento pendente.', console_id[:8])
             else:
+                lease = entry.get('resource_lease')
+                if lease is not None:
+                    def release_budget(peer_task):
+                        if not peer_task.cancelled() and peer_task.exception() is None:
+                            if lease.release() or lease.replacement_ready():
+                                watchdog = entry.get('resource_watchdog')
+                                if watchdog is not None:
+                                    watchdog.cancel()
+                    peer_task = entry.get('peer_close_task')
+                    if peer_task is not None:
+                        # Descarte de transportes sozinho não prova fim do encoder.
+                        peer_task.add_done_callback(release_budget)
                 pending = self._closing.get(console_id, [])
                 if entry in pending:
                     pending.remove(entry)

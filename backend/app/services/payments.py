@@ -285,6 +285,7 @@ def _finish_refund(conn, reservation, p, rf, pid):
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
     if reservation['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
         conn.execute("update reservations set status='refunded' where id=%s", (reservation['id'],))
+    owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
     audit_event(conn, 'refund.completed', 'refunds', rf['id'], reason=reason)
@@ -319,11 +320,29 @@ def _dispatch_refund(refund_id):
                           error.message, rf['id'], rf['attempt_until']))
         return False
 
+    try:
+        return _complete_dispatched_refund(p['id'], rf, pid)
+    except AppError as error:
+        if error.code != 'schedule_busy':
+            raise
+        # O provedor já confirmou o estorno. Preserva a reivindicação para
+        # retomada idempotente pelo worker, sem devolver erro 5xx ao admin.
+        with tx() as conn:
+            conn.execute('''update refunds set error=%s
+                             where id=%s and status='processing' and attempt_until=%s''',
+                         ('Repasse em conciliação; conclusão do estorno será retomada automaticamente.',
+                          rf['id'], rf['attempt_until']))
+        return False
+
+
+@_retry_schedule_contention
+def _complete_dispatched_refund(payment_id, rf, pid):
+    """Repete só a conclusão em transação nova; não repete a chamada ao provedor."""
     with tx() as conn:
-        reservation = _lock_payment_reservation(conn, p['id'])
+        reservation = _lock_payment_reservation(conn, payment_id)
         if not reservation:
             return False
-        p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
+        p = conn.execute('select * from payments where id=%s for update', (payment_id,)).fetchone()
         if not p:
             return False
         current = conn.execute("select * from refunds where id=%s and status='processing' for update",
