@@ -43,6 +43,7 @@ async function mount({ legacy = false, paused = false } = {}) {
         useState: (value) => [value, () => {}],
       };
       if (name === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null };
+      if (name === '@/lib/consoleConnectionText') return { videoOverlayText: () => ({ title: 'Aguarde', body: 'Recuperando' }) };
       if (name === '@/lib/api') return { csrfToken: () => 'csrf' };
       if (name === '@/lib/webrtc-controls') return { registerWebRtcControls: () => () => {} };
       if (name === '@/lib/tuning') return { currentTuning: () => ({}), applyJitterTarget() {} };
@@ -113,4 +114,34 @@ test('navegador sem callback de quadro confirma só quando o vídeo tem dimensõ
   listeners.resize();
   await new Promise(setImmediate);
   assert.equal(m.calls.filter((c) => c.url.endsWith('/video-ready')).length, 1);
+});
+
+
+test('P9 oculta pixels retidos no render de pausa e de outra geracao', () => {
+  function render({ paused = false, videoGeneration = 7, token = 'input-token' } = {}) {
+    const exports = {};
+    vm.runInNewContext(compiled, {
+      exports,
+      require(name) {
+        if (name === 'react') return {
+          useEffect() {}, useCallback: (fn) => fn, useRef: (value) => ({ current: value }),
+          useState: (value) => [value === 'connecting' ? 'live'
+            : value === null ? JSON.stringify(['session', 'input-token', 7, 0]) : value, () => {}],
+        };
+        if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+        if (name === '@/lib/consoleConnectionText') return { videoOverlayText: () => ({ title: 'Aguarde', body: 'Recuperando' }) };
+        return {};
+      },
+    });
+    return exports.default({ sessionId: 'session', token, paused, videoGeneration, muted: true, onToggleSound() {} });
+  }
+  const video = (tree) => tree.props.children.find((node) => node?.type === 'video');
+  assert.equal(video(render()).props.style.visibility, 'visible');
+  for (const props of [{ paused: true }, { videoGeneration: 8 }, { token: 'new-token' }]) {
+    const tree = render(props);
+    assert.equal(video(tree).props.style.visibility, 'hidden');
+    assert.ok(tree.props.children.some((node) => node?.props?.className === 'cv-overlay'));
+  }
+  const css = fs.readFileSync(path.join(__dirname, '../src/app/globals.css'), 'utf8');
+  assert.match(css, /\.cv-overlay \{[^}]*background: rgb\(5, 4, 9\);/);
 });

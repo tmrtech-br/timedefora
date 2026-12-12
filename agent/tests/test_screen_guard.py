@@ -369,3 +369,129 @@ def test_media_guard_checks_after_pending_receive(kind):
     with pytest.raises(MediaStreamError):
         asyncio.run(t.recv())
     assert t.stopped
+
+
+def test_profile_cut_discards_output_before_pad_cleanup(monkeypatch):
+    r = runtime()
+    r._screen_monitor = ScreenMonitor('Ghost Recon Wildlands')
+    r._profile_confirmed = True
+    calls = []
+    r.link.set_video_output_blocked = lambda blocked: calls.append((blocked, r.video_generation))
+    monkeypatch.setattr(r, '_drop_pad', lambda: calls.append('pad'))
+    monkeypatch.setattr(r, '_screen_text', lambda: ['Conecte um controle sem fio.'])
+    r._poll_screen()
+    assert calls == [(True, 1), 'pad']
+    assert not r.media_allowed(r.session_id, 0)
+
+
+def test_receiver_profile_block_preserves_diagnostics_but_not_output():
+    from consoleagent.links import _make_receiver
+    rec = _make_receiver(object, passthrough=True)
+    old, blocked, fresh = object(), object(), object()
+    rec.handle_video(old)
+    rec.encoded.push(b'\x00\x00\x01\x67\x42\xe0\x1f\x00\x00\x01\x68\xce\x00\x00\x01\x65old')
+    assert rec.encoded._frames
+    rec.set_video_output_blocked(True)
+    assert rec.latest_video is None
+    assert not rec.encoded._frames
+    rec.handle_video(blocked)
+    assert rec.latest_video is None
+    assert rec.diagnostic_video is blocked
+    rec.set_video_output_blocked(False)
+    assert rec.latest_video is None
+    assert rec.encoded._needs_idr
+    rec.handle_video(fresh)
+    assert rec.latest_video is fresh
+
+
+def test_video_decode_and_cut_are_serialized():
+    import threading
+    from consoleagent.links import _make_receiver
+    entered, release, cut_started = threading.Event(), threading.Event(), threading.Event()
+    class Base:
+        def handle_video_data(self, buf):
+            entered.set()
+            assert release.wait(2)
+            self.handle_video(buf)
+    rec = _make_receiver(Base)
+    producer = threading.Thread(target=rec.handle_video_data, args=(object(),))
+    def cut():
+        cut_started.set()
+        rec.set_video_output_blocked(True)
+    producer.start()
+    assert entered.wait(2)
+    cutter = threading.Thread(target=cut)
+    cutter.start()
+    assert cut_started.wait(2)
+    release.set()
+    producer.join(2)
+    cutter.join(2)
+    assert not producer.is_alive() and not cutter.is_alive()
+    assert rec.latest_video is None
+    rec.set_video_output_blocked(False)
+    assert rec.latest_video is None
+
+
+def test_blocked_encoded_producer_never_repopulates_queue():
+    from consoleagent.links import _make_receiver
+    class Base:
+        def handle_video_data(self, data):
+            self.handle_video(data)
+    rec = _make_receiver(Base, passthrough=True, output_blocked=True)
+    rec._session = SimpleNamespace(codec='h264')
+    idr = b'\x00\x00\x01\x67\x42\xe0\x1f\x00\x00\x01\x68\xce\x00\x00\x01\x65frame'
+    rec.handle_video_data(idr)
+    assert rec.latest_video is None and not rec.encoded._frames
+    assert rec.diagnostic_video == idr
+    rec.set_video_output_blocked(False)
+    assert rec.latest_video is None and not rec.encoded._frames
+    rec.handle_video_data(b'\x00\x00\x01\x41predicted')
+    assert not rec.encoded._frames  # output needs a post-proof IDR
+    rec.handle_video_data(idr)
+    assert len(rec.encoded._frames) == 1
+
+
+def test_reconfirmation_reopens_output_only_after_media_readiness(monkeypatch):
+    from consoleagent.runtime import Target
+    r = runtime()
+    r._screen_interrupted = True
+    r.link.last_video_at = __import__('time').monotonic()
+    r.link.frame = lambda: SimpleNamespace(ok=True)
+    calls = []
+    r.link.set_video_output_blocked = calls.append
+    monkeypatch.setattr(r, '_bringup', lambda *a: 'Conectado')
+    monkeypatch.setattr(r, '_open_game', lambda *a: 'Confirmado')
+    monkeypatch.setattr(r, '_job_event', lambda *a, **k: None)
+    job = r.start_job(Target('qa', 'lan', None, 'PS4', '', ''), 'prepare',
+                      {'slug': 'qa', 'recovery_session_id': r.session_id, 'profile_generation_floor': 10})
+    job.thread.join(3)
+    assert job.state == 'ok'
+    assert calls == [False]
+    assert r._profile_confirmed and not r._screen_interrupted
+    assert not r.media_allowed(r.session_id, 0)
+
+
+def test_chiaki_output_block_never_captures_player_frame():
+    from consoleagent.links import ChiakiLink
+    link = object.__new__(ChiakiLink)
+    link.set_video_output_blocked(True)
+    assert link.video_frame() is None  # no window/driver access while blocked
+
+
+def test_failed_profile_prepare_does_not_reopen_output(monkeypatch):
+    from consoleagent.runtime import Target
+    r = runtime()
+    r._screen_interrupted = True
+    calls = []
+    r.link.set_video_output_blocked = calls.append
+    monkeypatch.setattr(r, '_bringup', lambda *a: 'Conectado')
+    def reject(*args):
+        raise RuntimeError('Perfil inconclusivo')
+    monkeypatch.setattr(r, '_open_game', reject)
+    monkeypatch.setattr(r, '_job_event', lambda *a, **k: None)
+    job = r.start_job(Target('qa', 'lan', None, 'PS4', '', ''), 'prepare',
+                      {'slug': 'qa', 'recovery_session_id': r.session_id, 'profile_generation_floor': 10})
+    job.thread.join(3)
+    assert job.state == 'failed'
+    assert calls == []
+    assert not r._profile_confirmed
