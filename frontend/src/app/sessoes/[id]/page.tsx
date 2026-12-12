@@ -11,6 +11,7 @@ import RecoveryPanel from '@/components/RecoveryPanel';
 import NetworkTest from '@/components/NetworkTest';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 import PublicStreamCard from '@/components/PublicStreamCard';
+import SpectatorVideo, { type SpectatorState } from '@/components/SpectatorVideo';
 import { useFeatures } from '@/lib/features';
 import QueueList from '@/components/QueueList';
 import StatusPanel from '@/components/StatusPanel';
@@ -22,6 +23,7 @@ import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesL
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
+  spectator?: SpectatorState;
   console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean };
   recovery?: { minutes: number; refund_cents: number } | null };
 
@@ -228,6 +230,7 @@ function Room() {
         </section>
         </div>
         <div className="waiting-col">
+        <SpectatorVideo key={r.id} reservationId={r.id} state={r.spectator} onSaved={reload} />
         <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
         <section className="card small waiting-card-policy">
           <div className="waiting-section">

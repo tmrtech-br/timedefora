@@ -32,6 +32,8 @@ def _event(conn, session_id, kind: str, details: dict | None = None) -> None:
 
 def prepare_session(conn, r: dict) -> dict:
     """Libera o console para a reserva (chamado pelo worker no início ou no primeiro acesso)."""
+    from .spectators import registry as spectator_registry
+    spectator_registry.revoke_console(str(r['console_id']))
     # Serializa a liberação do console com a troca da configuração de conexão.
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
@@ -64,6 +66,7 @@ def prepare_session(conn, r: dict) -> dict:
         'reservation_id': r['id'], 'user_id': r['user_id'], 'console_id': r['console_id'], 'status': 'ready',
         'adapter_method': method['method'] if method else 'unconfigured', 'released_at': timeutil.now(),
         'contract_starts_at': starts, 'contract_ends_at': r['ends_at'],
+        'spectator_broadcast_allowed': r['spectator_broadcast_allowed'],
         'profile_guard_enabled': proof is not None, 'profile_version': proof['profile_version'] if proof else None,
         'profile_generation': proof['generation'] if proof else None,
         'profile_proof_at': proof['at'] if proof else None})
@@ -99,6 +102,8 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
 
 
 def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
+    from .spectators import registry as spectator_registry
+    spectator_registry.revoke_user(str(user.user_id))  # before ensure_now/preparation
     if input_device not in ('keyboard_mouse', 'gamepad'):
         raise AppError(422, 'validation_error', 'Escolha teclado e mouse ou controle.')
     n = timeutil.now()

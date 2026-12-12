@@ -216,6 +216,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if not hmac.compare_digest(auth, expected):
             log.warning('comando recusado: credencial inválida (ação %s)', action)
             return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action.startswith('spectator/'):
+            # Independent hard gate: backend settings/credentials cannot attest safe frames.
+            return _error(403, 'privacy_not_proven', 'Transmissão privada bloqueada: telas não atestadas.')
         try:
             body = await request.json()
         except Exception:

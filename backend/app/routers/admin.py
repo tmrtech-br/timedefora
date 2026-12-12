@@ -2998,11 +2998,13 @@ CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full
 
 @router.get('/settings')
 def get_all_settings(p: Principal = Depends(ADMIN)):
+    from ..services.spectators import registry as spectator_registry
     with tx() as conn:
         current = get_settings(conn)
         unlinked = psapp_flow.unlinked_ps5_count(conn)
         doomed = psapp_flow.unlinked_ps5_reservations(conn)
-    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS), 'psapp_unlinked_ps5': unlinked,
+    return {'values': current, 'defaults': DEFAULTS, 'critical': sorted(CRITICAL_SETTINGS),
+            'spectator': spectator_registry.metrics(), 'psapp_unlinked_ps5': unlinked,
             'psapp_unlinked_reservations': doomed}
 
 
@@ -3018,6 +3020,20 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
     if key in CRITICAL_SETTINGS - {'sales_paused'} and not p.has('superadmin'):
         raise forbidden('Somente superadministradores alteram esta configuração.')
     default = DEFAULTS[key]
+    if key == 'spectator_max_per_console' and (type(body.value) is not int or not 1 <= body.value <= 10):
+        raise unprocessable('validation_error', 'Limite de espectadores: use de 1 a 10.')
+    if key == 'spectator_console_ids' and (not isinstance(body.value, list) or len(body.value) > 100 or
+            any(not isinstance(v, str) or len(v) != 36 for v in body.value)):
+        raise unprocessable('validation_error', 'Informe uma lista de UUIDs de consoles.')
+    if key == 'spectator_console_ids':
+        try:
+            for value in body.value:
+                uuid.UUID(value)
+        except ValueError:
+            raise unprocessable('validation_error', 'UUID de console inválido.') from None
+    if key == 'spectator_mode_enabled' and body.value is False:
+        from ..services.spectators import registry as spectator_registry
+        spectator_registry.stop()
     if isinstance(default, bool) and not isinstance(body.value, bool) or \
        isinstance(default, int) and not isinstance(default, bool) and not isinstance(body.value, int) or \
        isinstance(default, list) and not isinstance(body.value, list) or isinstance(default, str) and not isinstance(body.value, str):

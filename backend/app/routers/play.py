@@ -16,7 +16,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, support, support_attachments
+from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -431,9 +431,45 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
         el = recovery.eligibility(conn, r)              # falha da plataforma: oferece remarcar ou estorno
         v['recovery'] = {'minutes': el['minutes'], 'refund_cents': el['refund_cents']} if el else None
         v['can_join'] = ready and r['status'] in ('confirmed', 'active') and r['starts_at'] <= n < r['ends_at']
+        v['spectator'] = {**spectators.room_state(can_join=v['can_join'],
+                           eligible=r['status'] == 'confirmed' and r['mode'] == 'queue'),
+                           'broadcast_allowed': r['spectator_broadcast_allowed'],
+                           'configured': get_settings(conn)['spectator_mode_enabled'] is True}
         v['allocation_policy'] = ('O intervalo contratado é exclusivo. Atrasos do jogador não estendem o término; '
                                   'é possível reconectar até o fim do período. Falhas da plataforma são compensadas.')
     return v
+
+
+class SpectatorPreferenceIn(BaseModel):
+    allowed: StrictBool
+
+
+@router.put('/reservations/{rid}/spectator-preference')
+def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
+                         response: Response, p: Principal = Depends(current_user)):
+    response.headers['Cache-Control'] = 'no-store'
+    with tx() as conn:
+        r = one(conn, 'select * from reservations where id=%s for update', (rid,))
+        if not r or str(r['user_id']) != p.user_id:
+            raise not_found('Reserva não encontrada.')
+        try:
+            result = spectators.set_preference(conn, r, p.user_id, body.allowed)
+        except spectators.Denied:
+            raise forbidden('Reserva encerrada.') from None
+        audit_event(conn, 'spectator.preference', 'reservations', rid,
+                    details={'allowed': body.allowed})
+        return result
+
+
+@router.post('/reservations/{rid}/spectator-token')
+def spectator_token(rid: uuid.UUID, response: Response, p: Principal = Depends(current_user)):
+    response.headers['Cache-Control'] = 'no-store'
+    with tx() as conn:
+        _own_reservation(conn, rid, p)
+    # Hard server-side guard, independent of UI, stored settings and deployment env.
+    # No token/agent call can be issued until safe content + durable revocation exist.
+    raise forbidden('Modo Espectador indisponível: proteção de telas em validação.',
+                    code=spectators.PRIVACY_BLOCK)
 
 
 class RescheduleIn(BaseModel):
