@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { APIRequestContext } from '@playwright/test';
@@ -29,6 +29,84 @@ export function runDbHelper<T = Record<string, unknown>>(command: string, args: 
     timeout: 60_000,
   });
   return JSON.parse(stdout.trim()) as T;
+}
+
+export async function startDbLockAndReduce(
+  reservationId: string,
+  newOwnerCents: number,
+  holdMs: number,
+  databaseUrl: string,
+): Promise<{ done: Promise<{ locked_and_committed: boolean; settlement_id: string; new_owner_cents: number }> }> {
+  const py = resolveQaPython();
+  const child = spawn(
+    py,
+    [HELPER_PY, 'aud0003-lock-reduce', reservationId, String(newOwnerCents), String(holdMs)],
+    {
+      env: { ...process.env, E2E_DATABASE_URL: databaseUrl },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+
+  let stdout = '';
+  let stderr = '';
+  let locked = false;
+  let onLocked: (() => void) | null = null;
+  let onEarlyExit: ((err: Error) => void) | null = null;
+
+  const exitPromise = new Promise<{ locked_and_committed: boolean; settlement_id: string; new_owner_cents: number }>(
+    (resolve, reject) => {
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8');
+        if (!locked && stdout.includes('LOCKED')) {
+          locked = true;
+          onLocked?.();
+        }
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('error', (err) => {
+        onEarlyExit?.(err);
+        reject(err);
+      });
+      child.once('exit', (code) => {
+        if (!locked) {
+          const err = new Error(`Helper encerrou antes do LOCKED (code=${code}): ${stderr}`);
+          onEarlyExit?.(err);
+          reject(err);
+          return;
+        }
+        if (code !== 0) {
+          reject(new Error(`Helper lock-reduce falhou (code=${code}): ${stderr}`));
+          return;
+        }
+        const lines = stdout.trim().split(/\r?\n/);
+        const lastLine = lines[lines.length - 1] || '{}';
+        resolve(JSON.parse(lastLine) as { locked_and_committed: boolean; settlement_id: string; new_owner_cents: number });
+      });
+    },
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    if (locked) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`Timeout aguardando LOCKED do helper DB (${stderr})`));
+    }, 15_000);
+    onLocked = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    onEarlyExit = (err) => {
+      clearTimeout(timer);
+      reject(err);
+    };
+  });
+
+  return { done: exitPromise };
 }
 
 export class QaHttpResponse {
