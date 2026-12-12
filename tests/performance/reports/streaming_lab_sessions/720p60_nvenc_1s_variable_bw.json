@@ -1,0 +1,503 @@
+{
+  "scenario_id": "720p60_nvenc_1s_variable_bw",
+  "profile": "720p60",
+  "resolution": [
+    1280,
+    720
+  ],
+  "fps": 60,
+  "bitrate_target_kbps": 5000,
+  "sessions_count": 1,
+  "requested_encoder": "nvenc",
+  "network_profile": {
+    "name": "variable_bw",
+    "is_stable": false,
+    "packet_loss_pct": 1.0,
+    "burst_loss_prob": 0.1,
+    "jitter_ms": 8.0,
+    "added_rtt_ms": 30.0,
+    "bandwidth_kbps": 6000.0,
+    "bandwidth_schedule": [
+      {
+        "start_s": 0.0,
+        "kbps": 6000.0
+      },
+      {
+        "start_s": 2.5,
+        "kbps": 1800.0
+      },
+      {
+        "start_s": 5.5,
+        "kbps": 5000.0
+      }
+    ],
+    "queue_capacity_bytes": 96000,
+    "seed": 2732
+  },
+  "source_scene": {
+    "profile_name": "intense_gameplay_1280x720",
+    "seed": 273,
+    "width": 1280,
+    "height": 720,
+    "pool_size": 90,
+    "luma_mean": 121.59,
+    "luma_std": 40.88,
+    "temporal_mad_mean": 25.62,
+    "temporal_mad_max": 48.35,
+    "scene_cut_indices": [
+      30,
+      60
+    ],
+    "generation_time_s": 0.796,
+    "pool_ram_mb": 118.65,
+    "source_identity_psnr_db": 100.0,
+    "source_identity_ssim": 1.0
+  },
+  "quality_attribution": {
+    "source_quality": {
+      "identity_psnr_db": 100.0,
+      "identity_ssim": 1.0,
+      "luma_mean": 121.59,
+      "luma_std": 40.88,
+      "temporal_mad_mean": 25.62
+    },
+    "pipeline_output": {
+      "psnr_y_mean_db": 31.59,
+      "ssim_y_mean": 0.822,
+      "vmaf_mean": 67.573
+    },
+    "loss_vs_ideal_source": {
+      "delta_psnr_db": 68.41,
+      "delta_ssim": 0.178
+    },
+    "additional_loss_vs_clean_loopback": {
+      "baseline_psnr_y_mean_db": 31.106,
+      "baseline_ssim_y_mean": 0.799,
+      "baseline_vmaf_mean": 83.671,
+      "delta_psnr_db": -0.484,
+      "delta_ssim": -0.023,
+      "delta_vmaf": 16.098
+    }
+  },
+  "aggregate": {
+    "sessions_count": 1,
+    "effective_encoders": [
+      "h264_nvenc"
+    ],
+    "nvenc_fallback_sessions": 0,
+    "fps_produced_mean": 59.97,
+    "fps_encoded_mean": 59.97,
+    "fps_sent_mean": 59.97,
+    "fps_received_mean": 14.36,
+    "fps_aligned_mean": 5.24,
+    "aligned_ratio_mean": 0.365,
+    "bitrate_sent_total_kbps": 5586.33,
+    "bitrate_received_total_kbps": 4080.12,
+    "encode_p50_ms": 2.88,
+    "encode_p95_ms": 3.3,
+    "encode_p99_ms": 3.87,
+    "pipeline_e2e_p50_ms": 942.29,
+    "pipeline_e2e_p95_ms": 1284.78,
+    "pipeline_e2e_p99_ms": 1313.55,
+    "pipeline_local_p95_ms": 1144.54,
+    "network_rtcp_rtt_ms": 35.8,
+    "control_p50_ms": 0.55,
+    "control_p95_ms": 1.55,
+    "control_p99_ms": 5.9,
+    "pacing_p95_ms": 234.04,
+    "pacing_jitter_std_ms": 80.91,
+    "freezes_gt_500ms_total": 1,
+    "max_freeze_ms": 1120.9,
+    "effective_loss_pct": 64.519,
+    "drops_total": 47,
+    "queue_depth_max": 0,
+    "psnr_y_mean_db": 31.59,
+    "psnr_y_p05_db": 30.59,
+    "ssim_y_mean": 0.822,
+    "ssim_y_p05": 0.82,
+    "vmaf_mean": 67.573
+  },
+  "resources": {
+    "samples_count": 10,
+    "cpu_avg_pct": 15.59,
+    "cpu_peak_pct": 33.3,
+    "ram_avg_pct": 64.02,
+    "ram_peak_pct": 64.2,
+    "ram_peak_mb": 10405.7,
+    "proc_rss_start_mb": 580.29,
+    "proc_rss_end_mb": 585.66,
+    "proc_rss_peak_mb": 587.0,
+    "proc_cpu_peak_pct": 78.4,
+    "proc_threads_peak": 82,
+    "ram_before_mb": 457.21,
+    "ram_after_mb": 458.24,
+    "ram_retained_delta_mb": 1.03,
+    "ram_safety_aborted": false,
+    "gpu_util_avg_pct": 1.1,
+    "gpu_util_peak_pct": 2.0,
+    "vram_peak_mib": 71.0,
+    "vram_total_mib": 4096.0,
+    "vram_peak_pct": 1.73,
+    "nvenc_sessions_peak": 1,
+    "nvenc_avg_fps_mean": 36.3,
+    "nvenc_avg_latency_ms": 0.776
+  },
+  "sessions": [
+    {
+      "session_idx": 0,
+      "effective_duration_s": 5.153,
+      "requested_encoder": "nvenc",
+      "effective_encoder": "h264_nvenc",
+      "nvenc_fallback_detected": false,
+      "fps": {
+        "target": 60,
+        "produced": 59.97,
+        "encoded": 59.97,
+        "sent": 59.97,
+        "received": 14.36,
+        "aligned": 5.24
+      },
+      "frames": {
+        "produced": 309,
+        "encoded": 309,
+        "sent": 309,
+        "received": 74,
+        "aligned": 27,
+        "tag_decode_failed": 47,
+        "duplicate_ids": 0,
+        "out_of_order": 0,
+        "aligned_ratio": 0.3649
+      },
+      "drops": {
+        "pacer": 0,
+        "queue": 0,
+        "encoder_empty": 0,
+        "network_loss_packets": 74,
+        "network_bw_packets": 4403,
+        "rx_unaligned": 47
+      },
+      "queues": {
+        "depth_max": 0,
+        "depth_p95": 0.0,
+        "age_ms": {
+          "count": 309,
+          "min": 0.549,
+          "mean": 0.859,
+          "p50": 0.75,
+          "p95": 1.28,
+          "p99": 2.49,
+          "max": 6.825
+        }
+      },
+      "bitrate": {
+        "target_kbps": 5000,
+        "sent_kbps": 5586.33,
+        "received_kbps": 4080.12
+      },
+      "latency": {
+        "encode_ms": {
+          "count": 309,
+          "min": 2.342,
+          "mean": 2.997,
+          "p50": 2.88,
+          "p95": 3.3,
+          "p99": 3.87,
+          "max": 24.727,
+          "budget_ms": 16.67,
+          "over_budget_pct": 0.32
+        },
+        "pipeline_e2e_loopback_ms": {
+          "count": 27,
+          "min": 857.095,
+          "mean": 1034.928,
+          "p50": 942.29,
+          "p95": 1284.78,
+          "p99": 1313.55,
+          "max": 1322.335
+        },
+        "pipeline_local_excl_injected_net_ms": {
+          "count": 27,
+          "min": 716.855,
+          "mean": 894.688,
+          "p50": 802.05,
+          "p95": 1144.54,
+          "p99": 1173.31,
+          "max": 1182.095
+        },
+        "network_rtt": {
+          "configured_added_rtt_ms": 30.0,
+          "rtcp_measured_rtt_ms": 35.8,
+          "injected_oneway_p50_ms": 140.24,
+          "injected_oneway_p95_ms": 437.83
+        },
+        "control_datachannel": {
+          "sent": 156,
+          "received": 156,
+          "rtt_ms": {
+            "count": 156,
+            "min": 0.563,
+            "mean": 1.551,
+            "p50": 1.11,
+            "p95": 3.09,
+            "p99": 11.8,
+            "max": 15.379
+          },
+          "oneway_ms": {
+            "count": 156,
+            "min": 0.281,
+            "mean": 0.775,
+            "p50": 0.55,
+            "p95": 1.55,
+            "p99": 5.9,
+            "max": 7.689
+          }
+        },
+        "input_to_photon_hardware_ms": null,
+        "input_to_photon_status": "BLOQUEADO - aguarda hardware autorizado"
+      },
+      "network": {
+        "profile": "variable_bw",
+        "effective_loss_pct": 64.519,
+        "pipe_forward": {
+          "direction": "forward",
+          "profile_name": "variable_bw",
+          "packets_in": 6944,
+          "rtp_packets_in": 6939,
+          "packets_forwarded": 2460,
+          "packets_dropped_loss": 74,
+          "packets_dropped_bandwidth": 4403,
+          "packets_dropped_total": 4477,
+          "effective_loss_pct": 64.519,
+          "bytes_in": 8272560,
+          "bytes_forwarded": 2628022,
+          "forwarded_bitrate_kbps": 4080.12,
+          "injected_oneway_p50_ms": 140.24,
+          "injected_oneway_p95_ms": 437.83,
+          "injected_oneway_p99_ms": 443.33,
+          "queue_delay_p95_ms": 422.59,
+          "configured_added_rtt_ms": 30.0,
+          "configured_jitter_ms": 8.0
+        },
+        "pipe_reverse": {
+          "direction": "reverse",
+          "profile_name": "variable_bw",
+          "packets_in": 619,
+          "rtp_packets_in": 0,
+          "packets_forwarded": 616,
+          "packets_dropped_loss": 0,
+          "packets_dropped_bandwidth": 0,
+          "packets_dropped_total": 0,
+          "effective_loss_pct": 0.0,
+          "bytes_in": 19968,
+          "bytes_forwarded": 19896,
+          "forwarded_bitrate_kbps": 30.89,
+          "injected_oneway_p50_ms": 14.83,
+          "injected_oneway_p95_ms": 20.08,
+          "injected_oneway_p99_ms": 22.04,
+          "queue_delay_p95_ms": 0.0,
+          "configured_added_rtt_ms": 30.0,
+          "configured_jitter_ms": 8.0
+        },
+        "rtcp_jitter_max_ms": 13.9,
+        "rtcp_nacks": 434,
+        "rtcp_keyframe_requests": 169
+      },
+      "pacing": {
+        "target_interval_ms": 16.667,
+        "intervals_ms": {
+          "count": 73,
+          "min": 1.259,
+          "mean": 51.724,
+          "p50": 4.79,
+          "p95": 234.04,
+          "p99": 308.68,
+          "max": 344.239
+        },
+        "deviation_abs_p95_ms": 217.38,
+        "jitter_std_ms": 80.91,
+        "over_1_5x_budget_pct": 36.99
+      },
+      "freezes": {
+        "threshold_ms": 500.0,
+        "count": 1,
+        "max_freeze_ms": 1120.9,
+        "total_freeze_ms": 1120.9,
+        "events": [
+          {
+            "kind": "trailing_stall",
+            "start_offset_s": 4.032,
+            "duration_ms": 1120.9
+          }
+        ]
+      },
+      "quality": {
+        "psnr_y_db": {
+          "count": 3,
+          "min": 30.422,
+          "mean": 31.59,
+          "p50": 32.07,
+          "p95": 32.26,
+          "p99": 32.28,
+          "max": 32.28,
+          "p05": 30.59
+        },
+        "ssim_y": {
+          "count": 3,
+          "min": 0.817,
+          "mean": 0.822,
+          "p50": 0.82,
+          "p95": 0.83,
+          "p99": 0.83,
+          "max": 0.829,
+          "p05": 0.82
+        },
+        "vmaf": {
+          "available": true,
+          "frames_evaluated": 1,
+          "mean": 67.573,
+          "min": 67.573,
+          "harmonic_mean": 67.573,
+          "error": null
+        },
+        "samples_psnr_ssim": 3
+      },
+      "consoleagent_telemetry_aligned": {
+        "encoder": "h264_nvenc",
+        "preset": null,
+        "resolucao": [
+          1280,
+          720
+        ],
+        "bitrate_alvo_bps": 5000000,
+        "bitrate_efetivo_bps": 5586330,
+        "fps_enviado": 59.97,
+        "encode_media_ms": 2.997,
+        "encode_p95_ms": 3.3,
+        "quadros_sem_payload": 0,
+        "encoder_keyframes_generated": 139,
+        "rede_relatorios": 5,
+        "rede_pacotes_perdidos": 945,
+        "rede_perda_max_pct": 59.0,
+        "rede_jitter_max_ms": 13.9,
+        "rede_rtt_ms": 35.8,
+        "pedidos_quadro_chave": 169,
+        "reenvios_pedidos": 434,
+        "reenvios_pacotes": 29163,
+        "control_p50_ms": 0.55,
+        "control_p95_ms": 1.55
+      }
+    }
+  ],
+  "error": null,
+  "disclaimer": "Validado exclusivamente em loopback local isolado aiortc (RTCConfiguration(iceServers=[]), sem STUN/TURN externo, sem rede de clientes, sem PS5 físico e sem capturadora HDMI). Latência medida refere-se ao pipeline de encode/loopback/impedância simulada em QA e NÃO substitui nem equivale a input-to-photon real em hardware físico.",
+  "regression": {
+    "mode": "network_impairment_observation",
+    "status": "passed",
+    "passed": true,
+    "failures": [],
+    "warnings": [
+      "freezes_gt_500ms: observed=1 vs limit=<= 0 (rede degradada simulada (observacional))",
+      "fps_received_mean: observed=14.36 vs limit=>= 54.0",
+      "aligned_ratio_mean: observed=0.365 vs limit=>= 0.9",
+      "ssim_y_mean: observed=0.822 vs limit=>= 0.85"
+    ],
+    "checks": [
+      {
+        "check": "nvenc_no_silent_fallback",
+        "observed": 0,
+        "limit": 0,
+        "passed": true,
+        "blocking": true,
+        "detail": "h264_nvenc solicitado mas caiu em fallback libx264"
+      },
+      {
+        "check": "cpu_sustained_pct",
+        "observed": 15.59,
+        "limit": "< 80.0",
+        "passed": true,
+        "blocking": true,
+        "detail": ""
+      },
+      {
+        "check": "ram_sustained_pct",
+        "observed": 64.02,
+        "limit": "< 80.0",
+        "passed": true,
+        "blocking": true,
+        "detail": ""
+      },
+      {
+        "check": "gpu_sustained_pct",
+        "observed": 1.1,
+        "limit": "< 80.0",
+        "passed": true,
+        "blocking": true,
+        "detail": ""
+      },
+      {
+        "check": "nvenc_encode_p95_ms_60fps",
+        "observed": 3.3,
+        "limit": "< 12.0",
+        "passed": true,
+        "blocking": false,
+        "detail": ""
+      },
+      {
+        "check": "freezes_gt_500ms",
+        "observed": 1,
+        "limit": "<= 0",
+        "passed": false,
+        "blocking": false,
+        "detail": "rede degradada simulada (observacional)"
+      },
+      {
+        "check": "impairment_loss_applied",
+        "observed": 64.519,
+        "limit": "> 0.0",
+        "passed": true,
+        "blocking": true,
+        "detail": "perfil com perda configurada deve registrar perda efetiva"
+      },
+      {
+        "check": "control_p95_ms",
+        "observed": 1.55,
+        "limit": "< 5.0",
+        "passed": true,
+        "blocking": false,
+        "detail": "RTT de rede simulado ativo"
+      },
+      {
+        "check": "fps_received_mean",
+        "observed": 14.36,
+        "limit": ">= 54.0",
+        "passed": false,
+        "blocking": false,
+        "detail": ""
+      },
+      {
+        "check": "aligned_ratio_mean",
+        "observed": 0.365,
+        "limit": ">= 0.9",
+        "passed": false,
+        "blocking": false,
+        "detail": ""
+      },
+      {
+        "check": "psnr_y_mean_db",
+        "observed": 31.59,
+        "limit": ">= 28.0",
+        "passed": true,
+        "blocking": false,
+        "detail": ""
+      },
+      {
+        "check": "ssim_y_mean",
+        "observed": 0.822,
+        "limit": ">= 0.85",
+        "passed": false,
+        "blocking": false,
+        "detail": ""
+      }
+    ]
+  }
+}
