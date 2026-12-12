@@ -7,8 +7,9 @@ Ordem dos locks de linha do fluxo financeiro (BUG-261):
 3. Incidente, se houver decisão administrativa, seguido dos estornos envolvidos.
 
 Checkout, cancelamentos, remarcações e notificações seguem essa ordem a cada
-transação. A reivindicação do estorno trava apenas o estorno e confirma antes
-da chamada ao provedor. A conclusão em nova transação adquire reserva,
+transação. A reivindicação confirma antes da chamada ao provedor. O envio
+revalida e mantém reserva, pagamento e estorno travados durante a chamada,
+serializando com apply_status. A conclusão em nova transação adquire reserva,
 pagamento e estorno antes de chamar _finish_refund.
 """
 import time
@@ -301,18 +302,49 @@ def dispatch_refunds(payment_id=None, *, limit=20):
     return sum(_dispatch_refund(row['id']) for row in rows)
 
 
+def _hold_reversed_refund(conn, p, rf, *, sent=False, pid=None):
+    # requested nunca foi enviado; processing pode ter sido aceito antes de
+    # timeout/crash. Nesse caso não liberar o compromisso sem conciliação.
+    status = 'processing' if sent or rf['status'] == 'processing' else 'failed'
+    reason = f"Pagamento {p['status']}; estorno bloqueado" + (' para conciliação.' if status == 'processing' else '.')
+    conn.execute('''update refunds set status=%s, error=%s, attempt_until=null,
+                    provider_refund_id=coalesce(%s, provider_refund_id) where id=%s''',
+                 (status, reason, pid, rf['id']))
+    audit_event(conn, 'refund.payment_reversed', 'refunds', rf['id'], reason=reason,
+                details={'payment_status': p['status'], 'refund_status': status,
+                         'idempotency_key': f"refund-{rf['id']}"})
+
+
 def _dispatch_refund(refund_id):
     with tx() as conn:
+        candidate = conn.execute('select payment_id from refunds where id=%s', (refund_id,)).fetchone()
+        if not candidate or not _lock_payment_reservation(conn, candidate['payment_id']):
+            return False
+        p = conn.execute('select * from payments where id=%s for update', (candidate['payment_id'],)).fetchone()
+        previous = conn.execute('select * from refunds where id=%s for update', (refund_id,)).fetchone()
+        if previous['status'] not in ('requested', 'processing'):
+            return False
+        if p['status'] != 'approved':
+            _hold_reversed_refund(conn, p, previous)
+            return False
         rf = conn.execute('''update refunds set status='processing', attempt_until=clock_timestamp() + interval '60 seconds'
                              where id=%s and (status='requested' or (status='processing' and attempt_until <= clock_timestamp()))
                              returning *''', (refund_id,)).fetchone()
         if not rf:
             return False
-        p = conn.execute('select * from payments where id=%s', (rf['payment_id'],)).fetchone()
 
     try:
-        provider = get_provider(p['provider'])
-        pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
+        with tx() as conn:
+            _lock_payment_reservation(conn, p['id'])
+            p = conn.execute('select * from payments where id=%s for update', (p['id'],)).fetchone()
+            current = conn.execute('select * from refunds where id=%s for update', (refund_id,)).fetchone()
+            if current['status'] != 'processing' or current['attempt_until'] != rf['attempt_until']:
+                return False
+            if p['status'] != 'approved':
+                _hold_reversed_refund(conn, p, current)
+                return False
+            provider = get_provider(p['provider'])
+            pid = provider.refund(p['provider_payment_id'] or str(p['id']), rf['amount_cents'], f"refund-{rf['id']}")
     except AppError as error:
         with tx() as conn:
             conn.execute('''update refunds set status=%s, error=%s where id=%s and attempt_until=%s''',
@@ -348,6 +380,9 @@ def _complete_dispatched_refund(payment_id, rf, pid):
         current = conn.execute("select * from refunds where id=%s and status='processing' for update",
                                (rf['id'],)).fetchone()
         if not current or current['attempt_until'] != rf['attempt_until']:
+            return False
+        if p['status'] != 'approved':
+            _hold_reversed_refund(conn, p, current, sent=True, pid=pid)
             return False
         _finish_refund(conn, reservation, p, current, pid)
     return True

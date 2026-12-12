@@ -204,8 +204,7 @@ def test_refund_completion_during_admin_cancellation(postgres, monkeypatch):
     @contextmanager
     def refund_transaction():
         with transaction() as conn:
-            if provider_calls:
-                finalization_backend.append(conn.info.backend_pid)
+            finalization_backend.append(conn.info.backend_pid)
             yield conn
 
     def provider_refund(payment_id, amount, idempotency_key):
@@ -229,6 +228,9 @@ def test_refund_completion_during_admin_cancellation(postgres, monkeypatch):
             assert locked.wait(5), 'O cancelamento não adquiriu o primeiro lock'
             refunded = pool.submit(payments._dispatch_refund, refund_id)
             wait_for_lock(monitor, finalization_backend)
+            # MEL-0012B: a reserva agora serializa também o envio, não só
+            # a conclusão. O provedor não deve ser chamado antes de liberá-la.
+            assert provider_calls == []
         finally:
             resume.set()
         surface_deadlock(cancelled, refunded)
