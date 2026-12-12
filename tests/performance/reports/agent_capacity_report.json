@@ -1,4 +1,13 @@
 {
+  "_obsolete": true,
+  "obsolete_note": "OBSOLETO: relatório legado do commit 0eb32f3 gerado sob metodologia defeituosa (consumidor duplo resultando em 41-54 FPS em 720p30, quadros estáticos de 0,051-0,242 Mbps e acúmulo de RAM até 2.784 MB). Mantido apenas para rastreabilidade histórica; não usar como evidência de capacidade.",
+  "superseded_by": [
+    "agent_capacity_comparison.json",
+    "agent_capacity_libx264_30fps.json",
+    "agent_capacity_libx264_60fps.json",
+    "agent_capacity_nvenc_30fps.json",
+    "agent_capacity_nvenc_60fps.json"
+  ],
   "simulated": true,
   "disclaimer": "Sess\u00f5es simuladas com synthetic frames e aiortc loopback; N\u00c3O comprova capacidade f\u00edsica de 6 PS5s.",
   "hardware_requested": "libx264-cpu",

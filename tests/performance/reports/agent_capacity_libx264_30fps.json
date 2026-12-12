@@ -1,0 +1,4682 @@
+{
+  "schema_version": 2,
+  "profile_id": "libx264_30fps",
+  "simulated": true,
+  "status": "COMPLETED",
+  "disclaimer": "Benchmark simulado em loopback local aiortc (ICE local sem STUN externo) com quadros procedurais de gameplay; N\u00c3O comprova capacidade f\u00edsica de consoles PS5 reais, Chiaki ou captura HDMI.",
+  "hardware_requested": "libx264",
+  "hardware_effective": "libx264",
+  "nvenc_probe": null,
+  "target_fps": 30,
+  "frame_budget_ms": 33.33,
+  "bitrate_kbps_requested": 4000,
+  "preset": "veryfast",
+  "queue_maxsize": 2,
+  "warmup_s": 2.0,
+  "configured_duration_s": 10.0,
+  "cooldown_s": 1.0,
+  "repeats": 2,
+  "content_profile": {
+    "profile_name": "procedural_gameplay_1280x720",
+    "seed": 264,
+    "width": 1280,
+    "height": 720,
+    "pool_size": 90,
+    "luma_mean": 125.25,
+    "luma_std": 38.42,
+    "temporal_mad_mean": 43.05,
+    "temporal_mad_max": 43.86,
+    "scene_cut_indices": [
+      0,
+      45
+    ],
+    "generation_time_s": 1.068,
+    "pool_ram_mb": 118.65
+  },
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.13.5",
+    "aiortc": "1.17.0",
+    "av": "19.0.2",
+    "cpu_logical_cores": 8,
+    "ram_total_mib": 16215.1,
+    "nvidia_smi_snapshot": {
+      "gpu_util_pct": 0.0,
+      "vram_util_pct": 0.0,
+      "vram_used_mib": 0.0,
+      "vram_total_mib": 4096.0,
+      "nvenc_sessions": 0,
+      "nvenc_avg_fps": 0.0,
+      "nvenc_avg_latency_us": 0.0
+    }
+  },
+  "levels": [
+    {
+      "n_sessions": 1,
+      "target_fps": 30,
+      "frame_budget_ms": 33.33,
+      "hardware_requested": "libx264",
+      "encoder_status": "OK",
+      "nvenc_effective_all_sessions": null,
+      "within_budget_p95": true,
+      "within_budget_p99": true,
+      "repeats_count": 2,
+      "summary": {
+        "produced_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "encoded_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "sent_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "received_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "worst_encode_p95_ms": {
+          "median": 4.32,
+          "mean": 4.32,
+          "min": 4.27,
+          "max": 4.37,
+          "stdev": 0.071
+        },
+        "worst_encode_p99_ms": {
+          "median": 5.04,
+          "mean": 5.04,
+          "min": 5.0,
+          "max": 5.08,
+          "stdev": 0.057
+        },
+        "encode_over_budget_pct": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_drops": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_sent_mbps": {
+          "median": 4.01,
+          "mean": 4.01,
+          "min": 4.009,
+          "max": 4.011,
+          "stdev": 0.001
+        },
+        "cpu_host_avg_pct": {
+          "median": 13.805,
+          "mean": 13.805,
+          "min": 11.15,
+          "max": 16.46,
+          "stdev": 3.755
+        },
+        "proc_ram_peak_mb": {
+          "median": 241.885,
+          "mean": 241.885,
+          "min": 241.73,
+          "max": 242.04,
+          "stdev": 0.219
+        },
+        "ram_retained_delta_mb": {
+          "median": 4.845,
+          "mean": 4.845,
+          "min": 0.27,
+          "max": 9.42,
+          "stdev": 6.47
+        },
+        "loop_lag_p95_ms": {
+          "median": 1.68,
+          "mean": 1.68,
+          "min": 1.66,
+          "max": 1.7,
+          "stdev": 0.028
+        }
+      },
+      "median_produced_fps": 30.0,
+      "median_encoded_fps": 30.0,
+      "median_sent_fps": 30.0,
+      "median_received_fps": 30.0,
+      "median_worst_encode_p95_ms": 4.32,
+      "median_worst_encode_p99_ms": 5.04,
+      "median_encode_over_budget_pct": 0.0,
+      "median_total_drops": 0.0,
+      "median_total_sent_mbps": 4.01,
+      "median_upload_pct_of_600mbps": 0.67,
+      "median_cpu_host_avg_pct": 13.8,
+      "median_proc_ram_peak_mb": 241.88,
+      "median_ram_retained_delta_mb": 4.84,
+      "median_loop_lag_p95_ms": 1.68,
+      "repetitions": [
+        {
+          "repetition_idx": 1,
+          "seed": 264,
+          "n_sessions": 1,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0002,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 4.37,
+          "worst_encode_p99_ms": 5.08,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 3.914,
+          "total_sent_mbps": 4.009,
+          "upload_pct_of_600mbps": 0.67,
+          "cpu_host_avg_pct": 16.46,
+          "cpu_host_peak_pct": 29.3,
+          "ram_before_mb": 205.65,
+          "proc_ram_peak_mb": 241.73,
+          "ram_after_cleanup_mb": 215.07,
+          "ram_retained_delta_mb": 9.42,
+          "loop_lag_p50_ms": 0.65,
+          "loop_lag_p95_ms": 1.66,
+          "loop_lag_max_ms": 2.73,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0002,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.41,
+                "wait_p95_ms": 0.53,
+                "wait_max_ms": 0.72
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.914,
+                "sent_bitrate_mbps": 4.009,
+                "rtp_packets_sent": 4940
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 3.17,
+                "p50_ms": 3.08,
+                "p95_ms": 4.37,
+                "p99_ms": 5.08,
+                "max_ms": 5.3,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 6.79,
+                "p95_ms": 9.97,
+                "max_ms": 19.93,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 0.4,
+                "p95_ms": 1.54,
+                "p99_ms": 2.11
+              }
+            }
+          ]
+        },
+        {
+          "repetition_idx": 2,
+          "seed": 265,
+          "n_sessions": 1,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0008,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 4.27,
+          "worst_encode_p99_ms": 5.0,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 3.916,
+          "total_sent_mbps": 4.011,
+          "upload_pct_of_600mbps": 0.67,
+          "cpu_host_avg_pct": 11.15,
+          "cpu_host_peak_pct": 16.7,
+          "ram_before_mb": 214.93,
+          "proc_ram_peak_mb": 242.04,
+          "ram_after_cleanup_mb": 215.2,
+          "ram_retained_delta_mb": 0.27,
+          "loop_lag_p50_ms": 0.65,
+          "loop_lag_p95_ms": 1.7,
+          "loop_lag_max_ms": 3.2,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0008,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.42,
+                "wait_p95_ms": 0.51,
+                "wait_max_ms": 0.78
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.916,
+                "sent_bitrate_mbps": 4.011,
+                "rtp_packets_sent": 4931
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 3.03,
+                "p50_ms": 2.89,
+                "p95_ms": 4.27,
+                "p99_ms": 5.0,
+                "max_ms": 5.1,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 6.57,
+                "p95_ms": 9.59,
+                "max_ms": 16.85,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 0.4,
+                "p95_ms": 1.88,
+                "p99_ms": 3.87
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "n_sessions": 2,
+      "target_fps": 30,
+      "frame_budget_ms": 33.33,
+      "hardware_requested": "libx264",
+      "encoder_status": "OK",
+      "nvenc_effective_all_sessions": null,
+      "within_budget_p95": true,
+      "within_budget_p99": true,
+      "repeats_count": 2,
+      "summary": {
+        "produced_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "encoded_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "sent_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "received_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "worst_encode_p95_ms": {
+          "median": 7.005,
+          "mean": 7.005,
+          "min": 6.9,
+          "max": 7.11,
+          "stdev": 0.148
+        },
+        "worst_encode_p99_ms": {
+          "median": 7.67,
+          "mean": 7.67,
+          "min": 7.44,
+          "max": 7.9,
+          "stdev": 0.325
+        },
+        "encode_over_budget_pct": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_drops": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_sent_mbps": {
+          "median": 8.083,
+          "mean": 8.083,
+          "min": 8.08,
+          "max": 8.086,
+          "stdev": 0.004
+        },
+        "cpu_host_avg_pct": {
+          "median": 25.205,
+          "mean": 25.205,
+          "min": 22.59,
+          "max": 27.82,
+          "stdev": 3.698
+        },
+        "proc_ram_peak_mb": {
+          "median": 271.2,
+          "mean": 271.2,
+          "min": 270.92,
+          "max": 271.48,
+          "stdev": 0.396
+        },
+        "ram_retained_delta_mb": {
+          "median": 1.595,
+          "mean": 1.595,
+          "min": 0.77,
+          "max": 2.42,
+          "stdev": 1.167
+        },
+        "loop_lag_p95_ms": {
+          "median": 1.8,
+          "mean": 1.8,
+          "min": 1.67,
+          "max": 1.93,
+          "stdev": 0.184
+        }
+      },
+      "median_produced_fps": 30.0,
+      "median_encoded_fps": 30.0,
+      "median_sent_fps": 30.0,
+      "median_received_fps": 30.0,
+      "median_worst_encode_p95_ms": 7.0,
+      "median_worst_encode_p99_ms": 7.67,
+      "median_encode_over_budget_pct": 0.0,
+      "median_total_drops": 0.0,
+      "median_total_sent_mbps": 8.083,
+      "median_upload_pct_of_600mbps": 1.35,
+      "median_cpu_host_avg_pct": 25.2,
+      "median_proc_ram_peak_mb": 271.2,
+      "median_ram_retained_delta_mb": 1.59,
+      "median_loop_lag_p95_ms": 1.8,
+      "repetitions": [
+        {
+          "repetition_idx": 1,
+          "seed": 264,
+          "n_sessions": 2,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0012,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 7.11,
+          "worst_encode_p99_ms": 7.9,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 7.889,
+          "total_sent_mbps": 8.08,
+          "upload_pct_of_600mbps": 1.35,
+          "cpu_host_avg_pct": 27.82,
+          "cpu_host_peak_pct": 37.1,
+          "ram_before_mb": 215.05,
+          "proc_ram_peak_mb": 270.92,
+          "ram_after_cleanup_mb": 217.47,
+          "ram_retained_delta_mb": 2.42,
+          "loop_lag_p50_ms": 0.71,
+          "loop_lag_p95_ms": 1.93,
+          "loop_lag_max_ms": 3.58,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 12.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0014,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.72,
+                "wait_p95_ms": 0.9,
+                "wait_max_ms": 1.1
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.911,
+                "sent_bitrate_mbps": 4.006,
+                "rtp_packets_sent": 4923
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 5.16,
+                "p50_ms": 5.1,
+                "p95_ms": 6.66,
+                "p99_ms": 7.59,
+                "max_ms": 8.18,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 11.53,
+                "p95_ms": 15.5,
+                "max_ms": 23.72,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.69,
+                "p95_ms": 3.15,
+                "p99_ms": 4.2
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0011,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.5,
+                "wait_p95_ms": 0.63,
+                "wait_max_ms": 0.99
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.978,
+                "sent_bitrate_mbps": 4.074,
+                "rtp_packets_sent": 5013
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 5.56,
+                "p50_ms": 5.52,
+                "p95_ms": 7.11,
+                "p99_ms": 7.9,
+                "max_ms": 8.55,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 11.24,
+                "p95_ms": 14.65,
+                "max_ms": 28.33,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.56,
+                "p95_ms": 2.84,
+                "p99_ms": 4.16
+              }
+            }
+          ]
+        },
+        {
+          "repetition_idx": 2,
+          "seed": 265,
+          "n_sessions": 2,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0007,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 6.9,
+          "worst_encode_p99_ms": 7.44,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 7.894,
+          "total_sent_mbps": 8.086,
+          "upload_pct_of_600mbps": 1.35,
+          "cpu_host_avg_pct": 22.59,
+          "cpu_host_peak_pct": 27.9,
+          "ram_before_mb": 217.25,
+          "proc_ram_peak_mb": 271.48,
+          "ram_after_cleanup_mb": 218.02,
+          "ram_retained_delta_mb": 0.77,
+          "loop_lag_p50_ms": 0.68,
+          "loop_lag_p95_ms": 1.67,
+          "loop_lag_max_ms": 5.02,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0009,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.78,
+                "wait_p95_ms": 0.89,
+                "wait_max_ms": 1.05
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.913,
+                "sent_bitrate_mbps": 4.008,
+                "rtp_packets_sent": 4921
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 4.96,
+                "p50_ms": 4.95,
+                "p95_ms": 6.48,
+                "p99_ms": 7.13,
+                "max_ms": 7.61,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 11.16,
+                "p95_ms": 14.48,
+                "max_ms": 22.61,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.41,
+                "p95_ms": 2.29,
+                "p99_ms": 3.27
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0005,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.55,
+                "wait_p95_ms": 0.67,
+                "wait_max_ms": 0.92
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.981,
+                "sent_bitrate_mbps": 4.078,
+                "rtp_packets_sent": 5004
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 5.42,
+                "p50_ms": 5.34,
+                "p95_ms": 6.9,
+                "p99_ms": 7.44,
+                "max_ms": 8.43,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 11.02,
+                "p95_ms": 14.01,
+                "max_ms": 22.57,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 0.4,
+                "p95_ms": 2.26,
+                "p99_ms": 4.48
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "n_sessions": 3,
+      "target_fps": 30,
+      "frame_budget_ms": 33.33,
+      "hardware_requested": "libx264",
+      "encoder_status": "OK",
+      "nvenc_effective_all_sessions": null,
+      "within_budget_p95": true,
+      "within_budget_p99": true,
+      "repeats_count": 2,
+      "summary": {
+        "produced_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "encoded_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "sent_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "received_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "worst_encode_p95_ms": {
+          "median": 9.385,
+          "mean": 9.385,
+          "min": 9.34,
+          "max": 9.43,
+          "stdev": 0.064
+        },
+        "worst_encode_p99_ms": {
+          "median": 10.675,
+          "mean": 10.675,
+          "min": 10.46,
+          "max": 10.89,
+          "stdev": 0.304
+        },
+        "encode_over_budget_pct": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_drops": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_sent_mbps": {
+          "median": 12.174,
+          "mean": 12.174,
+          "min": 12.169,
+          "max": 12.179,
+          "stdev": 0.007
+        },
+        "cpu_host_avg_pct": {
+          "median": 33.06,
+          "mean": 33.06,
+          "min": 30.11,
+          "max": 36.01,
+          "stdev": 4.172
+        },
+        "proc_ram_peak_mb": {
+          "median": 298.29,
+          "mean": 298.29,
+          "min": 297.66,
+          "max": 298.92,
+          "stdev": 0.891
+        },
+        "ram_retained_delta_mb": {
+          "median": 2.225,
+          "mean": 2.225,
+          "min": 1.7,
+          "max": 2.75,
+          "stdev": 0.742
+        },
+        "loop_lag_p95_ms": {
+          "median": 1.965,
+          "mean": 1.965,
+          "min": 1.96,
+          "max": 1.97,
+          "stdev": 0.007
+        }
+      },
+      "median_produced_fps": 30.0,
+      "median_encoded_fps": 30.0,
+      "median_sent_fps": 30.0,
+      "median_received_fps": 30.0,
+      "median_worst_encode_p95_ms": 9.38,
+      "median_worst_encode_p99_ms": 10.68,
+      "median_encode_over_budget_pct": 0.0,
+      "median_total_drops": 0.0,
+      "median_total_sent_mbps": 12.174,
+      "median_upload_pct_of_600mbps": 2.03,
+      "median_cpu_host_avg_pct": 33.06,
+      "median_proc_ram_peak_mb": 298.29,
+      "median_ram_retained_delta_mb": 2.23,
+      "median_loop_lag_p95_ms": 1.97,
+      "repetitions": [
+        {
+          "repetition_idx": 1,
+          "seed": 264,
+          "n_sessions": 3,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0005,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 9.43,
+          "worst_encode_p99_ms": 10.89,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 11.892,
+          "total_sent_mbps": 12.179,
+          "upload_pct_of_600mbps": 2.03,
+          "cpu_host_avg_pct": 36.01,
+          "cpu_host_peak_pct": 48.2,
+          "ram_before_mb": 216.53,
+          "proc_ram_peak_mb": 297.66,
+          "ram_after_cleanup_mb": 218.23,
+          "ram_retained_delta_mb": 1.7,
+          "loop_lag_p50_ms": 0.82,
+          "loop_lag_p95_ms": 1.96,
+          "loop_lag_max_ms": 4.01,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0008,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.61,
+                "wait_p95_ms": 0.8,
+                "wait_max_ms": 1.49
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.917,
+                "sent_bitrate_mbps": 4.011,
+                "rtp_packets_sent": 4929
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 7.3,
+                "p50_ms": 7.18,
+                "p95_ms": 9.31,
+                "p99_ms": 10.89,
+                "max_ms": 11.53,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 15.42,
+                "p95_ms": 20.13,
+                "max_ms": 32.12,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.91,
+                "p95_ms": 4.89,
+                "p99_ms": 6.54
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0005,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 1.04,
+                "wait_p95_ms": 1.29,
+                "wait_max_ms": 1.53
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.98,
+                "sent_bitrate_mbps": 4.076,
+                "rtp_packets_sent": 5013
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 6.9,
+                "p50_ms": 7.08,
+                "p95_ms": 9.43,
+                "p99_ms": 10.33,
+                "max_ms": 10.57,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 16.05,
+                "p95_ms": 21.27,
+                "max_ms": 32.9,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 1.0,
+                "p95_ms": 5.77,
+                "p99_ms": 15.04
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0001,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.82,
+                "wait_p95_ms": 1.02,
+                "wait_max_ms": 1.45
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.995,
+                "sent_bitrate_mbps": 4.092,
+                "rtp_packets_sent": 5033
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 7.25,
+                "p50_ms": 7.34,
+                "p95_ms": 9.35,
+                "p99_ms": 10.58,
+                "max_ms": 11.44,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 15.77,
+                "p95_ms": 20.46,
+                "max_ms": 30.15,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.85,
+                "p95_ms": 6.22,
+                "p99_ms": 7.83
+              }
+            }
+          ]
+        },
+        {
+          "repetition_idx": 2,
+          "seed": 265,
+          "n_sessions": 3,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0006,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 9.34,
+          "worst_encode_p99_ms": 10.46,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 11.883,
+          "total_sent_mbps": 12.169,
+          "upload_pct_of_600mbps": 2.03,
+          "cpu_host_avg_pct": 30.11,
+          "cpu_host_peak_pct": 35.8,
+          "ram_before_mb": 217.93,
+          "proc_ram_peak_mb": 298.92,
+          "ram_after_cleanup_mb": 220.68,
+          "ram_retained_delta_mb": 2.75,
+          "loop_lag_p50_ms": 0.77,
+          "loop_lag_p95_ms": 1.97,
+          "loop_lag_max_ms": 4.86,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0004,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.59,
+                "wait_p95_ms": 0.83,
+                "wait_max_ms": 1.13
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.911,
+                "sent_bitrate_mbps": 4.005,
+                "rtp_packets_sent": 4929
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 7.15,
+                "p50_ms": 7.04,
+                "p95_ms": 9.17,
+                "p99_ms": 10.15,
+                "max_ms": 11.3,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 14.99,
+                "p95_ms": 19.36,
+                "max_ms": 26.11,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.68,
+                "p95_ms": 4.27,
+                "p99_ms": 5.02
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0009,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.83,
+                "wait_p95_ms": 1.21,
+                "wait_max_ms": 1.75
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.982,
+                "sent_bitrate_mbps": 4.078,
+                "rtp_packets_sent": 5007
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 6.59,
+                "p50_ms": 6.57,
+                "p95_ms": 9.11,
+                "p99_ms": 10.46,
+                "max_ms": 11.36,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 15.66,
+                "p95_ms": 20.11,
+                "max_ms": 28.42,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.72,
+                "p95_ms": 5.05,
+                "p99_ms": 6.83
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0005,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.61,
+                "wait_p95_ms": 0.96,
+                "wait_max_ms": 1.51
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.99,
+                "sent_bitrate_mbps": 4.086,
+                "rtp_packets_sent": 5016
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 7.12,
+                "p50_ms": 7.13,
+                "p95_ms": 9.34,
+                "p99_ms": 9.87,
+                "max_ms": 10.36,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 15.48,
+                "p95_ms": 20.03,
+                "max_ms": 28.47,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 0.52,
+                "p95_ms": 4.67,
+                "p99_ms": 7.89
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "n_sessions": 4,
+      "target_fps": 30,
+      "frame_budget_ms": 33.33,
+      "hardware_requested": "libx264",
+      "encoder_status": "OK",
+      "nvenc_effective_all_sessions": null,
+      "within_budget_p95": true,
+      "within_budget_p99": true,
+      "repeats_count": 2,
+      "summary": {
+        "produced_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "encoded_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "sent_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "received_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "worst_encode_p95_ms": {
+          "median": 12.25,
+          "mean": 12.25,
+          "min": 12.11,
+          "max": 12.39,
+          "stdev": 0.198
+        },
+        "worst_encode_p99_ms": {
+          "median": 13.35,
+          "mean": 13.35,
+          "min": 13.3,
+          "max": 13.4,
+          "stdev": 0.071
+        },
+        "encode_over_budget_pct": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_drops": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_sent_mbps": {
+          "median": 16.27,
+          "mean": 16.27,
+          "min": 16.268,
+          "max": 16.271,
+          "stdev": 0.002
+        },
+        "cpu_host_avg_pct": {
+          "median": 43.51,
+          "mean": 43.51,
+          "min": 40.63,
+          "max": 46.39,
+          "stdev": 4.073
+        },
+        "proc_ram_peak_mb": {
+          "median": 329.705,
+          "mean": 329.705,
+          "min": 329.02,
+          "max": 330.39,
+          "stdev": 0.969
+        },
+        "ram_retained_delta_mb": {
+          "median": -2.285,
+          "mean": -2.285,
+          "min": -6.2,
+          "max": 1.63,
+          "stdev": 5.537
+        },
+        "loop_lag_p95_ms": {
+          "median": 2.235,
+          "mean": 2.235,
+          "min": 2.16,
+          "max": 2.31,
+          "stdev": 0.106
+        }
+      },
+      "median_produced_fps": 30.0,
+      "median_encoded_fps": 30.0,
+      "median_sent_fps": 30.0,
+      "median_received_fps": 30.0,
+      "median_worst_encode_p95_ms": 12.25,
+      "median_worst_encode_p99_ms": 13.35,
+      "median_encode_over_budget_pct": 0.0,
+      "median_total_drops": 0.0,
+      "median_total_sent_mbps": 16.27,
+      "median_upload_pct_of_600mbps": 2.71,
+      "median_cpu_host_avg_pct": 43.51,
+      "median_proc_ram_peak_mb": 329.7,
+      "median_ram_retained_delta_mb": -2.29,
+      "median_loop_lag_p95_ms": 2.23,
+      "repetitions": [
+        {
+          "repetition_idx": 1,
+          "seed": 264,
+          "n_sessions": 4,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0003,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 12.39,
+          "worst_encode_p99_ms": 13.4,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 15.886,
+          "total_sent_mbps": 16.268,
+          "upload_pct_of_600mbps": 2.71,
+          "cpu_host_avg_pct": 46.39,
+          "cpu_host_peak_pct": 58.8,
+          "ram_before_mb": 219.32,
+          "proc_ram_peak_mb": 329.02,
+          "ram_after_cleanup_mb": 213.12,
+          "ram_retained_delta_mb": -6.2,
+          "loop_lag_p50_ms": 0.86,
+          "loop_lag_p95_ms": 2.31,
+          "loop_lag_max_ms": 9.64,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0003,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.67,
+                "wait_p95_ms": 1.19,
+                "wait_max_ms": 1.63
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.915,
+                "sent_bitrate_mbps": 4.009,
+                "rtp_packets_sent": 4916
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.44,
+                "p50_ms": 9.49,
+                "p95_ms": 12.39,
+                "p99_ms": 13.24,
+                "max_ms": 16.35,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 20.13,
+                "p95_ms": 25.91,
+                "max_ms": 53.56,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.75,
+                "p95_ms": 6.51,
+                "p99_ms": 10.61
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0003,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.64,
+                "wait_p95_ms": 1.03,
+                "wait_max_ms": 3.47
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.977,
+                "sent_bitrate_mbps": 4.073,
+                "rtp_packets_sent": 5005
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.57,
+                "p50_ms": 9.52,
+                "p95_ms": 12.12,
+                "p99_ms": 13.4,
+                "max_ms": 14.28,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 19.56,
+                "p95_ms": 25.77,
+                "max_ms": 46.13,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.95,
+                "p95_ms": 5.7,
+                "p99_ms": 10.46
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0004,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.7,
+                "wait_p95_ms": 1.55,
+                "wait_max_ms": 2.03
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.993,
+                "sent_bitrate_mbps": 4.089,
+                "rtp_packets_sent": 5020
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 8.34,
+                "p50_ms": 8.45,
+                "p95_ms": 12.21,
+                "p99_ms": 12.94,
+                "max_ms": 13.18,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 19.8,
+                "p95_ms": 26.83,
+                "max_ms": 48.28,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 1.04,
+                "p95_ms": 7.41,
+                "p99_ms": 13.38
+              }
+            },
+            {
+              "session_idx": 4,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0002,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.71,
+                "wait_p95_ms": 1.31,
+                "wait_max_ms": 1.71
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.001,
+                "sent_bitrate_mbps": 4.097,
+                "rtp_packets_sent": 5032
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.32,
+                "p50_ms": 9.64,
+                "p95_ms": 12.36,
+                "p99_ms": 13.09,
+                "max_ms": 18.45,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 20.18,
+                "p95_ms": 26.53,
+                "max_ms": 36.77,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 0.7,
+                "p95_ms": 5.82,
+                "p99_ms": 11.29
+              }
+            }
+          ]
+        },
+        {
+          "repetition_idx": 2,
+          "seed": 265,
+          "n_sessions": 4,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0005,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 12.11,
+          "worst_encode_p99_ms": 13.3,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 15.889,
+          "total_sent_mbps": 16.271,
+          "upload_pct_of_600mbps": 2.71,
+          "cpu_host_avg_pct": 40.63,
+          "cpu_host_peak_pct": 46.7,
+          "ram_before_mb": 212.71,
+          "proc_ram_peak_mb": 330.39,
+          "ram_after_cleanup_mb": 214.34,
+          "ram_retained_delta_mb": 1.63,
+          "loop_lag_p50_ms": 0.78,
+          "loop_lag_p95_ms": 2.16,
+          "loop_lag_max_ms": 6.01,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0005,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.61,
+                "wait_p95_ms": 1.1,
+                "wait_max_ms": 1.45
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.916,
+                "sent_bitrate_mbps": 4.01,
+                "rtp_packets_sent": 4922
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.28,
+                "p50_ms": 9.38,
+                "p95_ms": 11.79,
+                "p99_ms": 13.22,
+                "max_ms": 13.83,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 19.42,
+                "p95_ms": 25.47,
+                "max_ms": 37.12,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 1.02,
+                "p95_ms": 5.76,
+                "p99_ms": 7.71
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0002,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.57,
+                "wait_p95_ms": 0.93,
+                "wait_max_ms": 1.34
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.98,
+                "sent_bitrate_mbps": 4.076,
+                "rtp_packets_sent": 5001
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.47,
+                "p50_ms": 9.49,
+                "p95_ms": 12.06,
+                "p99_ms": 13.06,
+                "max_ms": 13.69,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 19.08,
+                "p95_ms": 24.74,
+                "max_ms": 49.93,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 1.2,
+                "p95_ms": 5.93,
+                "p99_ms": 9.63
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0003,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.67,
+                "wait_p95_ms": 1.32,
+                "wait_max_ms": 1.8
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.99,
+                "sent_bitrate_mbps": 4.086,
+                "rtp_packets_sent": 5021
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 8.41,
+                "p50_ms": 8.82,
+                "p95_ms": 12.1,
+                "p99_ms": 13.3,
+                "max_ms": 17.42,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 19.49,
+                "p95_ms": 26.18,
+                "max_ms": 40.36,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 197,
+                "p50_ms": 0.79,
+                "p95_ms": 6.02,
+                "p99_ms": 11.55
+              }
+            },
+            {
+              "session_idx": 4,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0009,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.46,
+                "wait_p95_ms": 1.1,
+                "wait_max_ms": 1.54
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.003,
+                "sent_bitrate_mbps": 4.099,
+                "rtp_packets_sent": 5040
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.0,
+                "p50_ms": 9.39,
+                "p95_ms": 12.11,
+                "p99_ms": 13.2,
+                "max_ms": 14.88,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 19.43,
+                "p95_ms": 25.4,
+                "max_ms": 50.59,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 196,
+                "p50_ms": 0.78,
+                "p95_ms": 6.8,
+                "p99_ms": 13.96
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "n_sessions": 5,
+      "target_fps": 30,
+      "frame_budget_ms": 33.33,
+      "hardware_requested": "libx264",
+      "encoder_status": "OK",
+      "nvenc_effective_all_sessions": null,
+      "within_budget_p95": true,
+      "within_budget_p99": true,
+      "repeats_count": 2,
+      "summary": {
+        "produced_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "encoded_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "sent_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "received_fps": {
+          "median": 30.0,
+          "mean": 30.0,
+          "min": 30.0,
+          "max": 30.0,
+          "stdev": 0.0
+        },
+        "worst_encode_p95_ms": {
+          "median": 14.87,
+          "mean": 14.87,
+          "min": 14.81,
+          "max": 14.93,
+          "stdev": 0.085
+        },
+        "worst_encode_p99_ms": {
+          "median": 16.23,
+          "mean": 16.23,
+          "min": 16.11,
+          "max": 16.35,
+          "stdev": 0.17
+        },
+        "encode_over_budget_pct": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_drops": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_sent_mbps": {
+          "median": 20.392,
+          "mean": 20.392,
+          "min": 20.388,
+          "max": 20.397,
+          "stdev": 0.006
+        },
+        "cpu_host_avg_pct": {
+          "median": 53.105,
+          "mean": 53.105,
+          "min": 51.51,
+          "max": 54.7,
+          "stdev": 2.256
+        },
+        "proc_ram_peak_mb": {
+          "median": 364.725,
+          "mean": 364.725,
+          "min": 362.43,
+          "max": 367.02,
+          "stdev": 3.246
+        },
+        "ram_retained_delta_mb": {
+          "median": 1.92,
+          "mean": 1.92,
+          "min": -0.03,
+          "max": 3.87,
+          "stdev": 2.758
+        },
+        "loop_lag_p95_ms": {
+          "median": 3.42,
+          "mean": 3.42,
+          "min": 3.37,
+          "max": 3.47,
+          "stdev": 0.071
+        }
+      },
+      "median_produced_fps": 30.0,
+      "median_encoded_fps": 30.0,
+      "median_sent_fps": 30.0,
+      "median_received_fps": 30.0,
+      "median_worst_encode_p95_ms": 14.87,
+      "median_worst_encode_p99_ms": 16.23,
+      "median_encode_over_budget_pct": 0.0,
+      "median_total_drops": 0.0,
+      "median_total_sent_mbps": 20.392,
+      "median_upload_pct_of_600mbps": 3.4,
+      "median_cpu_host_avg_pct": 53.1,
+      "median_proc_ram_peak_mb": 364.73,
+      "median_ram_retained_delta_mb": 1.92,
+      "median_loop_lag_p95_ms": 3.42,
+      "repetitions": [
+        {
+          "repetition_idx": 1,
+          "seed": 264,
+          "n_sessions": 5,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0005,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 14.81,
+          "worst_encode_p99_ms": 16.35,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 19.907,
+          "total_sent_mbps": 20.388,
+          "upload_pct_of_600mbps": 3.4,
+          "cpu_host_avg_pct": 51.51,
+          "cpu_host_peak_pct": 57.0,
+          "ram_before_mb": 214.0,
+          "proc_ram_peak_mb": 362.43,
+          "ram_after_cleanup_mb": 217.87,
+          "ram_retained_delta_mb": 3.87,
+          "loop_lag_p50_ms": 1.0,
+          "loop_lag_p95_ms": 3.47,
+          "loop_lag_max_ms": 10.86,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 9,
+            "gpu_util_avg_pct": 0.11,
+            "gpu_util_peak_pct": 1.0,
+            "vram_used_peak_mib": 12.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0004,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.63,
+                "wait_p95_ms": 1.29,
+                "wait_max_ms": 3.37
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.91,
+                "sent_bitrate_mbps": 4.005,
+                "rtp_packets_sent": 4922
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.14,
+                "p50_ms": 11.38,
+                "p95_ms": 14.22,
+                "p99_ms": 15.66,
+                "max_ms": 16.65,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 23.91,
+                "p95_ms": 31.73,
+                "max_ms": 57.54,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.21,
+                "p95_ms": 8.9,
+                "p99_ms": 11.12
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0001,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.73,
+                "wait_p95_ms": 1.54,
+                "wait_max_ms": 4.19
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.98,
+                "sent_bitrate_mbps": 4.076,
+                "rtp_packets_sent": 5005
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.18,
+                "p50_ms": 11.25,
+                "p95_ms": 14.22,
+                "p99_ms": 15.26,
+                "max_ms": 16.09,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 23.74,
+                "p95_ms": 30.19,
+                "max_ms": 64.67,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.45,
+                "p95_ms": 8.92,
+                "p99_ms": 22.46
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0005,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.67,
+                "wait_p95_ms": 1.35,
+                "wait_max_ms": 2.9
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.99,
+                "sent_bitrate_mbps": 4.087,
+                "rtp_packets_sent": 5017
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.88,
+                "p50_ms": 10.94,
+                "p95_ms": 13.82,
+                "p99_ms": 15.11,
+                "max_ms": 15.8,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 23.32,
+                "p95_ms": 30.6,
+                "max_ms": 60.38,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.65,
+                "p95_ms": 8.06,
+                "p99_ms": 20.05
+              }
+            },
+            {
+              "session_idx": 4,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.001,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.68,
+                "wait_p95_ms": 1.39,
+                "wait_max_ms": 2.19
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.0,
+                "sent_bitrate_mbps": 4.096,
+                "rtp_packets_sent": 5026
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.62,
+                "p50_ms": 9.61,
+                "p95_ms": 14.68,
+                "p99_ms": 16.35,
+                "max_ms": 18.99,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 23.3,
+                "p95_ms": 31.95,
+                "max_ms": 96.24,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 194,
+                "p50_ms": 1.37,
+                "p95_ms": 11.59,
+                "p99_ms": 40.68
+              }
+            },
+            {
+              "session_idx": 5,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0007,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.57,
+                "wait_p95_ms": 1.29,
+                "wait_max_ms": 1.91
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.027,
+                "sent_bitrate_mbps": 4.124,
+                "rtp_packets_sent": 5055
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.53,
+                "p50_ms": 11.22,
+                "p95_ms": 14.81,
+                "p99_ms": 16.23,
+                "max_ms": 17.64,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 23.99,
+                "p95_ms": 32.26,
+                "max_ms": 90.19,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.33,
+                "p95_ms": 9.08,
+                "p99_ms": 12.38
+              }
+            }
+          ]
+        },
+        {
+          "repetition_idx": 2,
+          "seed": 265,
+          "n_sessions": 5,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0009,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 30.0,
+          "avg_encoded_fps": 30.0,
+          "avg_sent_fps": 30.0,
+          "avg_received_fps": 30.0,
+          "worst_encode_p95_ms": 14.93,
+          "worst_encode_p99_ms": 16.11,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 19.916,
+          "total_sent_mbps": 20.397,
+          "upload_pct_of_600mbps": 3.4,
+          "cpu_host_avg_pct": 54.7,
+          "cpu_host_peak_pct": 66.3,
+          "ram_before_mb": 217.34,
+          "proc_ram_peak_mb": 367.02,
+          "ram_after_cleanup_mb": 217.31,
+          "ram_retained_delta_mb": -0.03,
+          "loop_lag_p50_ms": 1.13,
+          "loop_lag_p95_ms": 3.37,
+          "loop_lag_max_ms": 10.21,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 8,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 12.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.81,
+                "wait_p95_ms": 1.66,
+                "wait_max_ms": 3.76
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.912,
+                "sent_bitrate_mbps": 4.007,
+                "rtp_packets_sent": 4934
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.01,
+                "p50_ms": 11.2,
+                "p95_ms": 14.57,
+                "p99_ms": 15.55,
+                "max_ms": 16.68,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 24.77,
+                "p95_ms": 37.13,
+                "max_ms": 78.88,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.45,
+                "p95_ms": 11.88,
+                "p99_ms": 31.04
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0017,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.86,
+                "wait_p95_ms": 1.81,
+                "wait_max_ms": 4.52
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 29.99,
+                "delivery_ratio_pct": 99.97,
+                "encoded_bitrate_mbps": 3.982,
+                "sent_bitrate_mbps": 4.078,
+                "rtp_packets_sent": 5003
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.96,
+                "p50_ms": 10.87,
+                "p95_ms": 14.44,
+                "p99_ms": 15.45,
+                "max_ms": 16.55,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 24.23,
+                "p95_ms": 36.9,
+                "max_ms": 89.58,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.58,
+                "p95_ms": 9.63,
+                "p99_ms": 30.01
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0014,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.7,
+                "wait_p95_ms": 1.69,
+                "wait_max_ms": 8.72
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 3.992,
+                "sent_bitrate_mbps": 4.088,
+                "rtp_packets_sent": 5028
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.75,
+                "p50_ms": 10.85,
+                "p95_ms": 13.88,
+                "p99_ms": 15.33,
+                "max_ms": 16.58,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 23.62,
+                "p95_ms": 46.8,
+                "max_ms": 98.68,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 194,
+                "p50_ms": 1.44,
+                "p95_ms": 11.45,
+                "p99_ms": 32.5
+              }
+            },
+            {
+              "session_idx": 4,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0009,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.66,
+                "wait_p95_ms": 1.6,
+                "wait_max_ms": 2.02
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.001,
+                "sent_bitrate_mbps": 4.098,
+                "rtp_packets_sent": 5031
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 8.84,
+                "p50_ms": 7.98,
+                "p95_ms": 14.47,
+                "p99_ms": 15.57,
+                "max_ms": 16.64,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 22.81,
+                "p95_ms": 32.4,
+                "max_ms": 89.14,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 194,
+                "p50_ms": 1.64,
+                "p95_ms": 11.25,
+                "p99_ms": 28.08
+              }
+            },
+            {
+              "session_idx": 5,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0004,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 0.51,
+                "wait_p95_ms": 1.52,
+                "wait_max_ms": 2.02
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.029,
+                "sent_bitrate_mbps": 4.126,
+                "rtp_packets_sent": 5044
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.37,
+                "p50_ms": 11.04,
+                "p95_ms": 14.93,
+                "p99_ms": 16.11,
+                "max_ms": 16.86,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 24.3,
+                "p95_ms": 38.75,
+                "max_ms": 88.92,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 195,
+                "p50_ms": 1.41,
+                "p95_ms": 11.63,
+                "p99_ms": 29.05
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "n_sessions": 6,
+      "target_fps": 30,
+      "frame_budget_ms": 33.33,
+      "hardware_requested": "libx264",
+      "encoder_status": "OK",
+      "nvenc_effective_all_sessions": null,
+      "within_budget_p95": true,
+      "within_budget_p99": true,
+      "repeats_count": 2,
+      "summary": {
+        "produced_fps": {
+          "median": 29.99,
+          "mean": 29.99,
+          "min": 29.99,
+          "max": 29.99,
+          "stdev": 0.0
+        },
+        "encoded_fps": {
+          "median": 29.99,
+          "mean": 29.99,
+          "min": 29.99,
+          "max": 29.99,
+          "stdev": 0.0
+        },
+        "sent_fps": {
+          "median": 29.99,
+          "mean": 29.99,
+          "min": 29.99,
+          "max": 29.99,
+          "stdev": 0.0
+        },
+        "received_fps": {
+          "median": 24.765,
+          "mean": 24.765,
+          "min": 19.54,
+          "max": 29.99,
+          "stdev": 7.389
+        },
+        "worst_encode_p95_ms": {
+          "median": 18.475,
+          "mean": 18.475,
+          "min": 17.64,
+          "max": 19.31,
+          "stdev": 1.181
+        },
+        "worst_encode_p99_ms": {
+          "median": 21.035,
+          "mean": 21.035,
+          "min": 20.44,
+          "max": 21.63,
+          "stdev": 0.841
+        },
+        "encode_over_budget_pct": {
+          "median": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "max": 0.0,
+          "stdev": 0.0
+        },
+        "total_drops": {
+          "median": 313.5,
+          "mean": 313.5,
+          "min": 0.0,
+          "max": 627.0,
+          "stdev": 443.356
+        },
+        "total_sent_mbps": {
+          "median": 24.508,
+          "mean": 24.508,
+          "min": 24.504,
+          "max": 24.512,
+          "stdev": 0.006
+        },
+        "cpu_host_avg_pct": {
+          "median": 63.535,
+          "mean": 63.535,
+          "min": 62.08,
+          "max": 64.99,
+          "stdev": 2.058
+        },
+        "proc_ram_peak_mb": {
+          "median": 400.6,
+          "mean": 400.6,
+          "min": 400.59,
+          "max": 400.61,
+          "stdev": 0.014
+        },
+        "ram_retained_delta_mb": {
+          "median": 8.975,
+          "mean": 8.975,
+          "min": 2.08,
+          "max": 15.87,
+          "stdev": 9.751
+        },
+        "loop_lag_p95_ms": {
+          "median": 13.905,
+          "mean": 13.905,
+          "min": 10.98,
+          "max": 16.83,
+          "stdev": 4.137
+        }
+      },
+      "median_produced_fps": 29.99,
+      "median_encoded_fps": 29.99,
+      "median_sent_fps": 29.99,
+      "median_received_fps": 24.77,
+      "median_worst_encode_p95_ms": 18.48,
+      "median_worst_encode_p99_ms": 21.04,
+      "median_encode_over_budget_pct": 0.0,
+      "median_total_drops": 313.5,
+      "median_total_sent_mbps": 24.508,
+      "median_upload_pct_of_600mbps": 4.08,
+      "median_cpu_host_avg_pct": 63.53,
+      "median_proc_ram_peak_mb": 400.6,
+      "median_ram_retained_delta_mb": 8.97,
+      "median_loop_lag_p95_ms": 13.9,
+      "repetitions": [
+        {
+          "repetition_idx": 1,
+          "seed": 264,
+          "n_sessions": 6,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0038,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 29.99,
+          "avg_encoded_fps": 29.99,
+          "avg_sent_fps": 29.99,
+          "avg_received_fps": 19.54,
+          "worst_encode_p95_ms": 19.31,
+          "worst_encode_p99_ms": 21.63,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 627,
+            "total": 627
+          },
+          "total_drops": 627,
+          "total_encoded_mbps": 23.929,
+          "total_sent_mbps": 24.504,
+          "upload_pct_of_600mbps": 4.08,
+          "cpu_host_avg_pct": 64.99,
+          "cpu_host_peak_pct": 81.5,
+          "ram_before_mb": 216.9,
+          "proc_ram_peak_mb": 400.61,
+          "ram_after_cleanup_mb": 232.77,
+          "ram_retained_delta_mb": 15.87,
+          "loop_lag_p50_ms": 8.61,
+          "loop_lag_p95_ms": 16.83,
+          "loop_lag_max_ms": 28.36,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 8,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0035,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 195
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 105,
+                "total": 105
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 3.25,
+                "wait_p95_ms": 6.04,
+                "wait_max_ms": 21.61
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 19.49,
+                "delivery_ratio_pct": 64.97,
+                "encoded_bitrate_mbps": 3.914,
+                "sent_bitrate_mbps": 4.008,
+                "rtp_packets_sent": 4941
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 12.63,
+                "p50_ms": 12.48,
+                "p95_ms": 19.31,
+                "p99_ms": 20.65,
+                "max_ms": 24.51,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 195,
+                "p50_ms": 2153.97,
+                "p95_ms": 3868.7,
+                "max_ms": 4001.39,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 103,
+                "p50_ms": 1957.58,
+                "p95_ms": 3616.77,
+                "p99_ms": 3803.5
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0041,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 195
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 105,
+                "total": 105
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 3.68,
+                "wait_p95_ms": 7.36,
+                "wait_max_ms": 11.06
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 19.49,
+                "delivery_ratio_pct": 64.97,
+                "encoded_bitrate_mbps": 3.976,
+                "sent_bitrate_mbps": 4.072,
+                "rtp_packets_sent": 5008
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 12.54,
+                "p50_ms": 11.89,
+                "p95_ms": 18.84,
+                "p99_ms": 20.77,
+                "max_ms": 24.55,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 195,
+                "p50_ms": 2094.16,
+                "p95_ms": 3849.39,
+                "max_ms": 3927.15,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 104,
+                "p50_ms": 1945.77,
+                "p95_ms": 3713.64,
+                "p99_ms": 3826.47
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0038,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 194
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 106,
+                "total": 106
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 3.52,
+                "wait_p95_ms": 7.34,
+                "wait_max_ms": 19.1
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 19.39,
+                "delivery_ratio_pct": 64.63,
+                "encoded_bitrate_mbps": 3.993,
+                "sent_bitrate_mbps": 4.089,
+                "rtp_packets_sent": 5024
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 12.12,
+                "p50_ms": 11.59,
+                "p95_ms": 19.25,
+                "p99_ms": 20.91,
+                "max_ms": 24.86,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 194,
+                "p50_ms": 2144.39,
+                "p95_ms": 3847.5,
+                "max_ms": 3932.23,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 105,
+                "p50_ms": 1926.3,
+                "p95_ms": 3692.57,
+                "p99_ms": 3812.95
+              }
+            },
+            {
+              "session_idx": 4,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0035,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 194
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 106,
+                "total": 106
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 3.25,
+                "wait_p95_ms": 7.41,
+                "wait_max_ms": 20.72
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 19.39,
+                "delivery_ratio_pct": 64.63,
+                "encoded_bitrate_mbps": 4.0,
+                "sent_bitrate_mbps": 4.097,
+                "rtp_packets_sent": 5037
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.26,
+                "p50_ms": 10.61,
+                "p95_ms": 19.21,
+                "p99_ms": 21.63,
+                "max_ms": 24.69,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 194,
+                "p50_ms": 2141.53,
+                "p95_ms": 3877.2,
+                "max_ms": 3929.17,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 104,
+                "p50_ms": 1976.65,
+                "p95_ms": 3721.95,
+                "p99_ms": 3861.18
+              }
+            },
+            {
+              "session_idx": 5,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0042,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 198
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 102,
+                "total": 102
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 2.5,
+                "wait_p95_ms": 5.23,
+                "wait_max_ms": 30.43
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 19.79,
+                "delivery_ratio_pct": 65.97,
+                "encoded_bitrate_mbps": 4.031,
+                "sent_bitrate_mbps": 4.127,
+                "rtp_packets_sent": 5050
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.58,
+                "p50_ms": 9.33,
+                "p95_ms": 19.15,
+                "p99_ms": 20.85,
+                "max_ms": 25.72,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 198,
+                "p50_ms": 1989.73,
+                "p95_ms": 3732.84,
+                "max_ms": 3801.15,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 107,
+                "p50_ms": 1776.94,
+                "p95_ms": 3597.92,
+                "p99_ms": 3739.21
+              }
+            },
+            {
+              "session_idx": 6,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0038,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 197
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 103,
+                "total": 103
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 2.92,
+                "wait_p95_ms": 5.71,
+                "wait_max_ms": 27.25
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 19.69,
+                "delivery_ratio_pct": 65.63,
+                "encoded_bitrate_mbps": 4.015,
+                "sent_bitrate_mbps": 4.111,
+                "rtp_packets_sent": 5029
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.88,
+                "p50_ms": 11.68,
+                "p95_ms": 18.84,
+                "p99_ms": 21.21,
+                "max_ms": 24.52,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 197,
+                "p50_ms": 1709.47,
+                "p95_ms": 3602.37,
+                "max_ms": 3781.7,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 108,
+                "p50_ms": 1550.78,
+                "p95_ms": 3389.28,
+                "p99_ms": 3538.04
+              }
+            }
+          ]
+        },
+        {
+          "repetition_idx": 2,
+          "seed": 265,
+          "n_sessions": 6,
+          "target_fps": 30,
+          "frame_budget_ms": 33.33,
+          "hardware_requested": "libx264",
+          "nvenc_active_sessions": 0,
+          "nvenc_fallback_sessions": 0,
+          "nvenc_effective_all_sessions": null,
+          "warmup_s": 2.0,
+          "configured_duration_s": 10.0,
+          "effective_duration_s": 10.0021,
+          "cooldown_s": 1.0,
+          "avg_produced_fps": 29.99,
+          "avg_encoded_fps": 29.99,
+          "avg_sent_fps": 29.99,
+          "avg_received_fps": 29.99,
+          "worst_encode_p95_ms": 17.64,
+          "worst_encode_p99_ms": 20.44,
+          "total_frames_over_budget": 0,
+          "encode_over_budget_pct": 0.0,
+          "drops_summary": {
+            "pacer": 0,
+            "queue": 0,
+            "encoder": 0,
+            "transport_or_rx": 0,
+            "total": 0
+          },
+          "total_drops": 0,
+          "total_encoded_mbps": 23.935,
+          "total_sent_mbps": 24.512,
+          "upload_pct_of_600mbps": 4.09,
+          "cpu_host_avg_pct": 62.08,
+          "cpu_host_peak_pct": 71.2,
+          "ram_before_mb": 221.04,
+          "proc_ram_peak_mb": 400.59,
+          "ram_after_cleanup_mb": 223.12,
+          "ram_retained_delta_mb": 2.08,
+          "loop_lag_p50_ms": 4.52,
+          "loop_lag_p95_ms": 10.98,
+          "loop_lag_max_ms": 17.45,
+          "loop_stalls_gt50ms": 0,
+          "gpu_summary": {
+            "samples_count": 8,
+            "gpu_util_avg_pct": 0.0,
+            "gpu_util_peak_pct": 0.0,
+            "vram_used_peak_mib": 0.0,
+            "vram_total_mib": 4096.0,
+            "nvenc_sessions_peak": 0,
+            "nvenc_avg_fps_mean": 0.0,
+            "nvenc_avg_latency_us_mean": 0.0
+          },
+          "sessions": [
+            {
+              "session_idx": 1,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0019,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 2.4,
+                "wait_p95_ms": 4.17,
+                "wait_max_ms": 7.01
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 29.99,
+                "delivery_ratio_pct": 99.97,
+                "encoded_bitrate_mbps": 3.913,
+                "sent_bitrate_mbps": 4.007,
+                "rtp_packets_sent": 4932
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.14,
+                "p50_ms": 11.21,
+                "p95_ms": 15.98,
+                "p99_ms": 18.69,
+                "max_ms": 21.48,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 62.07,
+                "p95_ms": 230.54,
+                "max_ms": 301.5,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 183,
+                "p50_ms": 28.34,
+                "p95_ms": 199.37,
+                "p99_ms": 235.16
+              }
+            },
+            {
+              "session_idx": 2,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0028,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 2.46,
+                "wait_p95_ms": 4.85,
+                "wait_max_ms": 7.55
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 29.99,
+                "delivery_ratio_pct": 99.97,
+                "encoded_bitrate_mbps": 3.979,
+                "sent_bitrate_mbps": 4.076,
+                "rtp_packets_sent": 5013
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 11.33,
+                "p50_ms": 11.19,
+                "p95_ms": 15.9,
+                "p99_ms": 17.78,
+                "max_ms": 22.77,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 64.23,
+                "p95_ms": 204.69,
+                "max_ms": 273.34,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 183,
+                "p50_ms": 30.39,
+                "p95_ms": 168.11,
+                "p99_ms": 198.22
+              }
+            },
+            {
+              "session_idx": 3,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0025,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 2.41,
+                "wait_p95_ms": 4.8,
+                "wait_max_ms": 9.49
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 29.99,
+                "delivery_ratio_pct": 99.97,
+                "encoded_bitrate_mbps": 3.994,
+                "sent_bitrate_mbps": 4.09,
+                "rtp_packets_sent": 5028
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.99,
+                "p50_ms": 10.83,
+                "p95_ms": 15.79,
+                "p99_ms": 17.89,
+                "max_ms": 22.89,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 58.72,
+                "p95_ms": 225.15,
+                "max_ms": 291.12,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 183,
+                "p50_ms": 23.84,
+                "p95_ms": 178.2,
+                "p99_ms": 204.69
+              }
+            },
+            {
+              "session_idx": 4,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0021,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 2.2,
+                "wait_p95_ms": 4.73,
+                "wait_max_ms": 12.31
+              },
+              "throughput": {
+                "produced_fps": 29.99,
+                "encoded_fps": 29.99,
+                "sent_fps": 29.99,
+                "received_fps": 29.99,
+                "delivery_ratio_pct": 99.97,
+                "encoded_bitrate_mbps": 4.001,
+                "sent_bitrate_mbps": 4.097,
+                "rtp_packets_sent": 5031
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 9.68,
+                "p50_ms": 9.58,
+                "p95_ms": 15.09,
+                "p99_ms": 17.04,
+                "max_ms": 21.24,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 57.42,
+                "p95_ms": 258.67,
+                "max_ms": 326.29,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 183,
+                "p50_ms": 20.67,
+                "p95_ms": 208.39,
+                "p99_ms": 247.17
+              }
+            },
+            {
+              "session_idx": 5,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0016,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 1.06,
+                "wait_p95_ms": 1.81,
+                "wait_max_ms": 3.36
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.032,
+                "sent_bitrate_mbps": 4.13,
+                "rtp_packets_sent": 5065
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 7.03,
+                "p50_ms": 6.09,
+                "p95_ms": 15.5,
+                "p99_ms": 19.05,
+                "max_ms": 20.68,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 62.31,
+                "p95_ms": 294.42,
+                "max_ms": 346.05,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 180,
+                "p50_ms": 26.91,
+                "p95_ms": 253.78,
+                "p99_ms": 294.17
+              }
+            },
+            {
+              "session_idx": 6,
+              "hardware_requested": "libx264",
+              "codec_used": "libx264",
+              "codecs_seen": [
+                "libx264"
+              ],
+              "nvenc_effective": false,
+              "nvenc_fallback_to_software": false,
+              "encoder_framerate_configured": 30.0,
+              "encoder_bitrate_configured_kbps": 4000,
+              "target_fps": 30,
+              "frame_budget_ms": 33.33,
+              "warmup_s": 2.0,
+              "configured_duration_s": 10.0,
+              "effective_duration_s": 10.0015,
+              "warmup_frames": {
+                "produced": 60,
+                "encoded": 60,
+                "sent": 60,
+                "received": 60
+              },
+              "frames": {
+                "produced": 300,
+                "encoded": 300,
+                "sent": 300,
+                "received": 300
+              },
+              "drops": {
+                "pacer": 0,
+                "queue": 0,
+                "encoder": 0,
+                "transport_or_rx": 0,
+                "total": 0
+              },
+              "queue": {
+                "maxsize": 2,
+                "depth_avg": 1,
+                "depth_max": 1,
+                "wait_p50_ms": 1.76,
+                "wait_p95_ms": 3.47,
+                "wait_max_ms": 5.38
+              },
+              "throughput": {
+                "produced_fps": 30.0,
+                "encoded_fps": 30.0,
+                "sent_fps": 30.0,
+                "received_fps": 30.0,
+                "delivery_ratio_pct": 100.0,
+                "encoded_bitrate_mbps": 4.016,
+                "sent_bitrate_mbps": 4.112,
+                "rtp_packets_sent": 5030
+              },
+              "encode_latency": {
+                "samples": 300,
+                "avg_ms": 10.63,
+                "p50_ms": 10.28,
+                "p95_ms": 17.64,
+                "p99_ms": 20.44,
+                "max_ms": 22.1,
+                "over_budget_frames": 0,
+                "over_budget_pct": 0.0
+              },
+              "e2e_latency": {
+                "samples": 300,
+                "p50_ms": 62.02,
+                "p95_ms": 306.86,
+                "max_ms": 390.33,
+                "rx_match_mode": "exact_pts"
+              },
+              "control_latency": {
+                "samples": 183,
+                "p50_ms": 25.19,
+                "p95_ms": 252.98,
+                "p99_ms": 321.44
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "methodology_violations": []
+}
