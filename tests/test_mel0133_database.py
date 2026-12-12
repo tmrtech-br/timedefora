@@ -46,7 +46,7 @@ class Database(unittest.TestCase):
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
                 create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
                 create table global_settings(key text primary key,value jsonb)''')
-            for name in ('099_spectator_preference.sql', '100_spectator_grants.sql'):
+            for name in ('099_spectator_preference.sql', '100_spectator_grants.sql','101_spectator_outbox_retry.sql'):
                 c.execute((ROOT / 'backend/migrations' / name).read_text(encoding='utf-8'))
             c.execute('insert into users values (%s,\'active\',null),(%s,\'active\',null)', (self.viewer, self.player))
             c.execute('insert into physical_console_devices values (%s)', (self.device,))
@@ -75,6 +75,73 @@ class Database(unittest.TestCase):
             with self.assertRaises(Denied): authority.issue(c,self.player,self.queue)
             c.execute('update reservations set game_id=%s where id=%s', (uuid4(),self.queue))
             with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
+    def test_reservation_optout_defeats_stale_session_copy(self):
+        with self.connect() as c:
+            c.execute('update reservations set spectator_broadcast_allowed=false where id=%s',(self.playing,))
+        with self.connect() as c:
+            self.assertTrue(c.execute('select spectator_broadcast_allowed v from game_sessions where id=%s',
+                                     (self.session,)).fetchone()['v'])
+            row,_=authority.eligible(c,self.viewer,self.queue)
+            self.assertFalse(row['broadcast_allowed'])
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
+    def test_unreachable_console_does_not_starve_newer_console(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch,Mock
+        from app.services import spectator_transport
+        bad,good=uuid4(),uuid4()
+        with self.connect() as c:
+            for index in range(51):
+                c.execute('''insert into spectator_revocations(grant_id,console_id,session_id,created_at)
+                    values(%s,%s,%s,clock_timestamp()+%s*interval '1 microsecond')''',
+                    (uuid4(),bad if index<50 else good,self.session,index))
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        calls=[]
+        adapter=Mock()
+        def network(ref,*args,**kwargs):
+            calls.append(ref.console_id)
+            if ref.console_id==bad: raise TimeoutError('synthetic unreachable console')
+            return {}
+        adapter.spectator_call.side_effect=network
+        with patch('app.services.spectators.REVIEW_APPROVED',True),patch('app.core.db.tx',qa_tx), \
+             patch('app.services.consoles.console_ref',side_effect=lambda c,k:SimpleNamespace(method='synthetic',console_id=k)), \
+             patch('app.gamebridge.get_adapter',return_value=adapter):
+            spectator_transport.flush_revocations()
+        self.assertIn(good,calls)
+        self.assertEqual(calls.count(bad),1)
+        with self.connect() as c:
+            row=c.execute('''select sum(attempts) attempts,count(*) filter(
+                where next_attempt_at>clock_timestamp()) deferred from spectator_revocations where console_id=%s''',
+                (bad,)).fetchone()
+            self.assertEqual(row['attempts'],1)
+            self.assertEqual(row['deferred'],50)
+
+    def test_outbox_skips_row_locked_by_another_consumer(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch,Mock
+        from app.services import spectator_transport
+        locked,free=uuid4(),uuid4()
+        with self.connect() as c:
+            for peer in (locked,free):
+                c.execute('insert into spectator_revocations(grant_id,console_id,session_id) values(%s,%s,%s)',
+                          (peer,self.console,self.session))
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        adapter=Mock()
+        with self.connect() as held:
+            held.execute('select grant_id from spectator_revocations where grant_id=%s for update',(locked,))
+            with patch('app.services.spectators.REVIEW_APPROVED',True),patch('app.core.db.tx',qa_tx), \
+                 patch('app.services.consoles.console_ref',return_value=SimpleNamespace(method='synthetic')), \
+                 patch('app.gamebridge.get_adapter',return_value=adapter):
+                self.assertEqual(spectator_transport.flush_revocations(),1)
+        self.assertEqual(adapter.spectator_call.call_count,1)
+        self.assertEqual(adapter.spectator_call.call_args.args[2]['grant_id'],str(free))
 
     def test_concurrent_issuance_enforces_cap(self):
         def issue(_):

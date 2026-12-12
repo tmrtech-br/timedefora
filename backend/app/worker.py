@@ -234,8 +234,6 @@ def _step(out: dict, name: str, fn, *args):
 
 
 def tick() -> dict:
-    from .services.spectator_transport import flush_revocations
-    flush_revocations()
     n = timeutil.now()
     out = {}
     with _tick_lock() as acquired:
@@ -368,10 +366,13 @@ class WorkerThread(threading.Thread):
         self._stopping = threading.Event()
         self._diagnostics = DiagnosticWorker()
         self._console_status = ConsoleStatusWorker()
+        from .services.spectator_transport import RevocationWorker
+        self._spectator_revocations = RevocationWorker()
 
     def run(self):
         self._diagnostics.start()
         self._console_status.start()
+        self._spectator_revocations.start()
         try:
             while not self._stopping.is_set():
                 try:
@@ -380,11 +381,14 @@ class WorkerThread(threading.Thread):
                     log.exception('Falha no ciclo do worker')
                 self._stopping.wait(settings.worker_interval_seconds)
         finally:
+            self._spectator_revocations.request_stop()
+            self._spectator_revocations.join(timeout=1)
             self._console_status.stop()
             self._diagnostics.stop()
 
     def request_stop(self):
         self._stopping.set()
+        self._spectator_revocations.request_stop()
         self._console_status.request_stop()
         self._diagnostics.stop()
 

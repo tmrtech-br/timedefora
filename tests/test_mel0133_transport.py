@@ -12,6 +12,56 @@ from app.services.spectators import Denied
 
 
 class Transport(unittest.TestCase):
+    def test_player_join_and_tick_never_flush_network_outbox(self):
+        import ast
+        root=Path(__file__).resolve().parents[1]/'backend/app'
+        for file,function in [('services/sessions.py','join'),('worker.py','tick')]:
+            tree=ast.parse((root/file).read_text(encoding='utf-8'))
+            fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name==function)
+            self.assertFalse(any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and
+                n.func.id=='flush_revocations' for n in ast.walk(fn)),file)
+
+    def test_outbox_budget_stops_new_network_attempts_and_releases_db_locks(self):
+        active,clock=[False],[0.]
+        conn=Mock()
+        conn.execute.return_value.fetchone.return_value={
+            'grant_id':'peer','console_id':'console','session_id':'session','attempts':1}
+        @contextmanager
+        def transaction():
+            active[0]=True
+            try: yield conn
+            finally: active[0]=False
+        adapter=Mock()
+        def network(*args,**kwargs):
+            self.assertFalse(active[0])
+            self.assertGreater(kwargs['timeout'],0)
+            self.assertLessEqual(kwargs['timeout'],.25)
+            clock[0]+=1
+            return {}
+        adapter.spectator_call.side_effect=network
+        with patch('app.services.spectators.REVIEW_APPROVED',True), \
+             patch('app.core.db.tx',transaction), \
+             patch('app.services.consoles.console_ref',return_value=SimpleNamespace(method='synthetic')), \
+             patch('app.gamebridge.get_adapter',return_value=adapter), \
+             patch.object(spectator_transport,'time',SimpleNamespace(monotonic=lambda:clock[0])):
+            self.assertEqual(spectator_transport.flush_revocations(),1)
+        self.assertEqual(adapter.spectator_call.call_count,1)
+
+    def test_revocation_consumer_lifecycle_is_separate_from_tick(self):
+        from app.worker import WorkerThread
+        with patch('app.worker.DiagnosticWorker'),patch('app.worker.ConsoleStatusWorker'), \
+             patch.object(spectator_transport,'RevocationWorker') as consumer:
+            worker=WorkerThread()
+            with patch('app.worker.tick',side_effect=lambda:worker._stopping.set()) as tick:
+                worker.run()
+            tick.assert_called_once_with()
+            consumer.return_value.start.assert_called_once_with()
+            consumer.return_value.request_stop.assert_called_once_with()
+            consumer.return_value.join.assert_called_once_with(timeout=1)
+
+    def test_closed_review_gate_keeps_revocation_thread_idle(self):
+        with patch.object(spectator_transport,'flush_revocations',side_effect=AssertionError('Unexpected network')):
+            spectator_transport.RevocationWorker().run()
     def test_revoked_during_offer_or_renew_closes_exact_peer_after_transaction(self):
         for operation in ('offer','renew'):
             with self.subTest(operation=operation):

@@ -32,7 +32,7 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
     suffix = ' for share of r,u,c,s,playing,player' if lock else ''
     row = conn.execute('''select r.id reservation_id,r.user_id,c.physical_device_id,
         s.id session_id,s.console_id,s.console_video_generation media_generation,
-        s.spectator_broadcast_allowed broadcast_allowed,s.contract_ends_at,
+        (playing.spectator_broadcast_allowed and s.spectator_broadcast_allowed) broadcast_allowed,s.contract_ends_at,
         clock_timestamp() instant
         from reservations r join users u on u.id=r.user_id
         join consoles c on c.id=r.console_id

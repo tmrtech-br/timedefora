@@ -9,6 +9,56 @@ from conftest import at, login, make_user, pay, reserve
 import pytest
 
 
+def test_preference_race_cannot_leave_new_session_opted_in(world, freeze, monkeypatch):
+    """Pause after the reservation snapshot; opt-out races the missing session."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from psycopg.errors import LockNotAvailable
+    from app.services import sessions, spectators
+    api=login(make_user('race_player'))
+    response=reserve(api,world,10)
+    assert response.status_code==201,response.text
+    reservation=response.json()
+    assert pay(api,reservation['id']).status_code==200
+    freeze(at(2,8))
+    monkeypatch.setattr(sessions.timeutil,'now',lambda: at(2,8))
+    paused,resume=Event(),Event()
+    class PausedConnection:
+        def __init__(self,conn): self.conn=conn
+        def execute(self,sql,args=None):
+            if isinstance(sql,str) and sql.startswith('select method from console_connection_configs'):
+                paused.set()
+                assert resume.wait(10),'Preference contender did not release preparation'
+            return self.conn.execute(sql,args)
+        def __getattr__(self,key): return getattr(self.conn,key)
+    def prepare():
+        with tx() as conn:
+            r=conn.execute('select * from reservations where id=%s',(reservation['id'],)).fetchone()
+            sessions.prepare_session(PausedConnection(conn),r)
+    def optout():
+        with tx() as conn:
+            conn.execute("set local lock_timeout='300ms'")
+            r=conn.execute('select * from reservations where id=%s for update',(reservation['id'],)).fetchone()
+            spectators.set_preference(conn,r,str(r['user_id']),False)
+    blocked=False
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future=pool.submit(prepare)
+        try:
+            assert paused.wait(10),'Preparation did not reach the snapshot barrier'
+            try: optout()
+            except LockNotAvailable: blocked=True
+        finally:
+            resume.set()
+        future.result(timeout=10)
+    if blocked: optout()  # model the waiting transaction continuing after the session commits
+    with tx() as conn:
+        row=conn.execute('''select r.spectator_broadcast_allowed r,s.spectator_broadcast_allowed s
+            from reservations r join game_sessions s on s.reservation_id=r.id where r.id=%s''',
+            (reservation['id'],)).fetchone()
+    assert row=={'r':False,'s':False}
+    assert blocked,'Creation must lock the reservation before copying the preference'
+
+
 def test_paid_queue_active_session_optout_and_http_gate(world, freeze):
     player, viewer = make_user('spectator_player'), make_user('spectator_viewer')
     playing_api, viewer_api = login(player), login(viewer)

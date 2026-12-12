@@ -1,5 +1,71 @@
 # MEL-0133 — etapa 2 integrada sob bloqueio de revisão
 
+## Atualização: correções da revisão independente A1–A3 (12/12/2026)
+
+Tarefa `task_0921d5eb6fd7`, despacho `ctx_2b813b84898d`, mesma sessão/worktree.
+Base `4dd4570`; revisão lida em
+`E:/LocadoraOnline/_orchestrator/reports/revisao_mel133_impl.md`.
+
+**FATO — vermelho antes da correção:**
+
+- A1: teste com duas transações e barreira após snapshot reproduziu reserva
+  `spectator_broadcast_allowed=False` e nova sessão `True`.
+- A2: divergência proposital reserva False/sessão True retornou autorização True.
+- A3: 50 recibos de console indisponível impediram tentativa do próximo console;
+  teste de contrato também identificou flush síncrono em `join`/`tick`.
+
+**FATO — correções:**
+
+- `sessions.py:prepare_session` relê e trava a reserva (`FOR UPDATE`) antes de
+  calcular/copiar a preferência. Opt-out já confirmado é copiado; opt-out
+  concorrente espera o commit e encontra a sessão para atualizar. Não altera
+  regra de cobrança, relógio ou política de consentimento.
+- `spectator_authority.py:eligible` exige a conjunção das preferências da reserva
+  do jogador e da sessão. Divergência é negada e mantém fallback de opt-out.
+- Nova migration **101_spectator_outbox_retry.sql** (100 preservada): attempts,
+  next_attempt_at e índice de recibos pendentes. Claims transacionais de dez
+  segundos com `FOR UPDATE SKIP LOCKED`; nenhuma rede sob lock de linha.
+- Falha adia os recibos do console em backoff exponencial de 2 até 300 s, evitando
+  que seus peers ocupem todo o lote. Um consumidor que cair libera o claim pelo
+  prazo, sem perder a revogação persistida.
+- Cada passada admite no máximo quatro tentativas e para de iniciar novas após
+  orçamento de 750 ms; timeout HTTP de cada tentativa de outbox é no máximo
+  250 ms. Isso limita tentativas/timeout por fase de rede, **não é garantia de
+  preempção de transação DB ou de duração absoluta de I/O síncrono**.
+- `RevocationWorker` é thread dedicada com lifecycle do worker e poll de 500 ms.
+  `join`, `tick` e callbacks HTTP só notificam por Event, sem envio ao agente.
+  Com gate fechado a thread retorna sem consulta/envio. Rede lenta não ocupa o
+  caminho do jogador nem o ciclo de agendamento; lease e corte no preparo continuam.
+
+**FATO — verde nesta rodada (QA local descartável, sem WebRTC):**
+
+| Suíte/comando | Resultado |
+|---|---|
+| `.venv/Scripts/python.exe -m unittest discover -s tests -p test_mel0133_database.py` com MEL0133_TEST_DSN | 10 passaram |
+| `... -m unittest discover -s tests -p test_mel0133_transport.py` | 6 passaram |
+| `... -m unittest discover -s tests -p test_mel0133_agent_http.py` | 2 passaram |
+| `... -m pytest -q backend/tests/test_mel0133_spectator.py` com TEST_DATABASE_URL | 2 passaram, incluindo corrida real |
+| `compileall` dos Python alterados e `git diff --check` | passaram |
+
+Total: **20 testes passaram**, cobrindo divergência de preferência, serialização
+da criação, starvation, backoff persistido, linha já travada, orçamento, rede fora
+da transação, lifecycle dedicado e gates HTTP. Primeiro protótipo do teste A1
+corrigiu suporte do proxy SQL a `psycopg.sql.Composed`; o vermelho citado acima
+foi depois disso, por divergência real de dados, não por erro do teste.
+
+Cluster QA exclusivo da worktree em `127.0.0.1:55439`, bancos
+`mel0133_disposable_test` e `mel0133_schema_test`; 101 aplicada somente nesses
+ambientes descartáveis, inclusive via cadeia real de migrations. Sem mudança em
+produção/8000, ConsoleAgent real ou hardware. Cluster encerrado ao fim da rodada.
+
+**Pendências preservadas:** ambos `REVIEW_APPROVED=False`; nenhum teste/carga
+WebRTC executado nesta rodada. Outros achados da revisão (lease/handshake, OCR,
+permissões críticas, attempt_id repetido, retenção, CI e decisões jurídicas) não
+foram ampliados para este escopo. Não aplicar 099/100/101 em produção sem owner;
+revisão independente continua necessária, sem aprovação do próprio trabalho.
+
+---
+
 12/12/2026. Worktree `mel133-impl`, branch `orca/mel133-impl`.
 Base desta rodada: `0cd6a5937fae4c5dcda6ef41072f82fec95bc66f`.
 Sessão `orca_session_id:1b8725ff-317d-4bb0-af19-03ce15fbe96c`;

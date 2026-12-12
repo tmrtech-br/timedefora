@@ -468,8 +468,8 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
             raise forbidden('Reserva encerrada.') from None
         audit_event(conn, 'spectator.preference', 'reservations', rid,
                     details={'allowed': body.allowed})
-    from ..services.spectator_transport import flush_revocations
-    background.add_task(flush_revocations)
+    from ..services.spectator_transport import wake_revocations
+    background.add_task(wake_revocations)
     return result
 
 
@@ -535,12 +535,12 @@ def spectator_renew(rid: uuid.UUID, response: Response,
 def spectator_close(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response, background: BackgroundTasks,
                     p: Principal = Depends(current_user)):
     from ..services.spectator_authority import revoke
-    from ..services.spectator_transport import flush_revocations
+    from ..services.spectator_transport import wake_revocations
     response.headers['Cache-Control'] = 'no-store'
     with tx() as conn:
         _own_reservation(conn, rid, p)
         revoke(conn, p.user_id, rid, body.attempt_id)
-    background.add_task(flush_revocations)
+    background.add_task(wake_revocations)
     return {'ok': True}
 
 
