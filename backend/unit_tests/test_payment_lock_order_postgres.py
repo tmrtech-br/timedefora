@@ -40,6 +40,7 @@ def postgres():
                 create table reservations (
                     id uuid primary key, user_id uuid, game_id integer, console_id integer,
                     status text, code text, rescheduled_from uuid references reservations,
+                    owner_user_id uuid, owner_share_bps integer, total_cents integer,
                     cancelled_at timestamptz, cancel_reason text, cancelled_by uuid, hold_expires_at timestamptz
                 );
                 create table payments (

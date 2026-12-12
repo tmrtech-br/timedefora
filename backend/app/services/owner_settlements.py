@@ -1,5 +1,6 @@
 """Apuração do proprietário após o encerramento da sessão."""
 from ..core.db import audit_event, all_, one
+from . import owner_payouts
 
 
 def refresh(conn, reservation_id) -> None:
@@ -13,10 +14,30 @@ def refresh(conn, reservation_id) -> None:
                   (reservation_id,))
     if not session or session['ended_at'] is None:
         return
-    previous = one(conn, 'select id, status, owner_cents from owner_settlements where reservation_id=%s',
+    # Mesma ordem de mark_paid/dispatch: repasse antes da apuração.
+    # A reserva já está bloqueada, serializando as conclusões de estorno.
+    conn.execute('''select p.id from owner_payouts p
+                    join owner_settlements st on st.id=p.settlement_id
+                    where st.reservation_id=%s for update of p''', (reservation_id,)).fetchall()
+    previous = one(conn, 'select id, status, owner_cents from owner_settlements where reservation_id=%s for update',
                    (reservation_id,))
+    refunded = one(conn, '''
+        select coalesce(sum(rf.amount_cents),0) refunded_cents
+        from refunds rf join payments p on p.id=rf.payment_id
+        where p.reservation_id=%s and rf.status='completed'
+    ''', (reservation_id,))['refunded_cents']
     if previous and previous['status'] == 'paid':
+        if refunded > 0:
+            audit_event(conn, 'owner.settlement_paid_refund_after', 'owner_settlements', previous['id'],
+                        details={'reservation_id': str(reservation_id),
+                                 'owner_cents': previous['owner_cents'], 'refunded_cents': refunded})
         return
+    if previous:
+        # schedule_due pode ter criado um repasse enquanto esperávamos a apuração.
+        # Não espera por esse novo repasse segurando a apuração (ordem inversa).
+        # Em contenção, a transação aborta e o estorno idempotente pode ser retomado.
+        conn.execute('''select id from owner_payouts where settlement_id=%s
+                        for update nowait''', (previous['id'],)).fetchall()
     incidents = all_(conn, '''
         select resolved_at, owner_fault, owner_approved_cents from service_incidents
         where reservation_id=%s
@@ -26,11 +47,22 @@ def refresh(conn, reservation_id) -> None:
     ''', (reservation_id,))
     base = reservation['total_cents']
     share = reservation['owner_share_bps']
-    amount = (base * share + 5000) // 10000
+    amount = (max(0, base - refunded) * share + 5000) // 10000
+    console_approvals = [i['owner_approved_cents'] for i in incidents
+                         if i['resolved_at'] and i['owner_fault'] == 'console'
+                         and i['owner_approved_cents'] is not None]
     if any(i['resolved_at'] and i['owner_fault'] == 'renter' for i in incidents):
         status, amount = 'cancelled', 0
     elif any(i['resolved_at'] is None or i['owner_fault'] is None for i in incidents):
         status = 'held'
+    elif console_approvals and (payment or refunded > 0):
+        # A decisão administrativa é um teto: o estorno também reduz o aprovado.
+        # O teto não libera repasse sem pagamento aprovado ou estorno concluído.
+        # No estorno integral, o pagamento já pode estar marcado como refunded.
+        amount = min(amount, *console_approvals)
+        status = 'eligible' if amount > 0 else 'cancelled'
+    elif refunded >= base:
+        status, amount = 'cancelled', 0
     elif not incidents and session['end_reason'] in ('failure', 'admin', 'no_show'):
         status = 'held'
     elif not payment:
@@ -39,10 +71,11 @@ def refresh(conn, reservation_id) -> None:
         status = 'eligible'
         amounts = [i['owner_approved_cents'] for i in incidents if i['owner_approved_cents'] is not None]
         if amounts:
-            amount = min(amounts)
+            amount = min(amount, *amounts)
         if not amount:
             status = 'cancelled'
     if previous and previous['status'] == status and previous['owner_cents'] == amount:
+        owner_payouts.cancel_stale(conn, settlement_id=previous['id'])
         return
     row = one(conn, '''
         insert into owner_settlements(session_id, reservation_id, owner_user_id, base_cents,
@@ -56,3 +89,4 @@ def refresh(conn, reservation_id) -> None:
                 details={'reservation_id': str(reservation_id), 'session_id': str(session['id']),
                          'from': previous['status'] if previous else None, 'to': status,
                          'owner_cents': amount})
+    owner_payouts.cancel_stale(conn, settlement_id=row['id'])
