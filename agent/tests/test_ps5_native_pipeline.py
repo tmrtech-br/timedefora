@@ -10,6 +10,12 @@ from remoteplay.psn import connection as c
 
 @pytest.fixture
 def pipeline(monkeypatch):
+    # A descoberta de redes agora é uma dependência externa do pipeline PS5.
+    @asynccontextmanager
+    async def networks(**kwargs):
+        yield [(Obj(nat_kind='stable'), ())]
+    monkeypatch.setattr('remoteplay.psn.network.open_networks', networks)
+    monkeypatch.setattr('remoteplay.psn.network.firewall_diagnostic', lambda: 'Firewall sintético.')
     calls = []
     peer = Obj(duid='ab'*32, session=Obj(account_id='42'), data1=b'', data2=b'')
     req = {'reqId':1, 'connRequest': {'candidate':[{'type':'LOCAL','addr':'192.0.2.10','port':1000}]}}

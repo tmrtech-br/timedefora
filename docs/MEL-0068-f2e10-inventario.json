@@ -19,6 +19,7 @@
     "agent/remoteplay/psn/media.py",
     "agent/remoteplay/psn/native.py",
     "agent/remoteplay/psn/negotiation.py",
+    "agent/remoteplay/psn/network.py",
     "agent/remoteplay/psn/oauth.py",
     "agent/remoteplay/psn/play_session.py",
     "agent/remoteplay/psn/private_logs.py",
