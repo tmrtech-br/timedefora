@@ -97,13 +97,23 @@ export default function ConsoleProfileReviews() {
       if (mounted.current) setBusy(false);
     }
   }
-  return <section className="card stack" aria-label="Fila de perfis do console" style={{ minWidth: 0 }}>
-    <h2>Perfis para aprovação</h2>
-    <div><button className="btn" disabled={busy} onClick={() => void load()}>Recarregar fila de perfis</button></div>
+  return <section className={`card stack ${styles.panel}`} aria-label="Fila de perfis do console">
+    <div className="spread">
+      <h2 style={{ margin: 0 }}>Perfis para aprovação</h2>
+      <button
+        type="button"
+        className="btn"
+        disabled={busy}
+        onClick={() => void load()}
+        style={{ height: 'auto', minHeight: 38, paddingBlock: 6 }}
+      >
+        Recarregar fila de perfis
+      </button>
+    </div>
     {busy && <Loading label="Carregando perfis…" />}
     {error && <Alert inline kind="error">{error}</Alert>}
-    {entries === null && !busy && !error && <p className="small muted">Carregue a fila para conferir as propostas de perfil.</p>}
-    {entries?.length === 0 && !error && <p role="status">Nenhum perfil aguardando aprovação.</p>}
+    {entries === null && !busy && !error && <p className="small muted" style={{ margin: 0 }}>Carregue a fila para conferir as propostas de perfil.</p>}
+    {entries?.length === 0 && !error && <p role="status" style={{ margin: 0 }}>Nenhum perfil aguardando aprovação.</p>}
     {entries?.map((entry) => <ProfileReview key={`${entry.id}:${entry.data.version}`} entry={entry} onDone={load} />)}
   </section>;
 }
