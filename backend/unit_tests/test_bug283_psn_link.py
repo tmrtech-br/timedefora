@@ -89,3 +89,31 @@ def test_login_transport_preserves_actionable_account_error(monkeypatch, contain
         psn_accounts._send_agent(('https://agent.invalid', 'ficticio'), '/login/finish', {})
     expected = 'Verifique a conta PSN no ConsoleAgent antes de refazer o vínculo.' if contains_html else message
     assert (error.value.status, error.value.code, error.value.message) == (422, 'psn_account_error', expected)
+
+
+@pytest.mark.parametrize('agent_status', [401, 403, 404])
+@pytest.mark.parametrize('operation', ['start', 'finish'])
+def test_login_agent_rejection_does_not_change_browser_session(monkeypatch, agent_status, operation):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.main import app_error
+
+    app = FastAPI()
+    app.include_router(psn_accounts.router)
+    app.add_exception_handler(AppError, app_error)
+    app.dependency_overrides[psn_accounts.ADMIN] = lambda: object()
+    monkeypatch.setattr(psn_accounts, '_ready_account', lambda *args: (
+        {'label': 'teste'}, ('https://agent.invalid', 'ficticio')))
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        agent_status, json={'code': 'agent_error', 'message': 'detalhe interno'}))
+    real_client = httpx.Client
+    client = TestClient(app)
+    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    body = {'redirect_url': f'{psn_oauth.REDIRECT}?code=ficticio'} if operation == 'finish' else {}
+
+    with client:
+        response = client.post(f'/admin/psn-accounts/{uuid4()}/login/{operation}', json=body)
+
+    assert response.status_code == 422
+    assert response.json()['code'] == 'psn_login_failed'
+    assert 'detalhe interno' not in response.text

@@ -138,8 +138,8 @@ def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = Non
                 if isinstance(message, str) and 0 < len(message) <= 500 and '<' not in message and '>' not in message:
                     raise unprocessable('psn_account_error', message)
                 raise unprocessable('psn_account_error', 'Verifique a conta PSN no ConsoleAgent antes de refazer o vínculo.')
-            raise AppError(response.status_code, 'psn_login_failed',
-                           'O ConsoleAgent recusou o vínculo. Verifique a conta PSN e inicie o login novamente.')
+            raise unprocessable('psn_login_failed',
+                                'O ConsoleAgent recusou o vínculo. Verifique a conta PSN e inicie o login novamente.')
         message = str(data.get('message') or 'Ocorreu uma falha no agente.')[0:500]
         raise AppError(response.status_code if 400 <= response.status_code < 500 else 502,
                        str(data.get('code') or 'agent_error')[:80], message)
