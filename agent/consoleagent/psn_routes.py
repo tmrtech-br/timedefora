@@ -88,8 +88,10 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
             return failure
         try:
             vault().upsert(account_id, body.label)
-        except (AccountError, RuntimeError) as e:
-            return error(503, 'vault_error', str(e))
+        except AccountError as exc:
+            return error(422, 'psn_account_error', str(exc))
+        except RuntimeError:
+            return error(503, 'psn_unavailable', str(OAuthUnavailable()))
         pending[account_id] = time.monotonic() + 600
         return {'ok': True, 'login_url': login_url(), 'message': 'Abra a página Sony e cole a URL final no painel em até 10 minutos.'}
 
@@ -117,7 +119,9 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
             return error(422, 'psn_token_expired', str(exc))
         except OAuthError as exc:
             return error(422, 'psn_login_failed', str(exc))
-        except (AccountError, RuntimeError):
+        except AccountError as exc:
+            return error(422, 'psn_account_error', str(exc))
+        except RuntimeError:
             return error(503, 'psn_unavailable', str(OAuthUnavailable()))
 
     @router.post('/{account_id}/test')

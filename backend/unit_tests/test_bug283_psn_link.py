@@ -75,3 +75,17 @@ def test_retry_after_also_accepts_http_date(monkeypatch):
     monkeypatch.setattr(psn_oauth.time, 'time', lambda: 60)
     response = httpx.Response(429, headers={'Retry-After': 'Thu, 01 Jan 1970 00:03:00 GMT'})
     assert psn_oauth.rate_limited(response).extra['retry_after'] == 120
+
+
+@pytest.mark.parametrize('contains_html', [False, True])
+def test_login_transport_preserves_actionable_account_error(monkeypatch, contains_html):
+    message = 'Conta PSN não encontrada no agente. Inicie o vínculo novamente.'
+    agent_message = f'<html>{message}</html>' if contains_html else message
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        422, json={'code': 'psn_account_error', 'message': agent_message}))
+    real_client = httpx.Client
+    monkeypatch.setattr(psn_accounts.httpx, 'Client', lambda **kw: real_client(transport=transport, **kw))
+    with pytest.raises(AppError) as error:
+        psn_accounts._send_agent(('https://agent.invalid', 'ficticio'), '/login/finish', {})
+    expected = 'Verifique a conta PSN no ConsoleAgent antes de refazer o vínculo.' if contains_html else message
+    assert (error.value.status, error.value.code, error.value.message) == (422, 'psn_account_error', expected)

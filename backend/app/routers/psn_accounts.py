@@ -133,7 +133,13 @@ def _send_agent(target: tuple[str, str], suffix: str, payload: dict | None = Non
                 raise unprocessable('psn_token_expired', 'A autorização expirou ou já foi usada. Inicie o login Sony novamente.')
             if response.status_code == 422 and code == 'psn_login_failed':
                 raise unprocessable('psn_login_failed', 'Não foi possível concluir. Confira a URL de retorno da Sony e tente novamente.')
-            raise psn_oauth.unavailable()
+            if response.status_code == 422 and code == 'psn_account_error':
+                message = data.get('message')
+                if isinstance(message, str) and 0 < len(message) <= 500 and '<' not in message and '>' not in message:
+                    raise unprocessable('psn_account_error', message)
+                raise unprocessable('psn_account_error', 'Verifique a conta PSN no ConsoleAgent antes de refazer o vínculo.')
+            raise AppError(response.status_code, 'psn_login_failed',
+                           'O ConsoleAgent recusou o vínculo. Verifique a conta PSN e inicie o login novamente.')
         message = str(data.get('message') or 'Ocorreu uma falha no agente.')[0:500]
         raise AppError(response.status_code if 400 <= response.status_code < 500 else 502,
                        str(data.get('code') or 'agent_error')[:80], message)

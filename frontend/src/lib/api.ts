@@ -32,7 +32,7 @@ const psnRateLimited = () => new ApiError(429, {
   detail: 'Muitas tentativas. Aguarde e tente novamente.',
 });
 // O servidor continua sendo a autoridade para limitar tentativas.
-let psnRetryAt = 0;
+const psnRetryAt = new Map<string, number>();
 
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -44,24 +44,30 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   }
   const method = (init.method || 'GET').toUpperCase();
   if (method !== 'GET') headers.set('X-CSRF-Token', csrfToken());
-  const psnLink = /^\/(?:admin|owner)\/psn-accounts\/[^/]+\/(?:app-link\/|login\/(?:start|finish)$)/.test(path);
-  if (psnLink && Date.now() < psnRetryAt) throw psnRateLimited();
-  const timeout = psnLink ? AbortSignal.timeout(85_000) : undefined;
+  const pathname = path.split('?', 1)[0];
+  const psnOperation = /^\/(?:admin|owner)\/psn-accounts\/[^/]+\/(?:app-link\/[^/]+|login\/(?:start|finish))$/.test(pathname)
+    ? `${method} ${pathname}` : null;
+  if (psnOperation) {
+    if (Date.now() < (psnRetryAt.get(psnOperation) ?? 0)) throw psnRateLimited();
+    psnRetryAt.delete(psnOperation);
+  }
+  const timeout = psnOperation ? AbortSignal.timeout(85_000) : undefined;
   const signal = timeout && init.signal ? AbortSignal.any([timeout, init.signal]) : timeout ?? init.signal;
   let res: Response;
   try {
     res = await fetch(`/api${path}`, { ...init, method, headers, body, signal, credentials: 'same-origin', cache: 'no-store' });
   } catch {
-    if (psnLink) throw psnTemporaryFailure();
+    if (psnOperation) throw psnTemporaryFailure();
     throw new ApiError(0, { detail: 'Sem conexão com o servidor. Verifique sua internet.', code: 'network' });
   }
-  if (psnLink) {
+  if (psnOperation) {
     if (res.status === 429) {
       const retryAfter = res.headers.get('Retry-After')?.trim();
       const now = Date.now();
       const retryAt = retryAfter && /^\d+$/.test(retryAfter)
         ? now + Number(retryAfter) * 1_000 : Date.parse(retryAfter ?? '');
-      psnRetryAt = Number.isFinite(retryAt) && retryAt > now ? retryAt : now + 60_000;
+      const until = Number.isFinite(retryAt) && retryAt > now ? retryAt : now + 60_000;
+      psnRetryAt.set(psnOperation, Math.max(until, psnRetryAt.get(psnOperation) ?? 0));
       throw psnRateLimited();
     }
     const contentType = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();

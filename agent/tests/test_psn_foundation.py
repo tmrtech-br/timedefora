@@ -308,6 +308,40 @@ async def test_login_flow_returns_only_public_metadata(tmp_path, monkeypatch, ex
 
 
 @pytest.mark.asyncio
+async def test_account_error_preserves_its_actionable_message(tmp_path, monkeypatch):
+    from consoleagent import psn_routes
+
+    message = 'Conta PSN não encontrada no agente. Inicie o vínculo novamente.'
+    upsert = PsnAccountStore.upsert
+
+    def reject_linked_write(store, record_id, label, **updates):
+        if updates.get('status') == 'linked':
+            raise AccountError(message)
+        return upsert(store, record_id, label, **updates)
+
+    async def fake_token(client, **kwargs):
+        return {'access_token': 'synthetic'}
+
+    async def fake_info(client, token):
+        return {'account_id': '123'}
+
+    monkeypatch.setattr(PsnAccountStore, 'upsert', reject_linked_write)
+    monkeypatch.setattr(psn_routes, 'request_token', fake_token)
+    monkeypatch.setattr(psn_routes, 'account_info', fake_info)
+    app = FastAPI()
+    app.include_router(create_psn_router('synthetic', tmp_path / 'vault', TestCipher()))
+    headers = {'Authorization': 'Bearer synthetic'}
+    base = '/v1/psn/accounts/a/login'
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        assert (await client.post(base + '/start', headers=headers, json={'label': 'teste'})).is_success
+        response = await client.post(base + '/finish', headers=headers, json={
+            'label': 'teste', 'redirect_url': REDIRECT + '?code=ficticio',
+        })
+    assert response.status_code == 422
+    assert response.json() == {'code': 'psn_account_error', 'message': message}
+
+
+@pytest.mark.asyncio
 async def test_login_finish_returns_safe_json_for_sony_html(tmp_path, monkeypatch):
     from consoleagent import psn_routes
 
