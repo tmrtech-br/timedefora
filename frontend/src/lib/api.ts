@@ -1,11 +1,23 @@
 // Cliente HTTP: sempre via /api (mesma origem), envia cookie de sessão e o header CSRF (double-submit).
 export const SERVICE_UNAVAILABLE_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente em instantes.';
+export const PAYLOAD_TOO_LARGE_MESSAGE = 'O arquivo ou conteúdo enviado excede o tamanho máximo permitido.';
+export const AVATAR_PAYLOAD_TOO_LARGE_MESSAGE = 'A imagem tem mais de 2 MB. Escolha uma imagem menor.';
 
 const HTML_START_RE = /^\s*(?:<!doctype\b|<\?xml\b|<!--|<\/?(?:html|head|body|title|meta|link|style|script|div|section|main|header|footer|h[1-6]|p|pre|table|iframe|svg)\b)/i;
 const HTML_ERROR_RE = /<!doctype\s+html\b|<\?xml\b|<\s*(?:html|head|body|title|meta|link|style|script|iframe)\b[^>]*>|<\/\s*(?:html|head|body|title|div|p|h[1-6]|span|section|main|pre|table|style|script)\s*>/i;
+const GATEWAY_PAYLOAD_TOO_LARGE_RE = /FUNCTION_PAYLOAD_TOO_LARGE|Request Entity Too Large|Payload Too Large/i;
+const GATEWAY_INTERNAL_ERROR_RE = /\b(?:FUNCTION_[A-Z0-9_]+|[a-z]{3}\d::[a-z0-9-]{5,})\b/i;
 
 export function looksLikeHtml(value: string): boolean {
   return HTML_START_RE.test(value) || HTML_ERROR_RE.test(value);
+}
+
+export function looksLikeGatewayPayloadTooLarge(value: string): boolean {
+  return GATEWAY_PAYLOAD_TOO_LARGE_RE.test(value);
+}
+
+export function looksLikeInternalGatewayError(value: string): boolean {
+  return GATEWAY_INTERNAL_ERROR_RE.test(value);
 }
 
 export function safeErrorMessage(error: unknown, fallback = SERVICE_UNAVAILABLE_MESSAGE): string {
@@ -16,7 +28,9 @@ export function safeErrorMessage(error: unknown, fallback = SERVICE_UNAVAILABLE_
       : '');
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
-  return looksLikeHtml(trimmed) ? SERVICE_UNAVAILABLE_MESSAGE : trimmed;
+  if (looksLikeGatewayPayloadTooLarge(trimmed)) return PAYLOAD_TOO_LARGE_MESSAGE;
+  if (looksLikeHtml(trimmed) || looksLikeInternalGatewayError(trimmed)) return SERVICE_UNAVAILABLE_MESSAGE;
+  return trimmed;
 }
 
 export class ApiError extends Error {
@@ -27,11 +41,15 @@ export class ApiError extends Error {
   constructor(status: number, body: Record<string, unknown>) {
     const rawDetail = typeof body.detail === 'string' ? body.detail.trim() : '';
     const detail = rawDetail
-      ? (looksLikeHtml(rawDetail) ? SERVICE_UNAVAILABLE_MESSAGE : rawDetail)
-      : (status >= 500 ? SERVICE_UNAVAILABLE_MESSAGE : 'Não foi possível concluir a operação.');
+      ? (looksLikeGatewayPayloadTooLarge(rawDetail)
+        ? PAYLOAD_TOO_LARGE_MESSAGE
+        : (looksLikeHtml(rawDetail) || looksLikeInternalGatewayError(rawDetail) ? SERVICE_UNAVAILABLE_MESSAGE : rawDetail))
+      : (status === 413
+        ? PAYLOAD_TOO_LARGE_MESSAGE
+        : (status >= 500 ? SERVICE_UNAVAILABLE_MESSAGE : 'Não foi possível concluir a operação.'));
     super(detail);
     this.status = status;
-    this.code = String(body.code || 'error');
+    this.code = String(body.code || (status === 413 ? 'payload_too_large' : 'error'));
     this.fields = (body.fields as Record<string, string>) || {};
     this.data = body;
   }
@@ -40,6 +58,11 @@ export class ApiError extends Error {
 const serviceUnavailable = (status: number) => new ApiError(status, {
   code: 'service_unavailable',
   detail: SERVICE_UNAVAILABLE_MESSAGE,
+});
+
+const payloadTooLarge = (status: number, pathname: string) => new ApiError(status, {
+  code: 'payload_too_large',
+  detail: pathname === '/me/avatar' ? AVATAR_PAYLOAD_TOO_LARGE_MESSAGE : PAYLOAD_TOO_LARGE_MESSAGE,
 });
 
 export function csrfToken(): string {
@@ -114,11 +137,15 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   const contentType = res.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
   const text = await res.text();
   if (contentType === 'text/html' || contentType === 'application/xhtml+xml') {
+    if (res.status === 413 || looksLikeGatewayPayloadTooLarge(text)) {
+      throw payloadTooLarge(413, pathname);
+    }
     throw serviceUnavailable(res.status);
   }
   const trimmed = text.trim();
   if (!trimmed) {
     if (!res.ok) {
+      if (res.status === 413) throw payloadTooLarge(413, pathname);
       if (res.status >= 500) throw serviceUnavailable(res.status);
       throw new ApiError(res.status, {});
     }
@@ -128,15 +155,25 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   try {
     parsed = JSON.parse(trimmed);
   } catch {
+    if (res.status === 413 || looksLikeGatewayPayloadTooLarge(trimmed)) {
+      throw payloadTooLarge(res.status === 200 ? 413 : res.status, pathname);
+    }
     throw serviceUnavailable(res.status);
   }
   if (!res.ok) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (res.status === 413) throw payloadTooLarge(413, pathname);
       throw serviceUnavailable(res.status);
     }
     const body = parsed as Record<string, unknown>;
     const detail = typeof body.detail === 'string' ? body.detail.trim() : '';
-    if ((res.status >= 500 && !detail) || (detail && looksLikeHtml(detail))) {
+    if (res.status === 413 && (!detail || looksLikeHtml(detail) || looksLikeGatewayPayloadTooLarge(detail) || looksLikeInternalGatewayError(detail))) {
+      throw payloadTooLarge(413, pathname);
+    }
+    if (detail && looksLikeGatewayPayloadTooLarge(detail)) {
+      throw payloadTooLarge(413, pathname);
+    }
+    if ((res.status >= 500 && !detail) || (detail && (looksLikeHtml(detail) || looksLikeInternalGatewayError(detail)))) {
       throw serviceUnavailable(res.status);
     }
     throw new ApiError(res.status, body);
