@@ -198,6 +198,9 @@ def test_progressive_profiles_structure_and_budget_fit_absolute_caps(profile: st
     assert budget["stop_criteria"]["db_deadlocks_max"] == 0
     assert budget["stop_criteria"]["rss_growth_per_window_mb"] > 0
     assert budget["stop_criteria"]["disk_free_min_gb"] > 0
+    assert budget["stop_criteria_role"] == "emergency_circuit_breaker"
+    assert budget["post_run_classifier_thresholds"]["memory_suspected_leak"]["exit_code"] == 1
+    assert budget["post_run_classifier_thresholds"]["profile_missing_telemetry_status"] == "INCONCLUSIVO"
 
 
 @pytest.mark.parametrize("profile", ["30m", "2h", "4h"])

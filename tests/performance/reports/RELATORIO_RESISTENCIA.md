@@ -25,13 +25,19 @@
 
 ---
 
-## 2. Orçamento Pré-Execução e Critérios de Parada Automática (`Early-Stop` / Fail-Closed)
+## 2. Orçamento Pré-Execução, Parada de Emergência vs Classificador Fino Pós-Execução
 
 Antes de iniciar qualquer tráfego, `run_soak.py` valida `PERF_QA_OPT_IN=1`, isolamento local loopback, processo alvo, `/health`, identidade do banco descartável e o orçamento explícito abaixo:
 
 - **Orçamento (`30m`):** `peak_vus = 15 / 20`, `total_duration_s = 1.860s / 1.860s`, `VU*s = 27.300 / 30.000`, `req_estimadas = 65.100 / 80.000`, `custo_máx = R$ 0,00`, `carga < limite estável medido (25 VUs)` = **`true`**.
 
-| Dimensão | Critério de Parada Automática (`early-stop` / fim de janela) | Medido na Janela `30m` | Status |
+> **Separação em duas camadas (Circuit Breaker vs Classificador Fino):**
+> 1. **Parada de emergência (`early-stop` intra-janela / fim de janela → `exit_code = 2`):** usa limiares propositalmente amplos (como `P95 > 250 ms` **e** `>= 2,5× W1`, onde uma baseline baixa de `~22 ms` pode subir `~11×` antes do corte de emergência, e `RSS +50 MB/janela`) exclusivamente para **abortar falhas catastróficas** sem falso-aborto por oscilação transitória. Esses cortes **não** são critérios de aprovação.
+> 2. **Classificador fino pós-execução (`analyze_soak_report` + `evaluate_suite_report` → `exit_code = 1`):** detecta degradação progressiva, vazamento suspeito/confirmado, falha de recuperação, integridade ou telemetria ausente (`INCONCLUSIVO` em perfis `--profile`), bloqueando aprovação com `exit_code != 0` mesmo quando nenhum circuit breaker de emergência disparou.
+
+### 2.1 Camada 1 — Critérios de Parada de Emergência (`Circuit Breaker` → `exit_code = 2`)
+
+| Dimensão | Critério de Parada de Emergência (`early-stop` / fim de janela) | Medido na Janela `30m` | Status |
 |---|---|---|---|
 | **Taxa de erro inesperado** | `> 1,0%` ou `HTTP 5xx > 5` por janela | `0,0%` (`0` erros, `0` HTTP 5xx em `55.038` reqs) | OK |
 | **Degradação P95 / P99** | `P95 > 5.000 ms` ou `>= 2,5× W1` (piso `250 ms`); `P99 > 5.000 ms` ou `>= 3,0× W1` (piso `600 ms`) | P95 máx `23,05 ms` (`0,999× W1`); P99 máx `64,56 ms` (`1,02× W1`) | OK |
@@ -41,6 +47,17 @@ Antes de iniciar qualquer tráfego, `run_soak.py` valida `PERF_QA_OPT_IN=1`, iso
 | **Requisições Penduradas** | `max_ms > 10.000 ms`, `in_flight_max_age > 10.000 ms`, `timeouts >= 3` ou acúmulo crescente de `in_flight` (`WATCH` se `max_ms > 1.500 ms`) | `timeouts = 0`, `in_flight_avg = 0,65–0,68` estável (`pico 10–11`); outliers `max_ms` de `1,83–2,11 s` documentados na Seção 3.3 | WATCH *(sem travamento crítico)* |
 | **Disco e Logs** | Disco `> 92%`, espaço livre `< 2,0 GB`, logs/pgdata `> 200 MB/janela` ou `> 500 MB` total | Disco `13,8%` (`715,16 GB` livres), crescimento total `api.log + pgdata = +1,968 MB` | OK |
 | **Pressão Host CPU / RAM** | CPU média `> 88%`, CPU pico `> 95%` (3 amostras live), RAM pico `> 92%` (3 amostras live) | CPU média `12,27–12,90%` (pico `56,9%`), RAM host `59,4–62,4%` | OK |
+
+### 2.2 Camada 2 — Critérios do Classificador Fino Pós-Execução (`exit_code = 1` em falha/inconclusivo)
+
+| Dimensão | Observação (`WATCH` / `DRIFT_WATCH`, `exit_code = 0`) | Falha / Reprovação (`exit_code = 1`, fail-closed) |
+|---|---|---|
+| **Memória (RSS / Private)** | `Δ >= +5 MB` ou (`slope >= 0,5 MB/janela` e `Δ >= +3 MB`) | `SUSPECTED_LEAK` (`slope >= 2 MB/janela` e `Δ >= 15 MB`) → `DEGRADACAO_DETECTADA`; `CONFIRMED_LEAK` (`slope >= 5 MB/janela`, `Δ >= 30 MB` ou `+25%`, monotonicidade `>= 75%`) → `VAZAMENTO_CONFIRMADO` |
+| **Latência e Vazão** | `P95 >= 1,25× W1` e `+30 ms`, ou `P99 >= 1,5× W1` e `+100 ms` | `DEGRADED`: `P95 > 500 ms`, `P99 > 1.000 ms`, `P95 >= 1,5× W1` com `P95 > 150 ms` e `slope > 0`, ou queda de `RPS <= -20%` |
+| **Requisições Penduradas** | `max_ms > 1.500 ms` ou `timeouts > 0` | `DEGRADED`: `max_ms > 10.000 ms`, `in_flight_max_age > 10.000 ms`, `timeouts >= 3`, `in_flight_end > 0` ou `in_flight_avg` crescente (`>= 2×` e `+2` em `>= 75%` das transições) |
+| **DB / Handles / Loop / Disco** | `CLOSE_WAIT > 0`, `handles Δ >= 50`, `lag P95 > 50 ms`, `logs > 50 MB` | `SUSPECTED_LEAK` / `CONFIRMED_LEAK` DB ou handles, `loop DEGRADED`, `disk EXCESSIVE_GROWTH` |
+| **Recuperação e Integridade** | — | `recovery FAILED` (`P95 > 500 ms`, `P99 > 1.000 ms`, erro `> 0,1%`, `idle_in_tx > 0` ou `RSS Δ > +15 MB`) ou `integrity FAILED` → `DEGRADACAO_DETECTADA` |
+| **Telemetria em `--profile`** | — | Qualquer `mem`/`db`/`res`/`recovery`/`integrity` como `NOT_MEASURED` ou `NOT_EXECUTED` → `INCONCLUSIVO` (`status = inconclusive`, `exit_code = 1`) |
 
 ---
 

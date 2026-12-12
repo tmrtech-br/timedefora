@@ -161,6 +161,7 @@ def build_soak_budget(
             "max_cost_brl_limit": float(cfg.max_cost_brl_limit),
             "app_pool_size": app_pool_size,
         },
+        "stop_criteria_role": "emergency_circuit_breaker",
         "stop_criteria": {
             "unexpected_error_rate_pct": round(float(cfg.soak_stop_unexpected_error_rate) * 100.0, 3),
             "http_5xx_per_window_max": int(cfg.soak_stop_http_5xx_per_window),
@@ -190,6 +191,30 @@ def build_soak_budget(
             "host_cpu_avg_pct_max": float(cfg.soak_stop_host_cpu_avg_pct),
             "host_cpu_peak_pct_max": float(cfg.stop_cpu_pct),
             "host_ram_peak_pct_max": float(cfg.stop_ram_pct),
+        },
+        "post_run_classifier_thresholds": {
+            "role": "fine_degradation_and_leak_classifier_fail_closed",
+            "memory_watch_delta_mb": 5.0,
+            "memory_suspected_leak": {"slope_mb_per_window_min": 2.0, "delta_mb_min": 15.0, "exit_code": 1},
+            "memory_confirmed_leak": {
+                "slope_mb_per_window_min": 5.0,
+                "delta_mb_min": 30.0,
+                "monotonic_ratio_min": 0.75,
+                "exit_code": 1,
+            },
+            "latency_drift_watch": {"p95_ratio_min": 1.25, "p95_delta_ms_min": 30.0},
+            "latency_degraded": {
+                "target_p95_ms": float(cfg.target_api_p95_ms),
+                "target_p99_ms": float(cfg.target_api_p99_ms),
+                "p95_ratio_min": 1.5,
+                "p95_floor_ms": 150.0,
+                "rps_drop_pct_max": -20.0,
+                "exit_code": 1,
+            },
+            "hung_request_watch_max_ms": float(cfg.soak_watch_max_request_ms),
+            "hung_request_degraded_max_ms": float(cfg.soak_stop_max_request_ms),
+            "profile_missing_telemetry_status": "INCONCLUSIVO",
+            "profile_missing_telemetry_exit_code": 1,
         },
     }
 

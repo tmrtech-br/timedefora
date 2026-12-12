@@ -70,7 +70,8 @@ class PerfConfig:
     stop_ram_pct: float = 92.0
     stop_p95_ms: float = 5000.0
 
-    # Soak-specific early-stop thresholds (fail-closed during prolonged runs)
+    # Soak-specific EMERGENCY circuit-breaker thresholds (intra-window / window-boundary abort -> exit_code=2).
+    # Fine-grained degradation & leak detection is enforced post-run by analyze_soak_report + evaluate_suite_report (exit_code=1).
     soak_stop_unexpected_error_rate: float = 0.01  # 1.0% unexpected errors in soak
     soak_stop_http_5xx_per_window: int = 5
     soak_stop_p95_degradation_ratio: float = 2.5  # vs baseline window (when p95 > floor)
