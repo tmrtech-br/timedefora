@@ -588,8 +588,8 @@ def summarize_session(c: SessionCounters) -> dict[str, Any]:
     eff_s = max(float(c.effective_duration_s), 1e-6)
     budget_ms = frame_budget_ms(c.target_fps)
 
-    # Enforce monotonic pipeline consistency for transport/rx loss accounting
-    frames_received = min(c.frames_received, c.frames_sent)
+    # Preserve raw frames_received (never clamp to frames_sent) so rx > sent anomalies surface to the validator.
+    frames_received = c.frames_received
     frames_dropped_rx = max(0, c.frames_sent - frames_received)
     total_drops = (
         c.frames_dropped_pacer
@@ -862,10 +862,22 @@ def validate_benchmark_report(report: dict[str, Any]) -> list[str]:
                 encoded = int(fr.get("encoded", -1))
                 sent = int(fr.get("sent", -1))
                 received = int(fr.get("received", -1))
-                if not (0 <= received <= sent <= encoded <= produced):
+                if received > sent:
+                    violations.append(
+                        f"Patamar {n}s rep {rep_idx} sess {s_idx}: anomalia de contagem received > sent "
+                        f"(received={received}, sent={sent})."
+                    )
+                if not (0 <= sent <= encoded <= produced) or received < 0:
                     violations.append(
                         f"Patamar {n}s rep {rep_idx} sess {s_idx}: invariante de estágios violada "
                         f"(produced={produced}, encoded={encoded}, sent={sent}, received={received})."
+                    )
+                e2e_info = sess.get("e2e_latency") if isinstance(sess.get("e2e_latency"), dict) else {}
+                rx_match_mode = e2e_info.get("rx_match_mode", sess.get("rx_match_mode"))
+                if rx_match_mode == "window_fallback":
+                    violations.append(
+                        f"Patamar {n}s rep {rep_idx} sess {s_idx}: rx_match_mode='window_fallback' "
+                        f"(contagem heurística por janela não garante alinhamento exato de PTS)."
                     )
                 for fps_key in ("produced_fps", "encoded_fps", "sent_fps", "received_fps"):
                     val = float(th.get(fps_key, -1.0))
