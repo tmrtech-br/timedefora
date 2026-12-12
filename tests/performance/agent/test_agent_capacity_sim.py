@@ -994,6 +994,55 @@ def _validate_cli_safety(args: argparse.Namespace, cfg: PerfConfig) -> list[int]
     return fps_values
 
 
+def _determine_exit_code(profile_reports: dict[str, dict[str, Any]]) -> tuple[int, list[str]]:
+    """Fail-closed exit code evaluation: never return 0 on BLOCKED, DEGRADED_FALLBACK, FAIL or violations.
+
+    Exit codes follow tests/performance conventions:
+    - 0: all executed profiles COMPLETED with zero methodology_violations.
+    - 1: methodology_violations non-empty, FAIL/FAILED, DEGRADED_FALLBACK, or unexpected status.
+    - 2: at least one profile BLOCKED (and no higher-severity failure).
+    """
+    if not profile_reports:
+        return 1, ["Nenhum perfil de benchmark foi executado."]
+
+    has_failure = False
+    has_blocked = False
+    reasons: list[str] = []
+
+    for pid, rep in profile_reports.items():
+        if not isinstance(rep, dict):
+            has_failure = True
+            reasons.append(f"{pid}: relatório inválido.")
+            continue
+        status = str(rep.get("status") or "").strip().upper()
+        violations = rep.get("methodology_violations") or []
+        if violations:
+            has_failure = True
+            reasons.append(f"{pid}: {len(violations)} violação(ões) metodológica(s)")
+        if status in ("FAIL", "FAILED", "DEGRADED_FALLBACK", "ERROR"):
+            has_failure = True
+            reasons.append(f"{pid}: status={status}")
+        elif status == "BLOCKED":
+            has_blocked = True
+            reasons.append(f"{pid}: status=BLOCKED ({rep.get('blocked_reason') or 'indisponível'})")
+        elif status != "COMPLETED":
+            has_failure = True
+            reasons.append(f"{pid}: status inesperado={status!r}")
+
+        for lvl in rep.get("levels") or []:
+            enc_st = str(lvl.get("encoder_status") or "").strip().upper()
+            if enc_st in ("FALLBACK_TO_SOFTWARE", "BLOCKED_UNAVAILABLE", "FAIL", "FAILED"):
+                has_failure = True
+                reasons.append(f"{pid}: patamar {lvl.get('n_sessions')}s encoder_status={enc_st}")
+                break
+
+    if has_failure:
+        return 1, reasons
+    if has_blocked:
+        return 2, reasons
+    return 0, []
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Simulated PS5 ConsoleAgent Capacity Benchmark (Card #264 corrected methodology)"
@@ -1112,7 +1161,13 @@ def main() -> int:
             json.dumps(comparison, indent=2), encoding="utf-8"
         )
 
-    return 0
+    exit_code, reasons = _determine_exit_code(profile_reports)
+    if exit_code != 0:
+        print(
+            f"[AGENT-SIM] Encerrando com exit={exit_code} (fail-closed): {'; '.join(reasons)}",
+            file=sys.stderr,
+        )
+    return exit_code
 
 
 if __name__ == "__main__":
