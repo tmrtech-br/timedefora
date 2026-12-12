@@ -1,0 +1,134 @@
+"""BUG-287: SQL real e concorrência em PostgreSQL exclusivamente descartável."""
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from app.services import owner_payouts, owner_settlements, payments
+from app.core.errors import AppError
+from test_payment_lock_order_postgres import postgres, wait_for_lock, surface_deadlock
+
+
+@pytest.fixture
+def financial(postgres, monkeypatch):
+    monitor, transaction = postgres
+    monitor.execute('''
+        alter table game_sessions add column id uuid, add column ended_at timestamptz,
+            add column end_reason text;
+        create table service_incidents (reservation_id uuid, resolved_at timestamptz,
+            owner_fault text, owner_approved_cents integer);
+        create table owner_settlements (id uuid primary key default gen_random_uuid(),
+            session_id uuid, reservation_id uuid unique, owner_user_id uuid,
+            base_cents integer, owner_share_bps integer, owner_cents integer,
+            status text, updated_at timestamptz);
+        create table owner_payouts (id uuid primary key, settlement_id uuid unique,
+            owner_user_id uuid, amount_cents integer check (amount_cents>0), status text,
+            scheduled_for timestamptz, updated_at timestamptz, last_error text,
+            proof_url text, notes text);
+        create table owner_payout_destinations (user_id uuid);
+    ''')
+    rid, pid, sid, stid, poid, uid = [uuid4() for _ in range(6)]
+    monitor.execute('''insert into reservations
+        (id,user_id,status,code,owner_user_id,owner_share_bps,total_cents)
+        values (%s,%s,'completed','BUG287',%s,10000,2000)''', (rid, uid, uid))
+    monitor.execute('''insert into payments (id,reservation_id,user_id,status,amount_cents)
+        values (%s,%s,%s,'approved',2000)''', (pid, rid, uid))
+    monitor.execute("insert into game_sessions values (%s,'completed',%s,now(),'completed')", (rid, sid))
+    monitor.execute('''insert into owner_settlements
+        (id,session_id,reservation_id,owner_user_id,base_cents,owner_share_bps,owner_cents,status)
+        values (%s,%s,%s,%s,2000,10000,2000,'eligible')''', (stid, sid, rid, uid))
+    monitor.execute('''insert into owner_payouts
+        (id,settlement_id,owner_user_id,amount_cents,status,scheduled_for)
+        values (%s,%s,%s,2000,'scheduled',now())''', (poid, stid, uid))
+    audits = []
+    for module in (payments, owner_settlements, owner_payouts):
+        monkeypatch.setattr(module, 'audit_event', lambda conn, action, *a, **kw: audits.append((action, kw)))
+    monkeypatch.setattr(payments.notifications, 'notify', lambda *a, **kw: None)
+    monkeypatch.setattr(payments, 'insert', lambda *a, **kw: None)
+
+    def finish(conn, amount):
+        reservation = conn.execute('select * from reservations where id=%s for update', (rid,)).fetchone()
+        payment = conn.execute('select * from payments where id=%s for update', (pid,)).fetchone()
+        rf = conn.execute('''insert into refunds (id,payment_id,status,amount_cents,reason)
+            values (%s,%s,'processing',%s,'BUG287') returning *''', (uuid4(), pid, amount)).fetchone()
+        payments._finish_refund(conn, reservation, payment, rf, 'simulated')
+
+    return SimpleNamespace(monitor=monitor, transaction=transaction, finish=finish,
+                           rid=rid, pid=pid, stid=stid, poid=poid, uid=uid, audits=audits)
+
+
+@pytest.mark.parametrize('last_amount,expected,status', [(700, 1000, 'eligible'), (1700, 0, 'cancelled')])
+def test_multiple_refunds_reconcile_atomically(financial, last_amount, expected, status):
+    f = financial
+    # Estornos não concluídos não reduzem a apuração.
+    f.monitor.execute('''insert into refunds (id,payment_id,status,amount_cents)
+        values (%s,%s,'failed',999),(%s,%s,'requested',888)''', (uuid4(), f.pid, uuid4(), f.pid))
+    with f.transaction() as conn:
+        f.finish(conn, 300)
+    with f.transaction() as conn:
+        f.finish(conn, last_amount)
+    st = f.monitor.execute('select * from owner_settlements').fetchone()
+    po = f.monitor.execute('select * from owner_payouts').fetchone()
+    assert (st['owner_cents'], st['status'], st['base_cents']) == (expected, status, 2000)
+    assert (po['amount_cents'], po['status']) == ((expected, 'scheduled') if expected else (1700, 'cancelled'))
+    assert any(action == ('owner.payout_adjusted' if expected else 'owner.payout_cancelled') for action, _ in f.audits)
+    count = len(f.audits)
+    with f.transaction() as conn:
+        owner_settlements.refresh(conn, f.rid)
+    assert len(f.audits) == count
+    if not expected:
+        with pytest.raises(AppError) as error:
+            with f.transaction() as conn:
+                owner_payouts.mark_paid(conn, f.poid, f.uid, None, 'não pagar')
+        assert error.value.code == 'payout_cancelled'
+
+
+def test_refund_preserves_already_paid_settlement(financial):
+    f = financial
+    f.monitor.execute("update owner_settlements set status='paid'")
+    f.monitor.execute("update owner_payouts set status='paid'")
+    with f.transaction() as conn:
+        f.finish(conn, 2000)
+    assert f.monitor.execute('select status,owner_cents from owner_settlements').fetchone() == {
+        'status': 'paid', 'owner_cents': 2000}
+    assert f.monitor.execute('select status,amount_cents from owner_payouts').fetchone() == {
+        'status': 'paid', 'amount_cents': 2000}
+    assert not any(action.startswith('owner.') for action, _ in f.audits)
+
+
+def test_refund_serializes_manual_payment_and_uses_new_amount(financial, monkeypatch):
+    f = financial
+    locked, resume = Event(), Event()
+    waiter, paid_amounts = [], []
+
+    def settle(conn, payout, *args):
+        paid_amounts.append(payout['amount_cents'])
+        conn.execute("update owner_payouts set status='paid' where id=%s", (payout['id'],))
+        conn.execute("update owner_settlements set status='paid' where id=%s", (payout['settlement_id'],))
+
+    monkeypatch.setattr(owner_payouts, '_settle', settle)
+
+    def refund():
+        with f.transaction() as conn:
+            f.finish(conn, 1000)
+            locked.set()
+            assert resume.wait(5)
+
+    def pay():
+        with f.transaction() as conn:
+            waiter.append(conn.info.backend_pid)
+            return owner_payouts.mark_paid(conn, f.poid, f.uid, None, 'teste')
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        refunded = pool.submit(refund)
+        try:
+            assert locked.wait(5)
+            paid = pool.submit(pay)
+            wait_for_lock(f.monitor, waiter)
+        finally:
+            resume.set()
+        surface_deadlock(refunded, paid)
+        assert paid.result()['status'] == 'paid'
+    assert paid_amounts == [1000]

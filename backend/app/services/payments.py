@@ -285,6 +285,7 @@ def _finish_refund(conn, reservation, p, rf, pid):
                                         'source': 'admin' if by_user else 'worker', 'details': Jsonb({'refund_id': str(rf['id'])})})
     if reservation['status'] == 'needs_resolution' and amount_cents + done == p['amount_cents']:
         conn.execute("update reservations set status='refunded' where id=%s", (reservation['id'],))
+    owner_settlements.refresh(conn, reservation['id'])
     notifications.notify(conn, str(p['user_id']), 'refund_completed', {'valor': timeutil.money(amount_cents), 'codigo': reservation['code']},
                          dedupe=f"refund_completed:{rf['id']}", link='/pagamentos')
     audit_event(conn, 'refund.completed', 'refunds', rf['id'], reason=reason)

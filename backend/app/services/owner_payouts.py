@@ -79,7 +79,7 @@ def schedule_due(conn, n=None) -> int:
     return len(rows)
 
 
-def cancel_stale(conn, n=None) -> int:
+def cancel_stale(conn, n=None, *, settlement_id=None) -> int:
     """AUD-0003: mantém o repasse ainda não pago igual à apuração atual.
     - apuração não elegível (estorno, incidente, retida): cancela o repasse;
     - apuração elegível com outro valor: ajusta o valor do repasse;
@@ -90,9 +90,10 @@ def cancel_stale(conn, n=None) -> int:
         update owner_payouts p set status='cancelled', updated_at=%s,
                last_error='Apuração alterada depois do agendamento; repasse cancelado.'
         from owner_settlements st
-        where st.id=p.settlement_id and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
+        where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
+          and p.status in ('scheduled','waiting_destination','awaiting_manual','failed')
           and (st.status<>'eligible' or st.owner_cents<=0)
-        returning p.id, p.amount_cents, p.settlement_id""", (n,)).fetchall()
+        returning p.id, p.amount_cents, p.settlement_id""", (n, settlement_id, settlement_id)).fetchall()
     for r in cancelled:
         audit_event(conn, 'owner.payout_cancelled', 'owner_payouts', r['id'],
                     details={'amount_cents': r['amount_cents'], 'settlement_id': str(r['settlement_id'])})
@@ -105,10 +106,11 @@ def cancel_stale(conn, n=None) -> int:
                scheduled_for=case when p.status='cancelled' then %s else p.scheduled_for end,
                last_error=null
         from owner_settlements st
-        where st.id=p.settlement_id and st.status='eligible' and st.owner_cents>0
+        where st.id=p.settlement_id and (%s::uuid is null or st.id=%s)
+          and st.status='eligible' and st.owner_cents>0
           and p.status in ('scheduled','waiting_destination','awaiting_manual','failed','cancelled')
           and (p.amount_cents<>st.owner_cents or p.status='cancelled')
-        returning p.id, p.amount_cents, p.status""", (n, n)).fetchall()
+        returning p.id, p.amount_cents, p.status""", (n, n, settlement_id, settlement_id)).fetchall()
     for r in adjusted:
         audit_event(conn, 'owner.payout_adjusted', 'owner_payouts', r['id'],
                     details={'amount_cents': r['amount_cents'], 'status': r['status']})
@@ -126,6 +128,13 @@ def dispatch(conn, n=None) -> int:
                         (n,)).fetchall()
     prov = provider(conn)
     for p in rows:
+        # Uma conciliação iniciada antes do commit do estorno pode ter lido
+        # a apuração antiga. Revalida sob os dois locks antes de chamar o banco.
+        st = conn.execute('select status, owner_cents from owner_settlements where id=%s for update',
+                          (p['settlement_id'],)).fetchone()
+        if not st or st['status'] != 'eligible' or st['owner_cents'] != p['amount_cents']:
+            cancel_stale(conn, n, settlement_id=p['settlement_id'])
+            continue
         d = destination(conn, p['owner_user_id'])
         try:
             status, ref = prov.send(p, d)
