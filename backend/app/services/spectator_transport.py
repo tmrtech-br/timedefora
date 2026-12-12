@@ -1,0 +1,130 @@
+"""Two-phase negotiation: never hold DB locks during agent networking."""
+import time
+import threading
+
+from . import spectator_authority as authority
+from .spectators import Denied
+
+
+def offer(user_id, reservation_id, token, description):
+    from ..core.db import tx
+    from ..gamebridge import get_adapter
+    from .consoles import console_ref
+    with tx() as conn:
+        grant = authority.validate(conn, user_id, reservation_id, token)
+        ref = console_ref(conn, grant['console_id'])
+    adapter = get_adapter(ref.method)
+    payload = {'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
+               'generation': grant['media_generation'], 'lease_ms': 2000}
+    result = adapter.spectator_call(ref, 'offer', {**payload, 'offer': description})
+    try:
+        with tx() as conn:
+            current = authority.validate(conn, user_id, reservation_id, token)
+            if current['id'] != grant['id']:
+                raise Denied('Spectator unavailable')
+        return result
+    except BaseException:
+        adapter.spectator_call(ref, 'close', payload)
+        raise
+
+
+def renew(user_id, reservation_id, token):
+    from ..core.db import tx
+    from ..gamebridge import get_adapter
+    from .consoles import console_ref
+    with tx() as conn:
+        grant = authority.validate(conn, user_id, reservation_id, token)
+        ref = console_ref(conn, grant['console_id'])
+    result = get_adapter(ref.method).spectator_call(ref, 'renew', {
+        'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
+        'generation': grant['media_generation'], 'lease_ms': 2000})
+    try:
+        with tx() as conn:
+            authority.validate(conn, user_id, reservation_id, token)
+    except BaseException:
+        get_adapter(ref.method).spectator_call(ref, 'close', {
+            'grant_id': str(grant['id']), 'session_id': str(grant['session_id'])})
+        raise
+    return result
+
+
+def flush_revocations(*, budget_seconds=.75, batch_size=4):
+    from .spectators import REVIEW_APPROVED
+    if not REVIEW_APPROVED:
+        return 0  # No agent contact while feature is under independent review.
+    from ..core.db import tx
+    from ..gamebridge import get_adapter
+    from .consoles import console_ref
+    if not 0 < budget_seconds <= 1 or not 1 <= batch_size <= 4:
+        raise ValueError('Invalid revocation budget')
+    deadline=time.monotonic()+budget_seconds
+    delivered = 0
+    for _ in range(batch_size):
+        if time.monotonic()>=deadline:
+            break
+        with tx() as conn:
+            row=conn.execute('''with candidate as (
+                select grant_id from spectator_revocations where delivered_at is null
+                    and next_attempt_at<=clock_timestamp()
+                order by next_attempt_at,created_at,grant_id limit 1 for update skip locked)
+                update spectator_revocations r set attempts=r.attempts+1,
+                    next_attempt_at=clock_timestamp()+interval '10 seconds'
+                from candidate c where r.grant_id=c.grant_id returning r.*''').fetchone()
+            if row is None:
+                break
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            break  # Short claim expires even if this process exits before sending.
+        try:
+            with tx() as conn:
+                ref = console_ref(conn, row['console_id'])
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                break
+            get_adapter(ref.method).spectator_call(ref, 'close', {
+                'grant_id': str(row['grant_id']), 'session_id': str(row['session_id'])},
+                timeout=min(.25,remaining))
+            with tx() as conn:
+                conn.execute('update spectator_revocations set delivered_at=clock_timestamp() where grant_id=%s',
+                             (row['grant_id'],))
+            delivered += 1
+        except Exception:
+            delay=min(300,2**min(row['attempts'],9))
+            with tx() as conn:
+                # One unavailable console must not occupy the whole batch with its peers.
+                conn.execute('''update spectator_revocations set next_attempt_at=case when grant_id=%s
+                    then clock_timestamp()+%s*interval '1 second'
+                    else greatest(next_attempt_at,clock_timestamp()+%s*interval '1 second') end
+                    where console_id=%s and delivered_at is null''',
+                    (row['grant_id'],delay,delay,row['console_id']))
+    return delivered
+
+
+_wake=threading.Event()
+
+
+def wake_revocations():
+    """Nonblocking notification only. A dedicated consumer owns all network I/O."""
+    _wake.set()
+
+
+class RevocationWorker(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True,name='spectator-revocations')
+        self._stopping=threading.Event()
+
+    def run(self):
+        from .spectators import REVIEW_APPROVED
+        if not REVIEW_APPROVED:
+            return
+        while not self._stopping.is_set():
+            try:
+                flush_revocations()
+            except Exception:
+                pass  # Durable claims expire; never fail the player's worker cycle.
+            _wake.wait(.5)
+            _wake.clear()
+
+    def request_stop(self):
+        self._stopping.set()
+        _wake.set()

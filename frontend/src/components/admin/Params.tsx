@@ -21,6 +21,7 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'keyboard_mouse_enabled', title: 'Jogar com teclado e mouse', desc: 'Desligado: só é possível jogar com controle.' },
   { key: 'controls_menu_enabled', title: 'Menu Teclado e mouse', desc: 'Exibe o menu do jogador e permite personalizar o mapeamento de teclas e mouse.' },
   { key: 'public_streams_enabled', title: 'Transmissões ao vivo (Assistir ao vivo)', desc: 'Mostra/oculta os links para Twitch/Kick nas páginas dos jogos e na home.' },
+  { key: 'spectator_mode_enabled', title: 'Modo Espectador', desc: 'Somente superadministradores alteram esta flag e a lista de consoles. Preferência marcada por padrão. Exige proteção de tela ligada; vídeo privado bloqueado até validação e revisão independente.' },
   { key: 'support_tickets_enabled', title: 'Abertura de chamados no suporte', desc: 'Desligado: novos chamados bloqueados; respostas em chamados abertos continuam.' },
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
   { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },

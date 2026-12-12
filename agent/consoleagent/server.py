@@ -100,6 +100,81 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         performance_diagnostics_dir=cfg.performance_diagnostics_dir,
     )
     app.state.webrtc = hub
+    from .spectators import SpectatorHub
+    spectator_cpu = {'value': None, 'at': 0.0}
+    def spectator_cpu_value():
+        import time
+        return spectator_cpu['value'] if time.monotonic()-spectator_cpu['at'] < 1 else None
+    spectator_hub = SpectatorHub(cap=10, cpu=spectator_cpu_value)
+    app.state.spectators = spectator_hub
+
+    @app.on_event('startup')
+    async def start_spectator_monitor():
+        from .spectators import REVIEW_APPROVED
+        if not REVIEW_APPROVED:
+            return
+        async def sample():
+            import psutil
+            import time
+            psutil.cpu_percent(interval=None)
+            while True:
+                await asyncio.sleep(.25)
+                spectator_cpu.update(value=psutil.cpu_percent(interval=None), at=time.monotonic())
+                if not spectator_hub.healthy():
+                    await spectator_hub.stop()
+        app.state.spectator_monitor = asyncio.create_task(sample())
+
+    @app.on_event('shutdown')
+    async def stop_spectators():
+        task = getattr(app.state, 'spectator_monitor', None)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await spectator_hub.stop()
+
+    @app.post('/v1/spectators/{console_id}/{action}')
+    async def spectator_command(console_id: str, action: str, request: Request):
+        from .spectators import REVIEW_APPROVED, ExistingVideoSource, lease_seconds
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action not in ('offer', 'renew', 'close'):
+            return _error(404, 'not_found', 'Ação desconhecida.')
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or not isinstance(body.get('target'), dict):
+                raise ValueError()
+            grant_id = str(UUID(body['grant_id']))
+            sid = str(UUID(body['session_id']))
+            physical = str(UUID(body['target']['physical_device_id']))
+        except (ValueError, TypeError, KeyError):
+            return _error(422, 'invalid_spectator', 'Concessão inválida.')
+        if action == 'close':
+            for binding in tuple(spectator_hub.peers):
+                if binding[0] == physical and binding[1] == sid and binding[3] == grant_id:
+                    await spectator_hub.close(binding)
+            return _result(True, 'Espectador encerrado.', data={})
+        if not REVIEW_APPROVED:
+            return _error(403, 'privacy_not_proven', 'Transmissão privada aguardando revisão independente.')
+        try:
+            generation = body['generation']
+            if type(generation) is not int or generation < 0:
+                raise ValueError()
+            seconds = lease_seconds(body['lease_ms'])
+            binding = (physical, sid, generation, grant_id)
+            r = existing_rt(console_id, body)  # Never rt(): cannot start Remote Play.
+            if r is None or r.session_id != sid or not r.streaming:
+                raise ValueError()
+            if action == 'renew':
+                spectator_hub.renew(binding, seconds)
+                return _result(True, 'Espectador renovado.', data={'ok': True})
+            source = ExistingVideoSource(r, sid)
+            answer = await spectator_hub.answer(binding, body['offer'], source,
+                lambda: r.session_id == sid and r.streaming, lease_seconds=seconds)
+            return _result(True, 'Espectador conectado.', data={'answer': answer})
+        except (ValueError, KeyError, PermissionError):
+            return _error(403, 'spectator_unavailable', 'Modo Espectador indisponível.')
+        except Exception:
+            return _error(503, 'spectator_unavailable', 'Falha na negociação de espectador.')
     discover = deps.discover if deps else discover_fn
 
     def existing_rt(console_id: str, body: dict) -> ConsoleRuntime | None:
@@ -216,6 +291,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if not hmac.compare_digest(auth, expected):
             log.warning('comando recusado: credencial inválida (ação %s)', action)
             return _error(401, 'unauthorized', 'Credencial inválida.')
+        if action.startswith('spectator/'):
+            # Independent hard gate: backend settings/credentials cannot attest safe frames.
+            return _error(403, 'privacy_not_proven', 'Transmissão privada bloqueada: telas não atestadas.')
         try:
             body = await request.json()
         except Exception:
@@ -230,6 +308,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 UUID(str(target['physical_device_id']))
             except (ValueError, TypeError, AttributeError):
                 return _error(422, 'invalid_target', 'Identidade física inválida.')
+        if action in ('console/prepare', 'stream/stop', 'input/revoke', 'disconnect'):
+            # Cut this physical source BEFORE preparation can expose account screens.
+            physical = str(target.get('physical_device_id') or '')
+            for binding in tuple(spectator_hub.peers):
+                if binding[0] == physical:
+                    await spectator_hub.close(binding)
         if action not in ('input', 'console/prepare', 'connect', 'script/status', 'stream/status'):                    # comandos do jogador são muitos: não poluir o log
             log.info('comando %s para console %s', action, console_id)
         sid = str(body.get('session_id') or '')

@@ -32,6 +32,10 @@ def _event(conn, session_id, kind: str, details: dict | None = None) -> None:
 
 def prepare_session(conn, r: dict) -> dict:
     """Libera o console para a reserva (chamado pelo worker no início ou no primeiro acesso)."""
+    from .spectators import registry as spectator_registry
+    spectator_registry.revoke_console(str(r['console_id']))
+    from .spectator_authority import before_prepare
+    before_prepare(conn, r['console_id'])
     # Serializa a liberação do console com a troca da configuração de conexão.
     conn.execute('select id from consoles where id=%s for update', (r['console_id'],))
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
@@ -49,8 +53,10 @@ def prepare_session(conn, r: dict) -> dict:
                 raise conflict('profile_unconfirmed', 'O preparo pertence a outra geração da sessão.')
         return s
     proof = profile_guard.preparation_proof(conn, r['id'], ref) if profile_guard.enabled(ref) else None
-    # Relê a reserva: a preparação pode ter empurrado o fim (o tempo só conta com o console pronto).
-    r = conn.execute('select * from reservations where id=%s', (r['id'],)).fetchone()
+    # Same row lock as set_preference: either copy the committed opt-out, or let
+    # the preference update wait until the inserted session is visible to it.
+    # Also reread the end shifted by preparation before computing contracted time.
+    r = conn.execute('select * from reservations where id=%s for update', (r['id'],)).fetchone()
     # Fim empurrado = contrato começa quando o console ficou pronto (sem empurrão: o próprio início da reserva).
     starts = max(r['starts_at'], r['ends_at'] - timedelta(minutes=r['minutes']))
     # Tempo extra do jogador (clique → imagem na tela): já reservado no intervalo bloqueado, entra no fim do contrato.
@@ -64,6 +70,7 @@ def prepare_session(conn, r: dict) -> dict:
         'reservation_id': r['id'], 'user_id': r['user_id'], 'console_id': r['console_id'], 'status': 'ready',
         'adapter_method': method['method'] if method else 'unconfigured', 'released_at': timeutil.now(),
         'contract_starts_at': starts, 'contract_ends_at': r['ends_at'],
+        'spectator_broadcast_allowed': r['spectator_broadcast_allowed'],
         'profile_guard_enabled': proof is not None, 'profile_version': proof['profile_version'] if proof else None,
         'profile_generation': proof['generation'] if proof else None,
         'profile_proof_at': proof['at'] if proof else None})
@@ -99,12 +106,19 @@ def _cancel_join_attempt(conn, session, connection_id, token, now):
 
 
 def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
+    from .spectators import registry as spectator_registry
+    spectator_registry.revoke_user(str(user.user_id))  # before ensure_now/preparation
     if input_device not in ('keyboard_mouse', 'gamepad'):
         raise AppError(422, 'validation_error', 'Escolha teclado e mouse ou controle.')
     n = timeutil.now()
     with tx() as conn:
         r0 = conn.execute('''select r.user_id, r.starts_at, r.ends_at, r.status, p.status p_status from reservations r
                              left join console_preparations p on p.reservation_id=r.id where r.id=%s''', (reservation_id,)).fetchone()
+        if r0 and str(r0['user_id']) == user.user_id:
+            from .spectator_authority import revoke
+            revoke(conn, user.user_id, reservation_id)
+    from .spectator_transport import wake_revocations
+    wake_revocations()  # Never wait for agent I/O on the player's join path.
     # Preparação em andamento vale mesmo após o fim original: o tempo do cliente só começa com o console pronto.
     if (r0 and str(r0['user_id']) == user.user_id and r0['status'] == 'confirmed' and r0['starts_at'] <= n
             and (n < r0['ends_at'] or r0['p_status'] == 'pending')):
@@ -507,7 +521,8 @@ def disconnect(user, session_id) -> None:
 def session_state(user, session_id) -> dict:
     from ..core.deps import authorize_staff
     with tx() as conn:
-        s = conn.execute("""select s.*, r.code, r.minutes, r.starts_at, r.ends_at, g.title, g.slug, c.name console_name
+        s = conn.execute("""select s.*, r.code, r.minutes, r.starts_at, r.ends_at,
+                            r.spectator_broadcast_allowed reservation_broadcast_allowed, g.title, g.slug, c.name console_name
                             from game_sessions s join reservations r on r.id=s.reservation_id join games g on g.id=r.game_id
                             join consoles c on c.id=s.console_id where s.id=%s""", (session_id,)).fetchone()
         if not s or (str(s['user_id']) != user.user_id and not user.is_staff):
@@ -537,6 +552,7 @@ def session_state(user, session_id) -> dict:
     except AdapterError:
         metrics = None
     return {'id': str(s['id']), 'status': s['status'], 'game': s['title'], 'slug': s['slug'], 'console': s['console_name'],
+            'spectator_broadcast_allowed': s['spectator_broadcast_allowed'] and s['reservation_broadcast_allowed'],
             **({'profile_state': 'interrompida' if s.get('profile_interrupted_at') else None,
                 'profile_guard_enabled': True, 'profile_generation': s['profile_generation'],
                 'profile_unavailable_since': s['profile_unavailable_since'].isoformat() if s.get('profile_unavailable_since') else None}

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Gamepad2, Keyboard, Volume2 } from 'lucide-react';
 import PreparationLoading from '@/components/PreparationLoading';
 import { useConfirm } from '@/components/admin/common';
@@ -10,7 +10,7 @@ import InputTester from '@/components/InputTester';
 import RecoveryPanel from '@/components/RecoveryPanel';
 import NetworkTest from '@/components/NetworkTest';
 import type { PublicStreamChannel } from '@/components/PublicStream';
-import PublicStreamCard from '@/components/PublicStreamCard';
+import SpectatorVideo, { type SpectatorHandle, type SpectatorState } from '@/components/SpectatorVideo';
 import { useFeatures } from '@/lib/features';
 import QueueList from '@/components/QueueList';
 import StatusPanel from '@/components/StatusPanel';
@@ -22,6 +22,7 @@ import { CANCEL_REQUEST_STATUS, RESERVATION_STATUS, dateTime, duration, minutesL
 import type { Reservation } from '@/lib/types';
 
 type Room = Reservation & { seconds_to_start: number; can_join: boolean; allocation_policy: string;
+  spectator?: SpectatorState;
   console_ready?: boolean; contract_ends_at?: string; preparation?: { status: string; message: string; deadline_at?: string | null; retry_at?: string | null; ends_before_release?: boolean };
   recovery?: { minutes: number; refund_cents: number } | null };
 
@@ -31,6 +32,7 @@ function Room() {
   const { data: r, error, reload } = useApi<Room>(`/reservations/${id}/waiting-room`, 2500);
   const now = useServerClock(r?.server_time);
   const [device, setDevice] = useState<'keyboard_mouse' | 'gamepad'>('gamepad');
+  const spectator = useRef<SpectatorHandle>(null);
   const features = useFeatures();
   const kbAllowed = features?.keyboard_mouse_enabled !== false;
   const [audioOk, setAudioOk] = useState(false);
@@ -38,6 +40,7 @@ function Room() {
   const [reason, setReason] = useState('');
   const [msg, setMsg] = useState('');
   const [joining, setJoining] = useState(false);
+  const [savingBroadcast, setSavingBroadcast] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
   const [confirm, confirmation] = useConfirm();
@@ -105,7 +108,8 @@ function Room() {
   const canJoin = ['confirmed', 'active'].includes(r.status) && startIn <= 0 && !!r.console_ready
     && new Date(r.ends_at).getTime() > now();
   async function join() {
-    if (joining) return;
+    if (joining || savingBroadcast) return;
+    spectator.current?.stop(); // close private media before preparation/join starts
     setErr(''); setJoining(true);
     try {
       const j = await post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${id}/join`, { input_device: device });
@@ -197,7 +201,7 @@ function Room() {
           </>) : r.status === 'pending_payment' ? <Link className="btn primary" href={`/checkout/${r.id}`}>Concluir pagamento ({money(r.total_cents)})</Link>
             : <p className="muted">Esta reserva está {RESERVATION_STATUS[r.status].toLowerCase()}.</p>}
           {['confirmed', 'active'].includes(r.status) && !prepExpired && (
-            <button className="btn primary block" style={{ marginTop: 14, minHeight: 48, height: 'auto', paddingBlock: 10 }} disabled={!canJoin || joining} onClick={join}>
+            <button className="btn primary block" style={{ marginTop: 14, minHeight: 48, height: 'auto', paddingBlock: 10 }} disabled={!canJoin || joining || savingBroadcast} onClick={join}>
               {prepBlocked ? pauseButton : preparingConsole ? 'Preparando o console…' : canJoin ? 'Começar a jogar' : 'O botão será liberado no horário de início'}</button>)}
           {err && <div style={{ marginTop: 10 }}><Alert inline kind="error">{err}</Alert></div>}
           {r.public_queue && r.public_queue.length > 0 && (
@@ -228,7 +232,9 @@ function Room() {
         </section>
         </div>
         <div className="waiting-col">
-        <PublicStreamCard className="waiting-card-live" title={r.game.title} channel={publicStream} sharePath={`/jogos/${r.game.slug}`} />
+        <SpectatorVideo key={r.id} ref={spectator} reservationId={r.id} state={r.spectator} onSaved={reload}
+          onSavingChange={setSavingBroadcast}
+          publicStream={publicStream} title={r.game.title} sharePath={`/jogos/${r.game.slug}`} canJoin={r.can_join} />
         <section className="card small waiting-card-policy">
           <div className="waiting-section">
             <h3>Sua reserva</h3>

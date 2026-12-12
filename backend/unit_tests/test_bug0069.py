@@ -120,6 +120,9 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch, rese
                        'Tentar antes desse horário não funciona. O botão volta sozinho.')
     assert 'unconfirmed' not in message and until.isoformat() not in message
     assert not result['can_join'] and background.tasks == []
+    assert result['spectator']['configured'] is False
+    assert result['spectator']['broadcast_allowed'] is False
+    assert result['spectator']['enabled'] is False
 
 
 def test_public_cloud_pause_never_exposes_old_raw_message():

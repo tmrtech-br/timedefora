@@ -1,8 +1,10 @@
-"""Proteção experimental por OCR. Sem I/O, comandos ou inferência de perfil no jogo."""
+"""Classificação experimental por OCR, sem comandos nem gravação de imagens/texto."""
 from __future__ import annotations
 
 import re
 import unicodedata
+import threading
+import time
 
 from .vision import normalize, ps4_home_screen
 
@@ -14,6 +16,79 @@ SYSTEM_PHRASES = (
     'seja bem vindo ao playstation', 'o aplicativo sera fechado',
     'seja bem vindo de volta ao playstation', 'seja bem vindo ao ps4',
 )
+
+# Heuristic locations in the decoded PS5 picture, not desktop/browser regions.
+PS5_SPECTATOR_REGIONS = {
+    'banner': (.50, .00, 1.00, .30),
+    'chat_right': (.50, .20, 1.00, .95),
+    'chat_left': (.00, .20, .50, .95),
+}
+SPECTATOR_OVERLAY_PHRASES = (
+    'notificacao', 'notificacoes', 'notification', 'notifications',
+    'nova mensagem', 'mensagem recebida', 'new message', 'message received',
+    'pressione o botao ps', 'press the ps button', 'bate papo', 'bate-papo',
+    'chat', 'party', 'grupo de voz', 'entrou no grupo', 'enviar mensagem', 'send message',
+    'centro de controle', 'central de controle', 'control center', 'alternar usuario', 'switch user',
+    'trofeu', 'trofeus', 'trophy', 'trophies', 'convite', 'invitation', 'invite',
+    'amigo online', 'amigo esta online', 'friend online', 'friend is online',
+    'gravacao', 'recording', 'captura', 'screenshot', 'video clip',
+    'download', 'atualizacao', 'update', 'bateria', 'battery',
+    'id psn', 'psn id', 'online id', 'id online',
+)
+
+
+def spectator_overlay_text(lines):
+    if not isinstance(lines,(list,tuple)) or any(not isinstance(line,str) for line in lines):
+        raise ValueError('Invalid spectator OCR result')
+    text=normalize(' '.join(lines))
+    return any(re.search(r'(?<!\w)'+re.escape(phrase)+r'(?!\w)',text)
+               for phrase in SPECTATOR_OVERLAY_PHRASES)
+
+
+def spectator_overlay_verdict(image, ocr):
+    """Additional fail-closed cutoff; finite OCR heuristics are not a privacy proof.
+
+    No images/text are recorded. OCR failure or missing pixels cannot authorize.
+    Empty banner text is normal, so the independent game/screen gate is required.
+    """
+    try:
+        if image is None or min(image.size)<32:
+            return 'DESCONHECIDA'
+        width,height=image.size
+        for box in PS5_SPECTATOR_REGIONS.values():
+            crop=image.crop(tuple(round(n*size) for n,size in zip(box,(width,height,width,height))))
+            if spectator_overlay_text(ocr(crop)):
+                return 'SOBREPOSICAO_PRIVADA'
+        return 'JOGO_ESPERADO'
+    except Exception:
+        return 'DESCONHECIDA'
+
+
+class SpectatorScreenGate:
+    """Strict spectator sample: no unknown-screen grace, stale means deny.
+
+    This is an additional cutoff, NOT proof that a title-matching frame is safe.
+    Production/live media must remain behind the independent review gate.
+    """
+    def __init__(self, *, clock=time.monotonic, freshness=1.5):
+        self.clock, self.freshness = clock, freshness
+        self._lock = threading.Lock()
+        self._sample = None
+        self.epoch = 0
+
+    def observe(self, session, generation, kind):
+        with self._lock:
+            if kind != 'JOGO_ESPERADO':
+                self.epoch += 1
+                self._sample = None
+            else:
+                self._sample = (session, generation, self.clock())
+
+    def allowed(self, session, generation, epoch):
+        with self._lock:
+            sample = self._sample
+            return bool(sample and epoch == self.epoch and sample[:2] == (session, generation)
+                        and 0 <= self.clock() - sample[2] <= self.freshness)
 
 
 def classify_screen(lines: list[str], expected_title: str, *, platform: str = 'PS4') -> str:

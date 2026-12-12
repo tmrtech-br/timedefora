@@ -101,6 +101,30 @@ jobs:
           path: test-results/integration-${{ matrix.shard }}.xml
           if-no-files-found: warn
 
+  spectator-database:
+    name: Autoridade distribuida de espectadores
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mel0133_ci_test
+        ports: ['55439:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      PYTHONPATH: backend:agent
+      # Database owned exclusively by this disposable CI service.
+      MEL0133_TEST_DSN: postgresql://postgres:postgres@127.0.0.1:55439/mel0133_ci_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install -r backend/requirements-dev.txt
+      - run: python -m unittest discover -s tests -p test_mel0133_database.py -v
+
   frontend:
     name: Lint e build da tela
     runs-on: ubuntu-latest
@@ -121,7 +145,7 @@ jobs:
 
   resumo:
     name: Resumo no PR
-    needs: [unit, integration, frontend]
+    needs: [unit, integration, frontend, spectator-database]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -134,7 +158,7 @@ jobs:
           merge-multiple: true
       - name: Montar resumo
         env:
-          JOBS: unit=${{ needs.unit.result }},integration=${{ needs.integration.result }},frontend=${{ needs.frontend.result }}
+          JOBS: unit=${{ needs.unit.result }},integration=${{ needs.integration.result }},frontend=${{ needs.frontend.result }},spectator-database=${{ needs.spectator-database.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .github/scripts/junit_resumo.py --jobs "$JOBS" --run-url "$RUN_URL" > ci-resumo.md
@@ -146,7 +170,7 @@ jobs:
 
   ci:
     name: CI
-    needs: [unit, integration, frontend]
+    needs: [unit, integration, frontend, spectator-database]
     if: always()
     runs-on: ubuntu-latest
     steps:

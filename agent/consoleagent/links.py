@@ -336,6 +336,7 @@ class DirectLink:
     """Uma sessão Remote Play por console, num laço asyncio próprio (thread dedicada)."""
 
     kind = 'direct'
+    raw_remote_play_video = True  # Receiver frames only; never a desktop/window capture.
     path = 'Remote Play direto (pyremoteplay incorporada)'
     SESSION_TIMEOUT = 30.0
 

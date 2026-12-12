@@ -1,0 +1,277 @@
+"""Isolated PostgreSQL integration. Never imports app/main or production config.
+
+Requires MEL0133_TEST_DSN, with a loopback host and a dedicated mel0133_*_test DB.
+Only the isolated test database's public schema is recreated.
+"""
+import os
+from pathlib import Path
+import sys
+import unittest
+from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+from app.services import spectator_authority as authority
+from app.services.spectators import Denied
+
+DSN = os.getenv('MEL0133_TEST_DSN')
+
+
+@unittest.skipUnless(DSN, 'Dedicated QA database not configured')
+class Database(unittest.TestCase):
+    def connect(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        from psycopg.conninfo import conninfo_to_dict
+        info = conninfo_to_dict(DSN)
+        name = info.get('dbname', '')
+        if (info.get('host') != '127.0.0.1' or not name.startswith('mel0133_') or not name.endswith('_test')
+                or info.get('port') == '5432'):
+            raise RuntimeError('Unsafe QA database refused')
+        return psycopg.connect(DSN, row_factory=dict_row)
+
+    def setUp(self):
+        from psycopg.types.json import Jsonb
+        self.device, self.console, self.viewer, self.player, self.queue, self.playing, self.session, self.game = [uuid4() for _ in range(8)]
+        with self.connect() as c:
+            c.execute('drop schema public cascade; create schema public')
+            c.execute('''create table users(id uuid primary key,status text,deleted_at timestamptz);
+                create table physical_console_devices(id uuid primary key);
+                create table consoles(id uuid primary key,physical_device_id uuid references physical_console_devices);
+                create table reservations(id uuid primary key,user_id uuid references users,
+                    console_id uuid references consoles,game_id uuid,mode text,status text,starts_at timestamptz,ends_at timestamptz);
+                create table game_sessions(id uuid primary key,reservation_id uuid references reservations,
+                    user_id uuid references users,console_id uuid references consoles,status text,
+                    contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
+                create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
+                create table global_settings(key text primary key,value jsonb)''')
+            c.execute('''do $$ begin
+                if not exists(select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
+                if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
+                end $$;
+                alter default privileges in schema public grant select,insert,update,delete on tables to anon,authenticated''')
+            for name in ('099_spectator_preference.sql', '100_spectator_grants.sql','101_spectator_outbox_retry.sql',
+                         '102_spectator_screen_guard.sql'):
+                c.execute((ROOT / 'backend/migrations' / name).read_text(encoding='utf-8'))
+            c.execute('insert into users values (%s,\'active\',null),(%s,\'active\',null)', (self.viewer, self.player))
+            c.execute('insert into physical_console_devices values (%s)', (self.device,))
+            c.execute('insert into consoles values (%s,%s)', (self.console, self.device))
+            for rid, uid, status, start in ((self.queue, self.viewer, 'confirmed', '10 minutes'),
+                                             (self.playing, self.player, 'active', '-10 minutes')):
+                c.execute('''insert into reservations(id,user_id,console_id,game_id,mode,status,starts_at,ends_at)
+                    values(%s,%s,%s,%s,'queue',%s,clock_timestamp()+%s::interval,clock_timestamp()+interval '30 minutes')''',
+                    (rid,uid,self.console,self.game,status,start))
+            c.execute('''insert into game_sessions(id,reservation_id,user_id,console_id,status,contract_starts_at,
+                contract_ends_at,console_video_generation) values(%s,%s,%s,%s,'active',clock_timestamp()-interval '10 minutes',
+                clock_timestamp()+interval '10 minutes',1)''', (self.session,self.playing,self.player,self.console))
+            c.execute('insert into global_settings values (\'spectator_console_ids\',%s)', (Jsonb([str(self.console)]),))
+            c.execute("insert into global_settings values ('screen_guard_enabled','true')")
+
+    def test_screen_guard_off_revokes_and_denies_new_issuance(self):
+        with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c:
+            c.execute("update global_settings set value='false' where key='screen_guard_enabled'")
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_guard_delete_and_non_boolean_values_revoke(self):
+        for statement in ("delete from global_settings where key='screen_guard_enabled'",
+                          "update global_settings set value='\"true\"' where key='screen_guard_enabled'",
+                          "update global_settings set value='null' where key='screen_guard_enabled'"):
+            with self.subTest(statement=statement):
+                self.setUp()
+                with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
+                with self.connect() as c: c.execute(statement)
+                with self.connect() as c:
+                    with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+                    self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_explicit_role_revokes_override_supabase_default_privileges(self):
+        with self.connect() as c:
+            for role in ('anon','authenticated'):
+                for table in ('spectator_grants','spectator_attempts','spectator_revocations'):
+                    for permission in ('SELECT','INSERT','UPDATE','DELETE'):
+                        self.assertFalse(c.execute('select has_table_privilege(%s,%s,%s) allowed',
+                                                   (role,'public.'+table,permission)).fetchone()['allowed'])
+
+    def test_migration099_lock_timeout_prevents_indefinite_queueing(self):
+        from psycopg.errors import LockNotAvailable
+        with self.connect() as held:
+            held.execute('lock table reservations in access share mode')
+            with self.assertRaises(LockNotAvailable):
+                with self.connect() as c:
+                    c.execute("set local statement_timeout='5s'")
+                    c.execute((ROOT/'backend/migrations/099_spectator_preference.sql').read_text(encoding='utf-8'))
+
+    def test_independent_connections_validate_and_optout_revokes(self):
+        with self.connect() as c: token, grant = authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c:
+            self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'],grant['id'])
+            c.execute('update game_sessions set spectator_broadcast_allowed=false where id=%s', (self.session,))
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_invalid_queue_game_and_user(self):
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.issue(c,self.player,self.queue)
+            c.execute('update reservations set game_id=%s where id=%s', (uuid4(),self.queue))
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
+    def test_reservation_optout_defeats_stale_session_copy(self):
+        with self.connect() as c:
+            c.execute('update reservations set spectator_broadcast_allowed=false where id=%s',(self.playing,))
+        with self.connect() as c:
+            self.assertTrue(c.execute('select spectator_broadcast_allowed v from game_sessions where id=%s',
+                                     (self.session,)).fetchone()['v'])
+            row,_=authority.eligible(c,self.viewer,self.queue)
+            self.assertFalse(row['broadcast_allowed'])
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+
+    def test_unreachable_console_does_not_starve_newer_console(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch,Mock
+        from app.services import spectator_transport
+        bad,good=uuid4(),uuid4()
+        with self.connect() as c:
+            for index in range(51):
+                c.execute('''insert into spectator_revocations(grant_id,console_id,session_id,created_at)
+                    values(%s,%s,%s,clock_timestamp()+%s*interval '1 microsecond')''',
+                    (uuid4(),bad if index<50 else good,self.session,index))
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        calls=[]
+        adapter=Mock()
+        def network(ref,*args,**kwargs):
+            calls.append(ref.console_id)
+            if ref.console_id==bad: raise TimeoutError('synthetic unreachable console')
+            return {}
+        adapter.spectator_call.side_effect=network
+        with patch('app.services.spectators.REVIEW_APPROVED',True),patch('app.core.db.tx',qa_tx), \
+             patch('app.services.consoles.console_ref',side_effect=lambda c,k:SimpleNamespace(method='synthetic',console_id=k)), \
+             patch('app.gamebridge.get_adapter',return_value=adapter):
+            spectator_transport.flush_revocations()
+        self.assertIn(good,calls)
+        self.assertEqual(calls.count(bad),1)
+        with self.connect() as c:
+            row=c.execute('''select sum(attempts) attempts,count(*) filter(
+                where next_attempt_at>clock_timestamp()) deferred from spectator_revocations where console_id=%s''',
+                (bad,)).fetchone()
+            self.assertEqual(row['attempts'],1)
+            self.assertEqual(row['deferred'],50)
+
+    def test_outbox_skips_row_locked_by_another_consumer(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch,Mock
+        from app.services import spectator_transport
+        locked,free=uuid4(),uuid4()
+        with self.connect() as c:
+            for peer in (locked,free):
+                c.execute('insert into spectator_revocations(grant_id,console_id,session_id) values(%s,%s,%s)',
+                          (peer,self.console,self.session))
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        adapter=Mock()
+        with self.connect() as held:
+            held.execute('select grant_id from spectator_revocations where grant_id=%s for update',(locked,))
+            with patch('app.services.spectators.REVIEW_APPROVED',True),patch('app.core.db.tx',qa_tx), \
+                 patch('app.services.consoles.console_ref',return_value=SimpleNamespace(method='synthetic')), \
+                 patch('app.gamebridge.get_adapter',return_value=adapter):
+                self.assertEqual(spectator_transport.flush_revocations(),1)
+        self.assertEqual(adapter.spectator_call.call_count,1)
+        self.assertEqual(adapter.spectator_call.call_args.args[2]['grant_id'],str(free))
+
+    def test_concurrent_issuance_enforces_cap(self):
+        def issue(_):
+            try:
+                with self.connect() as c: return authority.issue(c,self.viewer,self.queue)[0]
+            except Denied: return None
+        with ThreadPoolExecutor(max_workers=2) as pool: tokens=list(pool.map(issue,range(2)))
+        self.assertEqual(sum(t is not None for t in tokens),1)
+
+    def test_cancel_suspend_preparation_and_kill_switch(self):
+        changes = [
+            ('update reservations set status=\'cancelled\' where id=%s',(self.queue,)),
+            ('update users set status=\'suspended\' where id=%s',(self.viewer,)),
+            ('insert into console_preparations values (%s,%s,\'pending\')',(self.queue,self.console)),
+            ('insert into global_settings values (\'spectator_mode_enabled\',\'false\')',()),
+        ]
+        for sql,args in changes:
+            with self.subTest(sql=sql):
+                self.setUp()
+                # Rebind values generated by the fresh fixture.
+                args = ((self.queue,) if 'update reservations' in sql else
+                        (self.viewer,) if 'update users' in sql else
+                        (self.queue,self.console) if 'console_preparations' in sql else ())
+                with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
+                with self.connect() as c: c.execute(sql,args)
+                with self.connect() as c:
+                    with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+                    self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_wrong_scope_expiry_and_turn(self):
+        with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.validate(c,self.player,self.queue,token)
+            c.execute('update reservations set starts_at=clock_timestamp()-interval \'1 second\' where id=%s', (self.queue,))
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+
+    def test_close_before_issue_tombstone_and_old_close_cannot_revoke_new_attempt(self):
+        old,new=uuid4(),uuid4()
+        with self.connect() as c: authority.revoke(c,self.viewer,self.queue,old)
+        with self.connect() as c:
+            with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue,old)
+        with self.connect() as c: token,grant=authority.issue(c,self.viewer,self.queue,new)
+        with self.connect() as c: authority.revoke(c,self.viewer,self.queue,old)
+        with self.connect() as c:
+            self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'],grant['id'])
+
+    def test_http_review_gate_and_scoped_cleanup(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from fastapi.responses import JSONResponse
+        from app.routers import play
+        from app.core.errors import AppError
+        app=FastAPI()
+        app.include_router(play.router)
+        @app.exception_handler(AppError)
+        async def error(request, exc):
+            return JSONResponse(status_code=exc.status,content={'code':exc.code,'detail':exc.message})
+        app.dependency_overrides[play.current_user]=lambda: SimpleNamespace(user_id=str(self.viewer))
+        @contextmanager
+        def qa_tx():
+            with self.connect() as c: yield c
+        with patch.object(play,'tx',qa_tx):
+            client=TestClient(app)
+            attempt=uuid4()
+            with patch('app.services.spectators.REVIEW_APPROVED',False):
+                response=client.post(f'/reservations/{self.queue}/spectator-token',json={'attempt_id':str(attempt)})
+            self.assertEqual(response.status_code,403)
+            self.assertEqual(response.json()['code'],'privacy_not_proven')
+            for action,body in [('spectator-offer',{'type':'offer','sdp':'synthetic'}),('spectator-renew',{})]:
+                with patch('app.services.spectators.REVIEW_APPROVED',False):
+                    response=client.post(f'/reservations/{self.queue}/{action}',json=body)
+                self.assertEqual(response.status_code,403)
+            with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue,attempt)
+            response=client.post(f'/reservations/{self.queue}/spectator-close',json={'attempt_id':str(attempt)})
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers.get('cache-control'),'no-store')
+            with self.connect() as c:
+                with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            app.dependency_overrides[play.current_user]=lambda: SimpleNamespace(user_id=str(self.player))
+            self.assertEqual(client.post(f'/reservations/{self.queue}/spectator-token',
+                json={'attempt_id':str(uuid4())}).status_code,404)
+
+
+if __name__ == '__main__': unittest.main()

@@ -52,6 +52,9 @@ DEFAULTS = {
     'keyboard_mouse_enabled': True,           # jogar com teclado e mouse (controle sempre permitido)
     'controls_menu_enabled': True,            # personalizar o mapeamento pelo menu do jogador
     'public_streams_enabled': True,           # botão/links "Assistir ao vivo"
+    'spectator_mode_enabled': True,          # preferência do owner; gate de privacidade continua fechado
+    'spectator_console_ids': [],             # allowlist por console; vazio = nenhum
+    'spectator_max_per_console': 1,          # protótipo; não é capacidade validada
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)
     'card_payments_enabled': False,
@@ -79,7 +82,7 @@ DEFAULTS = {
 # Parâmetros expostos ao público (para a interface esconder o que estiver desligado).
 PUBLIC_FLAGS = ('sales_paused', 'sales_paused_reason', 'signup_enabled', 'google_login_enabled', 'queue_mode_enabled',
                 'scheduled_mode_enabled', 'coupons_enabled', 'keyboard_mouse_enabled', 'controls_menu_enabled', 'public_streams_enabled',
-                'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
+                'spectator_mode_enabled', 'support_tickets_enabled', 'share_button_enabled', 'card_payments_enabled', 'disabled_platforms',
                 'game_image_rights_enabled', 'catalog_ratings_enabled', 'instagram_handle', 'owner_share_bps', 'support_hours_text',
                 'min_download_mbps', 'max_rtt_ms', 'max_jitter_ms', 'max_packet_loss_pct')
 

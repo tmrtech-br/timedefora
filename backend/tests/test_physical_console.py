@@ -154,6 +154,13 @@ def test_migration_preserves_existing_overlaps(world):
     first, second = book(a, world).json(), book(b, other).json()
     with tx() as conn, conn.transaction(force_rollback=True):
         # Reconstitui 061 apenas nesta transação do banco de teste.
+        # Spectator additions from 100/102 cannot exist in that historical snapshot:
+        # the console trigger and grants FK reference the post-061 physical identity.
+        # Remove only this additive module inside the rollback-only fixture, never
+        # weaken production constraints or rewrite applied migration checksums.
+        for function in ['spectator_guard_disabled()', 'spectator_authority_changed()', 'spectator_revoked()']:
+            conn.execute('drop function public.' + function + ' cascade')
+        conn.execute('drop table public.spectator_grants, public.spectator_attempts, public.spectator_revocations')
         # A 084 referencia a seleção da 075; remova a dependência antes dela.
         conn.execute('drop table public.psapp_inventory_snapshots')
         # Dependências aditivas da 075 também não existiam no snapshot 061.
@@ -179,6 +186,11 @@ def test_migration_preserves_existing_overlaps(world):
         rows = conn.execute('select id,status,starts_at from reservations order by id').fetchall()
         assert {str(r['id']) for r in rows} == {first['id'], second['id']}
         assert all(r['status'] == 'pending_payment' and r['starts_at'] == at(2, 8) for r in rows)
+    # All modern objects must be restored when the historical transaction rolls back.
+    with tx() as conn:
+        assert one(conn, "select to_regclass('public.spectator_grants') name")['name'] == 'spectator_grants'
+        assert one(conn, """select count(*) n from pg_trigger where tgname='spectator_console_changed'
+                            and tgrelid='public.consoles'::regclass""")['n'] == 1
 
 
 def test_reschedule_avoids_sibling_booking(world, freeze):
