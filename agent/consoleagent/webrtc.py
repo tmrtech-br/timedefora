@@ -902,13 +902,24 @@ class WebRtcHub:
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
         if e.get('control') is not None:
+            if e.get('control_stop_terminal'):
+                raise RuntimeError('Fechamento do controle em estado terminal; recursos preservados.')
             control_task = e.get('control_stop_task')
-            if control_task is None:
+            if control_task is None or (control_task.done() and (
+                    control_task.cancelled() or control_task.exception() is not None)):
+                e['control_stop_attempts'] = e.get('control_stop_attempts', 0) + 1
                 control_task = e['control_stop_task'] = asyncio.create_task(e['control'].stop())
                 control_task.add_done_callback(lambda task: None if task.cancelled() else task.exception())
             # A próxima conexão só pode instalar controles após neutralizar os
             # anteriores. Timeout conserva o peer e a mesma task para repetir.
-            await asyncio.wait_for(asyncio.shield(control_task), 5)
+            try:
+                await asyncio.wait_for(asyncio.shield(control_task), 5)
+            except (Exception, asyncio.CancelledError):
+                if control_task.done() and (control_task.cancelled() or control_task.exception() is not None):
+                    if e['control_stop_attempts'] >= 3:
+                        e['control_stop_terminal'] = True
+                        log.error('WebRTC: controle em estado terminal apos 3 tentativas; recursos preservados.')
+                raise
         if self.peers.get(console_id) is not e:
             return  # Outra confirmação já encaminhou este peer para fechamento.
         self.peers.pop(console_id, None)
@@ -924,6 +935,8 @@ class WebRtcHub:
 
     def _close_peer(self, console_id, entry):
         async def close():
+            if entry.get('transport_disposal_terminal'):
+                raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
             peer_task = entry.get('peer_close_task')
             disposal = entry.get('transport_disposal')
             if disposal is None:
@@ -944,10 +957,18 @@ class WebRtcHub:
                     raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
             # Repetições aguardam a MESMA limpeza, sem cancelar ICE.stop quando
             # ele já marcou state=closed mas ainda está fechando os sockets.
-            await asyncio.wait_for(asyncio.shield(disposal), 5)
-            # Os transportes comprovadamente fechados permitem confirmar o
-            # descarte, mas pc.close deve concluir sem envenenar __isClosed.
-            log.warning('WebRTC console %s: peer descartado após fechar transportes DTLS/ICE.', console_id[:8])
+            try:
+                await asyncio.wait_for(asyncio.shield(disposal), 5)
+            except (Exception, asyncio.CancelledError):
+                if disposal.done() and (disposal.cancelled() or disposal.exception() is not None):
+                    # ICE pode ter marcado closed antes da falha: repetir stop
+                    # nao comprova o descarte dos sockets parcialmente fechados.
+                    entry['transport_disposal_terminal'] = True
+                    log.error('WebRTC: descarte em estado terminal; recursos preservados.')
+                raise
+            # Descartar transportes nao conclui o close do peer nem o encoder.
+            # Conserva _closing e o Future original ate a conclusao real.
+            await asyncio.shield(peer_task)
 
         async def dispose():
             pc = entry['pc']
@@ -1003,11 +1024,13 @@ class WebRtcHub:
         for entry in list(self._closing.get(console_id, [])):
             if session_id and entry['session_id'] != session_id:
                 continue
+            if entry.get('transport_disposal_terminal'):
+                raise RuntimeError('Fechamento WebRTC: descarte em estado terminal; recursos preservados.')
             task = entry['closing_task']
             try:
                 await asyncio.wait_for(asyncio.shield(task), 20)
             except (Exception, asyncio.CancelledError):
-                if task.done():
+                if task.done() and not entry.get('transport_disposal_terminal'):
                     # A tentativa seguinte reaproveita o mesmo peer, sem perder sockets pendentes.
                     entry['closing_task'] = self._close_peer(console_id, entry)
                 raise
