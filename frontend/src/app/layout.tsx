@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { connection } from 'next/server';
 import '@fontsource/poppins/latin-400.css';
 import '@fontsource/poppins/latin-500.css';
 import '@fontsource/poppins/latin-600.css';
@@ -16,6 +17,8 @@ import ChunkRecovery from '@/components/ChunkRecovery';
 import AiAssistant from '@/components/AiAssistant';
 import { AuthProvider } from '@/lib/auth';
 
+const nonceEnabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
+
 export const metadata: Metadata = {
   metadataBase: new URL('https://timedefora.com.br'),
   title: { default: 'timedefora | Locadora de games na nuvem', template: '%s | timedefora' },
@@ -28,7 +31,9 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { themeColor: '#101015', width: 'device-width', initialScale: 1 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Opt-in builds require per-request nonces; default builds stay cacheable.
+  if (nonceEnabled) await connection();
   return (
     <html lang="pt-BR">
       <body>
