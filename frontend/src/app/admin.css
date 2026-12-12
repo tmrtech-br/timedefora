@@ -364,3 +364,49 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
     text-align: center;
   }
 }
+
+/* MEL-0252: botões com texto integral (quebra de linha, sem corte) e análise da IA em blocos legíveis */
+.btn.btn-wrap { height: auto; min-height: 30px; padding-block: 6px; min-width: 0; max-width: 100%; white-space: normal; text-align: center; line-height: 1.25; overflow-wrap: break-word; }
+.btn.primary.btn-wrap { min-height: 38px; padding-block: 8px; }
+.table-wrap.scrollable-grid .table tbody td .btn.btn-wrap { height: auto; min-height: 30px; white-space: normal; }
+@media (min-width: 701px) {
+  .table-wrap.scrollable-grid .table tbody td .btn.btn-wrap { max-width: 16rem; }
+  .incidents-resolved .table th, .incidents-resolved .table td { padding-inline: 5px; }
+  .incidents-resolved .pill { white-space: normal; text-align: center; line-height: 1.25; padding-block: 3px; }
+}
+@media (min-width: 701px) and (max-width: 1260px) {
+  .incidents-resolved .table-wrap { overflow-x: visible; }
+  .incidents-resolved .table, .incidents-resolved .table tbody { display: grid; gap: 10px; min-width: 0; }
+  .incidents-resolved .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .incidents-resolved .table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .02); }
+  .incidents-resolved .table tbody td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); column-gap: 8px; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+  .incidents-resolved .table tbody td > * { justify-self: start; }
+  .incidents-resolved .table tbody td::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
+  .incidents-resolved .table tbody td[data-label='Descrição'],
+  .incidents-resolved .table tbody td[data-label='Observações'] { grid-column: 1 / -1; }
+  .incidents-resolved .table tbody td[data-label='Descrição'] > span,
+  .incidents-resolved .table tbody td[data-label='Observações'] > span { max-width: none !important; }
+  .incidents-resolved .table tbody td:not([data-label]) { grid-column: 1 / -1; display: flex; justify-content: flex-end; padding-top: 4px; }
+  .incidents-resolved .table tbody td:not([data-label])::before { content: none; }
+}
+.incident-desc { overflow-wrap: break-word; min-width: 0; }
+.incident-actions { align-items: stretch; gap: 8px; }
+.ai-analysis { gap: 12px; min-width: 0; }
+.ai-analysis > * { margin: 0; min-width: 0; }
+.ai-analysis-incident { padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--purple2); border-radius: 8px; background: var(--bg2); line-height: 1.45; overflow-wrap: anywhere; }
+.ai-analysis-error { padding: 9px 12px; border-radius: 8px; border: 1px solid rgba(255, 75, 92, .4); background: rgba(255, 75, 92, .1); color: #ffb3ba; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.ai-analysis-meta { line-height: 1.45; }
+.ai-analysis-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.ai-analysis-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .025); }
+.ai-analysis-title { margin: 0; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .07); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--purple); line-height: 1.35; overflow-wrap: anywhere; }
+.ai-analysis-text { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-analysis-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.55; color: var(--text); }
+.ai-analysis-list li { padding-left: 2px; overflow-wrap: anywhere; }
+.ai-analysis-list li::marker { color: var(--purple); }
+.ai-analysis-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; padding-top: 2px; }
+@media (max-width: 700px) {
+  .ai-analysis-section { padding: 11px 12px; }
+  .ai-analysis-actions .btn { width: 100%; }
+  .table-wrap.scrollable-grid .table tbody td .btn.btn-wrap { min-height: 40px; padding-block: 8px; }
+  .incident-actions > .btn.btn-wrap { flex: 1 1 7.25rem; }
+}

@@ -1,12 +1,13 @@
 'use client';
 import LimitedScroll from '@/components/LimitedScroll';
-import { useState } from 'react';
-import { Empty, ErrorBox, Field, Modal, StatusPill, Switch } from '@/components/ui';
+import { useEffect, useRef, useState } from 'react';
+import { Empty, ErrorBox, Field, Loading, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { CANCEL_REQUEST_STATUS, dateTime, minutesLabel, money, QUEUE_STATUS, RESERVATION_STATUS, time } from '@/lib/format';
+import { groupAnalysisSections, parseAnalysis } from '@/lib/analysisBlocks';
 import { DataTable, fromLocalInput, need, NewRecord, useAction, useAsk, useDelete } from './common';
 
 type R = Record<string, unknown>;
@@ -131,8 +132,20 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
   const [fresh, setFresh] = useState<Analysis | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const analyzeBtn = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const current = fresh ?? saved.data?.analysis ?? null;
+  useEffect(() => {
+    if (!busy && restoreFocus.current) {
+      restoreFocus.current = false;
+      const active = document.activeElement;
+      if (!active || active === document.body || active.tagName === 'DIALOG') {
+        analyzeBtn.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [busy]);
   const analyze = async () => {
+    restoreFocus.current = document.activeElement === analyzeBtn.current;
     setBusy(true); setError('');
     try {
       setFresh(await post<Analysis>(path));
@@ -142,16 +155,27 @@ function IncidentAnalysis({ incident, onClose }: { incident: { id: string; label
       setBusy(false);
     }
   };
-  return <Modal title="Análise do incidente pela IA" allowEscape onClose={onClose}>
-    <div className="stack">
-      <p className="small muted" style={{ margin: 0 }}>{incident.label}</p>
+  const sections = current ? groupAnalysisSections(parseAnalysis(current.content)) : [];
+  return <Modal title="Análise do incidente pela IA" compact allowEscape closeButtonClassName="sm btn-wrap" onClose={onClose}>
+    <div className="stack ai-analysis">
+      <p className="small muted ai-analysis-incident">{incident.label}</p>
+      {saved.loading && !saved.data && !saved.error && <Loading label="Carregando análise…" />}
       <ErrorBox error={saved.error} onRetry={saved.reload} />
-      {error && <p role="alert" style={{ margin: 0 }}>{error}</p>}
+      {error && <p role="alert" className="ai-analysis-error">{error}</p>}
       {current && <>
-        <p className="small dim" style={{ margin: 0 }}>Sugestão gerada em {dateTime(current.created_at)}. Confira antes de agir: a IA pode errar.</p>
-        <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.content}</div>
+        <p className="small dim ai-analysis-meta" data-state={fresh ? 'fresh' : 'saved'}>Sugestão gerada em {dateTime(current.created_at)}. Confira antes de agir: a IA pode errar.</p>
+        <div className="ai-analysis-body" data-testid="ai-analysis-body">
+          {sections.length ? sections.map((section, index) => (
+            <section key={index} className="ai-analysis-section">
+              {section.heading && <h3 className="ai-analysis-title">{section.heading}</h3>}
+              {section.blocks.map((block, bi) => block.kind === 'list'
+                ? <ul key={bi} className="ai-analysis-list">{block.items.map((item, i) => <li key={i}>{item}</li>)}</ul>
+                : <p key={bi} className="ai-analysis-text">{block.text}</p>)}
+            </section>
+          )) : <p className="ai-analysis-text muted">A análise não retornou observações.</p>}
+        </div>
       </>}
-      <div><button type="button" className="btn primary" disabled={busy || (!saved.data && !saved.error)} onClick={analyze}>
+      <div className="ai-analysis-actions"><button ref={analyzeBtn} type="button" className="btn primary btn-wrap" disabled={busy || (!saved.data && !saved.error)} aria-busy={busy} onClick={analyze}>
         {busy ? 'Analisando…' : current ? 'Analisar de novo' : 'Analisar agora'}</button></div>
     </div>
   </Modal>;
@@ -165,7 +189,7 @@ export function Sessions() {
   const solutions = useApi<R[]>('/admin/incidents/solutions');
   const aiOn = Boolean(useApi<{ enabled: boolean }>('/admin/incidents/ai-status').data?.enabled);
   const [analysis, setAnalysis] = useState<{ id: string; label: string } | null>(null);
-  const aiButton = (r: R) => aiOn && <button type="button" className="btn sm" aria-haspopup="dialog"
+  const aiButton = (r: R) => aiOn && <button type="button" className="btn sm btn-wrap" aria-haspopup="dialog"
     onClick={() => setAnalysis({ id: String(r.id), label: String(r.description) })}>Analisar com a IA</button>;
   const { me } = useAuth();
   const canPropose = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin');
@@ -181,13 +205,13 @@ export function Sessions() {
       {msg}
       <section className="card"><h2>Sessões ativas</h2><DataTable rows={s.data} error={s.error?.message} empty="Nenhuma sessão ativa." cols={[['Jogador', (r) => String(r.username)], ['Jogo / console', (r) => `${r.title} · ${r.console_name}`],
         ['Término', (r) => time(String(r.contract_ends_at))], ['Entrada', (r) => INPUT_LABEL[String(r.input_device)] || '—'], ['Método', (r) => String(r.adapter_method)],
-        ['', (r) => <div className="row">
-          <button className="btn sm danger" onClick={async () => {
+        ['', (r) => <div className="row incident-actions">
+          <button type="button" className="btn sm danger btn-wrap" onClick={async () => {
             const reason = await ask({ title: `Encerrar a sessão de ${String(r.username)}?`, label: 'Justificativa do encerramento', danger: true, confirm: 'Encerrar sessão', minLength: 5,
               message: 'O controle é revogado na hora, sem compensação. Use "Falha → compensar" se o problema foi da plataforma.' });
             if (reason) run(async () => { await post(`/admin/sessions/${r.id}/terminate`, { reason, compensation: 'none' }); s.reload(); }, 'Sessão encerrada.');
           }}>Encerrar</button>
-          <button className="btn sm" onClick={async () => {
+          <button type="button" className="btn sm btn-wrap" onClick={async () => {
             const reason = await ask({ title: 'Encerrar por falha operacional?', label: 'Descreva a falha', confirm: 'Encerrar e compensar', minLength: 5,
               message: 'A sessão é encerrada, um incidente é aberto e fica registrada compensação por reembolso ao cliente.' });
             if (reason) run(async () => { await post(`/admin/sessions/${r.id}/terminate`, { reason, compensation: 'refund' }); s.reload(); inc.reload(); }, 'Encerrada por falha; incidente aberto.');
@@ -199,22 +223,22 @@ export function Sessions() {
             <option value="">Sem reserva associada</option>
             {s.data?.map((item) => <option key={String(item.id)} value={String(item.reservation_id)}>{String(item.code)} · {String(item.console_name)}</option>)}
           </select>
-          <input className="btn" style={{ flex: 1 }} aria-label="Descrição do incidente" placeholder="Descrição" value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} />
-          <button className="btn" onClick={() => run(async () => {
+          <input className="btn" style={{ flex: '1 1 180px', minWidth: 0 }} aria-label="Descrição do incidente" placeholder="Descrição" value={i.description} onChange={(e) => setI({ ...i, description: e.target.value })} />
+          <button type="button" className="btn btn-wrap" onClick={() => run(async () => {
             await post('/admin/incidents', { description: i.description, kind: i.kind, reservation_id: i.reservationId || null });
             inc.reload();
           }, 'Incidente registrado.')}>Registrar</button></div>
-        <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => String(r.description)],
-          ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <div className="row"><button className="btn sm" onClick={() => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' })}>Resolver</button>{aiButton(r)}</div>]]} />
+        <DataTable limit={5} rows={inc.data} error={inc.error?.message} empty="Nenhum incidente aberto." cols={[['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')], ['Descrição', (r) => <span className="incident-desc">{String(r.description)}</span>],
+          ['Desde', (r) => dateTime(String(r.started_at))], ['', (r) => <div className="row incident-actions"><button type="button" className="btn sm btn-wrap" onClick={() => setRes({ id: String(r.id), label: String(r.description), compensation: 'none', notes: '', ownerRental: Boolean(r.owner_rental), fault: '', ownerCents: '' })}>Resolver</button>{aiButton(r)}</div>]]} />
       </section>
-      <section className="card stack"><h2>Histórico de incidentes resolvidos</h2>
+      <section className="card stack incidents-resolved"><h2>Histórico de incidentes resolvidos</h2>
         <DataTable limit={5} rows={resolved} empty="Nenhum incidente resolvido ainda." cols={[
           ['Tipo', (r) => INCIDENT_LABEL[String(r.kind)] || String(r.kind)], ['Console', (r) => String(r.console_name || '—')],
-          ['Descrição', (r) => <span className="small" style={{ display: 'block', maxWidth: 360 }}>{String(r.description)}</span>],
+          ['Descrição', (r) => <span className="small incident-desc" style={{ display: 'block', maxWidth: 360 }}>{String(r.description)}</span>],
           ['Aberto em', (r) => dateTime(String(r.started_at))], ['Resolvido em', (r) => dateTime(String(r.resolved_at))],
           ['Duração', (r) => minutesLabel(Math.max(1, Math.round((new Date(String(r.resolved_at)).getTime() - new Date(String(r.started_at)).getTime()) / 60000)))],
           ['Compensação', (r) => <span className={`pill ${r.compensation === 'refund' ? 'amber' : r.compensation && r.compensation !== 'none' ? 'purple' : ''}`}>{COMPENSATION[String(r.compensation || 'none')]?.label || String(r.compensation)}</span>],
-          ['Observações', (r) => <span className="small muted" style={{ display: 'block', maxWidth: 280 }}>{String(r.compensation_notes || '—')}</span>],
+          ['Observações', (r) => <span className="small muted incident-desc" style={{ display: 'block', maxWidth: 280 }}>{String(r.compensation_notes || '—')}</span>],
           ...(aiOn ? [['', aiButton] as [string, (r: R) => React.ReactNode]] : [])]} />
       </section>
       <section className="card stack"><h2>Incidentes de abertura cloud (PS5)</h2>
@@ -228,9 +252,9 @@ export function Sessions() {
           ['Tentativa', (r) => String(r.attempt ?? '—')],
           ['Desfecho', (r) => <StatusPill status={String(r.outcome)} map={{ paused: 'Pausado', failed: 'Falhou' }} tone={r.outcome === 'failed' ? 'red' : 'amber'} />],
           ['Solução aprovada', (r) => r.solution_guidance
-            ? <span className="small" style={{ display: 'block', maxWidth: 320 }}>{String(r.solution_guidance)}</span>
+            ? <span className="small incident-desc" style={{ display: 'block', maxWidth: 320 }}>{String(r.solution_guidance)}</span>
             : canPropose
-              ? <button className="btn sm" onClick={async () => {
+              ? <button type="button" className="btn sm btn-wrap" onClick={async () => {
                 const guidance = await ask({ title: `Sugerir solução para ${String(r.game_title || 'o jogo')}`, label: 'Orientação para a equipe', minLength: 5, confirm: 'Enviar para aprovação',
                   message: `Motivo: ${String(r.reason || '—')}${r.rule ? ` · Regra: ${String(r.rule)}` : ''}. A orientação só aparece nos próximos incidentes depois de aprovada por um superadministrador.` });
                 if (guidance) run(async () => {
@@ -246,12 +270,12 @@ export function Sessions() {
         <DataTable limit={5} rows={solutions.data} error={solutions.error?.message} empty="Nenhuma solução cadastrada." cols={[
           ['Jogo', (r) => String(r.game_title || '—')],
           ['Motivo', (r) => String(r.reason || '—') + (r.rule ? ` · ${String(r.rule)}` : '')],
-          ['Orientação', (r) => <span className="small" style={{ display: 'block', maxWidth: 360 }}>{String(r.guidance)}</span>],
+          ['Orientação', (r) => <span className="small incident-desc" style={{ display: 'block', maxWidth: 360 }}>{String(r.guidance)}</span>],
           ['Situação', (r) => <StatusPill status={String(r.status)} map={{ pending: 'Pendente', approved: 'Aprovada', retired: 'Aposentada' }} tone={r.status === 'approved' ? 'green' : r.status === 'pending' ? 'amber' : 'gray'} />],
           ['', (r) => isSuper && r.status === 'pending'
-            ? <button className="btn sm" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/approve`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aprovada.')}>Aprovar</button>
+            ? <button type="button" className="btn sm btn-wrap" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/approve`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aprovada.')}>Aprovar</button>
             : isSuper && r.status === 'approved'
-              ? <button className="btn sm danger" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/retire`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aposentada.')}>Aposentar</button>
+              ? <button type="button" className="btn sm danger btn-wrap" disabled={busy} onClick={() => run(async () => { await post(`/admin/incidents/solutions/${r.id}/retire`, {}); solutions.reload(); cloudInc.reload(); }, 'Solução aposentada.')}>Aposentar</button>
               : null],
         ]} />
       </section>
