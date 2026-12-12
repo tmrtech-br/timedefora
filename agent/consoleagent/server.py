@@ -7,6 +7,7 @@ O corpo traz "target": {route, host, platform_code, console_identifier} enviado 
 from __future__ import annotations
 
 import hmac
+import weakref
 import asyncio
 import threading
 from .telemetry import event
@@ -73,7 +74,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     kinds: dict[str, str] = {}
     runtime_lock = threading.RLock()
     lease_guard = LeaseGuard()
-    lease_commands = {}
+    # Cada comando/watcher mantém referência forte durante posse e espera.
+    lease_commands = weakref.WeakValueDictionary()
     def lease_command_lock(console_id):
         return lease_commands.setdefault(console_id, asyncio.Lock())
     lease_tasks = {}
@@ -159,6 +161,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if physical_id:
                 physical_runtimes[physical_id] = runtimes[console_id]
             if r is not None:
+                for physical_alias, existing in list(physical_runtimes.items()):
+                    if existing is r:
+                        physical_runtimes[physical_alias] = runtimes[console_id]
                 for alias, existing in list(runtimes.items()):
                     if existing is r:
                         runtimes[alias] = runtimes[console_id]
@@ -548,6 +553,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        unique_runtimes = {id(runtime): runtime for runtime in list(runtimes.values())}
+        for runtime in unique_runtimes.values():
+            cancel_idle = getattr(runtime, '_cancel_idle_release', None)
+            if callable(cancel_idle):
+                cancel_idle()
         # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
 
     @app.get('/v1/consoles/{console_id}/preview.jpg')

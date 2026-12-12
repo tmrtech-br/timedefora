@@ -343,6 +343,8 @@ class DirectLink:
         self._idr_on_loss_enabled = idr_on_loss_enabled is True
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
+        self._loop_lock = threading.RLock()
+        self._loop_stopping = False
         self.device = None
         self.receiver = None
         self.error = ''
@@ -351,14 +353,70 @@ class DirectLink:
 
     # ------------------------------------------------------------ infraestrutura
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
-        if self._loop is None or not self._thread or not self._thread.is_alive():
-            self._loop = asyncio.new_event_loop()
-            self._thread = threading.Thread(target=self._loop.run_forever, daemon=True, name='remoteplay-loop')
-            self._thread.start()
-        return self._loop
+        with self._loop_lock:
+            if self._loop_stopping:
+                raise LinkError('Encerramento do loop Remote Play pendente.')
+            if self._loop is None or not self._thread or not self._thread.is_alive():
+                loop = asyncio.new_event_loop()
+                thread = threading.Thread(target=self._serve_loop, args=(loop,), daemon=True, name='remoteplay-loop')
+                self._loop, self._thread = loop, thread
+                try:
+                    thread.start()
+                except BaseException:
+                    self._loop = self._thread = None
+                    loop.close()
+                    raise
+            return self._loop
+
+    @staticmethod
+    def _serve_loop(loop):
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_forever()
+        finally:
+            async def cleanup():
+                pending = [task for task in asyncio.all_tasks(loop) if task is not asyncio.current_task()]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.wait(pending, timeout=1)
+                await loop.shutdown_asyncgens()
+            try:
+                loop.run_until_complete(cleanup())
+            finally:
+                loop.close()
+
+    def _check_stop_thread(self):
+        if self._thread is threading.current_thread():
+            raise LinkError('Encerramento deve ser solicitado fora do loop Remote Play.')
+
+    def _stop_loop(self):
+        with self._loop_lock:
+            loop, thread = self._loop, self._thread
+            if loop is None:
+                return
+            self._check_stop_thread()
+            self._loop_stopping = True
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(loop.stop)
+        # Join never holds the state lock: callbacks on this loop must not wait for it.
+        if thread is not None:
+            thread.join(timeout=3)
+            if thread.is_alive():
+                raise LinkError('Encerramento do loop Remote Play não confirmado.')
+        with self._loop_lock:
+            if self._loop is loop and self._thread is thread:
+                self._loop = self._thread = None
+                self._loop_stopping = False
 
     def _run(self, coro, timeout: float):
-        return asyncio.run_coroutine_threadsafe(coro, self._ensure_loop()).result(timeout)
+        try:
+            with self._loop_lock:
+                future = asyncio.run_coroutine_threadsafe(coro, self._ensure_loop())
+        except BaseException:
+            coro.close()
+            raise
+        return future.result(timeout)
 
     @property
     def available(self) -> bool:
@@ -608,6 +666,7 @@ class DirectLink:
         return True
 
     def stop(self) -> None:
+        self._check_stop_thread()
         d = self.device
         if d is not None:
             try:
@@ -623,6 +682,7 @@ class DirectLink:
             except Exception:
                 pass
             self.receiver = None
+        self._stop_loop()
 
     def standby(self) -> bool:
         """PS5 LAN: exige resposta de repouso do mesmo aparelho, nunca só desconexão."""
@@ -987,6 +1047,7 @@ class PsnLink(DirectLink):
         return super().frame()
 
     def stop(self):
+        self._check_stop_thread()
         if self._connection is not None or self._opening_future is not None or self._opening is not None:
             try:
                 self._run(self._stop_remote(), 8)
@@ -997,6 +1058,7 @@ class PsnLink(DirectLink):
         if self.receiver is not None:
             self.receiver.close()
             self.receiver = None
+        self._stop_loop()
 
     def standby(self) -> bool:
         """Pede repouso ao PS4 pelo canal de controle PSN. A conexão é encerrada logo depois por quem chamou."""

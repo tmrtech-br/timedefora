@@ -241,6 +241,7 @@ class ConsoleRuntime:
         self._lock = threading.RLock()
         self.input_lock_timing = InputTiming('input_lock_wait')
         self._operations = threading.RLock()
+        self._idle_release_timer = None
         self._current = threading.local()
         self.ready_identity: tuple | None = None
         self._target: Target | None = None
@@ -634,6 +635,7 @@ class ConsoleRuntime:
             raise
         if self.link.running:
             raise Fail('Encerramento da conexão anterior não confirmado.')
+        self._cancel_idle_release()
         self.ready_game = self.ready_identity = None
         self._job_event('connection.stop_finished', result='stopped')
 
@@ -876,12 +878,26 @@ class ConsoleRuntime:
                     with self._lock:
                         self._retry_at = time.monotonic() + self.RECONNECT_INTERVAL
 
+    def _cancel_idle_release(self):
+        with self._lock:
+            timer, self._idle_release_timer = self._idle_release_timer, None
+            if timer is not None:
+                timer.cancel()
+
     def _schedule_idle_release(self, job):
-        # Testes interrompidos/abandonados também têm prazo, sem depender da API.
-        log.info('Conexão de diagnóstico: liberação em %.0fs.', self.PANEL_CONNECTION_SECONDS)
-        timer = threading.Timer(self.PANEL_CONNECTION_SECONDS, self.release_unowned_connection, args=(job,))
-        timer.daemon = True
-        timer.start()
+        # Uma única tentativa pendente; callback já despachado também precisa validar posse.
+        with self._lock:
+            self._cancel_idle_release()
+            def release():
+                with self._operations, self._lock:
+                    if self._idle_release_timer is not timer:
+                        return
+                    self._idle_release_timer = None
+                    return self.release_unowned_connection(job)
+            timer = threading.Timer(self.PANEL_CONNECTION_SECONDS, release, args=())
+            timer.daemon = True
+            self._idle_release_timer = timer
+            timer.start()
 
     def release_unowned_connection(self, job) -> bool:
         with self._operations, self._lock:
