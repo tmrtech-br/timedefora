@@ -174,3 +174,18 @@ def test_app_shutdown_cancels_pending_idle_timers(monkeypatch):
         rt._schedule_idle_release(None)
         timer = rt._idle_release_timer
     assert timer.cancelled and rt._idle_release_timer is None
+
+
+def test_shutdown_deduplicates_unhashable_runtimes_and_accepts_stubs():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from fastapi.testclient import TestClient
+    from consoleagent.server import create_app
+    from test_psn_revisao import cfg
+    cancel = Mock()
+    rt = SimpleNamespace(_cancel_idle_release=cancel)
+    app = create_app(cfg())
+    app.state.runtimes.update(first=rt, alias=rt, stub=SimpleNamespace())
+    with TestClient(app):
+        pass
+    cancel.assert_called_once_with()

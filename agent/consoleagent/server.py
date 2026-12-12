@@ -553,8 +553,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        for runtime in set(runtimes.values()):
-            runtime._cancel_idle_release()
+        unique_runtimes = {id(runtime): runtime for runtime in list(runtimes.values())}
+        for runtime in unique_runtimes.values():
+            cancel_idle = getattr(runtime, '_cancel_idle_release', None)
+            if callable(cancel_idle):
+                cancel_idle()
         # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
 
     @app.get('/v1/consoles/{console_id}/preview.jpg')
