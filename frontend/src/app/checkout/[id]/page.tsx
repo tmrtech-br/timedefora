@@ -122,13 +122,13 @@ function Checkout() {
           <div className={styles.summaryBody}>
             <span className="legal-eyebrow">Resumo da reserva</span>
             <h2 id="checkout-resumo" className={styles.gameTitle}>{r.game.title}</h2>
-            <dl className={`kv ${styles.details}`}>
+            <dl className={`kv ${styles.details}`} aria-live="polite">
               <dt><Gamepad2 size={18} aria-hidden />Console</dt><dd>{r.console_name}</dd>
               <dt><Clock3 size={18} aria-hidden />Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
               <dt><CalendarClock size={18} aria-hidden />{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
               <dt><CalendarCheck2 size={18} aria-hidden />Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
               <dt><Tag size={18} aria-hidden />Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
-              {r.discount_cents > 0 && <><dt>Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
+              {r.discount_cents > 0 && <><dt><Tag size={18} aria-hidden />Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
             {r.mode === 'queue' && <p className="small muted">O início é estimado: pode ser antecipado se a fila andar, nunca atrasado após a confirmação. O tempo conta a partir do início reservado.</p>}
           </div>
@@ -161,6 +161,12 @@ function Checkout() {
               )}
             </div>
           </section>
+          <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {netStatus === 'running' ? 'Testando sua conexão…'
+              : netStatus === 'good' ? (slow ? 'Download ok · resposta lenta' : 'Conexão ótima para jogar')
+              : netStatus === 'poor' ? 'Download abaixo do recomendado'
+              : netStatus === 'inconclusive' ? 'Teste não concluído. Isso não significa internet ruim.' : ''}
+          </p>
           <section className={`card stack ${styles.total}`}>
             <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
             {err && <Alert kind="error">{err}</Alert>}

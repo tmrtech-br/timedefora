@@ -1,16 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import { classifyDownload, windowedMbps, type DownloadChunk } from '../src/lib/networkMeasure';
-import fs from 'node:fs';
-import path from 'node:path';
-
-async function captureCheckout(page: Page, name: string) {
-  const phase = process.env.MEL0139_CAPTURE;
-  if (!phase) return;
-  const output = path.resolve(__dirname, '../../output');
-  fs.mkdirSync(output, { recursive: true });
-  await page.screenshot({ path: path.join(output, `mel0139-${phase}-${name}-${page.viewportSize()?.width}.png`), fullPage: !(await page.getByRole('dialog').isVisible()) });
-}
-
 const NOW = '2026-12-01T15:00:00Z';
 const RES_ID = '11111111-1111-1111-1111-111111111111';
 
@@ -675,6 +664,22 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
 
     const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
+    test('MEL-0139 desconto mantém ícone e resumo anuncia atualizações com janela fechada', async ({ page }) => {
+      await setupMocks(page, 'good');
+      await page.route(`**/api/reservations/${RES_ID}`, route => route.fulfill({ json: {
+        ...makeReservation('pending_payment'), discount_cents: 300, total_cents: 1200,
+      } }));
+      await page.goto(`/checkout/${RES_ID}`);
+      const summary = page.getByRole('region', { name: 'GTA VI', exact: true }).locator('dl');
+      await expect(summary).toHaveAttribute('aria-live', 'polite');
+      await expect(summary.locator('dt').filter({ hasText: 'Desconto' }).locator('svg')).toHaveCount(1);
+      await expect(summary.locator('dd').last()).toContainText('3,00');
+      const announcement = page.locator('[role="status"].sr-only');
+      await expect(announcement).toHaveAttribute('aria-live', 'polite');
+      await expect(announcement).toHaveText('Conexão ótima para jogar', { timeout: 20_000 });
+      await expect(page.getByRole('dialog', { name: 'Teste de conexão' })).toBeHidden();
+    });
+
     test('teste roda sozinho; botão abre, fecha e reabre a janela sem repetir a medição', async ({ page }) => {
       const m = await setupMocks(page, 'good', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
@@ -682,7 +687,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       await expect(card.getByRole('button')).toHaveText(['Abrir teste de conexão', 'Requisitos de conexão e pagamento']);
       await expect(card.locator('p, .pill, [data-testid="net-summary"]')).toHaveCount(0);
       await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
-      await captureCheckout(page, 'checkout');
       await expect(page.getByRole('dialog', { name: 'Teste de conexão' })).toBeHidden();
       await expect(page.locator('details')).toHaveCount(0);
       expect(await noSideScroll(page)).toBe(true);
@@ -705,7 +709,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       let dialog = await openNetTest(page);
       await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect(dialog.getByRole('button', { name: 'Fechar' })).toBeFocused();
-      await captureCheckout(page, 'resultado');
       expect(await noSideScroll(page)).toBe(true);
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
@@ -734,7 +737,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       await page.goto(`/checkout/${RES_ID}`);
       const dialog = await openNetTest(page);
       await expect(dialog.getByText('Testando sua conexão')).toBeVisible();
-      await captureCheckout(page, 'andamento');
       await dialog.getByRole('button', { name: 'Fechar' }).click();
       await expect(page.getByTestId('net-summary')).toHaveCount(0);
       await openNetTest(page);
@@ -780,7 +782,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       const paragraph = dialog.getByText(/Download de 80 Mbps/);
       await expect(paragraph).toBeVisible();
       expect(await paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe('justify');
-      await captureCheckout(page, 'requisitos');
       expect(await noSideScroll(page)).toBe(true);
       await page.keyboard.press('Tab');
       await expect(dialog.getByRole('button', { name: 'Entendi!', exact: true })).toBeFocused();
