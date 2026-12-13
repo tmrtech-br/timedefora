@@ -7,19 +7,22 @@ const ts = require('typescript');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
-function component(name) {
+function component(name, named=false) {
   const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,`../src/components/${name}.tsx`),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX},
   }).outputText;
   const exports={};
   vm.runInNewContext(code,{exports,require:(id)=>{
+    if(id.endsWith('.module.css')) return {__esModule:true,default:{}};
     if(id==='@/lib/api') return {api:async()=>{},put:async()=>{},ApiError:Error};
     if(id==='@/lib/spectator-session') return {SpectatorSession:class{}};
     if(id==='@/components/ShareStream') return {__esModule:true,default:()=>null};
+    if(id==='@/components/ui') return component('ui',true);
+    if(id.startsWith('./')) return component(id.slice(2),true);
     if(id.startsWith('@/components/')) return {__esModule:true,default:component(id.slice('@/components/'.length))};
     return require(id);
   }});
-  return exports.default;
+  return named ? exports : exports.default;
 }
 
 const Viewer=component('SpectatorVideo');
@@ -48,12 +51,18 @@ test('review gate and arrival of turn cannot render a private video element',()=
   assert.match(render(null,{state:'your_turn',enabled:false}),/Chegou sua vez/);
 });
 
-test('consent states PS5 source, withdrawal during play, fallback, records and guard limits',()=>{
+test('consent information moves intact into modal; waiting room and active player share preference',()=>{
   const html=render(null);
+  assert.match(html,/Ler informações/);
+  assert.match(html,/role="switch"/);
+  assert.ok(!html.includes('Somente o vídeo'));
+  const source=fs.readFileSync(path.join(__dirname,'../src/components/SpectatorPreference.tsx'),'utf8');
+  const paragraphs=[...source.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(match=>match[1].replace(/\s+/g,' ').trim());
+  assert.deepEqual(paragraphs,require('../e2e/fixtures/mel0138-information.json'));
   for(const term of [/vídeo que o PS5 envia/,/Não capturamos nem transmitimos a tela/,
     /a qualquer momento, inclusive durante a partida/,/transmissão pública cadastrada/,
     /Registramos e mantemos identificadores/,/prazo de retenção/,/pode falhar ou demorar/,
-    /proteção de tela precisa estar ligada/]) assert.match(html,term);
+    /proteção de tela precisa estar ligada/]) assert.match(paragraphs.join(' '),term);
   const Preference=component('SpectatorPreference');
   const optout=renderToStaticMarkup(React.createElement(Preference,{
     reservationId:'active-queue',allowed:false,onSaved:()=>{},
