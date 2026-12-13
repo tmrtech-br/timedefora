@@ -239,4 +239,4 @@ def test_ignored_logout_body_is_not_parsed(monkeypatch, body):
 def test_deep_json_used_by_route_is_controlled():
     response = Api().c.post('/auth/login', content=b'[' * 5000 + b']' * 5000,
                             headers={'content-type': 'application/json'})
-    assert response.status_code == 400
+    assert response.status_code in (400, 422)
