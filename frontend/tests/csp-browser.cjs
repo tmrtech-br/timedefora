@@ -72,10 +72,16 @@ async function main() {
       if (enabled) {
         assert.ok(candidate, 'Candidate header');
         assert.ok(!candidate.includes('unsafe-eval'));
+        assert.ok(!candidate.split(';').find(d => d.trim().startsWith('script-src ')).includes("'unsafe-inline'"), 'Candidate never permits inline scripts without a nonce');
         const nonce = candidate.match(/'nonce-([^']+)'/)[1];
+        assert.match(headers['cache-control'], /\bno-store\b/, 'Nonce-bearing documents must not be cached');
+        assert.equal(headers['x-nonce'], undefined, 'Nonce is not published as a separate response header');
+        const htmlScripts = (await response.text()).match(/<script\b[^>]*>/g).filter(tag => !tag.includes('application/ld+json'));
+        assert.ok(htmlScripts.length && htmlScripts.every(tag => tag.includes(`nonce="${nonce}"`)), 'Server HTML scripts carry the response nonce before hydration');
         assert.notEqual(nonce, previousNonce, 'Nonce changes for each document');
         previousNonce = nonce;
-        assert.ok(scripts.length && scripts.every(n => n === nonce), 'Next hydration scripts carry the response nonce');
+        const scriptSummary = await page.locator('script:not([type="application/ld+json"])').evaluateAll(nodes => nodes.map(n => ({ kind: n.src ? new URL(n.src).pathname : 'inline', hasNonce: !!n.nonce })));
+        assert.ok(scripts.length && scripts.every(n => n === nonce), `Next hydration scripts carry the response nonce on ${route}: ${JSON.stringify(scriptSummary)}`);
       } else {
         assert.equal(candidate, undefined, 'Default has no candidate CSP');
         assert.ok(!headers['content-security-policy'].includes('nonce-'));
@@ -90,6 +96,21 @@ async function main() {
       await page.close();
     }
     if (enabled) {
+      const navigation = await context.newPage();
+      const document = await navigation.goto(base + '/entrar', { waitUntil: 'networkidle' });
+      const documentNonce = document.headers()[enforcing ? 'content-security-policy' : 'content-security-policy-report-only'].match(/'nonce-([^']+)'/)[1];
+      let documentRequests = 0;
+      navigation.on('request', request => { if (request.isNavigationRequest() && request.frame() === navigation.mainFrame()) documentRequests++; });
+      await navigation.locator('a[href="/termos"]').first().click();
+      await navigation.waitForURL(base + '/termos');
+      await navigation.waitForLoadState('networkidle');
+      const navigationScripts = await navigation.locator('script:not([type="application/ld+json"])').evaluateAll(nodes => nodes.map(n => n.nonce));
+      assert.equal(documentRequests, 0, 'Link navigation must use RSC without reloading the document');
+      assert.ok(navigationScripts.length && navigationScripts.every(n => n === documentNonce), 'Client navigation keeps the original document nonce on every script');
+      const navigationViolations = await navigation.evaluate(() => window.__cspViolations);
+      assert.deepEqual(navigationViolations, [], 'Client navigation has no CSP violations');
+      results.push({ route: '/entrar', finalPath: '/termos', coverage: 'client Link/RSC navigation preserves the document nonce', violations: navigationViolations });
+      await navigation.close();
       const page = await context.newPage();
       // Parser-inserted injection: strict-dynamic intentionally trusts scripts
       // created by trusted scripts, so appendChild from evaluate is not a probe.
