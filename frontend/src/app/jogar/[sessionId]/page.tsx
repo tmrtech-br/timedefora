@@ -87,20 +87,38 @@ function Player() {
   useEffect(() => { try { setToken(sessionStorage.getItem(`lp_input_${sessionId}`)); } catch { setToken(null); } }, [sessionId]);
   // Sessão contínua: a próxima reserva do jogador (mesmo jogo e console) começou logo em seguida. Entra nela sozinho.
   const [continuing, setContinuing] = useState(false);
+  const [continuationFailed, setContinuationFailed] = useState(false);
+  const continuationInFlight = useRef(false);
+  const retryContinuationButton = useRef<HTMLButtonElement>(null);
   const attemptedContinuation = useRef<string | null>(null);
   const nextReservation = s && !['ready', 'active'].includes(s.status) ? s.continued_by?.reservation_id : undefined;
-  useEffect(() => {
-    if (!nextReservation || attemptedContinuation.current === nextReservation) return;
-    attemptedContinuation.current = nextReservation;
+  const continueReservation = useCallback(() => {
+    if (!nextReservation || continuationInFlight.current) return;
+    continuationInFlight.current = true;
     setContinuing(true);
+    setContinuationFailed(false);
     post<{ session_id: string; input_token: string; connection_id: string }>(`/reservations/${nextReservation}/join`,
       { input_device: s?.input_device === 'keyboard_mouse' ? 'keyboard_mouse' : 'gamepad' })
       .then((j) => {
         try { sessionStorage.setItem(`lp_input_${j.session_id}`, j.input_token); sessionStorage.setItem(`lp_conn_${j.session_id}`, j.connection_id); } catch { /* armazenamento indisponível */ }
         router.replace(`/jogar/${j.session_id}`);
+        continuationInFlight.current = false;
       })
-      .catch(() => { setContinuing(false); toast('error', 'Não foi possível continuar na próxima reserva. Abra-a pela sala de espera.'); });
+      .catch(() => {
+        continuationInFlight.current = false;
+        setContinuing(false);
+        setContinuationFailed(true);
+        toast('error', 'Não foi possível continuar na próxima reserva. Tente de novo ou abra a sala de espera.');
+      });
   }, [nextReservation, router, s?.input_device]);
+  useEffect(() => {
+    if (!nextReservation || attemptedContinuation.current === nextReservation) return;
+    attemptedContinuation.current = nextReservation;
+    continueReservation();
+  }, [nextReservation, continueReservation]);
+  useEffect(() => {
+    if (continuationFailed) retryContinuationButton.current?.focus();
+  }, [continuationFailed]);
   // Outra aba/aparelho entrou nesta sessão: o controle e o vídeo foram para lá. Avisa e permite retomar aqui.
   const [myConnection, setMyConnection] = useState<string | null>(null);
   useEffect(() => { try { setMyConnection(sessionStorage.getItem(`lp_conn_${sessionId}`)); } catch { setMyConnection(null); } }, [sessionId]);
@@ -359,10 +377,20 @@ function Player() {
         <button className="btn sm" disabled={reclaiming} onClick={playHere}>{reclaiming ? 'Retomando…' : 'Jogar aqui'}</button></span></Alert>}
 
       {ended && (continuing || s.continued_by) ? (
-        <section className="card session-over" role="status">
+        <section className="card session-over">
           <Gamepad2 size={44} aria-hidden />
-          <h2>Continuando na sua próxima reserva…</h2>
-          <p className="muted">O tempo desta reserva terminou e a próxima (mesmo jogo e console) já começou. O jogo continua de onde parou.</p>
+          {continuationFailed ? <>
+            <h2 role="alert">Não foi possível continuar na próxima reserva.</h2>
+            <p className="muted">Tente de novo ou abra a sala de espera.</p>
+          </> : <>
+            <h2 role="status">Continuando na sua próxima reserva…</h2>
+            <p className="muted">O tempo desta reserva terminou e a próxima (mesmo jogo e console) já começou. O jogo continua de onde parou.</p>
+          </>}
+          {(continuationFailed || continuing) && <div className="row" style={{ justifyContent: 'center' }}>
+            <button ref={retryContinuationButton} type="button" className="btn primary" disabled={continuing}
+              onClick={continueReservation}>{continuing ? 'Tentando…' : 'Tentar de novo'}</button>
+            <Link className="btn" href={`/sessoes/${nextReservation}`}>Abrir sala de espera</Link>
+          </div>}
         </section>
       ) : ended ? (
         <section className="card session-over">
