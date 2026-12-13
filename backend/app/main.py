@@ -224,6 +224,8 @@ def _invalid_text_response():
 async def unicode_encode_error(request: Request, exc: UnicodeEncodeError):
     # Transações gerenciadas já foram desfeitas ao propagar a exceção até aqui.
     # Nunca usar str/repr(exc), que podem revelar a entrada original.
+    route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
+    log.warning('Falha de codificação: type=UnicodeEncodeError route=%s', route)
     return _invalid_text_response()
 
 

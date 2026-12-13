@@ -98,6 +98,7 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
                     _commit_actions.reset(token)
     except UnicodeEncodeError:
         # conn.transaction() já fez rollback; não expor nem registrar o texto da exceção.
+        log.warning('Falha de codificação: type=UnicodeEncodeError')
         raise invalid_text_error() from None
     except Exception:
         if not entered:

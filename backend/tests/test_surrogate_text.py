@@ -165,6 +165,10 @@ def test_error_handlers_never_echo_and_rollback(kind, caplog):
 
     rejected(TestClient(isolated).post('/error'))
     assert 'Privado' not in caplog.text
+    if kind in ('unicode', 'tx_unicode'):
+        records = [r for r in caplog.records if 'UnicodeEncodeError' in r.getMessage()]
+        assert records
+        assert all(r.exc_info is None and '\\ud800' not in r.getMessage() for r in records)
     with db.tx() as conn:
         assert db.one(conn, "select id from games where slug='handler-rollback'") is None
 
@@ -191,3 +195,48 @@ def test_untyped_json_boundary_and_parse_cache(content_type):
     response = client.patch('/dict', content=json.dumps(valid).encode('ascii'), headers=headers)
     assert response.status_code == 200
     assert response.json() == valid
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+def test_webhook_own_limit_before_global_json_parse(monkeypatch, streaming):
+    from starlette.requests import Request
+
+    async def forbidden_json(self):
+        pytest.fail('Dependência global leu/parseou webhook com teto próprio')
+
+    monkeypatch.setattr(Request, 'json', forbidden_json)
+    payload = b'{"text":"' + b'x' * (3 * 1024 * 1024) + b'"}'
+    content = (payload[i:i + 16384] for i in range(0, len(payload), 16384)) if streaming else payload
+    response = Api().c.post('/webhooks/mercadopago', content=content,
+                            headers={'content-type': 'application/json'})
+    assert response.status_code == 413
+    assert response.json()['code'] == 'payload_too_large'
+    with db.tx() as conn:
+        assert db.one(conn, "select count(*) n from rate_limit_buckets where bucket_key like 'mp-webhook:%'")['n'] == 1
+
+
+def test_webhook_surrogate_preserves_rejection_quota():
+    response = raw(Api(), 'POST', '/webhooks/mercadopago', {'action': BAD})
+    assert response.status_code == 401
+    assert response.json()['code'] == 'invalid_signature'
+    with db.tx() as conn:
+        assert db.one(conn, "select count(*) n from rate_limit_buckets where bucket_key like 'mp-webhook:%'")['n'] == 1
+
+
+@pytest.mark.parametrize('body', [b'[' * 5000 + b']' * 5000,
+                                  b'{"text":"\\ud800"}', b'{invalid'])
+def test_ignored_logout_body_is_not_parsed(monkeypatch, body):
+    from starlette.requests import Request
+
+    async def forbidden_json(self):
+        pytest.fail('Rota sem body passou a ler JSON ignorado')
+
+    monkeypatch.setattr(Request, 'json', forbidden_json)
+    response = Api().c.post('/auth/logout', content=body, headers={'content-type': 'application/json'})
+    assert response.status_code == 200
+
+
+def test_deep_json_used_by_route_is_controlled():
+    response = Api().c.post('/auth/login', content=b'[' * 5000 + b']' * 5000,
+                            headers={'content-type': 'application/json'})
+    assert response.status_code == 400
