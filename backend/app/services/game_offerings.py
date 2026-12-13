@@ -3,6 +3,33 @@ from ..core import timeutil
 from ..core.errors import conflict
 
 
+def offer_cache_key(conn, game_id) -> tuple:
+    return offer_cache_keys(conn, [game_id])[str(game_id)]
+
+
+def offer_cache_keys(conn, game_ids) -> dict[str, tuple]:
+    """Revalida vínculos no banco antes de reutilizar ofertas, inclusive entre processos.
+
+    xmin muda a cada escrita confirmada: uma baixa lógica, exclusão antiga ou
+    revinculação invalida o resultado sem depender de TTL ou memória de outro worker.
+    O instante de expiração é filtrado mesmo quando nenhuma linha foi escrita.
+    O mapa deve ser compartilhado apenas dentro do request atual, nunca entre requests.
+    """
+    keys = {str(gid): [] for gid in game_ids}
+    if not keys:
+        return {}
+    rows = conn.execute('''select a.game_id, a.id, a.xmin::text assignment_version,
+                                  c.xmin::text console_version, cfg.xmin::text config_version
+        from console_game_assignments a join consoles c on c.id=a.console_id
+        left join console_connection_configs cfg on cfg.console_id=c.id
+        where a.game_id = any(%s::uuid[]) and a.status in ('active','pending_review')
+          and a.ends_at>%s and c.deleted_at is null
+        order by a.id''', (list(keys), timeutil.now())).fetchall()
+    for r in rows:
+        keys[str(r['game_id'])].append((str(r['id']), r['assignment_version'], r['console_version'], r['config_version']))
+    return {gid: tuple(versions) for gid, versions in keys.items()}
+
+
 def recognized_sql(console='a.console_id', game='a.game_id') -> str:
     """Expressões SQL internas, nunca entrada do usuário; aprovação é por console/jogo."""
     return f"""(exists (select 1 from console_connection_configs recognition_cfg

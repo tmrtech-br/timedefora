@@ -125,7 +125,7 @@ def test_simulated_admin_can_publish_without_any_assignment(world):
     (False, 'offline', 'pending_review', False, True),
     (False, 'offline', 'active', True, False),
 ])
-def test_catalog_visibility_only_depends_on_recognition(inventory, published, status, assignment_status, deleted, simulated):
+def test_catalog_visibility_requires_existing_console_and_recognition(inventory, published, status, assignment_status, deleted, simulated):
     api, _ = admin_api()
     cid, gid = inventory['console']['id'], inventory['game']['id']
     with tx() as conn:
@@ -137,9 +137,10 @@ def test_catalog_visibility_only_depends_on_recognition(inventory, published, st
             conn.execute('delete from game_launch_scripts where console_id=%s', (cid,))
         assert not scheduling.eligible_consoles(conn, gid)
     games = api.get('/catalog/games').json()
-    assert str(gid) in {g['id'] for g in games}
-    assert api.get(f"/catalog/games/{inventory['game']['slug']}").status_code == 200
-    assert (str(inventory['hidden']['id']) in {g['id'] for g in games}) == (deleted or simulated)
+    # BUG-316: exclusão definitiva remove a oferta, sem confundir com offline.
+    assert (str(gid) in {g['id'] for g in games}) == (not deleted)
+    assert api.get(f"/catalog/games/{inventory['game']['slug']}").status_code == (404 if deleted else 200)
+    assert (str(inventory['hidden']['id']) in {g['id'] for g in games}) == (simulated and not deleted)
 
 
 def test_assignment_added_after_publication_requires_its_own_approval(inventory):

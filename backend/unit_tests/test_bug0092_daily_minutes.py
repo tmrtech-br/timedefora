@@ -36,6 +36,7 @@ def _load_engine(now: datetime, hours: list[dict], busy: list[tuple[datetime, da
     )
     ns = dict(
         copy=copy, threading=threading, time=_time,
+        game_offerings=SimpleNamespace(offer_cache_key=lambda conn, game_id: ()),
         date=date, datetime=datetime, timedelta=timedelta, dataclass=dataclass,
         MAX_PRICE_CENTS=2_147_483_647,
         timeutil=SimpleNamespace(

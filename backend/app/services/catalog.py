@@ -169,14 +169,15 @@ def labels_by_game(conn, game_ids: list) -> dict[str, tuple[list[dict], list[str
 
 
 def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-         owner_filter: str = '', labels: dict | None = None) -> dict:
+         owner_filter: str = '', labels: dict | None = None, offer_key: tuple | None = None) -> dict:
     # Só dados públicos. Filtro e avaliações participam da chave; cópias impedem
-    # que a resposta de um chamador altere a de outro. Escritas usam TTL curto.
+    # que a resposta de um chamador altere a de outro. offer_key vem do lote deste request.
     ratings_key = None if ratings_map is None else tuple(sorted(
         (str(owner), count, avg) for (gid, owner), (count, avg) in ratings_map.items()
         if gid == str(g['id'])
     ))
-    key = (json.dumps(g, sort_keys=True, default=str), ratings_enabled, ratings_key, owner_filter)
+    key = (json.dumps(g, sort_keys=True, default=str), ratings_enabled, ratings_key, owner_filter,
+           game_offerings.offer_cache_key(conn, g['id']) if offer_key is None else offer_key)
     n, mono = timeutil.now(), time.monotonic()
     with _card_cache_lock:
         entry = _card_cache.get(key)
@@ -215,11 +216,9 @@ PLATFORM_ON = """(not exists (select 1 from game_platforms gp where gp.game_id=g
 
 
 def visible_sql() -> str:
-    # Só o reconhecimento controla a visibilidade. Publicação e estado operacional
-    # continuam sendo requisitos de venda em eligible_consoles.
-    return f"""(not exists (select 1 from console_game_assignments a join consoles c on c.id=a.console_id
-                           where a.game_id=games.id and a.status in ('active','pending_review')
-                             and a.ends_at>clock_timestamp() and c.deleted_at is null)
+    # O cadastro mestre permanece para histórico. Só há oferta com vínculo válido;
+    # offline/manutenção não equivalem a exclusão. Anúncios "Em breve" são editoriais.
+    return f"""(coalesce(games.is_coming_soon, false)
                 or exists (select 1 from console_game_assignments a join consoles c on c.id=a.console_id
                            where a.game_id=games.id and a.status in ('active','pending_review') and a.ends_at>clock_timestamp()
                              and c.deleted_at is null

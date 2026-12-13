@@ -73,8 +73,8 @@ def test_availability_summary_cache_and_query_count(world, freeze, monkeypatch):
     counter['count'] = 0
     with tx() as conn:
         second = scheduling.availability_summary(conn, world['game'], viewer_id=u2['id'])
-    # Apenas o set_config da transação tx()
-    assert counter['count'] <= 1
+    # set_config + revalidação dos vínculos (BUG-316); nenhum recálculo de disponibilidade.
+    assert counter['count'] == 2
     assert second['consoles'][0]['queue'][0]['is_me'] is False
     assert second['consoles'][0]['packages'] == first['consoles'][0]['packages']
 

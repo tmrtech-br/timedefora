@@ -98,6 +98,7 @@ def test_game_detail_serializes_after_tx_and_loads_settings_once(monkeypatch):
     monkeypatch.setattr(catalog, 'card', lambda *a, **kw: {'id': 'game'})
     monkeypatch.setattr(scheduling, 'offered_minutes', lambda *a: [])
     monkeypatch.setattr(scheduling, 'availability_summary', lambda *a, **kw: {'consoles': []})
+    monkeypatch.setattr(routes.game_offerings, 'offer_cache_key', lambda conn, gid: ())
     result = routes.game_detail('game', p=None)
     assert len(reads) == 1
     assert result['availability'] == {'consoles': []}
@@ -200,6 +201,7 @@ def test_heartbeat_uses_reserved_pool(monkeypatch):
 
 def test_catalog_cards_cache_queries_format_and_expiration(monkeypatch):
     catalog.clear_card_cache()
+    monkeypatch.setattr(catalog.game_offerings, 'offer_cache_key', lambda conn, gid: ())
     mono = [100.0]
     monkeypatch.setattr(catalog.time, 'monotonic', lambda: mono[0])
     calls = []
@@ -346,6 +348,9 @@ def test_availability_cache_isolation_and_expiration(monkeypatch):
 
         def execute(self, sql, params=None):
             self.queries += 1
+            if 'assignment_version' in sql:
+                return FakeResult([{'id': 'assignment', 'game_id': game_id, 'assignment_version': '1',
+                                    'console_version': '1', 'config_version': '1'}])
             if 'console_game_assignments' in sql:
                 return FakeResult([{
                     'console_id': console_id,
@@ -385,25 +390,25 @@ def test_availability_cache_isolation_and_expiration(monkeypatch):
     res_a = scheduling.availability_summary(conn, game, offers=offers, viewer_id='user-a')
     first_queries = conn.queries
     assert first_queries > 0
-    assert first_queries == 3  # janelas, horários e fila, todos em lote
+    assert first_queries == 4  # versão dos vínculos, janelas, horários e fila, todos em lote
     assert busy_calls == [console_id]  # reaproveitado na busca e nos pacotes
     assert [q['is_me'] for q in res_a['consoles'][0]['queue']] == [True, False]
     assert all('user_id' not in q for q in res_a['consoles'][0]['queue'])
 
-    # Segundo usuário dentro da janela de 5s usa cache (0 consultas extras) sem vazar is_me
+    # Cache revalida vínculos em uma consulta sem recalcular disponibilidade nem vazar is_me.
     res_b = scheduling.availability_summary(conn, game, offers=offers, viewer_id='user-b')
-    assert conn.queries == first_queries
+    assert conn.queries == first_queries + 1
     assert [q['is_me'] for q in res_b['consoles'][0]['queue']] == [False, True]
 
     res_anon = scheduling.availability_summary(conn, game, offers=offers, viewer_id=None)
-    assert conn.queries == first_queries
+    assert conn.queries == first_queries + 2
     assert [q['is_me'] for q in res_anon['consoles'][0]['queue']] == [False, False]
 
     # Após 5 segundos, o cache expira e consulta o banco novamente
     mono[0] += 6.0
     now[0] = base + timedelta(seconds=6)
     scheduling.availability_summary(conn, game, offers=offers, viewer_id='user-a')
-    assert conn.queries == first_queries * 2
+    assert conn.queries == first_queries * 2 + 2
     # Mudanças nos limites do jogo não podem reutilizar um cálculo com outro teto.
     game['max_minutes'] = 10
     changed = scheduling.availability_summary(conn, game, offers=offers, viewer_id='user-a')
