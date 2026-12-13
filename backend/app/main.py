@@ -81,7 +81,12 @@ async def lifespan(app: FastAPI):
 
 
 def _harden_public_endpoints() -> bool:
-    """Local exposure policy only; does not change payment/environment validation."""
+    """Expose HTTP documentation only in explicitly local development environments."""
+    return settings.env.strip().lower() not in ('development', 'dev', 'local', 'test')
+
+
+def _harden_public_health() -> bool:
+    """Preserve the independent CONF-07 health policy."""
     return settings.env.strip().lower() in ('production', 'commercial', 'comercial')
 
 
@@ -284,7 +289,7 @@ def _health_diagnostics():
 @app.get('/health')
 def health():
     details = _health_diagnostics()
-    if _harden_public_endpoints():
+    if _harden_public_health():
         # Keep probe state and the frontend's simulated-payment warning accurate.
         return {key: details[key] for key in ('status', 'database', 'payments_simulated')}
     return details

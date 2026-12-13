@@ -30,21 +30,35 @@ def client_for(monkeypatch):
     importlib.reload(main)
 
 
-@pytest.mark.parametrize('env', ['production', 'commercial', 'comercial', ' Production '])
+@pytest.mark.parametrize('env', ['staging', 'production', 'commercial', 'comercial',
+                                 ' Production ', '', 'unknown', ' Staging '])
 @pytest.mark.parametrize('role', [None, 'customer', 'admin'])
-def test_commercial_docs_disabled_for_every_role(client_for, env, role):
+def test_public_docs_disabled_for_every_role(client_for, env, role):
     client = client_for(env, role)
     for path in ('/docs', '/docs/oauth2-redirect', '/redoc', '/openapi.json',
-                 '/api/docs', '/api/redoc', '/api/openapi.json'):
+                 '/api/docs', '/api/redoc', '/api/openapi.json', '/api/docs/oauth2-redirect'):
         assert client.get(path).status_code == 404, path
 
 
-@pytest.mark.parametrize('env', ['development', 'staging'])
+@pytest.mark.parametrize('env', ['development', 'dev', 'local', 'test', ' Local '])
 @pytest.mark.parametrize('role', [None, 'customer', 'admin'])
-def test_noncommercial_docs_unchanged(client_for, env, role):
+def test_local_docs_unchanged(client_for, env, role):
     client = client_for(env, role)
     assert client.get('/docs').status_code == 200
     response = client.get('/openapi.json')
     assert response.status_code == 200
     assert '/health' in response.json()['paths']
     assert client.get('/redoc').status_code == 404
+
+
+@pytest.mark.parametrize('env', ['staging', 'production', 'commercial', '', 'unknown',
+                                 'development', 'dev', 'local', 'test'])
+def test_legitimate_routes_remain_available(client_for, monkeypatch, env):
+    client = client_for(env, None)
+    monkeypatch.setattr(main, '_health_diagnostics', lambda: {
+        'status': 'ok', 'database': True, 'payments_simulated': True, 'env': env})
+    assert client.get('/health').status_code == 200
+    assert client.get('/net/ping').status_code == 204
+    # Invalid input must still reach the existing login validation, without DB access.
+    assert client.post('/auth/login', json={}).status_code == 422
+    assert client.get('/me/session').json() == {'authenticated': False}
