@@ -2,6 +2,7 @@
 """Ciclo PSN PS4 e protótipo PS5 opt-in, da sinalização à mídia decodificada."""
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from threading import Lock
+import asyncio
 
 from ..remote.control_probe import select_control_candidate
 from ..remote.holepunch import PunchFailed
@@ -16,8 +17,17 @@ from consoleagent import identity
 
 
 _reserved_accounts = set()
+_account_owners = {}
 _reserved_devices = set()
 _reservation_lock = Lock()
+
+
+class PsnAccountBusy(ConnectionError):
+    """Uma tarefa viva ainda possui a conta; repetir não resolve a disputa."""
+    retryable = False
+
+    def __init__(self):
+        super().__init__('Existe uma sessão anterior da conta PSN ainda ativa; encerre ou aguarde.')
 
 
 def all_networks_symmetric(networks):
@@ -81,15 +91,28 @@ async def _open_udp_path(client, token, peer, platform, notifications, offer, pr
 
 @contextmanager
 def reserve_ps4_account(account_id):
+    try:
+        owner = asyncio.current_task()
+    except RuntimeError:
+        owner = None
+    reservation = (owner, object())
     with _reservation_lock:
+        previous = _account_owners.get(account_id)
+        if previous is not None and previous[0] is not None and previous[0].done():
+            _reserved_accounts.discard(account_id)
+            del _account_owners[account_id]
         if account_id in _reserved_accounts:
-            raise ConnectionError('Já existe uma conexão PSN em andamento para essa conta.')
+            raise PsnAccountBusy()
         _reserved_accounts.add(account_id)
+        _account_owners[account_id] = reservation
     try:
         yield
     finally:
         with _reservation_lock:
-            _reserved_accounts.discard(account_id)
+            # Um finally atrasado nunca pode liberar a reserva de uma nova tarefa.
+            if _account_owners.get(account_id) is reservation:
+                _account_owners.pop(account_id)
+                _reserved_accounts.discard(account_id)
 
 
 @contextmanager

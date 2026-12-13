@@ -928,7 +928,7 @@ class PsnLink(DirectLink):
                        if t.platform == 'PS5' else str(exc) or 'A conexão com o PS4 pela PSN expirou.')
             error = LinkError(message)
             # Conta desativada/expirada não melhora com nova tentativa: o admin precisa agir.
-            error.retryable = not isinstance(exc, ValueError)
+            error.retryable = getattr(exc, 'retryable', not isinstance(exc, ValueError))
             _copy_psn_diagnostics(exc, error)
             if error.all_symmetric:
                 error.retryable = False  # todas as redes simétricas: repetir só gasta tempo
@@ -1112,6 +1112,8 @@ def _safe_int(value) -> int:
 
 
 def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
+    from remoteplay.psn.connection import PsnAccountBusy
+    dst.psn_account_busy = isinstance(src, PsnAccountBusy) or getattr(src, 'psn_account_busy', False) is True
     from remoteplay.psn.negotiation import REASONS, STAGE_LABELS
     stage = getattr(src, 'stage', None)
     reason = getattr(src, 'reason', None)
@@ -1125,6 +1127,9 @@ def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
 
 
 def _safe_psn_network_message(error):
+    from remoteplay.psn.connection import PsnAccountBusy
+    if isinstance(error, PsnAccountBusy) or getattr(error, 'psn_account_busy', False) is True:
+        return str(PsnAccountBusy())
     from remoteplay.remote.holepunch import PunchFailed
     stage, reason = getattr(error, 'stage', None), getattr(error, 'reason', None)
     if stage in ('control_udp', 'media_udp') and reason in ('udp_blocked', 'symmetric_nat', 'invalid_candidates'):
