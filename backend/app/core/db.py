@@ -96,9 +96,11 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
                     yield conn
                 finally:
                     _commit_actions.reset(token)
-    except UnicodeEncodeError:
+    except (UnicodeEncodeError, psycopg.DataError) as exc:
+        if isinstance(exc, psycopg.DataError) and not is_invalid_text_db_error(exc):
+            raise
         # conn.transaction() já fez rollback; não expor nem registrar o texto da exceção.
-        log.warning('Falha de codificação: type=UnicodeEncodeError')
+        log.warning('Falha de codificação: type=%s', type(exc).__name__)
         raise invalid_text_error() from None
     except Exception:
         if not entered:
@@ -142,6 +144,13 @@ def update(conn, table: str, row_id: Any, data: dict, returning: str = '*') -> d
     sets = sql.SQL(',').join(sql.SQL('{c}=%s').format(c=sql.Identifier(c)) for c in data)
     q = sql.SQL('update {t} set {s} where id=%s returning ' + returning).format(t=sql.Identifier(table), s=sets)
     return conn.execute(q, [*data.values(), row_id]).fetchone()
+
+
+def is_invalid_text_db_error(exc: Exception) -> bool:
+    """Identifica apenas rejeição de texto inválido/NUL pelo psycopg ou PostgreSQL."""
+    if isinstance(exc, (psycopg.errors.UntranslatableCharacter, psycopg.errors.CharacterNotInRepertoire)):
+        return True
+    return isinstance(exc, psycopg.DataError) and exc.sqlstate is None and 'NUL (0x00)' in str(exc)
 
 
 def _validate_sql_text(*values) -> None:
