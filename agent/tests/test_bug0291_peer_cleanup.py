@@ -133,8 +133,10 @@ async def test_peer_failure_after_disposal_is_terminal_without_retry(deadline, c
         original, closing = entry['peer_close_task'], entry['closing_task']
         assert not original.done()
         released.set()
-        with pytest.raises(failure_type):
+        expected = RuntimeError if failure_type is asyncio.CancelledError else failure_type
+        with pytest.raises(expected) as caught:
             await hub.confirm_closed('peer-r1')
+        assert type(caught.value) is expected
         assert entry['peer_close_terminal'] is True
         for _ in range(3):
             with pytest.raises(RuntimeError, match='peer.*terminal'):
@@ -166,8 +168,10 @@ async def test_immediate_peer_failure_is_terminal_and_logged_once(caplog, failur
     lease = Mock()
     entry = dict(session_id='s', pc=pc, video=None, audio=None, resource_lease=lease)
     hub.peers['immediate'] = entry
-    with pytest.raises((failure_type, RuntimeError)):
+    expected = RuntimeError if failure_type is asyncio.CancelledError else failure_type
+    with pytest.raises(expected) as caught:
         await hub.confirm_closed('immediate')
+    assert type(caught.value) is expected
     original = entry['peer_close_task']
     closing = entry['closing_task']
     for _ in range(5):
@@ -235,3 +239,39 @@ async def test_slow_close_times_out_once_without_restarting_peer(deadline, caplo
         await hub.confirm_closed('slow')
     assert not hub._closing
     assert not [r for r in caplog.records if r.levelname in ('WARNING', 'ERROR')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cancel_target', ['caller', 'closing', 'closing_and_peer'])
+async def test_external_cancellation_is_not_converted_to_peer_error(cancel_target):
+    hub = WebRtcHub()
+    started = asyncio.Event()
+    released = asyncio.Event()
+
+    async def close():
+        started.set()
+        await released.wait()
+
+    pc = Mock(close=AsyncMock(side_effect=close))
+    entry = dict(session_id='s', pc=pc, video=None, audio=None)
+    hub.peers['external'] = entry
+    caller = asyncio.create_task(hub.confirm_closed('external'))
+    await started.wait()
+    try:
+        if cancel_target == 'caller':
+            caller.cancel()
+        else:
+            entry['closing_task'].cancel()
+            if cancel_target == 'closing_and_peer':
+                entry['peer_close_task'].cancel()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await caller
+        assert type(caught.value) is asyncio.CancelledError
+        if cancel_target != 'closing_and_peer':
+            assert not entry['peer_close_task'].cancelled()
+            assert not entry.get('peer_close_terminal')
+    finally:
+        released.set()
+        await asyncio.gather(caller, entry['closing_task'], entry['peer_close_task'], return_exceptions=True)
+        # confirm_closed may schedule a retry after a cancelled closing task.
+        await asyncio.gather(entry['closing_task'], return_exceptions=True)

@@ -964,6 +964,8 @@ class WebRtcHub:
                     disposal.add_done_callback(consume)
                 except (Exception, asyncio.CancelledError):
                     peer_failed()
+                    if peer_task.cancelled() and not asyncio.current_task().cancelling():
+                        raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
                     raise
             # Repetições aguardam a MESMA limpeza, sem cancelar ICE.stop quando
             # ele já marcou state=closed mas ainda está fechando os sockets.
@@ -985,6 +987,8 @@ class WebRtcHub:
                 # Nao repetir close apos descarte: preserve recursos e exponha
                 # a falha final sem recriar tasks a cada confirmacao.
                 peer_failed()
+                if peer_task.cancelled() and not asyncio.current_task().cancelling():
+                    raise RuntimeError('Fechamento WebRTC cancelado internamente.') from None
                 raise
 
         def peer_failed():
