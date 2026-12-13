@@ -169,15 +169,15 @@ def labels_by_game(conn, game_ids: list) -> dict[str, tuple[list[dict], list[str
 
 
 def card(conn, g: dict, *, ratings_map: dict | None = None, ratings_enabled: bool | None = None,
-         owner_filter: str = '', labels: dict | None = None) -> dict:
+         owner_filter: str = '', labels: dict | None = None, offer_key: tuple | None = None) -> dict:
     # Só dados públicos. Filtro e avaliações participam da chave; cópias impedem
-    # que a resposta de um chamador altere a de outro. Escritas usam TTL curto.
+    # que a resposta de um chamador altere a de outro. offer_key vem do lote deste request.
     ratings_key = None if ratings_map is None else tuple(sorted(
         (str(owner), count, avg) for (gid, owner), (count, avg) in ratings_map.items()
         if gid == str(g['id'])
     ))
     key = (json.dumps(g, sort_keys=True, default=str), ratings_enabled, ratings_key, owner_filter,
-           game_offerings.offer_cache_key(conn, g['id']))
+           game_offerings.offer_cache_key(conn, g['id']) if offer_key is None else offer_key)
     n, mono = timeutil.now(), time.monotonic()
     with _card_cache_lock:
         entry = _card_cache.get(key)

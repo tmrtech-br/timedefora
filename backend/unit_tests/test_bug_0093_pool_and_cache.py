@@ -98,6 +98,7 @@ def test_game_detail_serializes_after_tx_and_loads_settings_once(monkeypatch):
     monkeypatch.setattr(catalog, 'card', lambda *a, **kw: {'id': 'game'})
     monkeypatch.setattr(scheduling, 'offered_minutes', lambda *a: [])
     monkeypatch.setattr(scheduling, 'availability_summary', lambda *a, **kw: {'consoles': []})
+    monkeypatch.setattr(routes.game_offerings, 'offer_cache_key', lambda conn, gid: ())
     result = routes.game_detail('game', p=None)
     assert len(reads) == 1
     assert result['availability'] == {'consoles': []}
@@ -348,7 +349,7 @@ def test_availability_cache_isolation_and_expiration(monkeypatch):
         def execute(self, sql, params=None):
             self.queries += 1
             if 'assignment_version' in sql:
-                return FakeResult([{'id': 'assignment', 'assignment_version': '1',
+                return FakeResult([{'id': 'assignment', 'game_id': game_id, 'assignment_version': '1',
                                     'console_version': '1', 'config_version': '1'}])
             if 'console_game_assignments' in sql:
                 return FakeResult([{

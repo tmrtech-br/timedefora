@@ -950,7 +950,8 @@ def _materialize_availability(cached: dict, viewer_id, n: datetime) -> dict:
     return {'server_time': n.isoformat(), 'consoles': consoles_out, 'notice': cached['notice']}
 
 
-def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, target_date: date | None = None) -> dict:
+def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, target_date: date | None = None,
+                         offer_key: tuple | None = None) -> dict:
     """Informações explícitas de disponibilidade por console para a página do jogo."""
     n = timeutil.now()
     offers_key = (
@@ -959,7 +960,7 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
     )
     cache_key = (str(game['id']), game['title'], game['min_minutes'], game['max_minutes'],
                  target_date.isoformat() if target_date else None, offers_key,
-                 game_offerings.offer_cache_key(conn, game['id']))
+                 game_offerings.offer_cache_key(conn, game['id']) if offer_key is None else offer_key)
     mono_now = time.monotonic()
     with _availability_cache_lock:
         entry = _availability_cache.get(cache_key)

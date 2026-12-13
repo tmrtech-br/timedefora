@@ -8,7 +8,7 @@ from ..core import security, timeutil
 from ..core.db import all_, one, tx
 from ..core.deps import Principal, client_ip, optional_user
 from ..core.errors import not_found
-from ..services import catalog, legal, scheduling, support_attachments
+from ..services import catalog, game_offerings, legal, scheduling, support_attachments
 from ..services.settings_store import PUBLIC_FLAGS, disabled_platforms, get_settings, settings_snapshot
 from .common import jsonable
 
@@ -24,7 +24,9 @@ def home(p: Principal | None = Depends(optional_user)):
         ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games]) if ratings_enabled else {}
         labels = catalog.labels_by_game(conn, [g['id'] for g in games])
-        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, labels=labels) for g in games]
+        offer_keys = game_offerings.offer_cache_keys(conn, [g['id'] for g in games])
+        cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, labels=labels,
+                              offer_key=offer_keys[str(g['id'])]) for g in games]
         out = {'server_time': timeutil.now().isoformat(), 'demo_mode': any(g['is_demo'] for g in games),
                'sales_paused': bool(st['sales_paused']), 'support_hours_text': st['support_hours_text'],
                'featured': None, 'featured_games': cards[:6], 'live_queue': None, 'sections': {}}
@@ -90,8 +92,9 @@ def games(q: str = '', platform: str = '', genre: str = '', availability: str = 
         ratings_enabled = bool(get_settings(conn).get('catalog_ratings_enabled', True))
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id'] for g in games_list]) if ratings_enabled else {}
         labels = catalog.labels_by_game(conn, [g['id'] for g in games_list])
+        offer_keys = game_offerings.offer_cache_keys(conn, [g['id'] for g in games_list])
         cards = [catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, owner_filter=owner,
-                              labels=labels) for g in games_list]
+                              labels=labels, offer_key=offer_keys[str(g['id'])]) for g in games_list]
         pop = catalog.popularity(conn, 30, 'minutes_played')
     ql = q.strip().lower()
     if ql:
@@ -163,9 +166,11 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
         st = get_settings(conn)
         ratings_enabled = bool(st.get('catalog_ratings_enabled', True))
         ratings_map = catalog.ratings_by_game_owner(conn, [g['id']]) if ratings_enabled else {}
-        out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled)
+        offer_key = game_offerings.offer_cache_key(conn, g['id'])
+        out = catalog.card(conn, g, ratings_map=ratings_map, ratings_enabled=ratings_enabled, offer_key=offer_key)
         offers = scheduling.offered_minutes(conn, g)
-        out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None, target_date=date)
+        out['availability'] = scheduling.availability_summary(conn, g, offers=offers, viewer_id=p.user_id if p else None,
+                                                              target_date=date, offer_key=offer_key)
         ch = one(conn, """select provider, channel_name, external_url, status from streaming_channels
                           where status<>'disabled' and (game_id=%s or console_id in
                           (select console_id from console_game_assignments where game_id=%s and status='active'
