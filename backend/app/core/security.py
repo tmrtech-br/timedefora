@@ -17,13 +17,27 @@ from .errors import too_many
 _ph = PasswordHasher()  # Argon2id com parâmetros recomendados pela biblioteca
 PASSWORD_MAX_LENGTH = 128  # Unicode code points; Argon2id does not truncate at 72 bytes.
 PASSWORD_MAX_LENGTH_MESSAGE = 'A senha deve ter no máximo 128 caracteres.'
+PASSWORD_INVALID_CHARS_MESSAGE = 'A senha contém caracteres inválidos.'
+
+
+def password_encodable(pw: str) -> bool:
+    """False para surrogate solitário (ex.: JSON \\ud800), que não tem codificação UTF-8."""
+    try:
+        pw.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def hash_password(pw: str) -> str:
+    if not password_encodable(pw):
+        raise ValueError(PASSWORD_INVALID_CHARS_MESSAGE)
     return _ph.hash(pw)
 
 
 def verify_password(pw_hash: str | None, pw: str) -> bool:
+    if not password_encodable(pw):
+        return False  # surrogate solitário nunca confere com um hash válido: 401/erro de senha, não 500
     if not pw_hash:
         _ph.hash(pw)  # custo constante mesmo sem hash
         return False
@@ -35,6 +49,8 @@ def verify_password(pw_hash: str | None, pw: str) -> bool:
 
 def password_problems(pw: str, email: str = '', username: str = '') -> list[str]:
     p = []
+    if not password_encodable(pw):
+        return [PASSWORD_INVALID_CHARS_MESSAGE]
     if len(pw) < 10: p.append('A senha deve ter pelo menos 10 caracteres.')
     if len(pw) > PASSWORD_MAX_LENGTH: p.append(PASSWORD_MAX_LENGTH_MESSAGE)
     if not any(c.isalpha() for c in pw) or not any(c.isdigit() for c in pw):
