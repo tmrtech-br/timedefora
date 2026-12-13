@@ -212,7 +212,8 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         session = await stack.enter_async_context(open_ps4_media(
             media_udp, media_selected, media_own, media_remote, cipher, control.identifier, receiver,
             resolution=resolution, fps=fps, quality=quality,
-            **(dict(platform=platform, progress=progress, ps5_fps60=ps5_fps60 is True) if platform == 'PS5' else {}),
+            progress=progress,
+            **(dict(platform=platform, ps5_fps60=ps5_fps60 is True) if platform == 'PS5' else {}),
         ))
         session.ps4_control = control          # canal de controle RUDP (repouso ao fim da sessão)
         frame = receiver.latest_video

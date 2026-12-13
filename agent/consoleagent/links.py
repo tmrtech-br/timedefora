@@ -904,7 +904,8 @@ class PsnLink(DirectLink):
         try:
             from concurrent.futures import TimeoutError as FutureTimeout
             future = self._opening_future = asyncio.run_coroutine_threadsafe(self._open_owned(t), self._ensure_loop())
-            deadline = time.monotonic() + 80
+            # PS4 pode precisar de mais 20 s de mídia ao despertar do repouso.
+            deadline = time.monotonic() + (100 if t.platform == 'PS4' else 80)
             try:
                 while True:
                     sleep(0)  # ponto cooperativo fornecido pelo runtime

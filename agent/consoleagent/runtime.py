@@ -1066,7 +1066,7 @@ class ConsoleRuntime:
                     ignored_duid if type(ignored_duid) is int and ignored_duid >= 0 else 0,
                 )
                 link.stop()
-                self._sleep(PSN_RETRY_GAP_SECONDS)
+                self._sleep(PSN_RETRY_GAP_SECONDS * attempt)
                 continue
             if started:
                 notes.append(started)
@@ -1102,7 +1102,7 @@ class ConsoleRuntime:
                 link.stop()
                 # A PSN leva alguns segundos para apagar a sessão anterior; reabrir logo dá "Holepunch session was
                 # deleted on PSN server" / "Failed to create session".
-                self._sleep(PSN_RETRY_GAP_SECONDS)
+                self._sleep(PSN_RETRY_GAP_SECONDS * attempt)
         raise Fail(why)
 
     @staticmethod

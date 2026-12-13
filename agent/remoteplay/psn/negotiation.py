@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import logging
 import re
 import secrets
 import socket
@@ -604,11 +603,12 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
             try:
                 await delete_session(client, token, session.session_id)
             except SessionManagerError as exc:
-                if platform == 'PS5':
-                    raise NegotiationError(
-                        'cleanup', 'Limpeza da sessão PSN não confirmada; confira antes de reabrir.',
-                        reason='timeout' if _is_timeout(exc) else 'http',
-                        http_status=_http_status(exc),
-                    ) from None
-                # Do not expose the HTTP response or override a negotiation failure.
-                logging.getLogger(__name__).warning('A Sony não confirmou a limpeza da sessão de negociação.')
+                error = NegotiationError(
+                    'cleanup', 'Limpeza da sessão PSN não confirmada; confira antes de reabrir.',
+                    reason='timeout' if _is_timeout(exc) else 'http',
+                    http_status=_http_status(exc),
+                )
+                if platform == 'PS4':
+                    # Não abrir outra sessão enquanto a Sony pode reter a anterior.
+                    error.retryable = False
+                raise error from None
