@@ -218,6 +218,9 @@ export function assertSafeTargetUrlSync(rawUrl: string | undefined, label = 'alv
     );
   }
 
+  if (parsed.port === '8000') {
+    throw new SafetyError('[BLOQUEADO POR SEGURANÇA] Porta 8000 reservada para produção.');
+  }
   const host = normalizeHost(parsed.hostname);
   if (containsForbiddenDomain(candidate) || containsForbiddenDomain(host) || !ALLOWED_HOSTS.has(host)) {
     throw new SafetyError(
