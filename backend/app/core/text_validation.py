@@ -9,16 +9,18 @@ def invalid_text_error() -> AppError:
 
 
 def validate_text(value) -> None:
-    """Valida chaves/valores JSON e sequências de parâmetros sem alterar Unicode válido.
+    """Valida chaves/valores JSON e entradas textuais sem alterar Unicode válido.
 
-    A pilha evita recursão Python; objetos compartilhados/cíclicos de chamadas diretas
-    são visitados uma vez. JSON já decodifica pares válidos para um único code point.
+    Rejeita byte NUL (\\x00) e surrogates solitários. A pilha evita recursão Python;
+    objetos compartilhados/cíclicos de chamadas diretas são visitados uma vez.
     """
     pending = [value]
     seen = set()
     while pending:
         item = pending.pop()
         if isinstance(item, str):
+            if '\x00' in item:
+                raise invalid_text_error()
             try:
                 item.encode('utf-8', 'strict')
             except UnicodeEncodeError:

@@ -10,11 +10,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg import DataError
 from psycopg.errors import CheckViolation, ExclusionViolation
 
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
-from .core.db import audit_event, close_pool, get_pool, tx
+from .core.db import audit_event, close_pool, get_pool, is_invalid_text_db_error, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
 from .core.body_limit import BodyLimitMiddleware
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
@@ -98,7 +99,12 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_cr
 
 @app.middleware('http')
 async def security_middleware(request: Request, call_next):
-    rid = request.headers.get('x-request-id') or uuid.uuid4().hex
+    raw_rid = request.headers.get('x-request-id') or ''
+    try:
+        validate_text(raw_rid)
+    except AppError:
+        raw_rid = ''
+    rid = raw_rid or uuid.uuid4().hex
     request_id_var.set(rid[:64])
     actor_ip_var.set(client_ip(request))
     actor_id_var.set(None)
@@ -226,6 +232,17 @@ async def unicode_encode_error(request: Request, exc: UnicodeEncodeError):
     # Nunca usar str/repr(exc), que podem revelar a entrada original.
     route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
     log.warning('Falha de codificação: type=UnicodeEncodeError route=%s', route)
+    return _invalid_text_response()
+
+
+@app.exception_handler(DataError)
+async def db_data_error(request: Request, exc: DataError):
+    if not is_invalid_text_db_error(exc):
+        return await unhandled(request, exc)
+    # Transações gerenciadas já foram desfeitas ao propagar a exceção até aqui.
+    # Nunca usar str/repr(exc), que podem revelar a entrada original.
+    route = getattr(request.scope.get('route'), 'path', None) or '<unmatched>'
+    log.warning('Falha de codificação: type=%s route=%s', type(exc).__name__, route)
     return _invalid_text_response()
 
 
