@@ -8,12 +8,12 @@ from app.routers.owner import _pix_key_ok
     ('raw', 'expected'),
     [
         # CPF com e sem pontuação
-        ('12345678901', '12345678901'),
-        ('123.456.789-01', '12345678901'),
-        ('  123.456.789-01  ', '12345678901'),
+        ('12345678909', '12345678909'),
+        ('123.456.789-09', '12345678909'),
+        ('  123.456.789-09  ', '12345678909'),
         # CNPJ com e sem pontuação
-        ('12345678000199', '12345678000199'),
-        ('12.345.678/0001-99', '12345678000199'),
+        ('11222333000181', '11222333000181'),
+        ('11.222.333/0001-81', '11222333000181'),
         # E-mail válido (normalizado para minúsculo)
         ('Usuario@Exemplo.COM.BR', 'usuario@exemplo.com.br'),
         ('dono.console+pix@sub.dominio.org', 'dono.console+pix@sub.dominio.org'),
@@ -41,6 +41,13 @@ def test_pix_key_ok_valid(raw: str, expected: str):
         '12345',
         '1234567890',  # 10 dígitos sem +55
         '123456789012',  # 12 dígitos
+        '12345678901',  # CPF com dígitos verificadores inválidos
+        '123.456.789-01',
+        '12345678000199',  # CNPJ com dígitos verificadores inválidos
+        '12.345.678/0001-99',
+        '11111111111',  # CPF com dígitos repetidos
+        '11111111111111',  # CNPJ com dígitos repetidos
+        '11999998888',  # telefone sem +55 não pode passar como CPF
         '123.456.789-01a',
         '---12345678901---',
         'sem-arroba.com',
