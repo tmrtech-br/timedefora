@@ -49,11 +49,13 @@ class Database:
             create table console_game_assignments (id text, console_id text, game_id text, status text, ends_at text);
             create table game_launch_scripts (console_id text, game_id text, title_id text,
                 detection_approved_at text, detection_submitted_at text, detection_notes text);
-            create table games (id text, title text, status text, deleted_at text);
+            create table games (id text, title text, status text, deleted_at text,
+                is_coming_soon bool not null default false);
             create table platforms (id text, code text);
             insert into consoles values ('c','C','Console','p',null,null,null,null,1,'online');
             insert into console_connection_configs values ('c','remote_play_native','ok');
-            insert into games values ('approved','Aprovado','published',null), ('hidden','Oculto','published',null);
+            insert into games (id,title,status,deleted_at) values
+                ('approved','Aprovado','published',null), ('hidden','Oculto','published',null);
             insert into console_game_assignments values ('a','c','approved','active','2027'), ('b','c','hidden','active','2027');
             insert into game_launch_scripts values ('c','approved','CUSA00001','ok',null,null);
             alter table consoles add column agent_capacity_released bool;
@@ -117,7 +119,7 @@ def test_simulated_exempt_and_approval_scoped_to_console(inventory):
 
 def test_later_link_hidden_until_approved(inventory):
     db, ns = inventory
-    db.execute("insert into games values ('later','Posterior','published',null)")
+    db.execute("insert into games (id,title,status,deleted_at) values ('later','Posterior','published',null)")
     db.execute("insert into console_game_assignments values ('later','c','later','active','2027')")
     assert ns['eligible_consoles'](db, 'later') == []
     db.execute("insert into game_launch_scripts values ('c','later','CUSA00003','ok',null,null)")
@@ -245,7 +247,8 @@ def test_catalog_hides_unapproved_but_keeps_editorial_and_other_console_approval
     functions('services/catalog.py', ['visible_sql'], ns)
     sql = 'select id from games where ' + ns['visible_sql']() + ' order by id'
     assert [r['id'] for r in db.execute(sql)] == ['approved']
-    db.execute("insert into games values ('editorial','Em breve','published',null)")
+    db.execute("insert into games values ('editorial','Em breve','published',null,true)")
+    db.execute("insert into games values ('orphan','Sem oferta','published',null,false)")
     assert [r['id'] for r in db.execute(sql)] == ['approved', 'editorial']
     db.execute("insert into consoles (id,is_published) values ('other',true)")
     db.execute("insert into console_game_assignments values ('x','other','hidden','active','2027')")
@@ -381,8 +384,10 @@ def test_catalog_recognition_independent_of_publication_and_status(inventory, pu
         db.execute("update console_connection_configs set method='simulated'")
         db.execute('delete from game_launch_scripts')
     ids = [r['id'] for r in db.execute('select id from games where ' + ns['visible_sql']() + ' order by id')]
-    assert 'approved' in ids
-    assert ('hidden' in ids) == (simulated or deleted is not None)
+    # BUG-316: exclusão definitiva retira a oferta; offline/publicação não
+    # substituem reconhecimento nem tornam vínculos removidos visíveis.
+    assert ('approved' in ids) == (deleted is None)
+    assert ('hidden' in ids) == (simulated and deleted is None)
 
 
 def test_deleted_console_approval_does_not_unhide_live_unrecognized_link(inventory):
