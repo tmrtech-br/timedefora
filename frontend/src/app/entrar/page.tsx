@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import AuthCard from '@/components/AuthCard';
 import GoogleButton from '@/components/GoogleButton';
-import { PasswordField } from '@/components/PasswordFields';
+import { PasswordField, passwordExceedsLimit } from '@/components/PasswordFields';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { safeNextPath, useAuth } from '@/lib/auth';
@@ -27,6 +27,7 @@ function LoginForm() {
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (passwordExceedsLimit(password)) return;
     setBusy(true); setError('');
     try {
       const r = await post<{ mfa_required: boolean; email_verified: boolean }>('/auth/login', { email, password });
@@ -44,7 +45,7 @@ function LoginForm() {
       <form className="stack" onSubmit={submit} noValidate>
         <Field label="E-mail" required><input maxLength={254} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         <PasswordField label="Senha" value={password} onChange={setPassword} autoComplete="current-password" />
-        <button className="btn primary block" disabled={busy || !email || !password}>{busy ? 'Entrando…' : 'Entrar'}</button>
+        <button className="btn primary block" disabled={busy || !email || !password || passwordExceedsLimit(password)}>{busy ? 'Entrando…' : 'Entrar'}</button>
       </form>
       <GoogleButton />
       <div className="spread small">

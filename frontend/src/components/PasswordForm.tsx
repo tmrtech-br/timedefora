@@ -2,7 +2,7 @@
 
 import { useId, useState, type FormEvent } from 'react';
 import { ApiError, post } from '@/lib/api';
-import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements } from './PasswordFields';
+import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements, passwordExceedsLimit, PASSWORD_MAX_LENGTH_MESSAGE } from './PasswordFields';
 import { Alert } from './ui';
 
 const EMPTY = { current_password: '', new_password: '', new_password_confirm: '' };
@@ -34,6 +34,7 @@ export default function PasswordForm({ hasPassword, onChanged, className }: {
     setFeedback(undefined);
     const issues: Record<string, string> = {};
     if (hasPassword && !form.current_password) issues.current_password = 'Informe a senha atual.';
+    if (passwordExceedsLimit(form.current_password)) issues.current_password = PASSWORD_MAX_LENGTH_MESSAGE;
     if (!meetsRequirements) {
       issues.new_password = 'Atenda aos requisitos da nova senha.';
     } else if (hasPassword && form.new_password === form.current_password) {
@@ -74,7 +75,7 @@ export default function PasswordForm({ hasPassword, onChanged, className }: {
       <PasswordField label="Confirmar nova senha" value={form.new_password_confirm} describedBy={confirmationId}
         invalid={mismatch} error={errors.new_password_confirm} onChange={(value) => setField('new_password_confirm', value)} />
       <PasswordConfirmation id={confirmationId} value={form.new_password_confirm} mismatch={mismatch} />
-      <button className="btn primary" type="submit" disabled={saving || !meetsRequirements || form.new_password !== form.new_password_confirm}>
+      <button className="btn primary" type="submit" disabled={saving || !meetsRequirements || passwordExceedsLimit(form.current_password) || form.new_password !== form.new_password_confirm}>
         {saving ? 'Salvando…' : hasPassword ? 'Alterar senha' : 'Definir senha'}
       </button>
     </form>

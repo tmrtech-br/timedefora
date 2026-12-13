@@ -15,6 +15,8 @@ from . import timeutil
 from .errors import too_many
 
 _ph = PasswordHasher()  # Argon2id com parâmetros recomendados pela biblioteca
+PASSWORD_MAX_LENGTH = 128  # Unicode code points; Argon2id does not truncate at 72 bytes.
+PASSWORD_MAX_LENGTH_MESSAGE = 'A senha deve ter no máximo 128 caracteres.'
 
 
 def hash_password(pw: str) -> str:
@@ -34,7 +36,7 @@ def verify_password(pw_hash: str | None, pw: str) -> bool:
 def password_problems(pw: str, email: str = '', username: str = '') -> list[str]:
     p = []
     if len(pw) < 10: p.append('A senha deve ter pelo menos 10 caracteres.')
-    if len(pw) > 128: p.append('A senha deve ter no máximo 128 caracteres.')
+    if len(pw) > PASSWORD_MAX_LENGTH: p.append(PASSWORD_MAX_LENGTH_MESSAGE)
     if not any(c.isalpha() for c in pw) or not any(c.isdigit() for c in pw):
         p.append('Use letras e números.')
     low = pw.lower()
