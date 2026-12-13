@@ -1,7 +1,7 @@
 """Cadastro e consultas restritas ao proprietário."""
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -631,12 +631,31 @@ _PIX_PHONE_CHARS_RE = re.compile(r'^\+[\d\s()-]+$')
 _PIX_PHONE_NORM_RE = re.compile(r'^\+55\d{10,11}$')
 _PIX_CPF_CHARS_RE = re.compile(r'^\d[\d.\-\s]*\d$')
 _PIX_CNPJ_CHARS_RE = re.compile(r'^\d[\d.\-/\s]*\d$')
+_PIX_DDDS = {11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38,
+             41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+             71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99}
 
 
-def _pix_key_ok(key: str | None) -> str | None:
+def _pix_document_ok(digits: str) -> bool:
+    if not digits.isascii() or len(set(digits)) == 1:
+        return False
+    weights = ([10, 9, 8, 7, 6, 5, 4, 3, 2] if len(digits) == 11
+               else [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
+    base = digits[:-2]
+    for current_weights in (weights, [weights[0] + 1, *weights]):
+        remainder = sum(int(digit) * weight for digit, weight in zip(base, current_weights)) % 11
+        base += str(0 if remainder < 2 else 11 - remainder)
+    return base == digits
+
+
+def _pix_key_ok(key: str | None, key_type: str | None = None) -> str | None:
     """Valida e normaliza uma chave PIX (CPF, CNPJ, e-mail, telefone +55 ou UUID)."""
     raw = (key or '').strip()
     if not raw:
+        return None
+    inferred = ('evp' if _PIX_UUID_RE.fullmatch(raw) else 'email' if '@' in raw else
+                'phone' if raw.startswith('+') else 'cpf' if len(re.sub(r'\D', '', raw)) == 11 else 'cnpj')
+    if key_type is not None and key_type != inferred:
         return None
     if _PIX_UUID_RE.fullmatch(raw):
         return raw.lower()
@@ -646,11 +665,14 @@ def _pix_key_ok(key: str | None) -> str | None:
         if not _PIX_PHONE_CHARS_RE.fullmatch(raw):
             return None
         phone = re.sub(r'[\s()-]', '', raw)
-        return phone if _PIX_PHONE_NORM_RE.fullmatch(phone) else None
+        if not phone.isascii() or not _PIX_PHONE_NORM_RE.fullmatch(phone) or int(phone[3:5]) not in _PIX_DDDS:
+            return None
+        subscriber = phone[5:]
+        return phone if re.fullmatch(r'(?:9[0-9]{8}|[2-5][0-9]{7})', subscriber) else None
     digits = re.sub(r'\D', '', raw)
-    if len(digits) == 11 and _PIX_CPF_CHARS_RE.fullmatch(raw):
+    if len(digits) == 11 and _PIX_CPF_CHARS_RE.fullmatch(raw) and _pix_document_ok(digits):
         return digits
-    if len(digits) == 14 and _PIX_CNPJ_CHARS_RE.fullmatch(raw):
+    if len(digits) == 14 and _PIX_CNPJ_CHARS_RE.fullmatch(raw) and _pix_document_ok(digits):
         return digits
     return None
 
@@ -658,12 +680,46 @@ def _pix_key_ok(key: str | None) -> str | None:
 class PayoutIn(BaseModel):
     kind: Literal['pix', 'bank']
     pix_key: str | None = Field(default=None, max_length=140)
+    pix_key_type: Literal['cpf', 'cnpj', 'email', 'phone', 'evp'] | None = None
     bank_code: str | None = Field(default=None, pattern=r'^\d{3}$')
     branch: str | None = Field(default=None, pattern=r'^\d{1,8}$')
     account_number: str | None = Field(default=None, pattern=r'^\d{1,16}(-[0-9A-Za-z])?$')
     account_type: Literal['checking', 'savings'] | None = None
     holder_document: str | None = Field(default=None, pattern=r'^(\d{11}|\d{14})$')
     current_password: str = Field(default='', max_length=128)
+    confirmation_code: str = Field(default='', max_length=128)
+
+
+_PAYOUT_TOKEN_PREFIX = 'payout-destination:'
+
+
+def _payout_code_hash(user_id: str, email: str, code: str) -> str:
+    # Namespace não hexadecimal: nenhum código desta ação pode ser usado no reset de senha
+    # (que procura sha256), nem vice-versa. E-mail também vincula a prova ao destinatário.
+    return _PAYOUT_TOKEN_PREFIX + security.hmac_hex('payout-destination', str(user_id), email, code)
+
+
+@router.post('/payout-destination/confirmation')
+def request_payout_confirmation(p: Principal = Depends(enrolled_owner)):
+    security.rate_limit(f'payout-code-send:{p.user_id}', 3, 900)
+    with tx(p.user_id) as conn:
+        user = one(conn, 'select password_hash, email from users where id=%s for update', (p.user_id,))
+        if not user or user['password_hash']:
+            raise forbidden('Confirme sua senha atual para alterar o destino do repasse.', code='password_required')
+        now = timeutil.now()
+        conn.execute('''update password_reset_tokens set invalidated_at=%s where user_id=%s
+                        and token_hash like %s and used_at is null and invalidated_at is null''',
+                     (now, p.user_id, _PAYOUT_TOKEN_PREFIX + '%'))
+        code = security.new_numeric_code(8)
+        token = insert(conn, 'password_reset_tokens', {
+            'user_id': p.user_id, 'token_hash': _payout_code_hash(p.user_id, user['email'], code),
+            'expires_at': now + timedelta(minutes=5),
+        })
+        notifications.notify(conn, str(p.user_id), 'payout_destination_confirmation',
+                             {'codigo': code, 'validade': '5 minutos'},
+                             dedupe=f"payout-code:{token['id']}", in_app=False)
+    notifications.process_deliveries(limit=5)
+    return {'message': 'Enviamos um código de confirmação para seu e-mail.'}
 
 
 @router.get('/payout-destination')
@@ -677,7 +733,7 @@ def payout_destination(p: Principal = Depends(enrolled_owner)):
 @router.put('/payout-destination')
 def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owner)):
     if body.kind == 'pix':
-        key = _pix_key_ok(body.pix_key)
+        key = _pix_key_ok(body.pix_key, body.pix_key_type)
         if not key:
             raise unprocessable(
                 'invalid_pix_key',
@@ -690,11 +746,21 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
         if not all(fields.values()):
             raise unprocessable('bank_details_required', 'Preencha todos os dados bancários.')
         masked = f'Banco {body.bank_code} · ••••{body.account_number[-2:]}'
+    security.rate_limit(f'payout-identity:{p.user_id}', 5, 900)
     with tx(p.user_id) as conn:
-        user = one(conn, 'select password_hash from users where id=%s', (p.user_id,))
-        pw_hash = user['password_hash'] if user else None
+        user = one(conn, 'select password_hash, email from users where id=%s for update', (p.user_id,))
+        if not user:
+            raise forbidden()
+        pw_hash = user['password_hash']
         if pw_hash and (not body.current_password or not security.verify_password(pw_hash, body.current_password)):
             raise forbidden('Confirme sua senha atual para alterar o destino do repasse.', code='invalid_password')
+        if not pw_hash:
+            token = one(conn, '''select * from password_reset_tokens where user_id=%s and token_hash=%s
+                                 and used_at is null and invalidated_at is null and expires_at > %s for update''',
+                        (p.user_id, _payout_code_hash(p.user_id, user['email'], body.confirmation_code), timeutil.now()))
+            if not body.confirmation_code or not token:
+                raise forbidden('Confirme o código enviado ao seu e-mail para alterar o repasse.', code='invalid_confirmation')
+            conn.execute('update password_reset_tokens set used_at=%s where id=%s', (timeutil.now(), token['id']))
         row = one(conn, '''
             insert into owner_payout_destinations(user_id, kind, destination_enc, masked)
             values (%s,%s,%s,%s)
@@ -707,9 +773,8 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
         now = timeutil.now()
         notifications.notify(
             conn, str(p.user_id), 'payout_destination_changed',
-            {'quando': timeutil.fmt(now)},
-            dedupe=f"payout-dest:{row['id']}:{int(now.timestamp())}",
-            template='security_alert', in_app=True,
+            {'quando': timeutil.fmt(now), 'tipo': body.kind, 'destino': masked},
+            dedupe=f"payout-dest:{uuid4()}", in_app=True,
         )
     return jsonable({key: row[key] for key in ('kind', 'masked', 'updated_at')})
 

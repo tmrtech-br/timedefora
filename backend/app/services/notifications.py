@@ -15,7 +15,7 @@ log = logging.getLogger('locaplay.notifications')
 SENDING_LEASE = timedelta(minutes=5)   # prazo da reserva 'sending' antes de a entrega voltar à fila
 
 # Eventos cujo e-mail é transacional essencial (não depende de preferência opcional).
-ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payment_approved',
+ESSENTIAL_EMAIL = {'verify_email', 'email_change', 'password_reset', 'password_changed', 'payout_destination_changed', 'payout_destination_confirmation', 'payment_approved',
                    'payment_rejected', 'hold_expired', 'turn_soon_5', 'turn_ready', 'reservation_cancelled',
                    'refund_completed', 'needs_resolution', 'console_failure', 'schedule_changed', 'new_login',
                    'console_not_ready', 'staff_incident', 'owner_sale_completed', 'owner_interest', 'owner_enrolled', 'profile_adequacy_expired',
@@ -37,6 +37,34 @@ def render(template: str, variables: dict, escape: bool) -> str:
 
 
 def _template(conn, code: str, channel: str) -> dict | None:
+    # Templates em código para disponibilizar a proteção sem migration/seed em produção.
+    # Usam a mesma fila, renderização com escape e identidade dos e-mails transacionais.
+    payout_templates = {
+        'payout_destination_confirmation': (
+            'Confirme a alteração do destino de repasse',
+            'Olá, {nome_usuario}! Seu código para alterar o destino de repasse é {codigo}. '
+            'Expira em {validade} e só pode ser usado uma vez. Não compartilhe este código. '
+            'Se não foi você, ignore este e-mail e revise as sessões no seu perfil.'),
+        'payout_destination_changed': (
+            'Alerta de segurança: destino de repasse alterado',
+            'Olá, {nome_usuario}! O destino de repasse foi alterado em {quando}. '
+            'Tipo: {tipo}. Destino: {destino}. '
+            'Se não foi você, revise as sessões no seu perfil e entre em contato com o suporte imediatamente.'),
+    }
+    if code in payout_templates and channel in ('email', 'in_app'):
+        subject, body = payout_templates[code]
+        return {'subject': subject, 'body_text': body, 'body_html': (
+            '<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f1edf9;'
+            'color:#23163c;font-family:Arial,Helvetica,sans-serif">'
+            '<table role="presentation" width="100%" cellpadding="24"><tr><td align="center">'
+            '<table role="presentation" width="100%" style="max-width:560px;background:#fff;'
+            'border:1px solid #dfd5f1;border-radius:20px"><tr><td style="padding:26px;'
+            'background:#22123d;color:#fff;border-radius:19px 19px 0 0">'
+            '<p style="color:#e7c7ff;font-weight:bold">TIME DE FORA</p><h1>' + subject + '</h1>'
+            '</td></tr><tr><td style="padding:24px 26px;line-height:1.6">' + body +
+            '<p><a href="{site}/perfil" style="color:#6525ad">Revisar minha conta</a></p>'
+            '</td></tr><tr><td style="padding:16px 26px;color:#58436e">'
+            'Mensagem automática da equipe Time de Fora.</td></tr></table></td></tr></table></body></html>')}
     return conn.execute('select * from notification_templates where code=%s and channel=%s and active',
                         (code, channel)).fetchone()
 
