@@ -76,16 +76,21 @@ npm run lint
 node --test tests/csp.test.cjs tests/clientIp.test.cjs tests/clientIpProxy.test.cjs
 $env:CSP_REPORT_ONLY_NONCE='0'
 $env:CSP_ENFORCE='0'
-npm run build
+npm run build:csp:browser
 npm run test:csp:browser
 $env:CSP_REPORT_ONLY_NONCE='1'
-npm run build
+npm run build:csp:browser
 npm run test:csp:browser
 node tests/csp-browser.cjs --enforce
 # Restaurar build local padrão ao concluir a amostra:
 $env:CSP_REPORT_ONLY_NONCE='0'
 npm run build
 ```
+
+O build dedicado do teste usa Webpack somente para o contrato estrito de nonce em todas as tags.
+O build padrão/produção continua Turbopack, que não gera violações CSP no cenário investigado
+graças a `strict-dynamic`. Os builds compartilham `.next`: executar serialmente e restaurar
+o build padrão ao final. Contexto e controle negativo: [csp-nonce.md](./csp-nonce.md).
 
 O último comando testa **apenas o servidor de build local criado pelo script**, não altera ambiente/deploy.
 O script recusa serviço já existente na porta 3026, inicia Next em 127.0.0.1, simula todas as chamadas de API,

@@ -8,7 +8,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 async function main() {
   const base = 'http://127.0.0.1:3026';
-  // This must match the flag used for npm run build (static vs dynamic HTML).
+  // Match the flag used for npm run build:csp:browser (static vs dynamic HTML).
+  // npm run build remains Turbopack; it is also used as the negative control.
   const enabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
   const enforcing = process.argv.includes('--enforce');
   if (enforcing && !enabled) throw new Error('--enforce requires CSP_REPORT_ONLY_NONCE=1 at build and runtime');
@@ -69,6 +70,7 @@ async function main() {
       }
       const candidate = headers[enforcing ? 'content-security-policy' : 'content-security-policy-report-only'];
       const scripts = await page.locator('script:not([type="application/ld+json"])').evaluateAll(nodes => nodes.map(n => n.nonce));
+      const violations = await page.evaluate(() => window.__cspViolations);
       if (enabled) {
         assert.ok(candidate, 'Candidate header');
         assert.ok(!candidate.includes('unsafe-eval'));
@@ -81,7 +83,7 @@ async function main() {
         assert.notEqual(nonce, previousNonce, 'Nonce changes for each document');
         previousNonce = nonce;
         const scriptSummary = await page.locator('script:not([type="application/ld+json"])').evaluateAll(nodes => nodes.map(n => ({ kind: n.src ? new URL(n.src).pathname : 'inline', hasNonce: !!n.nonce })));
-        assert.ok(scripts.length && scripts.every(n => n === nonce), `Next hydration scripts carry the response nonce on ${route}: ${JSON.stringify(scriptSummary)}`);
+        assert.ok(scripts.length && scripts.every(n => n === nonce), `Next hydration scripts carry the response nonce on ${route}: ${JSON.stringify(scriptSummary)}; CSP violations: ${JSON.stringify(violations)}`);
       } else {
         assert.equal(candidate, undefined, 'Default has no candidate CSP');
         assert.ok(!headers['content-security-policy'].includes('nonce-'));
@@ -90,7 +92,6 @@ async function main() {
         }
         assert.ok(scripts.length && scripts.every(n => n === ''), 'Default scripts have no nonce');
       }
-      const violations = await page.evaluate(() => window.__cspViolations);
       results.push({ route, finalPath: new URL(page.url()).pathname, coverage: route.includes('csp-fixture') ? 'anonymous auth guard only; authenticated flow pending' : 'public page with mocked API', violations });
       assert.deepEqual(violations, [], `Unexpected CSP violation on ${route}`);
       await page.close();
