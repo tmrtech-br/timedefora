@@ -133,8 +133,10 @@ async def test_peer_failure_after_disposal_is_terminal_without_retry(deadline, c
         original, closing = entry['peer_close_task'], entry['closing_task']
         assert not original.done()
         released.set()
-        with pytest.raises(failure_type):
+        expected = RuntimeError if failure_type is asyncio.CancelledError else failure_type
+        with pytest.raises(expected) as caught:
             await hub.confirm_closed('peer-r1')
+        assert type(caught.value) is expected
         assert entry['peer_close_terminal'] is True
         for _ in range(3):
             with pytest.raises(RuntimeError, match='peer.*terminal'):
@@ -156,3 +158,124 @@ async def test_peer_failure_after_disposal_is_terminal_without_retry(deadline, c
     finally:
         released.set()
         await asyncio.gather(entry['closing_task'], entry['peer_close_task'], return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure_type', [OSError, asyncio.CancelledError, TimeoutError])
+async def test_immediate_peer_failure_retains_retry_and_logs_once(caplog, failure_type):
+    hub = WebRtcHub()
+    pc = Mock(close=AsyncMock(side_effect=failure_type('detalhe privado')))
+    lease = Mock()
+    entry = dict(session_id='s', pc=pc, video=None, audio=None, resource_lease=lease)
+    hub.peers['immediate'] = entry
+    expected = RuntimeError if failure_type is asyncio.CancelledError else failure_type
+    with pytest.raises(expected) as caught:
+        await hub.confirm_closed('immediate')
+    assert type(caught.value) is expected
+    original = entry['peer_close_task']
+    closing = entry['closing_task']
+    for attempt in range(5):
+        with pytest.raises(expected) as caught:
+            await hub.confirm_closed('immediate')
+        assert type(caught.value) is expected
+        assert entry['peer_close_task'] is not original
+        assert pc.close.await_count == attempt + 2
+        # No autonomous retry runs after returning the failure.
+        await asyncio.sleep(0)
+        assert pc.close.await_count == attempt + 2
+    assert 'immediate' not in hub.peers
+    assert entry in hub._closing['immediate']
+    assert not entry.get('peer_close_terminal')
+    assert entry['closing_task'] is not closing
+    assert 'transport_disposal' not in entry
+    lease.release.assert_not_called()
+    records = [r for r in caplog.records if r.levelname in ('WARNING', 'ERROR')]
+    assert len(records) == 1
+    assert records[0].levelname == 'ERROR'
+    assert f'motivo={failure_type.__name__}' in records[0].getMessage()
+    assert 'detalhe privado' not in records[0].getMessage()
+    entry['resource_watchdog'].cancel()
+
+
+@pytest.mark.asyncio
+async def test_successful_peer_close_has_no_error_log(caplog):
+    hub = WebRtcHub()
+    pc = Mock(close=AsyncMock())
+    hub.peers['ok'] = dict(session_id='s', pc=pc, video=None, audio=None)
+    await hub.confirm_closed('ok')
+    assert not hub.peers and not hub._closing
+    pc.close.assert_awaited_once()
+    assert not [r for r in caplog.records if r.levelname in ('WARNING', 'ERROR')]
+
+
+@pytest.mark.asyncio
+async def test_slow_close_times_out_once_without_restarting_peer(deadline, caplog, monkeypatch):
+    wait_for = asyncio.wait_for
+    expired = []
+
+    async def record_timeout(awaitable, timeout):
+        try:
+            return await wait_for(awaitable, timeout)
+        except TimeoutError:
+            expired.append(timeout)
+            raise
+
+    monkeypatch.setattr(asyncio, 'wait_for', record_timeout)
+    hub = WebRtcHub()
+    released = asyncio.Event()
+    transport = Mock(stop=AsyncMock(), transport=Mock(stop=AsyncMock()))
+    pc = Mock(close=AsyncMock(side_effect=released.wait), sctp=None)
+    pc.getTransceivers.return_value = [SimpleNamespace(
+        sender=SimpleNamespace(transport=transport), receiver=SimpleNamespace(transport=transport))]
+    entry = dict(session_id='s', pc=pc, video=None, audio=None)
+    hub.peers['slow'] = entry
+    try:
+        with pytest.raises(TimeoutError):
+            await hub.confirm_closed('slow')
+        assert expired.count(5) == 1  # Only the original pc.close deadline expires.
+        assert expired.count(20) == 1  # The caller gets one bounded wait failure.
+        assert not entry.get('peer_close_terminal')
+        transport.stop.assert_awaited_once()
+        pc.close.assert_awaited_once()
+        assert not entry['peer_close_task'].cancelled()
+    finally:
+        released.set()
+        await hub.confirm_closed('slow')
+    assert not hub._closing
+    assert not [r for r in caplog.records if r.levelname in ('WARNING', 'ERROR')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cancel_target', ['caller', 'closing', 'closing_and_peer'])
+async def test_external_cancellation_is_not_converted_to_peer_error(cancel_target):
+    hub = WebRtcHub()
+    started = asyncio.Event()
+    released = asyncio.Event()
+
+    async def close():
+        started.set()
+        await released.wait()
+
+    pc = Mock(close=AsyncMock(side_effect=close))
+    entry = dict(session_id='s', pc=pc, video=None, audio=None)
+    hub.peers['external'] = entry
+    caller = asyncio.create_task(hub.confirm_closed('external'))
+    await started.wait()
+    try:
+        if cancel_target == 'caller':
+            caller.cancel()
+        else:
+            entry['closing_task'].cancel()
+            if cancel_target == 'closing_and_peer':
+                entry['peer_close_task'].cancel()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await caller
+        assert type(caught.value) is asyncio.CancelledError
+        if cancel_target != 'closing_and_peer':
+            assert not entry['peer_close_task'].cancelled()
+            assert not entry.get('peer_close_terminal')
+    finally:
+        released.set()
+        await asyncio.gather(caller, entry['closing_task'], entry['peer_close_task'], return_exceptions=True)
+        # confirm_closed may schedule a retry after a cancelled closing task.
+        await asyncio.gather(entry['closing_task'], return_exceptions=True)

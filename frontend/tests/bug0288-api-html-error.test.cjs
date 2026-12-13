@@ -209,49 +209,70 @@ test('api() preserva comportamento das rotas PSN do #283', async () => {
   );
 });
 
-test('CloudSuspension não exibe HTML cru nem para erro inesperado fora do ApiError', () => {
+function renderCloudSuspension(error, listing = false) {
   const apiMod = loadApi(async () => Response.json({}));
   const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
+  const mod = loadModule('components/admin/Consoles.tsx', {
+    '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
+    '@/lib/features': { useFeatures: () => ({}) },
+    '@/components/DateFilter': { default: () => null },
+    '@/components/admin/ConsoleHours': { default: () => null },
+    '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
+    '@/app/configuracoes/settings.module.css': { default: {} },
+    '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
+    '@/components/console-edit/ConsoleEditShell': {},
+    react: {
+      createContext: () => ({ Provider: () => null }),
+      useContext: () => null,
+      useEffect: () => {},
+      useId: () => 'id',
+      useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    },
+    'react/jsx-runtime': jsxRuntime,
+    'lucide-react': iconStub,
+    '@/components/LaunchScripts': { default: () => null },
+    '@/components/DigitCodeField': { default: () => null },
+    '@/components/ui': { Alert: ({ children }) => children, Field: () => null, FieldHelp: () => null, Modal: () => null, StatusPill: () => null },
+    './AdminHeader': { default: () => null },
+    '@/lib/api': apiMod,
+    '@/lib/auth': { useAuth: () => ({ me: null }) },
+    '@/lib/hooks': { useApi: () => ({ data: null, error, loading: false, reload: async () => {}, setData: () => {} }) },
+    '@/lib/format': { dateTime: () => '', money: () => '' },
+    './common': {
+      DataTable: loadModule('components/admin/common.tsx', {
+        react: { useEffect: () => {}, useRef: () => ({ current: null }), useState: (init) => [init, () => {}] },
+        'react/jsx-runtime': jsxRuntime,
+        '@/components/ui': { Alert: ({ children }) => children },
+        '@/lib/api': apiMod,
+        '@/components/ResponsiveTable.module.css': { default: {} },
+      }).DataTable,
+      DropdownActions: () => null,
+      FIELD_LABELS: {},
+      fromLocalInput: (v) => v,
+      useAction: () => ({ run: async () => {}, msg: null, busy: false }),
+      useConfirm: () => [async () => false, null],
+    },
+  });
+  assert.equal(typeof mod.CloudSuspension, 'function', 'CloudSuspension deve ser exportado para teste');
+  if (listing) return collectText(mod.default({}));
+  return collectText(mod.CloudSuspension({ console: { id: 'c1', name: 'PS5-01' }, onChange: () => {} }));
+}
 
-  function renderCloudSuspension(error) {
-    const mod = loadModule('components/admin/Consoles.tsx', {
-      '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
-      '@/lib/features': { useFeatures: () => ({}) },
-      '@/components/DateFilter': { default: () => null },
-      '@/components/admin/ConsoleHours': { default: () => null },
-      '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
-      '@/app/configuracoes/settings.module.css': { default: {} },
-      '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
-      '@/components/console-edit/ConsoleEditShell': {},
-      react: {
-        createContext: () => ({ Provider: () => null }),
-        useContext: () => null,
-        useEffect: () => {},
-        useId: () => 'id',
-        useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
-      },
-      'react/jsx-runtime': jsxRuntime,
-      'lucide-react': iconStub,
-      '@/components/LaunchScripts': { default: () => null },
-      '@/components/DigitCodeField': { default: () => null },
-      '@/components/ui': { Alert: ({ children }) => children, Field: () => null, FieldHelp: () => null, Modal: () => null, StatusPill: () => null },
-      './AdminHeader': { default: () => null },
-      '@/lib/api': apiMod,
-      '@/lib/auth': { useAuth: () => ({ me: null }) },
-      '@/lib/hooks': { useApi: () => ({ data: null, error, loading: false, reload: async () => {}, setData: () => {} }) },
-      '@/lib/format': { dateTime: () => '', money: () => '' },
-      './common': {
-        DataTable: () => null,
-        DropdownActions: () => null,
-        FIELD_LABELS: {},
-        fromLocalInput: (v) => v,
-        useAction: () => ({ run: async () => {}, msg: null, busy: false }),
-        useConfirm: () => [async () => false, null],
-      },
-    });
-    assert.equal(typeof mod.CloudSuspension, 'function', 'CloudSuspension deve ser exportado para teste');
-    return collectText(mod.CloudSuspension({ console: { id: 'c1', name: 'PS5-01' }, onChange: () => {} }));
-  }
+
+test('Consoles mostra mensagem amigavel na listagem quando API retorna 502 HTML', async () => {
+  const { get } = loadApi(async () => new Response(CLOUDFLARE_502_HTML, {
+    status: 502, headers: { 'Content-Type': 'text/html' },
+  }));
+  await assert.rejects(get('/admin/consoles'), (error) => {
+    const listingText = renderCloudSuspension(error, true);
+    assert.ok(listingText.includes(GENERIC_UNAVAILABLE));
+    assert.doesNotMatch(listingText, /<!doctype|<html|Bad Gateway/i);
+    return true;
+  });
+});
+
+test('CloudSuspension não exibe HTML cru nem para erro inesperado fora do ApiError', () => {
+  const apiMod = loadApi(async () => Response.json({}));
 
   const rawHtmlText = renderCloudSuspension(new Error(CLOUDFLARE_502_HTML));
   assert.equal(rawHtmlText, `Suspensão cloud: ${GENERIC_UNAVAILABLE}`);
