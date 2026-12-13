@@ -190,6 +190,9 @@ class ProtoHandler:
             _LOGGER.info("Host Disconnected; Reason: %s", msg.disconnect_payload.reason)
             # pylint: disable=protected-access
             self._stream._session.disconnect_reason = msg.disconnect_payload.reason
+            # Na rota PSN o stream e a sessão possuem eventos distintos.
+            # Encerrar a sessão acorda seu dono e libera os contextos/reservas.
+            self._stream._session.stop()
             self._stream.stop_event.set()
 
         # Test Packets
