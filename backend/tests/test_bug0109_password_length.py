@@ -51,3 +51,38 @@ def test_api_rejects_before_hash_without_echo(monkeypatch, route, field, charact
     assert response.status_code == 422
     assert response.json()['fields'][field] == 'A senha deve ter no máximo 128 caracteres.'
     assert oversized not in response.text
+
+
+LONE_SURROGATE = 'Ab1!\ud800' + 'x' * 8
+
+
+def test_lone_surrogate_helpers_never_raise():
+    from app.core import security
+    assert security.password_encodable('Ab1!😀xxxxxxxx')
+    assert not security.password_encodable(LONE_SURROGATE)
+    assert security.password_problems(LONE_SURROGATE) == [security.PASSWORD_INVALID_CHARS_MESSAGE]
+    assert security.verify_password(None, LONE_SURROGATE) is False
+    assert security.verify_password(security.hash_password('Valida123!'), LONE_SURROGATE) is False
+    with pytest.raises(ValueError):
+        security.hash_password(LONE_SURROGATE)
+
+
+def test_lone_surrogate_is_controlled_error_not_500():
+    message = 'A senha contém caracteres inválidos.'
+    api = Api()
+    response = api.post('/auth/register', json=registration(LONE_SURROGATE))
+    assert response.status_code == 422
+    assert response.json()['fields']['password'] == message
+    assert LONE_SURROGATE not in response.text
+    user = make_user()
+    response = Api().post('/auth/login', json={'email': user['email'], 'password': LONE_SURROGATE})
+    assert response.status_code == 401
+    api = login(user)
+    response = api.post('/me/password', json=dict(current_password=user['password'], new_password=LONE_SURROGATE,
+                        new_password_confirm=LONE_SURROGATE))
+    assert response.status_code == 422
+    assert response.json()['fields']['new_password'] == message
+    response = api.post('/me/password', json=dict(current_password=LONE_SURROGATE, new_password='Changed123!',
+                        new_password_confirm='Changed123!'))
+    assert response.status_code in (400, 401, 403, 422)
+    login(user)  # a senha original continua valendo
