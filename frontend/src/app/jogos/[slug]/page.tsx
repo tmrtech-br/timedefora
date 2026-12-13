@@ -5,7 +5,7 @@ import QueueModalButton from '@/components/QueueModalButton';
 import DateFilter from '@/components/DateFilter';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, Gamepad2, Heart, ListOrdered, UserRound } from 'lucide-react';
+import { AlertTriangle, CalendarCheck2, CalendarClock, Gamepad2, Globe2, Heart, ListOrdered, UserRound } from 'lucide-react';
 import PolicyConsent from '@/components/PolicyConsent';
 import Stars from '@/components/Stars';
 import type { PublicStreamChannel } from '@/components/PublicStream';
@@ -20,6 +20,7 @@ import type { GameCard as G, QueueItem, Reservation } from '@/lib/types';
 import { useFeatures } from '@/lib/features';
 import { MINIMUM_BOOKING_MINUTES, MINIMUM_DURATION_MESSAGE, validBookingMinutes } from '@/lib/bookingDuration.mjs';
 import { getGamePreview } from '@/lib/gamePreview';
+import styles from './game-detail.module.css';
 
 type ConsoleAvail = { console_id: string; console_name: string; owner_label?: string | null; messages: string[]; queue_size: number; playing_now: string | null;
   current_window: { starts_at: string; ends_at: string; remaining_minutes: number } | null; next_window: { starts_at: string } | null;
@@ -198,7 +199,7 @@ export default function GamePage() {
             {owners.map((name) => <span key={name} className="pill cyan" title={`Proprietário: ${name}`}><UserRound size={13} aria-hidden />Proprietário: {name}</span>)}
             <span className={`pill ${g.status === 'available' ? 'green' : g.status === 'unavailable' ? 'red' : 'cyan'}`}>{g.status_label}</span>
           </div>
-          {g.description && <p style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
+          {g.description && <p className={styles.description} style={{ margin: 0, color: '#ddd7ee' }}>{g.description}</p>}
           {g.requirements && <p className="small muted" style={{ margin: 0 }}>Requisitos de conexão: {g.requirements}</p>}
         </div>
       </section>
@@ -294,12 +295,12 @@ export default function GamePage() {
             <div className="spread"><b>{selectedMinutes.toLocaleString('pt-BR')} {selectedMinutes === 1 ? 'minuto' : 'minutos'}</b><strong>{total !== undefined ? moneyWithCents(total) : '—'}</strong></div>
             {rate !== undefined && <span className="small muted">{moneyWithCents(rate)} por minuto</span>}
             {quoteLoading && <p className="small muted" role="status">Consultando próximo horário disponível…</p>}
-            {quote?.available && quote.starts_at && quote.ends_at && <dl className="kv small">
-              <dt>{mode === 'queue' ? 'Próximo horário disponível' : 'Início'}</dt>
+            {quote?.available && quote.starts_at && quote.ends_at && <dl className={`kv small ${styles.agenda}`}>
+              <dt><CalendarClock size={18} aria-hidden />{mode === 'queue' ? 'Próximo horário disponível' : 'Início'}</dt>
               <dd>{dateTime(quote.starts_at)}</dd>
-              <dt>Término</dt><dd>{dateTime(quote.ends_at)}</dd>
-              {quote.console_name && <><dt>Console</dt><dd>{quote.console_name}</dd></>}
-              <dt>Fuso da agenda</dt><dd>Horário de Brasília ({quote.timezone || 'America/Fortaleza'})</dd>
+              <dt><CalendarCheck2 size={18} aria-hidden />Término</dt><dd>{dateTime(quote.ends_at)}</dd>
+              {quote.console_name && <><dt><Gamepad2 size={18} aria-hidden />Console</dt><dd>{quote.console_name}</dd></>}
+              <dt><Globe2 size={18} aria-hidden />Fuso da agenda</dt><dd>Horário de Brasília ({quote.timezone || 'America/Fortaleza'})</dd>
             </dl>}
             {quote?.available && quote.estimate_notice && <p className="small muted">{quote.estimate_notice}</p>}
           </div>}
