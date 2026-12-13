@@ -1,5 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import { classifyDownload, windowedMbps, type DownloadChunk } from '../src/lib/networkMeasure';
+import fs from 'node:fs';
+import path from 'node:path';
+
+async function captureCheckout(page: Page, name: string) {
+  const phase = process.env.MEL0139_CAPTURE;
+  if (!phase) return;
+  const output = path.resolve(__dirname, '../../output');
+  fs.mkdirSync(output, { recursive: true });
+  await page.screenshot({ path: path.join(output, `mel0139-${phase}-${name}-${page.viewportSize()?.width}.png`), fullPage: !(await page.getByRole('dialog').isVisible()) });
+}
 
 const NOW = '2026-12-01T15:00:00Z';
 const RES_ID = '11111111-1111-1111-1111-111111111111';
@@ -244,7 +254,7 @@ async function setupMocks(
   };
 }
 
-// MEL-0129: o resultado completo fica na janela "Teste de conexão"; o card mostra só o resumo.
+// MEL-0129/MEL-0139: o teste continua montado fora da janela; o card só abre as janelas.
 async function openNetTest(page: Page) {
   await page.getByRole('button', { name: 'Abrir teste de conexão' }).click();
   const dialog = page.getByRole('dialog', { name: 'Teste de conexão' });
@@ -668,18 +678,34 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
     test('teste roda sozinho; botão abre, fecha e reabre a janela sem repetir a medição', async ({ page }) => {
       const m = await setupMocks(page, 'good', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
-      const summary = page.getByTestId('net-summary');
-      await expect(summary).toContainText('Conexão ótima para jogar');
+      const card = page.getByRole('region', { name: 'Teste de conexão', exact: true });
+      await expect(card.getByRole('button')).toHaveText(['Abrir teste de conexão', 'Requisitos de conexão e pagamento']);
+      await expect(card.locator('p, .pill, [data-testid="net-summary"]')).toHaveCount(0);
+      await expect(page.locator('.net-test .pill')).toHaveText('Ótima para jogar');
+      await captureCheckout(page, 'checkout');
       await expect(page.getByRole('dialog', { name: 'Teste de conexão' })).toBeHidden();
       await expect(page.locator('details')).toHaveCount(0);
       expect(await noSideScroll(page)).toBe(true);
       const downloads = m.downloadCount();
       expect(downloads).toBeGreaterThan(0);
+      expect(m.savedTests()).toBe(1);
+      const reservationSummary = page.getByRole('region', { name: 'GTA VI', exact: true });
+      await expect(reservationSummary.locator('dt svg')).toHaveCount(5);
+      await expect(reservationSummary.locator('dt')).toHaveText(['Console', 'Tempo', 'Início reservado', 'Término', 'Preço']);
+      await expect(reservationSummary.locator('dd')).toHaveText(['PS5-01', '30 minutos', '01/12/2026, 12:10', '01/12/2026, 12:40 (horário de Brasília)', 'R$ 15,00']);
+      for (const term of await reservationSummary.locator('dt').all()) {
+        expect(await term.evaluate(el => getComputedStyle(el).fontFamily)).toBe(await reservationSummary.locator('dd').first().evaluate(el => getComputedStyle(el).fontFamily));
+      }
+      for (const term of (await reservationSummary.locator('dt').all()).slice(0, 4)) {
+        await expect(term).toHaveCSS('border-bottom-style', 'solid');
+        await expect(term).toHaveCSS('border-bottom-width', '1px');
+      }
 
       const opener = page.getByRole('button', { name: 'Abrir teste de conexão' });
       let dialog = await openNetTest(page);
       await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       await expect(dialog.getByRole('button', { name: 'Fechar' })).toBeFocused();
+      await captureCheckout(page, 'resultado');
       expect(await noSideScroll(page)).toBe(true);
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
@@ -688,13 +714,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       dialog = await openNetTest(page);
       await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       expect(m.downloadCount()).toBe(downloads);
+      expect(m.savedTests()).toBe(1);
 
       await dialog.getByRole('button', { name: 'Testar de novo' }).click();
       await expect(dialog.locator('.net-test .pill')).toHaveText('Ótima para jogar');
       expect(m.downloadCount()).toBeGreaterThan(downloads);
       await dialog.getByRole('button', { name: 'Fechar' }).click();
       await expect(dialog).toBeHidden();
-      await expect(summary).toContainText('Conexão ótima para jogar');
+      await expect(card.locator('.pill, [data-testid="net-summary"]')).toHaveCount(0);
 
       await page.getByRole('button', { name: 'Pagar com Pix' }).click();
       await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
@@ -707,8 +734,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       await page.goto(`/checkout/${RES_ID}`);
       const dialog = await openNetTest(page);
       await expect(dialog.getByText('Testando sua conexão')).toBeVisible();
+      await captureCheckout(page, 'andamento');
       await dialog.getByRole('button', { name: 'Fechar' }).click();
-      await expect(page.getByTestId('net-summary')).toContainText('Testando sua conexão');
+      await expect(page.getByTestId('net-summary')).toHaveCount(0);
+      await openNetTest(page);
+      await expect(dialog.getByText('Testando sua conexão')).toBeVisible();
+      await expect(dialog.getByRole('progressbar')).toHaveCount(0);
+      await expect(dialog.locator('.net-hero[data-running="true"]')).toBeVisible();
+      await dialog.getByRole('button', { name: 'Fechar' }).click();
 
       await page.getByRole('button', { name: 'Pagar com Pix' }).click();
       await expect(page).toHaveURL(new RegExp(`/sessoes/${RES_ID}`));
@@ -719,10 +752,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
       }]);
     });
 
-    test('teste reprovado aparece no card e na janela, com confirmação antes de pagar', async ({ page }) => {
+    test('teste reprovado aparece na janela, preservando confirmação antes de pagar', async ({ page }) => {
       const m = await setupMocks(page, 'poor', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
-      await expect(page.getByTestId('net-summary')).toContainText('Download abaixo do recomendado', { timeout: 20_000 });
+      await expect(page.getByTestId('net-summary')).toHaveCount(0);
+      await expect(page.locator('.net-test .pill')).toHaveText('Abaixo do recomendado', { timeout: 20_000 });
       const dialog = await openNetTest(page);
       await expect(dialog.locator('.net-test .pill')).toHaveText('Abaixo do recomendado');
       await page.keyboard.press('Escape');
@@ -734,20 +768,47 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 820, height: 1180
     });
 
     test('minuta abre em janela própria, com texto justificado', async ({ page }) => {
-      await setupMocks(page, 'good', { connectionPolicy: true });
+      const m = await setupMocks(page, 'good', { connectionPolicy: true });
       await page.goto(`/checkout/${RES_ID}`);
       await expect(page.getByText(/Download de 80 Mbps/)).toHaveCount(0);
       const opener = page.getByRole('button', { name: 'Requisitos de conexão e pagamento', exact: true });
       await opener.click();
       const dialog = page.getByRole('dialog', { name: 'Requisitos de conexão e pagamento' });
       await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('region')).toBeFocused();
+      await expect(dialog.locator('p')).toHaveText(['MINUTA', 'Download de 80 Mbps, até 120 ms de resposta e até 40 ms de variação.', 'Dúvidas passam por análise humana.']);
       const paragraph = dialog.getByText(/Download de 80 Mbps/);
       await expect(paragraph).toBeVisible();
       expect(await paragraph.evaluate((el) => getComputedStyle(el).textAlign)).toBe('justify');
+      await captureCheckout(page, 'requisitos');
       expect(await noSideScroll(page)).toBe(true);
+      await page.keyboard.press('Tab');
+      await expect(dialog.getByRole('button', { name: 'Entendi!', exact: true })).toBeFocused();
+      await dialog.getByRole('button', { name: 'Entendi!', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(opener).toBeFocused();
+      expect(m.checkoutCalls()).toBe(0);
+      await opener.click();
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await expect(opener).toBeFocused();
+    });
+
+    test('MEL-0139 expiração permanece ativa com requisitos abertos', async ({ page }) => {
+      const m = await setupMocks(page, 'good', { connectionPolicy: true });
+      await page.route(`**/api/reservations/${RES_ID}`, async route => {
+        await route.fulfill({ json: { ...makeReservation('pending_payment'), hold_expires_at: '2026-12-01T15:00:03Z',
+          connection_policy: { title: 'Requisitos de conexão e pagamento', version: 'expiração-qa', body: 'Texto atual dos requisitos.' } } });
+      });
+      await page.goto(`/checkout/${RES_ID}`);
+      await page.getByRole('button', { name: 'Requisitos de conexão e pagamento', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Requisitos de conexão e pagamento' });
+      await expect(dialog).toBeVisible();
+      await expect(page.getByText('A reserva provisória expirou', { exact: true })).toBeAttached({ timeout: 10_000 });
+      await dialog.getByRole('button', { name: 'Entendi!' }).click();
+      await expect(page.getByRole('button', { name: 'Pagar com Pix' })).toHaveCount(0);
+      await expect(page.getByText('A reserva provisória expirou', { exact: true })).toBeVisible();
+      expect(m.checkoutCalls()).toBe(0);
     });
   });
 }
