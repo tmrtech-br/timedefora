@@ -718,6 +718,7 @@ def request_payout_confirmation(p: Principal = Depends(enrolled_owner)):
         notifications.notify(conn, str(p.user_id), 'payout_destination_confirmation',
                              {'codigo': code, 'validade': '5 minutos'},
                              dedupe=f"payout-code:{token['id']}", in_app=False)
+    notifications.process_deliveries(limit=5)
     return {'message': 'Enviamos um código de confirmação para seu e-mail.'}
 
 
@@ -750,7 +751,7 @@ def save_payout_destination(body: PayoutIn, p: Principal = Depends(enrolled_owne
         user = one(conn, 'select password_hash, email from users where id=%s for update', (p.user_id,))
         if not user:
             raise forbidden()
-        pw_hash = user['password_hash'] if user else None
+        pw_hash = user['password_hash']
         if pw_hash and (not body.current_password or not security.verify_password(pw_hash, body.current_password)):
             raise forbidden('Confirme sua senha atual para alterar o destino do repasse.', code='invalid_password')
         if not pw_hash:

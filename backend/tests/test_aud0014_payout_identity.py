@@ -57,6 +57,132 @@ def test_oauth_without_identity_cannot_change():
     assert destination(user) == before
 
 
+def test_oauth_cannot_set_password_and_bypass_payout_identity():
+    api, user = owner(oauth=True)
+    before = destination(user)
+    password = 'NovaSenhaForte456'
+    response = api.post('/me/password', json={'new_password': password, 'new_password_confirm': password})
+    assert response.status_code == 403
+    assert response.json()['code'] == 'password_setup_requires_email'
+    with tx() as conn:
+        assert one(conn, 'select password_hash from users where id=%s', (user['id'],))['password_hash'] is None
+    assert api.put('/owner/payout-destination', json=payload(current_password=password)).status_code == 403
+    assert destination(user) == before
+
+
+def test_oauth_first_password_via_email_recovery_is_legitimate():
+    from urllib.parse import parse_qs, urlparse
+
+    api, user = owner(oauth=True)
+    assert api.post('/auth/password/forgot', json={'email': user['email']}).status_code == 200
+    with tx() as conn:
+        delivery = one(conn, "select payload from notification_deliveries where user_id=%s and event_code='password_reset'", (user['id'],))
+    token = parse_qs(urlparse(delivery['payload']['link']).query)['token'][0]
+    password = 'NovaSenhaForte456'
+    body = {'token': token, 'password': password, 'password_confirm': password}
+    assert api.post('/auth/password/reset', json=body).status_code == 200
+    assert api.put('/owner/payout-destination', json=payload(current_password=password)).status_code == 401
+    assert api.post('/auth/password/reset', json=body).status_code == 400
+    api = login({**user, 'password': password})
+    assert api.put('/owner/payout-destination', json=payload(current_password=password)).status_code == 200
+
+
+def test_forgot_password_and_payout_have_same_lock_order(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from threading import Event
+    from app.services import auth
+
+    api, user = owner(oauth=True)
+    code(api, user)
+    reached_lock = Event()
+
+    class ObservedConnection:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, query, params=None):
+            sql = ' '.join((query if isinstance(query, str) else query.as_string(self.conn)).lower().split())
+            if sql.startswith('select id from users') and 'for update' in sql:
+                reached_lock.set()
+            result = self.conn.execute(query, params)
+            if sql.startswith('update password_reset_tokens'):
+                reached_lock.set()
+            return result
+
+    @contextmanager
+    def observed_tx():
+        with tx() as conn:
+            conn.execute("set local lock_timeout='5s'")
+            yield ObservedConnection(conn)
+
+    monkeypatch.setattr(auth, 'tx', observed_tx)
+    # A troca segura detém users antes dos tokens. Antes de M1, forgot detinha
+    # tokens e esperava users na FK do insert: as duas transações se bloqueavam.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with tx() as conn:
+            conn.execute("set local lock_timeout='5s'")
+            conn.execute('select id from users where id=%s for update', (user['id'],))
+            result = pool.submit(auth.forgot_password, user['email'], '127.0.0.77')
+            assert reached_lock.wait(5), 'forgot não alcançou o ponto de sincronização'
+            conn.execute('update password_reset_tokens set invalidated_at=%s where user_id=%s', (timeutil.now(), user['id']))
+        result.result(timeout=10)
+
+
+def test_payout_confirmation_dispatches_after_commit(monkeypatch):
+    api, user = owner(oauth=True)
+    seen = []
+
+    def process_deliveries(*, limit):
+        with tx() as conn:
+            seen.append(one(conn, "select count(*) n from notification_deliveries where user_id=%s and event_code='payout_destination_confirmation'", (user['id'],))['n'])
+        assert limit == 5
+
+    monkeypatch.setattr(notifications, 'process_deliveries', process_deliveries)
+    code(api, user)
+    assert seen == [1]
+
+
+def test_reset_password_also_locks_user_before_token(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from time import monotonic, sleep
+    from app.core import security
+    from app.core.db import insert
+    from app.core.errors import AppError
+    from app.services import auth
+
+    _, user = owner(oauth=True)
+    token = security.new_token()
+    with tx() as conn:
+        insert(conn, 'password_reset_tokens', {'user_id': user['id'], 'token_hash': security.sha256(token),
+                                              'expires_at': timeutil.now() + timedelta(minutes=30)})
+
+    @contextmanager
+    def observed_tx():
+        with tx() as conn:
+            conn.execute("set local application_name='aud0014-reset-lock'")
+            conn.execute("set local lock_timeout='5s'")
+            yield conn
+
+    monkeypatch.setattr(auth, 'tx', observed_tx)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with tx() as conn:
+            conn.execute("set local lock_timeout='5s'")
+            conn.execute('select id from users where id=%s for update', (user['id'],))
+            result = pool.submit(auth.reset_password, token, 'NovaSenhaForte456', 'NovaSenhaForte456')
+            deadline = monotonic() + 5
+            while not one(conn, "select 1 from pg_stat_activity where application_name='aud0014-reset-lock' and wait_event_type='Lock' and pg_backend_pid()=any(pg_blocking_pids(pid))"):
+                assert monotonic() < deadline, 'reset não aguardou a trava do usuário'
+                sleep(0.01)
+            conn.execute('update password_reset_tokens set invalidated_at=%s where user_id=%s', (timeutil.now(), user['id']))
+        # A invalidação concorrente vence; o reset deve revalidar o token após
+        # obter users, sem deadlock nem aceitar o token invalidado.
+        with pytest.raises(AppError) as error:
+            result.result(timeout=10)
+        assert error.value.code == 'invalid_token'
+
+
 @pytest.mark.parametrize('failure', ['invalid', 'expired', 'other_user', 'reset_token'])
 def test_oauth_rejects_invalid_confirmation(failure):
     api, user = owner(oauth=True)

@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useId, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { ApiError, post } from '@/lib/api';
 import { PasswordConfirmation, PasswordField, PasswordRequirements, passwordMeetsRequirements, passwordExceedsLimit, PASSWORD_MAX_LENGTH_MESSAGE } from './PasswordFields';
 import { Alert } from './ui';
@@ -63,6 +64,11 @@ export default function PasswordForm({ hasPassword, onChanged, className }: {
       setSaving(false);
     }
   }
+
+  if (!hasPassword) return <div className={className}>
+    <p>Para definir sua primeira senha, confirme sua identidade pelo link enviado ao e-mail da conta.</p>
+    <Link className="btn primary" href="/recuperar-senha">Definir senha por e-mail</Link>
+  </div>;
 
   return (
     <form key={version} className={className} onSubmit={submit} noValidate>

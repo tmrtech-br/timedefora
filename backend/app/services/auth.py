@@ -214,7 +214,7 @@ def forgot_password(email: str, ip: str) -> None:
     email_n = (email or '').strip().lower()
     security.rate_limit(f'forgot-email:{email_n}', 3, 3600)
     with tx() as conn:
-        user = conn.execute("select id from users where lower(email)=%s and deleted_at is null and status not in ('suspended','deleted')",
+        user = conn.execute("select id from users where lower(email)=%s and deleted_at is null and status not in ('suspended','deleted') for update",
                             (email_n,)).fetchone()
         if not user:
             return  # resposta idêntica: não revela existência
@@ -233,9 +233,15 @@ def reset_password(token: str, password: str, password_confirm: str) -> None:
         raise unprocessable('validation_error', 'As senhas não conferem.', fields={'password_confirm': 'As senhas não conferem.'})
     n = timeutil.now()
     with tx() as conn:
+        # Todas as operações de credencial/repasse seguem users -> tokens.
+        # FOR UPDATE no join inteiro pode travar primeiro o token e inverter
+        # essa ordem. A segunda consulta revalida o token após obter o usuário.
+        conn.execute('''select u.id from users u join password_reset_tokens t on t.user_id=u.id
+                         where t.token_hash=%s for update of u''', (security.sha256(token or ''),)).fetchone()
         row = conn.execute('''select t.*, u.email, u.username from password_reset_tokens t join users u on u.id=t.user_id
                               where t.token_hash=%s and u.deleted_at is null and u.status not in ('deleted','suspended')
-                              for update''', (security.sha256(token or ''),)).fetchone()
+                              for update of t''', (security.sha256(token or ''),)).fetchone()
+        n = timeutil.now()
         if not row or row['used_at'] or row['invalidated_at'] or row['expires_at'] <= n:
             raise bad_request('invalid_token', 'Link inválido ou expirado. Solicite uma nova recuperação.')
         probs = security.password_problems(password, row['email'], row['username'])
@@ -254,6 +260,12 @@ def change_password(user_id: str, session_id: str, current: str, new: str, confi
     security.rate_limit(f'chpw:{user_id}', 5, 900)
     with tx(actor_id=user_id) as conn:
         u = conn.execute('select email, username, password_hash from users where id=%s for update', (user_id,)).fetchone()
+        if not u['password_hash']:
+            # Uma sessão OAuth sozinha não comprova a identidade para criar uma
+            # credencial que depois autorizaria ações sensíveis (como repasses).
+            # A primeira senha usa exclusivamente o link de recuperação por e-mail.
+            raise AppError(403, 'password_setup_requires_email',
+                           'Para definir sua primeira senha, solicite o link de recuperação enviado ao e-mail da conta.')
         if u['password_hash'] and not current:
             raise unprocessable('validation_error', 'Informe a senha atual.', fields={'current_password': 'Informe a senha atual.'})
         if u['password_hash'] and not security.verify_password(u['password_hash'], current or ''):

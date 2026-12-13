@@ -108,6 +108,7 @@ function Payments() {
 const PAYOUT_ERRORS: Record<string, string> = {
   invalid_password: 'Confirme sua senha atual para alterar o destino do repasse.',
   invalid_confirmation: 'Código inválido, expirado ou já utilizado. Solicite um novo código por e-mail.',
+  rate_limited: 'Limite de tentativas atingido. Aguarde 15 minutos antes de tentar novamente.',
   invalid_pix_key: 'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
 };
 
@@ -137,9 +138,9 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
     </Field>
   ) : <div className="stack">
     <Field label="Código de confirmação por e-mail">
-      <input name="confirmation_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} required />
+      <input name="confirmation_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} aria-describedby="payout-confirmation-help" required />
     </Field>
-    <p className="small muted" style={{ margin: 0 }}>Confirme sua identidade com o código enviado ao seu e-mail. Ele expira em 5 minutos e só pode ser usado uma vez.</p>
+    <p id="payout-confirmation-help" className="small muted" style={{ margin: 0 }}>Confirme sua identidade com o código enviado ao seu e-mail. Ele expira em 5 minutos e só pode ser usado uma vez. Se atingir o limite de tentativas, aguarde 15 minutos.</p>
     <div><button className="btn" type="button" disabled={busy} onClick={() => {
       void run(() => post('/owner/payout-destination/confirmation'), 'Código enviado ao seu e-mail. Confira também a pasta de spam.');
     }}>Enviar novo código por e-mail</button></div>
@@ -174,7 +175,6 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
           {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
         <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
           inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
-        {identityField}
       </>}
     </div>
     {kind === 'bank' && <>
@@ -185,8 +185,8 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
         <Field label="Tipo de conta"><select name="account_type"><option value="checking">Corrente</option><option value="savings">Poupança</option></select></Field>
         <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" title="Informe os 11 números do CPF ou os 14 do CNPJ." inputMode="numeric" autoComplete="off" /></Field>
       </div>
-      {identityField}
     </>}
+    {identityField}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando o destino for alterado.</p>
     <div><button className="btn primary" disabled={busy}>Salvar dados de recebimento</button></div>
   </form>;
