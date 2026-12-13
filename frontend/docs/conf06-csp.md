@@ -6,7 +6,7 @@ Por padrão a CSP **enforcing original de `next.config.ts` permanece integralmen
 `CSP_REPORT_ONLY_NONCE` é uma flag do servidor **desligada por padrão**: ausente, vazia, `0`, `true` ou
 qualquer valor diferente de `1` preserva páginas sem nonce, sem CSP candidata e sem novo `no-store`.
 `RootLayout` não chama `connection()` nesse modo; a otimização estática permanece disponível.
-Com o valor exato `1`, o middleware acrescenta a candidata em `Content-Security-Policy-Report-Only`
+Com o valor exato `1`, o proxy (`proxy.ts`) acrescenta a candidata em `Content-Security-Policy-Report-Only`
 e o layout usa renderização dinâmica. Ativar inicialmente apenas em Preview/amostra autorizada.
 Report-Only não bloqueia conteúdo adicional e **ainda não elimina o risco de scripts inline da política antiga**.
 Não há report-uri, report-to, endpoint de coleta, amostras de script, persistência de relatórios de usuários ou serviço externo novo.
@@ -29,7 +29,7 @@ Para rollback completo, desligar ambas as flags e refazer build/deployment pelo 
 
 | Recurso | Evidência / consequência |
 | --- | --- |
-| Next 15.5.29, React 19 | Versão instalada pelo lockfile; bootstrap e hidratação inline exigem nonce. `middleware.ts` usa 32 bytes aleatórios por request, sobrescreve a CSP de entrada e encaminha a candidata ao renderer. O header de request não impõe enforcement no browser. |
+| Next 16.5, React 19 | Versão instalada pelo lockfile; bootstrap e hidratação inline exigem nonce. `proxy.ts` usa 32 bytes aleatórios por request, sobrescreve a CSP de entrada e encaminha a candidata ao renderer. O header de request não impõe enforcement no browser. |
 | Renderização | `app/layout.tsx`, `RootLayout`, só aguarda `connection()` quando CSP_REPORT_ONLY_NONCE=1. O nonce não pode vir de HTML pré-renderizado. Apenas no opt-in a resposta privada/no-store evita reaproveitamento em cache compartilhado. |
 | Estilos | `AuthCard.tsx`, `AiAssistant.tsx`, `GameCard.tsx`, gráficos e diversas páginas usam `style={}` e variáveis CSS dinâmicas. Nonce em `<style>` não autoriza esses atributos. Mantido `style-src 'self' 'unsafe-inline'`; CSS e fontes Poppins são locais (`app/layout.tsx`). Não há Tailwind, styled-jsx explícito, `next/script`, Vercel Analytics ou Speed Insights no código/dependências pesquisados. |
 | Scripts próprios | `app/page.tsx` contém JSON-LD inerte (`application/ld+json`), sem código executável. Não gerou violação no Chromium local. Scripts executáveis gerados pelo Next recebem nonce automaticamente, verificados no HTML servido. |
@@ -52,8 +52,8 @@ Para rollback completo, desligar ambas as flags e refazer build/deployment pelo 
 ## Verificação local reproduzível
 
 Base verificada: `1408071de5c22b68cd6e1e363ad47d0813c90b3c`.
-Rodada R1: testes CSP/assinatura/middleware com flag off/on e gate do RootLayout: 9 aprovados.
-Antes da correção, os três testes de regressão falharam (middleware off, connection off e HTTPS em imagens).
+Rodada R1: testes CSP/assinatura/proxy com flag off/on e gate do RootLayout: 9 aprovados.
+Antes da correção, os três testes de regressão falharam (proxy off, connection off e HTTPS em imagens).
 Lint e builds off/on aprovados com a flag explicitamente consistente conforme comandos abaixo.
 No build off, `/termos`, `/privacidade`, `/politica-cancelamento` e `/como-funciona` constam no
 prerender-manifest e na saída como estáticas. Chromium off confirmou ausência de candidata e nonce,
@@ -62,7 +62,7 @@ Histórico da entrega 0830b82: `npm test`: 173 testes, 150 aprovados, 23 falhas 
 do painel requeridos pelos testes: 170 testes, 147 aprovados, as mesmas 23 falhas.
 São mocks desatualizados de `consoleConnectionText` / `videoOverlayText` e `admin/ConsoleHours`
 em avSync, consoleTabs, controls, iceRecovery e playerVideoReady; não foram corrigidos fora do card.
-O teste existente do middleware foi adaptado à nova importação/matcher, mantendo as assertivas de IP/cookie/assinatura.
+O teste existente do proxy foi adaptado à nova importação/matcher, mantendo as assertivas de IP/cookie/assinatura.
 
 Chromium local R1, nos três modos (off, Report-Only e enforcing local): zero violações inesperadas nas páginas públicas e guardas de autenticação
 carregados com API simulada. Única violação intencional: `script-src-elem`, fonte `inline`, disposição `report`
@@ -73,7 +73,7 @@ Na pasta `frontend`, com dependências do lockfile:
 
 ```powershell
 npm run lint
-node --test tests/csp.test.cjs tests/clientIp.test.cjs tests/clientIpMiddleware.test.cjs
+node --test tests/csp.test.cjs tests/clientIp.test.cjs tests/clientIpProxy.test.cjs
 $env:CSP_REPORT_ONLY_NONCE='0'
 $env:CSP_ENFORCE='0'
 npm run build
@@ -125,3 +125,11 @@ Condição de promoção: revisão independente, nenhuma violação inesperada n
 aceite de performance/custo e validações móveis exigidas. Nenhum endpoint de coleta é necessário para esse roteiro.
 
 Referência técnica primária: [Next.js 15 — CSP, nonces e renderização dinâmica](https://nextjs.org/docs/15/app/guides/content-security-policy).
+
+## MEL-0137 - middleware.ts migrado para proxy.ts
+
+Next 16 renomeou a convencao: `src/middleware.ts` virou `src/proxy.ts` (funcao exportada `proxy`). O comportamento e identico (assinatura de IP em `/api`, matcher, CSP candidata atras de `CSP_REPORT_ONLY_NONCE`, `Cache-Control`). O proxy roda sempre em Node.js, entao `runtime: 'nodejs'` foi removido do `config` (o Next 16 falha o build se a opcao existir).
+
+Referências oficiais: [Proxy e runtime Node.js](https://nextjs.org/docs/app/api-reference/file-conventions/proxy#runtime) e [codemod middleware-to-proxy](https://nextjs.org/docs/app/guides/upgrading/codemods#middleware-to-proxy). A renomeação segue a transformação oficial, sem alterar dependências.
+
+Validação MEL-0137 em Next 16.5.1: build off/on, lint, tsc, 9 testes IP/CSP/proxy e 6 guardas e2e aprovados. Chromium local com flag off aprovou as 10 rotas. Com flag on, `tests/csp-browser.cjs:79` falha em `Next hydration scripts carry the response nonce`; a mesma falha foi reproduzida com o middleware original de `origin/main` (`b70ee12`), sem a migração. A ativação da candidata continua pendente dessa investigação independente; a flag permanece desligada por padrão.
