@@ -205,7 +205,7 @@ class Job:
 
 
 class ConsoleRuntime:
-    PANEL_CONNECTION_SECONDS = 15.0
+    PANEL_CONNECTION_SECONDS = 120.0
     BUSY_SESSION_WAIT_SECONDS = 20.0
     BUSY_SESSION_RETRY_INTERVAL = 3.0
     MONITOR_INTERVAL = 1.0
@@ -242,6 +242,7 @@ class ConsoleRuntime:
         self.input_lock_timing = InputTiming('input_lock_wait')
         self._operations = threading.RLock()
         self._idle_release_timer = None
+        self.panel_connection_expired = False
         self._current = threading.local()
         self.ready_identity: tuple | None = None
         self._target: Target | None = None
@@ -791,6 +792,7 @@ class ConsoleRuntime:
             kind, game = 'prepare', copy.deepcopy(preparation_game)
             identity = self._identity(t, kind, game)
         self._target = copy.deepcopy(t)
+        self.panel_connection_expired = False
         self.job = new = Job(kind, game.get('slug'), previous_error=previous_error, identity=identity,
                              connection_identity=connection_identity, reservation_id=reservation_id,
                              panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
@@ -928,7 +930,10 @@ class ConsoleRuntime:
                     if self._idle_release_timer is not timer:
                         return
                     self._idle_release_timer = None
-                    return self.release_unowned_connection(job)
+                    released = self.release_unowned_connection(job)
+                    if released:
+                        self.panel_connection_expired = True
+                    return released
             timer = threading.Timer(self.PANEL_CONNECTION_SECONDS, release, args=())
             timer.daemon = True
             self._idle_release_timer = timer

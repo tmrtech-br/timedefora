@@ -545,20 +545,23 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _result(True, 'Outro trabalho assumiu o console; conexão preservada.',
                                'streaming' if r.streaming else 'connecting', {'standby': False})
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
-        if action == 'test/video-audio':
-            return _test_video_audio(r)
-        if action == 'test/controls':
+        if action.startswith('test/'):
             with r._operations, r._lock:
                 job = r.job
-                if r.session_id or (job and job.is_protected()):
+                if r.session_id or (job and (job.is_protected() or job.state == 'running')):
                     return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
+                r._cancel_idle_release()
                 try:
-                    result = _test_controls(cfg, r, t)
+                    if not r.streaming and r.panel_connection_expired:
+                        return _result(False, 'A conexão do painel expirou por inatividade; clique em Conectar de novo.', 'stopped')
+                    if action == 'test/video-audio':
+                        return _test_video_audio(r)
+                    if action == 'test/controls':
+                        return _test_controls(cfg, r, t)
+                    return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
                 finally:
-                    released = r.release_unowned_connection(job)
-                if not released:
-                    return _result(False, 'Falha ao encerrar a conexão após o teste.', 'error')
-                return result
+                    if r.streaming and r.job is job and not r.session_id:
+                        r._schedule_idle_release(job)
         return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
 
     async def expire_operation(console_id):

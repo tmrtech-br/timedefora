@@ -37,11 +37,14 @@ def test_continuation_revoke_keeps_connection_and_accepts_successor():
     assert link.running
 
 
-def test_panel_controls_releases_connection_even_when_test_fails():
+def test_panel_controls_schedules_release_even_when_test_fails():
     link = FlakyPsnLink(0)
     link._on = True
     app, call = client_for(link)
     assert not call('test/controls')['ok']
+    rt = app.state.runtimes['c1']
+    assert link.running and rt._idle_release_timer is not None
+    rt.release_unowned_connection(rt.job)
     assert not link.running
 
 
@@ -143,7 +146,7 @@ def test_panel_timeout_is_scheduled_and_failed_close_retries(monkeypatch):
     monkeypatch.setattr(module.threading, 'Timer', Timer)
     rt, link = runtime(monkeypatch)
     job = rt.start_job(target(), 'connect')
-    assert timers[0].seconds == 15
+    assert timers[0].seconds == 120
     original = link.stop
     monkeypatch.setattr(link, 'stop', lambda: None)
     assert timers[0].callback(*timers[0].args) is False
