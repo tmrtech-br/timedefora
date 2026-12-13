@@ -6,10 +6,10 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const { NextRequest } = require('next/server');
 
-async function loadMiddleware(env = {}) {
+async function loadProxy(env = {}) {
   const signer = await import('../src/lib/server/clientIp.mjs');
   const csp = await import('../src/lib/server/csp.mjs');
-  const source = fs.readFileSync(path.join(__dirname, '../src/middleware.ts'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../src/proxy.ts'), 'utf8');
   const context = {
     exports: {},
     Headers,
@@ -22,14 +22,15 @@ async function loadMiddleware(env = {}) {
   return context.exports;
 }
 
-test('middleware entrega headers sobrescritos ao rewrite /api sem publicar headers TDF', async () => {
-  const { middleware, config } = await loadMiddleware();
+test('proxy entrega headers sobrescritos ao rewrite /api sem publicar headers TDF', async () => {
+  const { proxy, config } = await loadProxy();
   assert.equal(config.matcher[0], '/api/:path*');
   const documents = new RegExp('^' + config.matcher[1] + '$');
   for (const route of ['/', '/entrar', '/checkout/fixture', '/jogos/game.with.dots']) assert.ok(documents.test(route));
   for (const route of ['/api/me', '/_next/static/app.js', '/assets/game.webp', '/catalogo/game.webp', '/logo.png']) assert.ok(!documents.test(route));
-  assert.equal(config.runtime, 'nodejs');
-  const response = middleware(new NextRequest('https://fixture.example/api/net/download?kb=64', {
+  // Next 16: proxy.ts sempre roda em Node.js e rejeita 'runtime' no config (build falha).
+  assert.equal('runtime' in config, false);
+  const response = proxy(new NextRequest('https://fixture.example/api/net/download?kb=64', {
     headers: {
       'x-vercel-forwarded-for': '198.51.100.11',
       'x-tdf-client-ip': '203.0.113.99',
@@ -50,11 +51,11 @@ test('middleware entrega headers sobrescritos ao rewrite /api sem publicar heade
 
 test('documentos sobrescrevem CSP forjada, isolam nonce por request e so promovem por opt-in', async () => {
   for (const [env, promoted] of [[{ CSP_REPORT_ONLY_NONCE: '1' }, false], [{ CSP_REPORT_ONLY_NONCE: '1', NODE_ENV: 'production', CSP_ENFORCE: '1' }, true]]) {
-    const { middleware } = await loadMiddleware(env);
+    const { proxy } = await loadProxy(env);
     const request = () => new NextRequest('https://fixture.example/entrar', {
       headers: { 'content-security-policy': "script-src * 'nonce-forged'", 'content-security-policy-report-only': 'script-src *' },
     });
-    const response = middleware(request());
+    const response = proxy(request());
     const name = promoted ? 'content-security-policy' : 'content-security-policy-report-only';
     const policy = response.headers.get(name);
     assert.match(policy, /script-src 'self' 'nonce-[A-Za-z0-9+/]+=*' 'strict-dynamic'/);
@@ -63,15 +64,15 @@ test('documentos sobrescrevem CSP forjada, isolam nonce por request e so promove
     assert.equal(response.headers.get('x-middleware-request-content-security-policy-report-only'), null);
     assert.equal(response.headers.get(promoted ? 'content-security-policy-report-only' : 'content-security-policy'), null);
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
-    assert.notEqual(middleware(request()).headers.get(name), policy);
+    assert.notEqual(proxy(request()).headers.get(name), policy);
     assert.equal(response.headers.get('x-tdf-client-sig'), null);
   }
 });
 
 test('flag de nonce desligada preserva passagem sem CSP candidata, nonce ou no-store', async () => {
   for (const flag of [undefined, '', '0', 'true', ' 1']) {
-    const { middleware } = await loadMiddleware({ CSP_REPORT_ONLY_NONCE: flag, CSP_ENFORCE: '1', NODE_ENV: 'production' });
-    const response = middleware(new NextRequest('https://fixture.example/termos'));
+    const { proxy } = await loadProxy({ CSP_REPORT_ONLY_NONCE: flag, CSP_ENFORCE: '1', NODE_ENV: 'production' });
+    const response = proxy(new NextRequest('https://fixture.example/termos'));
     assert.equal(response.headers.get('x-middleware-next'), '1');
     for (const header of ['content-security-policy', 'content-security-policy-report-only', 'cache-control', 'x-middleware-request-content-security-policy', 'x-middleware-override-headers']) {
       assert.equal(response.headers.get(header), null, `${header} must be absent with flag=${flag}`);

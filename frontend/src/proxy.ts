@@ -5,7 +5,7 @@ import { buildCandidateCsp, candidateHeaderName } from './lib/server/csp.mjs';
 
 const nonceEnabled = process.env.CSP_REPORT_ONLY_NONCE === '1';
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname === '/api' || request.nextUrl.pathname.startsWith('/api/')) {
     const headers = signedClientHeaders(request.headers, process.env.TDF_CLIENT_IP_SECRET);
     // Encaminha apenas na requisição ao rewrite da API, sem expor no response.
@@ -29,5 +29,4 @@ export function middleware(request: NextRequest) {
 export const config = {
   // Exclude known static resources, not arbitrary dotted paths (game slugs may contain dots).
   matcher: ['/api/:path*', '/((?!api/|_next/|assets/|catalogo/|favicon\\.ico$|robots\\.txt$|sitemap\\.xml$|logo\\.png$|icon\\.png$|apple-icon\\.png$|twitch\\.svg$|kick\\.svg$|google\\.svg$|discord\\.svg$|googlecd0a2b7597fb2dc8\\.html$).*)'],
-  runtime: 'nodejs',
 };
