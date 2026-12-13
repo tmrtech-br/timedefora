@@ -545,17 +545,36 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                 return _result(True, 'Outro trabalho assumiu o console; conexão preservada.',
                                'streaming' if r.streaming else 'connecting', {'standby': False})
             return _result(True, 'Sessão encerrada no console.', 'idle' if r.streaming else 'stopped')
-        if action == 'test/video-audio':
-            return _test_video_audio(r)
-        if action == 'test/controls':
+        if action.startswith('test/'):
+            # A medição de vídeo/áudio (~2 s) mantém a posse até terminar.
+            # Soltar _lock aqui permitiria stream/start assumir durante a medição;
+            # _operations sozinho não serializa a aquisição da sessão do jogador.
             with r._operations, r._lock:
                 job = r.job
-                if r.session_id or (job and job.is_protected()):
+                if r.session_id or (job and (job.is_protected() or job.state == 'running')):
                     return _result(False, 'Console ocupado por sessão ou preparo pago.', 'streaming')
+                r._cancel_idle_release()
+                released = True
                 try:
-                    result = _test_controls(cfg, r, t)
+                    if not r.streaming and r.panel_connection_expired:
+                        return _result(False, 'A conexão do painel expirou por inatividade; clique em Conectar de novo.', 'stopped')
+                    if not r.streaming and r.panel_controls_completed:
+                        return _result(False, 'Conexão encerrada após o teste de controles; clique em Conectar para testar de novo.', 'stopped')
+                    if action == 'test/video-audio':
+                        result = _test_video_audio(r)
+                    elif action == 'test/controls':
+                        result = _test_controls(cfg, r, t)
+                    else:
+                        return _error(404, 'unknown_action', f'Ação desconhecida: {action}')
                 finally:
-                    released = r.release_unowned_connection(job)
+                    if r.streaming and r.job is job and not r.session_id:
+                        if action == 'test/controls':
+                            released = r.release_unowned_connection(job)
+                            if released:
+                                r.panel_connection_expired = False
+                                r.panel_controls_completed = True
+                        else:
+                            r._schedule_idle_release(job)
                 if not released:
                     return _result(False, 'Falha ao encerrar a conexão após o teste.', 'error')
                 return result
