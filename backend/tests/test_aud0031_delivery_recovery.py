@@ -27,6 +27,20 @@ def test_template_exception_does_not_stop_batch(delivery, monkeypatch):
     assert _status(delivery['id'])['status'] == 'failed'
 
 
+def test_unexpected_failure_logs_frames_without_exception_message(delivery, monkeypatch, caplog):
+    def broken(*args):
+        raise RuntimeError('private-address@example.invalid secret-code-123')
+    monkeypatch.setattr(notifications, '_template', broken)
+    assert notifications.process_deliveries() == {'sent': 0, 'failed': 1}
+    records = [r for r in caplog.records if r.name == 'locaplay.notifications']
+    assert records
+    message = records[0].getMessage()
+    assert 'RuntimeError' in message
+    assert 'test_aud0031_delivery_recovery.py:' in message and ':broken' in message
+    assert 'private-address' not in message and 'secret-code' not in message
+    assert records[0].exc_info is None
+
+
 def test_crash_after_claim_and_lease_expiry(delivery, monkeypatch):
     def crash(*args):
         raise SystemExit('crash')

@@ -2,7 +2,9 @@
 import html
 import logging
 import string
+import traceback
 from datetime import timedelta
+from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
@@ -156,9 +158,11 @@ def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
             sent += 1
         except Exception as e:
             failed += 1
-            # Preserva o diagnóstico existente em last_error; logs só recebem o tipo.
+            # Frames sem mensagem, código-fonte ou variáveis locais (PII/códigos).
             error = str(e)[:300]
-            log.warning('Falha na entrega %s (%s)', r['id'], type(e).__name__)
+            frames = ' > '.join(f'{Path(frame.filename).name}:{frame.lineno}:{frame.name}'
+                                for frame in traceback.extract_tb(e.__traceback__))
+            log.warning('Falha na entrega %s (%s) frames=%s', r['id'], type(e).__name__, frames)
             backoff = timedelta(seconds=30 * (2 ** min(r['attempts'] - 1, 10)))
             try:
                 with pool.connection() as conn:
