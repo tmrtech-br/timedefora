@@ -958,7 +958,8 @@ def availability_summary(conn, game: dict, *, offers=None, viewer_id=None, targe
         if offers is not None else None
     )
     cache_key = (str(game['id']), game['title'], game['min_minutes'], game['max_minutes'],
-                 target_date.isoformat() if target_date else None, offers_key)
+                 target_date.isoformat() if target_date else None, offers_key,
+                 game_offerings.offer_cache_key(conn, game['id']))
     mono_now = time.monotonic()
     with _availability_cache_lock:
         entry = _availability_cache.get(cache_key)

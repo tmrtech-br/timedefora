@@ -193,7 +193,8 @@ def game_detail(slug: str, date: date | None = None, p: Principal | None = Depen
 def quote(slug: str, minutes: int = Query(ge=1, le=scheduling.MAX_RESERVATION_MINUTES), mode: str = 'queue', start_at: str | None = None, duration_limit: bool = False, date: date | None = None):
     """Cotação servidor: início estimado/confirmável e preço para o pacote escolhido."""
     with tx() as conn:
-        g = one(conn, "select * from games where slug=%s and deleted_at is null and status='published'", (slug,))
+        g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
+                (slug, disabled_platforms(conn)))
         if not g:
             raise not_found('Jogo não encontrado.')
         try:

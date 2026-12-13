@@ -224,7 +224,11 @@ def test_jogo_com_varios_donos_distintos_mostra_resumo_no_card_e_dono_por_consol
 def test_jogo_sem_console_elegivel_e_em_breve_nao_exibem_proprietario(world):
     owner = make_user('dono_soon', roles=('client', 'owner'))
     with tx() as conn:
-        _add_game(conn, world, 'sem-console', 'Sem Console')
+        unavailable = _add_game(conn, world, 'sem-console', 'Sem Console')
+        # BUG-316: sem console elegível é indisponibilidade temporária; ausência
+        # definitiva de vínculo deve remover a oferta, coberta na suíte própria.
+        offline = _add_console(conn, world, 'PS5-OFF', 'PS5 Offline', unavailable['id'], owner_id=owner['id'])
+        conn.execute("update consoles set status='offline' where id=%s", (offline['id'],))
         coming = _add_game(conn, world, 'jogo-em-breve', 'Jogo Em Breve', coming_soon=True)
         # Mesmo se houver console elegível vinculado, jogo "Em breve" não deve mostrar proprietário.
         _add_console(conn, world, 'PS5-SOON', 'PS5 Em Breve', coming['id'], owner_id=owner['id'])
