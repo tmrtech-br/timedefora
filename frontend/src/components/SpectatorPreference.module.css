@@ -1,0 +1,7 @@
+.preference > label { justify-content: flex-start; }
+.preference input { flex-shrink: 0; }
+.information { align-self: flex-start; color: var(--purple); border-color: var(--purple); }
+.paragraphs { max-height: max(120px, calc(100dvh - 210px)); overflow-y: auto; overscroll-behavior: contain; text-align: justify; overflow-wrap: anywhere; padding-right: 8px; }
+.paragraphs p { margin: 0 0 16px; }
+.paragraphs p:last-child { margin-bottom: 0; }
+.actions { display: flex; justify-content: flex-end; margin-top: 20px; }
