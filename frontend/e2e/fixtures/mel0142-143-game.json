@@ -1,0 +1,11 @@
+{
+  "id": "game-142", "slug": "jogo-qa", "title": "Jogo QA", "cover_url": null, "banner_url": null,
+  "platforms": [{"code":"PS5","name":"PS5"}], "genres": [], "status": "available", "status_label": "Disponível",
+  "description": "Primeiro parágrafo do resumo, com uma descrição longa para verificar a leitura em várias linhas e o alinhamento do conteúdo em telas de tamanhos diferentes.\n\nSegundo parágrafo preservado integralmente, incluindo a última linha natural do texto.",
+  "requirements": "Conexão estável", "rate_cents_per_minute": 50, "min_minutes": 10, "max_minutes": 60,
+  "packages": [], "is_favorite": false, "cancellation_accepted": true, "public_stream": null,
+  "availability": {"server_time":"2099-01-01T15:00:00Z", "notice":"Disponibilidade de teste", "consoles":[{
+    "console_id":"console-143", "console_name":"PS5-QA", "messages":[], "queue_size":0, "playing_now":null,
+    "current_window":null, "next_window":null, "queue_max_minutes":60, "packages":[], "queue":[]
+  }]}
+}

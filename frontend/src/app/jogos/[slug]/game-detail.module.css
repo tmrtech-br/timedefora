@@ -1,0 +1,7 @@
+.description { text-align: justify; text-align-last: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.agenda:global(.kv) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; margin: 0; }
+.agenda > dt, .agenda > dd { padding-block: 16px; border-bottom: 1px solid var(--line2); }
+.agenda > :nth-last-child(-n + 2) { border-bottom: 0; }
+.agenda > dt { display: flex; align-items: center; gap: 8px; padding-right: 12px; min-width: 0; overflow-wrap: anywhere; }
+.agenda > dt svg { flex-shrink: 0; color: var(--muted); }
+.agenda > dd { text-align: right; align-content: center; }
