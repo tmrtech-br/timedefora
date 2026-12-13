@@ -12,6 +12,7 @@ from ..core.db import audit_event, get_pool, insert, tx
 from ..core.deps import STAFF_ROLES
 from ..core.errors import AppError, bad_request, conflict, unprocessable
 from ..core.usernames import username_problem
+from ..core.text_validation import validate_text
 from . import notifications, deletion_email
 
 CODE_TTL = timedelta(minutes=10)
@@ -68,6 +69,8 @@ def _issue_code(conn, user_id: str, target_email: str) -> None:
 
 
 def register(data: dict, ip: str, ua: str) -> tuple[dict, str]:
+    # Senhas mantêm o contrato específico de security (#410), inclusive em serviço direto.
+    validate_text(({k: v for k, v in data.items() if k not in ('password', 'password_confirm')}, ip, ua))
     full_name = (data.get('full_name') or '').strip()
     username = (data.get('username') or '').strip()
     email = _norm_email(data.get('email'))
@@ -153,6 +156,7 @@ def resend_code(user_id: str) -> None:
 
 
 def login(email: str, password: str, ip: str, ua: str) -> tuple[dict, str, bool]:
+    validate_text((email, ip, ua))
     security.rate_limit(f'login-ip:{ip}', 30, 900)
     email_n = (email or '').strip().lower()
     security.rate_limit(f'login-email:{email_n}', 10, 900)
@@ -205,6 +209,7 @@ def revoke_all_sessions(conn, user_id: str, reason: str, except_session: str | N
 
 
 def forgot_password(email: str, ip: str) -> None:
+    validate_text((email, ip))
     security.rate_limit(f'forgot:{ip}', 10, 3600)
     email_n = (email or '').strip().lower()
     security.rate_limit(f'forgot-email:{email_n}', 3, 3600)
