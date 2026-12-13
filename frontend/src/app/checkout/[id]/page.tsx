@@ -3,7 +3,7 @@ import Link from 'next/link';
 import NotFoundView from '@/components/NotFoundView';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, CreditCard, FileText, HelpCircle, Loader2, QrCode, ShieldCheck, Timer, Wifi } from 'lucide-react';
+import { Activity, CalendarCheck2, CalendarClock, Clock3, CreditCard, FileText, Gamepad2, QrCode, ShieldCheck, Tag, Timer } from 'lucide-react';
 import RequireAuth from '@/components/RequireAuth';
 import { policySections } from '@/components/PolicyPage';
 import NetworkTest, { type NetworkTestResult, type NetworkTestStatus } from '@/components/NetworkTest';
@@ -21,37 +21,16 @@ import styles from './checkout.module.css';
 function ConnectionTerms({ policy, onClose }: { policy: { title: string; body: string }; onClose: () => void }) {
   const { intro, sections } = policySections(policy.body);
   return (
-    <ModalShell title={policy.title} onClose={onClose} allowEscape compact>
-      <div className={styles.terms}>
+    <ModalShell title={policy.title} onClose={onClose} allowEscape compact showCloseButton={false}>
+      <div className={styles.terms} tabIndex={0} role="region" aria-label={policy.title}>
         {intro.map((p, i) => <p key={i}>{p}</p>)}
         {sections.map((s) => <section key={s.title}>
           <h3>{s.title}</h3>
           {s.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
         </section>)}
       </div>
+      <button type="button" className={`btn primary ${styles.termsClose}`} onClick={onClose}>Entendi!</button>
     </ModalShell>
-  );
-}
-
-/** Resumo do teste no card: o resultado completo fica na janela "Teste de conexão". */
-function NetSummary({ status, result, slow }: { status: NetworkTestStatus; result: NetworkTestResult | null; slow: boolean }) {
-  const view = status === 'running' ? { tone: 'run', Icon: Loader2, title: 'Testando sua conexão…', note: 'Você pode pagar enquanto o teste termina.' }
-    : status === 'good' && !slow ? { tone: 'ok', Icon: CheckCircle2, title: 'Conexão ótima para jogar', note: '' }
-    : status === 'good' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download ok · resposta lenta', note: '' }
-    : status === 'poor' ? { tone: 'warn', Icon: AlertTriangle, title: 'Download abaixo do recomendado', note: '' }
-    : status === 'inconclusive' ? { tone: 'warn', Icon: HelpCircle, title: 'Teste não concluído', note: 'Isso não significa internet ruim. Você pode pagar normalmente.' }
-    : { tone: 'idle', Icon: Wifi, title: 'Teste ainda não feito', note: 'Abra o teste para medir sua conexão.' };
-  const metrics = status !== 'running' && result && result.mbps !== null
-    ? [`${result.capReached ? 'mais de ' : ''}${result.mbps} Mbps`, result.rttMs !== null ? `${result.rttMs} ms de resposta` : null].filter(Boolean).join(' · ')
-    : '';
-  return (
-    <div className={styles.netSummary} data-tone={view.tone} data-testid="net-summary" aria-live="polite">
-      <view.Icon className={status === 'running' ? 'spin' : undefined} size={22} aria-hidden />
-      <div className={styles.netSummaryText}>
-        <strong>{view.title}</strong>
-        {(metrics || view.note) && <span>{metrics || view.note}</span>}
-      </div>
-    </div>
   );
 }
 
@@ -143,13 +122,13 @@ function Checkout() {
           <div className={styles.summaryBody}>
             <span className="legal-eyebrow">Resumo da reserva</span>
             <h2 id="checkout-resumo" className={styles.gameTitle}>{r.game.title}</h2>
-            <dl className="kv">
-              <dt>Console</dt><dd>{r.console_name}</dd>
-              <dt>Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
-              <dt>{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
-              <dt>Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
-              <dt>Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
-              {r.discount_cents > 0 && <><dt>Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
+            <dl className={`kv ${styles.details}`} aria-live="polite">
+              <dt><Gamepad2 size={18} aria-hidden />Console</dt><dd>{r.console_name}</dd>
+              <dt><Clock3 size={18} aria-hidden />Tempo</dt><dd>{r.minutes} {r.minutes === 1 ? 'minuto' : 'minutos'}</dd>
+              <dt><CalendarClock size={18} aria-hidden />{r.mode === 'queue' ? 'Início estimado' : 'Início reservado'}</dt><dd>{dateTime(r.starts_at)}</dd>
+              <dt><CalendarCheck2 size={18} aria-hidden />Término</dt><dd>{dateTime(r.ends_at)} (horário de Brasília)</dd>
+              <dt><Tag size={18} aria-hidden />Preço</dt><dd>{moneyWithCents(r.price_cents)}</dd>
+              {r.discount_cents > 0 && <><dt><Tag size={18} aria-hidden />Desconto</dt><dd>− {moneyWithCents(r.discount_cents)}</dd></>}
             </dl>
             {r.mode === 'queue' && <p className="small muted">O início é estimado: pode ser antecipado se a fila andar, nunca atrasado após a confirmação. O tempo conta a partir do início reservado.</p>}
           </div>
@@ -171,7 +150,6 @@ function Checkout() {
           )}
           <section className={`card ${styles.net}`} aria-labelledby="checkout-conexao">
             <h2 id="checkout-conexao" className={styles.cardTitle}>Teste de conexão</h2>
-            <NetSummary status={netStatus} result={netResult} slow={slow} />
             <div className={styles.netActions}>
               <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setNetOpen(true)}>
                 <Activity size={17} aria-hidden />Abrir teste de conexão
@@ -183,6 +161,12 @@ function Checkout() {
               )}
             </div>
           </section>
+          <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {netStatus === 'running' ? 'Testando sua conexão…'
+              : netStatus === 'good' ? (slow ? 'Download ok · resposta lenta' : 'Conexão ótima para jogar')
+              : netStatus === 'poor' ? 'Download abaixo do recomendado'
+              : netStatus === 'inconclusive' ? 'Teste não concluído. Isso não significa internet ruim.' : ''}
+          </p>
           <section className={`card stack ${styles.total}`}>
             <div className="spread"><span>{waiting ? 'Total a pagar' : 'Total'}</span><strong className={styles.totalValue}>{moneyWithCents(r.total_cents)}</strong></div>
             {err && <Alert kind="error">{err}</Alert>}
