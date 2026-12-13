@@ -19,6 +19,8 @@ from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, r
 from .core.body_limit import BodyLimitMiddleware
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
+from .core.json_validation import validate_json_text
+from .core.text_validation import INVALID_TEXT_MESSAGE, validate_text
 from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MESSAGE
 from .gamebridge import CONTRACT_VERSION
 from .routers import admin, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, title_suggestions
@@ -83,6 +85,7 @@ def _harden_public_endpoints() -> bool:
 
 
 app = FastAPI(title='LocaPlay API', version='1.0.0', lifespan=lifespan,
+              dependencies=[Depends(validate_json_text)],
               docs_url=None if _harden_public_endpoints() else '/docs',
               openapi_url=None if _harden_public_endpoints() else '/openapi.json', redoc_url=None)
 # Teto global do corpo HTTP (SEC: BUG-0109/achado 2). Registrado primeiro = mais interno: o 413 passa pelo CORS e
@@ -177,6 +180,10 @@ def _record_capacity_rejection(path, error):
 
 @app.exception_handler(AppError)
 async def app_error(request: Request, exc: AppError):
+    try:
+        validate_text((exc.message, exc.code, exc.extra))
+    except AppError:
+        return _invalid_text_response()
     if exc.code in ('agent_capacity', 'agent_runtime_capacity') and request.method != 'GET':
         await run_in_threadpool(_record_capacity_rejection, request.url.path, exc)
         if exc.code == 'agent_runtime_capacity':
@@ -190,6 +197,10 @@ async def validation_error(request: Request, exc: RequestValidationError):
     fields = {}
     for e in exc.errors():
         loc = [str(x) for x in e['loc'] if x not in ('body', 'query', 'path')]
+        try:
+            validate_text(loc)
+        except AppError:
+            return _invalid_text_response()
         if (loc and loc[-1] in ('password', 'password_confirm', 'current_password',
                                'new_password', 'new_password_confirm')
                 and e['type'] == 'string_too_long'
@@ -203,6 +214,17 @@ async def validation_error(request: Request, exc: RequestValidationError):
         fields['.'.join(loc) or 'request'] = 'Valor inválido.' if e['type'] != 'missing' else 'Campo obrigatório.'
     detail = MINIMUM_DURATION_MESSAGE if MINIMUM_DURATION_MESSAGE in fields.values() else 'Verifique os dados enviados.'
     return JSONResponse({'detail': detail, 'code': 'validation_error', 'fields': fields}, status_code=422)
+
+
+def _invalid_text_response():
+    return JSONResponse({'detail': INVALID_TEXT_MESSAGE, 'code': 'validation_error'}, status_code=422)
+
+
+@app.exception_handler(UnicodeEncodeError)
+async def unicode_encode_error(request: Request, exc: UnicodeEncodeError):
+    # Transações gerenciadas já foram desfeitas ao propagar a exceção até aqui.
+    # Nunca usar str/repr(exc), que podem revelar a entrada original.
+    return _invalid_text_response()
 
 
 @app.exception_handler(CheckViolation)

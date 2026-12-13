@@ -11,9 +11,11 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+from psycopg.types.json import Json, Jsonb
 
 from ..config import settings
 from .context import actor_id_var, actor_ip_var, request_id_var
+from .text_validation import invalid_text_error, validate_text
 
 log = logging.getLogger(__name__)
 _POOL_WAIT_WARN_MS = 100.0
@@ -94,6 +96,9 @@ def tx(actor_id: str | UUID | None = None, *, heartbeat: bool = False,
                     yield conn
                 finally:
                     _commit_actions.reset(token)
+    except UnicodeEncodeError:
+        # conn.transaction() já fez rollback; não expor nem registrar o texto da exceção.
+        raise invalid_text_error() from None
     except Exception:
         if not entered:
             wait_ms = (time.monotonic() - wait_start) * 1000
@@ -111,14 +116,17 @@ def after_commit(conn: psycopg.Connection, action: Callable[[], None]) -> None:
 
 
 def one(conn, query: str, params: Any = None) -> dict | None:
+    _validate_sql_text(query, params)
     return conn.execute(query, params).fetchone()
 
 
 def all_(conn, query: str, params: Any = None) -> list[dict]:
+    _validate_sql_text(query, params)
     return conn.execute(query, params).fetchall()
 
 
 def insert(conn, table: str, data: dict, returning: str = '*') -> dict:
+    _validate_sql_text(table, data, returning)
     cols = list(data.keys())
     q = sql.SQL('insert into {t} ({c}) values ({v}) returning ' + returning).format(
         t=sql.Identifier(table), c=sql.SQL(',').join(map(sql.Identifier, cols)),
@@ -127,11 +135,25 @@ def insert(conn, table: str, data: dict, returning: str = '*') -> dict:
 
 
 def update(conn, table: str, row_id: Any, data: dict, returning: str = '*') -> dict | None:
+    _validate_sql_text(table, row_id, data, returning)
     if not data:
         return conn.execute(sql.SQL('select * from {t} where id=%s').format(t=sql.Identifier(table)), (row_id,)).fetchone()
     sets = sql.SQL(',').join(sql.SQL('{c}=%s').format(c=sql.Identifier(c)) for c in data)
     q = sql.SQL('update {t} set {s} where id=%s returning ' + returning).format(t=sql.Identifier(table), s=sets)
     return conn.execute(q, [*data.values(), row_id]).fetchone()
+
+
+def _validate_sql_text(*values) -> None:
+    validate_text(values)
+    # Json/Jsonb guardam o objeto Python até a adaptação do psycopg.
+    pending, seen = list(values), set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, (Json, Jsonb)):
+            validate_text(value.obj)
+        elif isinstance(value, (dict, list, tuple)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
 
 
 def audit_event(conn, action: str, table_name: str | None = None, record_id: Any = None,
