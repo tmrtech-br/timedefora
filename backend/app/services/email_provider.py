@@ -12,7 +12,7 @@ class EmailSendError(Exception):
     pass
 
 
-def send_email(to: str, subject: str, text: str, html: str) -> str | None:
+def send_email(to: str, subject: str, text: str, html: str, *, idempotency_key: str | None = None) -> str | None:
     provider = settings.email_provider
     if provider == 'dev':
         with get_pool().connection() as c:
@@ -38,9 +38,12 @@ def send_email(to: str, subject: str, text: str, html: str) -> str | None:
     if provider == 'resend':
         if not settings.resend_api_key:
             raise EmailSendError('RESEND_API_KEY não configurada')
+        headers = {'Authorization': f'Bearer {settings.resend_api_key}'}
+        if idempotency_key:
+            headers['Idempotency-Key'] = idempotency_key
         try:
             r = httpx.post('https://api.resend.com/emails', timeout=15,
-                           headers={'Authorization': f'Bearer {settings.resend_api_key}'},
+                           headers=headers,
                            json={'from': settings.email_from, 'to': [to], 'subject': subject, 'text': text, 'html': html})
         except httpx.HTTPError as e:
             raise EmailSendError(f'Resend: {e.__class__.__name__}')
