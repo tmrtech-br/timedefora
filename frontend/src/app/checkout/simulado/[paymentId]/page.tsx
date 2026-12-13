@@ -1,12 +1,12 @@
 'use client';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Check, Copy, FlaskConical } from 'lucide-react';
+import { Activity, CalendarClock, Check, Coins, Copy, CreditCard, FlaskConical, Info, Zap } from 'lucide-react';
 import QrCode from '@/components/QrCode';
 import { WhatsAppIcon } from '@/components/ShareStream';
 import RequireAuth from '@/components/RequireAuth';
 import { toast } from '@/components/Toaster';
-import { Alert, ErrorBox, PageHeader, Skeleton } from '@/components/ui';
+import { Alert, ErrorBox, PageHeader, Skeleton, StatusPill } from '@/components/ui';
 import { ApiError, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { moneyWithCents, PAYMENT_STATUS } from '@/lib/format';
@@ -60,8 +60,12 @@ function Sim() {
         <section className={`card ${styles.panel}`} aria-labelledby="sim-resumo">
           <span className="legal-eyebrow">Resumo</span>
           <h2 id="sim-resumo" style={{ margin: 0, fontSize: 20 }}>{data.title}</h2>
-          <dl className="kv"><dt>Reserva</dt><dd>{data.code}</dd><dt>Meio</dt><dd>{pix ? 'Pix' : 'Cartão'}</dd><dt>Status</dt><dd>{PAYMENT_STATUS[data.status]}</dd></dl>
-          <div className="spread"><span>Valor</span><strong className={styles.amount}>{moneyWithCents(data.amount_cents)}</strong></div>
+          <dl className={`kv ${styles.summary}`} aria-live="polite">
+            <dt><CalendarClock size={18} aria-hidden />Reserva</dt><dd>{data.code}</dd>
+            <dt>{pix ? <Zap size={18} aria-hidden /> : <CreditCard size={18} aria-hidden />}Meio</dt><dd>{pix ? 'Pix' : 'Cartão'}</dd>
+            <dt><Activity size={18} aria-hidden />Status</dt><dd><StatusPill status={data.status} map={PAYMENT_STATUS} /></dd>
+            <dt><Coins size={18} aria-hidden />Valor</dt><dd><strong className={styles.amount}>{moneyWithCents(data.amount_cents)}</strong></dd>
+          </dl>
           {err && <Alert kind="error">{err}</Alert>}
           <div className="row"><button className="btn primary" onClick={() => notify('approved')} disabled={data.status === 'approved'}>Simular pagamento aprovado</button>
             <button className="btn danger" onClick={() => notify('rejected')} disabled={data.status === 'approved'}>Simular recusa</button></div>
@@ -69,10 +73,11 @@ function Sim() {
         {pix && (
           <section className={`card ${styles.panel} ${styles.pix}`} aria-labelledby="sim-pix">
             <span className={styles.badge}><FlaskConical size={13} aria-hidden />Código de exemplo · simulado</span>
-            <h2 id="sim-pix" style={{ margin: 0, fontSize: 18 }}>Pague com Pix</h2>
-            <QrCode value={code} size={220} label="QR code do Pix simulado" />
+            <h2 id="sim-pix" className={styles.pixTitle}><Zap size={28} aria-hidden />Pague com Pix</h2>
+            <p className={`small dim ${styles.guidance}`}>Escaneie o QR Code abaixo ou copie o código Pix</p>
+            <div className={styles.qrSurface}><QrCode value={code} size={220} label="QR code do Pix simulado" /></div>
             <div className={styles.key}>
-              <label className="small muted" htmlFor="sim-chave">Pix copia e cola</label>
+              <label className="small muted" htmlFor="sim-chave"><Copy size={16} aria-hidden />Pix copia e cola</label>
               <textarea id="sim-chave" className="input" readOnly value={code} onFocus={(e) => e.currentTarget.select()} />
             </div>
             <div className={styles.actions}>
@@ -80,7 +85,7 @@ function Sim() {
               <a className={`btn ${styles.whatsapp}`} href={`https://wa.me/?text=${encodeURIComponent(whatsappText)}`} target="_blank" rel="noopener noreferrer"
                 aria-label="Enviar chave pelo WhatsApp" title="Enviar chave pelo WhatsApp">{WhatsAppIcon}</a>
             </div>
-            <p className="small dim" style={{ margin: 0 }}>Este código não é pagável. Use os botões ao lado para simular o resultado.</p>
+            <p className={`small dim ${styles.notice}`}><Info size={18} aria-hidden />Este código não é pagável. Use os botões ao lado para simular o resultado.</p>
           </section>
         )}
       </div>
