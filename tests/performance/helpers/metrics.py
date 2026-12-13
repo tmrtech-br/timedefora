@@ -121,9 +121,6 @@ def _finite_number(
 
 
 def _stage_role(suite_name: str, stage_dict: dict[str, Any]) -> str:
-    explicit = stage_dict.get("role")
-    if explicit in ("nominal", "intentional_stress", "recovery"):
-        return str(explicit)
     name = str(stage_dict.get("stage") or "").strip().lower()
     if suite_name == "load":
         return "nominal"
@@ -166,6 +163,8 @@ def _evaluate_stage(suite_name: str, st: Any, cfg: Any) -> dict[str, Any]:
     interrupted = st.get("interrupted") is True
 
     reasons: list[str] = []
+    if "role" in st and st["role"] != role:
+        reasons.append("Papel explícito incompatível com a suíte e o estágio.")
     if not stage_name:
         reasons.append("Nome do estágio ausente ou inválido.")
 

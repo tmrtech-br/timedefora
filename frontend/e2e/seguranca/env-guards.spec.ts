@@ -278,7 +278,7 @@ test.describe('[GUARDAS] Isolamento de ambiente, allowlist, opt-in e bloqueio fa
     const pyBin = process.env.E2E_PYTHON_PATH || (fs.existsSync(venvPy) ? venvPy : 'python');
     const helperDir = path.resolve(__dirname, '..', 'helpers');
     const pyScript = [
-      'import json, sys',
+      'import json, sys, os',
       `sys.path.insert(0, ${JSON.stringify(helperDir)})`,
       'from qa_db_helper import assert_disposable_db',
       'bad = [',
@@ -294,14 +294,33 @@ test.describe('[GUARDAS] Isolamento de ambiente, allowlist, opt-in e bloqueio fa
       '    assert_disposable_db(dsn)',
       '  except RuntimeError as exc:',
       '    blocked.append(str(exc))',
+      'env_blocked = []',
+      'for key, value in [("PGHOST", "192.0.2.10"), ("PGHOSTADDR", "192.0.2.10"), ("PGSERVICE", "prod"), ("PGSERVICEFILE", "remote-service.conf")]:',
+      '  os.environ[key] = value',
+      '  try:',
+      '    assert_disposable_db("postgresql://postgres@127.0.0.1:55492/locaplay_e2e_test")',
+      '  except RuntimeError as exc:',
+      '    assert key in str(exc), str(exc)',
+      '    env_blocked.append(key)',
+      '  finally:',
+      '    os.environ.pop(key, None)',
       'ok = assert_disposable_db("postgresql://postgres@127.0.0.1:5438/locaplay_e2e_test?host=localhost")',
-      'print(json.dumps({"count": len(blocked), "ok": ok}))',
+      'print(json.dumps({"count": len(blocked), "ok": ok, "env_blocked": env_blocked}))',
     ].join('\n');
 
     const pyOut = JSON.parse(
       execFileSync(pyBin, ['-c', pyScript], { encoding: 'utf8', env: { ...process.env, PGHOST: '', PGHOSTADDR: '', PGSERVICE: '', PGSERVICEFILE: '' } }),
-    ) as { count: number; ok: string };
+    ) as { count: number; ok: string; env_blocked: string[] };
+    expect(pyOut.env_blocked).toEqual(['PGHOST', 'PGHOSTADDR', 'PGSERVICE', 'PGSERVICEFILE']);
     expect(pyOut.count).toBe(5);
     expect(pyOut.ok).toContain('locaplay_e2e_test');
   });
+});
+
+// Pure URL validation only: never connects to the reserved production port.
+test('[GUARDAS][313] Porta 8000 bloqueada sem transporte', async () => {
+  for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+    await expect(assertSafeTargetUrl(`http://${host}:8000`, { checkDns: false })).rejects.toThrow(/8000/);
+  }
+  await expect(assertSafeTargetUrl('http://127.0.0.1:55493', { checkDns: false })).resolves.toContain('55493');
 });

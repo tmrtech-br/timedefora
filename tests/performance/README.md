@@ -15,7 +15,7 @@ tests/performance/
     charts.py                  # Geração de gráficos SVG sem dependências externas
     load_engine.py             # Motor assíncrono (asyncio + httpx + event loop lag)
     soak_analysis.py           # Perfis 30m/2h/4h, orçamento, early-stop, vazamentos e integridade
-  load/run_load.py             # Teste de carga progressiva (+ k6_load.js opcional)
+  load/run_load.py             # Teste de carga progressiva (k6 aut?nomo bloqueado; ver reports/CARD313_REVISAO.md)
   stress/run_stress.py         # Teste de estresse até saturação + recuperação
   spike/run_spike.py           # Teste de pico (10 -> 100 -> 200 -> 10 VUs)
   soak/run_soak.py             # Teste de resistência progressivo (custom ou --profile 30m/2h/4h)

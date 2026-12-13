@@ -288,6 +288,8 @@ def assert_safe_target_url(url: str | None, *, label: str = "alvo", check_dns: b
             f"[BLOQUEADO POR SEGURANÇA] URL de {label} não pode conter credenciais ou '@'."
         )
 
+    if parsed.port == 8000:
+        raise SafetyError("[BLOQUEADO POR SEGURANÇA] Porta 8000 reservada para produção.")
     host = _normalize_host(parsed.hostname)
     if _contains_forbidden_domain(candidate) or _contains_forbidden_domain(host) or host not in ALLOWED_HOSTS:
         raise SafetyError(
@@ -572,7 +574,7 @@ def verify_qa_process_identity(
                 f"[BLOQUEADO POR SEGURANÇA] target_pid={target_pid} não existe."
             ) from exc
         inspected = _validate_target_process(proc)
-    elif require_listener:
+    if require_listener or target_pid is not None:
         try:
             conns = psutil.net_connections(kind="inet")
         except (psutil.AccessDenied, OSError) as exc:
@@ -581,8 +583,21 @@ def verify_qa_process_identity(
                 "identidade do processo alvo não pode ser verificada."
             ) from exc
         seen_pids: set[int] = set()
+        # Resolve only addresses for the requested host; a listener on another
+        # loopback address at the same port cannot attest this destination.
+        try:
+            addresses = {info[4][0] for info in socket.getaddrinfo(
+                parsed.hostname, target_port, type=socket.SOCK_STREAM
+            )}
+        except OSError as exc:
+            raise SafetyError("[BLOQUEADO POR SEGURANÇA] Host do listener não resolvido.") from exc
+        wildcard_addresses = {
+            "::" if ":" in address else "0.0.0.0" for address in addresses
+        }
         for c in conns:
             if c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == target_port:
+                if c.laddr.ip not in addresses | wildcard_addresses:
+                    continue
                 pid = c.pid
                 if not pid:
                     raise SafetyError(
@@ -592,12 +607,22 @@ def verify_qa_process_identity(
                     continue
                 seen_pids.add(pid)
                 try:
-                    inspected = _validate_target_process(psutil.Process(pid))
+                    listener = psutil.Process(pid)
+                    if target_pid is not None and pid != target_pid:
+                        # Only a direct ancestry chain is evidence; siblings
+                        # sharing a supervisor are not an association.
+                        target = psutil.Process(target_pid)
+                        if (target_pid not in {p.pid for p in listener.parents()}
+                                and pid not in {p.pid for p in target.parents()}):
+                            raise SafetyError("[BLOQUEADO POR SEGURANÇA] PID sem vínculo com listener do destino.")
+                    inspected = _validate_target_process(listener)
                 except psutil.NoSuchProcess as exc:
                     raise SafetyError(
                         f"[BLOQUEADO POR SEGURANÇA] Processo listener PID={pid} encerrou durante inspeção."
                     ) from exc
-        if inspected is None:
+                except psutil.AccessDenied as exc:
+                    raise SafetyError("[BLOQUEADO POR SEGURANÇA] Associação do listener não inspecionável.") from exc
+        if not seen_pids:
             raise SafetyError(
                 f"[BLOQUEADO POR SEGURANÇA] Nenhum listener local inspecionável encontrado na porta {target_port}."
             )

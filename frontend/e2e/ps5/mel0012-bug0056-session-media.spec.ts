@@ -11,6 +11,7 @@ import { createQaBackendContext, runDbHelper } from '../helpers/qaBackend';
  *   corridas de geração obsoleta, alteração cadastral/nomes iguais e recuperação.
  * - [BANCADA FÍSICA - FORA DO ESCOPO AUTOMATIZADO]: leitura OCR real da barra do PS5, bloqueio físico de botões
  *   PS/Touchpad/Share no DualSense e captura HDMI/Chiaki em hardware real.
+ *   Privacidade f?sica, sil?ncio no console/agente e drenagem de buffers de ?udio continuam pendentes de bancada.
  */
 test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, mídia, buffers, corridas e recuperação @ps5 @prioridade', () => {
   test.skip(isProductionTarget(), 'Simulação/integração de sessão PS5 roda apenas fora de produção.');
@@ -33,7 +34,9 @@ test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, m�
 
       const sentPackets: string[] = [];
       const createdPeers: Array<{ closed: boolean; channelState: string }> = [];
-      (window as unknown as { __qaWebRtc?: unknown }).__qaWebRtc = { sentPackets, createdPeers };
+      const receivedTracks: MediaStreamTrack[] = [];
+      const audioContexts: AudioContext[] = [];
+      (window as unknown as { __qaWebRtc?: unknown }).__qaWebRtc = { sentPackets, createdPeers, receivedTracks, audioContexts };
 
       class FakeDataChannel extends EventTarget {
         readyState = 'open';
@@ -56,6 +59,8 @@ test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, m�
         onconnectionstatechange: (() => void) | null = null;
         private peerState = { closed: false, channelState: 'open' };
         private dc: FakeDataChannel | null = null;
+        private audioContext: AudioContext | null = null;
+        private oscillator: OscillatorNode | null = null;
 
         constructor() {
           createdPeers.push(this.peerState);
@@ -79,7 +84,23 @@ test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, m�
             const stream = canvas.captureStream?.(5);
             const vTrack = stream?.getVideoTracks?.()[0];
             if (vTrack) {
+              receivedTracks.push(vTrack);
               this.ontrack({ track: vTrack, receiver: {} });
+            }
+            this.audioContext = new AudioContext();
+            audioContexts.push(this.audioContext);
+            const context = this.audioContext;
+            document.addEventListener('pointerdown', () => { void context.resume(); }, { once: true });
+            const destination = this.audioContext.createMediaStreamDestination();
+            this.oscillator = this.audioContext.createOscillator();
+            this.oscillator.frequency.value = 440;
+            this.oscillator.connect(destination);
+            this.oscillator.start();
+            void this.audioContext.resume();
+            const aTrack = destination.stream.getAudioTracks()[0];
+            if (aTrack) {
+              receivedTracks.push(aTrack);
+              this.ontrack({ track: aTrack, receiver: {} });
             }
           }
         }
@@ -90,6 +111,10 @@ test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, m�
           this.peerState.closed = true;
           this.peerState.channelState = 'closed';
           this.dc?.close();
+          // Receiver resources owned by this fake, as a real peer owns receivers.
+          receivedTracks.forEach((track) => track.stop());
+          this.oscillator?.stop();
+          void this.audioContext?.close();
         }
       }
 
@@ -163,6 +188,18 @@ test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, m�
     await expect(page.getByRole('heading', { level: 1, name: /Astro Bot/i })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => webrtcOfferCalls.length).toBeGreaterThanOrEqual(1);
 
+    // Controle positivo: o consumidor recebeu ambas as trilhas vivas antes do corte.
+    await page.mouse.click(1, 1); // gesto real libera Web Audio sem flags de autoplay
+    await expect.poll(() => page.evaluate(() => {
+      const rtc = (window as unknown as { __qaWebRtc: { audioContexts: AudioContext[] } }).__qaWebRtc;
+      return rtc.audioContexts.length > 0 && rtc.audioContexts.every((ctx) => ctx.state === 'running');
+    })).toBe(true);
+    await expect.poll(() => page.evaluate(() => {
+      const stream = document.querySelector('video')?.srcObject;
+      if (!(stream instanceof MediaStream)) return [];
+      return stream.getTracks().filter((t) => t.readyState === 'live').map((t) => t.kind).sort();
+    })).toEqual(['audio', 'video']);
+
     // 1. Mesmo com sessão ativa, botão Options funciona via DataChannel, mas Share bloqueado não sai
     await page.getByRole('button', { name: /Options \(Start\)/i }).click();
     await expect
@@ -185,14 +222,18 @@ test.describe('[MEL-0012] Proteção de perfil: bloqueio efetivo de comandos, m�
     // Comprova que vídeo/áudio e peer WebRTC foram efetivamente encerrados (não é apenas overlay visual)
     const mediaState = await page.evaluate(() => {
       const video = document.querySelector('video');
-      const rtc = (window as unknown as { __qaWebRtc: { createdPeers: Array<{ closed: boolean }> } }).__qaWebRtc;
+      const rtc = (window as unknown as { __qaWebRtc: { createdPeers: Array<{ closed: boolean }>; receivedTracks: MediaStreamTrack[] } }).__qaWebRtc;
       return {
         hasSrcObject: Boolean(video?.srcObject),
-        allPeersClosed: rtc.createdPeers.every((p) => p.closed),
+        allPeersClosed: rtc.createdPeers.length > 0 && rtc.createdPeers.every((p) => p.closed),
+        audioCount: rtc.receivedTracks.filter((t) => t.kind === 'audio').length,
+        audioEnded: rtc.receivedTracks.filter((t) => t.kind === 'audio').every((t) => t.readyState === 'ended'),
       };
     });
     expect(mediaState.hasSrcObject).toBe(false);
     expect(mediaState.allPeersClosed).toBe(true);
+    expect(mediaState.audioCount).toBeGreaterThan(0);
+    expect(mediaState.audioEnded).toBe(true);
 
     // Tenta enviar teclas durante a interrupção: nenhum comando pode sair por HTTP ou DataChannel
     const packetsBeforeAttempt = await page.evaluate(
