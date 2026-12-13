@@ -18,7 +18,7 @@ from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
-from .core.security import consteq
+from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MESSAGE
 from .gamebridge import CONTRACT_VERSION
 from .routers import admin, ai_admin, ai_chat as ai_chat_routes, auth, catalog, console_profiles, db_connections as db_connections_routes, launch_scripts, maintenance as maintenance_routes, me, owner, play, psn_accounts, title_suggestions
 from .routers.me import MEDIA_DIR
@@ -186,6 +186,12 @@ async def validation_error(request: Request, exc: RequestValidationError):
     fields = {}
     for e in exc.errors():
         loc = [str(x) for x in e['loc'] if x not in ('body', 'query', 'path')]
+        if (loc and loc[-1] in ('password', 'password_confirm', 'current_password',
+                               'new_password', 'new_password_confirm')
+                and e['type'] == 'string_too_long'
+                and e.get('ctx', {}).get('max_length') == PASSWORD_MAX_LENGTH):
+            fields['.'.join(loc)] = PASSWORD_MAX_LENGTH_MESSAGE
+            continue
         if (loc and loc[-1] in ('minutes', 'min_minutes')
                 and e['type'] == 'greater_than_equal' and e.get('ctx', {}).get('ge') == 10):
             fields['.'.join(loc)] = MINIMUM_DURATION_MESSAGE

@@ -3,10 +3,21 @@ import { Check, Circle, Eye, EyeOff } from 'lucide-react';
 import { useId, useState } from 'react';
 import styles from './password.module.css';
 
+export const PASSWORD_MAX_LENGTH = 128;
+export const PASSWORD_MAX_LENGTH_MESSAGE = 'A senha deve ter no máximo 128 caracteres.';
+
+export function passwordExceedsLimit(password: string) {
+  // Count Unicode code points, like Python/Pydantic, rather than UTF-16 units.
+  let length = 0;
+  for (const character of password) {
+    if (++length > PASSWORD_MAX_LENGTH) return true;
+  }
+  return false;
+}
+
 const rules = [
   { label: 'De 10 a 128 caracteres', test: (password: string) => {
-    const length = Array.from(password).length;
-    return length >= 10 && length <= 128;
+    return !passwordExceedsLimit(password) && Array.from(password).length >= 10;
   } },
   { label: 'Uma letra minúscula', test: (password: string) => /\p{Ll}/u.test(password) },
   { label: 'Uma letra maiúscula', test: (password: string) => /\p{Lu}/u.test(password) },
@@ -28,21 +39,23 @@ export function PasswordField({ label, value, onChange, describedBy, invalid, er
   const id = useId();
   const [visible, setVisible] = useState(false);
   const VisibilityIcon = visible ? EyeOff : Eye;
+  const fieldError = passwordExceedsLimit(value) ? PASSWORD_MAX_LENGTH_MESSAGE : error;
 
   return (
     <div className="field">
       <label htmlFor={id}>{label}<span className="req" aria-hidden> *</span></label>
       <div className={styles.input}>
         <input id={id} type={visible ? 'text' : 'password'} autoComplete={autoComplete}
-          autoCapitalize="none" spellCheck={false} value={value} required aria-describedby={[describedBy, error && id + '-error'].filter(Boolean).join(' ') || undefined}
-          aria-invalid={Boolean(error) || invalid || undefined} onChange={(event) => onChange(event.target.value)} />
+          autoCapitalize="none" spellCheck={false} value={value} required aria-describedby={[describedBy, fieldError && id + '-error'].filter(Boolean).join(' ') || undefined}
+          ref={(input) => { input?.setCustomValidity(fieldError || ''); }}
+          aria-invalid={Boolean(fieldError) || Boolean(invalid)} onChange={(event) => onChange(event.target.value)} />
         <button type="button" className={styles.visibility} aria-controls={id}
           aria-label={`${visible ? 'Ocultar' : 'Mostrar'}: ${label.toLowerCase()}`}
           onClick={() => setVisible(!visible)}>
           <VisibilityIcon size={19} aria-hidden />
         </button>
       </div>
-      {error && <span className="err" id={id + "-error"}>{error}</span>}
+      {fieldError && <span className="err" id={id + "-error"} aria-live="polite">{fieldError}</span>}
     </div>
   );
 }
