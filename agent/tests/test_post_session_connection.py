@@ -37,14 +37,13 @@ def test_continuation_revoke_keeps_connection_and_accepts_successor():
     assert link.running
 
 
-def test_panel_controls_schedules_release_even_when_test_fails():
+def test_panel_controls_releases_connection_even_when_test_fails():
     link = FlakyPsnLink(0)
     link._on = True
     app, call = client_for(link)
     assert not call('test/controls')['ok']
     rt = app.state.runtimes['c1']
-    assert link.running and rt._idle_release_timer is not None
-    rt.release_unowned_connection(rt.job)
+    assert rt._idle_release_timer is None
     assert not link.running
 
 

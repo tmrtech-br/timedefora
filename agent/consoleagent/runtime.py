@@ -243,6 +243,7 @@ class ConsoleRuntime:
         self._operations = threading.RLock()
         self._idle_release_timer = None
         self.panel_connection_expired = False
+        self.panel_controls_completed = False
         self._current = threading.local()
         self.ready_identity: tuple | None = None
         self._target: Target | None = None
@@ -793,6 +794,7 @@ class ConsoleRuntime:
             identity = self._identity(t, kind, game)
         self._target = copy.deepcopy(t)
         self.panel_connection_expired = False
+        self.panel_controls_completed = False
         self.job = new = Job(kind, game.get('slug'), previous_error=previous_error, identity=identity,
                              connection_identity=connection_identity, reservation_id=reservation_id,
                              panel_test=bool(game.get('force')), console_id=t.console_id, protected=protected,
@@ -987,6 +989,8 @@ class ConsoleRuntime:
             f = link.frame()
             if f.ok:
                 self.ensure_pad()
+                self.panel_connection_expired = False
+                self.panel_controls_completed = False
                 return f'Console já conectado. {f.message}'
             self._drop_pad()
             link.stop()                                            # conectado sem imagem: reinicia
@@ -1083,6 +1087,8 @@ class ConsoleRuntime:
                     break
                 last = link.frame()
                 if last.ok:
+                    self.panel_connection_expired = False
+                    self.panel_controls_completed = False
                     if identity.enabled(t):
                         self._paired_identity = self._connection_identity(t)
                     if attempt > 1:
