@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { BarChart3, CircleHelp, Headphones, Landmark, LifeBuoy, MonitorSmartphone } from 'lucide-react';
 import { Alert, Field } from '@/components/ui';
-import { ApiError, put } from '@/lib/api';
+import { ApiError, post, put } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
@@ -107,6 +107,7 @@ function Payments() {
 
 const PAYOUT_ERRORS: Record<string, string> = {
   invalid_password: 'Confirme sua senha atual para alterar o destino do repasse.',
+  invalid_confirmation: 'Código inválido, expirado ou já utilizado. Solicite um novo código por e-mail.',
   invalid_pix_key: 'Informe uma chave PIX válida (CPF, CNPJ, e-mail, telefone ou chave aleatória).',
 };
 
@@ -130,16 +131,27 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
   const [pixType, setPixType] = useState<PixType>('cpf');
   const { busy, msg, run } = useAction();
   const showPassword = me ? me.has_password : true;
-  const passwordField = showPassword && (
+  const identityField = showPassword ? (
     <Field label="Senha atual">
       <input name="current_password" type="password" autoComplete="current-password" maxLength={128} required={!!me?.has_password} />
     </Field>
-  );
+  ) : <div className="stack">
+    <Field label="Código de confirmação por e-mail">
+      <input name="confirmation_code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{8}" minLength={8} maxLength={8} required />
+    </Field>
+    <p className="small muted" style={{ margin: 0 }}>Confirme sua identidade com o código enviado ao seu e-mail. Ele expira em 5 minutos e só pode ser usado uma vez.</p>
+    <div><button className="btn" type="button" disabled={busy} onClick={() => {
+      void run(() => post('/owner/payout-destination/confirmation'), 'Código enviado ao seu e-mail. Confira também a pasta de spam.');
+    }}>Enviar novo código por e-mail</button></div>
+  </div>;
   return <form className="stack" onSubmit={(event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    if (kind === 'pix') values.pix_key = pixKeyValue(pixType, values.pix_key);
+    if (kind === 'pix') {
+      values.pix_key = pixKeyValue(pixType, values.pix_key);
+      values.pix_key_type = pixType === 'random' ? 'evp' : pixType;
+    }
     void run(async () => {
       try {
         await put('/owner/payout-destination', { kind, ...values });
@@ -162,7 +174,7 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
           {Object.entries(PIX_TYPES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}</select></Field>
         <Field label="Chave Pix"><input key={pixType} name="pix_key" required minLength={5} maxLength={140} autoComplete="off"
           inputMode={PIX_TYPES[pixType].mode} placeholder={PIX_TYPES[pixType].placeholder} pattern={PIX_TYPES[pixType].pattern} title={PIX_TYPES[pixType].title} /></Field>
-        {passwordField}
+        {identityField}
       </>}
     </div>
     {kind === 'bank' && <>
@@ -173,7 +185,7 @@ function PayoutForm({ onSaved }: { onSaved: () => void }) {
         <Field label="Tipo de conta"><select name="account_type"><option value="checking">Corrente</option><option value="savings">Poupança</option></select></Field>
         <Field label="CPF ou CNPJ do titular"><input name="holder_document" required pattern="[0-9]{11}|[0-9]{14}" title="Informe os 11 números do CPF ou os 14 do CNPJ." inputMode="numeric" autoComplete="off" /></Field>
       </div>
-      {passwordField}
+      {identityField}
     </>}
     <p className="small muted" style={{ margin: 0 }}>Você receberá um aviso por e-mail quando o destino for alterado.</p>
     <div><button className="btn primary" disabled={busy}>Salvar dados de recebimento</button></div>
