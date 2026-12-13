@@ -50,12 +50,22 @@
 
 .sub { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; font-weight: 700; color: var(--muted); }
 
-/* MEL-0125: o grupo do mouse ocupa a linha inteira, em duas colunas; os demais preenchem as vagas. */
-.groups { grid-auto-flow: row dense; }
+/* MEL-0141: a ordem visual acompanha a navegação pelo teclado. */
+.groups:global(.kb-groups) { grid-template-columns: minmax(0, 1fr); }
+.groups > :global(.kb-group) { min-width: 0; }
 .mouse { grid-column: 1 / -1; }
-.mouseCol { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.mouseCol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; }
+.mouseCol > *, .mouseCol label { min-width: 0; }
+.mouseCol select { width: 100%; min-width: 0; }
+.mouseCol input:global(.switch) { flex-shrink: 0; }
 .mouseCol p { text-align: justify; hyphens: auto; }
 @media (min-width: 701px) {
+  .groups:global(.kb-groups) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mouse > .groupBody { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
   .mouseCol .sub:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+}
+@media (min-width: 1200px) {
+  .groups:global(.kb-groups) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .during { grid-column: 2; }
+  .mouse { grid-column: 3 / 5; }
 }

@@ -128,12 +128,18 @@ export default function KeyBindingsEditor() {
                 {g === 'Gatilhos' && <p className="small dim" style={{ margin: 0 }}>L3 e R3 são o clique de apertar os analógicos (esquerdo e direito). No celular, usam os botões L3 e R3 ao lado dos analógicos.</p>}
                 {ACTIONS.filter((a) => a.group === g).map((a) => (
                   <div key={a.id} className="kb-row">
-                    <span><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> {a.label}</span>
+                    <span>{a.sym !== a.label && <><b className="kb-sym" data-action={a.id} aria-hidden>{a.sym}</b> </>}{a.label}</span>
                     <button type="button" className={`btn sm kb-key${listening === a.id ? ' listening' : ''}${keys[a.id] !== DEFAULT_KEYS[a.id] ? ' changed' : ''}`}
                       onClick={() => setListening(listening === a.id ? null : a.id)} aria-label={`${a.label}: ${codeLabel(keys[a.id])}. Clique para trocar.`}>
                       {listening === a.id ? 'Pressione…' : codeLabel(keys[a.id])}</button>
                   </div>))}
               </Group>
+              {g === 'Analógico direito (câmera)' && <Group {...group('Durante a partida')} className={styles.during}>
+                <Switch label="Exibir FPS e latência na tela" checked={stats} onChange={setStats} />
+                <h4 className={styles.sub}>Atalhos fixos</h4>
+                <div className="kb-row"><span>Ligar/desligar o som</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd></span></div>
+                <div className="kb-row"><span>Tela cheia</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd></span></div>
+              </Group>}
               {g === 'Analógico direito (câmera)' && (
                 <Group {...group('Mouse (câmera)')} className={styles.mouse}>
                   <div className={styles.mouseCol}>
@@ -155,12 +161,6 @@ export default function KeyBindingsEditor() {
                   </div>
                 </Group>)}
             </Fragment>))}
-          <Group {...group('Durante a partida')}>
-            <Switch label="Exibir FPS e latência na tela" checked={stats} onChange={setStats} />
-            <h4 className={styles.sub}>Atalhos fixos</h4>
-            <div className="kb-row"><span>Ligar/desligar o som</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.audio}</kbd></span></div>
-            <div className="kb-row"><span>Tela cheia</span><span className="row" style={{ gap: 4 }}><kbd>Alt</kbd> + <kbd>{SESSION_SHORTCUTS.fullscreen}</kbd></span></div>
-          </Group>
         </div>)}
       {listening && <p className="small" role="status">Pressione a nova tecla para <b>{ACTIONS.find((a) => a.id === listening)?.label}</b>… <button type="button" className="btn sm kb-cancel" onClick={() => setListening(null)}>Cancelar</button></p>}
       <div className={`row ${styles.actions}`} data-dirty={dirty}>
