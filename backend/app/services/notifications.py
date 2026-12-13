@@ -101,39 +101,73 @@ def notify(conn, user_id: str, event: str, variables: dict, dedupe: str, link: s
 
 
 def process_deliveries(limit: int = 50, only_id: str | None = None) -> dict:
-    """Envia e-mails pendentes com retry exponencial. Chamado pelo worker (e logo após eventos urgentes)."""
+    """Lease em next_attempt_at; lock de linha protege o envio, inclusive após vencer.
+
+    Resend deduplica por delivery.id por 24h. SMTP e crashes sem recibo persistido
+    mantêm semântica at-least-once; dedupe_key só deduplica o enfileiramento.
+    """
     sent = failed = 0
     pool = get_pool()
     with tx() as conn:
-        # AUD-0031: 'sending' é uma reserva com prazo (next_attempt_at). Se o worker cair depois do claim, a entrega
-        # volta à fila quando o prazo vence (pode repetir um e-mail já enviado; nunca fica presa para sempre).
-        q = ("select * from notification_deliveries where (status in ('pending','failed') or status='sending') "
-             "and attempts < max_attempts and next_attempt_at <= %s " + ("and id=%s " if only_id else '') +
-             "order by next_attempt_at limit %s for update skip locked")
         now = timeutil.now()
+        scope = "and id=%s " if only_id else ''
         params = (now, only_id, limit) if only_id else (now, limit)
-        rows = conn.execute(q, params).fetchall()
+        # Uma queda na última tentativa também precisa liberar account_deletion.
+        exhausted = conn.execute(
+            "select id from notification_deliveries where status='sending' "
+            "and attempts >= max_attempts and sent_at is null and provider_message_id is null "
+            "and next_attempt_at <= %s " + scope +
+            "order by next_attempt_at limit %s for update skip locked", params).fetchall()
+        for r in exhausted:
+            conn.execute("update notification_deliveries set status='failed', last_error=%s where id=%s",
+                         ('Lease expirado na última tentativa; aceite desconhecido', r['id']))
+        rows = conn.execute(
+            "select * from notification_deliveries where status in ('pending','failed','sending') "
+            "and (attempts < max_attempts or sent_at is not null or provider_message_id is not null) "
+            "and next_attempt_at <= %s " + scope +
+            "order by next_attempt_at limit %s for update skip locked", params).fetchall()
         for r in rows:
-            conn.execute("update notification_deliveries set status='sending', attempts=attempts+1, next_attempt_at=%s where id=%s",
-                         (now + SENDING_LEASE, r['id']))
+            r['attempts'] += 1
+            conn.execute("update notification_deliveries set status='sending', attempts=%s, next_attempt_at=%s where id=%s",
+                         (r['attempts'], now + SENDING_LEASE, r['id']))
     for r in rows:
-        with pool.connection() as conn:
-            t = _template(conn, r['template_code'], 'email')
+        pid, accepted_at = r['provider_message_id'], r['sent_at']
         try:
-            if not t:
-                raise EmailSendError('Template ausente')
-            pid = send_email(r['to_address'], render(t['subject'], r['payload'], False),
-                             render(t['body_text'], r['payload'], False), render(t['body_html'] or '', r['payload'], True))
-            with pool.connection() as conn:
+            # A reserva pode ter sido retomada enquanto outro item do lote era enviado.
+            # O lock dura até persistir sent: outro worker usa SKIP LOCKED mesmo se o lease vencer.
+            with tx() as conn:
+                current = conn.execute(
+                    "select * from notification_deliveries where id=%s and status='sending' "
+                    "and attempts=%s for update skip locked", (r['id'], r['attempts'])).fetchone()
+                if not current:
+                    continue
+                if accepted_at is None and pid is None:
+                    t = _template(conn, r['template_code'], 'email')
+                    if not t:
+                        raise EmailSendError('Template ausente')
+                    options = ({'idempotency_key': f"notification/{r['id']}"}
+                               if settings.email_provider == 'resend' else {})
+                    pid = send_email(r['to_address'], render(t['subject'], r['payload'], False),
+                                     render(t['body_text'], r['payload'], False),
+                                     render(t['body_html'] or '', r['payload'], True), **options)
+                    accepted_at = timeutil.now()
                 conn.execute("update notification_deliveries set status='sent', sent_at=%s, provider_message_id=%s, last_error=null where id=%s",
-                             (timeutil.now(), pid, r['id']))
+                             (accepted_at or timeutil.now(), pid, r['id']))
             sent += 1
-        except Exception as e:  # noqa: BLE001 — EmailSendError ou falha inesperada: não deixa a entrega presa em 'sending'
-            backoff = timedelta(seconds=30 * (2 ** r['attempts']))
-            if not isinstance(e, EmailSendError):
-                log.exception('Falha inesperada ao enviar a entrega %s', r['id'])
-            with pool.connection() as conn:
-                conn.execute("update notification_deliveries set status='failed', last_error=%s, next_attempt_at=%s where id=%s",
-                             (str(e)[:300], timeutil.now() + backoff, r['id']))
+        except Exception as e:
             failed += 1
+            # Preserva o diagnóstico existente em last_error; logs só recebem o tipo.
+            error = str(e)[:300]
+            log.warning('Falha na entrega %s (%s)', r['id'], type(e).__name__)
+            backoff = timedelta(seconds=30 * (2 ** min(r['attempts'] - 1, 10)))
+            try:
+                with pool.connection() as conn:
+                    # Recibo conhecido permite concluir sem reenviar, mesmo em SMTP.
+                    # Se o banco continuar indisponível, o lease permanece recuperável.
+                    conn.execute("""update notification_deliveries set status='failed', last_error=%s,
+                        next_attempt_at=%s, provider_message_id=%s, sent_at=%s
+                        where id=%s and status='sending' and attempts=%s""",
+                        (error, timeutil.now() + backoff, pid, accepted_at, r['id'], r['attempts']))
+            except Exception:
+                log.warning('Não foi possível persistir a falha da entrega %s; aguardando lease', r['id'])
     return {'sent': sent, 'failed': failed}
