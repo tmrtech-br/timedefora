@@ -58,6 +58,9 @@ class Settings:
     frontend_url: str = field(default_factory=lambda: os.getenv('FRONTEND_URL', 'http://localhost:3000'))
     api_public_url: str = field(default_factory=lambda: os.getenv('API_PUBLIC_URL', 'http://localhost:8000'))
     cors_origins: list[str] = field(default_factory=lambda: [o.strip() for o in os.getenv('CORS_ORIGINS', 'http://localhost:3000').split(',') if o.strip()])
+    # Teto padrão (bytes) do corpo de qualquer requisição HTTP; acima disso a API responde 413 sem ler o resto.
+    # Rotas de upload têm tetos próprios em app/core/body_limit.py (BODY_LIMIT_EXCEPTIONS). Mínimo de 1 KiB.
+    max_request_body_bytes: int = field(default_factory=lambda: max(1024, int(os.getenv('MAX_REQUEST_BODY_BYTES') or '65536')))
     trusted_proxy_ips: list[str] = field(default_factory=lambda: _trusted_proxy_ips(os.getenv('TRUSTED_PROXY_IPS', '')))
     tdf_client_ip_secret: str = field(default_factory=lambda: os.getenv('TDF_CLIENT_IP_SECRET', ''), repr=False)
     tdf_client_ip_secret_prev: str = field(default_factory=lambda: os.getenv('TDF_CLIENT_IP_SECRET_PREV', ''), repr=False)

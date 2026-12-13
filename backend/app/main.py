@@ -16,6 +16,7 @@ from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
 from .core.db import audit_event, close_pool, get_pool, tx
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
+from .core.body_limit import BodyLimitMiddleware
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
 from .core.errors import AppError
 from .core.security import consteq, PASSWORD_MAX_LENGTH, PASSWORD_MAX_LENGTH_MESSAGE
@@ -84,6 +85,9 @@ def _harden_public_endpoints() -> bool:
 app = FastAPI(title='LocaPlay API', version='1.0.0', lifespan=lifespan,
               docs_url=None if _harden_public_endpoints() else '/docs',
               openapi_url=None if _harden_public_endpoints() else '/openapi.json', redoc_url=None)
+# Teto global do corpo HTTP (SEC: BUG-0109/achado 2). Registrado primeiro = mais interno: o 413 passa pelo CORS e
+# pelos cabeçalhos de segurança, e o corpo nunca é lido/parseado além do teto. Exceções: core/body_limit.py.
+app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_request_body_bytes)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
                    allow_headers=['Content-Type', 'X-CSRF-Token', 'X-Input-Token'])
