@@ -1,25 +1,26 @@
 """Prova reproduzível em banco exclusivo e descartável; nunca usa DATABASE_URL."""
 import json
-import os
 from statistics import median
 from time import perf_counter
 
 import psycopg
 import pytest
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.conninfo import make_conninfo
+
+from conftest import TEST_DB, assert_safe_test_database
 
 
-def test_migration_and_plans(monkeypatch):
-    dsn = os.environ.get('TEST_DATABASE_URL', '')
-    info = conninfo_to_dict(dsn)
-    if info.get('host') != '127.0.0.1' or info.get('port') != '55498' or 'test' not in info.get('dbname', ''):
-        pytest.skip('Exige Postgres descartável autorizado em 127.0.0.1:55498 e banco test')
-    monkeypatch.setenv('DATABASE_URL', dsn)
-    monkeypatch.setenv('APP_SECRET_KEY', 'card315-test-key-with-at-least-32-characters')
+def test_migration_and_plans():
+    dsn = TEST_DB
+    assert_safe_test_database(dsn)
     from app import migrate
 
     migration = migrate.MIGRATIONS_DIR / '104_notification_delivery_due_index.sql'
     sql = migration.read_text(encoding='utf-8')
+    assert "set local lock_timeout = '2s';" in sql.lower()
+    assert "set local statement_timeout = '30s';" in sql.lower()
+    assert sql.lower().index('set local lock_timeout') < sql.lower().index('create index if not exists')
+    assert sql.lower().index('set local statement_timeout') < sql.lower().index('create index if not exists')
     isolated = make_conninfo(dsn, dbname='card315_index_test')
     with psycopg.connect(dsn, autocommit=True) as admin:
         admin.execute('create database card315_index_test')
@@ -52,12 +53,25 @@ def test_migration_and_plans(monkeypatch):
             before = measure()
             # Mesmo runner com histórico até 103 e tabela já populada.
             conn.execute('delete from schema_migrations where version=%s', (migration.name,))
+            timeouts = (conn.execute('show lock_timeout').fetchone(),
+                        conn.execute('show statement_timeout').fetchone())
+            with psycopg.connect(isolated) as blocker:
+                blocker.execute('update notification_deliveries set attempts=attempts where false')
+                started = perf_counter()
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    migrate.migrate(isolated, verbose=False)
+                evidence['blocked_runner_ms'] = (perf_counter()-started)*1000
+                assert conn.execute("select to_regclass('deliveries_due_idx')").fetchone() == (None,)
+                assert conn.execute('select count(*) from schema_migrations where version=%s',
+                                    (migration.name,)).fetchone() == (0,)
             started = perf_counter()
             assert migrate.migrate(isolated, verbose=False) == [migration.name]
             evidence['build_and_runner_ms'] = (perf_counter()-started)*1000
             assert migrate.migrate(isolated, verbose=False) == []
             conn.execute(sql)
             conn.execute(sql)
+            assert (conn.execute('show lock_timeout').fetchone(),
+                    conn.execute('show statement_timeout').fetchone()) == timeouts
             conn.execute('drop index deliveries_due_idx')
             with conn.transaction():
                 started = perf_counter()
