@@ -61,18 +61,18 @@ test('review gate and arrival of turn cannot render a private video element',()=
   assert.match(render(null,{state:'your_turn',enabled:false}),/Chegou sua vez/);
 });
 
-test('consent information moves intact into modal; waiting room and active player share preference',()=>{
+test('consent information remains in modal; waiting room and active player share preference',()=>{
   const html=render(null);
   assert.match(html,/Ler informações/);
   assert.match(html,/role="switch"/);
   assert.ok(!html.includes('Somente o vídeo'));
   const source=fs.readFileSync(path.join(__dirname,'../src/components/SpectatorPreference.tsx'),'utf8');
-  const paragraphs=[...source.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(match=>match[1].replace(/\s+/g,' ').trim());
-  assert.deepEqual(paragraphs,require('../e2e/fixtures/mel0138-information.json'));
+  const paragraphs=[...source.slice(source.indexOf('/** Same player')).matchAll(/<p>([\s\S]*?)<\/p>/g)].map(match=>match[1].replace(/\s+/g,' ').trim());
+  const expected=require('../e2e/fixtures/mel0138-information.json');
+  assert.deepEqual(paragraphs, [expected[0],expected[1],expected[3]]);
   for(const term of [/vídeo que o PS5 envia/,/Não capturamos nem transmitimos a tela/,
     /a qualquer momento, inclusive durante a partida/,/transmissão pública cadastrada/,
-    /Registramos e mantemos identificadores/,/prazo de retenção/,/pode falhar ou demorar/,
-    /proteção de tela precisa estar ligada/]) assert.match(paragraphs.join(' '),term);
+    /Registramos e mantemos identificadores/,/prazo de retenção/]) assert.match(paragraphs.join(' '),term);
   const Preference=component('SpectatorPreference');
   const optout=renderToStaticMarkup(React.createElement(Preference,{
     reservationId:'active-queue',allowed:false,onSaved:()=>{},
@@ -80,6 +80,18 @@ test('consent information moves intact into modal; waiting room and active playe
   assert.ok(!optout.includes('checked=""'));
   const player=fs.readFileSync(path.join(__dirname,'../src/app/jogar/[sessionId]/page.tsx'),'utf8');
   assert.match(player,/<SpectatorPreference/);
+});
+
+test('consent renders the exact server policy without a duplicate client text',()=>{
+  const {SpectatorProtectionNotice}=component('SpectatorPreference',true);
+  const guarded=renderToStaticMarkup(React.createElement(SpectatorProtectionNotice,{message:require('../e2e/fixtures/mel0138-information.json')[2]}));
+  assert.match(guarded,/proteção de tela é exigida/);
+  assert.match(guarded,/pode falhar ou demorar/);
+  const message='A proteção de tela não é exigida: sem proteção, menus, avisos e dados pessoais podem aparecer.';
+  const unguarded=renderToStaticMarkup(React.createElement(SpectatorProtectionNotice,{message}));
+  assert.equal(unguarded,`<p>${message}</p>`);
+  for(const term of [/não é exigida/,/sem proteção/,/menus/,/avisos/,/dados pessoais/]) assert.match(unguarded,term);
+  assert.ok(!unguarded.includes('Sem proteção válida, a fila recebe'));
 });
 
 test('disabled protection uses registered fallback with no private video',()=>{

@@ -456,6 +456,19 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
 
 class SpectatorPreferenceIn(BaseModel):
     allowed: StrictBool
+    consent_version: str | None = None
+
+
+@router.get('/reservations/{rid}/spectator-preference')
+def spectator_preference_info(rid: uuid.UUID, response: Response, p: Principal = Depends(current_user)):
+    response.headers['Cache-Control'] = 'no-store'
+    with tx() as conn:
+        r = one(conn, 'select * from reservations where id=%s', (rid,))
+        if not r or str(r['user_id']) != p.user_id:
+            raise not_found('Reserva não encontrada.')
+        policy = spectators.consent_policy(conn)
+        return {**policy, 'broadcast_allowed': bool(r.get('spectator_broadcast_allowed') and
+            spectators.has_current_consent(conn, rid, p.user_id, policy['consent_version']))}
 
 
 @router.put('/reservations/{rid}/spectator-preference')
@@ -466,12 +479,18 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
         r = one(conn, 'select * from reservations where id=%s for update', (rid,))
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
+        policy = spectators.consent_policy(conn)
+        if (body.allowed and not policy['requires_screen_guard'] and
+                body.consent_version != policy['consent_version']):
+            raise forbidden('As informações do Modo Espectador mudaram. Recarregue e confirme novamente.',
+                            code='spectator_consent_changed')
         try:
             result = spectators.set_preference(conn, r, p.user_id, body.allowed)
         except spectators.Denied:
             raise forbidden('Reserva encerrada.') from None
         audit_event(conn, 'spectator.preference', 'reservations', rid,
-                    details={'allowed': body.allowed})
+                    details={'allowed': body.allowed, 'consent_version': policy['consent_version'],
+                             'requires_screen_guard': policy['requires_screen_guard']})
     from ..services.spectator_transport import wake_revocations
     background.add_task(wake_revocations)
     return result
@@ -498,7 +517,7 @@ def spectator_token(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response
 
 def _spectator_review_gate():
     if not spectators.REVIEW_APPROVED:
-        raise forbidden('Modo Espectador indisponível: proteção de telas em validação.',
+        raise forbidden('Modo Espectador indisponível: privacidade em validação.',
                         code=spectators.PRIVACY_BLOCK)
 
 
