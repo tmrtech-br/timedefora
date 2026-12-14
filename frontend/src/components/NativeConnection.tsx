@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field } from '@/components/ui';
-import { post } from '@/lib/api';
+import { ApiError, post, safeErrorMessage } from '@/lib/api';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -56,10 +56,10 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     const request = ++generation.current;
     onSelect(''); setResult(undefined); setLoading(true); setError('');
     try {
-      const response = await post<{ options: Option[] }>(`/${scope}/consoles/${consoleId}/ps5-options`, { account_id: accountId });
+      const response = await post<{ options: Option[] }>(`/${scope}/consoles/${consoleId}/ps5-options`, { account_id: accountId, agent_id: value.agent_id || undefined });
       if (generation.current === request) setResult({ context, options: response.options });
-    } catch {
-      if (generation.current === request) setError('Não foi possível consultar os consoles. Confira a conta e tente novamente.');
+    } catch (error) {
+      if (generation.current === request) setError(error instanceof ApiError ? safeErrorMessage(error) : 'Não foi possível consultar os consoles. Confira a conta e tente novamente.');
     } finally {
       if (generation.current === request) setLoading(false);
     }
@@ -77,6 +77,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
     {ps5 && <>
+      {!value.ps5_selection_id && !optionId && <p className="small muted">Você pode salvar agente, rota e conta agora. A conexão só poderá ser validada depois de escolher um console PS5.</p>}
       {!!value.ps5_selection_id && !optionId && <p role="status">Console PS5 salvo: {String(value.ps5_display_name || 'nome indisponível (registro antigo). O vínculo está preservado; consulte os consoles para conferir o nome.')}</p>}
       <div className="stack" style={{ gap: 6 }}>
         <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>

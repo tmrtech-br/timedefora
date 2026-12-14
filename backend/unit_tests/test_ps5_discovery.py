@@ -65,6 +65,35 @@ def discover(owner='owner'):
     return service.discover('console', 'account', owner_user_id=owner)
 
 
+def test_form_agent_breaks_unsaved_console_deadlock(env):
+    env.account['agent_id'] = 'agent'
+    result = service.discover('console', 'account', agent_id='agent')
+    option = result['options'][0]['option_id']
+    assert service.resolve_option(option, 'console', 'account', agent_id='agent') == 'ab' * 32
+    assert env.console['agent_id'] is None
+
+
+@pytest.mark.parametrize('case', ['account_agent', 'owner', 'owner_agent'])
+def test_form_agent_does_not_expand_authority(env, case):
+    env.account['agent_id'] = 'agent'
+    if case == 'owner':
+        env.account['owner_user_id'] = 'other'
+    with pytest.raises(AppError):
+        service.discover('console', 'account', agent_id='other' if case == 'account_agent' else 'agent',
+                         owner_user_id='owner' if case == 'owner_agent' else None)
+    assert not env.calls
+
+
+def test_form_agent_still_detects_concurrent_saved_agent_change(env, monkeypatch):
+    env.account['agent_id'] = 'agent'
+    def changed(credentials):
+        env.console['agent_id'] = 'changed'
+        return env.devices, None
+    monkeypatch.setattr(service, '_server_devices', changed)
+    with pytest.raises(AppError):
+        service.discover('console', 'account', agent_id='agent')
+
+
 def test_opaque_option_and_resolver(env, caplog):
     result = discover()
     option = result['options'][0]
@@ -180,7 +209,8 @@ def test_external_error_is_sanitized(env, monkeypatch, caplog):
     ('owner', 'owner', True), ('operator', 'owner', False), ('admin', 'owner', False),
 ])
 @pytest.mark.parametrize('enrolled', [True, False])
-def test_routes_enforce_roles(env, monkeypatch, role, path, allowed, enrolled):
+@pytest.mark.parametrize('form_agent', [None, '00000000-0000-0000-0000-000000000003'])
+def test_routes_enforce_roles(env, monkeypatch, role, path, allowed, enrolled, form_agent):
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
     from fastapi.testclient import TestClient
@@ -206,11 +236,15 @@ def test_routes_enforce_roles(env, monkeypatch, role, path, allowed, enrolled):
 
     with TestClient(app) as client:
         response = client.post(f'/{path}/consoles/00000000-0000-0000-0000-000000000001/ps5-options',
-                               json={'account_id': '00000000-0000-0000-0000-000000000002'})
+                               json={'account_id': '00000000-0000-0000-0000-000000000002', 'agent_id': form_agent})
     assert response.status_code == (200 if allowed else 403)
     assert len(calls) == int(allowed)
     if allowed:
-        assert calls == ([{'owner_user_id': 'owner'}] if path == 'owner' else [{}])
+        from uuid import UUID
+        expected = {'owner_user_id': 'owner'} if path == 'owner' else {}
+        if form_agent:
+            expected['agent_id'] = UUID(form_agent)
+        assert calls == [expected]
 
 
 def test_admin_existing_write_permission_is_required(env, monkeypatch):

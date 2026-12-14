@@ -240,6 +240,8 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
             # A migração 075 só é acessada sob a chave explicitamente ligada.
             conn.execute('update ps5_console_selections set invalidated_at=clock_timestamp() '
                          'where console_id=%s and invalidated_at is null', (cid,))
+        if _is_ps5(c, body) and selection is None:
+            data['ps5_selection_id'] = None
         update(conn, 'console_connection_configs', cfg['id'], data)
         if selection:
             if (body.ps5_option_id or str(cfg.get('psn_account_id')) != str(body.psn_account_id)
@@ -343,11 +345,15 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
         require_ps5_psn(conn, ps5_discovery._CONTRACT)
         if not body.agent_id or not body.psn_account_id:
             raise unprocessable('validation_error', 'Selecione agente, conta e uma opção privada PS5.')
-        if bool(body.ps5_option_id) == bool(body.ps5_selection_id):
+        if not body.ps5_option_id and not body.ps5_selection_id:
+            if owner_user_id is not None:
+                raise unprocessable('ps5_selection_required', 'Escolha o console PS5 antes de aplicar e testar.')
+            return snapshot, None, ps5_discovery._CONTRACT, []
+        if body.ps5_option_id and body.ps5_selection_id:
             raise unprocessable('ps5_selection_required', 'Informe uma única seleção privada PS5.')
         if body.ps5_option_id:
             duid = ps5_discovery.resolve_option(body.ps5_option_id, cid, body.psn_account_id,
-                                               owner_user_id=owner_user_id, conn=conn)
+                                               owner_user_id=owner_user_id, conn=conn, agent_id=body.agent_id)
             selection = {'duid': duid, 'row': None}
         else:
             row = _selection_row(conn, cid, body, c)
@@ -359,7 +365,7 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
                 raise conflict('ps5_selection_invalid', 'Seleção inválida. Consulte os consoles novamente.') from None
             selection = {'duid': duid, 'row': row}
         # O anúncio precisa vir do agente efetivamente selecionado.
-        context, account = ps5_discovery._context(conn, cid, body.psn_account_id, owner_user_id)
+        context, account = ps5_discovery._context(conn, cid, body.psn_account_id, owner_user_id, agent_id=body.agent_id)
         if str(context['agent_id']) != str(body.agent_id):
             raise conflict('ps5_context_changed', 'O agente do cadastro mudou. Consulte novamente.')
         target = ps5_discovery._agent_target(conn, body.agent_id)
@@ -370,12 +376,12 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
     with tx() as conn:
         require_ps5_psn(conn, announcement)
     # Descoberta reutiliza a autenticação existente e revalida o contexto após HTTP.
-    fresh_options = ps5_discovery.discover(cid, body.psn_account_id, owner_user_id=owner_user_id)['options']
+    fresh_options = ps5_discovery.discover(cid, body.psn_account_id, owner_user_id=owner_user_id, agent_id=body.agent_id)['options']
     return snapshot, selection, announcement, fresh_options
 
 
 def _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_id):
-    c, account = ps5_discovery._context(conn, cid, body.psn_account_id, owner_user_id, lock=True)
+    c, account = ps5_discovery._context(conn, cid, body.psn_account_id, owner_user_id, lock=True, agent_id=body.agent_id)
     if str(c['agent_id']) != str(body.agent_id):
         raise conflict('ps5_context_changed', 'O agente do cadastro mudou. Consulte novamente.')
     if selection['row'] is not None:
@@ -385,12 +391,12 @@ def _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_
     else:
         # Também exige que a opção original ainda esteja íntegra e dentro da validade.
         if ps5_discovery.resolve_option(body.ps5_option_id, cid, body.psn_account_id,
-                                       owner_user_id=owner_user_id, conn=conn) != selection['duid']:
+                                       owner_user_id=owner_user_id, conn=conn, agent_id=body.agent_id) != selection['duid']:
             raise conflict('ps5_selection_invalid', 'A seleção mudou. Consulte os consoles novamente.')
     for option in fresh_options:
         if option.get('option_id') and option.get('remoteplay_enabled') is True:
             duid = ps5_discovery.resolve_option(option['option_id'], cid, body.psn_account_id,
-                                               owner_user_id=owner_user_id, conn=conn)
+                                               owner_user_id=owner_user_id, conn=conn, agent_id=body.agent_id)
             if duid == selection['duid']:
                 selection['display_name'] = option.get('name')
                 return
@@ -416,12 +422,15 @@ def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
     if body.expected_version is not None or row['platform_code'] == 'PS5':
         if row['platform_code'] == 'PS5':
             require_ps5_psn(conn, ps5_discovery._CONTRACT)
-            if not account_id or bool(body.ps5_option_id) == bool(body.ps5_selection_id):
+            if not account_id or (body.ps5_option_id and body.ps5_selection_id):
                 raise unprocessable('ps5_selection_required', 'Vincule a conta e escolha o console PS5.')
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
         if body.expected_version is not None and cfg['version'] != body.expected_version:
             raise conflict('connection_version_conflict', 'A configuração mudou. Recarregue antes de salvar.')
     if row['platform_code'] == 'PS5':
+        if not body.ps5_option_id and not body.ps5_selection_id:
+            ps5_discovery._context(conn, cid, account_id, owner_user_id, lock=True)
+            return {**data, 'ps5_selection_id': None, 'resolution': '720p', 'fps': 30, 'bitrate_kbps': 6000}
         if body.ps5_selection_id:
             context, account = ps5_discovery._context(conn, cid, account_id, owner_user_id, lock=True)
             proposed = ((row.get('owner_pending') or {}).get('connection') or {}).get('ps5_selection_id')

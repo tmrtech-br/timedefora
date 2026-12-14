@@ -74,6 +74,31 @@ def apply(env, **kwargs):
     return env.service.apply_connection(CID, env.body, SimpleNamespace(user_id='owner'), **kwargs)
 
 
+def test_ps5_partial_save_stays_offline_and_unvalidated(env, monkeypatch):
+    env.console['platform_code'] = 'PS5'
+    monkeypatch.setattr(env.service, 'require_ps5_psn', lambda *a: None)
+    monkeypatch.setattr(env.service.ps5_discovery, 'discover', lambda *a, **kw: pytest.fail('no discovery for partial save'))
+    apply(env)
+    saved = env.writes[0]
+    assert saved['agent_id'] == AGENT and saved['psn_account_id'] == ACCOUNT
+    assert saved['network_route'] == 'internet_psn'
+    assert saved['connection_status'] == 'offline' and saved['validated_at'] is None
+    assert saved['ps5_selection_id'] is None
+
+
+def test_owner_partial_proposal_is_saved_but_cannot_be_applied(ps5):
+    body = owner.ConnectionSettingsIn()
+    result = ps5.service.validate_proposal(object(), CID, ps5.console, body, ACCOUNT, 'owner')
+    assert result['ps5_selection_id'] is None
+    assert not ps5.calls and not ps5.writes
+    ps5.body.ps5_selection_id = None
+    ps5.console['owner_pending'] = {'connection': {}}
+    with pytest.raises(AppError) as error:
+        apply(ps5, owner_user_id='owner', approved_proposal={})
+    assert error.value.code == 'ps5_selection_required'
+    assert not ps5.writes
+
+
 @pytest.mark.parametrize('platform,route', [('PS4', 'internet_psn'), ('PS5', 'lan')])
 def test_legacy_without_migration_075(env, platform, route):
     env.console['platform_code'] = platform
