@@ -78,6 +78,8 @@ def _start_due_sessions(n) -> int:
         try:
             if preparation.ensure_now(candidate['id']) != 'ready':
                 continue
+            from .services import psapp_inventory
+            psapp_inventory.ensure_fresh(candidate['console_id'])   # renova 1x fora da trava; falha não bloqueia
             with tx() as conn:
                 maintenance.lock(conn, shared=True)
                 conn.execute('select id from consoles where id=%s for update', (candidate['console_id'],))

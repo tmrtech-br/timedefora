@@ -218,6 +218,7 @@ function renderCloudSuspension(error, listing = false) {
     '@/components/DateFilter': { default: () => null },
     '@/components/admin/ConsoleHours': { default: () => null },
     '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
+    '@/components/owner/InstalledGames': { default: () => null, inventoryExpired: () => false },
     '@/app/configuracoes/settings.module.css': { default: {} },
     '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
     '@/components/console-edit/ConsoleEditShell': {},

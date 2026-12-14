@@ -11,7 +11,7 @@ import { EMPTY_GAME, GameRegistrationFields, gameRegistrationBody } from '@/comp
 import DateTimeField, { isLocalDateTime } from '@/components/admin/DateTimeField';
 import { ConsolePicker, type OwnerConsole } from './shared';
 import { useDraftValue } from './registrationDraft';
-import InstalledGames, { type Inventory } from './InstalledGames';
+import InstalledGames, { inventoryExpired, type Inventory } from './InstalledGames';
 
 export type GameWindow = { id: string; title: string; starts_at: string; ends_at: string; status: string; game_status?: string };
 type OwnedGame = { id: string; title: string; status?: string; revision_status?: string; revision_notes?: string };
@@ -134,8 +134,8 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   const owned = (games.data?.owned_games ?? games.data?.drafts ?? []).filter((g) => g.status !== 'archived');
   // PS5 com vínculo PS App: só jogos instalados e mapeados; lista vazia, vencida ou indisponível não libera o catálogo.
   const inventory = games.data?.inventory;
-  const options = inventory ? inventory.games.map((g) => ({ id: g.id, title: g.title, status: 'published' })) : owned;
-  const inventoryReady = !inventory || inventory.result === 'success';
+  const inventoryReady = !inventory || (inventory.result === 'success' && !inventoryExpired(inventory));
+  const options = inventory ? (inventoryReady ? inventory.games.map((g) => ({ id: g.id, title: g.title, status: g.status ?? 'published' })) : []) : owned;
   const today = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
   return <section className="stack" id="jogos">
     {!wizard && <div className="card"><ConsolePicker consoles={consoles} value={selected} onChange={setSelected} /></div>}

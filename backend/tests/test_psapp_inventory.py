@@ -43,7 +43,8 @@ def test_card324_first_assignment_waits_for_detection_and_inventory(inventory_wo
     w = inventory_world
     cid, gid = w['console']['id'], w['game']['id']
     with tx() as conn:
-        conn.execute('delete from game_launch_scripts where console_id=%s', (cid,))
+        # #328: o código do jogo precisa estar mapeado e instalado; só a detecção fica pendente.
+        conn.execute('update game_launch_scripts set detection_approved_at=null where console_id=%s', (cid,))
         conn.execute('delete from console_game_assignments where console_id=%s', (cid,))
         conn.execute("update console_connection_configs set method='remote_play_native', network_route='internet_psn' where console_id=%s", (cid,))
     read(w)
@@ -56,8 +57,6 @@ def test_card324_first_assignment_waits_for_detection_and_inventory(inventory_wo
         def offered():
             return one(conn, f'''select {game_offerings.recognized_sql()} offered
                 from console_game_assignments a where a.id=%s''', (result.json()['id'],))['offered']
-        assert not offered()
-        insert(conn, 'game_launch_scripts', {'console_id': cid, 'game_id': gid, 'title_id': 'PPSA12345'})
         assert not offered()
         conn.execute('update game_launch_scripts set detection_approved_at=%s where console_id=%s', (timeutil.now(), cid))
         assert offered()
@@ -118,7 +117,10 @@ def test_unknown_ambiguous_and_unapproved_mapping(inventory_world):
                                   {'code': 'PPSA99999', 'reason': 'unknown'}]
     with tx() as conn:
         conn.execute('update game_launch_scripts set detection_approved_at=null')
-    assert all(p['reason'] == 'unknown' for p in read(w)['pending'])
+    # #328: código mapeado sem detecção aprovada continua vinculável; aqui o código está duplicado em 2 jogos.
+    pending = read(w)['pending']
+    assert {p['code']: p['reason'] for p in pending} == {
+        'PCJS12345': 'unknown', 'PPSA12345': 'ambiguous', 'PPSA99999': 'unknown'}
 
 
 def test_revocation_invalidates_existing_cache(inventory_world):
@@ -234,3 +236,88 @@ def test_owner_cross_account_and_console_scope(inventory_world):
     with tx() as conn:
         conn.execute('update auth_sessions set mfa_verified_at=null where user_id=%s', (owner['id'],))
     assert api.get(own_path).status_code == 403
+
+
+def _linkable_world(w, scripts_approved=False):
+    cid = w['console']['id']
+    with tx() as conn:
+        conn.execute('update game_launch_scripts set detection_approved_at=%s where console_id=%s',
+                     (timeutil.now() if scripts_approved else None, cid))
+        conn.execute('delete from console_game_assignments where console_id=%s', (cid,))
+        conn.execute("update console_connection_configs set method='remote_play_native', network_route='internet_psn' where console_id=%s", (cid,))
+    return cid
+
+
+def _assign(api, cid, gid):
+    return api.post('/admin/assignments', json={'console_id': str(cid), 'game_id': str(gid),
+        'starts_at': timeutil.now().isoformat(), 'ends_at': (timeutil.now()+timedelta(hours=2)).isoformat()})
+
+
+def test_card328_only_installed_and_mapped_games_are_linkable(inventory_world):
+    w = inventory_world
+    cid = _linkable_world(w)
+    with tx() as conn:   # GTA VI: está no catálogo, mas sem código e fora do inventário
+        gta = insert(conn, 'games', {'title': 'GTA VI', 'slug': 'gta-vi-328', 'status': 'published'})
+        insert(conn, 'game_platforms', {'game_id': gta['id'], 'platform_id': w['platform']['id']})
+        off = insert(conn, 'games', {'title': 'Mapped not installed', 'slug': 'mapped-off-328', 'status': 'published'})
+        insert(conn, 'game_platforms', {'game_id': off['id'], 'platform_id': w['platform']['id']})
+        insert(conn, 'game_launch_scripts', {'console_id': cid, 'game_id': off['id'], 'title_id': 'PPSA55555'})
+    view = read(w)
+    assert [(g['id'], g['detected']) for g in view['games']] == [(w['game']['id'], False)]
+    api, _ = admin_api('card328_admin')
+    for game, code in ((gta, 'psapp_game_unmapped'), (off, 'psapp_game_not_installed')):
+        result = _assign(api, cid, game['id'])
+        assert result.status_code == 409 and result.json()['code'] == code, result.text
+    assert _assign(api, cid, w['game']['id']).status_code == 201   # instalado + mapeado, detecção pendente
+
+
+def test_card328_register_uninstalled_code_creates_draft_and_links(inventory_world):
+    w = inventory_world
+    cid = _linkable_world(w)
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA12345', 'PPSA77777']}
+    assert read(w, refresh=True)['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
+    api, _ = admin_api('card328_admin2')
+    path = f"/admin/psn-accounts/{w['account']['id']}/games/register?console_id={cid}"
+    assert api.post(path, json={'code': 'PPSA99999', 'title': 'Not installed'}).status_code == 409
+    assert api.post(path, json={'code': 'PPSA12345', 'title': 'Already mapped'}).status_code == 409
+    assert api.post(path, json={'code': 'PPSA77777', 'title': ''}).status_code in (409, 422)
+    created = api.post(path, json={'code': 'ppsa77777', 'title': 'FIFA 27', 'cover_url': 'https://img.example/f.png'})
+    assert created.status_code == 201, created.text
+    assert created.json()['status'] == 'draft'
+    with tx() as conn:
+        row = one(conn, 'select title_id, detection_approved_at from game_launch_scripts where game_id=%s', (created.json()['id'],))
+        assert row == {'title_id': 'PPSA77777', 'detection_approved_at': None}
+    view = read(w)
+    assert view['pending'] == []
+    assert {g['title']: g['detected'] for g in view['games']}['FIFA 27'] is False
+    assert _assign(api, cid, created.json()['id']).status_code == 201
+
+
+def test_card328_expired_list_renews_once_and_paid_preparation_uses_last_success(inventory_world, freeze, caplog):
+    w = inventory_world
+    cid, gid = w['console']['id'], w['game']['id']
+    read(w)
+    freeze(timeutil.now() + timedelta(minutes=6))
+    with tx() as conn:
+        with pytest.raises(AppError) as exc:
+            service.require_game(conn, cid, gid)
+        assert exc.value.code == 'psapp_inventory_expired'
+    service.ensure_fresh(cid)
+    assert w['send'].call_count == 2
+    with tx() as conn:
+        service.require_game(conn, cid, gid, allow_pending=True)
+    # Renovação seguinte falha (Sony fora): reserva já paga usa o último sucesso; nova reserva não.
+    freeze(timeutil.now() + timedelta(minutes=6))
+    w['send'].side_effect = RuntimeError('token=SECRET-TOKEN duid=SECRET-DUID')
+    caplog.set_level('INFO')
+    service.ensure_fresh(cid)
+    assert w['send'].call_count == 3
+    service.ensure_fresh(cid)   # cooldown da falha: não bate de novo na Sony
+    assert w['send'].call_count == 3
+    with tx() as conn:
+        with pytest.raises(AppError) as exc:
+            service.require_game(conn, cid, gid, allow_pending=True)
+        assert exc.value.code == 'psapp_inventory_expired'
+        service.require_game(conn, cid, gid, allow_pending=True, allow_stale=True)
+    logs = caplog.text
+    assert 'RuntimeError' in logs and 'SECRET' not in logs and str(w['account']['id']) not in logs

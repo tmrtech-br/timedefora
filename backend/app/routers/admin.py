@@ -1620,6 +1620,8 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
     count = 1 if step is None else body.occurrences
     group = uuid.uuid4() if count > 1 else None
     created = []
+    from ..services.psapp_inventory import ensure_fresh
+    ensure_fresh(body.console_id)   # lista vencida: renova 1x antes da trava do console (cooldown/lock respeitados)
     try:
         with tx() as conn:
             c = one(conn, 'select * from consoles where id=%s and deleted_at is null for update', (body.console_id,))

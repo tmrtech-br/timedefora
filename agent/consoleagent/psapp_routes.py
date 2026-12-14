@@ -195,7 +195,8 @@ def register(router, authorize, remote_vault, path=None, protector=None):
             return result
         try:
             return await run_in_threadpool(read)
-        except Exception:
+        except Exception as error:
+            log.warning('inventario_ps5_falhou motivo=%s', type(error).__name__)
             return {'result': 'unavailable', 'codes': []}
 
     @router.post('/{account_id}/app-link/identify')

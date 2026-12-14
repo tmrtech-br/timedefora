@@ -394,6 +394,7 @@ def add_game(console_id: UUID, body: GameWindowIn, p: Principal = Depends(enroll
 class GameDraftIn(admin.GameIn):
     title: str = Field(min_length=2, max_length=120)
     slug: str = ''
+    installed_code: str = Field(default='', max_length=14)   # "Sugerir jogo": código PPSA instalado sem cadastro
 
 
 def _game_metadata(body: GameDraftIn) -> dict:
@@ -500,6 +501,8 @@ def create_game_draft(console_id: UUID, body: GameDraftIn, p: Principal = Depend
         except psycopg.errors.UniqueViolation:
             raise conflict('slug_taken', 'Já existe um jogo com este slug.')
         admin._set_game_relations(conn, row['id'], [platform['code']], body.genres[:30])
+        if body.installed_code:
+            psapp_inventory.register_installed_game(conn, p, console_id, body.installed_code, game_id=row['id'])
         _changed(conn, console)
         audit_event(conn, 'owner.game_draft_created', 'games', row['id'])
     return jsonable(row)

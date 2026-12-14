@@ -188,6 +188,26 @@ def refresh_account_games(account_id: uuid.UUID, console_id: uuid.UUID, p: Princ
     return jsonable(psapp_inventory.games(p, account_id, console_id, refresh=True))
 
 
+class RegisterGameIn(BaseModel):
+    code: str = Field(min_length=9, max_length=14)
+    game_id: uuid.UUID | None = None
+    title: str = Field(default='', max_length=120)
+    cover_url: str | None = Field(default=None, max_length=500)
+
+
+@router.post('/{account_id}/games/register', status_code=201)
+def register_installed_game(account_id: uuid.UUID, console_id: uuid.UUID, body: RegisterGameIn,
+                            p: Principal = Depends(ADMIN)):
+    """Jogo instalado sem cadastro: cria o jogo (rascunho) ou usa um existente e grava o código no console."""
+    with tx(p.user_id) as conn:
+        psapp_inventory._authorize(conn, p, account_id, False)
+        selected = psapp_inventory._console_context(conn, console_id)
+        if not selected or str(selected['psn_account_id']) != str(account_id):
+            raise not_found()
+        return jsonable(psapp_inventory.register_installed_game(
+            conn, p, console_id, body.code, game_id=body.game_id, title=body.title, cover_url=body.cover_url))
+
+
 @router.post('/{account_id}/app-link/identify')
 def identify_app_link(account_id: uuid.UUID, body: psapp_flow.IdentifyIn, p: Principal = Depends(ADMIN)):
     return jsonable(psapp_flow.identify(p, account_id, body))
