@@ -3091,6 +3091,11 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         from ..services import owner_terms
         owner_terms.lock(conn, exclusive=True)
         owner_terms.validate_setting(conn, key, body.value)
+        if key == 'spectator_console_ids' and body.value:
+            consoles = conn.execute('''select c.id from consoles c join platforms p on p.id=c.platform_id
+                where c.id=any(%s::uuid[]) and p.code='PS5' for share of c''', (body.value,)).fetchall()
+            if {str(c['id']) for c in consoles} != {str(uuid.UUID(v)) for v in body.value}:
+                raise unprocessable('validation_error', 'Modo Espectador aceita somente consoles PS5 existentes.')
         if key == 'disabled_platforms':
             known = {r['code'] for r in conn.execute('select code from platforms').fetchall()}
             if not all(isinstance(v, str) and v in known for v in body.value):

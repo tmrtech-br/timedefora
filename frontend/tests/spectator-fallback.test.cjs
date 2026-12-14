@@ -46,6 +46,16 @@ test('missing public stream preserves waiting-room empty state',()=>{
   assert.ok(!html.includes('<iframe'));
   assert.ok(!html.includes('<video'));
 });
+test('PS4 never renders spectator controls or unavailable notice even with stale availability',()=>{
+  for (const state of ['available','unavailable','player_opted_out']) {
+    const html=render(null,{platform_code:'PS4',state,enabled:true});
+    assert.ok(!html.includes('Modo Espectador'));
+    assert.ok(!html.includes('spectator-title'));
+    assert.ok(!html.includes('<video'));
+    assert.ok(!html.includes('role="switch"'));
+    assert.match(html,/Transmissão pública não configurada/);
+  }
+});
 test('review gate and arrival of turn cannot render a private video element',()=>{
   assert.ok(!render(null,{state:'unavailable',enabled:false}).includes('<video'));
   assert.match(render(null,{state:'your_turn',enabled:false}),/Chegou sua vez/);

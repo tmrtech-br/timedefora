@@ -85,6 +85,11 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
         if requires_guard is not None:
             conn.execute("insert into global_settings(key,value) values('spectator_requires_screen_guard',%s)",
                          (Jsonb(requires_guard),))
+        from app.services.consoles import console_ref
+        from app.gamebridge.agent_client import AgentDelegatingAdapter
+        ref = console_ref(conn, world['console']['id'])
+        assert ref.settings['spectator_requires_screen_guard'] is (requires_guard is not False)
+        assert AgentDelegatingAdapter._target(ref)['spectator_requires_screen_guard'] is (requires_guard is not False)
         if requires_guard is not False:
             with pytest.raises(Denied):
                 spectator_authority.eligible(conn,viewer['id'],UUID(queued['id']))
@@ -95,6 +100,25 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
     assert room.json()['spectator']['enabled'] is True
     with tx() as conn:
         assert spectator_authority.validate(conn,viewer['id'],UUID(queued['id']),token)['id']==grant['id']
+        # A previously allowlisted physical source cannot issue or validate PS4
+        # grants, including when protection is explicitly disabled.
+        conn.execute("update consoles set platform_id=(select id from platforms where code='PS4') where id=%s",
+                     (world['console']['id'],))
+        with pytest.raises(Denied):
+            spectator_authority.eligible(conn, viewer['id'], UUID(queued['id']))
+        with pytest.raises(Denied):
+            spectator_authority.issue(conn, viewer['id'], UUID(queued['id']))
+        with pytest.raises(Denied):
+            spectator_authority.validate(conn, viewer['id'], UUID(queued['id']), token)
+    ps4_room = viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
+    assert ps4_room.status_code == 200, ps4_room.text
+    assert ps4_room.json()['spectator']['configured'] is False
+    assert ps4_room.json()['spectator']['enabled'] is False
+    ps4_player = playing_api.get(f'/sessions/{sid}')
+    assert ps4_player.json()['platform_code'] == 'PS4'
+    with tx() as conn:
+        conn.execute("update consoles set platform_id=(select id from platforms where code='PS5') where id=%s",
+                     (world['console']['id'],))
     with monkeypatch.context() as m:
         m.setattr('app.services.spectators.REVIEW_APPROVED',False)
         denied=viewer_api.post(f'/reservations/{queued["id"]}/spectator-token',json={'attempt_id':str(grant['id'])})
@@ -136,6 +160,22 @@ def test_only_superadmin_can_change_spectator_flag_and_allowlist():
     settings=superadmin.get('/admin/settings').json()
     assert settings['defaults']['spectator_requires_screen_guard'] is True
     assert 'spectator_requires_screen_guard' in settings['critical']
+
+
+def test_ps4_cannot_enter_spectator_allowlist(world):
+    from conftest import admin_api
+    api, _ = admin_api('card323_superadmin')
+    cid = str(world['console']['id'])
+    with tx() as conn:
+        conn.execute("update consoles set platform_id=(select id from platforms where code='PS4') where id=%s", (cid,))
+    response = api.put('/admin/settings/spectator_console_ids',
+                       json={'value': [cid], 'reason': 'Card 323: PS4 proibido'})
+    assert response.status_code == 422, response.text
+    with tx() as conn:
+        conn.execute("update consoles set platform_id=(select id from platforms where code='PS5') where id=%s", (cid,))
+    response = api.put('/admin/settings/spectator_console_ids',
+                       json={'value': [cid], 'reason': 'Card 323: PS5 permitido'})
+    assert response.status_code == 200, response.text
 
 
 def test_waiting_room_closed_gate_does_not_query_spectator_authority(world,monkeypatch):

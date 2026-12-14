@@ -8,6 +8,7 @@ import PublicStreamCard from '@/components/PublicStreamCard';
 import type { PublicStreamChannel } from '@/components/PublicStream';
 
 export type SpectatorState = {
+  platform_code?: string;
   state: 'unavailable' | 'ineligible' | 'your_turn' | 'available' | 'player_opted_out';
   enabled: boolean;
   configured: boolean;
@@ -28,7 +29,8 @@ const SpectatorVideo = forwardRef<SpectatorHandle, Props>(function SpectatorVide
   const [viewerError, setViewerError] = useState('');
   const video = useRef<HTMLVideoElement>(null);
   const controller = useRef<SpectatorSession | null>(null);
-  const eligible = state?.configured === true && state.enabled && state.state === 'available' && !canJoin;
+  const supported = state?.platform_code !== 'PS4';
+  const eligible = supported && state?.configured === true && state.enabled && state.state === 'available' && !canJoin;
   useImperativeHandle(ref, () => ({ stop: () => controller.current?.stop() }), []);
   useEffect(() => {
     const session = new SpectatorSession(reservationId, {
@@ -49,7 +51,7 @@ const SpectatorVideo = forwardRef<SpectatorHandle, Props>(function SpectatorVide
   }, [reservationId]);
   useEffect(() => { if (!eligible) controller.current?.stop(); }, [eligible]);
   return <>
-  {state?.configured && <section className="card small" aria-labelledby="spectator-title">
+  {supported && state?.configured && <section className="card small" aria-labelledby="spectator-title">
     <h3 id="spectator-title">Modo Espectador</h3>
     <p role="status">{canJoin || state.state === 'your_turn'
       ? 'Chegou sua vez. Entre para jogar.'
