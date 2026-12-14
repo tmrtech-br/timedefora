@@ -153,9 +153,10 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   // PS5 pela conta PlayStation: só os jogos instalados (e cadastrados) podem ser vinculados.
   const accountId = c.platform_code === 'PS5' ? c.connection.psn_account_id ?? null : null;
   const inventory = useApi<Inventory>(accountId ? `/admin/psn-accounts/${accountId}/games?console_id=${c.id}` : null);
-  const restricted = Boolean(accountId && inventory.data);
+  // Falha ao ler a lista (exceto flag desligada = 404) não libera o catálogo inteiro: vincula só com lista válida.
+  const restricted = Boolean(accountId && (inventory.data || (inventory.error && (inventory.error as { status?: number }).status !== 404)));
   const expired = restricted && inventoryExpired(inventory.data as Inventory);
-  const installed = restricted && inventory.data?.result === 'success' && !expired ? inventory.data.games : [];
+  const installed = restricted && inventory.data?.result === 'success' && !expired ? (inventory.data?.games ?? []) : [];
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;

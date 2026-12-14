@@ -134,8 +134,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         if state == 'failed':
             raise AppError(409, 'console_unavailable', 'O console não ficou pronto por um problema técnico. Seu tempo não foi '
                            'consumido: a equipe foi avisada e vai remarcar ou reembolsar sua reserva.')
-        from .psapp_inventory import ensure_fresh
-        ensure_fresh(r0['console_id'])   # renova 1x o inventário vencido, fora da trava do console
+        from .psapp_inventory import ensure_fresh_background
+        ensure_fresh_background(r0['console_id'])   # sem esperar I/O no join; o preparo usa o último sucesso
     with tx() as conn:
         if input_device == 'keyboard_mouse':
             require_enabled(conn, 'keyboard_mouse_enabled', 'Jogar com teclado e mouse está desativado no momento. Use um controle.')

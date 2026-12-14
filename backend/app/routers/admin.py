@@ -1609,6 +1609,12 @@ def create_assignment(body: AssignmentIn, p: Principal = Depends(ADMIN)):
     return register_assignment(body, p.user_id)
 
 
+def one_scalar_owned(console_id, owner_user_id) -> bool:
+    with tx() as conn:
+        return bool(one(conn, 'select 1 from consoles where id=%s and owner_user_id=%s and deleted_at is null',
+                        (console_id, owner_user_id)))
+
+
 def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | None = None):
     if body.starts_at.tzinfo is None or body.ends_at.tzinfo is None:
         raise unprocessable('validation_error', 'Informe data/hora com fuso horário.')
@@ -1621,6 +1627,8 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
     group = uuid.uuid4() if count > 1 else None
     created = []
     from ..services.psapp_inventory import ensure_fresh
+    if owner_user_id is not None and not one_scalar_owned(body.console_id, owner_user_id):
+        raise not_found()   # posse provada ANTES de qualquer I/O sobre o console
     ensure_fresh(body.console_id)   # lista vencida: renova 1x antes da trava do console (cooldown/lock respeitados)
     try:
         with tx() as conn:

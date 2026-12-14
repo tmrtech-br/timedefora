@@ -1,6 +1,7 @@
 """MEL-0074 P4: inventário privado, fechado em falhas e vinculado à revisão."""
 import logging
 import re
+import threading
 from datetime import timedelta
 
 from ..core import security
@@ -11,6 +12,9 @@ from .settings_store import get_settings
 
 TTL = 300
 COOLDOWN = 30
+STALE_MAX_AGE = '24 hours'   # teto do último sucesso aceito no preparo de reserva já paga
+_renewing = set()
+_renewing_lock = threading.Lock()
 log = logging.getLogger(__name__)
 
 
@@ -73,7 +77,7 @@ def same_context(before, after):
 
 def failure_kind(error):
     """Tipo seguro da falha para log: classe da exceção ou status HTTP; nunca mensagem, token, duid ou corpo."""
-    status = getattr(error, 'status_code', None)
+    status = getattr(error, 'status_code', None) or getattr(error, 'status', None)
     return type(error).__name__ + (':' + str(status) if isinstance(status, int) else '')
 
 
@@ -198,7 +202,8 @@ def _console_context(conn, console_id):
 def _latest_success(conn, context):
     return one(conn, '''select * from psapp_inventory_snapshots where psn_account_id=%s and console_id=%s
         and selection_id=%s and selection_revision=%s and link_revision=%s and result='success'
-        and captured_at<=clock_timestamp() order by captured_at desc, id desc limit 1''',
+        and captured_at<=clock_timestamp() and captured_at>clock_timestamp()-interval '24 hours'
+        order by captured_at desc, id desc limit 1''',
         (context['psn_account_id'], context['console_id'], context['selection_id'],
          context['selection_revision'], context['link_revision']))
 
@@ -224,12 +229,17 @@ def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=Fal
     latest = _latest(conn, context)
     if allow_stale and (not latest or latest['result'] != 'success' or not latest['fresh']):
         latest = _latest_success(conn, context) or latest
-    if not latest or latest['result'] != 'success' or (not allow_stale and not latest['fresh']):
+    if latest and latest['result'] != 'success':
+        raise conflict('psapp_inventory_unavailable',
+                       'A Sony não respondeu ao consultar os jogos instalados. Tente atualizar a lista em instantes.')
+    if not latest or (not allow_stale and not latest['fresh']):
         raise conflict('psapp_inventory_expired',
                        'A lista de jogos expirou. Atualize a lista de jogos instalados e tente de novo.')
     if not latest['codes']:
         raise conflict('psapp_game_not_installed',
                        'Nenhum jogo instalado foi encontrado no PS5 selecionado desta conta. Atualize os jogos instalados.')
+    if allow_stale and not latest.get('fresh'):
+        log.info('psapp_inventory_usando_ultimo_sucesso')
     rows = _catalog(conn, console_id)
     games, _ = match_catalog(latest['codes'], rows)
     if str(game_id) not in {str(game['id']) for game in games}:
@@ -240,6 +250,8 @@ def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=Fal
         if not any(normalize_code(row['title_id']) in latest['codes'] for row in mapped):
             raise conflict('psapp_game_not_installed', 'Jogo não instalado no PS5 selecionado desta conta. Atualize os jogos instalados.')
         raise conflict('psapp_game_unmapped', 'Código do jogo ambíguo no catálogo. A equipe precisa corrigir o mapeamento.')
+    if not allow_pending and next(g for g in games if str(g['id']) == str(game_id))['status'] != 'published':
+        raise conflict('psapp_game_unpublished', 'Jogo ainda não publicado: não pode ser liberado ao jogador.')
     if not allow_pending and not one(conn, '''select 1 from game_launch_scripts
         where console_id=%s and game_id=%s and title_id is not null
         and detection_approved_at is not null and title_id=any(%s) for share''',
@@ -248,7 +260,7 @@ def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=Fal
                        'Detecção pendente neste PS5. Detecte o jogo e aprove antes de liberar ao jogador.')
 
 
-def ensure_fresh(console_id):
+def ensure_fresh(console_id, *, only_psn=False):
     """Renova UMA vez o inventário vencido, fora de qualquer trava do console. Respeita lock e cooldown
     (`_read`); nunca levanta: quem decide é `require_game`."""
     try:
@@ -258,6 +270,8 @@ def ensure_fresh(console_id):
             selected = _console_context(conn, console_id)
             if not selected or not selected['psn_account_id']:
                 return
+            if only_psn and selected.get('network_route') != 'internet_psn':
+                return   # PS5 na LAN não consulta a Sony para jogar
             context = _context(conn, selected['psn_account_id'], console_id)
             latest = _latest(conn, context)
             if latest and latest['result'] == 'success' and latest['fresh']:
@@ -267,10 +281,33 @@ def ensure_fresh(console_id):
         log.info('psapp_inventory_renovacao_ignorada tipo=%s', failure_kind(error))
 
 
+def ensure_fresh_background(console_id):
+    """Renovação fora do caminho crítico (join do jogador, laço do worker): thread própria, uma por console,
+    sem espera. O preparo usa o último sucesso (allow_stale); a lista renovada vale para o próximo."""
+    key = str(console_id)
+    with _renewing_lock:
+        if key in _renewing:
+            return
+        _renewing.add(key)
+    def work():
+        try:
+            ensure_fresh(console_id, only_psn=True)
+        finally:
+            with _renewing_lock:
+                _renewing.discard(key)
+    try:
+        threading.Thread(target=work, name='psapp-inventory-renew', daemon=True).start()
+    except Exception:
+        with _renewing_lock:
+            _renewing.discard(key)
+
+
 def register_installed_game(conn, p, console_id, code, *, game_id=None, title='', cover_url=None):
     """Cadastra um jogo instalado sem cadastro: cria o jogo (rascunho, ou usa `game_id`) e grava o código
     (title_id) no roteiro deste console, sem aprovação de detecção. Não há tabela nova."""
     code = normalize_code(code)
+    if code:   # serializa cadastros do mesmo código no console (sem unique no banco)
+        conn.execute('select pg_advisory_xact_lock(hashtextextended(%s,0))', ('psapp-code:' + str(console_id) + ':' + code,))
     selected = _console_context(conn, console_id) if code else None
     if not code or not selected or not selected['psn_account_id']:
         raise conflict('psapp_inventory_incomplete', 'Informe um código válido de PS5 com o console vinculado.')

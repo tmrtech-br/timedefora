@@ -317,7 +317,98 @@ def test_card328_expired_list_renews_once_and_paid_preparation_uses_last_success
     with tx() as conn:
         with pytest.raises(AppError) as exc:
             service.require_game(conn, cid, gid, allow_pending=True)
-        assert exc.value.code == 'psapp_inventory_expired'
+        assert exc.value.code == 'psapp_inventory_unavailable'
         service.require_game(conn, cid, gid, allow_pending=True, allow_stale=True)
     logs = caplog.text
     assert 'RuntimeError' in logs and 'SECRET' not in logs and str(w['account']['id']) not in logs
+
+
+def test_card328_stale_inventory_has_age_ceiling(inventory_world, freeze):
+    w = inventory_world
+    cid, gid = w['console']['id'], w['game']['id']
+    read(w)
+    w['send'].return_value = {'result': 'unavailable', 'codes': []}
+    freeze(timeutil.now() + timedelta(hours=23))
+    service.ensure_fresh(cid)
+    with tx() as conn:
+        service.require_game(conn, cid, gid, allow_pending=True, allow_stale=True)
+    freeze(timeutil.now() + timedelta(hours=2))   # 25 h desde o último sucesso
+    service.ensure_fresh(cid)
+    with tx() as conn:
+        with pytest.raises(AppError) as exc:
+            service.require_game(conn, cid, gid, allow_pending=True, allow_stale=True)
+        assert exc.value.code in ('psapp_inventory_unavailable', 'psapp_inventory_expired')
+
+
+def test_card328_background_renewal_never_blocks_and_is_deduplicated(inventory_world, monkeypatch):
+    w = inventory_world
+    started, release, done = Event(), Event(), Event()
+    calls = []
+    def slow(console_id, **kw):
+        calls.append(kw)
+        started.set()
+        release.wait(5)
+        done.set()
+    monkeypatch.setattr(service, 'ensure_fresh', slow)
+    t0 = timeutil.now()
+    service.ensure_fresh_background(w['console']['id'])
+    assert started.wait(5)
+    service.ensure_fresh_background(w['console']['id'])   # já renovando: não cria outra
+    release.set()
+    assert done.wait(5)
+    assert calls == [{'only_psn': True}]
+
+
+def test_card328_lan_console_is_not_renewed_for_play(inventory_world):
+    w = inventory_world
+    with tx() as conn:
+        conn.execute("update console_connection_configs set network_route='lan' where console_id=%s", (w['console']['id'],))
+    service.ensure_fresh(w['console']['id'], only_psn=True)
+    assert w['send'].call_count == 0
+
+
+def test_card328_foreign_owner_cannot_trigger_renewal_on_other_console(inventory_world):
+    w = inventory_world
+    owner = make_user('card328_foreign_owner', roles=('owner',))
+    api = login(owner)
+    from app.services import auth
+    import pyotp
+    p = load_principal(api.c.cookies.get('lp_session'))
+    secret = auth.mfa_setup(p.user_id, p.username)['secret']
+    auth.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
+    assert api.post('/owner/enrollment', json=enrollment_payload(api.get('/owner/terms').json())).status_code == 200
+    response = api.post(f"/owner/consoles/{w['console']['id']}/games", json={'game_id': str(w['game']['id']),
+        'starts_at': timeutil.now().isoformat(), 'ends_at': (timeutil.now() + timedelta(hours=2)).isoformat()})
+    assert response.status_code == 404
+    assert w['send'].call_count == 0
+
+
+def test_card328_concurrent_registration_of_same_code_creates_one_mapping(inventory_world):
+    w = inventory_world
+    cid = _linkable_world(w)
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA12345', 'PPSA77777']}
+    read(w, refresh=True)
+    path = f"/admin/psn-accounts/{w['account']['id']}/games/register?console_id={cid}"
+    apis = [admin_api('card328_race_a')[0], admin_api('card328_race_b')[0]]
+    def register(api, title):
+        return api.post(path, json={'code': 'PPSA77777', 'title': title}).status_code
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = sorted(f.result(timeout=30) for f in [pool.submit(register, apis[0], 'Race One'), pool.submit(register, apis[1], 'Race Two')])
+    assert codes == [201, 409]
+    with tx() as conn:
+        assert one(conn, "select count(*) n from game_launch_scripts where title_id='PPSA77777'")['n'] == 1
+
+
+def test_card328_published_game_required_for_play(inventory_world):
+    w = inventory_world
+    with tx() as conn:
+        conn.execute("update games set status='draft' where id=%s", (w['game']['id'],))
+        conn.execute("update console_connection_configs set method='remote_play_native', network_route='internet_psn' where console_id=%s", (w['console']['id'],))
+        conn.execute('update game_launch_scripts set detection_approved_at=%s where console_id=%s',
+                     (timeutil.now(), w['console']['id']))
+    read(w)
+    with tx() as conn:
+        service.require_game(conn, w['console']['id'], w['game']['id'], allow_pending=True)
+        with pytest.raises(AppError) as exc:
+            service.require_game(conn, w['console']['id'], w['game']['id'], for_play=True)
+        assert exc.value.code == 'psapp_game_unpublished'
