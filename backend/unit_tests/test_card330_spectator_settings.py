@@ -40,15 +40,20 @@ class _FakeCursor:
 
 
 class _FakeSettingsConn:
-    def __init__(self, ps5_ids: set[str], initial_allowlist=None):
+    def __init__(self, ps5_ids: set[str], initial_allowlist=None, deleted_ids: set[str] | None = None):
         self.ps5_ids = ps5_ids
+        self.deleted_ids = deleted_ids or set()
         self.saved = {'spectator_console_ids': list(initial_allowlist or [])}
         self.audit_calls = []
 
     def execute(self, sql: str, params=()):
         if 'from consoles c join platforms p' in sql:
+            assert 'c.deleted_at is null' in sql
             requested = set(params[0]) if params else set()
-            return _FakeCursor([{'id': cid} for cid in requested if cid in self.ps5_ids])
+            return _FakeCursor([
+                {'id': cid} for cid in requested
+                if cid in self.ps5_ids and cid not in self.deleted_ids
+            ])
         if 'insert into global_settings' in sql:
             key, jsonb_val, _ = params
             self.saved[key] = jsonb_val.obj
@@ -62,7 +67,8 @@ class _FakeSettingsConn:
 def test_put_setting_replaces_legacy_ps4_id_and_normalizes_ps5_list(monkeypatch):
     ps4_id = str(uuid4())
     ps5_id = str(uuid4())
-    conn = _FakeSettingsConn({ps5_id}, initial_allowlist=[ps4_id])
+    deleted_ps5_id = str(uuid4())
+    conn = _FakeSettingsConn({ps5_id, deleted_ps5_id}, initial_allowlist=[ps4_id], deleted_ids={deleted_ps5_id})
 
     @contextmanager
     def fake_tx():
@@ -80,13 +86,14 @@ def test_put_setting_replaces_legacy_ps4_id_and_normalizes_ps5_list(monkeypatch)
     assert res == {'ok': True}
     assert conn.saved['spectator_console_ids'] == [ps5_id]
 
-    with pytest.raises(AppError) as exc:
-        admin.put_setting(
-            'spectator_console_ids',
-            admin.SettingIn(value=[ps4_id], reason='PS4 invalido'),
-            _superadmin(),
-        )
-    assert exc.value.status == 422
+    for rejected_id in (ps4_id, deleted_ps5_id):
+        with pytest.raises(AppError) as exc:
+            admin.put_setting(
+                'spectator_console_ids',
+                admin.SettingIn(value=[rejected_id], reason='Console invalido ou deletado'),
+                _superadmin(),
+            )
+        assert exc.value.status == 422
 
 
 def test_put_setting_spectator_max_per_console_accepts_1_to_50(monkeypatch):

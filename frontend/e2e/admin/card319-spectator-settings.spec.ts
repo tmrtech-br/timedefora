@@ -213,7 +213,7 @@ test('substitui PS4 salvo por PS5 marcado, recarrega estado e remove aviso', asy
 
 test('exibe erro inline se backend recusar ou recarga falhar ao salvar consoles', async ({ page }) => {
   assertNotProduction('card330-save-error');
-  let mode: 'reject' | 'reload_fail' = 'reject';
+  let mode: 'reject' | 'reload_fail' | 'ok' = 'reject';
   const values: Record<string, unknown> = {
     spectator_mode_enabled: true,
     spectator_requires_screen_guard: false,
@@ -257,10 +257,22 @@ test('exibe erro inline se backend recusar ou recarga falhar ao salvar consoles'
   await page.getByRole('dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(checkbox).toBeChecked();
 
+  // PUT grava (200), mas GET /admin/settings falha: não fecha o modal com estado velho e orienta atualizar a página.
   mode = 'reload_fail';
   await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Falha temporária ao recarregar parâmetros.');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Atualize a página para ver os valores salvos.');
+  await expect(page.getByText('Parâmetro salvo.')).toHaveCount(0);
+
+  // Quando a recarga volta a funcionar, o estado salvo aparece sem aviso legado e com PS5 elegível.
+  mode = 'ok';
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toHaveCount(0);
+  await expect(page.getByText('Pendente: liberar este console.')).toHaveCount(0);
+  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
 });
 
 test('limite de espectadores aceita 1 a 50 com aviso de desempenho acima de 10', async ({ page }) => {

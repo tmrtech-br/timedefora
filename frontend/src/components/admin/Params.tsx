@@ -192,9 +192,10 @@ export default function Params() {
       }
       const reloaded = await s.refresh();
       if (!reloaded || !reloaded.ok) {
-        const message = reloaded && !reloaded.ok
-          ? safeErrorMessage(reloaded.error)
-          : 'Não foi possível recarregar os parâmetros salvos. Tente novamente.';
+        const detail = reloaded && !reloaded.ok ? safeErrorMessage(reloaded.error) : '';
+        const message = detail
+          ? `Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados (${detail}). Atualize a página para ver os valores salvos.`
+          : 'Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados. Atualize a página para ver os valores salvos.';
         setConfirmError(message);
         throw new Error(message);
       }

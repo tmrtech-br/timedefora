@@ -33,8 +33,9 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
   if (selection && selection.saved !== savedIds) setSelection(null);
   if (limit && limit.saved !== current) setLimit(null);
   const trimmed = value.trim();
-  const parsedLimit = trimmed ? Number(trimmed) : NaN;
-  const invalid = !trimmed || !Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50;
+  const isPlainInt = /^\d+$/.test(trimmed);
+  const parsedLimit = isPlainInt ? Number(trimmed) : NaN;
+  const invalid = !isPlainInt || !Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50;
   const highLimitWarning = !invalid && parsedLimit > 10;
   const nextIds = Array.from(new Set(selected.filter((id) => ps5?.some((c) => c.id === id))));
   const changed = nextIds.length !== saved.length || nextIds.some((id) => !saved.includes(id));
