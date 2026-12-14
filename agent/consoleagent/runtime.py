@@ -27,6 +27,7 @@ log = logging.getLogger('consoleagent.runtime')
 DIRECT_ROUTES = ('lan', 'internet_port_forward')
 PSN_NO_SESSION_SECONDS = 45      # chiaki-ng aberto sem sessão nenhuma após isso = tentativa perdida
 PSN_RETRY_GAP_SECONDS = 15
+PSN_CONNECT_BUDGET_SECONDS = 255
 MEDIA_INCONCLUSIVE = ('Inconclusivo: sem quadro atual do console no agente. '
                       'Peça ao dono para conferir a rede/IP e o registro do console e refazer o preparo.')
 JOB_STOP_TIMEOUT_SECONDS = 5
@@ -1022,6 +1023,10 @@ class ConsoleRuntime:
         # primeira tentativa costuma falhar quando o console está em repouso (ele acorda durante ela): tenta de novo.
         psn = t.route == 'internet_psn'
         attempts = max(1, int(cfg.psn_connect_attempts)) if psn else 1
+        connect_deadline = None
+        if psn and t.platform == 'PS4' and hasattr(link, 'set_connect_deadline'):
+            connect_deadline = time.monotonic() + PSN_CONNECT_BUDGET_SECONDS
+            link.set_connect_deadline(connect_deadline)
         wait = float(cfg.stream_timeout_seconds) * (2 if psn else 1)
         why = ''
         for attempt in range(1, attempts + 1):
@@ -1066,7 +1071,10 @@ class ConsoleRuntime:
                     ignored_duid if type(ignored_duid) is int and ignored_duid >= 0 else 0,
                 )
                 link.stop()
-                self._sleep(PSN_RETRY_GAP_SECONDS)
+                gap = PSN_RETRY_GAP_SECONDS * attempt
+                if connect_deadline is not None and time.monotonic() + gap + 8 >= connect_deadline:
+                    raise Fail('Prazo total de conexão PSN esgotado. ' + why)
+                self._sleep(gap)
                 continue
             if started:
                 notes.append(started)
@@ -1102,7 +1110,10 @@ class ConsoleRuntime:
                 link.stop()
                 # A PSN leva alguns segundos para apagar a sessão anterior; reabrir logo dá "Holepunch session was
                 # deleted on PSN server" / "Failed to create session".
-                self._sleep(PSN_RETRY_GAP_SECONDS)
+                gap = PSN_RETRY_GAP_SECONDS * attempt
+                if connect_deadline is not None and time.monotonic() + gap + 8 >= connect_deadline:
+                    raise Fail('Prazo total de conexão PSN esgotado. ' + why)
+                self._sleep(gap)
         raise Fail(why)
 
     @staticmethod

@@ -130,6 +130,47 @@ def context(udp, receiver):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('arrival', ['early', 'late', 'never'])
+async def test_card320_ps4_first_video_wakeup_window(negotiated, monkeypatch, arrival):
+    from pyremoteplay.receiver import AVReceiver
+
+    # Relógio acelerado: preserva a relação 10 s + 20 s sem esperar 30 s reais.
+    assert media.PS4_MEDIA_TIMEOUT_SECONDS == 30
+    assert media.MEDIA_WAKEUP_NOTICE_SECONDS == 10
+    monkeypatch.setattr(media, 'PS4_MEDIA_TIMEOUT_SECONDS', .3)
+    monkeypatch.setattr(media, 'MEDIA_WAKEUP_NOTICE_SECONDS', .1)
+    class Receiver(AVReceiver):
+        latest_video = None
+
+    receiver = Receiver()
+    udp = PeerQueue()
+    notices = []
+
+    async def deliver():
+        await asyncio.sleep(.02 if arrival == 'early' else .16)
+        udp.queue.put_nowait((b'frame', PEER))
+
+    delivery = asyncio.create_task(deliver()) if arrival != 'never' else None
+    ctx = media.open_ps4_media(udp, {'addr': PEER[0], 'port': PEER[1]}, {}, {}, None, b'id',
+                               receiver, progress=lambda *args: notices.append(args))
+    try:
+        if arrival == 'never':
+            with pytest.raises(media.MediaNegotiationError, match='Console ligado, sem vídeo'):
+                async with ctx:
+                    pytest.fail('Sem vídeo não pode conectar')
+        else:
+            async with ctx:
+                assert receiver.latest_video == b'frame'
+        assert bool(notices) == (arrival != 'early')
+        if notices:
+            assert notices[0] == ('media_waiting', 'Console ligado, sem vídeo (aguardando imagem).')
+        assert negotiated[0].is_stopped
+    finally:
+        if delivery:
+            await delivery
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('video_ready', [False, True])
 @pytest.mark.parametrize('failure', ['closed', 'receive_error'])
 async def test_borrowed_socket_loss_stops_media_without_protocol_callback(negotiated, video_ready, failure):

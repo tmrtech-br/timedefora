@@ -84,6 +84,38 @@ def test_psn_link_failure_gives_up_after_attempts():
     assert link.starts == 2
 
 
+@pytest.mark.parametrize('failures,attempts,expected', [(3, 4, [15, 30, 45]), (5, 3, [15, 30])])
+def test_card320_retry_backoff_closes_before_wait(failures, attempts, expected):
+    link = FlakyPsnLink(failures)
+    gaps = []
+
+    def sleep(seconds):
+        assert link.stops >= link.starts
+        gaps.append(seconds)
+
+    rt = ConsoleRuntime(cfg(psn_connect_attempts=attempts), Deps(link=link, sleep=sleep))
+    if failures >= attempts:
+        with pytest.raises(LinkError):
+            rt._bringup(psn_target(), Job('connect', None))
+    else:
+        assert 'Conectado' in rt._bringup(psn_target(), Job('connect', None))
+    assert gaps == expected
+    assert link.starts == attempts
+
+
+def test_card320_cleanup_failure_prevents_retry():
+    class Unclosed(FlakyPsnLink):
+        def stop(self):
+            raise LinkError('Encerramento da conexão PSN anterior não confirmado.')
+
+    link = Unclosed(3)
+    gaps = []
+    rt = ConsoleRuntime(cfg(psn_connect_attempts=3), Deps(link=link, sleep=gaps.append))
+    with pytest.raises(LinkError, match='Encerramento'):
+        rt._bringup(psn_target(), Job('connect', None))
+    assert link.starts == 1 and gaps == []
+
+
 def test_lan_link_failure_is_not_retried():
     link = FlakyPsnLink(failures=1)
     rt = ConsoleRuntime(cfg(psn_connect_attempts=3), Deps(link=link, sleep=lambda s: None))

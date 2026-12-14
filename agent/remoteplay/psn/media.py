@@ -16,6 +16,8 @@ from .play_session import RemotePlaySessionError
 
 
 PS4_RESOLUTIONS = ('360p', '540p', '720p')
+PS4_MEDIA_TIMEOUT_SECONDS = 30
+MEDIA_WAKEUP_NOTICE_SECONDS = 10
 DEFAULT_PSN_KBPS = int(Quality.MEDIUM)          # 6 Mbps: equilíbrio para a subida doméstica da casa do console
 
 
@@ -76,10 +78,12 @@ class _MediaTransport:
 
 @asynccontextmanager
 async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receiver, *,
-                         resolution='720p', fps=30, quality='medium', timeout=10, platform='PS4', progress=None,
+                         resolution='720p', fps=30, quality='medium', timeout=None, platform='PS4', progress=None,
                          ps5_fps60=False):
     if platform not in ('PS4', 'PS5'):
         raise ValueError('Plataforma de mídia inválida.')
+    if timeout is None:
+        timeout = PS4_MEDIA_TIMEOUT_SECONDS if platform == 'PS4' else 10
     if platform == 'PS5':
         # Apenas as entradas explícitas das chaves locais (1080p ou 720p alta) são aceitas.
         options = stream_options(None, None, None, platform='PS5', ps5_1080p=resolution == '1080p',
@@ -124,10 +128,19 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
         kwargs = {'host_type': platform} if platform == 'PS5' else {}
         await session.start_negotiated_stream(transport, endpoint, cipher, identifier, **kwargs)
         reader = asyncio.create_task(receive())
+        waiting_since = time.monotonic()
+        wakeup_notified = False
         async with asyncio.timeout(timeout):
             while receiver.latest_video is None:
                 if session.is_stopped or reader.done():
                     raise MediaNegotiationError(session.error or 'O canal de mídia foi encerrado.')
+                # O controle já confirmou a entrada do console. Ao acordar do
+                # repouso, ele pode demorar mais para começar a enviar imagem.
+                if (platform == 'PS4' and not wakeup_notified
+                        and time.monotonic() - waiting_since >= MEDIA_WAKEUP_NOTICE_SECONDS):
+                    wakeup_notified = True
+                    if progress:
+                        progress('media_waiting', 'Console ligado, sem vídeo (aguardando imagem).')
                 await asyncio.sleep(0.05)
             if platform == 'PS5':
                 if progress:
@@ -141,7 +154,8 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
         yield session
     except TimeoutError as exc:
         message = ('Vídeo e áudio não foram decodificados dentro do prazo.' if platform == 'PS5'
-                   else 'Nenhum quadro foi decodificado pelo canal de mídia dentro do prazo.')
+                   else 'Console ligado, sem vídeo (aguardando imagem): nenhum quadro foi decodificado '
+                        'pelo canal de mídia dentro do prazo, mesmo após aguardar o despertar do console.')
         raise MediaNegotiationError(message) from exc
     finally:
         if reader:

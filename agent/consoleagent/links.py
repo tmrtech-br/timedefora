@@ -872,6 +872,22 @@ class PsnLink(DirectLink):
         self._opening = None
         self._opening_future = None
         self._attempt: int | None = None
+        self._connect_deadline = None
+
+    def set_connect_deadline(self, deadline):
+        self._connect_deadline = deadline
+
+    def _open_timeout(self, platform):
+        if platform != 'PS4':
+            return 70
+        # Reserva os mesmos 8 s de stop() para fechar antes do teto do job.
+        remaining = (self._connect_deadline - time.monotonic() - 8
+                     if self._connect_deadline is not None else 90)
+        if remaining <= 0:
+            error = LinkError('Prazo total de conexão PSN esgotado.')
+            error.retryable = False
+            raise error
+        return min(90, remaining)
 
     def set_attempt(self, attempt: int | None) -> None:
         self._attempt = attempt if type(attempt) is int and attempt > 0 else None
@@ -904,7 +920,8 @@ class PsnLink(DirectLink):
         try:
             from concurrent.futures import TimeoutError as FutureTimeout
             future = self._opening_future = asyncio.run_coroutine_threadsafe(self._open_owned(t), self._ensure_loop())
-            deadline = time.monotonic() + 80
+            # Guarda síncrona acompanha o timeout do loop e sua limpeza.
+            deadline = time.monotonic() + self._open_timeout(t.platform) + (8 if t.platform == 'PS4' else 10)
             try:
                 while True:
                     sleep(0)  # ponto cooperativo fornecido pelo runtime
@@ -1012,6 +1029,7 @@ class PsnLink(DirectLink):
                     self._controller.stop()
                 self._controller = self._session = None
 
+        open_timeout = self._open_timeout(target.platform)
         attempt = self._attempt
         self._connection = asyncio.create_task(run())
         self._connection.add_done_callback(
@@ -1019,7 +1037,7 @@ class PsnLink(DirectLink):
         )
         waiting = asyncio.create_task(ready.wait())
         try:
-            async with asyncio.timeout(70):
+            async with asyncio.timeout(open_timeout):
                 done, _ = await asyncio.wait((waiting, self._connection), return_when=asyncio.FIRST_COMPLETED)
                 if self._connection in done:
                     await self._connection
