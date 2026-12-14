@@ -103,6 +103,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
         s = ref.settings or {}
         route = s.get('network_route') or 'lan'
         target = {'physical_device_id': str(s.get('physical_device_id') or ''), 'route': route, 'host': ref.internal_host if route == 'lan' else s.get('public_host'),
+                'spectator_requires_screen_guard': s.get('spectator_requires_screen_guard') is not False,
                 'port': s.get('public_port'), 'platform_code': ref.platform_code,
                 'console_identifier': s.get('console_identifier'),
                 # qualidade pedida ao console (usada pelo Remote Play direto)

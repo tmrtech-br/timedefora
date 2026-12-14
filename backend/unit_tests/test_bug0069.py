@@ -107,7 +107,7 @@ def test_waiting_room_exposes_pause_without_scheduling_prepare(monkeypatch, rese
         return []
     monkeypatch.setattr(play.scheduling, 'public_queue', public_queue)
     monkeypatch.setattr(play.recovery, 'eligibility', lambda *a: None)
-    monkeypatch.setattr(consoles, 'console_ref', lambda *a: SimpleNamespace(settings={}))
+    monkeypatch.setattr(consoles, 'console_ref', lambda *a: SimpleNamespace(settings={}, platform_code='PS5'))
     monkeypatch.setattr(preparation, 'deadline', lambda *a: now + timedelta(minutes=3))
     background = BackgroundTasks()
     result = play.waiting_room('r', background, SimpleNamespace(user_id='u'))

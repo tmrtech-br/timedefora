@@ -29,6 +29,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
     from .settings_store import get_settings
     from .profile_guard import profile_target, profile_identity_target
     flags = get_settings(conn)
+    ref.settings['spectator_requires_screen_guard'] = flags.get('spectator_requires_screen_guard') is not False
     ref.settings['central_exclusion_enabled'] = flags.get('ps5_psn_enabled') is True
     if row:
         ref.settings['central_exclusion_context'] = [str(row[k]) for k in

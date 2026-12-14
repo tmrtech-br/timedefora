@@ -38,7 +38,9 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
         clock_timestamp() instant
         from reservations r join users u on u.id=r.user_id
         join consoles c on c.id=r.console_id
+        join platforms p on p.id=c.platform_id and p.code='PS5'
         join consoles pc on pc.physical_device_id=c.physical_device_id
+        join platforms pp on pp.id=pc.platform_id and pp.code='PS5'
         join game_sessions s on s.console_id=pc.id
         join reservations playing on playing.id=s.reservation_id
         join users player on player.id=s.user_id

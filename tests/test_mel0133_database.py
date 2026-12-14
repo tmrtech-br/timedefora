@@ -38,7 +38,9 @@ class Database(unittest.TestCase):
             c.execute('drop schema public cascade; create schema public')
             c.execute('''create table users(id uuid primary key,status text,deleted_at timestamptz);
                 create table physical_console_devices(id uuid primary key);
-                create table consoles(id uuid primary key,physical_device_id uuid references physical_console_devices);
+                create table platforms(id uuid primary key,code text unique not null);
+                create table consoles(id uuid primary key,physical_device_id uuid references physical_console_devices,
+                    platform_id uuid not null references platforms);
                 create table reservations(id uuid primary key,user_id uuid references users,
                     console_id uuid references consoles,game_id uuid,mode text,status text,starts_at timestamptz,ends_at timestamptz);
                 create table game_sessions(id uuid primary key,reservation_id uuid references reservations,
@@ -56,7 +58,9 @@ class Database(unittest.TestCase):
                 c.execute((ROOT / 'backend/migrations' / name).read_text(encoding='utf-8'))
             c.execute('insert into users values (%s,\'active\',null),(%s,\'active\',null)', (self.viewer, self.player))
             c.execute('insert into physical_console_devices values (%s)', (self.device,))
-            c.execute('insert into consoles values (%s,%s)', (self.console, self.device))
+            platform = uuid4()
+            c.execute("insert into platforms values (%s,'PS5'),(%s,'PS4')", (platform, uuid4()))
+            c.execute('insert into consoles values (%s,%s,%s)', (self.console, self.device, platform))
             for rid, uid, status, start in ((self.queue, self.viewer, 'confirmed', '10 minutes'),
                                              (self.playing, self.player, 'active', '-10 minutes')):
                 c.execute('''insert into reservations(id,user_id,console_id,game_id,mode,status,starts_at,ends_at)
@@ -76,6 +80,27 @@ class Database(unittest.TestCase):
             with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
             with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
             self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
+
+    def test_ps4_source_or_reservation_denied_even_without_screen_guard(self):
+        for ps4_reservation in (False, True):
+            with self.subTest(ps4_reservation=ps4_reservation):
+                self.setUp()
+                with self.connect() as c:
+                    c.execute("insert into global_settings values ('spectator_requires_screen_guard','false')")
+                    c.execute("update global_settings set value='false' where key='screen_guard_enabled'")
+                    # Prove the PS5 fixture works with both guards disabled first.
+                    authority.eligible(c, self.viewer, self.queue)
+                    alias = uuid4()
+                    c.execute('''insert into consoles values (%s,%s,
+                        (select id from platforms where code='PS4'))''', (alias, self.device))
+                    if ps4_reservation:
+                        c.execute('update reservations set console_id=%s where id=%s', (alias, self.queue))
+                    else:
+                        c.execute('update game_sessions set console_id=%s where id=%s', (alias, self.session))
+                    with self.assertRaises(Denied):
+                        authority.eligible(c, self.viewer, self.queue)
+                    with self.assertRaises(Denied):
+                        authority.issue(c, self.viewer, self.queue)
 
     def test_guard_delete_and_non_boolean_values_revoke(self):
         for statement in ("delete from global_settings where key='screen_guard_enabled'",

@@ -1,7 +1,8 @@
 """MEL-0133 video-only distribution. Never opens a Remote Play connection.
 
 The explicit release gate is independent of backend flags. A live source still
-requires raw PS5 frames, trusted current screen samples and an authorized lease.
+requires raw PS5 frames and an authorized lease. Trusted current screen samples
+are required unless the backend explicitly disables screen protection.
 Finite OCR heuristics are not proof that every sensitive screen is excluded.
 """
 import asyncio
@@ -129,11 +130,16 @@ class ExistingVideoSource:
         self._request_watch()
         return (getattr(self.link,'raw_remote_play_video',False) is True
                 and getattr(getattr(r,'_target',None),'platform',None)=='PS5'
-                and r.cfg.screen_guard_enabled is True and r.session_id == self.session
+                and r.session_id == self.session
                 and r.video_generation == self.generation and r.link is self.link
                 and r.media_allowed(self.session, self.generation)
-                and r.spectator_screen_gate.allowed(self.session, self.generation, self.epoch)
-                and r.spectator_overlay_gate.allowed(self.session,self.generation,self.overlay_epoch))
+                # Owner-authorized policy: strict False disables BOTH OCR gates.
+                # Overlay samples also require screen_guard's OCR monitor. Missing,
+                # malformed or any other value preserves the protected behavior.
+                and (getattr(r, 'spectator_requires_screen_guard', True) is False or (
+                    r.cfg.screen_guard_enabled is True
+                    and r.spectator_screen_gate.allowed(self.session, self.generation, self.epoch)
+                    and r.spectator_overlay_gate.allowed(self.session,self.generation,self.overlay_epoch))))
 
     def frame(self, index):
         if not self.allowed():

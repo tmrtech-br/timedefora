@@ -164,6 +164,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             r = existing_rt(console_id, body)  # Never rt(): cannot start Remote Play.
             if r is None or r.session_id != sid or not r.streaming:
                 raise ValueError()
+            # Only the authenticated backend can update this policy, including on
+            # renew so restoring protection also cuts an existing unguarded peer.
+            r.spectator_requires_screen_guard = body['target'].get('spectator_requires_screen_guard') is not False
             if action == 'renew':
                 spectator_hub.renew(binding, seconds)
                 return _result(True, 'Espectador renovado.', data={'ok': True})

@@ -435,7 +435,9 @@ def waiting_room(rid: uuid.UUID, background: BackgroundTasks, p: Principal = Dep
                            eligible=r['status'] == 'confirmed' and r.get('mode') == 'queue'),
                            # Missing optional metadata must never authorize media or add DB work.
                            'broadcast_allowed': r.get('spectator_broadcast_allowed',False),
+                           'platform_code': ref.platform_code,
                            'configured': ('spectator_broadcast_allowed' in r and
+                                          ref.platform_code == 'PS5' and
                                           get_settings(conn)['spectator_mode_enabled'] is True)}
         if spectators.REVIEW_APPROVED and not v['can_join'] and v['spectator']['configured']:
             from ..services.spectator_authority import eligible
