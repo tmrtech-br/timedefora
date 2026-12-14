@@ -59,3 +59,15 @@ test('admin e proprietário usam o prefixo e a rota corretos', () => {
   assert.equal(owner.path, '/owner/consoles/c1/game-drafts');
   assert.deepEqual({ ...owner.body }, { title: 'FIFA 27', cover_url: null, installed_code: 'PPSA11111' });
 });
+
+test('regressão: falha na leitura da lista não quebra e não libera o catálogo', () => {
+  assert.equal(lib.inventoryExpired(undefined), false);
+  assert.equal(lib.inventoryExpired(null), false);
+  const failed = lib.linkState('a1', undefined, { status: 500 });
+  assert.deepEqual({ ...failed, installed: [...failed.installed] }, { restricted: true, failed: true, expired: false, installed: [] });
+  assert.equal(lib.linkState('a1', undefined, { status: 404 }).restricted, false);   // recurso desligado: fluxo antigo
+  assert.equal(lib.linkState(null, undefined, { status: 500 }).restricted, false);   // PS4/sem conta
+  const ok = lib.linkState('a1', inv(), null, T0 + 1000);
+  assert.deepEqual([ok.restricted, ok.expired, ok.installed.length], [true, false, 1]);
+  assert.equal(lib.linkState('a1', inv(), null, T0 + 301_000).installed.length, 0);
+});

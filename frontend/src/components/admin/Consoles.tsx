@@ -23,7 +23,7 @@ import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/l
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import InstalledGames, { inventoryExpired, type Inventory } from '@/components/owner/InstalledGames';
+import InstalledGames, { linkState, type Inventory } from '@/components/owner/InstalledGames';
 import { DataTable, DropdownActions, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
@@ -154,9 +154,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   const accountId = c.platform_code === 'PS5' ? c.connection.psn_account_id ?? null : null;
   const inventory = useApi<Inventory>(accountId ? `/admin/psn-accounts/${accountId}/games?console_id=${c.id}` : null);
   // Falha ao ler a lista (exceto flag desligada = 404) não libera o catálogo inteiro: vincula só com lista válida.
-  const restricted = Boolean(accountId && (inventory.data || (inventory.error && (inventory.error as { status?: number }).status !== 404)));
-  const expired = restricted && inventoryExpired(inventory.data as Inventory);
-  const installed = restricted && inventory.data?.result === 'success' && !expired ? (inventory.data?.games ?? []) : [];
+  const { restricted, failed, expired, installed } = linkState(accountId, inventory.data, inventory.error);
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
     me.permission_overrides?.['level:admin'] !== false && me.permission_overrides?.['menu:agenda'] !== false &&
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
@@ -196,7 +194,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
             ? installed.map((g) => <option key={g.id} value={g.id}>{g.title}{g.detected ? '' : ' (aguardando detecção)'}</option>)
             : games.data?.filter((g) => g.platform_codes.includes(c.platform_code)).map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
         </select></Field>
-        {restricted && installed.length === 0 && <p className="small muted" style={{ margin: 0 }}>Nenhum jogo instalado e cadastrado para vincular. {expired ? 'Atualize a lista abaixo.' : 'Cadastre os jogos instalados sem cadastro abaixo.'}</p>}
+        {failed && <Alert inline kind="warn">Não foi possível ler a lista de jogos instalados. Atualize a página ou tente de novo em instantes.</Alert>}
+        {restricted && !failed && installed.length === 0 && <p className="small muted" style={{ margin: 0 }}>Nenhum jogo instalado e cadastrado para vincular. {expired ? 'Atualize a lista abaixo.' : 'Cadastre os jogos instalados sem cadastro abaixo.'}</p>}
         <ConsoleDateTime label="inicial" value={window.starts_at} onChange={(starts_at) => setWindow({ ...window, starts_at })} />
         <ConsoleDateTime label="final" value={window.ends_at} min={window.starts_at || undefined} onChange={(ends_at) => setWindow({ ...window, ends_at })} />
       </div>

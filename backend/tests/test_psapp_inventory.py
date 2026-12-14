@@ -412,3 +412,91 @@ def test_card328_published_game_required_for_play(inventory_world):
         with pytest.raises(AppError) as exc:
             service.require_game(conn, w['console']['id'], w['game']['id'], for_play=True)
         assert exc.value.code == 'psapp_game_unpublished'
+
+
+def test_card328_register_blocks_on_code_advisory_lock(inventory_world):
+    """Prova a trava: sem o advisory lock do código, o cadastro não esperaria a transação que o detém."""
+    import time
+    w = inventory_world
+    cid = _linkable_world(w)
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA12345', 'PPSA77777']}
+    read(w, refresh=True)
+    def register():
+        with tx() as conn:
+            return service.register_installed_game(conn, w['p'], cid, 'PPSA77777', title='Lock Game')
+    pool = ThreadPoolExecutor(max_workers=1)
+    with tx() as holder:
+        holder.execute('select pg_advisory_xact_lock(hashtextextended(%s,0))', (f'psapp-code:{cid}:PPSA77777',))
+        future = pool.submit(register)
+        time.sleep(1.5)
+        assert not future.done()   # bloqueado pela trava do código
+    assert future.result(timeout=15)['title'] == 'Lock Game'
+    pool.shutdown()
+
+
+def test_card328_background_renewals_have_global_ceiling(inventory_world, monkeypatch):
+    release, started = Event(), []
+    def blocked(console_id, **kw):
+        started.append(console_id)
+        release.wait(10)
+    monkeypatch.setattr(service, 'ensure_fresh', blocked)
+    ids = [uuid4() for _ in range(6)]
+    for console_id in ids:
+        service.ensure_fresh_background(console_id)
+    import time
+    time.sleep(0.5)
+    assert len(started) == 3   # teto global; as demais esperam o próximo ciclo
+    release.set()
+    time.sleep(0.5)
+    service.ensure_fresh_background(ids[5])
+    time.sleep(0.5)
+    assert ids[5] in started
+
+
+@pytest.fixture
+def owner_draft_world(inventory_world):
+    from test_owner import _owner
+    w = inventory_world
+    api, user = _owner('card328_draft_owner')
+    with tx() as conn:   # fixture: troca de titular sem os triggers de imutabilidade (banco descartável)
+        conn.execute("set local session_replication_role = replica")
+        conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], w['console']['id']))
+        conn.execute('update ps5_console_selections set owner_user_id=%s where console_id=%s', (user['id'], w['console']['id']))
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA12345', 'PPSA77777']}
+    read(w, refresh=True)
+    return w, api, user
+
+
+def _drafts(user):
+    with tx() as conn:
+        return one(conn, 'select count(*) n from games where created_by=%s', (user['id'],))['n']
+
+
+def test_card328_owner_suggests_game_with_installed_code_over_http(owner_draft_world):
+    w, api, user = owner_draft_world
+    path = f"/owner/consoles/{w['console']['id']}/game-drafts"
+    # Código não instalado: 409 e nenhum rascunho órfão.
+    bad = api.post(path, json={'title': 'Not installed', 'installed_code': 'PPSA99999'})
+    assert bad.status_code == 409 and bad.json()['code'] == 'psapp_game_not_installed', bad.text
+    assert _drafts(user) == 0
+    # Código já mapeado a outro jogo: 409 e sem rascunho.
+    mapped = api.post(path, json={'title': 'Dup', 'installed_code': 'PPSA12345'})
+    assert mapped.status_code == 409 and mapped.json()['code'] == 'psapp_code_mapped', mapped.text
+    assert _drafts(user) == 0
+    # Sucesso (código com sufixo de edição é normalizado): rascunho + roteiro sem detecção aprovada.
+    ok = api.post(path, json={'title': 'FIFA 27', 'installed_code': 'ppsa77777'})
+    assert ok.status_code == 201, ok.text
+    with tx() as conn:
+        row = one(conn, 'select title_id, detection_approved_at from game_launch_scripts where game_id=%s', (ok.json()['id'],))
+        assert row == {'title_id': 'PPSA77777', 'detection_approved_at': None}
+        assert one(conn, 'select status from games where id=%s', (ok.json()['id'],))['status'] == 'draft'
+
+
+def test_card328_owner_cannot_suggest_on_foreign_console(owner_draft_world):
+    from test_owner import _owner
+    w, _, _ = owner_draft_world
+    other, other_user = _owner('card328_other_owner')
+    response = other.post(f"/owner/consoles/{w['console']['id']}/game-drafts",
+                          json={'title': 'Invasor', 'installed_code': 'PPSA77777'})
+    assert response.status_code == 404
+    assert _drafts(other_user) == 0

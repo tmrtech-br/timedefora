@@ -15,6 +15,7 @@ COOLDOWN = 30
 STALE_MAX_AGE = '24 hours'   # teto do último sucesso aceito no preparo de reserva já paga
 _renewing = set()
 _renewing_lock = threading.Lock()
+_renew_slots = threading.BoundedSemaphore(3)   # teto global de renovações em segundo plano por processo
 log = logging.getLogger(__name__)
 
 
@@ -288,16 +289,20 @@ def ensure_fresh_background(console_id):
     with _renewing_lock:
         if key in _renewing:
             return
+        if not _renew_slots.acquire(blocking=False):
+            return   # sem vaga: o próximo ciclo tenta de novo; não acumula threads nem conexões do pool
         _renewing.add(key)
     def work():
         try:
             ensure_fresh(console_id, only_psn=True)
         finally:
+            _renew_slots.release()
             with _renewing_lock:
                 _renewing.discard(key)
     try:
         threading.Thread(target=work, name='psapp-inventory-renew', daemon=True).start()
     except Exception:
+        _renew_slots.release()
         with _renewing_lock:
             _renewing.discard(key)
 

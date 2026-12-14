@@ -20,8 +20,8 @@ const REASON: Record<string, string> = {
 };
 
 /** A lista de jogos vale 5 minutos; depois disso o vínculo e a reserva exigem atualizar. */
-export function inventoryExpired(inv: Inventory, now = Date.now()): boolean {
-  return inv.result === 'success' && Boolean(inv.expires_at) && Date.parse(inv.expires_at as string) <= now;
+export function inventoryExpired(inv: Inventory | null | undefined, now = Date.now()): boolean {
+  return Boolean(inv) && (inv as Inventory).result === 'success' && Boolean((inv as Inventory).expires_at) && Date.parse((inv as Inventory).expires_at as string) <= now;
 }
 
 /** Texto simples por resultado: vazio, indisponível e inválido nunca liberam o catálogo. */
@@ -35,6 +35,15 @@ export function inventoryNotice(inv: Inventory, now = Date.now()): string | null
     case 'incomplete': return 'Vincule a conta PlayStation e selecione o PS5 para listar os jogos instalados.';
     default: return 'Não foi possível confirmar os jogos instalados.';
   }
+}
+
+/** Estado do vínculo no admin: sem lista válida (erro, expirada, vazia) nada é selecionável; 404 = recurso desligado. */
+export function linkState(accountId: string | null, data: Inventory | null | undefined, error: unknown, now = Date.now()) {
+  const failed = Boolean(accountId && !data && error && (error as { status?: number }).status !== 404);
+  const restricted = Boolean(accountId && (data || failed));
+  const expired = restricted && inventoryExpired(data, now);
+  const installed = restricted && data?.result === 'success' && !expired ? data.games : [];
+  return { restricted, failed, expired, installed };
 }
 
 /** Instalados sem cadastro (podem ser cadastrados) separados dos que dependem da equipe. */
