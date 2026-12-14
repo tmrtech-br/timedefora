@@ -3,6 +3,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import time
 import threading
 import unicodedata
@@ -10,11 +11,36 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 SYNC_LOCK = 96_2026
 SOURCES = {'igdb', 'rawg', 'import'}
+METADATA_TIMEOUT = 8
+METADATA_CACHE_TTL = 300.0
+METADATA_CACHE_MAX = 256
+_YOUTUBE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{6,32}$')
+_IGDB_IMAGE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{2,64}$')
+_IGDB_IMAGE_PATH_RE = re.compile(r'^/igdb/image/upload/[A-Za-z0-9_./-]+$')
+_IGDB_SLUG_RE = re.compile(r'^[a-z0-9-]+$')
+_CLASSIND_RATING_INT = {28: 'L', 29: '10', 30: '12', 31: '14', 32: '16', 33: '18'}
+_CLASSIND_RATING_STR = {
+    'L': 'L', 'LIVRE': 'L', 'CLASS_IND_L': 'L',
+    '10': '10', 'CLASS_IND_TEN': '10',
+    '12': '12', 'CLASS_IND_TWELVE': '12',
+    '14': '14', 'CLASS_IND_FOURTEEN': '14',
+    '16': '16', 'CLASS_IND_SIXTEEN': '16',
+    '18': '18', 'CLASS_IND_EIGHTEEN': '18',
+}
+IGDB_METADATA_FIELDS = (
+    'id,name,slug,summary,storyline,platforms,genres.name,'
+    'cover.image_id,cover.url,'
+    'artworks.image_id,artworks.url,artworks.width,artworks.height,'
+    'screenshots.image_id,screenshots.url,screenshots.width,screenshots.height,'
+    'videos.video_id,videos.name,'
+    'age_ratings.category,age_ratings.rating,age_ratings.organization,age_ratings.rating_category.rating,'
+    'release_dates.date,release_dates.date_format,release_dates.category,release_dates.platform,release_dates.region,release_dates.y,release_dates.m'
+)
 
 
 def fold(text: str) -> str:
@@ -55,16 +81,23 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _request(method, url, headers, data):
+def _http_call(method, url, headers, data, *, timeout=30):
     # urllib não registra URLs/headers/corpos, diferentemente do logger INFO do httpx.
     try:
-        with build_opener(_NoRedirect()).open(Request(url, data=data, headers=headers, method=method), timeout=30) as response:
+        with build_opener(_NoRedirect()).open(Request(url, data=data, headers=headers, method=method), timeout=timeout) as response:
             return response.status, json.load(response), dict(response.headers)
     except HTTPError as exc:
         # Não ler nem propagar corpo/URL: podem conter tokens e credenciais.
         status, response_headers = exc.code, dict(exc.headers)
         exc.close()
         return status, {}, response_headers
+
+
+def _request(method, url, headers, data):
+    return _http_call(method, url, headers, data, timeout=30)
+
+
+_DEFAULT_REQUEST = _request
 
 
 class _Client:
@@ -336,3 +369,566 @@ def schedule_weekly_sync():
         # O lock PostgreSQL impede concorrência entre este job e o botão/admin/instâncias.
         threading.Thread(target=weekly_sync, name='title-catalog-sync', daemon=True).start()
     return {'scheduled': True}
+
+
+_token_lock = threading.Lock()
+_token_refresh_lock = threading.Lock()
+_token_cache: dict[str, object] = {'key': '', 'token': '', 'expires_at': 0.0}
+_metadata_lock = threading.Lock()
+_metadata_cache: dict[tuple, tuple[float, dict | None]] = {}
+_inflight_lock = threading.Lock()
+_inflight_lookups: dict[tuple, dict] = {}
+_igdb_concurrency = threading.BoundedSemaphore(4)
+_rate_limit_lock = threading.Lock()
+_rate_limit_until = 0.0
+_SEARCH_STOPWORDS = {
+    'the', 'a', 'an', 'of', 'and', 'or', 'in', 'on', 'at', 'to', 'for',
+    'de', 'da', 'do', 'das', 'dos', 'e', 'o', 'os', 'as', 'em', 'na', 'no', 'nas', 'nos',
+}
+
+
+def clear_metadata_cache() -> None:
+    """Limpa cache curto de metadados, token OAuth e cooldown 429 em memória (útil em testes)."""
+    global _rate_limit_until
+    with _token_lock:
+        _token_cache.update({'key': '', 'token': '', 'expires_at': 0.0})
+    with _metadata_lock:
+        _metadata_cache.clear()
+    with _inflight_lock:
+        _inflight_lookups.clear()
+    with _rate_limit_lock:
+        _rate_limit_until = 0.0
+
+
+def slugify_title(title: str, fallback: str = 'jogo') -> str:
+    base = re.sub(r'-{2,}', '-', re.sub(r'[^a-z0-9]+', '-', fold(title))).strip('-')[:80].strip('-')
+    if len(base) >= 2:
+        return base
+    alt = re.sub(r'-{2,}', '-', re.sub(r'[^a-z0-9]+', '-', fold(fallback))).strip('-')[:80].strip('-')
+    return alt if len(alt) >= 2 else 'jogo'
+
+
+def unique_game_slug(conn, title: str, fallback: str = 'jogo') -> str:
+    from ..core.db import all_
+    base = slugify_title(title, fallback=fallback)
+    rows = all_(conn, 'select slug from games where slug = %s or slug like %s', (base, _like(base) + '-%'))
+    taken = {row['slug'] for row in rows}
+    if base not in taken:
+        return base
+    for n in range(2, 10_000):
+        suffix = f'-{n}'
+        candidate = f"{base[:80 - len(suffix)].rstrip('-')}{suffix}"
+        if len(candidate) >= 2 and candidate not in taken:
+            return candidate
+    return base
+
+
+def _truncate_text(text: str, limit: int) -> str:
+    clean = ' '.join((text or '').split())
+    if not clean or len(clean) <= limit:
+        return clean
+    if limit <= 1:
+        return clean[:limit]
+    cut = clean[:limit - 1]
+    space = cut.rfind(' ')
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(' ,;:-') + '…'
+
+
+def validate_igdb_image_url(url: str | None) -> str | None:
+    if not isinstance(url, str):
+        return None
+    raw = url.strip()
+    if raw.startswith('//'):
+        raw = 'https:' + raw
+    if not raw or len(raw) > 500:
+        return None
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() != 'https' or (parsed.hostname or '').lower() != 'images.igdb.com':
+        return None
+    if parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment:
+        return None
+    if not _IGDB_IMAGE_PATH_RE.fullmatch(parsed.path):
+        return None
+    if '//' in parsed.path or '..' in parsed.path.split('/'):
+        return None
+    return f'https://images.igdb.com{parsed.path}'
+
+
+def _build_igdb_image_url(obj, size: str) -> str | None:
+    if not isinstance(obj, dict):
+        return None
+    image_id = obj.get('image_id')
+    if isinstance(image_id, str) and _IGDB_IMAGE_ID_RE.fullmatch(image_id.strip()):
+        return validate_igdb_image_url(f'https://images.igdb.com/igdb/image/upload/{size}/{image_id.strip()}.jpg')
+    url = obj.get('url')
+    if isinstance(url, str):
+        normalized = url.strip()
+        if '/t_thumb/' in normalized:
+            normalized = normalized.replace('/t_thumb/', f'/{size}/', 1)
+        return validate_igdb_image_url(normalized)
+    return None
+
+
+def _pick_banner_url(raw: dict) -> str | None:
+    for field in ('artworks', 'screenshots'):
+        items = raw.get(field)
+        if not isinstance(items, list):
+            continue
+        candidates = []
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            url = _build_igdb_image_url(item, 't_1080p')
+            if not url:
+                continue
+            w = item.get('width') if isinstance(item.get('width'), int) and not isinstance(item.get('width'), bool) else 0
+            h = item.get('height') if isinstance(item.get('height'), int) and not isinstance(item.get('height'), bool) else 0
+            landscape = 0 if (w > 0 and h > 0 and w >= h) else (1 if (w == 0 or h == 0) else 2)
+            candidates.append((landscape, -(w * h), idx, url))
+        if candidates:
+            candidates.sort()
+            return candidates[0][3]
+    return None
+
+
+def _pick_trailer_url(raw: dict) -> str | None:
+    videos = raw.get('videos')
+    if not isinstance(videos, list):
+        return None
+    candidates = []
+    for idx, item in enumerate(videos):
+        if not isinstance(item, dict):
+            continue
+        vid = item.get('video_id')
+        if not isinstance(vid, str) or not _YOUTUBE_ID_RE.fullmatch(vid.strip()):
+            continue
+        title = fold(str(item.get('name') or ''))
+        rank = 0 if 'trailer' in title else (1 if any(w in title for w in ('launch', 'announcement', 'teaser', 'gameplay')) else 2)
+        url = f'https://www.youtube.com/watch?v={vid.strip()}'
+        if len(url) <= 500:
+            candidates.append((rank, idx, url))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][2]
+
+
+def _extract_age_rating(raw: dict) -> str | None:
+    ratings = raw.get('age_ratings')
+    if not isinstance(ratings, list):
+        return None
+    for item in ratings:
+        if not isinstance(item, dict):
+            continue
+        rating_cat = item.get('rating_category') if isinstance(item.get('rating_category'), dict) else {}
+        org = item.get('organization') if item.get('organization') is not None else item.get('category')
+        if org is None:
+            org = rating_cat.get('organization')
+        if org != 6:
+            continue
+        rc_val = rating_cat.get('rating')
+        if isinstance(rc_val, str):
+            mapped = _CLASSIND_RATING_STR.get(rc_val.strip().upper())
+            if mapped:
+                return mapped
+        val = item.get('rating')
+        if isinstance(val, int) and not isinstance(val, bool) and val in _CLASSIND_RATING_INT:
+            return _CLASSIND_RATING_INT[val]
+        if isinstance(val, str):
+            mapped = _CLASSIND_RATING_STR.get(val.strip().upper())
+            if mapped:
+                return mapped
+    return None
+
+
+def _extract_release_date(raw: dict) -> str | None:
+    """Prioriza PS5 (167) sobre PS4 (48) com precisão exata (date_format=0); prefere região Worldwide (8) e depois a data mais antiga."""
+    dates = raw.get('release_dates')
+    if not isinstance(dates, list):
+        return None
+    candidates = []
+    for item in dates:
+        if not isinstance(item, dict):
+            continue
+        plat = item.get('platform')
+        if isinstance(plat, dict):
+            plat = plat.get('id')
+        if plat not in (167, 48):
+            continue
+        if 'date_format' in item or 'category' in item:
+            fmt = item.get('date_format') if 'date_format' in item else item.get('category')
+            if fmt != 0:
+                continue
+        ts = item.get('date')
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            continue
+        try:
+            dt = datetime.fromtimestamp(ts, tz=timezone.utc).date()
+        except (OSError, OverflowError, ValueError):
+            continue
+        if not 1970 <= dt.year <= 2100:
+            continue
+        region = item.get('region')
+        region_rank = 0 if region == 8 else 1
+        candidates.append((0 if plat == 167 else 1, region_rank, dt))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][2].isoformat()
+
+
+def _extract_genres(raw: dict) -> list[str]:
+    genres = raw.get('genres')
+    if not isinstance(genres, list):
+        return []
+    seen = set()
+    picked = []
+    total_len = 0
+    for item in genres:
+        name = item.get('name') if isinstance(item, dict) else (item if isinstance(item, str) else '')
+        clean = ' '.join(str(name or '').split())
+        key = fold(clean)
+        if not clean or not key or key in seen:
+            continue
+        added_len = len(clean) + (2 if picked else 0)
+        if total_len + added_len > 200:
+            continue
+        seen.add(key)
+        picked.append(clean)
+        total_len += added_len
+    return picked
+
+
+def _extract_platforms(raw: dict) -> list[str]:
+    platforms = raw.get('platforms')
+    if not isinstance(platforms, list):
+        return []
+    ids = set()
+    for item in platforms:
+        pid = item.get('id') if isinstance(item, dict) else item
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            ids.add(pid)
+    ordered = []
+    if 167 in ids:
+        ordered.append('PS5')
+    if 48 in ids:
+        ordered.append('PS4')
+    return ordered
+
+
+def _pick_description(raw: dict) -> tuple[str, str]:
+    pt_summary = ' '.join(str(raw.get('summary_pt_br') or '').split())
+    pt_desc = ' '.join(str(raw.get('description_pt_br') or '').split())
+    summary = pt_summary or ' '.join(str(raw.get('summary') or '').split())
+    storyline = ' '.join(str(raw.get('storyline_pt_br') or raw.get('storyline') or '').split())
+    short_description = _truncate_text(summary or pt_desc or storyline, 140)
+    if pt_desc:
+        full = pt_desc
+    elif summary and storyline and storyline != summary and storyline not in summary:
+        full = f'{summary}\n\n{storyline}'
+    else:
+        full = summary or storyline
+    if len(full) > 5000:
+        full = _truncate_text(full, 5000)
+    return short_description, full
+
+
+def normalize_igdb_metadata(raw: dict, *, selected_title: str | None = None) -> dict:
+    if not isinstance(raw, dict) or isinstance(raw.get('id'), bool) or not isinstance(raw.get('id'), (int, str)):
+        raise CatalogError('external_invalid_response')
+    external_id = str(raw['id']).strip()
+    if not external_id:
+        raise CatalogError('external_invalid_response')
+    igdb_name = ' '.join(str(raw.get('name') or '').split())[:120]
+    title = ' '.join(str(selected_title or igdb_name).split())[:100]
+    short_description, description = _pick_description(raw)
+    slug = raw.get('slug')
+    source_url = f'https://www.igdb.com/games/{slug}' if isinstance(slug, str) and _IGDB_SLUG_RE.fullmatch(slug) else None
+    return {
+        'found': True,
+        'source': 'igdb',
+        'external_id': external_id,
+        'title': title,
+        'igdb_name': igdb_name,
+        'slug': slugify_title(title or igdb_name, fallback=f'jogo-{external_id}'),
+        'short_description': short_description,
+        'description': description,
+        'cover_url': _build_igdb_image_url(raw.get('cover'), 't_cover_big'),
+        'banner_url': _pick_banner_url(raw),
+        'trailer_url': _pick_trailer_url(raw),
+        'platform_codes': _extract_platforms(raw),
+        'genres': _extract_genres(raw),
+        'age_rating': _extract_age_rating(raw),
+        'release_date': _extract_release_date(raw),
+        'requirements': '',
+        'source_url': source_url,
+        'rights_notice': 'Metadados sugeridos pelo IGDB. Confira direitos de uso da capa, banner e trailer antes de publicar.',
+    }
+
+
+def _interactive_http(request_fn, method, url, headers, data):
+    if request_fn is not None:
+        return request_fn(method, url, headers, data)
+    if _request is not _DEFAULT_REQUEST:
+        return _request(method, url, headers, data)
+    return _http_call(method, url, headers, data, timeout=METADATA_TIMEOUT)
+
+
+def _record_rate_limit(headers: dict | None, clock) -> None:
+    global _rate_limit_until
+    retry = next((v for k, v in (headers or {}).items() if k.lower() == 'retry-after'), '0')
+    try:
+        delay = float(retry)
+    except (TypeError, ValueError):
+        delay = 5.0
+    cooldown = min(30.0, max(2.0, delay if delay > 0 else 5.0))
+    with _rate_limit_lock:
+        _rate_limit_until = max(_rate_limit_until, clock() + cooldown)
+
+
+def _get_igdb_token(
+    client_id: str,
+    secret: str,
+    *,
+    request_fn,
+    clock,
+    force_refresh: bool = False,
+    rejected_token: str = '',
+) -> tuple[str, bool]:
+    key = hashlib.sha256(f'{client_id}:{secret}'.encode()).hexdigest()
+    now = clock()
+    if not force_refresh:
+        with _token_lock:
+            if _token_cache['key'] == key and float(_token_cache['expires_at']) > now and _token_cache['token']:
+                return str(_token_cache['token']), True
+    with _token_refresh_lock:
+        now = clock()
+        with _token_lock:
+            if (
+                _token_cache['key'] == key
+                and float(_token_cache['expires_at']) > now
+                and _token_cache['token']
+                and (not force_refresh or str(_token_cache['token']) != rejected_token)
+            ):
+                return str(_token_cache['token']), True
+        try:
+            status, body, resp_headers = _interactive_http(
+                request_fn,
+                'POST',
+                'https://id.twitch.tv/oauth2/token',
+                {'Content-Type': 'application/x-www-form-urlencoded'},
+                urlencode({'client_id': client_id, 'client_secret': secret, 'grant_type': 'client_credentials'}).encode(),
+            )
+        except Exception:
+            raise CatalogError('external_unavailable')
+        if status == 429:
+            _record_rate_limit(resp_headers, clock)
+            raise CatalogError('external_rate_limited')
+        if status in (500, 502, 503, 504):
+            raise CatalogError('external_unavailable')
+        if not 200 <= status < 300:
+            raise CatalogError('external_rejected')
+        if not isinstance(body, dict) or not isinstance(body.get('access_token'), str) or not body['access_token']:
+            raise CatalogError('external_invalid_response')
+        try:
+            expires_in = max(60, int(body.get('expires_in', 3600)))
+        except (TypeError, ValueError):
+            expires_in = 3600
+        token = body['access_token']
+        with _token_lock:
+            _token_cache.update({'key': key, 'token': token, 'expires_at': clock() + expires_in - 60})
+        return token, False
+
+
+def _significant_tokens(folded_text: str) -> list[str]:
+    all_tokens = re.findall(r'[a-z0-9]+', folded_text)
+    sig = [t for t in all_tokens if t not in _SEARCH_STOPWORDS and (len(t) >= 2 or t.isdigit())]
+    return sig if sig else all_tokens
+
+
+def _pick_search_candidate(rows: list, title: str, platform: str | None) -> dict | None:
+    target = fold(title)
+    target_alnum = re.sub(r'[^a-z0-9]+', '', target)
+    target_sig = set(_significant_tokens(target))
+    preferred_pid = 167 if (platform or '').upper() == 'PS5' else (48 if (platform or '').upper() == 'PS4' else None)
+    scored = []
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict) or not row.get('name'):
+            continue
+        name_f = fold(str(row.get('name') or ''))
+        name_alnum = re.sub(r'[^a-z0-9]+', '', name_f)
+        pids = {p.get('id') if isinstance(p, dict) else p for p in (row.get('platforms') or []) if isinstance(p, (int, dict))}
+        if not pids & {48, 167}:
+            continue
+        exact = 0 if name_f == target else (1 if target_alnum and name_alnum == target_alnum else 2)
+        similarity_penalty = 0
+        if exact == 2:
+            row_sig = set(_significant_tokens(name_f))
+            if not target_sig or not row_sig:
+                continue
+            overlap = len(target_sig & row_sig)
+            if overlap == 0:
+                continue
+            target_cov = overlap / len(target_sig)
+            row_cov = overlap / len(row_sig)
+            if target_cov < 0.6 or row_cov < 0.5:
+                continue
+            dice = (2.0 * overlap) / (len(target_sig) + len(row_sig))
+            similarity_penalty = round((1.0 - dice) * 100)
+        plat_score = 0 if (preferred_pid and preferred_pid in pids) else (1 if 167 in pids else 2)
+        scored.append((exact, similarity_penalty, plat_score, idx, row))
+    if not scored:
+        return None
+    scored.sort()
+    return scored[0][4]
+
+
+def _sanitize_igdb_search(title: str) -> str:
+    cleaned = ' '.join((title or '').replace('®', '').replace('™', '').replace(';', ' ').split())
+    return cleaned.replace('\\', '\\\\').replace('"', '\\"')
+
+
+def _apply_selected_title(entry: dict | None, clean_title: str) -> dict | None:
+    if entry is None:
+        return None
+    out = dict(entry)
+    if clean_title:
+        out['title'] = clean_title[:100]
+        out['slug'] = slugify_title(clean_title, fallback=f"jogo-{out['external_id']}")
+    return out
+
+
+def fetch_igdb_metadata(
+    *,
+    external_id: str | None = None,
+    title: str | None = None,
+    platform: str | None = None,
+    request=None,
+    clock=time.monotonic,
+    use_cache: bool = True,
+) -> dict | None:
+    clean_ext = str(external_id).strip() if external_id is not None else ''
+    clean_title = ' '.join((title or '').split())
+    clean_plat = (platform or '').strip().upper() or None
+    if clean_ext and not re.fullmatch(r'\d{1,20}', clean_ext):
+        raise CatalogError('invalid_external_id')
+    if not clean_ext and not clean_title:
+        raise CatalogError('invalid_title')
+
+    cache_key = ('id', clean_ext) if clean_ext else ('search', fold(clean_title), clean_plat or '')
+    now = clock()
+    if use_cache:
+        with _metadata_lock:
+            entry = _metadata_cache.get(cache_key)
+            if entry and entry[0] > now:
+                return _apply_selected_title(entry[1], clean_title)
+
+    with _rate_limit_lock:
+        if _rate_limit_until > now:
+            raise CatalogError('external_rate_limited')
+
+    client_id, secret = os.getenv('IGDB_CLIENT_ID', ''), os.getenv('IGDB_CLIENT_SECRET', '')
+    if not client_id or not secret:
+        raise CatalogError('credentials_missing')
+
+    # Single-flight para consultas idênticas em voo.
+    leader = False
+    slot: dict | None = None
+    if use_cache:
+        with _inflight_lock:
+            existing = _inflight_lookups.get(cache_key)
+            if existing is not None:
+                slot = existing
+            else:
+                slot = {'event': threading.Event(), 'result': None, 'error': None}
+                _inflight_lookups[cache_key] = slot
+                leader = True
+    else:
+        leader = True
+
+    if not leader and slot is not None:
+        if not slot['event'].wait(timeout=10.0):
+            raise CatalogError('external_unavailable')
+        if slot['error'] is not None:
+            raise slot['error']
+        return _apply_selected_title(slot['result'], clean_title)
+
+    try:
+        if clean_ext:
+            query = f'fields {IGDB_METADATA_FIELDS}; where id = {int(clean_ext)}; limit 1;'
+        else:
+            safe_q = _sanitize_igdb_search(clean_title)
+            query = f'search "{safe_q}"; fields {IGDB_METADATA_FIELDS}; where platforms = [48,167]; limit 10;'
+
+        if not _igdb_concurrency.acquire(timeout=2.0):
+            raise CatalogError('external_unavailable')
+        try:
+            token, from_cache = _get_igdb_token(client_id, secret, request_fn=request, clock=clock)
+            resp_headers: dict = {}
+            for attempt in range(2):
+                try:
+                    status, body, resp_headers = _interactive_http(
+                        request,
+                        'POST',
+                        'https://api.igdb.com/v4/games',
+                        {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
+                        query.encode(),
+                    )
+                except Exception:
+                    raise CatalogError('external_unavailable')
+                if status == 401 and from_cache and attempt == 0:
+                    token, from_cache = _get_igdb_token(
+                        client_id,
+                        secret,
+                        request_fn=request,
+                        clock=clock,
+                        force_refresh=True,
+                        rejected_token=token,
+                    )
+                    continue
+                break
+        finally:
+            _igdb_concurrency.release()
+
+        if status == 429:
+            _record_rate_limit(resp_headers, clock)
+            raise CatalogError('external_rate_limited')
+        if status in (500, 502, 503, 504):
+            raise CatalogError('external_unavailable')
+        if not 200 <= status < 300:
+            raise CatalogError('external_rejected')
+        if not isinstance(body, list):
+            raise CatalogError('external_invalid_response')
+
+        if clean_ext:
+            chosen = body[0] if body and isinstance(body[0], dict) else None
+        else:
+            chosen = _pick_search_candidate(body, clean_title, clean_plat)
+
+        normalized = normalize_igdb_metadata(chosen, selected_title=None) if chosen else None
+        if use_cache:
+            with _metadata_lock:
+                if len(_metadata_cache) >= METADATA_CACHE_MAX:
+                    expired = [k for k, (exp, _) in _metadata_cache.items() if exp <= now]
+                    for k in expired:
+                        _metadata_cache.pop(k, None)
+                    if len(_metadata_cache) >= METADATA_CACHE_MAX:
+                        _metadata_cache.pop(next(iter(_metadata_cache)), None)
+                _metadata_cache[cache_key] = (clock() + METADATA_CACHE_TTL, dict(normalized) if normalized is not None else None)
+        if slot is not None:
+            slot['result'] = normalized
+        return _apply_selected_title(normalized, clean_title)
+    except Exception as exc:
+        if slot is not None:
+            slot['error'] = exc
+        raise
+    finally:
+        if leader and slot is not None:
+            with _inflight_lock:
+                _inflight_lookups.pop(cache_key, None)
+            slot['event'].set()

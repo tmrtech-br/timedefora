@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import styles from './TitleCombobox.module.css';
 
 type Page = { titles: string[]; total: number; has_more: boolean; system_total?: number };
+export type TitleSelection = { title: string; isSystem: boolean };
 const PAGE = 30;
 const DELAY_MS = 250;
 const plain = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -33,8 +34,8 @@ function Highlight({ text, query }: { text: string; query: string }) {
  * Título do jogo com lista suspensa pesquisável (MEL-0096). Digitar filtra; rolar traz mais nomes;
  * texto fora da lista continua válido (entrada livre). O valor entregue é sempre o texto do campo.
  */
-export default function TitleCombobox({ value, onChange, disabled, maxLength, id: givenId, onBlur, onInvalid, ...aria }: {
-  value: string; onChange: (value: string) => void; disabled?: boolean; maxLength?: number; id?: string;
+export default function TitleCombobox({ value, onChange, onSelect, disabled, maxLength, id: givenId, onBlur, onInvalid, ...aria }: {
+  value: string; onChange: (value: string) => void; onSelect?: (selection: TitleSelection) => void; disabled?: boolean; maxLength?: number; id?: string;
   'aria-describedby'?: string; 'aria-invalid'?: boolean; required?: boolean; 'aria-required'?: boolean;
   // injetados pelo <Field>: marcam o campo como tocado e mostram a mensagem de validação
   onBlur?: React.FocusEventHandler<HTMLInputElement>; onInvalid?: React.FormEventHandler<HTMLInputElement>;
@@ -76,7 +77,12 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
     return () => window.clearTimeout(timer);
   }, [value, open, disabled]);
 
-  function pick(title: string) { onChange(title); setOpen(false); setActive(-1); }
+  function pick(title: string, index: number) {
+    onChange(title);
+    setOpen(false);
+    setActive(-1);
+    onSelect?.({ title, isSystem: index < systemTotal });
+  }
   function move(step: number) {
     setOpen(true);
     if (!items.length) return;
@@ -104,14 +110,14 @@ export default function TitleCombobox({ value, onChange, disabled, maxLength, id
       onKeyDown={(e) => {
         if (e.key === 'ArrowDown') { e.preventDefault(); if (showList) move(1); else setOpen(true); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-        else if (e.key === 'Enter' && showList && active >= 0 && items[active]) { e.preventDefault(); pick(items[active]); }
+        else if (e.key === 'Enter' && showList && active >= 0 && items[active]) { e.preventDefault(); pick(items[active], active); }
         else if (e.key === 'Escape' && showList) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
       }} />
     {showList && <ul ref={list} className={styles.list} id={`${id}-list`} role="listbox" aria-label="Nomes de jogos" onScroll={onScroll}>
       {items.map((title, i) => <Fragment key={title}>
         {i === systemTotal && i > 0 && <li className={styles.sep} role="presentation"><span>Da PSN Store</span></li>}
         <li id={`${id}-opt-${i}`} role="option" aria-selected={plain(title) === plain(query)} data-active={i === active}
-          onMouseDown={(e) => { e.preventDefault(); pick(title); }} onMouseEnter={() => setActive(i)}>
+          onMouseDown={(e) => { e.preventDefault(); pick(title, i); }} onMouseEnter={() => setActive(i)}>
           <Highlight text={title} query={query} /></li>
       </Fragment>)}
       {loading && <li className={styles.note} role="presentation">Buscando…</li>}

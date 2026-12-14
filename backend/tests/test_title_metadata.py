@@ -1,0 +1,109 @@
+"""Testes de integração PostgreSQL + HTTP para GET /admin/games/title-metadata (IGDB sempre mockado)."""
+import os
+import pytest
+
+from conftest import Api, admin_api, login, make_user
+from app.core.db import insert, tx
+from app.services import title_catalog as catalog
+
+
+@pytest.fixture(autouse=True)
+def reset_metadata_state():
+    catalog.clear_metadata_cache()
+    with tx() as conn:
+        conn.execute('truncate game_title_catalog')
+    yield
+    catalog.clear_metadata_cache()
+    with tx() as conn:
+        conn.execute('truncate game_title_catalog')
+
+
+def test_title_metadata_requires_admin_auth_and_mfa():
+    path = '/admin/games/title-metadata?title=Astro%20Bot'
+    assert Api().get(path).status_code == 401
+    assert login(make_user('meta_client')).get(path).status_code == 403
+    op_no_mfa = login(make_user('meta_op_nomfa', roles=('client', 'operator')))
+    assert op_no_mfa.get(path).status_code == 403
+    op_mfa, _ = admin_api('meta_op_mfa', role='operator')
+    assert op_mfa.get(path).status_code == 403
+    adm_no_mfa = login(make_user('meta_adm_nomfa', roles=('client', 'admin')))
+    assert adm_no_mfa.get(path).status_code == 403
+
+
+def test_title_metadata_resolves_catalog_external_id_generates_unique_slug_and_maps_fields(monkeypatch):
+    adm, _ = admin_api('meta_admin', role='admin')
+    with tx() as conn:
+        insert(conn, 'games', {'slug': 'god-of-war-ragnarok', 'title': 'God of War Ragnarök'})
+        insert(conn, 'game_title_catalog', {
+            'source': 'igdb',
+            'external_id': '112875',
+            'name': 'God of War Ragnarök',
+            'name_folded': catalog.fold('God of War Ragnarök'),
+            'platforms': ['PS4', 'PS5'],
+        })
+
+    captured_queries = []
+
+    def fake_request(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok-1', 'expires_in': 3600}, {}
+        captured_queries.append(data.decode('utf-8'))
+        return 200, [{
+            'id': 112875,
+            'name': 'God of War Ragnarök',
+            'slug': 'god-of-war-ragnarok',
+            'summary': 'Kratos e Atreus enfrentam os nove reinos antes do Ragnarök.',
+            'platforms': [48, 167],
+            'genres': [{'name': 'Ação'}, {'name': 'Aventura'}],
+            'cover': {'image_id': 'co5s5v'},
+            'artworks': [{'image_id': 'ar1xyz', 'width': 1920, 'height': 1080}],
+            'videos': [{'video_id': 'EE-4GvjKcfs', 'name': 'Launch Trailer'}],
+            'age_ratings': [{'category': 6, 'rating': 33}],
+            'release_dates': [{'platform': 167, 'date': 1667952000, 'date_format': 0}],
+        }], {}
+
+    monkeypatch.setenv('IGDB_CLIENT_ID', 'test-client-id')
+    monkeypatch.setenv('IGDB_CLIENT_SECRET', 'test-client-secret')
+    monkeypatch.setattr(catalog, '_request', fake_request)
+
+    res = adm.get('/admin/games/title-metadata', params={'title': 'God of War Ragnarök'})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body['found'] is True
+    assert body['external_id'] == '112875'
+    assert body['source'] == 'igdb'
+    assert body['slug'] == 'god-of-war-ragnarok-2'
+    assert body['platform_codes'] == ['PS5', 'PS4']
+    assert body['genres'] == ['Ação', 'Aventura']
+    assert body['age_rating'] == '18'
+    assert body['release_date'] == '2022-11-09'
+    assert body['cover_url'] == 'https://images.igdb.com/igdb/image/upload/t_cover_big/co5s5v.jpg'
+    assert body['banner_url'] == 'https://images.igdb.com/igdb/image/upload/t_1080p/ar1xyz.jpg'
+    assert body['trailer_url'] == 'https://www.youtube.com/watch?v=EE-4GvjKcfs'
+    assert 'where id = 112875;' in captured_queries[0]
+
+
+def test_title_metadata_handles_429_and_5xx_without_leaking_credentials(monkeypatch):
+    adm, _ = admin_api('meta_admin_err', role='admin')
+    monkeypatch.setenv('IGDB_CLIENT_ID', 'SUPER_SECRET_ID')
+    monkeypatch.setenv('IGDB_CLIENT_SECRET', 'SUPER_SECRET_PW')
+
+    def fail_429(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'SUPER_SECRET_TOK', 'expires_in': 3600}, {}
+        return 429, {'error': 'SUPER_SECRET_ID'}, {'Retry-After': '30'}
+
+    monkeypatch.setattr(catalog, '_request', fail_429)
+    r429 = adm.get('/admin/games/title-metadata', params={'external_id': '123', 'source': 'igdb'})
+    assert r429.status_code == 429
+    assert 'SUPER_SECRET' not in r429.text
+
+    catalog.clear_metadata_cache()
+
+    def fail_503(method, url, headers, data):
+        raise TimeoutError('SUPER_SECRET_PW timed out')
+
+    monkeypatch.setattr(catalog, '_request', fail_503)
+    r503 = adm.get('/admin/games/title-metadata', params={'external_id': '124', 'source': 'igdb'})
+    assert r503.status_code == 503
+    assert 'SUPER_SECRET' not in r503.text

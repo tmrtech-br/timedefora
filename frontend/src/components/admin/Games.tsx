@@ -1,16 +1,26 @@
 'use client';
 import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ExternalLink, Loader2, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import { Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import TitleCombobox from '@/components/TitleCombobox';
-import { patch, post } from '@/lib/api';
+import TitleCombobox, { type TitleSelection } from '@/components/TitleCombobox';
+import { api, patch, post } from '@/lib/api';
+import {
+  AUTOFILL_FIELD_LABELS,
+  applyIgdbMetadata,
+  clearAutofilledFields,
+  formatMetadataError,
+  type AutofillFieldKey,
+  type TitleMetadataResponse,
+} from '@/lib/gameMetadataAutofill';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
 import { useFeatures } from '@/lib/features';
 import { dateTime, PLATFORM_SHORT } from '@/lib/format';
 import { DataTable, MultiSelect, need, useAction, useDelete } from './common';
+import styles from './Games.module.css';
 
 export type Game = Record<string, unknown> & {
   id: string;
@@ -94,11 +104,26 @@ export function useImageRights() {
   return Boolean(useFeatures()?.game_image_rights_enabled);
 }
 
-export function GameRegistrationFields({ f, set, owner = false, identityLocked = false }: { f: Record<string, unknown>; set: (key: string, value: unknown) => void; owner?: boolean; identityLocked?: boolean }) {
+export function GameRegistrationFields({
+  f,
+  set,
+  owner = false,
+  identityLocked = false,
+  onTitleSelect,
+  metadataPanel,
+}: {
+  f: Record<string, unknown>;
+  set: (key: string, value: unknown) => void;
+  owner?: boolean;
+  identityLocked?: boolean;
+  onTitleSelect?: (selection: TitleSelection) => void;
+  metadataPanel?: React.ReactNode;
+}) {
   const imageRights = useImageRights();
   return <>
+        {metadataPanel}
         <div className="grid3">
-          <Field label="Título"><TitleCombobox disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(v) => set('title', v)} /></Field>
+          <Field label="Título"><TitleCombobox disabled={identityLocked} maxLength={100} value={String(f.title)} onChange={(v) => set('title', v)} onSelect={onTitleSelect} /></Field>
           <Field label="Slug (URL)"><input disabled={identityLocked} maxLength={100} value={String(f.slug)} onChange={(e) => set('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} /></Field>
           <Field label="Frase de destaque"><input maxLength={140} value={String(f.short_description)} onChange={(e) => set('short_description', e.target.value)} /></Field>
           <Field label="Capa (URL)"><input maxLength={500} value={String(f.cover_url)} onChange={(e) => set('cover_url', e.target.value)} /></Field>
@@ -188,6 +213,13 @@ function TitleCatalogSync() {
   </div>;
 }
 
+type MetaState =
+  | { status: 'idle' }
+  | { status: 'loading'; title: string }
+  | { status: 'found'; meta: TitleMetadataResponse; applied: AutofillFieldKey[]; skipped: AutofillFieldKey[] }
+  | { status: 'not_found'; title: string }
+  | { status: 'error'; title: string; kind: 'rate_limited' | 'unconfigured' | 'unavailable'; message: string };
+
 export default function Games() {
   const { me } = useAuth();
   const list = useApi<Game[]>('/admin/games', 5000);
@@ -202,12 +234,151 @@ export default function Games() {
   const [requestedGame, setRequestedGame] = useState<string | null>(null);
   const [filters, setFilters] = useState<GameFilters>(EMPTY_GAME_FILTERS);
   const [filtersHydrated, setFiltersHydrated] = useState(false);
-  const set = (k: string, v: unknown) => setF({ ...f, [k]: v });
+  const [metaState, setMetaState] = useState<MetaState>({ status: 'idle' });
+  const [coverPreviewBroken, setCoverPreviewBroken] = useState(false);
+  const manualFieldsRef = useRef<Set<string>>(new Set());
+  const autofilledFieldsRef = useRef<Set<string>>(new Set());
+  const formRef = useRef<Record<string, unknown>>(EMPTY_GAME);
+  const metaSeqRef = useRef(0);
+  const metaTimerRef = useRef<number | null>(null);
+  const metaAbortRef = useRef<AbortController | null>(null);
+
+  function commitForm(nextForm: Record<string, unknown>) {
+    formRef.current = nextForm;
+    setF(nextForm);
+  }
+
+  function cancelMetadataLookup() {
+    if (metaTimerRef.current !== null) {
+      window.clearTimeout(metaTimerRef.current);
+      metaTimerRef.current = null;
+    }
+    if (metaAbortRef.current) {
+      metaAbortRef.current.abort();
+      metaAbortRef.current = null;
+    }
+    metaSeqRef.current += 1;
+  }
+
+  function resetMetadataState() {
+    cancelMetadataLookup();
+    manualFieldsRef.current = new Set();
+    autofilledFieldsRef.current = new Set();
+    setMetaState({ status: 'idle' });
+    setCoverPreviewBroken(false);
+  }
+
+  useEffect(() => () => cancelMetadataLookup(), []);
+
+  const set = (k: string, v: unknown) => {
+    manualFieldsRef.current.add(k);
+    commitForm({ ...formRef.current, [k]: v });
+  };
+
+  function requestMetadata(rawTitle: string) {
+    if (editing) return;
+    const cleanTitle = rawTitle.trim();
+    if (!cleanTitle) return;
+    cancelMetadataLookup();
+    // Ao trocar de jogo, limpa imediatamente dados automáticos anteriores (sem tocar nos editados à mão).
+    const cleared = clearAutofilledFields(
+      formRef.current,
+      autofilledFieldsRef.current,
+      manualFieldsRef.current,
+      EMPTY_GAME,
+    );
+    autofilledFieldsRef.current = cleared.nextAutofilledKeys;
+    commitForm(cleared.nextForm);
+    setCoverPreviewBroken(false);
+    setMetaState({ status: 'loading', title: cleanTitle });
+    const seq = ++metaSeqRef.current;
+
+    metaTimerRef.current = window.setTimeout(async () => {
+      metaTimerRef.current = null;
+      if (seq !== metaSeqRef.current) return;
+      const controller = new AbortController();
+      metaAbortRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+      try {
+        const meta = await api<TitleMetadataResponse>(
+          `/admin/games/title-metadata?title=${encodeURIComponent(cleanTitle)}&source=igdb`,
+          { signal: controller.signal },
+        );
+        if (seq !== metaSeqRef.current || controller.signal.aborted) return;
+        if (!meta.found) {
+          setMetaState({ status: 'not_found', title: cleanTitle });
+          return;
+        }
+        const result = applyIgdbMetadata(
+          formRef.current,
+          meta,
+          manualFieldsRef.current,
+          autofilledFieldsRef.current,
+          EMPTY_GAME,
+        );
+        autofilledFieldsRef.current = result.nextAutofilledKeys;
+        manualFieldsRef.current = result.nextManualKeys;
+        commitForm(result.nextForm);
+        setMetaState({ status: 'found', meta, applied: result.appliedFields, skipped: result.skippedManualFields });
+      } catch (err) {
+        if (seq !== metaSeqRef.current) return;
+        const formatted = formatMetadataError(err);
+        setMetaState({ status: 'error', title: cleanTitle, ...formatted });
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (metaAbortRef.current === controller) metaAbortRef.current = null;
+      }
+    }, 150);
+  }
+
+  function applySkippedManualFields() {
+    if (metaState.status !== 'found') return;
+    const result = applyIgdbMetadata(
+      formRef.current,
+      metaState.meta,
+      manualFieldsRef.current,
+      autofilledFieldsRef.current,
+      EMPTY_GAME,
+      { forceOverwriteManual: true },
+    );
+    autofilledFieldsRef.current = result.nextAutofilledKeys;
+    manualFieldsRef.current = result.nextManualKeys;
+    commitForm(result.nextForm);
+    setMetaState({ ...metaState, applied: result.appliedFields, skipped: [] });
+  }
+
+  function clearAutofillNow() {
+    cancelMetadataLookup();
+    const cleared = clearAutofilledFields(
+      formRef.current,
+      autofilledFieldsRef.current,
+      manualFieldsRef.current,
+      EMPTY_GAME,
+    );
+    autofilledFieldsRef.current = cleared.nextAutofilledKeys;
+    commitForm(cleared.nextForm);
+    setMetaState({ status: 'idle' });
+    setCoverPreviewBroken(false);
+  }
+
+  function openNewGameModal() {
+    resetMetadataState();
+    setEditing(null);
+    commitForm(EMPTY_GAME);
+    setFormOpen(true);
+  }
+
+  function closeFormModal() {
+    cancelMetadataLookup();
+    setFormOpen(false);
+  }
+
   function edit(g: Game) {
+    resetMetadataState();
     setEditing(g.id);
     setFormOpen(true);
     setLic({ status: g.commercial_license_status, doc_url: String(g.commercial_license_doc_url ?? ''), notes: String(g.commercial_license_notes ?? '') });
-    setF({
+    commitForm({
       ...EMPTY_GAME,
       ...Object.fromEntries(Object.entries(g).filter(([k]) => k in EMPTY_GAME).map(([k, v]) => [
         k,
@@ -305,6 +476,132 @@ export default function Games() {
     }
     return `${list.data.length} ${list.data.length === 1 ? 'jogo cadastrado' : 'jogos cadastrados'}`;
   }, [list.data, filteredGames, hasActiveFilters]);
+  const metadataPanel = !editing ? (() => {
+    const currentTitle = String(f.title ?? '').trim();
+    if (metaState.status === 'loading') {
+      return (
+        <div className={styles.metaPanel} data-tone="loading" role="status" aria-live="polite">
+          <div className={styles.metaRow}>
+            <div className={styles.metaMain}>
+              <Loader2 className="spin" size={18} aria-hidden />
+              <div className={styles.metaCopy}>
+                <div className={styles.metaTitleLine}>Buscando metadados no IGDB para “{metaState.title}”…</div>
+                <p className={styles.metaSub}>Você pode continuar editando qualquer campo manualmente enquanto a consulta termina.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    if (metaState.status === 'found') {
+      const { meta, applied, skipped } = metaState;
+      const coverUrl = typeof f.cover_url === 'string' && f.cover_url ? f.cover_url : '';
+      return (
+        <div className={styles.metaPanel} data-tone="found" role="status" aria-live="polite">
+          <div className={styles.metaRow}>
+            <div className={styles.metaMain}>
+              {coverUrl && !coverPreviewBroken && (
+                <img
+                  src={coverUrl}
+                  alt={`Capa sugerida para ${meta.title || meta.igdb_name || 'jogo'}`}
+                  className={styles.metaCover}
+                  referrerPolicy="no-referrer"
+                  onError={() => setCoverPreviewBroken(true)}
+                />
+              )}
+              <div className={styles.metaCopy}>
+                <div className={styles.metaTitleLine}>
+                  <Sparkles size={15} aria-hidden />
+                  <span>Metadados do IGDB aplicados</span>
+                  <span className="pill purple">IGDB #{meta.external_id}</span>
+                  {meta.source_url && (
+                    <a className={styles.metaLink} href={meta.source_url} target="_blank" rel="noopener noreferrer">
+                      Ver fonte <ExternalLink size={12} aria-hidden />
+                    </a>
+                  )}
+                </div>
+                <p className={styles.metaSub}>
+                  {applied.length
+                    ? `Campos preenchidos: ${applied.map((k) => AUTOFILL_FIELD_LABELS[k]).join(', ')}.`
+                    : 'Nenhum campo novo foi alterado (campos manuais preservados).'}
+                </p>
+                <div className={styles.metaRights}>
+                  <ShieldCheck size={14} aria-hidden />
+                  <span>{meta.rights_notice || 'Confira direitos de imagem e trailer antes de publicar. Duração e opções comerciais não são preenchidas automaticamente.'}</span>
+                </div>
+              </div>
+            </div>
+            <div className={styles.metaActions}>
+              <button type="button" className="btn sm" onClick={clearAutofillNow}>
+                <RotateCcw size={13} aria-hidden /> Limpar preenchimento
+              </button>
+            </div>
+          </div>
+          {skipped.length > 0 && (
+            <div className={styles.metaSkipped}>
+              <span>Campos editados manualmente foram preservados: {skipped.map((k) => AUTOFILL_FIELD_LABELS[k]).join(', ')}.</span>
+              <button type="button" className="btn sm" onClick={applySkippedManualFields}>
+                Aplicar também nestes campos
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (metaState.status === 'not_found') {
+      return (
+        <div className={styles.metaPanel} data-tone="warn" role="status" aria-live="polite">
+          <div className={styles.metaRow}>
+            <div className={styles.metaMain}>
+              <AlertTriangle size={16} aria-hidden />
+              <div className={styles.metaCopy}>
+                <div className={styles.metaTitleLine}>Nenhum resultado encontrado no IGDB para “{metaState.title}”</div>
+                <p className={styles.metaSub}>Os campos automáticos anteriores foram limpos. Preencha os dados manualmente.</p>
+              </div>
+            </div>
+            {currentTitle.length >= 2 && (
+              <button type="button" className="btn sm" onClick={() => requestMetadata(currentTitle)}>Buscar novamente</button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    if (metaState.status === 'error') {
+      return (
+        <div className={styles.metaPanel} data-tone="warn" role="alert">
+          <div className={styles.metaRow}>
+            <div className={styles.metaMain}>
+              <AlertTriangle size={16} aria-hidden />
+              <div className={styles.metaCopy}>
+                <div className={styles.metaTitleLine}>Consulta ao IGDB indisponível</div>
+                <p className={styles.metaSub}>{metaState.message}</p>
+              </div>
+            </div>
+            {currentTitle.length >= 2 && (
+              <button type="button" className="btn sm" onClick={() => requestMetadata(currentTitle)}>Tentar novamente</button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className={styles.metaPanel}>
+        <div className={styles.metaRow}>
+          <div className={styles.metaMain}>
+            <Sparkles size={15} aria-hidden />
+            <div className={styles.metaCopy}>
+              <div className={styles.metaTitleLine}>Preenchimento automático via IGDB</div>
+              <p className={styles.metaSub}>Selecione um título na lista para preencher os metadados automaticamente, ou digite e preencha manualmente.</p>
+            </div>
+          </div>
+          {currentTitle.length >= 2 && (
+            <button type="button" className="btn sm" onClick={() => requestMetadata(currentTitle)}>Buscar no IGDB</button>
+          )}
+        </div>
+      </div>
+    );
+  })() : undefined;
+
   return (
     <div className="stack">
       <AdminHeader eyebrow="Catálogo" title="Jogos" subtitle={imageRights ? 'Cadastro independente de consoles. Venda real exige licença comercial autorizada.'
@@ -312,10 +609,15 @@ export default function Games() {
       {msg}
       {deletion.dialog}
       {me?.roles.includes('superadmin') && <TitleCatalogSync />}
-      <div><button className="btn primary" onClick={() => { setEditing(null); setF(EMPTY_GAME); setFormOpen(true); }}>Novo cadastro</button></div>
-      {formOpen && <Modal title={editing ? 'Editar jogo' : 'Novo jogo'} onClose={() => setFormOpen(false)}>
+      <div><button className="btn primary" onClick={openNewGameModal}>Novo cadastro</button></div>
+      {formOpen && <Modal title={editing ? 'Editar jogo' : 'Novo jogo'} onClose={closeFormModal}>
       <div className="stack">
-        <GameRegistrationFields f={f} set={set} />
+        <GameRegistrationFields
+          f={f}
+          set={set}
+          onTitleSelect={!editing ? (sel) => requestMetadata(sel.title) : undefined}
+          metadataPanel={metadataPanel}
+        />
         <div className="row">
           <button className="btn primary" disabled={busy} onClick={() => run(async () => {
             need((f.platform_codes as string[]).length, 'Marque pelo menos uma plataforma.');
