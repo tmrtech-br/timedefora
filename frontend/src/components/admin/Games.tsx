@@ -238,9 +238,15 @@ export default function Games() {
   const [coverPreviewBroken, setCoverPreviewBroken] = useState(false);
   const manualFieldsRef = useRef<Set<string>>(new Set());
   const autofilledFieldsRef = useRef<Set<string>>(new Set());
+  const formRef = useRef<Record<string, unknown>>(EMPTY_GAME);
   const metaSeqRef = useRef(0);
   const metaTimerRef = useRef<number | null>(null);
   const metaAbortRef = useRef<AbortController | null>(null);
+
+  function commitForm(nextForm: Record<string, unknown>) {
+    formRef.current = nextForm;
+    setF(nextForm);
+  }
 
   function cancelMetadataLookup() {
     if (metaTimerRef.current !== null) {
@@ -266,7 +272,7 @@ export default function Games() {
 
   const set = (k: string, v: unknown) => {
     manualFieldsRef.current.add(k);
-    setF((cur) => ({ ...cur, [k]: v }));
+    commitForm({ ...formRef.current, [k]: v });
   };
 
   function requestMetadata(rawTitle: string) {
@@ -275,16 +281,14 @@ export default function Games() {
     if (!cleanTitle) return;
     cancelMetadataLookup();
     // Ao trocar de jogo, limpa imediatamente dados automáticos anteriores (sem tocar nos editados à mão).
-    setF((cur) => {
-      const { nextForm, nextAutofilledKeys } = clearAutofilledFields(
-        cur,
-        autofilledFieldsRef.current,
-        manualFieldsRef.current,
-        EMPTY_GAME,
-      );
-      autofilledFieldsRef.current = nextAutofilledKeys;
-      return nextForm;
-    });
+    const cleared = clearAutofilledFields(
+      formRef.current,
+      autofilledFieldsRef.current,
+      manualFieldsRef.current,
+      EMPTY_GAME,
+    );
+    autofilledFieldsRef.current = cleared.nextAutofilledKeys;
+    commitForm(cleared.nextForm);
     setCoverPreviewBroken(false);
     setMetaState({ status: 'loading', title: cleanTitle });
     const seq = ++metaSeqRef.current;
@@ -305,23 +309,17 @@ export default function Games() {
           setMetaState({ status: 'not_found', title: cleanTitle });
           return;
         }
-        let applied: AutofillFieldKey[] = [];
-        let skipped: AutofillFieldKey[] = [];
-        setF((cur) => {
-          const result = applyIgdbMetadata(
-            cur,
-            meta,
-            manualFieldsRef.current,
-            autofilledFieldsRef.current,
-            EMPTY_GAME,
-          );
-          autofilledFieldsRef.current = result.nextAutofilledKeys;
-          manualFieldsRef.current = result.nextManualKeys;
-          applied = result.appliedFields;
-          skipped = result.skippedManualFields;
-          return result.nextForm;
-        });
-        setMetaState({ status: 'found', meta, applied, skipped });
+        const result = applyIgdbMetadata(
+          formRef.current,
+          meta,
+          manualFieldsRef.current,
+          autofilledFieldsRef.current,
+          EMPTY_GAME,
+        );
+        autofilledFieldsRef.current = result.nextAutofilledKeys;
+        manualFieldsRef.current = result.nextManualKeys;
+        commitForm(result.nextForm);
+        setMetaState({ status: 'found', meta, applied: result.appliedFields, skipped: result.skippedManualFields });
       } catch (err) {
         if (seq !== metaSeqRef.current) return;
         const formatted = formatMetadataError(err);
@@ -335,36 +333,30 @@ export default function Games() {
 
   function applySkippedManualFields() {
     if (metaState.status !== 'found') return;
-    let applied: AutofillFieldKey[] = [];
-    setF((cur) => {
-      const result = applyIgdbMetadata(
-        cur,
-        metaState.meta,
-        manualFieldsRef.current,
-        autofilledFieldsRef.current,
-        EMPTY_GAME,
-        { forceOverwriteManual: true },
-      );
-      autofilledFieldsRef.current = result.nextAutofilledKeys;
-      manualFieldsRef.current = result.nextManualKeys;
-      applied = result.appliedFields;
-      return result.nextForm;
-    });
-    setMetaState({ ...metaState, applied, skipped: [] });
+    const result = applyIgdbMetadata(
+      formRef.current,
+      metaState.meta,
+      manualFieldsRef.current,
+      autofilledFieldsRef.current,
+      EMPTY_GAME,
+      { forceOverwriteManual: true },
+    );
+    autofilledFieldsRef.current = result.nextAutofilledKeys;
+    manualFieldsRef.current = result.nextManualKeys;
+    commitForm(result.nextForm);
+    setMetaState({ ...metaState, applied: result.appliedFields, skipped: [] });
   }
 
   function clearAutofillNow() {
     cancelMetadataLookup();
-    setF((cur) => {
-      const { nextForm, nextAutofilledKeys } = clearAutofilledFields(
-        cur,
-        autofilledFieldsRef.current,
-        manualFieldsRef.current,
-        EMPTY_GAME,
-      );
-      autofilledFieldsRef.current = nextAutofilledKeys;
-      return nextForm;
-    });
+    const cleared = clearAutofilledFields(
+      formRef.current,
+      autofilledFieldsRef.current,
+      manualFieldsRef.current,
+      EMPTY_GAME,
+    );
+    autofilledFieldsRef.current = cleared.nextAutofilledKeys;
+    commitForm(cleared.nextForm);
     setMetaState({ status: 'idle' });
     setCoverPreviewBroken(false);
   }
@@ -372,7 +364,7 @@ export default function Games() {
   function openNewGameModal() {
     resetMetadataState();
     setEditing(null);
-    setF(EMPTY_GAME);
+    commitForm(EMPTY_GAME);
     setFormOpen(true);
   }
 
@@ -386,7 +378,7 @@ export default function Games() {
     setEditing(g.id);
     setFormOpen(true);
     setLic({ status: g.commercial_license_status, doc_url: String(g.commercial_license_doc_url ?? ''), notes: String(g.commercial_license_notes ?? '') });
-    setF({
+    commitForm({
       ...EMPTY_GAME,
       ...Object.fromEntries(Object.entries(g).filter(([k]) => k in EMPTY_GAME).map(([k, v]) => [
         k,

@@ -18,12 +18,16 @@ def reset_metadata_state():
         conn.execute('truncate game_title_catalog')
 
 
-def test_title_metadata_requires_operator_auth_and_mfa():
+def test_title_metadata_requires_admin_auth_and_mfa():
     path = '/admin/games/title-metadata?title=Astro%20Bot'
     assert Api().get(path).status_code == 401
     assert login(make_user('meta_client')).get(path).status_code == 403
     op_no_mfa = login(make_user('meta_op_nomfa', roles=('client', 'operator')))
     assert op_no_mfa.get(path).status_code == 403
+    op_mfa, _ = admin_api('meta_op_mfa', role='operator')
+    assert op_mfa.get(path).status_code == 403
+    adm_no_mfa = login(make_user('meta_adm_nomfa', roles=('client', 'admin')))
+    assert adm_no_mfa.get(path).status_code == 403
 
 
 def test_title_metadata_resolves_catalog_external_id_generates_unique_slug_and_maps_fields(monkeypatch):

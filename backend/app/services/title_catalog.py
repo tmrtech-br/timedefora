@@ -372,17 +372,32 @@ def schedule_weekly_sync():
 
 
 _token_lock = threading.Lock()
+_token_refresh_lock = threading.Lock()
 _token_cache: dict[str, object] = {'key': '', 'token': '', 'expires_at': 0.0}
 _metadata_lock = threading.Lock()
 _metadata_cache: dict[tuple, tuple[float, dict | None]] = {}
+_inflight_lock = threading.Lock()
+_inflight_lookups: dict[tuple, dict] = {}
+_igdb_concurrency = threading.BoundedSemaphore(4)
+_rate_limit_lock = threading.Lock()
+_rate_limit_until = 0.0
+_SEARCH_STOPWORDS = {
+    'the', 'a', 'an', 'of', 'and', 'or', 'in', 'on', 'at', 'to', 'for',
+    'de', 'da', 'do', 'das', 'dos', 'e', 'o', 'os', 'as', 'em', 'na', 'no', 'nas', 'nos',
+}
 
 
 def clear_metadata_cache() -> None:
-    """Limpa cache curto de metadados e token OAuth em memória (útil em testes)."""
+    """Limpa cache curto de metadados, token OAuth e cooldown 429 em memória (útil em testes)."""
+    global _rate_limit_until
     with _token_lock:
         _token_cache.update({'key': '', 'token': '', 'expires_at': 0.0})
     with _metadata_lock:
         _metadata_cache.clear()
+    with _inflight_lock:
+        _inflight_lookups.clear()
+    with _rate_limit_lock:
+        _rate_limit_until = 0.0
 
 
 def slugify_title(title: str, fallback: str = 'jogo') -> str:
@@ -438,6 +453,8 @@ def validate_igdb_image_url(url: str | None) -> str | None:
     if parsed.username or parsed.password or parsed.port or parsed.query or parsed.fragment:
         return None
     if not _IGDB_IMAGE_PATH_RE.fullmatch(parsed.path):
+        return None
+    if '//' in parsed.path or '..' in parsed.path.split('/'):
         return None
     return f'https://images.igdb.com{parsed.path}'
 
@@ -530,6 +547,7 @@ def _extract_age_rating(raw: dict) -> str | None:
 
 
 def _extract_release_date(raw: dict) -> str | None:
+    """Prioriza PS5 (167) sobre PS4 (48) com precisão exata (date_format=0); prefere região Worldwide (8) e depois a data mais antiga."""
     dates = raw.get('release_dates')
     if not isinstance(dates, list):
         return None
@@ -555,11 +573,13 @@ def _extract_release_date(raw: dict) -> str | None:
             continue
         if not 1970 <= dt.year <= 2100:
             continue
-        candidates.append((0 if plat == 167 else 1, dt))
+        region = item.get('region')
+        region_rank = 0 if region == 8 else 1
+        candidates.append((0 if plat == 167 else 1, region_rank, dt))
     if not candidates:
         return None
     candidates.sort()
-    return candidates[0][1].isoformat()
+    return candidates[0][2].isoformat()
 
 
 def _extract_genres(raw: dict) -> list[str]:
@@ -659,45 +679,82 @@ def _interactive_http(request_fn, method, url, headers, data):
     return _http_call(method, url, headers, data, timeout=METADATA_TIMEOUT)
 
 
-def _get_igdb_token(client_id: str, secret: str, *, request_fn, clock, force_refresh: bool = False) -> tuple[str, bool]:
+def _record_rate_limit(headers: dict | None, clock) -> None:
+    global _rate_limit_until
+    retry = next((v for k, v in (headers or {}).items() if k.lower() == 'retry-after'), '0')
+    try:
+        delay = float(retry)
+    except (TypeError, ValueError):
+        delay = 5.0
+    cooldown = min(30.0, max(2.0, delay if delay > 0 else 5.0))
+    with _rate_limit_lock:
+        _rate_limit_until = max(_rate_limit_until, clock() + cooldown)
+
+
+def _get_igdb_token(
+    client_id: str,
+    secret: str,
+    *,
+    request_fn,
+    clock,
+    force_refresh: bool = False,
+    rejected_token: str = '',
+) -> tuple[str, bool]:
     key = hashlib.sha256(f'{client_id}:{secret}'.encode()).hexdigest()
     now = clock()
     if not force_refresh:
         with _token_lock:
             if _token_cache['key'] == key and float(_token_cache['expires_at']) > now and _token_cache['token']:
                 return str(_token_cache['token']), True
-    try:
-        status, body, _ = _interactive_http(
-            request_fn,
-            'POST',
-            'https://id.twitch.tv/oauth2/token',
-            {'Content-Type': 'application/x-www-form-urlencoded'},
-            urlencode({'client_id': client_id, 'client_secret': secret, 'grant_type': 'client_credentials'}).encode(),
-        )
-    except Exception:
-        raise CatalogError('external_unavailable')
-    if status == 429:
-        raise CatalogError('external_rate_limited')
-    if status in (500, 502, 503, 504):
-        raise CatalogError('external_unavailable')
-    if not 200 <= status < 300:
-        raise CatalogError('external_rejected')
-    if not isinstance(body, dict) or not isinstance(body.get('access_token'), str) or not body['access_token']:
-        raise CatalogError('external_invalid_response')
-    try:
-        expires_in = max(60, int(body.get('expires_in', 3600)))
-    except (TypeError, ValueError):
-        expires_in = 3600
-    token = body['access_token']
-    with _token_lock:
-        _token_cache.update({'key': key, 'token': token, 'expires_at': clock() + expires_in - 60})
-    return token, False
+    with _token_refresh_lock:
+        now = clock()
+        with _token_lock:
+            if (
+                _token_cache['key'] == key
+                and float(_token_cache['expires_at']) > now
+                and _token_cache['token']
+                and (not force_refresh or str(_token_cache['token']) != rejected_token)
+            ):
+                return str(_token_cache['token']), True
+        try:
+            status, body, resp_headers = _interactive_http(
+                request_fn,
+                'POST',
+                'https://id.twitch.tv/oauth2/token',
+                {'Content-Type': 'application/x-www-form-urlencoded'},
+                urlencode({'client_id': client_id, 'client_secret': secret, 'grant_type': 'client_credentials'}).encode(),
+            )
+        except Exception:
+            raise CatalogError('external_unavailable')
+        if status == 429:
+            _record_rate_limit(resp_headers, clock)
+            raise CatalogError('external_rate_limited')
+        if status in (500, 502, 503, 504):
+            raise CatalogError('external_unavailable')
+        if not 200 <= status < 300:
+            raise CatalogError('external_rejected')
+        if not isinstance(body, dict) or not isinstance(body.get('access_token'), str) or not body['access_token']:
+            raise CatalogError('external_invalid_response')
+        try:
+            expires_in = max(60, int(body.get('expires_in', 3600)))
+        except (TypeError, ValueError):
+            expires_in = 3600
+        token = body['access_token']
+        with _token_lock:
+            _token_cache.update({'key': key, 'token': token, 'expires_at': clock() + expires_in - 60})
+        return token, False
+
+
+def _significant_tokens(folded_text: str) -> list[str]:
+    all_tokens = re.findall(r'[a-z0-9]+', folded_text)
+    sig = [t for t in all_tokens if t not in _SEARCH_STOPWORDS and (len(t) >= 2 or t.isdigit())]
+    return sig if sig else all_tokens
 
 
 def _pick_search_candidate(rows: list, title: str, platform: str | None) -> dict | None:
     target = fold(title)
     target_alnum = re.sub(r'[^a-z0-9]+', '', target)
-    target_tokens = {t for t in re.findall(r'[a-z0-9]+', target) if len(t) >= 2}
+    target_sig = set(_significant_tokens(target))
     preferred_pid = 167 if (platform or '').upper() == 'PS5' else (48 if (platform or '').upper() == 'PS4' else None)
     scored = []
     for idx, row in enumerate(rows):
@@ -709,21 +766,41 @@ def _pick_search_candidate(rows: list, title: str, platform: str | None) -> dict
         if not pids & {48, 167}:
             continue
         exact = 0 if name_f == target else (1 if target_alnum and name_alnum == target_alnum else 2)
-        if exact == 2 and target_tokens:
-            row_tokens = set(re.findall(r'[a-z0-9]+', name_f))
-            if not (target_tokens & row_tokens):
+        similarity_penalty = 0
+        if exact == 2:
+            row_sig = set(_significant_tokens(name_f))
+            if not target_sig or not row_sig:
                 continue
+            overlap = len(target_sig & row_sig)
+            if overlap == 0:
+                continue
+            target_cov = overlap / len(target_sig)
+            row_cov = overlap / len(row_sig)
+            if target_cov < 0.6 or row_cov < 0.5:
+                continue
+            dice = (2.0 * overlap) / (len(target_sig) + len(row_sig))
+            similarity_penalty = round((1.0 - dice) * 100)
         plat_score = 0 if (preferred_pid and preferred_pid in pids) else (1 if 167 in pids else 2)
-        scored.append((exact, plat_score, idx, row))
+        scored.append((exact, similarity_penalty, plat_score, idx, row))
     if not scored:
         return None
     scored.sort()
-    return scored[0][3]
+    return scored[0][4]
 
 
 def _sanitize_igdb_search(title: str) -> str:
     cleaned = ' '.join((title or '').replace('®', '').replace('™', '').replace(';', ' ').split())
     return cleaned.replace('\\', '\\\\').replace('"', '\\"')
+
+
+def _apply_selected_title(entry: dict | None, clean_title: str) -> dict | None:
+    if entry is None:
+        return None
+    out = dict(entry)
+    if clean_title:
+        out['title'] = clean_title[:100]
+        out['slug'] = slugify_title(clean_title, fallback=f"jogo-{out['external_id']}")
+    return out
 
 
 def fetch_igdb_metadata(
@@ -749,57 +826,109 @@ def fetch_igdb_metadata(
         with _metadata_lock:
             entry = _metadata_cache.get(cache_key)
             if entry and entry[0] > now:
-                return dict(entry[1]) if entry[1] is not None else None
+                return _apply_selected_title(entry[1], clean_title)
+
+    with _rate_limit_lock:
+        if _rate_limit_until > now:
+            raise CatalogError('external_rate_limited')
 
     client_id, secret = os.getenv('IGDB_CLIENT_ID', ''), os.getenv('IGDB_CLIENT_SECRET', '')
     if not client_id or not secret:
         raise CatalogError('credentials_missing')
 
-    if clean_ext:
-        query = f'fields {IGDB_METADATA_FIELDS}; where id = {int(clean_ext)}; limit 1;'
-    else:
-        safe_q = _sanitize_igdb_search(clean_title)
-        query = f'search "{safe_q}"; fields {IGDB_METADATA_FIELDS}; where platforms = (48,167); limit 10;'
-
-    token, from_cache = _get_igdb_token(client_id, secret, request_fn=request, clock=clock)
-    for attempt in range(2):
-        try:
-            status, body, _ = _interactive_http(
-                request,
-                'POST',
-                'https://api.igdb.com/v4/games',
-                {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
-                query.encode(),
-            )
-        except Exception:
-            raise CatalogError('external_unavailable')
-        if status == 401 and from_cache and attempt == 0:
-            token, from_cache = _get_igdb_token(client_id, secret, request_fn=request, clock=clock, force_refresh=True)
-            continue
-        break
-
-    if status == 429:
-        raise CatalogError('external_rate_limited')
-    if status in (500, 502, 503, 504):
-        raise CatalogError('external_unavailable')
-    if not 200 <= status < 300:
-        raise CatalogError('external_rejected')
-    if not isinstance(body, list):
-        raise CatalogError('external_invalid_response')
-
-    if clean_ext:
-        chosen = body[0] if body and isinstance(body[0], dict) else None
-    else:
-        chosen = _pick_search_candidate(body, clean_title, clean_plat)
-
-    result = normalize_igdb_metadata(chosen, selected_title=clean_title or None) if chosen else None
+    # Single-flight para consultas idênticas em voo.
+    leader = False
+    slot: dict | None = None
     if use_cache:
-        with _metadata_lock:
-            if len(_metadata_cache) >= METADATA_CACHE_MAX:
-                expired = [k for k, (exp, _) in _metadata_cache.items() if exp <= now]
-                for k in expired:
-                    _metadata_cache.pop(k, None)
+        with _inflight_lock:
+            existing = _inflight_lookups.get(cache_key)
+            if existing is not None:
+                slot = existing
+            else:
+                slot = {'event': threading.Event(), 'result': None, 'error': None}
+                _inflight_lookups[cache_key] = slot
+                leader = True
+    else:
+        leader = True
+
+    if not leader and slot is not None:
+        if not slot['event'].wait(timeout=10.0):
+            raise CatalogError('external_unavailable')
+        if slot['error'] is not None:
+            raise slot['error']
+        return _apply_selected_title(slot['result'], clean_title)
+
+    try:
+        if clean_ext:
+            query = f'fields {IGDB_METADATA_FIELDS}; where id = {int(clean_ext)}; limit 1;'
+        else:
+            safe_q = _sanitize_igdb_search(clean_title)
+            query = f'search "{safe_q}"; fields {IGDB_METADATA_FIELDS}; where platforms = [48,167]; limit 10;'
+
+        if not _igdb_concurrency.acquire(timeout=2.0):
+            raise CatalogError('external_unavailable')
+        try:
+            token, from_cache = _get_igdb_token(client_id, secret, request_fn=request, clock=clock)
+            resp_headers: dict = {}
+            for attempt in range(2):
+                try:
+                    status, body, resp_headers = _interactive_http(
+                        request,
+                        'POST',
+                        'https://api.igdb.com/v4/games',
+                        {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
+                        query.encode(),
+                    )
+                except Exception:
+                    raise CatalogError('external_unavailable')
+                if status == 401 and from_cache and attempt == 0:
+                    token, from_cache = _get_igdb_token(
+                        client_id,
+                        secret,
+                        request_fn=request,
+                        clock=clock,
+                        force_refresh=True,
+                        rejected_token=token,
+                    )
+                    continue
+                break
+        finally:
+            _igdb_concurrency.release()
+
+        if status == 429:
+            _record_rate_limit(resp_headers, clock)
+            raise CatalogError('external_rate_limited')
+        if status in (500, 502, 503, 504):
+            raise CatalogError('external_unavailable')
+        if not 200 <= status < 300:
+            raise CatalogError('external_rejected')
+        if not isinstance(body, list):
+            raise CatalogError('external_invalid_response')
+
+        if clean_ext:
+            chosen = body[0] if body and isinstance(body[0], dict) else None
+        else:
+            chosen = _pick_search_candidate(body, clean_title, clean_plat)
+
+        normalized = normalize_igdb_metadata(chosen, selected_title=None) if chosen else None
+        if use_cache:
+            with _metadata_lock:
                 if len(_metadata_cache) >= METADATA_CACHE_MAX:
-                    _metadata_cache.pop(next(iter(_metadata_cache)), None)
-            _metadata_cache[cache_key] = (clock() + METADATA_CACHE_TTL, dict(result) if result is not None else None)
-    return dict(result) if result is not None else None
+                    expired = [k for k, (exp, _) in _metadata_cache.items() if exp <= now]
+                    for k in expired:
+                        _metadata_cache.pop(k, None)
+                    if len(_metadata_cache) >= METADATA_CACHE_MAX:
+                        _metadata_cache.pop(next(iter(_metadata_cache)), None)
+                _metadata_cache[cache_key] = (clock() + METADATA_CACHE_TTL, dict(normalized) if normalized is not None else None)
+        if slot is not None:
+            slot['result'] = normalized
+        return _apply_selected_title(normalized, clean_title)
+    except Exception as exc:
+        if slot is not None:
+            slot['error'] = exc
+        raise
+    finally:
+        if leader and slot is not None:
+            with _inflight_lock:
+                _inflight_lookups.pop(cache_key, None)
+            slot['event'].set()

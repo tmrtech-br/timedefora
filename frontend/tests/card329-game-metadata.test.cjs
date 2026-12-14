@@ -191,3 +191,13 @@ test('TitleCombobox mantém compatibilidade e dispara onSelect opcional ao escol
     { title: 'Astro Bot', isSystem: false },
   ]);
 });
+
+test('R5/R7: Games.tsx não faz side-effects no updater de setF e rejeita .. em URLs IGDB', () => {
+  const mod = loadTs('lib/gameMetadataAutofill.ts');
+  assert.equal(mod.isValidIgdbImageUrl('https://images.igdb.com/igdb/image/upload/t_x/../../evil.jpg'), false);
+  assert.equal(mod.isValidIgdbImageUrl('https://images.igdb.com/igdb/image/upload//co1.jpg'), false);
+  assert.equal(mod.isValidIgdbImageUrl('https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg'), true);
+
+  const gamesSrc = fs.readFileSync(path.join(__dirname, '../src/components/admin/Games.tsx'), 'utf8');
+  assert.doesNotMatch(gamesSrc, /setF\s*\(\s*\([^)]*\)\s*=>/);
+});

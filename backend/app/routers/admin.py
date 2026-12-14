@@ -357,7 +357,7 @@ def title_metadata(
     external_id: str | None = Query(None, max_length=200),
     source: str | None = Query(None, max_length=20),
     platform: str | None = Query(None, max_length=20),
-    p: Principal = Depends(OPERATOR),
+    p: Principal = Depends(ADMIN),
 ):
     clean_source = (source or 'igdb').strip().lower()
     if clean_source != 'igdb':
@@ -371,6 +371,8 @@ def title_metadata(
         raise unprocessable('validation_error', 'Informe o título ou external_id do jogo.')
     if clean_ext and not re.fullmatch(r'\d{1,20}', clean_ext):
         raise unprocessable('invalid_external_id', 'Identificador externo inválido para o IGDB.')
+
+    security.rate_limit(f'title_metadata:{p.user_id}', limit=30, window_seconds=60)
 
     resolved_ext = clean_ext
     if not resolved_ext and clean_title:

@@ -79,7 +79,9 @@ export function isValidIgdbImageUrl(raw: unknown): raw is string {
       && !parsed.port
       && !parsed.search
       && !parsed.hash
-      && IGDB_IMAGE_PATH_RE.test(parsed.pathname);
+      && IGDB_IMAGE_PATH_RE.test(parsed.pathname)
+      && !parsed.pathname.includes('//')
+      && !parsed.pathname.split('/').includes('..');
   } catch {
     return false;
   }

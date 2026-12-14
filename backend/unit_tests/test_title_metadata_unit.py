@@ -141,6 +141,88 @@ class TitleMetadataUnitTests(unittest.TestCase):
         self.assertEqual(str(ctx.exception), 'external_rate_limited')
         self.assertNotIn('SECRET', str(ctx.exception))
 
+        # R4: cooldown de 429 bloqueia tempestade imediata sem bater de novo na rede
+        with patch.dict(os.environ, {'IGDB_CLIENT_ID': 'SECRET_ID_123', 'IGDB_CLIENT_SECRET': 'SECRET_PW_456'}):
+            with self.assertRaises(catalog.CatalogError) as ctx2:
+                catalog.fetch_igdb_metadata(external_id='100', request=lambda *a: self.fail('nao deveria chamar rede em cooldown'))
+        self.assertEqual(str(ctx2.exception), 'external_rate_limited')
+
+    def test_search_rejects_weak_single_token_match_and_uses_or_platforms(self):
+        queries = []
+
+        def fake_request(method, url, headers, data):
+            if 'oauth2' in url:
+                return 200, {'access_token': 'tok', 'expires_in': 3600}, {}
+            queries.append(data.decode('utf-8'))
+            if b'Minha Aventura' in data:
+                return 200, [
+                    {'id': 1, 'name': 'Lord of the Kings', 'platforms': [167]},
+                    {'id': 2, 'name': 'Kings', 'platforms': [48]},
+                ], {}
+            return 200, [
+                {'id': 50, 'name': 'Astro Bot', 'platforms': [167], 'summary': 'Exclusivo PS5.'},
+            ], {}
+
+        with patch.dict(os.environ, {'IGDB_CLIENT_ID': 'id', 'IGDB_CLIENT_SECRET': 'sec'}):
+            miss = catalog.fetch_igdb_metadata(title='Minha Aventura of Kings', request=fake_request)
+            hit = catalog.fetch_igdb_metadata(title='Astro Bot', request=fake_request)
+
+        self.assertIsNone(miss)
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit['external_id'], '50')
+        self.assertEqual(hit['platform_codes'], ['PS5'])
+        # R3: busca usa [48,167] (OR) e nao (48,167) (AND)
+        self.assertTrue(all('where platforms = [48,167];' in q for q in queries))
+
+    def test_cache_by_external_id_preserves_caller_title_and_rejects_dotdot_image_path(self):
+        self.assertIsNone(catalog.validate_igdb_image_url('https://images.igdb.com/igdb/image/upload/t_x/../../evil.jpg'))
+        self.assertIsNone(catalog.validate_igdb_image_url('https://images.igdb.com/igdb/image/upload//co1.jpg'))
+
+        calls = []
+
+        def fake_request(method, url, headers, data):
+            calls.append(url)
+            if 'oauth2' in url:
+                return 200, {'access_token': 'tok', 'expires_in': 3600}, {}
+            return 200, [{'id': 77, 'name': 'Canonical Name', 'platforms': [167]}], {}
+
+        with patch.dict(os.environ, {'IGDB_CLIENT_ID': 'id', 'IGDB_CLIENT_SECRET': 'sec'}):
+            first = catalog.fetch_igdb_metadata(external_id='77', title='First Title', request=fake_request)
+            second = catalog.fetch_igdb_metadata(external_id='77', title='Second Title', request=fake_request)
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(first['title'], 'First Title')
+        self.assertEqual(first['slug'], 'first-title')
+        self.assertEqual(second['title'], 'Second Title')
+        self.assertEqual(second['slug'], 'second-title')
+
+    def test_single_flight_token_refresh_prevents_concurrent_oauth_storm(self):
+        import concurrent.futures
+        import threading
+
+        token_calls = 0
+        token_lock = threading.Lock()
+        barrier = threading.Barrier(4)
+
+        def fake_request(method, url, headers, data):
+            nonlocal token_calls
+            if 'oauth2' in url:
+                with token_lock:
+                    token_calls += 1
+                return 200, {'access_token': 'single-tok', 'expires_in': 3600}, {}
+            return 200, [{'id': 1, 'name': 'Game', 'platforms': [167]}], {}
+
+        def worker(i):
+            barrier.wait(timeout=5)
+            return catalog.fetch_igdb_metadata(external_id=str(100 + i), request=fake_request)
+
+        with patch.dict(os.environ, {'IGDB_CLIENT_ID': 'id', 'IGDB_CLIENT_SECRET': 'sec'}):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(worker, range(4)))
+
+        self.assertEqual(len(results), 4)
+        self.assertEqual(token_calls, 1)
+
 
 if __name__ == '__main__':
     unittest.main()
