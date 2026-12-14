@@ -19,7 +19,7 @@ from ..config import settings
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx, update
 from ..core.deps import Principal, require_role
-from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
+from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, too_many, unprocessable
 from ..core.permissions import ADMIN_MENUS, action_key, is_allowed, menu_key, route_menu
 from ..services import connection_config, agent_capacity, console_power, game_offerings, maintenance, session_feedback
 from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_info
@@ -348,6 +348,73 @@ def title_catalog_status(p: Principal = Depends(OPERATOR)):
                          "where action='game.title_catalog_sync' order by occurred_at desc limit 1")
     return {'last_sync_at': last['occurred_at'] if last else None,
             'complete': not last['error'] if last else None}
+
+
+@router.get('/games/title-metadata')
+def title_metadata(
+    title: str | None = Query(None, max_length=200),
+    name: str | None = Query(None, max_length=200),
+    external_id: str | None = Query(None, max_length=200),
+    source: str | None = Query(None, max_length=20),
+    platform: str | None = Query(None, max_length=20),
+    p: Principal = Depends(OPERATOR),
+):
+    clean_source = (source or 'igdb').strip().lower()
+    if clean_source != 'igdb':
+        raise unprocessable('unsupported_source', 'Preenchimento automático disponível apenas via IGDB.')
+    clean_plat = (platform or '').strip().upper()
+    if clean_plat and clean_plat not in ('PS4', 'PS5'):
+        raise unprocessable('invalid_platform', 'Plataforma deve ser PS4 ou PS5.')
+    clean_title = ' '.join((title or name or '').split())
+    clean_ext = (external_id or '').strip()
+    if not clean_ext and not clean_title:
+        raise unprocessable('validation_error', 'Informe o título ou external_id do jogo.')
+    if clean_ext and not re.fullmatch(r'\d{1,20}', clean_ext):
+        raise unprocessable('invalid_external_id', 'Identificador externo inválido para o IGDB.')
+
+    resolved_ext = clean_ext
+    if not resolved_ext and clean_title:
+        with tx() as conn:
+            row = one(
+                conn,
+                """select external_id from game_title_catalog
+                   where source='igdb' and name_folded=%s
+                   order by case when %s <> '' and %s = any(platforms) then 0
+                                 when 'PS5' = any(platforms) then 1 else 2 end, external_id
+                   limit 1""",
+                (title_catalog.fold(clean_title), clean_plat, clean_plat),
+            )
+        if row and re.fullmatch(r'\d{1,20}', str(row['external_id'])):
+            resolved_ext = str(row['external_id'])
+
+    try:
+        meta = title_catalog.fetch_igdb_metadata(
+            external_id=resolved_ext or None,
+            title=clean_title or None,
+            platform=clean_plat or None,
+        )
+    except title_catalog.CatalogError as exc:
+        code = str(exc)
+        if code == 'external_rate_limited':
+            raise too_many('Limite de consultas ao IGDB atingido. Aguarde um momento ou preencha manualmente.')
+        if code == 'credentials_missing':
+            raise AppError(503, 'credentials_missing', 'Integração com o IGDB não configurada neste ambiente.')
+        if code in ('external_rejected', 'external_invalid_response'):
+            raise AppError(502, 'external_unavailable', 'Resposta inválida ou recusada pelo IGDB. Preencha manualmente.')
+        if code in ('invalid_external_id', 'invalid_title'):
+            raise unprocessable('validation_error', 'Parâmetros inválidos para consulta no IGDB.')
+        raise AppError(503, 'external_unavailable', 'Não foi possível consultar o IGDB agora. Tente novamente ou preencha manualmente.')
+
+    if not meta:
+        return {'found': False, 'source': 'igdb', 'title': clean_title}
+
+    with tx() as conn:
+        meta['slug'] = title_catalog.unique_game_slug(
+            conn,
+            meta.get('title') or meta.get('igdb_name') or clean_title,
+            fallback=f"jogo-{meta['external_id']}",
+        )
+    return meta
 
 
 @router.get('/games')
