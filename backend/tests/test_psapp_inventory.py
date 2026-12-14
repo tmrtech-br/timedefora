@@ -38,6 +38,33 @@ def read(w, **kw):
     return service.games(w['p'], w['account']['id'], w['console']['id'], **kw)
 
 
+def test_card324_first_assignment_waits_for_detection_and_inventory(inventory_world):
+    from app.services import game_offerings
+    w = inventory_world
+    cid, gid = w['console']['id'], w['game']['id']
+    with tx() as conn:
+        conn.execute('delete from game_launch_scripts where console_id=%s', (cid,))
+        conn.execute('delete from console_game_assignments where console_id=%s', (cid,))
+        conn.execute("update console_connection_configs set method='remote_play_native', network_route='internet_psn' where console_id=%s", (cid,))
+    read(w)
+    api, _ = admin_api('card324_admin')
+    result = api.post('/admin/assignments', json={'console_id': str(cid), 'game_id': str(gid),
+        'starts_at': timeutil.now().isoformat(), 'ends_at': (timeutil.now()+timedelta(hours=2)).isoformat()})
+    assert result.status_code == 201, result.text
+    assert api.get(f'/admin/consoles/{cid}/launch-scripts').json()['games'][0]['game_id'] == str(gid)
+    with tx() as conn:
+        def offered():
+            return one(conn, f'''select {game_offerings.recognized_sql()} offered
+                from console_game_assignments a where a.id=%s''', (result.json()['id'],))['offered']
+        assert not offered()
+        insert(conn, 'game_launch_scripts', {'console_id': cid, 'game_id': gid, 'title_id': 'PPSA12345'})
+        assert not offered()
+        conn.execute('update game_launch_scripts set detection_approved_at=%s where console_id=%s', (timeutil.now(), cid))
+        assert offered()
+        conn.execute('update psapp_links set revision=revision+1 where psn_account_id=%s', (w['account']['id'],))
+        assert not offered()
+
+
 @pytest.mark.parametrize('payload,outcome', [({'result': 'success', 'codes': []}, 'success'),
     ({'result': 'unavailable', 'codes': []}, 'unavailable'), ({'result': 'invalid', 'codes': []}, 'invalid'),
     ({'result': 'success', 'codes': ['secret']}, 'invalid')])

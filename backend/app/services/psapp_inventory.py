@@ -173,15 +173,19 @@ def games(p, account_id, console_id, *, refresh=False, owner_scope=False):
 
 
 def _console_context(conn, console_id):
-    return one(conn, '''select s.psn_account_id from consoles c join platforms p on p.id=c.platform_id
+    return one(conn, '''select s.psn_account_id, cfg.network_route from consoles c join platforms p on p.id=c.platform_id
         left join console_connection_configs cfg on cfg.console_id=c.id
         left join ps5_console_selections s on s.id=coalesce(c.owner_ps5_selection_id,cfg.ps5_selection_id)
         and s.invalidated_at is null where c.id=%s and p.code='PS5' ''', (console_id,))
 
 
-def require_game(conn, console_id, game_id):
+def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=False):
     """No salvamento: sem rede sob a trava do console; cache vencido exige nova consulta."""
     if get_settings(conn).get('psapp_link_enabled') is not True:
+        return
+    if for_play and not one(conn, '''select 1 from console_connection_configs cfg
+        join consoles c on c.id=cfg.console_id join platforms p on p.id=c.platform_id
+        where c.id=%s and p.code='PS5' and cfg.network_route='internet_psn' ''', (console_id,)):
         return
     selected = _console_context(conn, console_id)
     if selected is None:  # PS4 permanece no fluxo atual.
@@ -192,9 +196,27 @@ def require_game(conn, console_id, game_id):
     latest = _latest(conn, context)
     if not latest or latest['result'] != 'success' or not latest['fresh']:
         raise conflict('psapp_inventory_expired', 'Atualize os jogos instalados antes de salvar.')
-    games, _ = match_catalog(latest['codes'], _catalog(conn, console_id))
+    if not latest['codes']:
+        raise conflict('psapp_game_not_installed',
+                       'Nenhum jogo instalado foi encontrado no PS5 selecionado desta conta. Atualize os jogos instalados.')
+    rows = _catalog(conn, console_id)
+    games, _ = match_catalog(latest['codes'], rows)
     if str(game_id) not in {str(game['id']) for game in games}:
-        raise conflict('psapp_game_unavailable', 'Jogo ausente ou com mapeamento pendente neste PS5.')
+        mapped = [row for row in rows if str(row['id']) == str(game_id)]
+        if not mapped:
+            if allow_pending and selected.get('network_route') == 'internet_psn' and latest['codes']:
+                return  # Vínculo administrativo; a oferta continua exigindo detecção local aprovada.
+            raise conflict('psapp_game_unmapped',
+                           'Código do jogo ainda não mapeado. Vincule o jogo e faça a detecção neste PS5.')
+        if not any(normalize_code(row['title_id']) in latest['codes'] for row in mapped):
+            raise conflict('psapp_game_not_installed', 'Jogo não instalado no PS5 selecionado desta conta. Atualize os jogos instalados.')
+        raise conflict('psapp_game_unmapped', 'Código do jogo ambíguo no catálogo. A equipe precisa corrigir o mapeamento.')
+    if not allow_pending and not one(conn, '''select 1 from game_launch_scripts
+        where console_id=%s and game_id=%s and title_id is not null
+        and detection_approved_at is not null and title_id=any(%s) for share''',
+        (console_id, game_id, latest['codes'])):
+        raise conflict('psapp_detection_pending',
+                       'Detecção pendente neste PS5. Detecte o jogo e aprove antes de liberar ao jogador.')
 
 
 def schedule_refresh(conn, account_id, console_id=None):

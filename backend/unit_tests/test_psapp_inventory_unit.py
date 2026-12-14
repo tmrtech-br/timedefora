@@ -137,3 +137,50 @@ def test_offline_transport_is_persisted_as_unavailable():
     s, _ = harness()
     s['flow']._transport.side_effect = RuntimeError('secret')
     assert s['_read'](Mock(), 'a', 'c')['result'] == 'unavailable'
+
+
+def assignment_harness(rows, codes):
+    s = service()
+    s['get_settings'] = lambda c: {'psapp_link_enabled': True}
+    s['_console_context'] = lambda *a: {'psn_account_id': 'account', 'network_route': 'internet_psn'}
+    s['_context'] = lambda *a, **kw: {}
+    s['_latest'] = lambda *a: {'result': 'success', 'fresh': True, 'codes': codes}
+    s['_catalog'] = lambda *a: rows
+    s['one'] = lambda *a: None
+    return s
+
+
+def test_first_assignment_can_wait_for_detection_but_cannot_play():
+    s = assignment_harness([], ['PPSA12345'])
+    s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game')
+    assert exc.value.code == 'psapp_game_unmapped'
+
+
+def test_known_game_absent_from_inventory_cannot_be_linked_even_as_pending():
+    s = assignment_harness([{'id': 'game', 'title': 'Game', 'title_id': 'PPSA12345'}], [])
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+    assert exc.value.code == 'psapp_game_not_installed'
+
+
+def test_installed_mapping_still_needs_local_detection_to_play():
+    s = assignment_harness([{'id': 'game', 'title': 'Game', 'title_id': 'PPSA12345'}], ['PPSA12345'])
+    s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game')
+    assert exc.value.code == 'psapp_detection_pending'
+    s['one'] = lambda *a: {'approved': True}
+    s['require_game'](Mock(), 'console', 'game')
+
+
+def test_pending_assignment_does_not_relax_lan_or_ps4():
+    s = assignment_harness([], ['PPSA12345'])
+    s['_console_context'] = lambda *a: {'psn_account_id': 'account', 'network_route': 'lan'}
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+    assert exc.value.code == 'psapp_game_unmapped'
+    s['_console_context'] = lambda *a: None
+    s['_latest'] = Mock(side_effect=AssertionError('PS4 não consulta inventário'))
+    s['require_game'](Mock(), 'console', 'game', allow_pending=True)

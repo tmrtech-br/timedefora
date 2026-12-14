@@ -146,7 +146,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   const [linkError, setLinkError] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
-  const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
+  const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string; detection_approved: boolean }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
   const { run, msg, busy } = useAction();
   useEffect(() => { setLinkError(null); }, [c.id]);
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
@@ -154,6 +154,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
     me.permission_overrides?.['action:DELETE:/admin/assignments/{aid}'] !== false;
   const validWindow = window.starts_at.length === 16 && window.ends_at.length === 16 && window.starts_at < window.ends_at;
   return <ConsoleSection group={group} title="Vínculo de jogos" summary={assignments.data?.length ? `${assignments.data.length} vínculo(s)` : 'Sem vínculos'}>
+    {c.platform_code === 'PS5' && <Alert inline kind="info">1. Vincule o jogo. 2. Em Detectar jogo no console, detecte e aprove o reconhecimento.
+      3. Libere o console. Aguardando detecção: o vínculo não libera reservas; pela PSN, o jogo também precisa constar no inventário recente.</Alert>}
     {confirmDialog}
     {msg}
     <form key={formKey} className="stack" onSubmit={async (e) => {
@@ -168,7 +170,9 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
         setFormKey((k) => k + 1);
         void assignments.reload();
         onChange();
-        void run(async () => {}, 'Jogo vinculado.');
+        void run(async () => {}, c.platform_code === 'PS5'
+          ? 'Jogo vinculado. Confira a detecção e a aprovação em Detectar jogo no console antes de liberar ao jogador.'
+          : 'Jogo vinculado.');
       } catch (error) {
         setLinkError(formatAssignmentError(error));
       } finally {
@@ -186,7 +190,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       {linkError && <Alert inline kind="error">{linkError}</Alert>}
     </form>
     <DataTable rows={assignments.data} error={assignments.error?.message ?? games.error?.message} empty="Nenhum vínculo na agenda."
-      cols={[[ 'Jogo', (r) => r.game_title ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
+      cols={[[ 'Jogo', (r) => <>{r.game_title}{c.platform_code === 'PS5' && <small className="muted"> · {r.detection_approved ? 'Detecção aprovada' : 'Aguardando detecção'}</small>}</> ], ['Início', (r) => dateTime(r.starts_at)], ['Fim', (r) => dateTime(r.ends_at)],
         ['Ações', (r) => canDelete && <button type="button" className="btn sm danger" disabled={busy || linking}
           aria-label={`Excluir vínculo de ${r.game_title} no console ${c.name}`} onClick={async () => {
             if (!await confirm({ title: 'Excluir vínculo de jogo', danger: true, confirm: 'Excluir vínculo',
@@ -617,6 +621,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       </ConsoleSection>
 
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
+        {c.platform_code === 'PS5' && <p className="small muted">1. Vincule o jogo em Vínculo de jogos. 2. Detecte e aprove cada jogo abaixo.
+          3. Libere o console; jogos aguardando detecção continuam indisponíveis ao jogador.</p>}
         <p className="small muted" style={{ margin: 0 }}>O sistema abre cada jogo vinculado pelo menu do console e só libera o jogador quando o próprio console
           confirma o código do jogo (presença PSN ou rede local). O print do reconhecimento fica salvo para conferência.</p>
         <LaunchScripts base={`/admin/consoles/${c.id}`} onChange={onChange} />
