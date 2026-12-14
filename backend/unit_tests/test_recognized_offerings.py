@@ -65,17 +65,6 @@ class Database:
             alter table consoles add column network_tested_at text;
             alter table consoles add column network_download_mbps real;
             alter table consoles add column network_upload_mbps real;
-            alter table consoles add column owner_ps5_selection_id text;
-            alter table consoles add column physical_device_id text;
-            alter table console_connection_configs add column network_route text;
-            alter table console_connection_configs add column ps5_selection_id text;
-            create table ps5_console_selections (id text, psn_account_id text, revision int,
-                invalidated_at text, console_id text, physical_device_id text, owner_user_id text);
-            create table psapp_links (psn_account_id text, revision int, confirmed_account_id text,
-                state text, cleanup_pending bool);
-            create table psn_accounts (id text, status text, agent_action text, account_id text);
-            create table psapp_inventory_snapshots (id text, console_id text, psn_account_id text,
-                selection_id text, selection_revision int, link_revision int, result text, captured_at text, codes text);
         ''')
 
     def execute(self, sql, params=()):
@@ -94,9 +83,29 @@ class Database:
         return self.db.execute(sql.replace('%s', '?'), params)
 
 
+class InventoryDatabase(Database):
+    """Schema PS5 exclusivo desta suíte; Database também atende outros fixtures."""
+
+    def __init__(self):
+        super().__init__()
+        self.db.executescript('''
+            alter table consoles add column owner_ps5_selection_id text;
+            alter table consoles add column physical_device_id text;
+            alter table console_connection_configs add column network_route text;
+            alter table console_connection_configs add column ps5_selection_id text;
+            create table ps5_console_selections (id text, psn_account_id text, revision int,
+                invalidated_at text, console_id text, physical_device_id text, owner_user_id text);
+            create table psapp_links (psn_account_id text, revision int, confirmed_account_id text,
+                state text, cleanup_pending bool);
+            create table psn_accounts (id text, status text, agent_action text, account_id text);
+            create table psapp_inventory_snapshots (id text, console_id text, psn_account_id text,
+                selection_id text, selection_revision int, link_revision int, result text, captured_at text, codes text);
+        ''')
+
+
 @pytest.fixture
 def inventory():
-    db = Database()
+    db = InventoryDatabase()
     ns = {'timeutil': SimpleNamespace(now=lambda: NOW, local=lambda dt: dt.astimezone(ZoneInfo('America/Fortaleza'))),
           'disabled_platforms': lambda conn: [], 'owner_terms': owner_terms,
           'psapp_flow': SimpleNamespace(console_link_ready=lambda conn, console_id: True)}
