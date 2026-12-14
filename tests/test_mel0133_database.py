@@ -47,7 +47,10 @@ class Database(unittest.TestCase):
                     user_id uuid references users,console_id uuid references consoles,status text,
                     contract_starts_at timestamptz,contract_ends_at timestamptz,console_video_generation int);
                 create table console_preparations(reservation_id uuid primary key,console_id uuid,status text);
-                create table global_settings(key text primary key,value jsonb)''')
+                create table global_settings(key text primary key,value jsonb);
+                create table audit_logs(id bigint generated always as identity primary key,
+                    source text,action text,table_name text,record_id text,actor_user_id uuid,
+                    details jsonb not null default '{}'::jsonb)''')
             c.execute('''do $$ begin
                 if not exists(select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
                 if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated nologin; end if;
@@ -88,8 +91,17 @@ class Database(unittest.TestCase):
                 with self.connect() as c:
                     c.execute("insert into global_settings values ('spectator_requires_screen_guard','false')")
                     c.execute("update global_settings set value='false' where key='screen_guard_enabled'")
-                    # Prove the PS5 fixture works with both guards disabled first.
-                    authority.eligible(c, self.viewer, self.queue)
+                    # Unguarded PS5 needs the player's current explicit consent.
+                    row, _ = authority.eligible(c, self.viewer, self.queue)
+                    self.assertFalse(row['broadcast_allowed'])
+                    with self.assertRaises(Denied):
+                        authority.issue(c, self.viewer, self.queue)
+                    c.execute('''insert into audit_logs(source,action,table_name,record_id,actor_user_id,details)
+                        values('app','spectator.preference','reservations',%s,%s,
+                            '{"allowed":true,"consent_version":"2:unguarded"}'::jsonb)''',
+                        (str(self.playing), self.player))
+                    row, _ = authority.eligible(c, self.viewer, self.queue)
+                    self.assertTrue(row['broadcast_allowed'])
                     alias = uuid4()
                     c.execute('''insert into consoles values (%s,%s,
                         (select id from platforms where code='PS4'))''', (alias, self.device))
