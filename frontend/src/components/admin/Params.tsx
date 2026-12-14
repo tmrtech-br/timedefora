@@ -2,7 +2,9 @@
 import { useMemo, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { put } from '@/lib/api';
+import SpectatorSettings, { type SpectatorConsole } from './SpectatorSettings';
+import { useAuth } from '@/lib/auth';
+import { ApiError, put } from '@/lib/api';
 import { invalidateFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
@@ -21,7 +23,6 @@ const TOGGLES: { key: string; title: string; desc: string; invert?: boolean }[] 
   { key: 'keyboard_mouse_enabled', title: 'Jogar com teclado e mouse', desc: 'Desligado: só é possível jogar com controle.' },
   { key: 'controls_menu_enabled', title: 'Menu Teclado e mouse', desc: 'Exibe o menu do jogador e permite personalizar o mapeamento de teclas e mouse.' },
   { key: 'public_streams_enabled', title: 'Transmissões ao vivo (Assistir ao vivo)', desc: 'Mostra/oculta os links para Twitch/Kick nas páginas dos jogos e na home.' },
-  { key: 'spectator_mode_enabled', title: 'Modo Espectador', desc: 'Somente superadministradores alteram esta flag e a lista de consoles. Preferência marcada por padrão. Exige proteção de tela ligada; vídeo privado bloqueado até validação e revisão independente.' },
   { key: 'support_tickets_enabled', title: 'Abertura de chamados no suporte', desc: 'Desligado: novos chamados bloqueados; respostas em chamados abertos continuam.' },
   { key: 'card_payments_enabled', title: 'Pagamento com cartão', desc: 'Desligado (padrão): o cliente paga só com Pix (estorno sem custo). Ligado: mostra "Pagar com cartão" no checkout; estornos de cartão seguem regras e verificações adicionais.' },
   { key: 'psapp_link_enabled', title: 'Vínculo do PlayStation App', desc: 'Ligado: PS5 só recebe reservas com o PlayStation App vinculado, e a tela de contas PSN mostra o passo a passo. Desligado (padrão): a exigência e o passo a passo ficam ocultos.' },
@@ -118,7 +119,10 @@ const linkWarning = (n: number, reservations: number) => (n
 export default function Params() {
   const s = useApi<S>('/admin/settings');
   const plats = useApi<Platform[]>('/admin/platforms').data;
-  const consoles = useApi<{ id: string; platform_code: string }[]>('/admin/consoles').data;
+  const consoleList = useApi<SpectatorConsole[]>('/admin/consoles');
+  const consoles = consoleList.data;
+  const { me } = useAuth();
+  const isSuper = !!me?.roles.includes('superadmin');
   const { run, msg, busy } = useAction();
   const [pending, setPending] = useState<Pending | null>(null);
   const [reason, setReason] = useState('');
@@ -126,10 +130,10 @@ export default function Params() {
   const [pausedReason, setPausedReason] = useState<string | null>(null);
   // Filtros e seções recolhíveis (preferência do navegador; no máximo uma aberta por vez).
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState<'all' | 'platforms' | 'features' | 'games' | 'power' | 'rules' | 'advanced'>('all');
+  const [kind, setKind] = useState<'all' | 'platforms' | 'features' | 'games' | 'power' | 'rules' | 'advanced' | 'spectator'>('all');
   const [adv, setAdv] = useState<Record<string, string>>({});
   const [state, setState] = useState<'all' | 'on' | 'off'>('all');
-  const ALL_CLOSED: Record<string, boolean> = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true };
+  const ALL_CLOSED: Record<string, boolean> = { platforms: true, features: true, games: true, power: true, rules: true, advanced: true, spectator: true };
   function normalizeClosed(raw: unknown): Record<string, boolean> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ALL_CLOSED;
     const obj = raw as Record<string, unknown>;
@@ -162,10 +166,13 @@ export default function Params() {
   }, [plats]);
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
-  function ask(key: string, value: unknown, label: string) { setReason(''); setPending({ key, value, label }); }
+  function ask(key: string, value: unknown, label: string) { if ((key.startsWith('spectator_') || key === 'screen_guard_enabled') && !isSuper) return; setReason(''); setPending({ key, value, label }); }
   async function confirm() {
     if (!pending) return;
-    const ok = await run(async () => { await put(`/admin/settings/${pending.key}`, { value: pending.value, reason }); s.reload(); void invalidateFeatures(); return true; }, 'Parâmetro salvo.');
+    const ok = await run(async () => { try { await put(`/admin/settings/${pending.key}`, { value: pending.value, reason }); } catch (e) {
+      if (e instanceof ApiError && e.code === 'console_busy') throw new Error('Há sessões ou preparos em andamento; tente quando terminarem.');
+      throw e;
+    } await s.reload(); void invalidateFeatures(); return true; }, 'Parâmetro salvo.');
     if (ok) setPending(null);
   }
   const togglePlatforms = (codes: string[], turnOn: boolean, label: string) => {
@@ -177,13 +184,13 @@ export default function Params() {
   return (
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Parâmetros do sistema" subtitle="Ligue e desligue funções. Cada alteração vale na hora, é aplicada no servidor e fica registrada na auditoria." />
-      {msg}
+      {!pending && msg}
 
       <section className="card params-filters" aria-label="Filtrar parâmetros">
         <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => setQ(e.target.value.slice(0, 60))} /></label>
         <label className="field">Tipo<select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
           <option value="all">Todos</option><option value="platforms">Plataformas e consoles</option><option value="features">Funções</option><option value="games">Jogos e proprietários</option>
-          <option value="power">Console: ligar e hibernar</option><option value="rules">Regras de agenda e limites</option><option value="advanced">Avançado</option></select></label>
+          <option value="spectator">Modo Espectador</option><option value="power">Console: ligar e hibernar</option><option value="rules">Regras de agenda e limites</option><option value="advanced">Avançado</option></select></label>
         <label className="field">Situação<select value={state} onChange={(e) => setState(e.target.value as typeof state)}>
           <option value="all">Todos</option><option value="on">Ativados</option><option value="off">Desativados</option></select></label>
         <div className="params-filters-actions">
@@ -210,7 +217,8 @@ export default function Params() {
           <button type="button" className="params-section-head" aria-expanded={!isClosed(id)} onClick={() => toggleSection(id)}>
             <h2>{title}</h2><span className="pill">{count}</span><span className="params-chevron" aria-hidden>{isClosed(id) ? '▸' : '▾'}</span>
           </button>);
-        const nothing = !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
+        const spectatorCount = textOk('Modo Espectador', 'consoles PS5 liberados limite proteção de tela', ...(consoles ?? []).filter((c) => c.platform_code === 'PS5').map((c) => c.name || c.code)) && stateOk(v.spectator_mode_enabled === true) ? 5 : 0;
+        const nothing = !show('spectator', spectatorCount) && !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
           && !show('games', gameToggles.length) && !show('advanced', advanced.length);
         return <div className="parameter-cards">
           {nothing && <section className="card"><p className="muted" style={{ margin: 0 }}>Nenhum parâmetro encontrado com esses filtros.</p></section>}
@@ -260,6 +268,10 @@ export default function Params() {
                   </div>);
               })}
             </div>}
+          </section>}
+
+          {show('spectator', spectatorCount) && <section className="card stack">{head('spectator', 'Modo Espectador', spectatorCount)}
+            {!isClosed('spectator') && <SpectatorSettings key={JSON.stringify(v)} values={v} consoles={consoles} error={consoleList.error?.message} editable={isSuper} busy={busy} ask={ask} />}
           </section>}
 
           {show('games', gameToggles.length) && <section className="card stack">{head('games', 'Jogos e proprietários', gameToggles.length)}
@@ -352,6 +364,7 @@ export default function Params() {
       {pending && (
         <Modal title="Confirmar alteração" onClose={() => setPending(null)}>
           <div className="stack">
+            {msg}
             <Alert inline kind="warn">{pending.label}</Alert>
             <Field label="Motivo (registrado na auditoria)" hint="Opcional, mas recomendado."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
             <div className="row"><button className="btn primary" disabled={busy} onClick={confirm}>Confirmar</button><button className="btn" onClick={() => setPending(null)}>Cancelar</button></div>
