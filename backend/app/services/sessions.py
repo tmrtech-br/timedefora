@@ -43,7 +43,8 @@ def prepare_session(conn, r: dict) -> dict:
     require_console_link(conn, r['console_id'], existing_session=s is not None)
     if s is None:
         from .psapp_inventory import require_game
-        require_game(conn, r['console_id'], r['game_id'], for_play=True)
+        # Reserva já paga: sem lista recente, vale o último inventário com sucesso deste PS5/conta/vínculo.
+        require_game(conn, r['console_id'], r['game_id'], for_play=True, allow_stale=True)
     from .ps5_psn import require_room_admission
     ref = console_ref(conn, r['console_id'])
     require_room_admission(conn, ref, s['id'] if s else None)
@@ -115,7 +116,7 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         raise AppError(422, 'validation_error', 'Escolha teclado e mouse ou controle.')
     n = timeutil.now()
     with tx() as conn:
-        r0 = conn.execute('''select r.user_id, r.starts_at, r.ends_at, r.status, p.status p_status from reservations r
+        r0 = conn.execute('''select r.user_id, r.console_id, r.starts_at, r.ends_at, r.status, p.status p_status from reservations r
                              left join console_preparations p on p.reservation_id=r.id where r.id=%s''', (reservation_id,)).fetchone()
         if r0 and str(r0['user_id']) == user.user_id:
             from .spectator_authority import revoke
@@ -133,6 +134,8 @@ def join(user, reservation_id, input_device: str, ip: str, ua: str) -> dict:
         if state == 'failed':
             raise AppError(409, 'console_unavailable', 'O console não ficou pronto por um problema técnico. Seu tempo não foi '
                            'consumido: a equipe foi avisada e vai remarcar ou reembolsar sua reserva.')
+        from .psapp_inventory import ensure_fresh_background
+        ensure_fresh_background(r0['console_id'])   # sem esperar I/O no join; o preparo usa o último sucesso
     with tx() as conn:
         if input_device == 'keyboard_mouse':
             require_enabled(conn, 'keyboard_mouse_enabled', 'Jogar com teclado e mouse está desativado no momento. Use um controle.')

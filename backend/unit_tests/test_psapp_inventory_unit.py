@@ -13,7 +13,8 @@ def service():
     ns = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'app/core/errors.py'))
     tree = ast.parse((Path(__file__).resolve().parents[1] / 'app/services/psapp_inventory.py').read_text(encoding='utf-8'))
     tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
-    ns.update(re=re, timedelta=timedelta, TTL=300, COOLDOWN=30)
+    import logging
+    ns.update(re=re, timedelta=timedelta, TTL=300, COOLDOWN=30, log=logging.getLogger('psapp_inventory_test'))
     exec(compile(tree, 'psapp_inventory.py', 'exec'), ns)
     return ns
 
@@ -150,12 +151,56 @@ def assignment_harness(rows, codes):
     return s
 
 
-def test_first_assignment_can_wait_for_detection_but_cannot_play():
+def test_card328_game_without_code_cannot_be_linked_even_as_pending():
+    # Antes do #328 qualquer jogo era vinculável com inventário não vazio (GTA VI sem estar instalado).
     s = assignment_harness([], ['PPSA12345'])
-    s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+    for pending in (True, False):
+        with pytest.raises(s['AppError']) as exc:
+            s['require_game'](Mock(), 'console', 'game', allow_pending=pending)
+        assert exc.value.code == 'psapp_game_unmapped'
+    s = assignment_harness([{'id': 'other', 'title': 'Other', 'title_id': 'PPSA99999'}], ['PPSA12345'])
     with pytest.raises(s['AppError']) as exc:
-        s['require_game'](Mock(), 'console', 'game')
+        s['require_game'](Mock(), 'console', 'game', allow_pending=True)
     assert exc.value.code == 'psapp_game_unmapped'
+
+
+def test_card328_stale_inventory_only_for_paid_preparation():
+    s = assignment_harness([{'id': 'game', 'title': 'Game', 'title_id': 'PPSA12345', 'status': 'published'}], ['PPSA12345'])
+    s['_latest'] = lambda *a: {'result': 'unavailable', 'fresh': True, 'codes': []}
+    s['_latest_success'] = lambda *a: {'result': 'success', 'fresh': False, 'codes': ['PPSA12345']}
+    s['one'] = lambda *a: {'approved': True}
+    s['require_game'](Mock(), 'console', 'game', allow_stale=True)
+    with pytest.raises(s['AppError']) as exc:   # Sony falhou: mensagem própria, não "expirou"
+        s['require_game'](Mock(), 'console', 'game')
+    assert exc.value.code == 'psapp_inventory_unavailable'
+    s['_latest_success'] = lambda *a: None   # sem sucesso dentro do teto de idade
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game', allow_stale=True)
+    assert exc.value.code == 'psapp_inventory_unavailable'
+    s['_latest'] = lambda *a: None
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game', allow_stale=True)
+    assert exc.value.code == 'psapp_inventory_expired'
+
+
+def test_card328_failure_kind_has_class_and_status_but_no_message():
+    s = service()
+    class Boom(Exception):
+        status_code = 503
+    assert s['failure_kind'](Boom('token=secret duid=abc')) == 'Boom:503'
+    assert s['failure_kind'](RuntimeError('secret')) == 'RuntimeError'
+    class Failed(Exception):
+        status = 502   # AppError expõe .status
+    assert s['failure_kind'](Failed('token=secret')) == 'Failed:502'
+
+
+def test_card328_draft_games_are_linkable_and_flag_detection():
+    s = service()
+    rows = [{'id': 'd', 'title': 'FIFA 27', 'title_id': 'PPSA11111', 'status': 'draft', 'detected': False},
+            {'id': 'a', 'title': 'Archived', 'title_id': 'PPSA22222', 'status': 'archived'}]
+    games, pending = s['match_catalog'](['PPSA11111', 'PPSA22222'], rows)
+    assert games == [{'id': 'd', 'title': 'FIFA 27', 'status': 'draft', 'detected': False}]
+    assert pending == [{'code': 'PPSA22222', 'reason': 'unpublished'}]
 
 
 def test_known_game_absent_from_inventory_cannot_be_linked_even_as_pending():
@@ -184,3 +229,12 @@ def test_pending_assignment_does_not_relax_lan_or_ps4():
     s['_console_context'] = lambda *a: None
     s['_latest'] = Mock(side_effect=AssertionError('PS4 não consulta inventário'))
     s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+
+
+def test_card328_draft_game_cannot_be_released_to_player_but_can_be_linked():
+    s = assignment_harness([{'id': 'game', 'title': 'Game', 'title_id': 'PPSA12345', 'status': 'draft'}], ['PPSA12345'])
+    s['require_game'](Mock(), 'console', 'game', allow_pending=True)
+    s['one'] = lambda *a: {'approved': True}
+    with pytest.raises(s['AppError']) as exc:
+        s['require_game'](Mock(), 'console', 'game', for_play=True)
+    assert exc.value.code == 'psapp_game_unpublished'

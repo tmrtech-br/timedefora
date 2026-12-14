@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
-import { Alert } from '@/components/ui';
+import { PackagePlus, RefreshCw } from 'lucide-react';
+import { Alert, Field, Modal } from '@/components/ui';
+import TitleCombobox from '@/components/TitleCombobox';
 import { post } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
@@ -9,55 +10,150 @@ import { useAction } from '@/components/admin/common';
 export type Inventory = {
   result: 'success' | 'empty' | 'unavailable' | 'invalid' | 'incomplete' | string;
   captured_at?: string; expires_at?: string; refresh_after?: string; psn_account_id?: string;
-  games: { id: string; title: string }[];
+  games: { id: string; title: string; status?: string; detected?: boolean }[];
   pending: { code: string; reason: 'unknown' | 'ambiguous' | 'unpublished' | string }[];
 };
+export type Scope = 'admin' | 'owner';
 
 const REASON: Record<string, string> = {
-  unknown: 'sem jogo correspondente no catálogo', ambiguous: 'mais de um jogo possível', unpublished: 'jogo ainda não publicado',
+  unknown: 'sem cadastro no sistema', ambiguous: 'mais de um jogo possível', unpublished: 'jogo ainda não publicado',
 };
 
+/** A lista de jogos vale 5 minutos; depois disso o vínculo e a reserva exigem atualizar. */
+export function inventoryExpired(inv: Inventory | null | undefined, now = Date.now()): boolean {
+  return Boolean(inv) && (inv as Inventory).result === 'success' && Boolean((inv as Inventory).expires_at) && Date.parse((inv as Inventory).expires_at as string) <= now;
+}
+
 /** Texto simples por resultado: vazio, indisponível e inválido nunca liberam o catálogo. */
-export function inventoryNotice(inv: Inventory): string | null {
+export function inventoryNotice(inv: Inventory, now = Date.now()): string | null {
+  if (inventoryExpired(inv, now)) return 'A lista de jogos expirou. Atualize a lista.';
   switch (inv.result) {
     case 'success': return inv.games.length === 0 ? 'Nenhum dos jogos instalados neste PS5 está no catálogo ainda.' : null;
     case 'empty': return 'Nenhum jogo instalado foi encontrado neste PS5.';
-    case 'unavailable': return 'Não foi possível consultar os jogos instalados agora. Tente atualizar em instantes.';
+    case 'unavailable': return 'A Sony não respondeu agora, então não foi possível consultar os jogos instalados. Tente atualizar em instantes.';
     case 'invalid': return 'A resposta do console veio incompleta. Tente atualizar em instantes.';
     case 'incomplete': return 'Vincule a conta PlayStation e selecione o PS5 para listar os jogos instalados.';
     default: return 'Não foi possível confirmar os jogos instalados.';
   }
 }
 
-/** Painel "Jogos instalados neste PS5": estado da lista, pendências e botão de atualizar com espera. */
-export default function InstalledGames({ inventory, consoleId, onRefreshed }: {
-  inventory: Inventory; consoleId: string; onRefreshed: () => Promise<void> | void;
+/** Estado do vínculo no admin: sem lista válida (erro, expirada, vazia) nada é selecionável; 404 = recurso desligado. */
+export function linkState(accountId: string | null, data: Inventory | null | undefined, error: unknown, now = Date.now()) {
+  const failed = Boolean(accountId && !data && error && (error as { status?: number }).status !== 404);
+  const restricted = Boolean(accountId && (data || failed));
+  const expired = restricted && inventoryExpired(data, now);
+  const installed = restricted && data?.result === 'success' && !expired ? data.games : [];
+  return { restricted, failed, expired, installed };
+}
+
+/** Instalados sem cadastro (podem ser cadastrados) separados dos que dependem da equipe. */
+export function splitPending(inv: Inventory) {
+  return {
+    unregistered: inv.pending.filter((p) => p.reason === 'unknown'),
+    waiting: inv.pending.filter((p) => p.reason !== 'unknown'),
+  };
+}
+
+export function refreshPath(scope: Scope, accountId: string, consoleId: string) {
+  return `/${scope}/psn-accounts/${accountId}/games/refresh?console_id=${consoleId}`;
+}
+
+/** Admin cadastra direto (jogo novo ou existente); proprietário sugere um rascunho para a equipe revisar. */
+export function registerRequest(scope: Scope, accountId: string, consoleId: string, code: string,
+  form: { title: string; cover_url: string; game_id: string }) {
+  if (scope === 'admin') {
+    return { path: `/admin/psn-accounts/${accountId}/games/register?console_id=${consoleId}`,
+      body: form.game_id ? { code, game_id: form.game_id } : { code, title: form.title.trim(), cover_url: form.cover_url.trim() || null } };
+  }
+  return { path: `/owner/consoles/${consoleId}/game-drafts`,
+    body: { title: form.title.trim(), cover_url: form.cover_url.trim() || null, installed_code: code } };
+}
+
+function RegisterGame({ scope, accountId, consoleId, code, existing, onClose, onDone }: {
+  scope: Scope; accountId: string; consoleId: string; code: string; existing: { id: string; title: string }[];
+  onClose: () => void; onDone: () => Promise<void> | void;
+}) {
+  const { busy, msg, run } = useAction();
+  const [form, setForm] = useState({ title: '', cover_url: '', game_id: '' });
+  const admin = scope === 'admin';
+  const valid = form.game_id !== '' || form.title.trim().length >= 2;
+  return <Modal title={admin ? 'Cadastrar jogo instalado' : 'Sugerir jogo instalado'} onClose={onClose} allowEscape>
+    <form className="stack" onSubmit={(e) => {
+      e.preventDefault();
+      const { path, body } = registerRequest(scope, accountId, consoleId, code, form);
+      void run(async () => { await post(path, body); await onDone(); onClose(); },
+        admin ? 'Jogo cadastrado. Agora vincule e detecte.' : 'Jogo enviado para a equipe revisar.');
+    }}>
+      {msg}
+      <p className="small muted" style={{ margin: 0 }}>Código instalado no PS5: <strong>{code}</strong>. {admin
+        ? 'O jogo entra como rascunho; depois do vínculo, detecte e publique.'
+        : 'A equipe confere o jogo; só fica disponível para reserva depois de publicado e detectado.'}</p>
+      {admin && existing.length > 0 && <Field label="Usar jogo já cadastrado (opcional)">
+        <select value={form.game_id} onChange={(e) => setForm({ ...form, game_id: e.target.value })}>
+          <option value="">Cadastrar um jogo novo</option>{existing.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+        </select></Field>}
+      {form.game_id === '' && <>
+        <Field label="Nome do jogo" required><TitleCombobox required maxLength={120} value={form.title}
+          onChange={(title) => setForm({ ...form, title })} /></Field>
+        <Field label="Capa (URL da imagem, opcional)"><input type="url" maxLength={500} value={form.cover_url}
+          onChange={(e) => setForm({ ...form, cover_url: e.target.value })} placeholder="https://" /></Field>
+      </>}
+      <div className="row"><button className="btn primary" disabled={busy || !valid}>{admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>
+        <button type="button" className="btn" onClick={onClose}>Cancelar</button></div>
+    </form>
+  </Modal>;
+}
+
+/** Painel "Jogos instalados neste PS5" (admin e proprietário): lista com data/hora, expiração, sem cadastro e atualizar com espera. */
+export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [] }: {
+  inventory: Inventory; consoleId: string; onRefreshed: () => Promise<void> | void; scope?: Scope; accountId?: string;
+  allGames?: { id: string; title: string }[];
 }) {
   const { busy, msg, run } = useAction();
   const [now, setNow] = useState(() => Date.now());
+  const [registering, setRegistering] = useState<string | null>(null);
   const after = inventory.refresh_after ? Date.parse(inventory.refresh_after) : 0;
+  const expires = inventory.expires_at ? Date.parse(inventory.expires_at) : 0;
   const wait = Math.max(0, Math.ceil((after - now) / 1000));
+  const horizon = Math.max(after, expires);
   useEffect(() => {
-    if (!after || after <= Date.now()) return;
+    if (!horizon || horizon <= Date.now()) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [after]);
-  const notice = inventoryNotice(inventory);
-  const canRefresh = Boolean(inventory.psn_account_id);
+  }, [horizon]);
+  const account = accountId ?? inventory.psn_account_id;
+  const notice = inventoryNotice(inventory, now);
+  const expired = inventoryExpired(inventory, now);
+  const { unregistered, waiting } = splitPending(inventory);
+  const admin = scope === 'admin';
   return <div className="stack installed-games" style={{ gap: 8 }}>
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
-      {canRefresh && <button type="button" className="btn sm" disabled={busy || wait > 0}
+      {account && <button type="button" className={expired ? 'btn sm primary' : 'btn sm'} disabled={busy || wait > 0}
         onClick={() => void run(async () => {
-          await post(`/owner/psn-accounts/${inventory.psn_account_id}/games/refresh?console_id=${consoleId}`, {});
+          await post(refreshPath(scope, account, consoleId), {});
           await onRefreshed();
-        }, 'Lista atualizada.')}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s` : 'Atualizar lista'}</button>}
+        }, 'Lista atualizada.')}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
+          : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</button>}
     </div>
     {msg}
-    {inventory.captured_at && <p className="small muted" style={{ margin: 0 }}>Consultado em {dateTime(inventory.captured_at)}. Mostra o que está instalado no console, não prova que a licença é da conta.</p>}
-    {notice && <Alert inline kind="info">{notice}</Alert>}
-    {inventory.pending.length > 0 && <details className="small muted">
-      <summary>{inventory.pending.length} jogo(s) instalado(s) aguardando a equipe</summary>
-      <ul style={{ margin: '4px 0 0' }}>{inventory.pending.map((p) => <li key={p.code}>{p.code} — {REASON[p.reason] ?? 'aguardando análise'}</li>)}</ul>
+    {inventory.captured_at && <p className="small muted" style={{ margin: 0 }}>Consultado em {dateTime(inventory.captured_at)}. A lista vale 5 minutos e mostra o que está instalado no console, não prova que a licença é da conta.</p>}
+    {notice && <Alert inline kind={expired ? 'warn' : 'info'}>{notice}</Alert>}
+    {!expired && inventory.games.length > 0 && <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+      {inventory.games.map((g) => <li key={g.id}>{g.title}{admin && <span className="muted"> · {g.detected ? 'detecção aprovada' : 'aguardando detecção'}</span>}</li>)}
+    </ul>}
+    {unregistered.length > 0 && <div className="stack" style={{ gap: 4 }}>
+      <strong className="small">Jogos instalados sem cadastro</strong>
+      <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{unregistered.map((p) => <li key={p.code}>
+        <code>{p.code}</code> — {REASON[p.reason]}{' '}
+        {account && !expired && <button type="button" className="btn sm" onClick={() => setRegistering(p.code)}>
+          <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
+      </li>)}</ul>
+    </div>}
+    {waiting.length > 0 && <details className="small muted">
+      <summary>{waiting.length} jogo(s) instalado(s) aguardando a equipe</summary>
+      <ul style={{ margin: '4px 0 0' }}>{waiting.map((p) => <li key={p.code}>{p.code} — {REASON[p.reason] ?? 'aguardando análise'}</li>)}</ul>
     </details>}
+    {registering && account && <RegisterGame scope={scope} accountId={account} consoleId={consoleId} code={registering}
+      existing={allGames} onClose={() => setRegistering(null)} onDone={onRefreshed} />}
   </div>;
 }

@@ -78,6 +78,8 @@ def _start_due_sessions(n) -> int:
         try:
             if preparation.ensure_now(candidate['id']) != 'ready':
                 continue
+            from .services import psapp_inventory
+            psapp_inventory.ensure_fresh_background(candidate['console_id'])   # sem esperar: o preparo usa o último sucesso
             with tx() as conn:
                 maintenance.lock(conn, shared=True)
                 conn.execute('select id from consoles where id=%s for update', (candidate['console_id'],))

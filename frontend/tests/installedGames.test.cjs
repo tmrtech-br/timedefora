@@ -19,7 +19,7 @@ function load(file, imports) {
 const { inventoryNotice } = load('components/owner/InstalledGames.tsx', {
   react: { useEffect() {}, useState: (v) => [typeof v === 'function' ? v() : v, () => {}] },
   'react/jsx-runtime': { jsx() {}, jsxs() {}, Fragment: 1 },
-  'lucide-react': {}, '@/components/ui': {}, '@/lib/api': {}, '@/lib/format': {}, '@/components/admin/common': {},
+  'lucide-react': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {}, '@/lib/api': {}, '@/lib/format': {}, '@/components/admin/common': {},
 });
 
 const inv = (result, games = []) => ({ result, games, pending: [] });

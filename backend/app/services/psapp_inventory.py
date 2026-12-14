@@ -1,6 +1,7 @@
 """MEL-0074 P4: inventário privado, fechado em falhas e vinculado à revisão."""
 import logging
 import re
+import threading
 from datetime import timedelta
 
 from ..core import security
@@ -11,6 +12,10 @@ from .settings_store import get_settings
 
 TTL = 300
 COOLDOWN = 30
+STALE_MAX_AGE = '24 hours'   # teto do último sucesso aceito no preparo de reserva já paga
+_renewing = set()
+_renewing_lock = threading.Lock()
+_renew_slots = threading.BoundedSemaphore(3)   # teto global de renovações em segundo plano por processo
 log = logging.getLogger(__name__)
 
 
@@ -48,8 +53,11 @@ def match_catalog(codes, rows):
             pending.append({'code': code, 'reason': 'ambiguous' if matches else 'unknown'})
         else:
             row = next(iter(matches.values()))
-            if row.get('status', 'published') == 'published':
-                games[str(row['id'])] = {'id': row['id'], 'title': row['title']}
+            # Rascunho (jogo recém-cadastrado) é vinculável; só a venda exige publicação.
+            if row.get('status', 'published') in ('published', 'draft'):
+                games[str(row['id'])] = {'id': row['id'], 'title': row['title'],
+                                         'status': row.get('status', 'published'),
+                                         'detected': bool(row.get('detected', True))}
             else:
                 pending.append({'code': code, 'reason': 'unpublished'})
     return sorted(games.values(), key=lambda g: (g['title'], str(g['id']))), pending
@@ -66,6 +74,12 @@ def same_context(before, after):
     keys = ('selection_id', 'selection_revision', 'link_revision', 'vault_ref', 'agent_id')
     if not after or any(before[key] != after[key] for key in keys):
         raise conflict('psapp_inventory_changed', 'O vínculo ou a seleção mudou. Consulte os jogos novamente.')
+
+
+def failure_kind(error):
+    """Tipo seguro da falha para log: classe da exceção ou status HTTP; nunca mensagem, token, duid ou corpo."""
+    status = getattr(error, 'status_code', None) or getattr(error, 'status', None)
+    return type(error).__name__ + (':' + str(status) if isinstance(status, int) else '')
 
 
 def _authorize(conn, p, account_id, owner_scope):
@@ -107,12 +121,16 @@ def _latest(conn, context):
 
 
 def _catalog(conn, console_id):
-    return all_(conn, '''select distinct g.id, g.title, g.status, s.title_id
+    """Código -> jogo. Deste console: qualquer roteiro com código (detecção pode estar pendente);
+    de outros consoles da plataforma: só jogo publicado com detecção aprovada. `detected` é deste console."""
+    return all_(conn, '''select g.id, g.title, g.status, s.title_id,
+        bool_or(s.console_id=c.id and s.detection_approved_at is not null) detected
         from game_launch_scripts s join games g on g.id=s.game_id
         join game_platforms gp on gp.game_id=g.id
         join consoles c on c.id=%s and c.platform_id=gp.platform_id
         where g.deleted_at is null and s.title_id is not null
-        and s.detection_approved_at is not null''', (console_id,))
+        and (s.console_id=c.id or (s.detection_approved_at is not null and g.status='published'))
+        group by g.id, g.title, g.status, s.title_id''', (console_id,))
 
 
 def _view(conn, context, snapshot):
@@ -144,9 +162,12 @@ def _read(conn, account_id, console_id, *, refresh=False, owner_id=None):
         target = flow._transport(conn, account_id)
         duid = security.decrypt(context['device_identity_enc'])
         result = flow._send(target, 'inventory', {'duid': duid, 'vault_ref': str(context['vault_ref'])})
-    except Exception:
+    except Exception as error:
+        log.warning('psapp_inventory_falhou etapa=agente tipo=%s', failure_kind(error))
         result = {'result': 'unavailable', 'codes': []}
     result = validate_result(result)
+    if result['result'] != 'success':
+        log.warning('psapp_inventory_resultado resultado=%s', result['result'])
     fresh = _context(conn, account_id, console_id, owner_id=owner_id, lock=True)
     same_context(context, fresh)
     if target is not None and flow._transport(conn, account_id) != target:
@@ -179,8 +200,21 @@ def _console_context(conn, console_id):
         and s.invalidated_at is null where c.id=%s and p.code='PS5' ''', (console_id,))
 
 
-def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=False):
-    """No salvamento: sem rede sob a trava do console; cache vencido exige nova consulta."""
+def _latest_success(conn, context):
+    return one(conn, '''select * from psapp_inventory_snapshots where psn_account_id=%s and console_id=%s
+        and selection_id=%s and selection_revision=%s and link_revision=%s and result='success'
+        and captured_at<=clock_timestamp() and captured_at>clock_timestamp()-interval '24 hours'
+        order by captured_at desc, id desc limit 1''',
+        (context['psn_account_id'], context['console_id'], context['selection_id'],
+         context['selection_revision'], context['link_revision']))
+
+
+def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=False, allow_stale=False):
+    """Só aceita jogo cujo código consta no inventário do PS5 selecionado.
+
+    Sem rede sob a trava do console: quem chama renova antes (`ensure_fresh`). `allow_stale` vale só para o
+    preparo de reserva já paga: se a renovação falhou, usa o último inventário com sucesso do contexto atual
+    (mesma conta, seleção e revisão do vínculo). Novas reservas e vínculos exigem a lista de até 5 min."""
     if get_settings(conn).get('psapp_link_enabled') is not True:
         return
     if for_play and not one(conn, '''select 1 from console_connection_configs cfg
@@ -194,29 +228,132 @@ def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=Fal
         raise conflict('psapp_inventory_incomplete', 'Vincule a conta e selecione o PS5.')
     context = _context(conn, selected['psn_account_id'], console_id, lock=True)
     latest = _latest(conn, context)
-    if not latest or latest['result'] != 'success' or not latest['fresh']:
-        raise conflict('psapp_inventory_expired', 'Atualize os jogos instalados antes de salvar.')
+    if allow_stale and (not latest or latest['result'] != 'success' or not latest['fresh']):
+        latest = _latest_success(conn, context) or latest
+    if latest and latest['result'] != 'success':
+        raise conflict('psapp_inventory_unavailable',
+                       'A Sony não respondeu ao consultar os jogos instalados. Tente atualizar a lista em instantes.')
+    if not latest or (not allow_stale and not latest['fresh']):
+        raise conflict('psapp_inventory_expired',
+                       'A lista de jogos expirou. Atualize a lista de jogos instalados e tente de novo.')
     if not latest['codes']:
         raise conflict('psapp_game_not_installed',
                        'Nenhum jogo instalado foi encontrado no PS5 selecionado desta conta. Atualize os jogos instalados.')
+    if allow_stale and not latest.get('fresh'):
+        log.info('psapp_inventory_usando_ultimo_sucesso')
     rows = _catalog(conn, console_id)
     games, _ = match_catalog(latest['codes'], rows)
     if str(game_id) not in {str(game['id']) for game in games}:
         mapped = [row for row in rows if str(row['id']) == str(game_id)]
         if not mapped:
-            if allow_pending and selected.get('network_route') == 'internet_psn' and latest['codes']:
-                return  # Vínculo administrativo; a oferta continua exigindo detecção local aprovada.
             raise conflict('psapp_game_unmapped',
-                           'Código do jogo ainda não mapeado. Vincule o jogo e faça a detecção neste PS5.')
+                           'Este jogo não tem código de PS5 cadastrado. Cadastre o código em "Jogos instalados sem cadastro".')
         if not any(normalize_code(row['title_id']) in latest['codes'] for row in mapped):
             raise conflict('psapp_game_not_installed', 'Jogo não instalado no PS5 selecionado desta conta. Atualize os jogos instalados.')
         raise conflict('psapp_game_unmapped', 'Código do jogo ambíguo no catálogo. A equipe precisa corrigir o mapeamento.')
+    if not allow_pending and next(g for g in games if str(g['id']) == str(game_id))['status'] != 'published':
+        raise conflict('psapp_game_unpublished', 'Jogo ainda não publicado: não pode ser liberado ao jogador.')
     if not allow_pending and not one(conn, '''select 1 from game_launch_scripts
         where console_id=%s and game_id=%s and title_id is not null
         and detection_approved_at is not null and title_id=any(%s) for share''',
         (console_id, game_id, latest['codes'])):
         raise conflict('psapp_detection_pending',
                        'Detecção pendente neste PS5. Detecte o jogo e aprove antes de liberar ao jogador.')
+
+
+def ensure_fresh(console_id, *, only_psn=False):
+    """Renova UMA vez o inventário vencido, fora de qualquer trava do console. Respeita lock e cooldown
+    (`_read`); nunca levanta: quem decide é `require_game`."""
+    try:
+        with tx() as conn:
+            if get_settings(conn).get('psapp_link_enabled') is not True:
+                return
+            selected = _console_context(conn, console_id)
+            if not selected or not selected['psn_account_id']:
+                return
+            if only_psn and selected.get('network_route') != 'internet_psn':
+                return   # PS5 na LAN não consulta a Sony para jogar
+            context = _context(conn, selected['psn_account_id'], console_id)
+            latest = _latest(conn, context)
+            if latest and latest['result'] == 'success' and latest['fresh']:
+                return
+            _read(conn, selected['psn_account_id'], console_id)
+    except Exception as error:
+        log.info('psapp_inventory_renovacao_ignorada tipo=%s', failure_kind(error))
+
+
+def ensure_fresh_background(console_id):
+    """Renovação fora do caminho crítico (join do jogador, laço do worker): thread própria, uma por console,
+    sem espera. O preparo usa o último sucesso (allow_stale); a lista renovada vale para o próximo."""
+    key = str(console_id)
+    with _renewing_lock:
+        if key in _renewing:
+            return
+        if not _renew_slots.acquire(blocking=False):
+            return   # sem vaga: o próximo ciclo tenta de novo; não acumula threads nem conexões do pool
+        _renewing.add(key)
+    def work():
+        try:
+            ensure_fresh(console_id, only_psn=True)
+        finally:
+            _renew_slots.release()
+            with _renewing_lock:
+                _renewing.discard(key)
+    try:
+        threading.Thread(target=work, name='psapp-inventory-renew', daemon=True).start()
+    except Exception:
+        _renew_slots.release()
+        with _renewing_lock:
+            _renewing.discard(key)
+
+
+def register_installed_game(conn, p, console_id, code, *, game_id=None, title='', cover_url=None):
+    """Cadastra um jogo instalado sem cadastro: cria o jogo (rascunho, ou usa `game_id`) e grava o código
+    (title_id) no roteiro deste console, sem aprovação de detecção. Não há tabela nova."""
+    code = normalize_code(code)
+    if code:   # serializa cadastros do mesmo código no console (sem unique no banco)
+        conn.execute('select pg_advisory_xact_lock(hashtextextended(%s,0))', ('psapp-code:' + str(console_id) + ':' + code,))
+    selected = _console_context(conn, console_id) if code else None
+    if not code or not selected or not selected['psn_account_id']:
+        raise conflict('psapp_inventory_incomplete', 'Informe um código válido de PS5 com o console vinculado.')
+    context = _context(conn, selected['psn_account_id'], console_id, lock=True)
+    latest = _latest(conn, context)
+    if not latest or latest['result'] != 'success' or not latest['fresh']:
+        raise conflict('psapp_inventory_expired', 'A lista de jogos expirou. Atualize a lista antes de cadastrar.')
+    if code not in latest['codes']:
+        raise conflict('psapp_game_not_installed', 'Este código não está instalado no PS5 selecionado.')
+    if any(normalize_code(row['title_id']) == code for row in _catalog(conn, console_id)):
+        raise conflict('psapp_code_mapped', 'Este código já pertence a um jogo do catálogo.')
+    platform = one(conn, 'select c.platform_id from consoles c where c.id=%s', (console_id,))
+    if game_id is None:
+        title = (title or '').strip()
+        if not 2 <= len(title) <= 120:
+            raise AppError(422, 'invalid_title', 'Informe o nome do jogo (2 a 120 caracteres).')
+        if cover_url and (len(cover_url) > 500 or not cover_url.lower().startswith(('https://', 'http://'))):
+            raise AppError(422, 'invalid_media_url', 'Informe URL de capa HTTP ou HTTPS.')
+        slug = (re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:60] or 'jogo') + '-' + code.lower()
+        if one(conn, 'select 1 from games where slug=%s', (slug,)):
+            raise conflict('slug_taken', 'Já existe um jogo com este nome e código.')
+        game = one(conn, '''insert into games(slug,title,cover_url,status,created_by,updated_by)
+            values (%s,%s,%s,'draft',%s,%s) returning id,title,status''',
+            (slug, title, cover_url or None, p.user_id, p.user_id))
+        conn.execute('insert into game_platforms(game_id, platform_id) values (%s,%s)', (game['id'], platform['platform_id']))
+    else:
+        game = one(conn, '''select g.id,g.title,g.status from games g join game_platforms gp on gp.game_id=g.id
+            where g.id=%s and g.deleted_at is null and gp.platform_id=%s''', (game_id, platform['platform_id']))
+        if not game:
+            raise not_found('Jogo inexistente nesta plataforma.')
+        if one(conn, 'select 1 from game_launch_scripts where console_id=%s and game_id=%s and title_id is not null',
+               (console_id, game_id)):
+            raise conflict('psapp_code_mapped', 'Este jogo já tem outro código neste console. Corrija em Detectar jogo.')
+    conn.execute('''insert into game_launch_scripts(console_id, game_id, title_id, title_name, updated_by, updated_at)
+        values (%s,%s,%s,%s,%s,clock_timestamp()) on conflict (console_id, game_id) do update
+        set title_id=excluded.title_id, title_name=excluded.title_name, detection_approved_at=null,
+            detection_submitted_at=null, updated_by=excluded.updated_by, updated_at=excluded.updated_at''',
+        (console_id, game['id'], code, game['title'], p.user_id))
+    audit_event(conn, 'psn.inventory.game_registered', 'consoles', console_id,
+                details={'game_id': str(game['id']), 'code': code})
+    return game
 
 
 def schedule_refresh(conn, account_id, console_id=None):
