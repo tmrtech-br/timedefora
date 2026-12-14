@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import SpectatorSettings, { type SpectatorConsole } from './SpectatorSettings';
+import SpectatorSettings, { SPECTATOR_FIELDS, type SpectatorConsole } from './SpectatorSettings';
 import { useAuth } from '@/lib/auth';
 import { ApiError, put } from '@/lib/api';
 import { invalidateFeatures } from '@/lib/features';
@@ -217,7 +217,8 @@ export default function Params() {
           <button type="button" className="params-section-head" aria-expanded={!isClosed(id)} onClick={() => toggleSection(id)}>
             <h2>{title}</h2><span className="pill">{count}</span><span className="params-chevron" aria-hidden>{isClosed(id) ? '▸' : '▾'}</span>
           </button>);
-        const spectatorCount = textOk('Modo Espectador', 'consoles PS5 liberados limite proteção de tela', ...(consoles ?? []).filter((c) => c.platform_code === 'PS5').map((c) => c.name || c.code)) && stateOk(v.spectator_mode_enabled === true) ? 5 : 0;
+        const spectatorCount = textOk('Modo Espectador', ...SPECTATOR_FIELDS.flatMap((field) => [field.title, field.desc]), ...(consoles ?? []).filter((c) => c.platform_code === 'PS5').map((c) => c.name || c.code))
+          && (state === 'all' || SPECTATOR_FIELDS.some((field) => typeof v[field.key] === 'boolean' && stateOk(v[field.key] === true))) ? SPECTATOR_FIELDS.length : 0;
         const nothing = !show('spectator', spectatorCount) && !show('platforms', families.length) && !show('features', toggles.length) && !show('power', power.length) && !show('rules', numbers.length)
           && !show('games', gameToggles.length) && !show('advanced', advanced.length);
         return <div className="parameter-cards">
@@ -271,7 +272,7 @@ export default function Params() {
           </section>}
 
           {show('spectator', spectatorCount) && <section className="card stack">{head('spectator', 'Modo Espectador', spectatorCount)}
-            {!isClosed('spectator') && <SpectatorSettings key={JSON.stringify(v)} values={v} consoles={consoles} error={consoleList.error?.message} editable={isSuper} busy={busy} ask={ask} />}
+            {!isClosed('spectator') && <SpectatorSettings values={v} consoles={consoles} error={consoleList.error?.message} editable={isSuper} busy={busy} ask={ask} />}
           </section>}
 
           {show('games', gameToggles.length) && <section className="card stack">{head('games', 'Jogos e proprietários', gameToggles.length)}

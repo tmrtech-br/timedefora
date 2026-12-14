@@ -12,35 +12,47 @@ const TOGGLES = [
   { key: 'spectator_requires_screen_guard', title: 'Exigir proteção de tela para espectadores', desc: 'Desligado: quem está na fila pode ver telas sensíveis do jogo (menus, avisos, dados pessoais). Ligado: exige a proteção de tela.' },
   { key: 'screen_guard_enabled', title: 'Proteção de tela', desc: 'Global: afeta todos os consoles. Exige sessões e preparos encerrados para alterar. A detecção de telas sensíveis pode falhar; também depende da ativação local no agente e da validação do perfil.' },
 ];
+export const SPECTATOR_FIELDS = [...TOGGLES,
+  { key: 'spectator_max_per_console', title: 'Limite de espectadores por console', desc: 'De 1 a 10 espectadores.' },
+  { key: 'spectator_console_ids', title: 'Consoles PS5 liberados', desc: 'Nenhum selecionado significa que nenhum console está liberado.' },
+];
+const RISK = 'Desligado: quem está na fila pode ver telas sensíveis do jogo (menus, avisos, dados pessoais).';
 const STATUS: Record<string, string> = { online: 'Online', offline: 'Offline', available: 'Disponível', busy: 'Em uso', maintenance: 'Em manutenção', ready: 'Pronto', playing: 'Em jogo', error: 'Erro' };
 
 export default function SpectatorSettings({ values: v, consoles, error, editable, busy, ask }: Props) {
-  const [selection, setSelection] = useState<string[] | null>(null);
-  const [limit, setLimit] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ saved: string; value: string[] } | null>(null);
+  const [limit, setLimit] = useState<{ saved: string; value: string } | null>(null);
   const ps5 = consoles?.filter((c) => c.platform_code === 'PS5');
   const saved = Array.isArray(v.spectator_console_ids) ? v.spectator_console_ids as string[] : [];
-  const selected = selection ?? saved;
+  const savedIds = JSON.stringify(saved);
+  const selected = selection?.saved === savedIds ? selection.value : saved;
   const current = String(v.spectator_max_per_console ?? 1);
-  const value = limit ?? current;
+  const value = limit?.saved === current ? limit.value : current;
+  // Descarta somente o rascunho cujo valor salvo foi atualizado, sem remontar os demais controles.
+  if (selection && selection.saved !== savedIds) setSelection(null);
+  if (limit && limit.saved !== current) setLimit(null);
   const invalid = !value.trim() || !Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > 10;
   const nextIds = selected.filter((id) => ps5?.some((c) => c.id === id));
   const changed = nextIds.length !== saved.length || nextIds.some((id) => !saved.includes(id));
   const locked = busy || !editable;
   return <div className="params">
     <p className="small muted">Somente superadministradores alteram estes parâmetros. As alterações exigem confirmação e ficam na auditoria.</p>
+    {v.spectator_requires_screen_guard === false && <Alert inline kind="warn">{RISK}</Alert>}
     {TOGGLES.map((t) => {
       const on = t.key === 'spectator_requires_screen_guard' ? v[t.key] !== false : v[t.key] === true;
       return <div className={`param ${on ? '' : 'off'}`} key={t.key}>
         <div><h3>{t.title}<span className="pill amber" style={{ marginLeft: 8 }}>crítico</span></h3><p>{t.desc}</p></div>
         <button className="switch" role="switch" aria-checked={on} aria-label={t.title} disabled={locked}
-          onClick={() => ask(t.key, !on, `${on ? 'Desligar' : 'Ligar'}: ${t.title}. ${t.desc}`)} />
+          onClick={() => ask(t.key, !on, t.key === 'spectator_requires_screen_guard'
+            ? on ? `Dispensar a proteção de tela para espectadores? ${RISK}` : 'Ligado: exige a proteção de tela. A detecção de telas sensíveis pode falhar.'
+            : `${on ? 'Desligar' : 'Ligar'}: ${t.title}. ${t.desc}`)} />
       </div>;
     })}
     <div className="param">
       <div><h3>Limite de espectadores por console</h3><p>De 1 a 10 espectadores. Atual: {current}.</p></div>
       <div className="param-ctrl">
         <input className="btn sm" type="number" min={1} max={10} step={1} aria-label="Limite de espectadores por console" aria-invalid={invalid || undefined}
-          value={value} disabled={locked} onChange={(e) => setLimit(e.target.value)} />
+          value={value} disabled={locked} onChange={(e) => setLimit({ saved: current, value: e.target.value })} />
         <button className="btn sm" disabled={locked || invalid || Number(value) === Number(current)}
           onClick={() => ask('spectator_max_per_console', Number(value), `Limite de espectadores por console: ${current} → ${value}`)}>Salvar limite</button>
       </div>
@@ -54,7 +66,7 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
           const missing = [v.spectator_mode_enabled !== true && 'ativar o modo', !saved.includes(c.id) && 'liberar este console',
             v.spectator_requires_screen_guard !== false && v.screen_guard_enabled !== true && 'ligar a proteção de tela'].filter(Boolean);
           return <div className="param" key={c.id}>
-            <div><label><input type="checkbox" checked={selected.includes(c.id)} onChange={(e) => setSelection(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /> {c.name || c.code}</label>
+            <div><label><input type="checkbox" checked={selected.includes(c.id)} onChange={(e) => setSelection({ saved: savedIds, value: e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id) })} /> {c.name || c.code}</label>
               <p>{STATUS[c.status] ?? 'Status indisponível'} · {c.code}</p>
               <p>{missing.length ? `Pendente: ${missing.join('; ')}.` : 'Elegível pela configuração.'}</p></div>
           </div>;

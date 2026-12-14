@@ -119,3 +119,46 @@ test('seleção por teclado, cancelamento e lista vazia no celular', async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/card319-spectator-mobile.png', fullPage: true });
 });
+
+test('salvar outro parâmetro preserva os rascunhos de consoles e limite', async ({ page }) => {
+  await setup(page);
+  const checkbox = page.getByRole('checkbox', { name: 'Sala PS5' });
+  const limit = page.getByRole('spinbutton', { name: 'Limite de espectadores por console' });
+  await checkbox.check();
+  await limit.fill('7');
+  await page.getByRole('switch', { name: 'Ativar Modo Espectador' }).click();
+  await confirm(page);
+  await expect(checkbox).toBeChecked();
+  await expect(limit).toHaveValue('7');
+  await expect(page.getByText('Pendente: ativar o modo; liberar este console.')).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar limite' }).click();
+  await confirm(page);
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByText('De 1 a 10 espectadores. Atual: 7.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar limite' })).toBeDisabled();
+  await limit.fill('8');
+  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await confirm(page);
+  await expect(limit).toHaveValue('8');
+  await expect(page.getByRole('button', { name: 'Salvar consoles', exact: true })).toBeDisabled();
+});
+
+test('risco destacado e confirmação antes de dispensar proteção', async ({ page }) => {
+  const { writes } = await setup(page);
+  await expect(page.getByRole('status').filter({ hasText: 'quem está na fila pode ver telas sensíveis' })).toBeVisible();
+  const toggle = page.getByRole('switch', { name: 'Exigir proteção de tela para espectadores', exact: true });
+  await toggle.click();
+  await confirm(page);
+  await expect(page.getByRole('status').filter({ hasText: 'quem está na fila pode ver telas sensíveis' })).toHaveCount(0);
+  await toggle.click();
+  await expect(page.getByRole('dialog')).toContainText('telas sensíveis');
+  expect(writes).toHaveLength(1);
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await confirm(page);
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByRole('status').filter({ hasText: 'quem está na fila pode ver telas sensíveis' })).toBeVisible();
+  await page.getByPlaceholder('Nome ou descrição').fill('telas sensíveis');
+  await expect(toggle).toBeVisible();
+});
