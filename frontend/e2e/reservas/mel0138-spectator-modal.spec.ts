@@ -5,8 +5,9 @@ import { installMockApi, makeUserSession } from '../fixtures/mockApi';
 import { assertNotProduction } from '../helpers/env';
 import expected from '../fixtures/mel0138-information.json';
 
+for (const required of [true, false]) {
 for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 768, 1024], ['celular', 390, 844]] as const) {
-  test(`MEL-0138 informações e consentimento — ${device}`, async ({ page }) => {
+  test(`MEL-0138 informações e consentimento — ${device} — proteção ${required}`, async ({ page }) => {
     assertNotProduction('mel0138');
     await page.setViewportSize({ width, height });
     let allowed = true;
@@ -14,9 +15,13 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 768, 
     const writes: boolean[] = [];
     await page.addInitScript(() => sessionStorage.setItem('locaplay_network_test_v3', JSON.stringify({ savedAt: Date.now(), result: { status: 'good', mbps: 100, rttMs: 20, jitterMs: 2 } })));
     await installMockApi(page, makeUserSession(), async ({ route, path: endpoint, method }) => {
+      if (endpoint.endsWith('/spectator-preference') && method === 'GET') {
+        await route.fulfill({ json: { broadcast_allowed: allowed, requires_screen_guard: required, consent_version: required ? '2:guard' : '2:unguarded' } }); return true;
+      }
       if (endpoint.endsWith('/spectator-preference') && method === 'PUT') {
         if (failSave) { await route.fulfill({ status: 500, json: { detail: 'Falha simulada ao salvar' } }); return true; }
         allowed = route.request().postDataJSON().allowed;
+        expect(route.request().postDataJSON().consent_version).toBe(required ? '2:guard' : '2:unguarded');
         writes.push(allowed);
         await route.fulfill({ json: { allowed } }); return true;
       }
@@ -53,7 +58,9 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 768, 
     await expect(modal.getByRole('region', { name: 'Informações sobre o Modo Espectador' })).toBeFocused();
     const paragraphs = modal.locator('p');
     await expect(paragraphs).toHaveCount(4);
-    expect(await paragraphs.allTextContents().then(items => items.map(item => item.replace(/\s+/g, ' ').trim()))).toEqual(expected);
+    const expectedPolicy = [...expected];
+    if (!required) expectedPolicy[2] = 'A proteção de tela não é exigida: o vídeo pode ser transmitido sem proteção. Pessoas na fila poderão ver menus, avisos, notificações, chats e dados pessoais exibidos pelo jogo ou pelo console. Evite abrir telas sensíveis enquanto transmite.';
+    expect(await paragraphs.allTextContents().then(items => items.map(item => item.replace(/\s+/g, ' ').trim()))).toEqual(expectedPolicy);
     await expect(paragraphs.first()).toHaveCSS('text-align', 'justify');
     await page.keyboard.press('Tab');
     await expect(modal.getByRole('button', { name: 'Entendi!' })).toBeFocused();
@@ -87,8 +94,16 @@ for (const [device, width, height] of [['desktop', 1440, 1000], ['tablet', 768, 
     await expect(toggle).not.toBeChecked();
     failSave = true;
     await toggle.click();
+    await modal.getByRole('button', { name: 'Li e autorizo a transmissão' }).click();
     await expect(card.getByRole('alert')).toBeVisible();
     await expect(toggle).not.toBeChecked();
     expect(writes).toEqual([false]);
+    failSave = false;
+    await toggle.click();
+    expect(writes).toEqual([false]);
+    await modal.getByRole('button', { name: 'Li e autorizo a transmissão' }).click();
+    await expect(toggle).toBeChecked();
+    await expect.poll(() => writes).toEqual([false, true]);
   });
+}
 }

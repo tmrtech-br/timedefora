@@ -94,6 +94,13 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
             with pytest.raises(Denied):
                 spectator_authority.eligible(conn,viewer['id'],UUID(queued['id']))
             conn.execute("update global_settings set value='true' where key='screen_guard_enabled'")
+    policy = playing_api.get(f'/reservations/{first["id"]}/spectator-preference').json()
+    assert policy['broadcast_allowed'] is False  # Legacy boolean is not renewed consent.
+    assert playing_api.put(f'/reservations/{first["id"]}/spectator-preference',
+                           json={'allowed': True}).status_code == 403
+    assert playing_api.put(f'/reservations/{first["id"]}/spectator-preference',
+                           json={'allowed': True, 'consent_version': policy['consent_version']}).status_code == 200
+    with tx() as conn:
         token,grant=spectator_authority.issue(conn,viewer['id'],UUID(queued['id']))
     room=viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
     assert room.status_code==200,room.text

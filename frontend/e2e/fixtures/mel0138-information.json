@@ -1,6 +1,6 @@
 [
   "Somente o vídeo que o PS5 envia na sessão poderá ser transmitido a pessoas na fila. Não capturamos nem transmitimos a tela, o navegador ou a câmera do seu dispositivo. Os espectadores não recebem áudio nem comandos do console.",
   "Você pode desmarcar a qualquer momento, inclusive durante a partida. Ao desmarcar, interrompemos a transmissão da partida e exibimos a transmissão pública cadastrada para o jogo, se houver. Sem transmissão cadastrada, permanece o estado da sala de espera.",
-  "Telas sensíveis não são conteúdo autorizado para a fila. A proteção de tela precisa estar ligada: ao detectar troca de perfil, menu do sistema, notificação ou chat, buscamos cortar o vídeo e exibir a transmissão cadastrada. A detecção tem limites e pode falhar ou demorar; não há garantia de identificar toda tela sensível. Sem proteção válida, a fila recebe a transmissão cadastrada.",
+  "A proteção de tela é exigida para transmitir à fila. Ao detectar telas sensíveis, buscamos cortar o vídeo e exibir a transmissão cadastrada. A detecção pode falhar ou demorar; não há garantia de identificar toda tela sensível.",
   "Registramos e mantemos identificadores, datas e resultados de tentativas de espectadores para segurança. Não gravamos o vídeo. O prazo de retenção desses registros e os termos de uso estão em validação e precisam ser definidos antes da liberação."
 ]

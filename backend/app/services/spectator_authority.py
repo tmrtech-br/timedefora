@@ -7,7 +7,7 @@ from hashlib import sha256
 import secrets
 from uuid import uuid4
 
-from .spectators import Denied
+from .spectators import Denied, consent_policy, has_current_consent
 
 
 def settings(conn):
@@ -35,6 +35,7 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
     row = conn.execute('''select r.id reservation_id,r.user_id,c.physical_device_id,
         s.id session_id,s.console_id,s.console_video_generation media_generation,
         (playing.spectator_broadcast_allowed and s.spectator_broadcast_allowed) broadcast_allowed,s.contract_ends_at,
+        playing.id playing_reservation_id, playing.user_id playing_user_id,
         clock_timestamp() instant
         from reservations r join users u on u.id=r.user_id
         join consoles c on c.id=r.console_id
@@ -62,6 +63,9 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
             (cfg['spectator_requires_screen_guard'] is not False and cfg['screen_guard_enabled'] is not True) or
             str(row['console_id']) not in cfg['spectator_console_ids']):
         raise Denied('Spectator unavailable')
+    if row['broadcast_allowed'] and not has_current_consent(
+            conn, row['playing_reservation_id'], row['playing_user_id'], consent_policy(conn)['consent_version']):
+        row = {**row, 'broadcast_allowed': False}
     return row, cfg
 
 

@@ -13,6 +13,30 @@ PRIVACY_BLOCK = 'privacy_not_proven'
 REVIEW_APPROVED = True  # Owner-authorized release; no configuration/env bypass.
 
 
+def consent_policy(conn):
+    from .settings_store import get_settings
+    required = get_settings(conn).get('spectator_requires_screen_guard', True) is not False
+    return {
+        'requires_screen_guard': required,
+        'consent_version': '2:guard' if required else '2:unguarded',
+        'message': (
+            'A proteção de tela é exigida para transmitir à fila. Ao detectar telas sensíveis, '
+            'buscamos cortar o vídeo e exibir a transmissão cadastrada. A detecção pode falhar '
+            'ou demorar; não há garantia de identificar toda tela sensível.' if required else
+            'A proteção de tela não é exigida: o vídeo pode ser transmitido sem proteção. '
+            'Pessoas na fila poderão ver menus, avisos, notificações, chats e dados pessoais '
+            'exibidos pelo jogo ou pelo console. Evite abrir telas sensíveis enquanto transmite.')}
+
+
+def has_current_consent(conn, reservation_id, user_id, version):
+    row = conn.execute("""select details from audit_logs
+        where source='app' and action='spectator.preference' and table_name='reservations'
+          and record_id=%s and actor_user_id=%s
+        order by id desc limit 1""", (str(reservation_id), str(user_id))).fetchone()
+    return bool(row and row['details'].get('allowed') is True and
+                row['details'].get('consent_version') == version)
+
+
 def effective_enabled(global_flag, console_flag, *, production):
     return REVIEW_APPROVED and global_flag is True and console_flag is True
 
