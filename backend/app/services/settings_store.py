@@ -54,6 +54,7 @@ DEFAULTS = {
     'public_streams_enabled': True,           # botão/links "Assistir ao vivo"
     'spectator_mode_enabled': True,          # preferência do owner; gate de privacidade continua fechado
     'spectator_console_ids': [],             # allowlist por console; vazio = nenhum
+    'spectator_requires_screen_guard': True, # desligar pode expor telas sensíveis do jogo à fila
     'spectator_max_per_console': 1,          # protótipo; não é capacidade validada
     'support_tickets_enabled': True,          # abertura de novos chamados (mensagens em chamados abertos continuam)
     'share_button_enabled': False,            # botão Share do controle (compartilhar/transmitir pela conta do console)

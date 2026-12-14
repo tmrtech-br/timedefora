@@ -2996,7 +2996,8 @@ def resolve_data(did: uuid.UUID, body: DataResolveIn, p: Principal = Depends(ADM
 
 CRITICAL_SETTINGS = {'console_error_guard_enabled', 'sales_paused', 'cancel_full_refund_min_minutes_before', 'hold_minutes', 'owner_share_bps', 'screen_guard_enabled',
                      'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at', 'payout_provider',
-                     'psapp_link_enabled', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console'}
+                     'psapp_link_enabled', 'spectator_mode_enabled', 'spectator_console_ids', 'spectator_max_per_console',
+                     'spectator_requires_screen_guard'}
 
 
 @router.get('/settings')
