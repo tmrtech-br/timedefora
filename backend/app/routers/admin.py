@@ -1053,6 +1053,7 @@ def release_console(cid: uuid.UUID, body: ReleaseConsoleIn, p: Principal = Depen
 
 class Ps5DiscoveryIn(BaseModel):
     account_id: uuid.UUID
+    agent_id: uuid.UUID | None = None
 
 
 @router.post('/consoles/{cid}/ps5-options')
@@ -1061,7 +1062,7 @@ def discover_ps5_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = De
     from ..services.ps5_discovery import discover
     # Preservar também a permissão de escrita já usada pelo cadastro.
     authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
-    return discover(cid, body.account_id)
+    return discover(cid, body.account_id, **({'agent_id': body.agent_id} if body.agent_id else {}))
 
 
 @router.put('/consoles/{cid}/connection')

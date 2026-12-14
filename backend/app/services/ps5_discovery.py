@@ -84,7 +84,7 @@ def _device_contract():
     return module
 
 
-def _context(conn, console_id, account_id, owner_user_id=None, *, lock=False):
+def _context(conn, console_id, account_id, owner_user_id=None, *, lock=False, agent_id=None):
     c = one(conn, '''select c.id, c.owner_user_id, c.physical_device_id, p.code platform_code,
                     coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id,
                     c.owner_requested_psn_account_id requested_account, cfg.psn_account_id configured_account
@@ -98,10 +98,17 @@ def _context(conn, console_id, account_id, owner_user_id=None, *, lock=False):
         raise not_found()
     if c['platform_code'] != 'PS5':
         raise conflict('ps5_required', 'Selecione um console PS5.')
-    if (any(c[k] is not None and str(c[k]) != str(account_id)
-            for k in ('requested_account', 'configured_account'))
-            or (a['agent_id'] is not None and str(a['agent_id']) != str(c['agent_id']))):
+    if agent_id is not None:
+        # Proprietários só consultam o agente já autorizado no cadastro.
+        if owner_user_id is not None and str(agent_id) != str(c['agent_id']):
+            raise not_found()
+        if str(agent_id) != str(c['agent_id']):
+            c = {**c, 'saved_agent_id': c['agent_id'], 'agent_id': agent_id}
+    if any(c[k] is not None and str(c[k]) != str(account_id)
+           for k in ('requested_account', 'configured_account')):
         raise conflict('ps5_context_changed', _INVALID)
+    if a['agent_id'] is not None and str(a['agent_id']) != str(c['agent_id']):
+        raise conflict('ps5_context_changed', 'A conta PSN não pertence ao agente selecionado. Confira a conta e o agente.')
     if a['status'] != 'linked' or not a['account_id'] or a['agent_action']:
         raise conflict('ps5_account_unavailable', 'Vincule e valide a conta antes de consultar os consoles.')
     return c, a
@@ -110,7 +117,7 @@ def _context(conn, console_id, account_id, owner_user_id=None, *, lock=False):
 def _binding(c, a):
     # Identidades só existem dentro do envelope AES-GCM autenticado. A revisão
     # também invalida opções após novo login/troca de credenciais/agente.
-    return {key: str(value) for key, value in {
+    binding = {key: str(value) for key, value in {
         'console': c['id'], 'owner': c['owner_user_id'], 'account': a['id'],
         'physical': c['physical_device_id'],
         'sony': a['account_id'], 'agent': c['agent_id'], 'account_agent': a['agent_id'],
@@ -118,6 +125,9 @@ def _binding(c, a):
         'revision': a.get('updated_at'),
         'credentials': security.sha256(a.get('credentials_enc') or ''),
     }.items()}
+    if 'saved_agent_id' in c:
+        binding['saved_agent'] = str(c['saved_agent_id'])
+    return binding
 
 
 def _agent_target(conn, agent_id):
@@ -183,9 +193,9 @@ def _safe_name(name, account, devices):
     return name[:80] or 'PS5'
 
 
-def discover(console_id, account_id, *, owner_user_id=None):
+def discover(console_id, account_id, *, owner_user_id=None, agent_id=None):
     with tx() as conn:
-        c, a = _context(conn, console_id, account_id, owner_user_id)
+        c, a = _context(conn, console_id, account_id, owner_user_id, agent_id=agent_id)
         # Local contract before any HTTP: disabled always refuses without Sony.
         require_ps5_psn(conn, _CONTRACT)
         binding = _binding(c, a)
@@ -198,7 +208,7 @@ def discover(console_id, account_id, *, owner_user_id=None):
         raise AppError(502, 'ps5_discovery_failed', _FAILURE) from None
     with tx() as conn:
         require_ps5_psn(conn, announcement)
-        current = _context(conn, console_id, account_id, owner_user_id)
+        current = _context(conn, console_id, account_id, owner_user_id, agent_id=agent_id)
         if _binding(*current) != binding:
             raise conflict('ps5_context_changed', _INVALID)
     failed = False
@@ -216,7 +226,7 @@ def discover(console_id, account_id, *, owner_user_id=None):
         raise AppError(502, 'ps5_discovery_failed', _FAILURE) from None
     with tx() as conn:
         require_ps5_psn(conn, announcement)
-        c2, a2 = _context(conn, console_id, account_id, owner_user_id, lock=True)
+        c2, a2 = _context(conn, console_id, account_id, owner_user_id, lock=True, agent_id=agent_id)
         if _binding(c2, a2) != binding:
             raise conflict('ps5_context_changed', _INVALID)
         if refreshed:
@@ -251,7 +261,7 @@ def discover(console_id, account_id, *, owner_user_id=None):
     return {'options': options}
 
 
-def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, conn=None, details=False):
+def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, conn=None, details=False, agent_id=None):
     """Resolve apenas no servidor; não é endpoint. Não substitui reconsulta do inventário.
 
     A etapa 3 pode fornecer sua transação para persistir a associação atomicamente.
@@ -259,9 +269,9 @@ def resolve_option(option_id, console_id, account_id, *, owner_user_id=None, con
     """
     if conn is None:
         with tx() as current:
-            return resolve_option(option_id, console_id, account_id, owner_user_id=owner_user_id, conn=current, details=details)
+            return resolve_option(option_id, console_id, account_id, owner_user_id=owner_user_id, conn=current, details=details, agent_id=agent_id)
     require_ps5_psn(conn, _CONTRACT)
-    c, a = _context(conn, console_id, account_id, owner_user_id, lock=True)
+    c, a = _context(conn, console_id, account_id, owner_user_id, lock=True, agent_id=agent_id)
     try:
         if not isinstance(option_id, str) or len(option_id) > 8192:
             raise ValueError()

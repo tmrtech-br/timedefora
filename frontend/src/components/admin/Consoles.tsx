@@ -477,7 +477,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
-        <div className="row"><button className="btn primary" disabled={busy || needsOption && !optionId && !savedSelection || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
+        <div className="row"><button className="btn primary" disabled={busy || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>

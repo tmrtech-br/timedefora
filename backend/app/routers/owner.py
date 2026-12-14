@@ -1229,7 +1229,8 @@ class ConnectionSettingsIn(BaseModel):
 def discover_ps5_options(console_id: UUID, body: admin.Ps5DiscoveryIn,
                          p: Principal = Depends(enrolled_owner)):
     from ..services.ps5_discovery import discover
-    return discover(console_id, body.account_id, owner_user_id=p.user_id)
+    return discover(console_id, body.account_id, owner_user_id=p.user_id,
+                    **({'agent_id': body.agent_id} if body.agent_id else {}))
 
 
 @router.get('/consoles/{console_id}/connection-settings')
