@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import re
 import secrets
 import socket
+import sys
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager, nullcontext
@@ -599,16 +601,30 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
             diag.update(members=member_count, ignored_platform=ignored_platform, ignored_duid=ignored_duid)
         raise NegotiationError(stage, message, **diag) from exc
     finally:
+        original = sys.exception()
         if session is not None:
             try:
                 await delete_session(client, token, session.session_id)
             except SessionManagerError as exc:
+                # Nunca registrar str(original): pode conter conta, IP ou token.
+                stage = getattr(original, 'stage', None)
+                reason = getattr(original, 'reason', None)
+                from .media import MediaNegotiationError
+                cause = ('sem_video' if isinstance(original, MediaNegotiationError)
+                         else 'cancelamento' if isinstance(original, asyncio.CancelledError)
+                         else stage if stage in STAGE_LABELS else 'outra_falha' if original else 'normal')
+                logging.getLogger(__name__).warning(
+                    'Limpeza PSN não confirmada; causa_original=%s motivo_original=%s',
+                    cause, reason if reason in REASONS else '-',
+                )
+                if isinstance(original, asyncio.CancelledError):
+                    raise original
                 error = NegotiationError(
-                    'cleanup', 'Limpeza da sessão PSN não confirmada; confira antes de reabrir.',
+                    'cleanup', f'Limpeza da sessão PSN não confirmada; confira antes de reabrir. Causa original: {cause}.',
                     reason='timeout' if _is_timeout(exc) else 'http',
                     http_status=_http_status(exc),
                 )
                 if platform == 'PS4':
                     # Não abrir outra sessão enquanto a Sony pode reter a anterior.
                     error.retryable = False
-                raise error from None
+                raise error from original
