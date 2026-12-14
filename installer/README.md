@@ -1,0 +1,96 @@
+# Instalador Time de Fora — card #331
+
+Assistente Windows 10/11 x64 em Python 3.11 + PySide6. Qt fornece controles nativos,
+acesso por teclado, trabalho em segundo plano e um executável independente de Python
+instalado. Paleta: fundo `#100d1c`, superfície `#20192e`, roxo `#8e42ce`, destaque
+`#c9a6ff`, texto `#f3effa`, texto secundário `#b8adc9`; tipografia Segoe UI.
+Navegação lateral acompanha a sequência e deixa a área principal para uma ação por tela.
+
+## Gerar e abrir
+
+Na raiz deste worktree, com Python 3.11 instalado e acesso à internet:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1
+installer/dist/TimeDeFora-Instalar.exe
+```
+
+O build instala dependências apenas em `installer/.venv`, roda os testes e cria um único
+EXE em `installer/dist`. O EXE inclui Python, Qt, criptografia e scripts auxiliares;
+não inclui backups, senhas, banco, código do backend nem ferramentas de terceiros.
+Sem assinatura digital: distribuição final e assinatura cabem ao coordenador.
+
+Para desenvolvimento: `installer/.venv/Scripts/python.exe -m installer.app`.
+Smoke do EXE: `TimeDeFora-Instalar.exe --self-test` (código de saída 0; sem instalar,
+abrir janela ou iniciar serviços; confere Qt, recursos empacotados, cofre e DPAPI sintético).
+Para testes: `installer/.venv/Scripts/python.exe -m pytest installer/tests -q`.
+Para capturar telas: `installer/.venv/Scripts/python.exe -m installer.capture_screens`.
+As capturas em `screenshots/` são da interface real com dados fictícios, sem instalação.
+
+## Usar em um PC limpo / VM
+
+1. Criar VM Windows 10/11 x64 com usuário de nome diferente da origem. Instalar o
+   Instalador de Aplicativo da Microsoft Store se `winget` não estiver disponível.
+2. Copiar o EXE e uma pasta de backup íntegra para um disco separado. A pasta de backup
+   deve ficar fora da raiz escolhida e fora do perfil do usuário. Fechar Orca por completo.
+3. Abrir o EXE como o usuário que executará o Time de Fora. Não usar credenciais de outro
+   administrador: o DPAPI e a tarefa ficam vinculados ao usuário que abre o assistente.
+4. Escolher **Preparar um novo PC** ou **Restaurar um backup**. Ambos executam a preparação
+   completa a partir do backup. Escolher uma raiz existente na VM (`E:\LocadoraOnline`
+   é apenas o padrão), informar a pasta e a senha do cofre, conferir as substituições.
+5. Acompanhar as etapas. Winget/powercfg podem exigir elevação; erros ficam na etapa e
+   permitem repetir após corrigir permissões. O assistente não reinicia nem mata serviços.
+6. Conferir `/health` local, abrir o painel em `http://127.0.0.1:8770/`, sair e entrar no
+   Windows para validar a tarefa **Time de Fora - Iniciar**. Os serviços só são iniciados
+   quando o fluxo chega à etapa de início; testes deste repositório nunca a executam.
+7. Refazer logins, conectores e drivers indicados no resumo. Validar hardware somente
+   com autorização do owner. Um teste em VM não comprova funcionamento em console real.
+
+Para **Salvar tudo**, escolher pasta nova e vazia em outro disco, criar e confirmar senha
+de 12 caracteres ou mais. Venvs, logs, caches e mídia são excluídos como no backup padrão
+legado. O cofre é verificado imediatamente e o manifesto é a última escrita.
+Se o salvamento falhar, **Tentar de novo** repete a cópia sem apagar a origem; se fechar
+o aplicativo, use outra pasta vazia para uma nova tentativa.
+
+## Compatibilidade e segurança
+
+- Formato `TDFV1`: cabeçalho de 5 bytes, HMAC-SHA256 de 32 bytes sobre salt+IV+ciphertext,
+  salt de 16, IV de 16, AES-256-CBC com PKCS7. PBKDF2-SHA256, 600000 iterações, 64 bytes
+  separados em chave AES e HMAC. JSON UTF-8. Vetor público gerado pelo `Cofre.ps1` original
+  e teste bidirecional real com Windows PowerShell, incluindo Unicode e DPAPI CurrentUser.
+- `.dpapi` é o hexadecimal do CryptProtectData aplicado a UTF-16LE, compatível com
+  `Get-Content | ConvertTo-SecureString` no Windows PowerShell 5.1. Não usa PowerShell 7
+  nem exibe valores. Senhas ficam apenas em memória e não vão para argumentos de processos.
+- A pasta completa contém SSH, sessões e configurações de contas como no Salvar-Tudo.ps1:
+  **o cofre protege os valores `.dpapi`, não cifra a pasta inteira**. Guarde-a em volume
+  protegido. Não envie backups, manifesto real nem arquivos de contas para Git/PR.
+- Manifesto obrigatório: rejeita diferenças, arquivos extras, duplicatas, caminhos que
+  escapam da pasta, symlinks e junctions. SHA-256 detecta corrupção; não autentica um backup
+  malicioso. Use somente cópias de origem confiável: scripts restaurados serão executados.
+- O Salvar-Tudo.ps1 de referência adiciona a última linha de `salvar-tudo.log` depois de
+  gerar o manifesto. Esses backups legados apresentam hash inconsistente e são recusados.
+  Gere uma nova cópia íntegra na origem; o instalador não ignora nem corrige hashes sozinho.
+- A restauração usa robocopy sem `/MIR` nem exclusões de destino. Pode substituir arquivos
+  existentes de perfil, Orca, IAs e raiz. Prefira PC novo e mantenha cópia do destino.
+- A tarefa equivale ao registro de Configurar-Inicio-Automatico.ps1, com identidade atual
+  e nível limitado, sem invocar os prompts de substituição de segredos do script legado.
+- O código é clonado do bundle quando presente, com origin corrigido para GitHub. Não faz
+  pull/reset em repositório existente. Requirements ausentes ou painel ausente interrompem
+  a preparação. Pip reexecuta instalações idempotentes; ferramentas já disponíveis são
+  preservadas e winget aceita o código de pacote já instalado.
+
+## Evidência e limites
+
+Os testes mockam cópia, ferramentas e ordem/repetição das etapas. Não chamam winget,
+powercfg, registro de tarefa ou Iniciar-Tudo neste host. A suite do backend/frontend não
+é executada porque nenhuma alteração sai de `installer/`. Validação completa em VM,
+elevação, logon e hardware permanece pendente até QA independente.
+
+Referências de implementação: [Qt: threads e sinais](https://doc.qt.io/qtforpython-6/examples/example_widgets_thread_signals.html)
+e [PyInstaller: onefile e dados adicionais](https://www.pyinstaller.org/en/stable/usage.html).
+
+![Boas-vindas](screenshots/01-boas-vindas.png)
+![Pastas](screenshots/02-restaurar.png)
+![Salvar](screenshots/03-salvar.png)
+![Progresso](screenshots/04-progresso.png)
+![Resumo](screenshots/05-resumo.png)
