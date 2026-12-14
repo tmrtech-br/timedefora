@@ -422,15 +422,12 @@ def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
     if body.expected_version is not None or row['platform_code'] == 'PS5':
         if row['platform_code'] == 'PS5':
             require_ps5_psn(conn, ps5_discovery._CONTRACT)
-            if not account_id or (body.ps5_option_id and body.ps5_selection_id):
+            if not account_id or bool(body.ps5_option_id) == bool(body.ps5_selection_id):
                 raise unprocessable('ps5_selection_required', 'Vincule a conta e escolha o console PS5.')
         cfg = one(conn, 'select * from console_connection_configs where console_id=%s for update', (cid,))
         if body.expected_version is not None and cfg['version'] != body.expected_version:
             raise conflict('connection_version_conflict', 'A configuração mudou. Recarregue antes de salvar.')
     if row['platform_code'] == 'PS5':
-        if not body.ps5_option_id and not body.ps5_selection_id:
-            ps5_discovery._context(conn, cid, account_id, owner_user_id, lock=True)
-            return {**data, 'ps5_selection_id': None, 'resolution': '720p', 'fps': 30, 'bitrate_kbps': 6000}
         if body.ps5_selection_id:
             context, account = ps5_discovery._context(conn, cid, account_id, owner_user_id, lock=True)
             proposed = ((row.get('owner_pending') or {}).get('connection') or {}).get('ps5_selection_id')

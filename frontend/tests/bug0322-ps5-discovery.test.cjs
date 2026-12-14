@@ -30,8 +30,7 @@ test('consulta mostra motivo sanitizado fornecido pela API', async () => {
   const { errors } = await consult('O agente autorizado não está disponível.');
   assert.equal(errors.at(-1), 'O agente autorizado não está disponível.');
 });
-test('admin e proprietário permitem salvar configuração parcial PS5', () => {
-  for (const name of ['admin/Consoles.tsx', 'owner/OwnerConnection.tsx']) {
-    assert.doesNotMatch(read(name), /disabled=\{[^}]*needsOption && !optionId && !savedSelection/);
-  }
+test('somente admin permite salvar configuração parcial PS5', () => {
+  assert.equal(/disabled=\{[^}]*needsOption && !optionId && !savedSelection/.test(read('admin/Consoles.tsx')), false);
+  assert.equal(/disabled=\{[^}]*needsOption && !optionId && !savedSelection/.test(read('owner/OwnerConnection.tsx')), true);
 });

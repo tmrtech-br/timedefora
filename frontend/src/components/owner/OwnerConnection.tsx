@@ -143,7 +143,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
     </>}
-    <div><button className="btn primary" disabled={busy || locked || (!enabled && !isPs4)} onClick={() => run(async () => {
+    <div><button className="btn primary" disabled={busy || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
         standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };

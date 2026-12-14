@@ -77,7 +77,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     {!ps5 && <Field label="Identificação do console" hint={psn ? 'O PS4 utiliza o console principal da conta.' : undefined}>
       <input maxLength={80} value={String(value.console_identifier || '')} onChange={e => set('console_identifier', e.target.value)} /></Field>}
     {ps5 && <>
-      {!value.ps5_selection_id && !optionId && <p className="small muted">Você pode salvar agente, rota e conta agora. A conexão só poderá ser validada depois de escolher um console PS5.</p>}
+      {scope === 'admin' && !value.ps5_selection_id && !optionId && <p className="small muted">Você pode salvar agente, rota e conta agora. A conexão só poderá ser validada depois de escolher um console PS5.</p>}
       {!!value.ps5_selection_id && !optionId && <p role="status">Console PS5 salvo: {String(value.ps5_display_name || 'nome indisponível (registro antigo). O vínculo está preservado; consulte os consoles para conferir o nome.')}</p>}
       <div className="stack" style={{ gap: 6 }}>
         <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>

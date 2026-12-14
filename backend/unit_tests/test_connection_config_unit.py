@@ -86,10 +86,11 @@ def test_ps5_partial_save_stays_offline_and_unvalidated(env, monkeypatch):
     assert saved['ps5_selection_id'] is None
 
 
-def test_owner_partial_proposal_is_saved_but_cannot_be_applied(ps5):
+def test_owner_partial_proposal_is_rejected_and_cannot_be_applied(ps5):
     body = owner.ConnectionSettingsIn()
-    result = ps5.service.validate_proposal(object(), CID, ps5.console, body, ACCOUNT, 'owner')
-    assert result['ps5_selection_id'] is None
+    with pytest.raises(AppError) as error:
+        ps5.service.validate_proposal(object(), CID, ps5.console, body, ACCOUNT, 'owner')
+    assert error.value.code == 'ps5_selection_required'
     assert not ps5.calls and not ps5.writes
     ps5.body.ps5_selection_id = None
     ps5.console['owner_pending'] = {'connection': {}}
