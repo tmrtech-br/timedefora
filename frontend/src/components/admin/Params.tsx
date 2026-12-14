@@ -4,7 +4,7 @@ import { Alert, Field, Modal } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import SpectatorSettings, { SPECTATOR_FIELDS, type SpectatorConsole } from './SpectatorSettings';
 import { useAuth } from '@/lib/auth';
-import { ApiError, put } from '@/lib/api';
+import { ApiError, put, safeErrorMessage } from '@/lib/api';
 import { invalidateFeatures } from '@/lib/features';
 import { useApi } from '@/lib/hooks';
 import { useAction } from './common';
@@ -125,6 +125,7 @@ export default function Params() {
   const isSuper = !!me?.roles.includes('superadmin');
   const { run, msg, busy } = useAction();
   const [pending, setPending] = useState<Pending | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [nums, setNums] = useState<Record<string, string>>({});
   const [pausedReason, setPausedReason] = useState<string | null>(null);
@@ -166,14 +167,45 @@ export default function Params() {
   }, [plats]);
   const consoleCount = (code: string) => (consoles || []).filter((c) => c.platform_code === code).length;
 
-  function ask(key: string, value: unknown, label: string) { if ((key.startsWith('spectator_') || key === 'screen_guard_enabled') && !isSuper) return; setReason(''); setPending({ key, value, label }); }
+  function ask(key: string, value: unknown, label: string) {
+    if ((key.startsWith('spectator_') || key === 'screen_guard_enabled') && !isSuper) return;
+    setConfirmError(null);
+    setReason('');
+    setPending({ key, value, label });
+  }
+  function closePending() {
+    setConfirmError(null);
+    setPending(null);
+  }
   async function confirm() {
     if (!pending) return;
-    const ok = await run(async () => { try { await put(`/admin/settings/${pending.key}`, { value: pending.value, reason }); } catch (e) {
-      if (e instanceof ApiError && e.code === 'console_busy') throw new Error('Há sessões ou preparos em andamento; tente quando terminarem.');
-      throw e;
-    } await s.reload(); void invalidateFeatures(); return true; }, 'Parâmetro salvo.');
-    if (ok) setPending(null);
+    setConfirmError(null);
+    const ok = await run(async () => {
+      try {
+        await put(`/admin/settings/${pending.key}`, { value: pending.value, reason });
+      } catch (e) {
+        const message = e instanceof ApiError && e.code === 'console_busy'
+          ? 'Há sessões ou preparos em andamento; tente quando terminarem.'
+          : safeErrorMessage(e);
+        setConfirmError(message);
+        throw new Error(message);
+      }
+      const reloaded = await s.refresh();
+      if (!reloaded || !reloaded.ok) {
+        const detail = reloaded && !reloaded.ok ? safeErrorMessage(reloaded.error) : '';
+        const message = detail
+          ? `Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados (${detail}). Atualize a página para ver os valores salvos.`
+          : 'Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados. Atualize a página para ver os valores salvos.';
+        setConfirmError(message);
+        throw new Error(message);
+      }
+      void invalidateFeatures();
+      return true;
+    }, 'Parâmetro salvo.');
+    if (ok) {
+      setConfirmError(null);
+      setPending(null);
+    }
   }
   const togglePlatforms = (codes: string[], turnOn: boolean, label: string) => {
     const next = turnOn ? off.filter((c) => !codes.includes(c)) : Array.from(new Set([...off, ...codes]));
@@ -185,6 +217,7 @@ export default function Params() {
     <div className="stack">
       <AdminHeader eyebrow="Sistema" title="Parâmetros do sistema" subtitle="Ligue e desligue funções. Cada alteração vale na hora, é aplicada no servidor e fica registrada na auditoria." />
       {!pending && msg}
+      {s.error && <Alert inline kind="error">{safeErrorMessage(s.error)}</Alert>}
 
       <section className="card params-filters" aria-label="Filtrar parâmetros">
         <label className="field">Pesquisar<input placeholder="Nome ou descrição" value={q} onChange={(e) => setQ(e.target.value.slice(0, 60))} /></label>
@@ -363,12 +396,12 @@ export default function Params() {
         </Modal>)}
 
       {pending && (
-        <Modal title="Confirmar alteração" onClose={() => setPending(null)}>
+        <Modal title="Confirmar alteração" onClose={closePending}>
           <div className="stack">
-            {msg}
+            {confirmError ? <Alert inline kind="error">{confirmError}</Alert> : msg}
             <Alert inline kind="warn">{pending.label}</Alert>
             <Field label="Motivo (registrado na auditoria)" hint="Opcional, mas recomendado."><input maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-            <div className="row"><button className="btn primary" disabled={busy} onClick={confirm}>Confirmar</button><button className="btn" onClick={() => setPending(null)}>Cancelar</button></div>
+            <div className="row"><button className="btn primary" disabled={busy} onClick={confirm}>Confirmar</button><button className="btn" onClick={closePending}>Cancelar</button></div>
           </div>
         </Modal>)}
     </div>

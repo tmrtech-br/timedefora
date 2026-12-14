@@ -50,7 +50,7 @@ test('superadmin configura PS5, limite e proteção com auditoria e estado salvo
   await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
   expect(writes[0]).toEqual({ key: 'spectator_console_ids', value: [ps5], reason: 'Teste isolado do card 319' });
   const limit = page.getByRole('spinbutton', { name: 'Limite de espectadores por console' });
-  for (const invalid of ['0', '11', '1.5', '']) {
+  for (const invalid of ['0', '51', '1.5', '']) {
     await limit.fill(invalid);
     await expect(page.getByRole('button', { name: 'Salvar limite' })).toBeDisabled();
   }
@@ -134,7 +134,7 @@ test('salvar outro parâmetro preserva os rascunhos de consoles e limite', async
   await page.getByRole('button', { name: 'Salvar limite' }).click();
   await confirm(page);
   await expect(checkbox).toBeChecked();
-  await expect(page.getByText('De 1 a 10 espectadores. Atual: 7.')).toBeVisible();
+  await expect(page.getByText('De 1 a 50 espectadores. Atual: 7.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Salvar limite' })).toBeDisabled();
   await limit.fill('8');
   await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
@@ -161,4 +161,145 @@ test('risco destacado e confirmação antes de dispensar proteção', async ({ p
   await expect(page.getByRole('status').filter({ hasText: 'quem está na fila pode ver telas sensíveis' })).toBeVisible();
   await page.getByPlaceholder('Nome ou descrição').fill('telas sensíveis');
   await expect(toggle).toBeVisible();
+});
+
+test('substitui PS4 salvo por PS5 marcado, recarrega estado e remove aviso', async ({ page }) => {
+  assertNotProduction('card330-replace-ps4');
+  const values: Record<string, unknown> = {
+    spectator_mode_enabled: true,
+    spectator_requires_screen_guard: false,
+    screen_guard_enabled: false,
+    spectator_console_ids: [ps4],
+    spectator_max_per_console: 1,
+  };
+  const writes: { key: string; value: unknown; reason: string }[] = [];
+  await installMockApi(page, makeUserSession(['superadmin']), ({ route, path, method }) => {
+    if (path === '/api/admin/settings') { route.fulfill({ json: { values: { ...values }, defaults: {}, critical: Object.keys(values) } }); return true; }
+    if (path.startsWith('/api/admin/settings/') && method === 'PUT') {
+      const key = path.split('/').pop()!;
+      const body = route.request().postDataJSON();
+      writes.push({ key, ...body });
+      values[key] = body.value;
+      route.fulfill({ json: { ok: true } });
+      return true;
+    }
+    if (path === '/api/admin/platforms') { route.fulfill({ json: [] }); return true; }
+    if (path === '/api/admin/consoles') {
+      route.fulfill({
+        json: [
+          { id: ps5, name: 'PS5-TDF-0001', code: 'PS5-TDF-0001', platform_code: 'PS5', status: 'online' },
+          { id: ps4, name: 'PS4-TDF-0001', code: 'PS4-TDF-0001', platform_code: 'PS4', status: 'online' },
+        ],
+      });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/admin/parametros');
+  await page.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('spectator');
+  await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toBeVisible();
+  await expect(page.getByText('Pendente: liberar este console.')).toBeVisible();
+  const checkbox = page.getByRole('checkbox', { name: 'PS5-TDF-0001' });
+  await checkbox.check();
+  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await confirm(page);
+  expect(writes).toEqual([{ key: 'spectator_console_ids', value: [ps5], reason: '' }]);
+  await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toHaveCount(0);
+  await expect(page.getByText('Pendente: liberar este console.')).toHaveCount(0);
+  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Salvar consoles', exact: true })).toBeDisabled();
+});
+
+test('exibe erro inline se backend recusar ou recarga falhar ao salvar consoles', async ({ page }) => {
+  assertNotProduction('card330-save-error');
+  let mode: 'reject' | 'reload_fail' | 'ok' = 'reject';
+  const values: Record<string, unknown> = {
+    spectator_mode_enabled: true,
+    spectator_requires_screen_guard: false,
+    screen_guard_enabled: false,
+    spectator_console_ids: [ps4],
+    spectator_max_per_console: 1,
+  };
+  await installMockApi(page, makeUserSession(['superadmin']), ({ route, path, method }) => {
+    if (path === '/api/admin/settings') {
+      if (mode === 'reload_fail' && (values.spectator_console_ids as string[]).includes(ps5)) {
+        route.fulfill({ status: 500, json: { detail: 'Falha temporária ao recarregar parâmetros.' } });
+        return true;
+      }
+      route.fulfill({ json: { values: { ...values }, defaults: {}, critical: Object.keys(values) } });
+      return true;
+    }
+    if (path === '/api/admin/settings/spectator_console_ids' && method === 'PUT') {
+      const body = route.request().postDataJSON();
+      if (mode === 'reject') {
+        route.fulfill({ status: 422, json: { code: 'validation_error', detail: 'Modo Espectador aceita somente consoles PS5 existentes.' } });
+        return true;
+      }
+      values.spectator_console_ids = body.value;
+      route.fulfill({ json: { ok: true } });
+      return true;
+    }
+    if (path === '/api/admin/platforms') { route.fulfill({ json: [] }); return true; }
+    if (path === '/api/admin/consoles') {
+      route.fulfill({ json: [{ id: ps5, name: 'PS5-TDF-0001', code: 'PS5-TDF-0001', platform_code: 'PS5', status: 'online' }] });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/admin/parametros');
+  await page.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('spectator');
+  const checkbox = page.getByRole('checkbox', { name: 'PS5-TDF-0001' });
+  await checkbox.check();
+  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Modo Espectador aceita somente consoles PS5 existentes.');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(checkbox).toBeChecked();
+
+  // PUT grava (200), mas GET /admin/settings falha: não fecha o modal com estado velho e orienta atualizar a página.
+  mode = 'reload_fail';
+  await page.getByRole('button', { name: 'Salvar consoles', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Alteração salva no servidor, mas não foi possível recarregar os parâmetros atualizados');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Atualize a página para ver os valores salvos.');
+  await expect(page.getByText('Parâmetro salvo.')).toHaveCount(0);
+
+  // Quando a recarga volta a funcionar, o estado salvo aparece sem aviso legado e com PS5 elegível.
+  mode = 'ok';
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('A lista salva contém consoles fora desta seleção de PS5.')).toHaveCount(0);
+  await expect(page.getByText('Pendente: liberar este console.')).toHaveCount(0);
+  await expect(page.getByText('Elegível pela configuração.')).toBeVisible();
+});
+
+test('limite de espectadores aceita 1 a 50 com aviso de desempenho acima de 10', async ({ page }) => {
+  const { writes } = await setup(page);
+  const limit = page.getByRole('spinbutton', { name: 'Limite de espectadores por console' });
+  await expect(limit).toHaveAttribute('max', '50');
+  await expect(page.getByText('De 1 a 50 espectadores. Atual: 1.')).toBeVisible();
+
+  await limit.fill('10');
+  await expect(page.getByText(/Acima de 10 espectadores por console pode degradar/i)).toHaveCount(0);
+
+  await limit.fill('11');
+  await expect(page.getByText(/Acima de 10 espectadores por console pode degradar o desempenho/i)).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar limite' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Acima de 10 espectadores por console pode degradar o desempenho');
+  await confirm(page);
+  await expect(page.getByText('De 1 a 50 espectadores. Atual: 11.')).toBeVisible();
+  await expect(page.getByText(/Acima de 10 espectadores por console pode degradar o desempenho/i)).toBeVisible();
+
+  await limit.fill('50');
+  await page.getByRole('button', { name: 'Salvar limite' }).click();
+  await expect(page.getByRole('dialog')).toContainText('11 → 50');
+  await confirm(page);
+  await expect(page.getByText('De 1 a 50 espectadores. Atual: 50.')).toBeVisible();
+
+  await limit.fill('51');
+  await expect(limit).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('button', { name: 'Salvar limite' })).toBeDisabled();
+  expect(writes.map((w) => w.value)).toEqual([11, 50]);
 });

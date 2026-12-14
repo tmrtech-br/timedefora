@@ -3109,15 +3109,14 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
     if key in CRITICAL_SETTINGS - {'sales_paused'} and not p.has('superadmin'):
         raise forbidden('Somente superadministradores alteram esta configuração.')
     default = DEFAULTS[key]
-    if key == 'spectator_max_per_console' and (type(body.value) is not int or not 1 <= body.value <= 10):
-        raise unprocessable('validation_error', 'Limite de espectadores: use de 1 a 10.')
+    if key == 'spectator_max_per_console' and (type(body.value) is not int or not 1 <= body.value <= 50):
+        raise unprocessable('validation_error', 'Limite de espectadores: use de 1 a 50.')
     if key == 'spectator_console_ids' and (not isinstance(body.value, list) or len(body.value) > 100 or
             any(not isinstance(v, str) or len(v) != 36 for v in body.value)):
         raise unprocessable('validation_error', 'Informe uma lista de UUIDs de consoles.')
     if key == 'spectator_console_ids':
         try:
-            for value in body.value:
-                uuid.UUID(value)
+            body.value = list(dict.fromkeys(str(uuid.UUID(value)) for value in body.value))
         except ValueError:
             raise unprocessable('validation_error', 'UUID de console inválido.') from None
     if key == 'spectator_mode_enabled' and body.value is False:
@@ -3176,8 +3175,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         owner_terms.validate_setting(conn, key, body.value)
         if key == 'spectator_console_ids' and body.value:
             consoles = conn.execute('''select c.id from consoles c join platforms p on p.id=c.platform_id
-                where c.id=any(%s::uuid[]) and p.code='PS5' for share of c''', (body.value,)).fetchall()
-            if {str(c['id']) for c in consoles} != {str(uuid.UUID(v)) for v in body.value}:
+                where c.id=any(%s::uuid[]) and p.code='PS5' and c.deleted_at is null for share of c''', (body.value,)).fetchall()
+            if {str(c['id']) for c in consoles} != set(body.value):
                 raise unprocessable('validation_error', 'Modo Espectador aceita somente consoles PS5 existentes.')
         if key == 'disabled_platforms':
             known = {r['code'] for r in conn.execute('select code from platforms').fetchall()}

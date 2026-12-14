@@ -161,9 +161,14 @@ def test_only_superadmin_can_change_spectator_flag_and_allowlist():
         assert response.status_code==403,response.text
     superadmin,_=admin_api('spectator_superadmin')
     for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2),
+                      ('spectator_max_per_console',11),('spectator_max_per_console',50),
                       ('spectator_requires_screen_guard',False)]:
         response=superadmin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
         assert response.status_code==200,response.text
+    for invalid_limit in (0, 51, True, '10'):
+        response=superadmin.put('/admin/settings/spectator_max_per_console',
+                                json={'value':invalid_limit,'reason':'Limite inválido #330'})
+        assert response.status_code==422,response.text
     for value in (None, 0, 1, 'false', [], {}):
         response=superadmin.put('/admin/settings/spectator_requires_screen_guard',
                                 json={'value':value,'reason':'Teste booleano #321'})
@@ -175,6 +180,8 @@ def test_only_superadmin_can_change_spectator_flag_and_allowlist():
 
 def test_ps4_cannot_enter_spectator_allowlist(world):
     from conftest import admin_api
+    from app.core import timeutil
+    from app.core.db import insert, one
     api, _ = admin_api('card323_superadmin')
     cid = str(world['console']['id'])
     with tx() as conn:
@@ -184,9 +191,33 @@ def test_ps4_cannot_enter_spectator_allowlist(world):
     assert response.status_code == 422, response.text
     with tx() as conn:
         conn.execute("update consoles set platform_id=(select id from platforms where code='PS5') where id=%s", (cid,))
+        ps4_plat = one(conn, "select id from platforms where code='PS4'")
+        ps4_console = insert(conn, 'consoles', {
+            'code': 'PS4-TDF-0001', 'name': 'PS4-TDF-0001',
+            'platform_id': ps4_plat['id'], 'status': 'online', 'agent_id': world['agent']['id'],
+        })
+        deleted_ps5 = insert(conn, 'consoles', {
+            'code': 'PS5-DEL-0001', 'name': 'PS5 Deletado',
+            'platform_id': world['platform']['id'], 'status': 'offline',
+            'agent_id': world['agent']['id'], 'deleted_at': timeutil.now(),
+        })
+    deleted_res = api.put('/admin/settings/spectator_console_ids',
+                          json={'value': [str(deleted_ps5['id'])], 'reason': 'Card 330: PS5 deletado proibido'})
+    assert deleted_res.status_code == 422, deleted_res.text
+    real_ps4_res = api.put('/admin/settings/spectator_console_ids',
+                           json={'value': [str(ps4_console['id'])], 'reason': 'Card 330: PS4 real proibido'})
+    assert real_ps4_res.status_code == 422, real_ps4_res.text
     response = api.put('/admin/settings/spectator_console_ids',
                        json={'value': [cid], 'reason': 'Card 323: PS5 permitido'})
     assert response.status_code == 200, response.text
+    # Card 330: lista salva manualmente com PS4 real é substituída pelo PS5 no PUT e refletida no GET (normalizada).
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('spectator_console_ids',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb([str(ps4_console['id'])]),))
+    replaced = api.put('/admin/settings/spectator_console_ids',
+                       json={'value': [cid.upper(), cid], 'reason': 'Card 330: substitui PS4 legado por PS5'})
+    assert replaced.status_code == 200, replaced.text
+    assert api.get('/admin/settings').json()['values']['spectator_console_ids'] == [cid]
 
 
 def test_waiting_room_closed_gate_does_not_query_spectator_authority(world,monkeypatch):

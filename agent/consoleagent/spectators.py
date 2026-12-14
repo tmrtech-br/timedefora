@@ -150,7 +150,7 @@ class ExistingVideoSource:
 class SpectatorHub:
     """Separate peers and sources; bounded fanout, short lease, CPU kill switch."""
     def __init__(self, *, cap=1, cpu=None, clock=time.monotonic):
-        if type(cap) is not int or not 1 <= cap <= 10:
+        if type(cap) is not int or not 1 <= cap <= 50:
             raise ValueError('Invalid spectator cap')
         self.cap, self.cpu, self.clock = cap, cpu, clock
         self.peers, self.sources = {}, {}

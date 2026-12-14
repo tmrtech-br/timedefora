@@ -61,7 +61,7 @@ class Binding:
 class SpectatorRegistry:
     """Atomic bounded grants for offline validation; never player input tokens."""
     def __init__(self, *, clock=time.monotonic, cap=1, ttl=60):
-        if type(cap) is not int or not 1 <= cap <= 10 or not 1 <= ttl <= 60:
+        if type(cap) is not int or not 1 <= cap <= 50 or not 1 <= ttl <= 60:
             raise ValueError('Invalid spectator limits')
         self.clock, self.cap, self.ttl = clock, cap, ttl
         self._lock = threading.RLock()
