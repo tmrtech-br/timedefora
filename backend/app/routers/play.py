@@ -480,7 +480,8 @@ def spectator_preference(rid: uuid.UUID, body: SpectatorPreferenceIn,
         if not r or str(r['user_id']) != p.user_id:
             raise not_found('Reserva não encontrada.')
         policy = spectators.consent_policy(conn)
-        if body.allowed and body.consent_version != policy['consent_version']:
+        if (body.allowed and not policy['requires_screen_guard'] and
+                body.consent_version != policy['consent_version']):
             raise forbidden('As informações do Modo Espectador mudaram. Recarregue e confirme novamente.',
                             code='spectator_consent_changed')
         try:

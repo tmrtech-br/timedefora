@@ -29,6 +29,10 @@ def consent_policy(conn):
 
 
 def has_current_consent(conn, reservation_id, user_id, version):
+    # Owner policy: protected broadcasts retain the existing opt-out behavior.
+    # The reservation/session booleans are checked separately by every caller.
+    if version == '2:guard':
+        return True
     row = conn.execute("""select details from audit_logs
         where source='app' and action='spectator.preference' and table_name='reservations'
           and record_id=%s and actor_user_id=%s

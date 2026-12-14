@@ -7,7 +7,7 @@ from hashlib import sha256
 import secrets
 from uuid import uuid4
 
-from .spectators import Denied, consent_policy, has_current_consent
+from .spectators import Denied, has_current_consent
 
 
 def settings(conn):
@@ -63,8 +63,8 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
             (cfg['spectator_requires_screen_guard'] is not False and cfg['screen_guard_enabled'] is not True) or
             str(row['console_id']) not in cfg['spectator_console_ids']):
         raise Denied('Spectator unavailable')
-    if row['broadcast_allowed'] and not has_current_consent(
-            conn, row['playing_reservation_id'], row['playing_user_id'], consent_policy(conn)['consent_version']):
+    if (row['broadcast_allowed'] and cfg['spectator_requires_screen_guard'] is False and
+            not has_current_consent(conn, row['playing_reservation_id'], row['playing_user_id'], '2:unguarded')):
         row = {**row, 'broadcast_allowed': False}
     return row, cfg
 

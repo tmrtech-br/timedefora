@@ -82,12 +82,14 @@ test('consent information remains in modal; waiting room and active player share
   assert.match(player,/<SpectatorPreference/);
 });
 
-test('consent text follows guard requirement and discloses sensitive content',()=>{
+test('consent renders the exact server policy without a duplicate client text',()=>{
   const {SpectatorProtectionNotice}=component('SpectatorPreference',true);
-  const guarded=renderToStaticMarkup(React.createElement(SpectatorProtectionNotice,{required:true}));
+  const guarded=renderToStaticMarkup(React.createElement(SpectatorProtectionNotice,{message:require('../e2e/fixtures/mel0138-information.json')[2]}));
   assert.match(guarded,/proteção de tela é exigida/);
   assert.match(guarded,/pode falhar ou demorar/);
-  const unguarded=renderToStaticMarkup(React.createElement(SpectatorProtectionNotice,{required:false}));
+  const message='A proteção de tela não é exigida: sem proteção, menus, avisos e dados pessoais podem aparecer.';
+  const unguarded=renderToStaticMarkup(React.createElement(SpectatorProtectionNotice,{message}));
+  assert.equal(unguarded,`<p>${message}</p>`);
   for(const term of [/não é exigida/,/sem proteção/,/menus/,/avisos/,/dados pessoais/]) assert.match(unguarded,term);
   assert.ok(!unguarded.includes('Sem proteção válida, a fila recebe'));
 });

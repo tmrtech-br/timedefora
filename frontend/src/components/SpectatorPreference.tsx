@@ -6,10 +6,8 @@ import { ModalShell, Switch } from '@/components/ui';
 import styles from './SpectatorPreference.module.css';
 
 type Policy = { consent_version: string; requires_screen_guard: boolean; message: string; broadcast_allowed: boolean };
-export function SpectatorProtectionNotice({ required }: { required: boolean }) {
-  return <p>{required
-    ? 'A proteção de tela é exigida para transmitir à fila. Ao detectar telas sensíveis, buscamos cortar o vídeo e exibir a transmissão cadastrada. A detecção pode falhar ou demorar; não há garantia de identificar toda tela sensível.'
-    : 'A proteção de tela não é exigida: o vídeo pode ser transmitido sem proteção. Pessoas na fila poderão ver menus, avisos, notificações, chats e dados pessoais exibidos pelo jogo ou pelo console. Evite abrir telas sensíveis enquanto transmite.'}</p>;
+export function SpectatorProtectionNotice({ message }: { message: string }) {
+  return <p>{message}</p>;
 }
 
 /** Same player choice in the waiting room and during the active console session. */
@@ -45,10 +43,10 @@ export default function SpectatorPreference({ reservationId, allowed, onSaved, o
     } finally { setSaving(false); onSavingChange?.(false); }
   }
   return <div className="stack small">
-    {policy && <SpectatorProtectionNotice required={policy.requires_screen_guard} />}
+    {policy && <SpectatorProtectionNotice message={policy.message} />}
     <Switch className={styles.preference} checked={value} disabled={saving || (!policy && !value)}
       label="Permitir que pessoas na fila assistam ao vídeo do meu console PS5"
-      onChange={(next) => { if (next) { setPendingEnable(true); setInformationOpen(true); } else { void change(false); } }} />
+      onChange={(next) => { if (next && policy?.requires_screen_guard === false) { setPendingEnable(true); setInformationOpen(true); } else { void change(next); } }} />
     <button type="button" className={`btn ${styles.information}`} onClick={() => setInformationOpen(true)}>
       <Info size={14} aria-hidden="true" />Ler informações
     </button>
@@ -69,7 +67,7 @@ export default function SpectatorPreference({ reservationId, allowed, onSaved, o
       <p>Você pode desmarcar a qualquer momento, inclusive durante a partida. Ao desmarcar,
         interrompemos a transmissão da partida e exibimos a transmissão pública cadastrada para o jogo,
         se houver. Sem transmissão cadastrada, permanece o estado da sala de espera.</p>
-      {policy && <SpectatorProtectionNotice required={policy.requires_screen_guard} />}
+      {policy && <SpectatorProtectionNotice message={policy.message} />}
       <p>Registramos e mantemos identificadores, datas e resultados de tentativas de espectadores para segurança.
         Não gravamos o vídeo. O prazo de retenção desses registros e os termos de uso estão em validação
         e precisam ser definidos antes da liberação.</p>
