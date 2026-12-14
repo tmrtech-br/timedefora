@@ -39,7 +39,7 @@ def ps(script, *args):
     command(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script, *args])
 
 
-def copy_tree(source, target, excluded=(), files=()):
+def copy_tree(source, target, excluded=(), files=(), preserve_newer=False):
     if not source.exists():
         return
     inventory(source)  # nunca seguir junctions, mesmo fora dos caminhos copiados
@@ -49,11 +49,20 @@ def copy_tree(source, target, excluded=(), files=()):
     target.mkdir(parents=True, exist_ok=True)
     args = ['robocopy', source, target, '/E', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/XJ',
             '/NFL', '/NDL', '/NJH', '/NJS', '/NP']
+    if preserve_newer:
+        args.append('/XO')
     if excluded:
         args += ['/XD', *excluded]
     if files:
         args += ['/XF', *files]
     command(args, tuple(range(8)))
+
+
+def restore_file(source, target):
+    reject_links(source)
+    reject_links(target)
+    if not target.exists() or source.stat().st_mtime_ns >= target.stat().st_mtime_ns:
+        shutil.copy2(source, target)
 
 
 def no_orca():
@@ -128,13 +137,13 @@ class Installer:
         destinations += [(f'ias/{name}', s.user / name) for name in ('.claude', '.codex', '.gemini')]
         destinations += [(f'git-ssh/{name}', s.user / name) for name in ('.ssh', '.config')]
         for sub, dest in destinations:
-            copy_tree(s.backup / sub, dest)
+            copy_tree(s.backup / sub, dest, preserve_newer=True)
         for p in (s.backup / 'ias').glob('.claude.json*'):
             if p.is_file():
-                shutil.copy2(p, s.user / p.name)
+                restore_file(p, s.user / p.name)
         config = s.backup / 'git-ssh/.gitconfig'
         if config.is_file():
-            shutil.copy2(config, s.user / '.gitconfig')
+            restore_file(config, s.user / '.gitconfig')
 
     def secrets(self):
         s = self.s

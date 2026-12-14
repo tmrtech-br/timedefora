@@ -77,20 +77,20 @@ def remap_text(text, mapping, json_mode=False):
         pattern = re.compile('|'.join(re.escape(k) for k in sorted(pairs, key=len, reverse=True)), re.I)
         def sub(match):
             end = match.end()
-            if end < len(value) and value[end] not in '\\/\"\' \r\n\t;':
+            if end < len(value) and re.match(r'[\w.-]', value[end]):
                 return match.group()
             return next(v for k, v in pairs.items() if k.casefold() == match.group().casefold())
         return pattern.sub(sub, value)
     if json_mode:
-        def walk(value):
-            if isinstance(value, str):
-                return replace(value)
-            if isinstance(value, list):
-                return [walk(v) for v in value]
-            if isinstance(value, dict):
-                return {replace(k): walk(v) for k, v in value.items()}
-            return value
-        return json.dumps(walk(json.loads(text)), ensure_ascii=False, indent=2) + '\n'
+        json.loads(text)  # Validar antes de editar; preservar espaços e newlines originais.
+        def token(match):
+            original = match.group()
+            value = json.loads(original)
+            changed = replace(value)
+            if changed == value:
+                return original
+            return json.dumps(changed, ensure_ascii='\\u' in original)
+        return re.sub(r'"(?:\\.|[^"\\])*"', token, text)
     return replace(text)
 
 
@@ -101,11 +101,16 @@ def remap_tree(root, mapping):
         if any('venv' in part.lower() for part in p.relative_to(root).parts):
             continue
         raw = p.read_bytes()
-        encoding = 'utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+        bom, encoding = b'', 'utf-8'
+        for signature, codec in ((b'\xef\xbb\xbf', 'utf-8'), (b'\xff\xfe', 'utf-16-le'),
+                                 (b'\xfe\xff', 'utf-16-be')):
+            if raw.startswith(signature):
+                bom, encoding = signature, codec
+                break
         try:
-            text = raw.decode(encoding)
+            text = raw[len(bom):].decode(encoding)
             changed = remap_text(text, mapping, p.suffix.lower() == '.json')
         except (UnicodeError, ValueError):
             raise BackupError('Configuração de texto inválida; revise o backup.') from None
         if changed != text:
-            p.write_text(changed, encoding=encoding)
+            p.write_bytes(bom + changed.encode(encoding))

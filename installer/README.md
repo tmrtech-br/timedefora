@@ -70,8 +70,15 @@ o aplicativo, use outra pasta vazia para uma nova tentativa.
 - O Salvar-Tudo.ps1 de referência adiciona a última linha de `salvar-tudo.log` depois de
   gerar o manifesto. Esses backups legados apresentam hash inconsistente e são recusados.
   Gere uma nova cópia íntegra na origem; o instalador não ignora nem corrige hashes sozinho.
-- A restauração usa robocopy sem `/MIR` nem exclusões de destino. Pode substituir arquivos
-  existentes de perfil, Orca, IAs e raiz. Prefira PC novo e mantenha cópia do destino.
+- A restauração usa robocopy com `/XO`, sem `/MIR` nem exclusões de destino: arquivos
+  mais novos no destino são preservados. Arquivos avulsos de perfil seguem a mesma regra
+  por data de modificação; arquivos ausentes, iguais ou mais antigos podem ser copiados.
+  O modo Salvar tudo mantém a cópia padrão, sem `/XO`. As etapas posteriores continuam
+  recriando DPAPI do cofre e ajustando caminhos nas configurações. Prefira PC novo e
+  mantenha cópia do destino.
+- O ajuste de caminhos preserva BOM (ou sua ausência), UTF-16 LE/BE e quebras de linha
+  originais por gravação em bytes; em JSON modifica somente os tokens de texto afetados,
+  preservando a formatação e as linhas restantes.
 - A tarefa equivale ao registro de Configurar-Inicio-Automatico.ps1, com identidade atual
   e nível limitado, sem invocar os prompts de substituição de segredos do script legado.
 - O código é clonado do bundle quando presente, com origin corrigido para GitHub. Não faz

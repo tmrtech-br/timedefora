@@ -304,3 +304,81 @@ def test_junction_or_symlink_rejected(tmp_path):
             link.rmdir()
         else:
             link.unlink()
+
+
+@pytest.mark.parametrize('extension', ['.ps1', '.cmd', '.bat', '.json'])
+@pytest.mark.parametrize('bom,encoding', [(b'', 'utf-8'), (b'\xef\xbb\xbf', 'utf-8'),
+    (b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be')])
+@pytest.mark.parametrize('newline', ['\r\n', '\n'])
+def test_remap_preserves_exact_bytes(tmp_path, extension, bom, encoding, newline):
+    from installer.files import remap_tree
+    old, new = r'C:\Users\Antigo', r'D:\Users\Novo'
+    if extension == '.json':
+        text = '{' + newline + '  "unchanged" : "a\\u00e7ao",' + newline + '  "path": ' + json.dumps(old) + newline + '}' + newline
+        expected = text.replace(json.dumps(old), json.dumps(new))
+    else:
+        text = '@echo off' + newline + 'cd ' + old + newline + 'rem linha intacta' + newline
+        expected = text.replace(old, new)
+    path = tmp_path / ('config' + extension)
+    path.write_bytes(bom + text.encode(encoding))
+    remap_tree(tmp_path, [(old, new)])
+    assert path.read_bytes() == bom + expected.encode(encoding)
+    before = path.read_bytes()
+    remap_tree(tmp_path, [(old, new)])
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize('suffix', [',', ')', '(', '`', ']', '}', ';'])
+def test_remap_path_before_punctuation(suffix):
+    old, new = r'C:\Users\Antigo', r'D:\Users\Novo'
+    assert remap_text(old + suffix, [(old, new)]) == new + suffix
+    for continuation in ['Outro', '_2', '-2', '.bak', 'á']:
+        assert remap_text(old + continuation, [(old, new)]) == old + continuation
+
+
+def test_restore_uses_exclude_older_but_save_does_not(tmp_path, monkeypatch):
+    source = tmp_path / 'source'
+    source.mkdir()
+    run = Mock()
+    monkeypatch.setattr(engine, 'command', run)
+    engine.copy_tree(source, tmp_path / 'target', preserve_newer=True)
+    assert '/XO' in run.call_args.args[0]
+    engine.copy_tree(source, tmp_path / 'target')
+    assert '/XO' not in run.call_args.args[0]
+
+
+def test_restore_applies_preserve_newer_to_every_tree(tmp_path, monkeypatch):
+    install = Installer(settings(tmp_path))
+    monkeypatch.setattr(engine, 'verify_manifest', Mock())
+    monkeypatch.setattr(engine, 'no_orca', Mock())
+    copy = Mock()
+    monkeypatch.setattr(engine, 'copy_tree', copy)
+    install.restore()
+    assert copy.call_count == 9
+    assert all(call.kwargs == {'preserve_newer': True} for call in copy.call_args_list)
+
+
+@pytest.mark.parametrize('target_newer', [True, False])
+def test_restore_single_file_preserves_newer_destination(tmp_path, target_newer):
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    source.write_bytes(b'backup')
+    target.write_bytes(b'local')
+    os.utime(source, ns=(2_000_000_000, 2_000_000_000))
+    os.utime(target, ns=(3_000_000_000 if target_newer else 1_000_000_000,) * 2)
+    engine.restore_file(source, target)
+    assert target.read_bytes() == (b'local' if target_newer else b'backup')
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Robocopy real requer Windows')
+def test_robocopy_preserves_newer_file_in_temporary_directory(tmp_path):
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    source.mkdir()
+    target.mkdir()
+    for name, newer in [('newer.txt', True), ('older.txt', False)]:
+        (source / name).write_bytes(b'backup')
+        (target / name).write_bytes(b'local')
+        os.utime(source / name, (1_600_000_000,) * 2)
+        os.utime(target / name, ((1_700_000_000 if newer else 1_500_000_000),) * 2)
+    engine.copy_tree(source, target, preserve_newer=True)
+    assert (target / 'newer.txt').read_bytes() == b'local'
+    assert (target / 'older.txt').read_bytes() == b'backup'
