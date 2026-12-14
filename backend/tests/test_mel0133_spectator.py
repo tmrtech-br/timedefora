@@ -59,7 +59,8 @@ def test_preference_race_cannot_leave_new_session_opted_in(world, freeze, monkey
     assert blocked,'Creation must lock the reservation before copying the preference'
 
 
-def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatch):
+@pytest.mark.parametrize('requires_guard', [None, True, False])
+def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatch,requires_guard):
     player, viewer = make_user('spectator_player'), make_user('spectator_viewer')
     playing_api, viewer_api = login(player), login(viewer)
     first = reserve(playing_api, world, 10)
@@ -80,8 +81,18 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
     with tx() as conn:
         conn.execute("insert into global_settings(key,value) values ('spectator_console_ids',%s)",
                      (Jsonb([str(world['console']['id'])]),))
-        conn.execute("insert into global_settings(key,value) values('screen_guard_enabled','true')")
+        conn.execute("insert into global_settings(key,value) values('screen_guard_enabled','false')")
+        if requires_guard is not None:
+            conn.execute("insert into global_settings(key,value) values('spectator_requires_screen_guard',%s)",
+                         (Jsonb(requires_guard),))
+        if requires_guard is not False:
+            with pytest.raises(Denied):
+                spectator_authority.eligible(conn,viewer['id'],UUID(queued['id']))
+            conn.execute("update global_settings set value='true' where key='screen_guard_enabled'")
         token,grant=spectator_authority.issue(conn,viewer['id'],UUID(queued['id']))
+    room=viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
+    assert room.status_code==200,room.text
+    assert room.json()['spectator']['enabled'] is True
     with tx() as conn:
         assert spectator_authority.validate(conn,viewer['id'],UUID(queued['id']),token)['id']==grant['id']
     with monkeypatch.context() as m:
@@ -109,13 +120,22 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
 def test_only_superadmin_can_change_spectator_flag_and_allowlist():
     from conftest import admin_api
     admin,_=admin_api('spectator_admin',role='admin')
-    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2)]:
+    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2),
+                      ('spectator_requires_screen_guard',False)]:
         response=admin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
         assert response.status_code==403,response.text
     superadmin,_=admin_api('spectator_superadmin')
-    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2)]:
+    for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2),
+                      ('spectator_requires_screen_guard',False)]:
         response=superadmin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
         assert response.status_code==200,response.text
+    for value in (None, 0, 1, 'false', [], {}):
+        response=superadmin.put('/admin/settings/spectator_requires_screen_guard',
+                                json={'value':value,'reason':'Teste booleano #321'})
+        assert response.status_code==422,response.text
+    settings=superadmin.get('/admin/settings').json()
+    assert settings['defaults']['spectator_requires_screen_guard'] is True
+    assert 'spectator_requires_screen_guard' in settings['critical']
 
 
 def test_waiting_room_closed_gate_does_not_query_spectator_authority(world,monkeypatch):
