@@ -79,7 +79,7 @@ def issue(conn, user_id, reservation_id, attempt_id=None):
             str(attempt['reservation_id']) != str(reservation_id)):
         raise Denied('Spectator unavailable')
     limit = cfg['spectator_max_per_console']
-    if type(limit) is not int or not 1 <= limit <= 10:
+    if type(limit) is not int or not 1 <= limit <= 50:
         raise Denied('Spectator unavailable')
     count = conn.execute('''select count(*) n from spectator_grants
         where physical_device_id=%s and revoked_at is null and expires_at>clock_timestamp()''',

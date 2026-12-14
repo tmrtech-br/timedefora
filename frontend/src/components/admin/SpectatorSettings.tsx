@@ -13,17 +13,18 @@ const TOGGLES = [
   { key: 'screen_guard_enabled', title: 'Proteção de tela', desc: 'Global: afeta todos os consoles. Exige sessões e preparos encerrados para alterar. A detecção de telas sensíveis pode falhar; também depende da ativação local no agente e da validação do perfil.' },
 ];
 export const SPECTATOR_FIELDS = [...TOGGLES,
-  { key: 'spectator_max_per_console', title: 'Limite de espectadores por console', desc: 'De 1 a 10 espectadores.' },
+  { key: 'spectator_max_per_console', title: 'Limite de espectadores por console', desc: 'De 1 a 50 espectadores.' },
   { key: 'spectator_console_ids', title: 'Consoles PS5 liberados', desc: 'Nenhum selecionado significa que nenhum console está liberado.' },
 ];
 const RISK = 'Desligado: quem está na fila pode ver telas sensíveis do jogo (menus, avisos, dados pessoais).';
+const PERF_WARN = 'Acima de 10 espectadores por console pode degradar o desempenho da transmissão e do PC do agente. Teste antes de usar em produção.';
 const STATUS: Record<string, string> = { online: 'Online', offline: 'Offline', available: 'Disponível', busy: 'Em uso', maintenance: 'Em manutenção', ready: 'Pronto', playing: 'Em jogo', error: 'Erro' };
 
 export default function SpectatorSettings({ values: v, consoles, error, editable, busy, ask }: Props) {
   const [selection, setSelection] = useState<{ saved: string; value: string[] } | null>(null);
   const [limit, setLimit] = useState<{ saved: string; value: string } | null>(null);
   const ps5 = consoles?.filter((c) => c.platform_code === 'PS5');
-  const saved = Array.isArray(v.spectator_console_ids) ? v.spectator_console_ids as string[] : [];
+  const saved = Array.isArray(v.spectator_console_ids) ? (v.spectator_console_ids as unknown[]).filter((id): id is string => typeof id === 'string') : [];
   const savedIds = JSON.stringify(saved);
   const selected = selection?.saved === savedIds ? selection.value : saved;
   const current = String(v.spectator_max_per_console ?? 1);
@@ -31,8 +32,11 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
   // Descarta somente o rascunho cujo valor salvo foi atualizado, sem remontar os demais controles.
   if (selection && selection.saved !== savedIds) setSelection(null);
   if (limit && limit.saved !== current) setLimit(null);
-  const invalid = !value.trim() || !Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > 10;
-  const nextIds = selected.filter((id) => ps5?.some((c) => c.id === id));
+  const trimmed = value.trim();
+  const parsedLimit = trimmed ? Number(trimmed) : NaN;
+  const invalid = !trimmed || !Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50;
+  const highLimitWarning = !invalid && parsedLimit > 10;
+  const nextIds = Array.from(new Set(selected.filter((id) => ps5?.some((c) => c.id === id))));
   const changed = nextIds.length !== saved.length || nextIds.some((id) => !saved.includes(id));
   const locked = busy || !editable;
   return <div className="params">
@@ -49,12 +53,19 @@ export default function SpectatorSettings({ values: v, consoles, error, editable
       </div>;
     })}
     <div className="param">
-      <div><h3>Limite de espectadores por console</h3><p>De 1 a 10 espectadores. Atual: {current}.</p></div>
+      <div>
+        <h3>Limite de espectadores por console</h3>
+        <p>De 1 a 50 espectadores. Atual: {current}.</p>
+        {highLimitWarning && <Alert inline kind="warn">{PERF_WARN}</Alert>}
+      </div>
       <div className="param-ctrl">
-        <input className="btn sm" type="number" min={1} max={10} step={1} aria-label="Limite de espectadores por console" aria-invalid={invalid || undefined}
+        <input className="btn sm" type="number" min={1} max={50} step={1} aria-label="Limite de espectadores por console" aria-invalid={invalid || undefined}
           value={value} disabled={locked} onChange={(e) => setLimit({ saved: current, value: e.target.value })} />
-        <button className="btn sm" disabled={locked || invalid || Number(value) === Number(current)}
-          onClick={() => ask('spectator_max_per_console', Number(value), `Limite de espectadores por console: ${current} → ${value}`)}>Salvar limite</button>
+        <button className="btn sm" disabled={locked || invalid || parsedLimit === Number(current)}
+          onClick={() => ask('spectator_max_per_console', parsedLimit,
+            parsedLimit > 10
+              ? `Limite de espectadores por console: ${current} → ${parsedLimit}. ${PERF_WARN}`
+              : `Limite de espectadores por console: ${current} → ${parsedLimit}`)}>Salvar limite</button>
       </div>
     </div>
     <fieldset disabled={locked || !ps5 || !!error} style={{ border: 0, padding: 0, minWidth: 0 }}>

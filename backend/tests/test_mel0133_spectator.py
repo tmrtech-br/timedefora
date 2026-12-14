@@ -150,9 +150,14 @@ def test_only_superadmin_can_change_spectator_flag_and_allowlist():
         assert response.status_code==403,response.text
     superadmin,_=admin_api('spectator_superadmin')
     for key,value in [('spectator_mode_enabled',True),('spectator_console_ids',[]),('spectator_max_per_console',2),
+                      ('spectator_max_per_console',11),('spectator_max_per_console',50),
                       ('spectator_requires_screen_guard',False)]:
         response=superadmin.put(f'/admin/settings/{key}',json={'value':value,'reason':'Teste de acesso MEL-0133'})
         assert response.status_code==200,response.text
+    for invalid_limit in (0, 51, True, '10'):
+        response=superadmin.put('/admin/settings/spectator_max_per_console',
+                                json={'value':invalid_limit,'reason':'Limite inválido #330'})
+        assert response.status_code==422,response.text
     for value in (None, 0, 1, 'false', [], {}):
         response=superadmin.put('/admin/settings/spectator_requires_screen_guard',
                                 json={'value':value,'reason':'Teste booleano #321'})
@@ -176,6 +181,15 @@ def test_ps4_cannot_enter_spectator_allowlist(world):
     response = api.put('/admin/settings/spectator_console_ids',
                        json={'value': [cid], 'reason': 'Card 323: PS5 permitido'})
     assert response.status_code == 200, response.text
+    # Card 330: lista salva manualmente com PS4 é substituída pelo PS5 no PUT e refletida no GET.
+    with tx() as conn:
+        fake_ps4 = '00000000-0000-4000-8000-000000000004'
+        conn.execute("insert into global_settings(key,value) values ('spectator_console_ids',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb([fake_ps4]),))
+    replaced = api.put('/admin/settings/spectator_console_ids',
+                       json={'value': [cid], 'reason': 'Card 330: substitui PS4 legado por PS5'})
+    assert replaced.status_code == 200, replaced.text
+    assert api.get('/admin/settings').json()['values']['spectator_console_ids'] == [cid]
 
 
 def test_waiting_room_closed_gate_does_not_query_spectator_authority(world,monkeypatch):
