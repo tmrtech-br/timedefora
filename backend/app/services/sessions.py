@@ -41,6 +41,9 @@ def prepare_session(conn, r: dict) -> dict:
     s = conn.execute('select * from game_sessions where reservation_id=%s', (r['id'],)).fetchone()
     from .psapp_flow import require_console_link
     require_console_link(conn, r['console_id'], existing_session=s is not None)
+    if s is None:
+        from .psapp_inventory import require_game
+        require_game(conn, r['console_id'], r['game_id'], for_play=True)
     from .ps5_psn import require_room_admission
     ref = console_ref(conn, r['console_id'])
     require_room_admission(conn, ref, s['id'] if s else None)

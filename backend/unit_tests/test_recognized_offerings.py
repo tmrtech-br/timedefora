@@ -6,7 +6,7 @@ PostgreSQL. A suíte HTTP em tests/test_recognized_offerings.py cobre o contrato
 import ast
 import __future__
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import sqlite3
@@ -38,6 +38,8 @@ class Database:
         self.db = sqlite3.connect(':memory:')
         self.db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
         self.db.create_function('btrim', 1, lambda value: None if value is None else str(value).strip())
+        self.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())
+        self.db.create_function('inventory_cutoff', 0, lambda: (NOW-timedelta(minutes=5)).isoformat())
         self.queries = []
         self.db.executescript('''
             create table global_settings (key text, value);
@@ -63,6 +65,17 @@ class Database:
             alter table consoles add column network_tested_at text;
             alter table consoles add column network_download_mbps real;
             alter table consoles add column network_upload_mbps real;
+            alter table consoles add column owner_ps5_selection_id text;
+            alter table consoles add column physical_device_id text;
+            alter table console_connection_configs add column network_route text;
+            alter table console_connection_configs add column ps5_selection_id text;
+            create table ps5_console_selections (id text, psn_account_id text, revision int,
+                invalidated_at text, console_id text, physical_device_id text, owner_user_id text);
+            create table psapp_links (psn_account_id text, revision int, confirmed_account_id text,
+                state text, cleanup_pending bool);
+            create table psn_accounts (id text, status text, agent_action text, account_id text);
+            create table psapp_inventory_snapshots (id text, console_id text, psn_account_id text,
+                selection_id text, selection_revision int, link_revision int, result text, captured_at text, codes text);
         ''')
 
     def execute(self, sql, params=()):
@@ -72,6 +85,9 @@ class Database:
             return self.db.execute('select 1')
         sql = re.sub(r' for (?:update|share)(?: of [a-z, ]+)?$', '', sql.strip(), flags=re.I)
         sql = sql.replace('=any(', '= any(')
+        sql = sql.replace("'true'::jsonb", "'true'")
+        sql = sql.replace("clock_timestamp()-interval '5 minutes'", 'inventory_cutoff()')
+        sql = sql.replace('= any(snap.codes)', ' in (select value from json_each(snap.codes))')
         sql = sql.replace('::uuid', '').replace('= any(%s)', ' in (select value from json_each(%s))')
         import json
         params = [json.dumps(p) if isinstance(p, list) else p.isoformat() if isinstance(p, datetime) else p for p in params]
@@ -115,6 +131,50 @@ def test_simulated_exempt_and_approval_scoped_to_console(inventory):
     assert ns['eligible_consoles'](db, 'hidden') == []
     db.execute("update console_connection_configs set method='simulated'")
     assert len(ns['eligible_consoles'](db, 'hidden')) == 1
+
+
+def ps5_inventory(db):
+    db.db.executescript('''
+        insert into global_settings values ('psapp_link_enabled','true');
+        insert into platforms values ('p','PS5');
+        update consoles set physical_device_id='device';
+        update console_connection_configs set network_route='internet_psn', ps5_selection_id='selection';
+        insert into ps5_console_selections values ('selection','account',1,null,'c','device',null);
+        insert into psapp_links values ('account',1,'123','active',0);
+        insert into psn_accounts values ('account','linked',null,'123');
+    ''')
+    db.execute('insert into psapp_inventory_snapshots values (%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+               ('snapshot', 'c', 'account', 'selection', 1, 1, 'success', NOW, '["CUSA00001"]'))
+
+
+@pytest.mark.parametrize('mutation', [
+    "update game_launch_scripts set detection_approved_at=null",
+    "update psapp_inventory_snapshots set codes='[]'",
+    "update psapp_inventory_snapshots set result='unavailable', codes='[]'",
+    "update psapp_inventory_snapshots set captured_at='2026-12-01T23:55:00+00:00'",
+    "update psapp_inventory_snapshots set captured_at='2026-12-02T00:01:00+00:00'",
+    "update ps5_console_selections set revision=2",
+    "update ps5_console_selections set invalidated_at='revoked'",
+    "update psapp_links set revision=2",
+    "update psapp_links set state='revoked'",
+    "update psn_accounts set account_id='changed'",
+])
+def test_ps5_offer_needs_approved_detection_and_current_inventory(inventory, mutation):
+    db, ns = inventory
+    ps5_inventory(db)
+    assert len(ns['eligible_consoles'](db, 'approved')) == 1
+    db.execute(mutation)
+    assert ns['eligible_consoles'](db, 'approved') == []
+
+
+def test_latest_failed_inventory_overrides_previous_success_and_lan_unchanged(inventory):
+    db, ns = inventory
+    ps5_inventory(db)
+    db.execute('insert into psapp_inventory_snapshots values (%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+               ('z-newer', 'c', 'account', 'selection', 1, 1, 'unavailable', NOW, '[]'))
+    assert ns['eligible_consoles'](db, 'approved') == []
+    db.execute("update console_connection_configs set network_route='lan'")
+    assert len(ns['eligible_consoles'](db, 'approved')) == 1
 
 
 def test_later_link_hidden_until_approved(inventory):

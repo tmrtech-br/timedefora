@@ -1589,8 +1589,12 @@ def _check_platform(conn, console_id, game_id):
 @router.get('/assignments')
 def list_assignments(console_id: uuid.UUID | None = None, game_id: uuid.UUID | None = None,
                      date_from: datetime | None = None, date_to: datetime | None = None, p: Principal = Depends(OPERATOR)):
-    q = '''select a.*, g.title game_title, c.name console_name from console_game_assignments a join games g on g.id=a.game_id
-           join consoles c on c.id=a.console_id where a.status='active' and c.deleted_at is null and g.deleted_at is null '''
+    q = '''select a.*, g.title game_title, c.name console_name,
+           (s.title_id is not null and s.detection_approved_at is not null) detection_approved
+           from console_game_assignments a join games g on g.id=a.game_id
+           join consoles c on c.id=a.console_id
+           left join game_launch_scripts s on s.console_id=a.console_id and s.game_id=a.game_id
+           where a.status='active' and c.deleted_at is null and g.deleted_at is null '''
     params: list = []
     if console_id: q += ' and a.console_id=%s'; params.append(console_id)
     if game_id: q += ' and a.game_id=%s'; params.append(game_id)
@@ -1636,7 +1640,7 @@ def register_assignment(body: AssignmentIn, actor_id: str, owner_user_id: str | 
                     conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (c['id'],))
             _check_platform(conn, body.console_id, body.game_id)
             from ..services.psapp_inventory import require_game
-            require_game(conn, body.console_id, body.game_id)
+            require_game(conn, body.console_id, body.game_id, allow_pending=True)
             agent = agent_capacity.for_console(conn, body.console_id)
             previous = agent_capacity.snapshot(conn, agent)
             for i in range(count):
