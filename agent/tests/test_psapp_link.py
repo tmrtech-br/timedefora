@@ -184,7 +184,8 @@ def test_inventory_route_auth_vault_revision_and_revocation(setup, monkeypatch):
         app.store.delete(record)
         return {'result': 'success', 'codes': ['PPSA12345']}
     query.side_effect = revoked
-    assert client.post(path, json=body, headers=headers).json() == {'result': 'unavailable', 'codes': []}
+    assert client.post(path, json=body, headers=headers).json() == {
+        'result': 'unavailable', 'codes': [], 'reason': 'link_changed'}
 
 
 def test_expiration_timer_discards_derived_credentials_without_new_request(setup):

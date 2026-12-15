@@ -16,10 +16,16 @@ function load(file, imports) {
   return context.exports;
 }
 
-const { inventoryNotice } = load('components/owner/InstalledGames.tsx', {
-  react: { useEffect() {}, useState: (v) => [typeof v === 'function' ? v() : v, () => {}] },
-  'react/jsx-runtime': { jsx() {}, jsxs() {}, Fragment: 1 },
-  'lucide-react': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {}, '@/lib/api': {}, '@/lib/format': {}, '@/components/admin/common': {},
+let refreshResult;
+let actionPromise;
+const jsx = (type, props) => ({ type, props });
+const { inventoryNotice, default: InstalledGames } = load('components/owner/InstalledGames.tsx', {
+  react: { useEffect() {}, useId: () => 'inventory', useRef: () => ({ current: null }),
+    useState: (v) => [typeof v === 'function' ? v() : v, () => {}] },
+  'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 1 },
+  'lucide-react': {}, '@/components/TitleCombobox': { default: () => null }, '@/components/ui': {},
+  '@/lib/api': { post: async () => refreshResult }, '@/lib/format': {},
+  '@/components/admin/common': { useAction: () => ({ run: (fn) => (actionPromise = fn()), busy: false }) },
 });
 
 const inv = (result, games = []) => ({ result, games, pending: [] });
@@ -37,4 +43,25 @@ test('vazio, indisponível, inválido e incompleto têm texto próprio e distint
 });
 test('resultado desconhecido nunca fica sem aviso', () => {
   assert.ok(inventoryNotice(inv('xyz')));
+});
+
+test('card 327: motivo seguro distingue Sony, vínculo e agente', () => {
+  for (const [reason, expected] of [['sony_unavailable', /Sony indisponível/],
+    ['link_expired', /vínculo do PS App venceu/], ['agent_unavailable', /agente está fora/],
+    ['cooldown', /Aguarde/], ['link_changed', /vínculo.*mudou/]]) {
+    assert.match(inventoryNotice({ ...inv('unavailable'), reason }), expected);
+  }
+  assert.doesNotMatch(inventoryNotice({ ...inv('unavailable'), reason: 'SECRET' }), /SECRET/);
+});
+
+test('card 327: atualização indisponível recarrega o painel e não anuncia sucesso', async () => {
+  refreshResult = { ...inv('unavailable'), reason: 'link_expired' };
+  let reloaded = false;
+  const tree = InstalledGames({ inventory: inv('unavailable'), scope: 'admin',
+    accountId: 'account', consoleId: 'console', onRefreshed: async () => { reloaded = true; } });
+  const button = tree.props.children[0].props.children[1];
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  await assert.rejects(actionPromise, /vínculo do PS App venceu/);
+  assert.equal(reloaded, true);
 });

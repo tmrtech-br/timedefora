@@ -91,7 +91,7 @@ def harness():
         if 'instant' in query:
             return {'instant': now}
         if 'insert into psapp_inventory' in query:
-            return {'result': params[-2], 'codes': params[-1], 'captured_at': now}
+            return {'id': 'snapshot', 'result': params[-2], 'codes': params[-1], 'captured_at': now}
         raise AssertionError(query)
     s['one'] = Mock(side_effect=one)
     return s, now
@@ -138,6 +138,15 @@ def test_offline_transport_is_persisted_as_unavailable():
     s, _ = harness()
     s['flow']._transport.side_effect = RuntimeError('secret')
     assert s['_read'](Mock(), 'a', 'c')['result'] == 'unavailable'
+
+
+def test_card327_failure_reason_is_allowlisted_and_survives_validation():
+    s = service()
+    for reason in ('sony_unavailable', 'link_expired', 'agent_unavailable', 'cooldown', 'link_changed'):
+        result = s['validate_result']({'result': 'unavailable', 'codes': [], 'reason': reason})
+        assert result['reason'] == reason
+    assert 'reason' not in s['validate_result']({
+        'result': 'unavailable', 'codes': [], 'reason': 'token=SECRET'})
 
 
 def assignment_harness(rows, codes):

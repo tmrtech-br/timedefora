@@ -26,6 +26,11 @@ def normalize_code(value):
     return match.group(1) if match else ''
 
 
+def safe_reason(value):
+    return value if isinstance(value, str) and value in (
+        'sony_unavailable', 'link_expired', 'agent_unavailable', 'cooldown', 'link_changed') else None
+
+
 def validate_result(value):
     invalid = {'result': 'invalid', 'codes': []}
     if not isinstance(value, dict) or value.get('result') not in ('success', 'unavailable', 'invalid'):
@@ -35,7 +40,10 @@ def validate_result(value):
             or any(not normalize_code(code) for code in codes)
             or (value['result'] != 'success' and codes)):
         return invalid
-    return {'result': value['result'], 'codes': sorted({normalize_code(code) for code in codes})}
+    result = {'result': value['result'], 'codes': sorted({normalize_code(code) for code in codes})}
+    if value['result'] == 'unavailable' and safe_reason(value.get('reason')):
+        result['reason'] = value['reason']
+    return result
 
 
 def match_catalog(codes, rows):
@@ -150,7 +158,17 @@ def name_unknown(conn, pending):
 def _view(conn, context, snapshot):
     games, pending = (match_catalog(snapshot['codes'], _catalog(conn, context['console_id']))
                       if snapshot['result'] == 'success' else ([], []))
-    return {'result': snapshot['result'], 'captured_at': snapshot['captured_at'],
+    reason = None
+    if snapshot['result'] == 'unavailable':
+        # Usa a auditoria existente, sem migration ou armazenamento de mensagens externas.
+        event = one(conn, '''select details->>'reason' reason from audit_logs
+            where source='app' and action='psn.inventory.unavailable'
+            and table_name='psn_accounts' and record_id=%s
+            and details->>'snapshot_id'=%s order by occurred_at desc, id desc limit 1''',
+            (str(context['psn_account_id']), str(snapshot['id'])))
+        reason = safe_reason(event['reason']) if event else None
+    return {'result': snapshot['result'], **({'reason': reason} if reason else {}),
+            'captured_at': snapshot['captured_at'],
             'expires_at': snapshot['captured_at'] + timedelta(
                 seconds=TTL if snapshot['result'] == 'success' else COOLDOWN),
             'refresh_after': snapshot['captured_at'] + timedelta(seconds=COOLDOWN),
@@ -178,10 +196,11 @@ def _read(conn, account_id, console_id, *, refresh=False, owner_id=None):
         result = flow._send(target, 'inventory', {'duid': duid, 'vault_ref': str(context['vault_ref'])})
     except Exception as error:
         log.warning('psapp_inventory_falhou etapa=agente tipo=%s', failure_kind(error))
-        result = {'result': 'unavailable', 'codes': []}
+        result = {'result': 'unavailable', 'codes': [], 'reason': 'agent_unavailable'}
     result = validate_result(result)
     if result['result'] != 'success':
-        log.warning('psapp_inventory_resultado resultado=%s', result['result'])
+        log.warning('psapp_inventory_resultado resultado=%s motivo=%s',
+                    result['result'], result.get('reason', 'unknown'))
     fresh = _context(conn, account_id, console_id, owner_id=owner_id, lock=True)
     same_context(context, fresh)
     if target is not None and flow._transport(conn, account_id) != target:
@@ -191,7 +210,8 @@ def _read(conn, account_id, console_id, *, refresh=False, owner_id=None):
         values (%s,%s,%s,%s,%s,%s,%s) returning *''',
         (account_id, console_id, context['selection_id'], context['selection_revision'],
          context['link_revision'], result['result'], result['codes']))
-    audit_event(conn, 'psn.inventory.' + result['result'], 'psn_accounts', account_id)
+    audit_event(conn, 'psn.inventory.' + result['result'], 'psn_accounts', account_id,
+                details={'snapshot_id': str(snapshot['id']), 'reason': result.get('reason')})
     return _view(conn, context, snapshot)
 
 

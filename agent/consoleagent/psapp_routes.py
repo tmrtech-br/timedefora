@@ -185,19 +185,21 @@ def register(router, authorize, remote_vault, path=None, protector=None):
                 with app._vault_lock():
                     record = app.store.get(str(account_id))
                     if not record or record.get('vault_ref') != str(body.vault_ref):
-                        return {'result': 'unavailable', 'codes': []}
+                        log.warning('inventario_ps5_falhou motivo=link_changed')
+                        return {'result': 'unavailable', 'codes': [], 'reason': 'link_changed'}
             result = query_inventory(app, body.duid)
             with app._gate.lock:
                 with app._vault_lock():
                     record = app.store.get(str(account_id))
                     if not record or record.get('vault_ref') != str(body.vault_ref):
-                        return {'result': 'unavailable', 'codes': []}
+                        log.warning('inventario_ps5_falhou motivo=link_changed')
+                        return {'result': 'unavailable', 'codes': [], 'reason': 'link_changed'}
             return result
         try:
             return await run_in_threadpool(read)
         except Exception as error:
             log.warning('inventario_ps5_falhou motivo=%s', type(error).__name__)
-            return {'result': 'unavailable', 'codes': []}
+            return {'result': 'unavailable', 'codes': [], 'reason': 'agent_unavailable'}
 
     @router.post('/{account_id}/app-link/identify')
     async def identify(account_id: UUID, body: Identify, request: Request):

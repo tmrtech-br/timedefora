@@ -9,6 +9,7 @@ import { useAction } from '@/components/admin/common';
 
 export type Inventory = {
   result: 'success' | 'empty' | 'unavailable' | 'invalid' | 'incomplete' | string;
+  reason?: string;
   captured_at?: string; expires_at?: string; refresh_after?: string; psn_account_id?: string;
   games: { id: string; title: string; status?: string; detected?: boolean }[];
   pending: { code: string; reason: 'unknown' | 'ambiguous' | 'unpublished' | string; name?: string }[];
@@ -30,7 +31,13 @@ export function inventoryNotice(inv: Inventory, now = Date.now()): string | null
   switch (inv.result) {
     case 'success': return inv.games.length === 0 ? 'Nenhum dos jogos instalados neste PS5 está no catálogo ainda.' : null;
     case 'empty': return 'Nenhum jogo instalado foi encontrado neste PS5.';
-    case 'unavailable': return 'A Sony não respondeu agora, então não foi possível consultar os jogos instalados. Tente atualizar em instantes.';
+    case 'unavailable': return ({
+      sony_unavailable: 'Sony indisponível no momento. Tente atualizar os jogos instalados em instantes.',
+      link_expired: 'O vínculo do PS App venceu. Vincule o PlayStation App novamente antes de atualizar os jogos.',
+      agent_unavailable: 'O agente está fora ou não respondeu. Confira a conexão do agente e tente atualizar novamente.',
+      cooldown: 'Aguarde: a Sony limitou as consultas. Tente atualizar os jogos instalados mais tarde.',
+      link_changed: 'O vínculo do PS App mudou. Confira o vínculo e a seleção do PS5 antes de atualizar.',
+    } as Record<string, string>)[inv.reason ?? ''] ?? 'A Sony não respondeu agora, então não foi possível consultar os jogos instalados. Tente atualizar em instantes.';
     case 'invalid': return 'A resposta do console veio incompleta. Tente atualizar em instantes.';
     case 'incomplete': return 'Vincule a conta PlayStation e selecione o PS5 para listar os jogos instalados.';
     default: return 'Não foi possível confirmar os jogos instalados.';
@@ -149,8 +156,9 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
       {account && <button type="button" className={expired ? 'btn sm primary' : 'btn sm'} disabled={busy || wait > 0}
         onClick={() => void run(async () => {
-          await post(refreshPath(scope, account, consoleId), {});
+          const result = await post<Inventory>(refreshPath(scope, account, consoleId), {});
           await onRefreshed();
+          if (result.result !== 'success') throw new Error(inventoryNotice(result) ?? 'Não foi possível atualizar os jogos instalados.');
         }, 'Lista atualizada.')}><RefreshCw size={14} aria-hidden /> {wait > 0 ? `Atualizar em ${wait}s`
           : admin ? 'Atualizar jogos instalados' : 'Atualizar lista'}</button>}
     </div>

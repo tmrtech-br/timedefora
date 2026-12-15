@@ -23,7 +23,8 @@ def response(titles):
 def test_inventory_outcomes(status, body, result, codes):
     client = Mock()
     client.cloud.return_value = status, body
-    assert query_inventory(client, 'device') == {'result': result, 'codes': codes}
+    assert query_inventory(client, 'device') == {'result': result, 'codes': codes,
+        **({'reason': 'sony_unavailable'} if result == 'unavailable' else {})}
 
 
 def test_pagination_and_wrong_or_duplicate_target():
@@ -41,7 +42,19 @@ def test_pagination_and_wrong_or_duplicate_target():
 def test_network_failure_is_sanitized():
     client = Mock()
     client.cloud.side_effect = RuntimeError('secret')
-    assert query_inventory(client, 'device') == {'result': 'unavailable', 'codes': []}
+    assert query_inventory(client, 'device') == {
+        'result': 'unavailable', 'codes': [], 'reason': 'sony_unavailable'}
+
+
+@pytest.mark.parametrize('failure,reason', [
+    ('link_expired', 'link_expired'), ('refresh_unavailable', 'sony_unavailable'),
+    ('cooldown', 'cooldown'), ('token=SECRET', 'sony_unavailable')])
+def test_card327_cloud_failure_reports_only_safe_reason(failure, reason, caplog):
+    from consoleagent.presence_app import _Failure
+    client = Mock()
+    client.cloud.side_effect = _Failure(failure)
+    assert query_inventory(client, 'device')['reason'] == reason
+    assert 'SECRET' not in caplog.text
 
 
 def test_launcher_keeps_empty_fallback_and_existing_regional_codes(tmp_path):

@@ -167,6 +167,36 @@ def test_refresh(setup, status, error, expired):
     assert len(calls) == (2 if status == 200 else 1)
 
 
+@pytest.mark.parametrize('status,expected', [(200, 'success'), (400, 'unavailable'), (503, 'unavailable')])
+def test_card327_inventory_renews_expired_token_before_query(setup, status, expected, caplog):
+    from consoleagent.inventory import query_inventory
+    setup[0].update('record', expires_at=time.time() - 4100)
+    paths = []
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path.endswith('/token'):
+            return httpx.Response(status, json={'error': 'invalid_grant', 'access_token': 'fake-new',
+                'refresh_token': 'fake-rotated', 'expires_in': 3600})
+        assert request.headers['authorization'] == 'Bearer fake-new'
+        return httpx.Response(200, json={'clients': [{'duid': 'device', 'platform': 'PS5',
+            'systemData': {'installedTitles': {'titles': [{'npTitleId': 'PPSA12345_00'}]}}}]})
+    result = query_inventory(reader(setup, handler), 'device')
+    assert result['result'] == expected
+    assert paths[0].endswith('/token')
+    assert len(paths) == (2 if status == 200 else 1)
+    saved = setup[0].get('record')
+    if status == 200:
+        assert saved['refresh_token'] == 'fake-rotated'
+        assert saved['expires_at'] > time.time()
+        assert result['codes'] == ['PPSA12345']
+    else:
+        assert result['reason'] == ('link_expired' if status == 400 else 'sony_unavailable')
+        assert saved['status'] == ('expired' if status == 400 else 'linked')
+    if status == 503:
+        assert 'http_503' in caplog.text
+    assert all(secret not in caplog.text for secret in ('fake-access', 'fake-refresh', 'fake-new', 'fake-rotated'))
+
+
 @pytest.mark.parametrize('account,ok', [('123456', True), ('654321', False), ('bad', False), (True, False)])
 def test_link_identity(setup, account, ok):
     before = setup[0].get('record')

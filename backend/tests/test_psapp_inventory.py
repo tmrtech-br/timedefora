@@ -362,6 +362,35 @@ def test_card326_prepare_paid_reservation_with_expired_success(inventory_world, 
     assert w['send'].call_count == sent   # Sony não bloqueia a transação/trava do preparo.
 
 
+@pytest.mark.parametrize('reason', ['link_expired', 'sony_unavailable', 'cooldown', 'agent_unavailable'])
+def test_card327_refresh_reason_survives_cached_read_and_cooldown(inventory_world, reason):
+    w = inventory_world
+    w['send'].return_value = {'result': 'unavailable', 'codes': [], 'reason': reason}
+    first = read(w)
+    assert first['reason'] == reason
+    assert read(w)['reason'] == reason
+    assert w['send'].call_count == 1
+    with pytest.raises(AppError) as exc:
+        read(w, refresh=True)
+    assert exc.value.code == 'psapp_inventory_cooldown'
+    assert w['send'].call_count == 1
+
+
+def test_card327_admin_assignment_renews_expired_inventory_automatically(inventory_world, freeze):
+    w = inventory_world
+    read(w)
+    freeze(timeutil.now() + timedelta(minutes=6))
+    api, _ = admin_api('inventory_auto_refresh')
+    n = timeutil.now()
+    result = api.post('/admin/assignments', json={
+        'console_id': str(w['console']['id']), 'game_id': str(w['game']['id']),
+        'starts_at': n.isoformat(), 'ends_at': (n + timedelta(minutes=30)).isoformat()})
+    assert result.status_code == 201, result.text
+    assert w['send'].call_count == 2
+    assert read(w)['result'] == 'success'
+    assert w['send'].call_count == 2
+
+
 def test_card328_stale_inventory_has_age_ceiling(inventory_world, freeze):
     w = inventory_world
     cid, gid = w['console']['id'], w['game']['id']

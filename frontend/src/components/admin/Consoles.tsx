@@ -166,7 +166,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
       3. Libere o console. Aguardando detecção: o vínculo não libera reservas; pela PSN, o jogo também precisa constar no inventário recente.</Alert>}
     {confirmDialog}
     {msg}
-    {accountId && inventory.data && <InstalledGames scope="admin" accountId={accountId} inventory={inventory.data} consoleId={c.id}
+    {accountId && (inventory.data || failed) && <InstalledGames scope="admin" accountId={accountId}
+      inventory={inventory.data ?? { result: 'unavailable', games: [], pending: [] }} consoleId={c.id}
       allGames={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
       onRefreshed={async () => { await Promise.all([inventory.reload(), games.reload()]); }} />}
     <form key={formKey} className="stack" onSubmit={async (e) => {
