@@ -220,3 +220,42 @@ de áudio. Os totais de `AVStream.fec_counters` distinguem `attempts`, `recovere
 resultados (com prefixo `fec_`). A ausência do decodificador ou a chave desligada
 gera um aviso por stream. Quadros incompletos só são contabilizados quando
 fechados pela política de montagem.
+
+### TLS do canal PUSH PSN (card #336)
+
+O WebSocket de notificações usa um contexto exclusivo em
+`remoteplay/psn/push_tls.py`: raízes do certifi e o intermediário público
+`remoteplay/psn/certs/comodo_rsa_dv_secure_server_ca.pem`. Alguns servidores
+enviam apenas a folha. O contexto exige hostname, `CERT_REQUIRED` e
+`VERIFY_X509_STRICT`; desativa `VERIFY_X509_PARTIAL_CHAIN`, exigindo uma raiz
+confiável. Não usa cache de certificados do Windows, AIA dinâmico ou exceção
+de verificação. As demais conexões permanecem com seus contextos existentes.
+
+Para renovar o intermediário (atual válido até **11/02/2029 23:59:59 UTC**):
+
+1. Obtenha o certificado público da autoridade certificadora por um canal
+   autenticado e confira a procedência independentemente. O AIA histórico
+   está no comentário do PEM; sua URL HTTP, isoladamente, não autentica o
+   conteúdo. Nunca copie certificados folha, chaves privadas ou uma cadeia
+   obtida com verificação desativada.
+2. Confira sujeito, emissor, validade, `CA:TRUE`, uso de chave e assinatura
+   até uma raiz do certifi, com validação estrita e sem aceitar cadeia parcial.
+   Calcule o SHA256 dos bytes **DER**, não do arquivo PEM. Exemplo:
+   `openssl x509 -in novo.pem -noout -subject -issuer -dates -fingerprint -sha256`.
+3. Substitua o único certificado do PEM, atualize seus comentários de
+   procedência/validade/hash e `INTERMEDIATE_SHA256` no helper. O carregamento
+   compara o hash antes de acrescentar o certificado; troca inesperada falha
+   fechada. A expiração é verificada no handshake, nunca ignorada.
+4. Execute os testes offline abaixo e encaminhe para revisão independente e
+   aprovação humana. Inclua o PEM na distribuição do agente. Mudança de
+   emissor exige nova análise; não acrescente uma âncora para contornar falhas.
+
+```powershell
+$env:PYTHONPATH = 'agent'
+python -m pytest -q agent/tests/test_psn_foundation.py agent/tests/test_bug0084_psn_stage_log.py
+```
+
+Esses testes geram certificados descartáveis e fazem handshakes OpenSSL em
+memória, sem acessar a Sony. Reproduzem a folha sem intermediário e verificam
+rejeições e logs sem segredos. Os logs TLS usam hostname validado,
+`verify_code` e mensagem fixa por allowlist; nunca a mensagem da exceção.
