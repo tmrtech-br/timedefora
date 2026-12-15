@@ -5,7 +5,7 @@ from ..gamebridge import ConsoleRef
 
 def console_ref(conn, console_id) -> ConsoleRef:
     row = conn.execute(
-        """select cfg.*, c.id console_pk, c.physical_device_id, p.code platform_code, ag.endpoint_url, ag.outbound_token_enc,
+        """select cfg.*, c.id console_pk, c.name console_name, c.physical_device_id, p.code platform_code, ag.endpoint_url, ag.outbound_token_enc,
                   cd.device_identifier capture_ident, ca.identifier control_ident
            from consoles c join platforms p on p.id=c.platform_id
            left join console_connection_configs cfg on cfg.console_id=c.id
@@ -29,6 +29,7 @@ def console_ref(conn, console_id) -> ConsoleRef:
     from .settings_store import get_settings
     from .profile_guard import profile_target, profile_identity_target
     flags = get_settings(conn)
+    ref.settings['console_name'] = row.get('console_name') if row else None
     ref.settings['spectator_requires_screen_guard'] = flags.get('spectator_requires_screen_guard') is not False
     ref.settings['central_exclusion_enabled'] = flags.get('ps5_psn_enabled') is True
     if row:
