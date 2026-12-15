@@ -123,7 +123,6 @@ async function openDiagnosticsTab(page: Page) {
   const row = page.getByRole('row').filter({ hasText: MOCK_CONSOLE.name });
   await expect(row).toBeVisible();
   await row.getByRole('combobox', { name: /^Ações de/ }).selectOption({ label: 'Editar' });
-  await row.getByRole('button', { name: 'Executar', exact: true }).click();
 
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();

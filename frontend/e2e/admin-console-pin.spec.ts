@@ -133,7 +133,6 @@ async function setupAdminMocks(page: Page, consoleData: ReturnType<typeof makeAd
 async function openDiagnosticsTab(page: Page) {
   await page.goto('/admin/consoles');
   await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
-  await page.getByRole('button', { name: 'Executar', exact: true }).first().click();
   await page.locator('button:visible', { hasText: 'Testes e diagnóstico' }).first().click();
 }
 
@@ -157,7 +156,6 @@ test('console já pareado libera testes sem PIN e envia code null', async ({ pag
   await expect(testPicker).toBeEnabled();
 
   await testPicker.selectOption({ label: 'Testar conexão' });
-  await page.getByRole('button', { name: 'Executar', exact: true }).click();
   await expect.poll(() => diagnosticPayloads.length).toBe(1);
   expect(diagnosticPayloads[0]).toEqual({ code: null, test_type: 'connection' });
 });
