@@ -39,7 +39,9 @@ const PLATFORM_LABELS: Record<string, string> = {
   PS5: 'PlayStation 5 (PS5)',
 };
 type ConsoleFields = typeof EMPTY_CONSOLE;
-type Review = { status: string; missing: string[]; tests_validated?: boolean; setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
+type Review = { status: string; missing: string[]; tests_validated?: boolean;
+  publication_games?: { detection?: { total_count: number; recognized_count: number } };
+  setup: { connection: boolean; psn: boolean; games: boolean; price: boolean; availability: boolean } };
 
 function Row({ k, v }: { k: string; v?: React.ReactNode }) {
   return v ? <div><dt>{k}</dt><dd>{v}</dd></div> : null;
@@ -245,9 +247,14 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
   const shownSteps = canTest ? steps : steps.slice(0, TEST);   // Teste e Detectar jogo só depois da aprovação
   const menuItems: ConsoleMenuItem[] = shownSteps.map(({ title, icon }, position) => {
     const allowed = position <= max || (position === TEST && canTest) || (position === DETECT && canDetect);
-    const done = (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.tests_validated)
-      && position !== index;
-    return { key: String(position), title, icon, done, disabled: !allowed, group: position >= REVIEW ? 'Operação' : 'Configuração' };
+    const detection = review.data?.publication_games?.detection;
+    const total = detection?.total_count ?? 0;
+    const recognized = detection?.recognized_count ?? 0;
+    const done = position === DETECT ? total > 0 && recognized === total
+      : (position < max || position === REVIEW && (pending || canTest) || position === TEST && !!review.data?.tests_validated)
+        && position !== index;
+    return { key: String(position), title, icon, done, warning: position === DETECT && total > recognized,
+      disabled: !allowed, group: position >= REVIEW ? 'Operação' : 'Configuração' };
   });
   function navigation(vertical: boolean) {
     return <ConsoleSideMenu navRef={vertical ? undefined : tabsRef} vertical={vertical} items={menuItems} active={String(index)} onSelect={(key) => move(Number(key))} />;
@@ -306,7 +313,7 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
                 console e tira um print. Envie o reconhecimento para a equipe conferir: basta um jogo aprovado para publicar. Os jogos sem reconhecimento aprovado ficam ocultos ao cliente.</p>
               <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
                 onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} />
-              <LaunchScripts key={scriptsKey} base={`/owner/consoles/${current.id}`} /></>}
+              <LaunchScripts key={scriptsKey} base={`/owner/consoles/${current.id}`} onChange={() => { void review.reload(); }} /></>}
             {(index === CONNECTION || index === AVAILABILITY) && pending && max > index && <div className="owner-step-actions">{nextButton}</div>}
           </>}
           <footer className="spread owner-wizard-footer">

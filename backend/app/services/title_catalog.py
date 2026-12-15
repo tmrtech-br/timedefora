@@ -8,6 +8,7 @@ import re
 import time
 import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -34,8 +35,13 @@ _STORE_IMAGE_HOSTS = frozenset({
 _STORE_IMAGE_PATH_RE = re.compile(r'^/[A-Za-z0-9_./%+-]+$')
 CODE_LOOKUP_TIMEOUT = 2
 CODE_LOOKUP_TTL = 1800.0
-CODE_NEGATIVE_TTL = 300.0
+CODE_NEGATIVE_TTL = 1800.0
 CODE_CACHE_MAX = 512
+CODE_BACKGROUND_WORKERS = 2
+CODE_BACKGROUND_MAX = 16
+# A mesma integração Sony já utilizada; prioridade ao português do Brasil.
+SONY_STORE_LOCALES = (('BR', 'pt'), ('US', 'en'), ('GB', 'en'), ('JP', 'ja'),
+                      ('PT', 'pt'), ('ES', 'es'), ('DE', 'de'), ('HK', 'en'))
 log = logging.getLogger(__name__)
 _CLASSIND_RATING_INT = {28: 'L', 29: '10', 30: '12', 31: '14', 32: '16', 33: '18'}
 _CLASSIND_RATING_STR = {
@@ -399,6 +405,9 @@ _code_lock = threading.Lock()
 _code_cache: dict[str, tuple[float, dict | None]] = {}
 _code_inflight_lock = threading.Lock()
 _code_inflight: dict[str, dict] = {}
+_code_background_lock = threading.Lock()
+_code_background: dict[str, object] = {}
+_code_executor = ThreadPoolExecutor(max_workers=CODE_BACKGROUND_WORKERS, thread_name_prefix='nomes-sony')
 _SEARCH_STOPWORDS = {
     'the', 'a', 'an', 'of', 'and', 'or', 'in', 'on', 'at', 'to', 'for',
     'de', 'da', 'do', 'das', 'dos', 'e', 'o', 'os', 'as', 'em', 'na', 'no', 'nas', 'nos',
@@ -1079,7 +1088,7 @@ def _parse_sony_store_container(body: object, code: str) -> dict | None:
                 continue
             cand_name = _clean_store_name(entry.get('name') or entry.get('title_name'))
             entry_id = str(entry.get('id') or '').upper()
-            if cand_name and (code in entry_id or not target or target is body):
+            if cand_name and re.search(rf'(?<![A-Z0-9]){re.escape(code)}(?![0-9])', entry_id):
                 target = entry
                 name = cand_name
                 if code in entry_id:
@@ -1116,7 +1125,11 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
     inesperados são tratados de forma fechada com log seguro (sem dados sensíveis) e fallback para IGDB/código.
     """
     eff_timeout = max(0.5, min(float(timeout), float(CODE_LOOKUP_TIMEOUT)))
-    for region, lang in (('BR', 'pt'), ('US', 'en')):
+    deadline = time.monotonic() + eff_timeout
+    for region, lang in SONY_STORE_LOCALES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         url = f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/99/{code}'
         try:
             if request is not None:
@@ -1129,14 +1142,14 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
                     url,
                     {'Accept': 'application/json', 'User-Agent': 'LocaPlay/1.0'},
                     None,
-                    timeout=eff_timeout,
+                    timeout=remaining,
                 )
         except TimeoutError:
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=timeout', region)
             break
         except ValueError:
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=json_invalido', region)
-            break
+            continue
         except Exception as exc:
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=%s', region, type(exc).__name__)
             continue
@@ -1145,12 +1158,12 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
                 parsed = _parse_sony_store_container(body, code)
             except Exception:
                 log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
-                return None
+                continue
             if parsed:
                 return parsed
             if not isinstance(body, dict):
                 log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
-                return None
+                continue
         elif status in (429, 500, 502, 503, 504):
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=http_%d', region, status)
             break
@@ -1263,6 +1276,31 @@ def get_cached_title_by_code(code: str, *, clock=time.monotonic) -> tuple[bool, 
         if cached and cached[0] > now:
             return True, (dict(cached[1]) if cached[1] is not None else None)
     return False, None
+
+
+def schedule_title_code_lookup(code: str):
+    """Agenda rede sem bloquear a lista; fila limitada e deduplicada por código normalizado."""
+    norm = _normalize_title_code(code)
+    if not norm or not code_lookup_enabled():
+        return None
+    with _code_background_lock:
+        if get_cached_title_by_code(norm)[0]:
+            return None
+        if norm in _code_background:
+            return _code_background[norm]
+        if len(_code_background) >= CODE_BACKGROUND_MAX:
+            return None
+        future = _code_executor.submit(resolve_title_by_code, norm)
+        _code_background[norm] = future
+
+    def completed(done):
+        with _code_background_lock:
+            if _code_background.get(norm) is done:
+                _code_background.pop(norm, None)
+
+    # Fora do lock: uma tarefa curta pode já ter terminado ao registrar o callback.
+    future.add_done_callback(completed)
+    return future
 
 
 def lookup_igdb_external_id(conn, title: str, platform: str | None = None) -> str | None:

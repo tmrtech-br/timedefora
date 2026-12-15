@@ -45,6 +45,8 @@
 .ce-item:disabled { color: var(--muted); cursor: default; opacity: .7; }
 .ce-item:focus-visible { outline: 2px solid #d0a8ff; outline-offset: 2px; }
 .ce-check { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: #28ca72; color: #07240f; }
+.ce-check.ce-check-warning { background: #f5ad42; color: #382100; }
+.ce-check svg { color: inherit; }
 .ce-lock { color: var(--muted); }
 .ce-item.danger, .ce-item.danger svg { color: #ff6f7f; }
 .ce-item.danger:hover:not(:disabled):not([aria-current]) { background: rgba(255, 90, 110, .12); border-color: #8a3a47; }

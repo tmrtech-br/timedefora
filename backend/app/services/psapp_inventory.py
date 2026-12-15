@@ -210,8 +210,8 @@ def enrich_pending_external(
     """Enriquece itens 'unknown' fora da transação do banco com nome e capa via catálogo externo (Sony Store / IGDB).
 
     - Acertos de cache em memória são sempre aproveitados sem gastar orçamento.
-    - Com `cache_only=True` (ex.: listagem do proprietário), nunca faz chamadas externas.
-    - No admin (`cache_only=False`), limita tanto o número de consultas externas não cacheadas
+    - Com `cache_only=True`, nunca faz chamadas externas.
+    - Com rede habilitada, limita tanto o número de consultas externas não cacheadas
       (`max_lookups`) quanto o orçamento total de tempo (`time_budget_seconds`); o restante permanece
       apenas com o código e é resolvido incrementalmente nas próximas chamadas.
     - Preserva sempre o nome já aprovado em console (`name_unknown`); nunca falha a listagem.
@@ -356,8 +356,23 @@ def games(p, account_id, console_id, *, refresh=False, owner_scope=False):
                        owner_id=p.user_id if owner_scope else None)
         _authorize(conn, p, account_id, owner_scope)
     if result.get('pending'):
-        # Proprietário lê apenas do cache (zero chamadas externas síncronas); admin usa orçamento limitado.
-        result['pending'] = enrich_pending_external(result['pending'], cache_only=owner_scope)
+        from . import title_catalog
+        # Nenhuma espera de rede na listagem. A UI relê enquanto houver tarefas pendentes.
+        result['pending'] = enrich_pending_external(result['pending'], cache_only=True)
+        scheduled = 0
+        for item in result['pending']:
+            if (scheduled >= 4 or item.get('reason') != 'unknown'
+                    or item.get('name') and item.get('cover_url')):
+                continue
+            if title_catalog.get_cached_title_by_code(item['code'])[0]:
+                continue
+            if title_catalog.code_lookup_enabled():
+                title_catalog.schedule_title_code_lookup(item['code'])
+                scheduled += 1
+        if scheduled:
+            result['metadata_pending'] = True
+        # Uma tarefa de outro request pode ter concluído entre a leitura e o agendamento.
+        result['pending'] = enrich_pending_external(result['pending'], cache_only=True)
     return result
 
 
