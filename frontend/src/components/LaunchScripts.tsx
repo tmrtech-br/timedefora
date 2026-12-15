@@ -635,8 +635,10 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
         {cooldownSeconds > 0 && <p className="launch-cooldown small" role="status" aria-live="polite">
           Aguarde {cooldownSeconds} s para o próximo reconhecimento</p>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
-          <div className="stack">
-            <p className="small muted">Reconhecimento em manutenção, sem sessão, preparo ou reserva ativa. Cada jogo vinculado é aberto, confirmado e fechado. Capturas ficam no agente.</p>
+          <div className="stack" style={{ gap: 8 }}>
+            <p className="small muted launch-intro">O “Reconhecer todos”{RECOGNIZE_ALL_PAUSED && ', desativado por enquanto,'} abre, confirma e fecha os jogos vinculados um por um. Como isso
+              mexe no console, ele precisa estar em manutenção e sem sessão, preparo ou reserva ativa, para não atrapalhar quem
+              vai jogar. As capturas ficam no agente.</p>
             <div className="row">
               <button className="btn primary sm" disabled={RECOGNIZE_ALL_PAUSED || jobLocked || !d.agent_ready}
                 title={RECOGNIZE_ALL_PAUSED ? 'Desativado temporariamente (MEL-0058 em ajuste).' : undefined}

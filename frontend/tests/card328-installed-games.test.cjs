@@ -71,3 +71,13 @@ test('regressão: falha na leitura da lista não quebra e não libera o catálog
   assert.deepEqual([ok.restricted, ok.expired, ok.installed.length], [true, false, 1]);
   assert.equal(lib.linkState('a1', inv(), null, T0 + 301_000).installed.length, 0);
 });
+
+test('card 332: nome aparece junto do código, preenche o cadastro e a lista rola acima de 3', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/components/owner/InstalledGames.tsx'), 'utf8');
+  assert.match(src, /p\.name && <><strong>\{p\.name\}<\/strong>/);
+  assert.match(src, /title: name \?\? ''/);
+  assert.match(src, /const scrollable = unregistered\.length > 3;/);
+  const css = fs.readFileSync(path.join(__dirname, '../src/app/globals.css'), 'utf8');
+  assert.match(css, /\.installed-pending\.scroll \{ max-height: 220px; overflow-y: auto;/);
+  assert.doesNotMatch(css, /\.installed-pending li span \{[^}]*nowrap/);   // celular não corta código nem motivo
+});

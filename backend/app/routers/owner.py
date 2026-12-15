@@ -873,7 +873,7 @@ def review_state(console_id: UUID, p: Principal = Depends(enrolled_owner)):
                                          'network_upload_mbps': net['upload_mbps']})}
         return jsonable({**c, 'missing': list(issues.values()), 'pending_windows': pending_windows,
                          'network': network, 'detections': detections,
-                         'publication_games': game_offerings.publication_games(conn, console_id),
+                         'publication_games': game_offerings.publication_games(conn, console_id, owner=True),
                          'tests_validated': tests_validated,
                          'setup': {'connection': 'connection' not in issues, 'psn': 'psn' not in issues,
                                    'games': 'games' not in issues, 'price': 'rate' not in issues, 'availability': hours_saved},
@@ -925,7 +925,7 @@ def owner_publish(console_id: UUID, p: Principal = Depends(enrolled_owner)):
         require_connection_tested(conn, console_id)
         net = one(conn, 'select network_download_mbps, network_upload_mbps, network_tested_at from consoles where id=%s', (console_id,))
         require_network_test(net)
-        return admin._publish_console(console_id, conn=conn)
+        return admin._publish_console(console_id, conn=conn, owner_view=True)
 
 
 # Internet mínima do local do console. O vídeo do Remote Play sai do console (upload); o download pedido pela operação

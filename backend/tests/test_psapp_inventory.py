@@ -500,3 +500,20 @@ def test_card328_owner_cannot_suggest_on_foreign_console(owner_draft_world):
                           json={'title': 'Invasor', 'installed_code': 'PPSA77777'})
     assert response.status_code == 404
     assert _drafts(other_user) == 0
+
+
+def test_card332_unknown_code_shows_name_already_detected_elsewhere(inventory_world):
+    w = inventory_world
+    with tx() as conn:
+        removed = insert(conn, 'games', {'title': 'Removed', 'slug': 'removed', 'status': 'published',
+                                         'deleted_at': timeutil.now()})
+        insert(conn, 'game_launch_scripts', {'console_id': w['console']['id'], 'game_id': removed['id'],
+            'title_id': 'PPSA99999', 'title_name': 'Jogo Detectado', 'detected_by': w['p'].user_id,
+            'detection_approved_at': timeutil.now()})
+        unapproved = insert(conn, 'games', {'title': 'Unapproved', 'slug': 'unapproved', 'status': 'published',
+                                            'deleted_at': timeutil.now()})
+        insert(conn, 'game_launch_scripts', {'console_id': w['console']['id'], 'game_id': unapproved['id'],
+            'title_id': 'PPSA88888', 'title_name': 'Texto livre', 'detected_by': w['p'].user_id})
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA99999', 'PPSA88888']}
+    assert read(w)['pending'] == [{'code': 'PPSA88888', 'reason': 'unknown'},
+                                  {'code': 'PPSA99999', 'reason': 'unknown', 'name': 'Jogo Detectado'}]

@@ -133,6 +133,20 @@ def _catalog(conn, console_id):
         group by g.id, g.title, g.status, s.title_id''', (console_id,))
 
 
+def name_unknown(conn, pending):
+    """A Sony entrega só o código no inventário. O nome sai do que já foi reconhecido num console com esse
+    código, e só depois de aprovado pela equipe (o texto enviado pelo cliente não é prova);
+    sem isso fica só o código — nunca se deduz."""
+    codes = [item['code'] for item in pending if item['reason'] == 'unknown']
+    if not codes:
+        return pending
+    rows = all_(conn, '''select title_id, title_name from game_launch_scripts
+        where title_id = any(%s) and detected_by is not null and detection_approved_at is not null and title_name<>''
+        order by updated_at''', (codes,))
+    names = {row['title_id']: row['title_name'] for row in rows}   # o mais recente prevalece
+    return [{**item, 'name': names[item['code']]} if item['code'] in names else item for item in pending]
+
+
 def _view(conn, context, snapshot):
     games, pending = (match_catalog(snapshot['codes'], _catalog(conn, context['console_id']))
                       if snapshot['result'] == 'success' else ([], []))
@@ -140,7 +154,7 @@ def _view(conn, context, snapshot):
             'expires_at': snapshot['captured_at'] + timedelta(
                 seconds=TTL if snapshot['result'] == 'success' else COOLDOWN),
             'refresh_after': snapshot['captured_at'] + timedelta(seconds=COOLDOWN),
-            'games': games, 'pending': pending}
+            'games': games, 'pending': name_unknown(conn, pending)}
 
 
 def _read(conn, account_id, console_id, *, refresh=False, owner_id=None):
