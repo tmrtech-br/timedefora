@@ -30,9 +30,10 @@ def test_environments_replaces_stale_requirements_from_versioned_source(tmp_path
     expected = [line for line in canonical.read_text(encoding='utf-8').splitlines()
                 if not line.lstrip().startswith('vgamepad')]
     assert result == expected
-    for pin in ('av==18.1.1', 'pyOpenSSL==26.5.1', 'cryptography==51.0.1',
+    pins = [line.split('#', 1)[0].strip() for line in result]
+    for pin in ('av==18.1.1', 'pyOpenSSL==25.3.0', 'cryptography==46.0.7',
                 'aioice==0.15.1', 'pylibsrtp==1.1.0'):
-        assert pin in result
+        assert pin in pins
     installs = [call.args[0] for call in command.call_args_list if 'install' in call.args[0]]
     assert len(installs) == 2
     assert installs[0][5] == generated
