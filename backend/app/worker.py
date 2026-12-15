@@ -11,6 +11,7 @@ from datetime import timedelta
 from .config import settings
 from .core import timeutil
 from .core.db import get_pool, insert, tx
+from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
 from .services import console_power, console_profiles, maintenance, notifications, operational_leases, owner_payouts, payments, preparation, scheduling, sessions, support_attachments
@@ -236,6 +237,7 @@ def _step(out: dict, name: str, fn, *args):
         return None
 
 
+@observed('worker.scheduler')
 def tick() -> dict:
     n = timeutil.now()
     out = {}

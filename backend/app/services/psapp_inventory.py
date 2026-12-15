@@ -466,6 +466,9 @@ def ensure_fresh_background(console_id, *, proactive=False):
         if not _renew_slots.acquire(blocking=False):
             return   # sem vaga: o próximo ciclo tenta de novo; não acumula threads nem conexões do pool
         _renewing.add(key)
+    from ..core.db_egress import observed
+
+    @observed('worker.psapp_inventory')
     def work():
         try:
             ensure_fresh(console_id, only_psn=True, **({'proactive': True} if proactive else {}))

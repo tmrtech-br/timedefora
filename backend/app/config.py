@@ -50,6 +50,8 @@ class Settings:
     # 10 gerais + 2 reservadas por processo: reduzir consultas antes de elevar o total.
     # Dimensionar ambos considerando workers e o limite de conexões do banco/pooler.
     db_heartbeat_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_HEARTBEAT_POOL_MAX_SIZE', '2'))))
+    # Agregação local opt-in; não envia métricas/consultas ao Supabase.
+    db_egress_metrics: bool = field(default_factory=lambda: _bool('DB_EGRESS_METRICS', False))
     # Chave usada para HMAC de códigos e criptografia AES-GCM de segredos (32+ bytes, base64 ou texto).
     secret_key: str = field(default_factory=lambda: os.getenv('APP_SECRET_KEY', ''))
     # Chaves dedicadas: manter versões antigas enquanto existirem bloqueios nessa versão.

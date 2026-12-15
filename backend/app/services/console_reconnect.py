@@ -9,6 +9,7 @@ from time import monotonic as _probe_clock
 
 from ..core import timeutil
 from ..core.db import insert, tx
+from ..core.db_egress import observed
 from ..gamebridge import AdapterError, get_adapter
 from . import notifications
 from .consoles import console_ref
@@ -434,6 +435,7 @@ def defer_time_up(s, now):
     return now < s['contract_ends_at'] + timedelta(seconds=STATUS_QUERY_TIMEOUT + POLL_INTERVAL)
 
 
+@observed('worker.console_fetch')
 def _fetch(ref, session_id, method):
     from . import profile_guard
     try:
@@ -512,6 +514,7 @@ def _apply_completed():
                 _processing.discard(sid)
 
 
+@observed('worker.console_status')
 def poll_console_sessions(n, stop_event=None):
     """Sem espera de rede. Um pedido por agente; resultados prontos são aplicados no mesmo ciclo."""
     _apply_completed()

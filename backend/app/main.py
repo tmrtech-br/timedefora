@@ -16,6 +16,7 @@ from psycopg.errors import CheckViolation, ExclusionViolation
 from .config import settings
 from .core.context import actor_id_var, actor_ip_var, request_id_var
 from .core.db import audit_event, close_pool, get_pool, is_invalid_text_db_error, tx
+from .core.db_egress import EgressMiddleware, flush as flush_egress_metrics
 from .core.deps import CSRF_COOKIE, SESSION_COOKIE, client_ip, load_principal, require_role
 from .core.body_limit import BodyLimitMiddleware
 from .core.booking_duration import MINIMUM_DURATION_MESSAGE
@@ -78,6 +79,7 @@ async def lifespan(app: FastAPI):
     if worker:
         worker.stop()
     close_pool()
+    flush_egress_metrics()
 
 
 def _harden_public_endpoints() -> bool:
@@ -317,3 +319,6 @@ class _MediaStaticFiles(StaticFiles):
 
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount('/media', _MediaStaticFiles(directory=str(MEDIA_DIR)), name='media')
+
+# Outer ASGI layer includes security/maintenance queries and sync threadpool work.
+app.add_middleware(EgressMiddleware)
