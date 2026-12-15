@@ -20,7 +20,7 @@ env:
   INSTALL_CMD: >-
     grep -vE '^(vgamepad|pycaw)' agent/requirements.txt > "$RUNNER_TEMP/agent-requirements.txt" &&
     pip install -r backend/requirements-dev.txt -r "$RUNNER_TEMP/agent-requirements.txt"
-  UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests --junitxml=test-results/unit.xml
+  UNIT_CMD: pytest -q --tb=short backend/unit_tests agent/tests installer/tests/test_media_requirements.py --junitxml=test-results/unit.xml
   # Cada bloco da integração roda uma parte dos arquivos de teste (ver SHARD_FILES no job), com banco próprio.
   INTEGRATION_CMD: pytest -q --tb=short $SHARD_FILES --junitxml=test-results/integration-$SHARD.xml
   LINT_CMD: npm run lint

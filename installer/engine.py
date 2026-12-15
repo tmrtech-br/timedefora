@@ -250,6 +250,15 @@ class Installer:
 
     def environments(self):
         s = self.s
+        # O backup pode conter requirements anteriores à correção de mídia.
+        # Assim como Preparar-Pc-Novo.ps1, derive sempre do código clonado.
+        source = s.repo / 'agent/requirements.txt'
+        if not source.is_file():
+            raise StageError('Requirements do agente ausente no código clonado.')
+        requirements = '\n'.join(line for line in source.read_text(encoding='utf-8-sig').splitlines()
+                                 if not line.lstrip().startswith('vgamepad')) + '\n'
+        s.tdf.mkdir(parents=True, exist_ok=True)
+        (s.tdf / 'requirements-agente.txt').write_text(requirements, encoding='utf-8')
         for version, name, req in [('3.11', 'agent-venv', s.tdf / 'requirements-agente.txt'),
                                    ('3.14', 'api-venv', s.repo / 'backend/requirements.txt')]:
             if not req.is_file():

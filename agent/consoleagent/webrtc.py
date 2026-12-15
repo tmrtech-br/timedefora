@@ -62,7 +62,9 @@ def _require():
         import aiortc  # noqa: F401
         import av  # noqa: F401
         import numpy  # noqa: F401
-    except ImportError as e:
+        from .dtls_compat import ensure_dtls12
+        ensure_dtls12()  # Antes de criar qualquer peer/certificado de mídia.
+    except (ImportError, RuntimeError) as e:
         raise WebRtcUnavailable('Vídeo no navegador indisponível: instale aiortc e numpy no agente '
                                 f'(pip install -r requirements.txt). Detalhe: {e}') from e
 
