@@ -1765,7 +1765,9 @@ class ConsoleRuntime:
                           screen_timeout=getattr(self.cfg, 'ps5_screen_timeout_seconds', 120.0),
                           game_references=references,
                           verify_profile=lambda: self._verify_menu_profile(t),
-                          can_send_ps_prompt=can_send_ps_prompt)
+                          can_send_ps_prompt=can_send_ps_prompt,
+                          can_close_existing=lambda: game.get('detect') is True
+                              and self._cloud_authorized(j, game))
         except FlowError as e:
             if hasattr(self.link, 'check_connection'):
                 self.link.check_connection()

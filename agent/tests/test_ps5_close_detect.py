@@ -136,11 +136,33 @@ def test_close_wrong_home_focus_never_opens_options(monkeypatch):
 
 def detect(monkeypatch, console, code='PPSA22222', **kwargs):
     monkeypatch.setattr(vision, 'read_text', console.ocr)
+    kwargs.setdefault('can_close_existing', lambda: True)
     return flow.open_game(console, console, lambda: True, code, platform='PS5',
                           detect=True, expected_name='Gran Turismo 7', screen=console.image,
                           app_presence_enabled=True, app_presence=console,
                           sleep=console.sleep, clock=lambda: console.now, settle=0,
                           launch_timeout=4, screen_timeout=8, **kwargs)
+
+
+def test_card344_reservation_by_name_never_closes_existing_game(monkeypatch):
+    """detect=True também representa by_name; não basta para autorizar fechar."""
+    console = Console()
+    console.running = 'PPSA11111'
+    with pytest.raises(flow.PS5FlowError):
+        detect(monkeypatch, console, code='', can_close_existing=lambda: False)
+    assert 'options' not in console.calls
+    assert console.running == 'PPSA11111'
+
+
+def test_card344_session_activated_during_close_prevents_confirmation(monkeypatch):
+    console = Console()
+    console.running = 'PPSA11111'
+    # Representa a sessão ativada após abrir Options, antes de confirmar Fechar.
+    authorized = lambda: 'options' not in console.calls
+    with pytest.raises(flow.PS5FlowError, match='fechar.*antes de reconhecer'):
+        detect(monkeypatch, console, code='', can_close_existing=authorized)
+    assert console.calls == ['ps', 'options']
+    assert console.running == 'PPSA11111'
 
 
 def test_detect_closes_wrong_then_returns_real_name(monkeypatch):
