@@ -76,6 +76,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     generation.current++;
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
+    applyCloud({ type: 'reset' });
     setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
     return () => { generation.current++; };
   }, [context]);
@@ -147,6 +148,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   }
 
   function handleSelectRemote(nextOptionId: string) {
+    applyCloud({ type: 'reset' });
     selectedRemoteRef.current = nextOptionId;
     onSelect(nextOptionId);
     if (onSelectCloud && cloudOptions.length) {

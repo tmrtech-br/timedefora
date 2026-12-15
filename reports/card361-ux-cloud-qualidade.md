@@ -30,3 +30,11 @@ Recomendo não fazer o pedido ao PS5 seguir automaticamente o teto atual enviado
 4. Em Qualidade de vídeo, conferir os dois rótulos e a explicação, com valores independentes; verificar legibilidade em tela estreita e com/sem sessão ativa.
 
 Área sensível: revisão independente e aprovação humana seguem pendentes; executor não rotula nem mescla.
+
+## Retorno da revisão independente
+
+A ressalva de Claude foi reproduzida em cinco testes: mudanças externas de seleção persistida, console, conta, rota e agente preservavam no pai a opção Cloud antiga com confirmação verdadeira. O efeito de contexto agora aplica também o reset Cloud pelos callbacks do pai, além de descartar os resultados locais. A troca explícita Remote Play também começa revogando o vínculo temporário anterior; apenas uma nova correspondência segura pode confirmá-lo novamente.
+
+Cobertura adicional em admin e proprietário: confirmar manualmente um Cloud, limpar a seleção Remote Play com múltiplas opções sem correspondência e verificar opção vazia e confirmação falsa. O payload deixa de conter campos de confirmação Cloud após qualquer mudança de contexto.
+
+Validação do retorno: 31 testes afetados aprovados; lint e build aprovados. Suíte completa `npm test`: 289 aprovados, 21 falhas herdadas dos mocks de vídeo sem `videoOverlayText`, já documentadas no #359; os respectivos componentes e testes continuam inalterados. Logs em `output/card361-review-*.log`. CI do novo head e revisão final pendentes; nenhuma etiqueta ou merge pelo executor.

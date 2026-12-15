@@ -89,6 +89,40 @@ function createHooksHarness() {
 
 const cloud = loadTs('src/lib/ps5Cloud.ts');
 
+for (const change of ['selection', 'console', 'account', 'route', 'agent']) {
+  test(`card 361 revisão: troca externa de ${change} invalida confirmação no pai sem salvar`, () => {
+    const harness = createHooksHarness();
+    const Native = loadTs('src/components/NativeConnection.tsx', {
+      react: harness.reactMock,
+      '@/app/configuracoes/settings.module.css': { default: {} },
+      '@/components/ui': { Alert: () => null, Field: () => null },
+      '@/components/VideoQualityPanel': { default: () => null },
+      '@/lib/api': {}, '@/lib/ps5Cloud': cloud,
+    }).default;
+    let cloudId = '', confirmed = false;
+    const props = { platform: 'PS5', scope: 'admin', consoleId: 'c1', accountId: 'a1',
+      value: { network_route: 'internet_psn', agent_id: 'ag1', ps5_selection_id: 's1' },
+      set: () => {}, optionId: '', onSelect: () => {},
+      onSelectCloud: (id) => { cloudId = id; }, onConfirmCloud: (value) => { confirmed = value; } };
+    const render = () => {
+      harness.resetIndex();
+      return Native({ ...props, cloudOptionId: cloudId, cloudConfirmed: confirmed });
+    };
+    render();
+    cloudId = 'old-cloud-option'; confirmed = true;
+    render();
+    if (change === 'selection') props.value.ps5_selection_id = 's2';
+    if (change === 'console') props.consoleId = 'c2';
+    if (change === 'account') props.accountId = 'a2';
+    if (change === 'route') props.value.network_route = 'lan';
+    if (change === 'agent') props.value.agent_id = 'ag2';
+    render();
+    assert.equal(cloudId, '', 'opção do contexto anterior deve ser removida do pai');
+    assert.equal(confirmed, false, 'confirmação antiga não pode ser reutilizada');
+    assert.deepEqual({ ...cloud.unifiedCloudFields({ optionId: cloudId, confirmed }) }, {});
+  });
+}
+
 test('card 356: console novo (antes do primeiro salvamento) consulta ps5-cloud-options e confirma junto ao salvar', async () => {
   const harness = createHooksHarness();
   const postCalls = [];
@@ -268,6 +302,19 @@ for (const scope of ['admin', 'owner']) {
           other.props.onClick();
           assert.equal(cloudId, '');
           assert.equal(confirmed, false, 'trocar console manual revoga a confirmação anterior');
+          tree = render();
+          const cloudSelect = findAll(tree, (n) => n.type === 'select'
+            && findAll(n, (o) => o.props?.value === 'cloud-1').length)[0];
+          cloudSelect.props.onChange({ target: { value: 'cloud-1' } });
+          tree = render();
+          findAll(tree, (n) => n.type === 'input' && n.props.type === 'checkbox')[0]
+            .props.onChange({ target: { checked: true } });
+          options.push({ name: 'PS5 Outro', option_id: 'cloud-2', cloud_ready: true });
+          tree = render();
+          findAll(tree, (n) => n.type === 'select' && findAll(n, (o) => o.props?.value === 'rp-1').length)[0]
+            .props.onChange({ target: { value: '' } });
+          assert.equal(cloudId, '');
+          assert.equal(confirmed, false, 'limpar seleção Remote Play revoga confirmação Cloud manual');
         }
       }
     });
