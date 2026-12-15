@@ -175,7 +175,8 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
               verify_profile: Callable[[], bool] | None = None, platform: str = 'PS4',
               app_presence_enabled: bool = False, app_presence=None,
               screen_timeout: float = 120.0, game_references=(),
-              can_send_ps_prompt: Callable[[], bool] | None = None) -> FlowResult:
+              can_send_ps_prompt: Callable[[], bool] | None = None,
+              can_close_existing: Callable[[], bool] | None = None) -> FlowResult:
     """Abre `expected` (ex.: CUSA05904). No reconhecimento PS4, código informado prevalece
     sobre o nome; sem código, mantém a busca por nome e, sem nome, aceita o 1º jogo."""
     global _trace
@@ -193,7 +194,8 @@ def open_game(pad, state: StateReader, frame_ok: Callable[[], bool], expected: s
         return _ps5_open(pad, state, frame_ok, expected, expected_name if detect else (title_name or expected_name),
                          screen, sleep, clock, progress, max_tiles, settle, launch_timeout, detect,
                          safe_screen, verify_profile, app_presence_enabled, app_presence,
-                         screen_timeout, game_references, can_send_ps_prompt=can_send_ps_prompt)
+                         screen_timeout, game_references, can_send_ps_prompt=can_send_ps_prompt,
+                         can_close_existing=can_close_existing)
 
     if safe_screen:
         return _safe_open(pad, state, frame_ok, expected, title_name or expected_name,
@@ -565,7 +567,7 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
 def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, progress,
               max_tiles, settle, launch_timeout, detect, safe_screen, verify_profile,
               app_presence_enabled=False, app_presence=None, screen_timeout=120.0, game_references=(),
-              *, can_send_ps_prompt=None):
+              *, can_send_ps_prompt=None, can_close_existing=None):
     """PS5: círculo fecha Central; fileira reconhecida, título inteiro e um único X.
 
     Nunca usa o PS curto/âncora Novidades/fallback por posição do PS4. Jogo,
@@ -600,6 +602,30 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
         return _ps5_detect_code(pad, app_presence, expected, target, screen, frame_ok, sleep, clock,
                                 progress, max_tiles, launch_timeout, screen_timeout, settle, game_references,
                                 on_ps_prompt=on_ps_prompt)
+
+    # detect também indica by_name no preparo de reservas. O fechamento novo
+    # exige autorização explícita do reconhecimento administrativo sem jogador.
+    if detect and app_presence_enabled and can_close_existing is not None and can_close_existing():
+        before = _app_read(app_presence)
+        if before is not None and (before.title_id or before.title_name):
+            progress('fechando o jogo aberto antes de reconhecer no PS5')
+            log.info('ps5_reconhecimento fechando aplicativo anterior')
+
+            class RecognitionPad:
+                def press(self, button, hold):
+                    if not can_close_existing():
+                        raise PS5FlowError('PS5: autorização para fechar o aplicativo revogada.')
+                    pad.press(button, hold)
+
+            try:
+                close_ps5_game(RecognitionPad(), app_presence, before.title_name, screen,
+                               sleep=sleep, clock=clock, timeout=launch_timeout)
+            except FlowError as error:
+                log.warning('ps5_reconhecimento fechamento anterior não confirmado')
+                raise PS5FlowError(
+                    'PS5: não foi possível fechar o jogo aberto antes de reconhecer. '
+                    'Feche o aplicativo no console e tente reconhecer novamente.',
+                    getattr(error, 'image', None)) from error
 
     def snapshot():
         image = None
