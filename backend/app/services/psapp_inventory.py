@@ -540,7 +540,7 @@ def register_installed_game(
                 422,
                 'incomplete_game_registration',
                 'Complete os dados obrigatórios do jogo antes de salvar (não é permitido salvar cadastro quase vazio).',
-                fields=missing_fields,
+                {'fields': missing_fields},
             )
         if clean_banner and not _valid_http_url(clean_banner):
             raise AppError(422, 'invalid_media_url', 'Informe URL de banner HTTP ou HTTPS válida.')

@@ -597,7 +597,14 @@ def test_card328_concurrent_registration_of_same_code_creates_one_mapping(invent
     path = f"/admin/psn-accounts/{w['account']['id']}/games/register?console_id={cid}"
     apis = [admin_api('card328_race_a')[0], admin_api('card328_race_b')[0]]
     def register(api, title):
-        return api.post(path, json={'code': 'PPSA77777', 'title': title}).status_code
+        return api.post(path, json={
+            'code': 'PPSA77777',
+            'title': title,
+            'short_description': 'Corrida competitiva em alta velocidade.',
+            'description': 'Simulador de corrida completo para teste de concorrência no cadastro.',
+            'cover_url': 'https://img.example/race.png',
+            'genres': ['Corrida'],
+        }).status_code
     with ThreadPoolExecutor(max_workers=2) as pool:
         codes = sorted(f.result(timeout=30) for f in [pool.submit(register, apis[0], 'Race One'), pool.submit(register, apis[1], 'Race Two')])
     assert codes == [201, 409]
