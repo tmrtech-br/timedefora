@@ -14,6 +14,27 @@ from app.core.errors import AppError
 from app.services import cloud_suspension, ps5_cloud, ps5_cloud_discovery, psapp_inventory
 
 
+@pytest.mark.parametrize('route,proposed,selected,blocked', [
+    ('internet_psn', None, False, True),
+    ('lan', 'internet_psn', False, True),
+    ('internet_psn', None, True, False),
+    ('lan', None, False, False),
+])
+def test_card359_cloud_requires_actual_remote_selection(monkeypatch, route, proposed, selected, blocked):
+    lookup = Mock(return_value={'network_route': route, 'proposed_route': proposed, 'selected': selected})
+    monkeypatch.setattr(ps5_cloud, 'one', lookup)
+    if blocked:
+        with pytest.raises(AppError) as error:
+            ps5_cloud._require_remote_selection(object(), 'console', 'account')
+        assert error.value.code == 'ps5_selection_required'
+    else:
+        ps5_cloud._require_remote_selection(object(), 'console', 'account')
+    sql = lookup.call_args.args[1]
+    for invariant in ('s.invalidated_at is null', 's.physical_device_id=c.physical_device_id',
+                      's.owner_user_id is not distinct from c.owner_user_id', 's.psn_account_id=%s'):
+        assert invariant in sql
+
+
 def test_migration_105_structure_and_security_invariants():
     path = Path(__file__).resolve().parents[1] / 'migrations' / '105_ps5_cloud_bindings.sql'
     sql = path.read_text(encoding='utf-8').lower()

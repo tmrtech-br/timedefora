@@ -86,6 +86,17 @@ def test_ps5_partial_save_stays_offline_and_unvalidated(env, monkeypatch):
     assert saved['ps5_selection_id'] is None
 
 
+def test_card359_cloud_confirmation_cannot_skip_remote_play_selection(env, monkeypatch):
+    env.console['platform_code'] = 'PS5'
+    env.body.ps5_cloud_option_id = 'private-cloud-option'
+    env.body.ps5_cloud_confirmed = True
+    monkeypatch.setattr(env.service, 'require_ps5_psn', lambda *a: None)
+    with pytest.raises(AppError) as error:
+        env.service._prepare_ps5(CID, env.body, None, None)
+    assert error.value.code == 'ps5_selection_required'
+    assert not env.writes
+
+
 def test_owner_partial_proposal_is_rejected_and_cannot_be_applied(ps5):
     body = owner.ConnectionSettingsIn()
     with pytest.raises(AppError) as error:

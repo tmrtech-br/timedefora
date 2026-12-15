@@ -379,7 +379,7 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
         if not body.agent_id or not body.psn_account_id:
             raise unprocessable('validation_error', 'Selecione agente, conta e uma opção privada PS5.')
         if not body.ps5_option_id and not body.ps5_selection_id:
-            if owner_user_id is not None:
+            if owner_user_id is not None or body.ps5_cloud_option_id:
                 raise unprocessable('ps5_selection_required', 'Escolha o console PS5 antes de aplicar e testar.')
             return snapshot, None, ps5_discovery._CONTRACT, []
         if body.ps5_option_id and body.ps5_selection_id:

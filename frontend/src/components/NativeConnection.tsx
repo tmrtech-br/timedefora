@@ -171,7 +171,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       if (generation.current === request) setLoading(false);
     }
   }
-  return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
+  return <fieldset id="ps5-connection-selection" className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
     <div className="grid2"><Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
       <option value="lan">Mesma rede (LAN)</option><option value="internet_psn">Outra rede (PSN)</option>
     </select></Field>
@@ -192,7 +192,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       </div>
       {error && <Alert inline kind="error">{error}</Alert>}
       {result?.context === context && !options.length && <p role="status">Nenhum console PS5 disponível nesta conta.</p>}
-      {!!options.length && <Field label="Console PS5 da conta"><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
+      {!!options.length && <Field label="Console PS5 da conta" hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
         <option value="">Selecione o console</option>
         {options.map((o, i) => {
           const duplicate = options.filter(other => other.name === o.name).length > 1;

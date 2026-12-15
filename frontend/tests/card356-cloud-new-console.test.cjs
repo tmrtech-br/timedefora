@@ -167,6 +167,8 @@ test('card 356: console novo (antes do primeiro salvamento) consulta ps5-cloud-o
   assert.match(walkText(tree), /Consultando vínculo Cloud do PS5 no PlayStation App/);
   const remoteSelect = findAll(tree, (n) => n.type === 'select' && findAll(n, (o) => o.type === 'option' && o.props?.value === 'rp-opt-1').length > 0)[0];
   assert.ok(remoteSelect, 'select de console PS5 deve estar visível');
+  const confirmation = findAll(tree, (n) => n.props?.label === 'Console PS5 da conta')[0];
+  assert.match(confirmation.props.hint, /confirmo.*pertence a este cadastro.*autorizo o vínculo Cloud/);
   remoteSelect.props.onChange({ target: { value: 'rp-opt-1' } });
   assert.equal(remoteOpt, 'rp-opt-1');
 
@@ -378,6 +380,29 @@ test('card 356: Ps5CloudBinding abre automaticamente quando conexão já está s
   const queryBtn = findAll(stalePsapp, (n) => n.type === 'button' && walkText(n).includes('Consultar PS5 no PlayStation App'))[0];
   assert.ok(queryBtn);
   assert.equal(queryBtn.props.disabled, false);
+});
+
+test('card 359: telas reais exibem somente estado Cloud, inclusive ao reabrir conexão salva', () => {
+  const Component = loadTs('src/components/Ps5CloudBinding.tsx', {
+    react: { useEffect: () => {}, useRef: (v) => ({ current: v }), useState: (v) => [v, () => {}] },
+    '@/components/ui': { StatusPill: () => null },
+    '@/lib/api': {},
+    '@/lib/features': { useFeatures: () => ({ psapp_link_enabled: true }) },
+    '@/lib/ps5Cloud': cloud,
+  }).default;
+  for (const scope of ['admin', 'owner']) {
+    for (const status of ['missing', 'psapp_required', 'active', 'proposed']) {
+      const rendered = Component({ consoleId: 'c1', scope, accountId: 'a1', agentId: 'ag1',
+        statusOnly: true, connectionSaved: true, forceExpandKey: 1,
+        summary: { status, display_name: 'PS5 Sala' }, onChanged: () => {} });
+      assert.equal(findAll(rendered, (n) => ['button', 'select', 'input'].includes(n.type)).length, 0);
+      assert.doesNotMatch(walkText(rendered), /Confirmar vínculo Cloud|Consultar PS5 no PlayStation App/);
+    }
+  }
+  for (const file of ['admin/Consoles.tsx', 'owner/OwnerConnection.tsx']) {
+    const source = fs.readFileSync(path.join(__dirname, '../src/components', file), 'utf8');
+    assert.match(source, /<Ps5CloudBinding\s+statusOnly/);
+  }
 });
 
 test('card 356: banner e tela de Publicação levam direto ao vínculo Cloud com botão de ação e bloqueiam salvar durante consulta', () => {

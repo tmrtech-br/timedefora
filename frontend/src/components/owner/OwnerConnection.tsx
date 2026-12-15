@@ -178,6 +178,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
     {c.platform_code === 'PS5' && (
       <Ps5CloudBinding
+        statusOnly
         id="ps5-cloud-binding"
         consoleId={c.id}
         scope="owner"
