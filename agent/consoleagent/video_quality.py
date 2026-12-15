@@ -63,11 +63,12 @@ def resolve_for_console(cfg, console_id, body):
     """
     target = body.get('target') or {}
     settings = body.get('settings') or {}
-    candidates = [('console_id',console_id)]
+    candidates = [('console_id',console_id,None)]
     for field in ('console_identifier','console_name'):
-        candidates.extend((field,source.get(field)) for source in (target,settings,body))
+        candidates.extend((field,source.get(field),source.get('console_name_unique'))
+                          for source in (target,settings,body))
     first_match = None
-    for source,value in candidates:
+    for source,value,unique in candidates:
         if value is None or not isinstance(value,str) or not value.strip():
             continue
         key = value.strip()
@@ -77,6 +78,9 @@ def resolve_for_console(cfg, console_id, body):
         if first_match is None:
             first_match = (key,source)
         if 'video_quality_experiment' in local:
+            if source == 'console_name' and unique is not True:
+                reason = 'nome_ambiguo' if unique is False else 'unicidade_nao_confirmada'
+                return QualityExperiment(),key,reason
             return QualityExperiment.from_local(local['video_quality_experiment']),key,source
     key,source = first_match or (None,'none')
     return QualityExperiment(),key,source
@@ -97,11 +101,14 @@ def _log_key(value):
 def log_experiment(console_id, quality, key, source):
     if not isinstance(quality,QualityExperiment):
         quality = QualityExperiment()
+    rejected_name = source in ('nome_ambiguo','unicidade_nao_confirmada')
+    reason = source if rejected_name else ('configuracao_local' if quality.enabled else 'flag_desligada_ou_ausente')
+    origin = 'console_name' if rejected_name else source
     logging.getLogger(__name__).info(
-        'video_quality_experiment aplicado=%s console_id=%s chave_config=%s origem=%s perfil=%s preset=%s',
+        'video_quality_experiment aplicado=%s console_id=%s chave_config=%s origem=%s perfil=%s preset=%s motivo=%s',
         str(quality.enabled).lower(),_log_key(console_id),_log_key(key),
-        source if source in ('console_id','console_identifier','console_name') else 'none',
-        quality.profile if quality.enabled else 'legado',quality.preset if quality.enabled else 'legado')
+        origin if origin in ('console_id','console_identifier','console_name') else 'none',
+        quality.profile if quality.enabled else 'legado',quality.preset if quality.enabled else 'legado',reason)
 
 
 class DirectFloor:

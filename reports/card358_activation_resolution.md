@@ -31,10 +31,17 @@ Reiniciar o agente apenas recarregava a mesma configuração sem fornecer o nome
 - `services/consoles.console_ref`: lê também `consoles.name` como `console_name`, mantendo esse metadado
   privado no `ConsoleRef`. Não altera vínculos, concessões, autenticação ou banco.
 - `NativePsnOrLanRemotePlayAdapter._target`: inclui `target.console_name` nos despachos normais, inclusive PSN.
+  Inclui também `console_name_unique`, apurado na mesma seleção SQL: nenhum outro console **não excluído**
+  pode ter o mesmo nome (comparação case-sensitive, retirando espaços nas pontas).
 - `resolve_for_console`/`for_console`: ordem **UUID da URL → console_identifier → console_name**.
   Identificador/nome aceitam envelopes `target`, `settings` e topo, nessa ordem. Uma configuração explícita
   desligada em chave de maior prioridade vence uma habilitada por alias. Entrada sem a chave experimental
   não esconde uma flag configurada em outro alias. Nada é lido da oferta WebRTC do jogador.
+- A resolução por **nome exige `console_name_unique=true` literal** no mesmo envelope que fornece o nome.
+  Nomes duplicados deixam ambos os consoles sem a flag por nome: `aplicado=false motivo=nome_ambiguo`.
+  Campo ausente, nulo ou inválido: `motivo=unicidade_nao_confirmada`. Não aceitar outro envelope como
+  confirmação alternativa de um nome rejeitado. Configuração por UUID ou identificador mantém precedência
+  e funciona independentemente dessa unicidade. Em nomes duplicados, usar chave por UUID explícito.
 - O link guarda a chave e a origem efetivamente usadas ao criar o runtime. `connect`/`console/prepare`
   registram `aplicado=true/false`, chave, origem, perfil e preset, inclusive ao reutilizar runtime.
   O log descreve a configuração aplicada ao link, não promete sucesso do encoder físico.
@@ -47,8 +54,11 @@ video_quality_experiment aplicado=true console_id=a857c715-2bf4-4806-a726-7e4c4e
 ```
 
 Sem correspondência/flag, registrar `aplicado=false`; os parâmetros de vídeo continuam no caminho legado.
-Na reutilização, o log conserva o estado real do link existente e não afirma que uma configuração recém
-resolvida foi aplicada retroativamente. Este PR não muda a política de substituição de runtimes ativos.
+**Runtime reutilizado não reavalia a flag.** Alterar flag/nome ou unicidade não muda o link existente:
+o log conserva seu estado real. A alteração vale apenas na próxima sessão **com runtime novo**, ou depois
+de reinício autorizado do agente pelo coordenador em janela sem jogadores. Encerrar/reabrir uma sessão
+que reutilize o mesmo runtime não basta. Runtimes podem ser compartilhados pelo mesmo `physical_device_id`.
+Este PR não muda a política de substituição de runtimes ativos.
 
 ## Reprodução e testes
 
@@ -59,6 +69,12 @@ Antes da correção: **8 falhas, 2 aprovações**. Depois, os testes incluem a c
 prioridade de desligamento, isolamento, nomes em envelopes legados, omissão de identidade opaca e dois
 connects HTTP PSN simulados (criação/reutilização, flag ligada/desligada), sem abrir transporte físico.
 Resultado da seleção completa de regressões afetadas: **320 aprovados**, nenhum teste removido ou afrouxado.
+Revisão de unicidade: quatro falhas reproduzidas antes da correção. Testes adicionais executam a seleção SQL
+real em SQLite exclusivamente em memória (adaptação de placeholders/btrim/bool), com nomes duplicados,
+espaços nas pontas, nomes diferentes e duplicata excluída. Verificam o bloqueio nos dois consoles, a
+precedência UUID/identificador e o motivo no log; o teste HTTP altera a flag entre connects e confirma que
+o runtime reutilizado conserva o estado anterior. Nenhum banco real é acessado por esses testes.
+Resultado após a revisão: **330 testes afetados aprovados**, incluindo transporte/autorização PSN e vídeo.
 
 Comando executado com pytest em venv novo sob `%TEMP%`, reutilizando PyAV/aiortc do agente pelo PYTHONPATH:
 
@@ -77,4 +93,5 @@ continua a existente. Este ajuste não muda resolução, bitrate, histerese, fal
 Nada foi editado/reiniciado em produção; nenhuma sessão física foi aberta, nenhum banco consultado pelo
 executor ou alterado. A projeção do cadastro foi fornecida pelo coordenador. A flag continua opt-in.
 API e agente precisam receber a correção: um agente isoladamente atualizado não adivinha o nome que
-um backend antigo omite quando o config está indexado por nome. CI completa e revisão do novo PR pendentes.
+um backend antigo omite quando o config está indexado por nome. Nome sem confirmação de unicidade não
+é suficiente. CI completa e revisão do PR pendentes; nenhuma etiqueta/merge pelo executor.

@@ -123,6 +123,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 'port': s.get('public_port'), 'platform_code': ref.platform_code,
                 'console_identifier': s.get('console_identifier'),
                 'console_name': s.get('console_name'),
+                'console_name_unique': s.get('console_name_unique'),
                 # qualidade pedida ao console (usada pelo Remote Play direto)
                 'resolution': s.get('resolution'), 'fps': s.get('fps'), 'codec': s.get('codec'),
                 'bitrate_kbps': s.get('bitrate_kbps'), 'psn_account_id': str(s.get('psn_account_id') or ''),
