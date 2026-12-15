@@ -238,3 +238,32 @@ def test_card328_draft_game_cannot_be_released_to_player_but_can_be_linked():
     with pytest.raises(s['AppError']) as exc:
         s['require_game'](Mock(), 'console', 'game', for_play=True)
     assert exc.value.code == 'psapp_game_unpublished'
+
+
+def test_card332_unknown_code_gets_only_the_name_detected_on_a_console():
+    """Nome só de reconhecimento feito no console (detected_by); texto digitado em cadastro não vale."""
+    import sqlite3
+    db = sqlite3.connect(':memory:')
+    db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
+    db.executescript('''create table game_launch_scripts (title_id text, title_name text,
+        detected_by text, updated_at text);
+        insert into game_launch_scripts values ('PPSA11111','Nome antigo','u','2026-01-01'),
+            ('PPSA11111','Nome do console','u','2026-02-01'), ('PPSA22222','Digitado',null,'2026-02-01'),
+            ('PPSA33333','','u','2026-02-01');''')
+
+    class Conn:
+        def execute(self, sql, params):
+            import json
+            sql = sql.replace('= any(%s)', ' in (select value from json_each(?))')
+            return db.execute(sql, [json.dumps(p) for p in params])
+
+    path = Path(__file__).resolve().parents[1] / 'app' / 'services' / 'psapp_inventory.py'
+    node = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body
+                if isinstance(n, ast.FunctionDef) and n.name == 'name_unknown')
+    ns = {'all_': lambda conn, sql, params=(): conn.execute(sql, params).fetchall()}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), ns)
+    pending = [{'code': code, 'reason': 'unknown'} for code in ('PPSA11111', 'PPSA22222', 'PPSA33333', 'PPSA44444')]
+    pending.append({'code': 'PPSA55555', 'reason': 'ambiguous'})
+    result = ns['name_unknown'](Conn(), pending)
+    assert result[0] == {'code': 'PPSA11111', 'reason': 'unknown', 'name': 'Nome do console'}
+    assert all('name' not in item for item in result[1:])

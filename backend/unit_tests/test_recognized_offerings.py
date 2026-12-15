@@ -477,3 +477,118 @@ def test_unconfigured_publication_keeps_error_prefix_expected_by_jornada(invento
     with pytest.raises(ns['AppError']) as error:
         ns['_publish_console']('c')
     assert 'Publicação bloqueada' in error.value.message
+
+
+def blocked(db, ns):
+    """Mensagem real da publicação recusada no console 'c' (card #332)."""
+    with pytest.raises(ns['AppError']) as error:
+        ns['game_offerings'].require_publishable(db, 'c')
+    assert error.value.code == 'no_recognized_games'
+    assert error.value.status == 409
+    return error.value.message
+
+
+def only_approved(db):
+    db.execute("delete from console_game_assignments where game_id='hidden'")
+
+
+def test_blocked_without_any_linked_game(inventory):
+    db, ns = inventory
+    db.execute('delete from console_game_assignments')
+    message = blocked(db, ns)
+    assert 'nenhum jogo' in message and 'Vínculo de jogos' in message
+    assert 'Aprovado' not in message
+
+
+def test_blocked_by_draft_game_names_it_and_the_catalog(inventory):
+    db, ns = inventory
+    only_approved(db)
+    db.execute("update games set status='draft'")
+    message = blocked(db, ns)
+    assert 'em rascunho' in message and 'no Catálogo: Aprovado' in message
+    assert 'Detectar jogo' not in message and 'Vínculo de jogos' not in message
+
+
+@pytest.mark.parametrize('status', ['unpublished', 'archived'])
+def test_blocked_by_game_out_of_catalog(inventory, status):
+    db, ns = inventory
+    only_approved(db)
+    db.execute('update games set status=%s', (status,))
+    assert 'publique novamente no Catálogo: Aprovado' in blocked(db, ns)
+
+
+@pytest.mark.parametrize('mutation', [
+    "update console_game_assignments set status='cancelled'",
+    "update console_game_assignments set ends_at='2026-01-01'",
+])
+def test_blocked_by_cancelled_or_expired_link(inventory, mutation):
+    db, ns = inventory
+    only_approved(db)
+    db.execute(mutation)
+    message = blocked(db, ns)
+    assert 'vincule novamente em "Vínculo de jogos": Aprovado' in message
+    assert 'Catálogo' not in message and 'Detectar jogo' not in message
+
+
+def test_blocked_by_link_waiting_approval(inventory):
+    db, ns = inventory
+    only_approved(db)
+    db.execute("update console_game_assignments set status='pending_review'")
+    assert 'aprovar o vínculo: Aprovado' in blocked(db, ns)
+
+
+def test_blocked_without_approved_recognition(inventory):
+    db, ns = inventory
+    only_approved(db)
+    db.execute('update game_launch_scripts set detection_approved_at=null')
+    message = blocked(db, ns)
+    assert '"Detectar jogo no console" e peça a aprovação: Aprovado' in message
+    assert 'Atualizar jogos instalados' not in message
+
+
+@pytest.mark.parametrize('mutation', [
+    'delete from psapp_inventory_snapshots',
+    "update psapp_inventory_snapshots set captured_at='2026-12-01T23:55:00+00:00'",
+    "update psapp_inventory_snapshots set codes='[]'",
+])
+def test_blocked_by_missing_or_stale_psn_inventory(inventory, mutation):
+    db, ns = inventory
+    ps5_inventory(db)
+    only_approved(db)
+    db.execute(mutation)
+    message = blocked(db, ns)
+    assert 'atualize os jogos instalados e tente de novo: Aprovado' in message
+    assert 'Detectar jogo' not in message
+
+
+def test_blocked_real_case_lists_each_game_with_its_own_path(inventory):
+    """Card #332: reconhecido porém em rascunho; o publicado com vínculo cancelado e sem reconhecimento."""
+    db, ns = inventory
+    db.execute("update games set status='draft' where id='approved'")
+    db.execute("update console_game_assignments set status='cancelled' where game_id='hidden'")
+    message = blocked(db, ns)
+    assert 'no Catálogo: Aprovado' in message
+    assert 'vincule novamente em "Vínculo de jogos": Oculto' in message
+    assert 'peça a aprovação: Oculto' in message
+
+
+def test_blocked_message_ignores_other_consoles_and_deleted_games(inventory):
+    db, ns = inventory
+    only_approved(db)
+    db.execute('update game_launch_scripts set detection_approved_at=null')
+    db.execute("insert into games (id,title,status) values ('alheio','Jogo de outro dono','draft')")
+    db.execute("insert into games (id,title,status,deleted_at) values ('apagado','Jogo apagado','published','x')")
+    db.execute("insert into console_game_assignments values ('x','other','alheio','cancelled','2027'),"
+               " ('y','c','apagado','active','2027')")
+    message = blocked(db, ns)
+    assert 'outro dono' not in message and 'apagado' not in message
+
+
+def test_blocked_message_limits_long_name_lists(inventory):
+    db, ns = inventory
+    db.execute('delete from console_game_assignments')
+    for n in range(5):
+        db.execute('insert into games (id,title,status) values (%s,%s,%s)', (f'g{n}', f'Jogo {n}', 'draft'))
+        db.execute('insert into console_game_assignments values (%s,%s,%s,%s,%s)', (f'a{n}', 'c', f'g{n}', 'active', '2027'))
+    message = blocked(db, ns)
+    assert 'Jogo 0, Jogo 1, Jogo 2 e mais 2' in message and 'Jogo 3' not in message

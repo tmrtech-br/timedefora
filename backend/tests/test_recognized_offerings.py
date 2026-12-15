@@ -213,3 +213,20 @@ def test_recognition_remains_stable_until_transaction_end(inventory, mutation):
                 else:
                     other.execute("update console_connection_configs set method='unconfigured' where console_id=%s", (cid,))
             other.rollback()
+
+
+def test_blocked_publication_message_names_games_and_paths(inventory):
+    """Card #332 no PostgreSQL real: a consulta do motivo roda junto da trava de publicação."""
+    cid, gid = inventory['console']['id'], inventory['game']['id']
+    api, path = publisher(inventory, 'admin')
+    with tx() as conn:
+        conn.execute("update games set status='draft' where id=%s", (gid,))
+        conn.execute("update console_game_assignments set status='cancelled' where game_id=%s",
+                     (inventory['hidden']['id'],))
+        title = one(conn, 'select title from games where id=%s', (gid,))['title']
+    response = api.post(path)
+    assert response.status_code == 409, response.text
+    assert response.json()['code'] == 'no_recognized_games'
+    detail = response.json()['detail']
+    assert f'no Catálogo: {title}' in detail
+    assert 'vincule novamente em "Vínculo de jogos": Jogo oculto' in detail

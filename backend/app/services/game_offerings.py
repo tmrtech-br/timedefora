@@ -108,6 +108,49 @@ def require_publishable(conn, console_id) -> None:
     if cfg and cfg['method'] == 'simulated':
         return
     if not publication_games(conn, console_id)['offered_count']:
-        raise conflict('no_recognized_games',
-                       'Publicação bloqueada: nenhum jogo vinculado tem reconhecimento aprovado neste console. '
-                       'Reconheça ao menos um jogo e solicite a aprovação da equipe.')
+        raise conflict('no_recognized_games', publication_blocker(conn, console_id))
+
+
+def publication_blocker(conn, console_id) -> str:
+    """Explica a recusa: o que falta em cada jogo vinculado a ESTE console. Não decide quem publica."""
+    rows = conn.execute(f'''select g.id game_id, g.title, g.status game_status, a.status link_status,
+               a.ends_at>%s in_period,
+               exists (select 1 from game_launch_scripts r where r.console_id=a.console_id and r.game_id=a.game_id
+                       and r.title_id is not null and r.detection_approved_at is not null) approved,
+               {inventory_sql('a.console_id', 'a.game_id')} in_inventory
+        from console_game_assignments a join games g on g.id=a.game_id
+        where a.console_id=%s and g.deleted_at is null order by g.title, g.id''',
+                        (timeutil.now(), console_id)).fetchall()
+    if not rows:
+        return ('Publicação bloqueada: nenhum jogo vinculado a este console. '
+                'Vincule um jogo publicado em "Vínculo de jogos".')
+    games = {}
+    for row in rows:
+        game = games.setdefault(str(row['game_id']), {**row, 'links': set()})
+        if row['in_period']:
+            game['links'].add(row['link_status'])
+    steps = {
+        'link': 'vínculo cancelado ou vencido, vincule novamente em "Vínculo de jogos"',
+        'period': 'período aguardando aprovação, a equipe precisa aprovar o vínculo',
+        'draft': 'jogo em rascunho, publique no Catálogo',
+        'catalog': 'jogo fora do ar, publique novamente no Catálogo',
+        'detect': 'sem reconhecimento aprovado, detecte em "Detectar jogo no console" e peça a aprovação',
+        'inventory': 'não confirmado na lista recente de jogos instalados, atualize os jogos instalados e tente de novo',
+    }
+    missing = {key: [] for key in steps}
+    for game in games.values():
+        found = []
+        if 'active' not in game['links']:
+            found.append('period' if 'pending_review' in game['links'] else 'link')
+        if game['game_status'] != 'published':
+            found.append('draft' if game['game_status'] == 'draft' else 'catalog')
+        if not game['approved']:
+            found.append('detect')
+        elif not game['in_inventory']:
+            found.append('inventory')
+        for key in found:
+            missing[key].append(game['title'])
+    lines = [f"{steps[key]}: {', '.join(titles[:3])}{f' e mais {len(titles) - 3}' if len(titles) > 3 else ''}"
+             for key, titles in missing.items() if titles]
+    return ('Publicação bloqueada: nenhum jogo está pronto para o cliente neste console. '
+            f"Para resolver: {'; '.join(lines)}.")

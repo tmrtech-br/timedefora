@@ -634,10 +634,12 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       </ConsoleSection>
 
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
-        {c.platform_code === 'PS5' && <p className="small muted">1. Vincule o jogo em Vínculo de jogos. 2. Detecte e aprove cada jogo abaixo.
-          3. Libere o console; jogos aguardando detecção continuam indisponíveis ao jogador.</p>}
-        <p className="small muted" style={{ margin: 0 }}>O sistema abre cada jogo vinculado pelo menu do console e só libera o jogador quando o próprio console
-          confirma o código do jogo (presença PSN ou rede local). O print do reconhecimento fica salvo para conferência.</p>
+        <p className="small muted launch-intro">
+          {c.platform_code === 'PS5' && 'Comece pelo Vínculo de jogos, porque só os jogos vinculados aparecem aqui. '}
+          Depois reconheça cada jogo abaixo: o sistema o abre pelo menu do console, e o próprio console confirma o código dele
+          (pela presença na PSN ou pela rede local), para que o jogador não receba o jogo errado. O que a equipe salva já fica
+          aprovado; o que o proprietário envia precisa ser conferido pelo print da tela e aprovado. Por fim, libere o console,
+          lembrando que jogo sem reconhecimento aprovado continua indisponível para o jogador.</p>
         <LaunchScripts base={`/admin/consoles/${c.id}`} onChange={onChange} />
       </ConsoleSection>
       {!onboarding && <ConsoleSection group={group} title="Manutenção / status" summary={c.status === 'maintenance' ? 'Em manutenção' : 'Sem manutenção'}>

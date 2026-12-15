@@ -11,7 +11,7 @@ export type Inventory = {
   result: 'success' | 'empty' | 'unavailable' | 'invalid' | 'incomplete' | string;
   captured_at?: string; expires_at?: string; refresh_after?: string; psn_account_id?: string;
   games: { id: string; title: string; status?: string; detected?: boolean }[];
-  pending: { code: string; reason: 'unknown' | 'ambiguous' | 'unpublished' | string }[];
+  pending: { code: string; reason: 'unknown' | 'ambiguous' | 'unpublished' | string; name?: string }[];
 };
 export type Scope = 'admin' | 'owner';
 
@@ -69,12 +69,12 @@ export function registerRequest(scope: Scope, accountId: string, consoleId: stri
     body: { title: form.title.trim(), cover_url: form.cover_url.trim() || null, installed_code: code } };
 }
 
-function RegisterGame({ scope, accountId, consoleId, code, existing, onClose, onDone }: {
-  scope: Scope; accountId: string; consoleId: string; code: string; existing: { id: string; title: string }[];
+function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClose, onDone }: {
+  scope: Scope; accountId: string; consoleId: string; code: string; name?: string; existing: { id: string; title: string }[];
   onClose: () => void; onDone: () => Promise<void> | void;
 }) {
   const { busy, msg, run } = useAction();
-  const [form, setForm] = useState({ title: '', cover_url: '', game_id: '' });
+  const [form, setForm] = useState({ title: name ?? '', cover_url: '', game_id: '' });
   const admin = scope === 'admin';
   const valid = form.game_id !== '' || form.title.trim().length >= 2;
   return <Modal title={admin ? 'Cadastrar jogo instalado' : 'Sugerir jogo instalado'} onClose={onClose} allowEscape>
@@ -111,7 +111,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
 }) {
   const { busy, msg, run } = useAction();
   const [now, setNow] = useState(() => Date.now());
-  const [registering, setRegistering] = useState<string | null>(null);
+  const [registering, setRegistering] = useState<{ code: string; name?: string } | null>(null);
   const after = inventory.refresh_after ? Date.parse(inventory.refresh_after) : 0;
   const expires = inventory.expires_at ? Date.parse(inventory.expires_at) : 0;
   const wait = Math.max(0, Math.ceil((after - now) / 1000));
@@ -143,9 +143,10 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     </ul>}
     {unregistered.length > 0 && <div className="stack" style={{ gap: 4 }}>
       <strong className="small">Jogos instalados sem cadastro</strong>
-      <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>{unregistered.map((p) => <li key={p.code}>
-        <code>{p.code}</code> — {REASON[p.reason]}{' '}
-        {account && !expired && <button type="button" className="btn sm" onClick={() => setRegistering(p.code)}>
+      <ul className={unregistered.length > 3 ? 'small installed-pending scroll' : 'small installed-pending'}
+        {...(unregistered.length > 3 ? { tabIndex: 0, 'aria-label': 'Jogos instalados sem cadastro' } : {})}>{unregistered.map((p) => <li key={p.code}>
+        <span title={p.name}>{p.name && <><strong>{p.name}</strong> · </>}<code>{p.code}</code> — {REASON[p.reason]}</span>
+        {account && !expired && <button type="button" className="btn sm" onClick={() => setRegistering(p)}>
           <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
       </li>)}</ul>
     </div>}
@@ -153,7 +154,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
       <summary>{waiting.length} jogo(s) instalado(s) aguardando a equipe</summary>
       <ul style={{ margin: '4px 0 0' }}>{waiting.map((p) => <li key={p.code}>{p.code} — {REASON[p.reason] ?? 'aguardando análise'}</li>)}</ul>
     </details>}
-    {registering && account && <RegisterGame scope={scope} accountId={account} consoleId={consoleId} code={registering}
+    {registering && account && <RegisterGame scope={scope} accountId={account} consoleId={consoleId} code={registering.code} name={registering.name}
       existing={allGames} onClose={() => setRegistering(null)} onDone={onRefreshed} />}
   </div>;
 }
