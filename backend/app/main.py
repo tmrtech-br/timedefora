@@ -305,5 +305,15 @@ for r in (auth.router, me.router, catalog.router, play.router, admin.router, ai_
           console_profiles.admin_router, maintenance_routes.router, db_connections_routes.router, title_suggestions.router):
     app.include_router(r)
 
+class _MediaStaticFiles(StaticFiles):
+    """Serve mídia estática com cache privado em 200/304 (UUID imutável) e sem cache em erros."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers.setdefault('Cache-Control', 'private, max-age=3600')
+        return response
+
+
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-app.mount('/media', StaticFiles(directory=str(MEDIA_DIR)), name='media')
+app.mount('/media', _MediaStaticFiles(directory=str(MEDIA_DIR)), name='media')

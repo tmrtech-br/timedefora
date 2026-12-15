@@ -6,6 +6,7 @@ import GoogleButton from '@/components/GoogleButton';
 import PasswordForm from '@/components/PasswordForm';
 import AccountDeletion from '@/components/AccountDeletion';
 import RequireAuth from '@/components/RequireAuth';
+import UserAvatar from '@/components/UserAvatar';
 import { useConfirm } from '@/components/admin/common';
 import { Alert, ErrorBox, Field, Modal, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, del, patch, post } from '@/lib/api';
@@ -77,7 +78,7 @@ function Perfil() {
         <section className={`card stack ${styles.compact} ${styles.personal}`}>
           <h2>Dados pessoais</h2>
           <button type="button" className={styles.avatarButton} aria-label="Trocar avatar" aria-busy={uploadingAvatar || undefined} disabled={uploadingAvatar} onClick={() => avatarInput.current?.click()}>
-            {me.avatar_url ? <img src={me.avatar_url} alt="" /> : <span aria-hidden>{me.username[0]?.toUpperCase()}</span>}
+            <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} />
             <span className={styles.avatarOverlay}><Camera size={18} aria-hidden /> {uploadingAvatar ? 'Enviando…' : 'Trocar avatar'}</span>
           </button>
           <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {

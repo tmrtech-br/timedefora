@@ -56,6 +56,65 @@ test.describe('[PERFIL] Upload de avatar (limite 2 MB e validação de imagem) @
     expect(uploadCalls).toBeGreaterThanOrEqual(1);
   });
 
+  test('[PERFIL][CT-03][UI-MOCK] Fallback acessível em 404/503 sem loop de retries e recuperação após novo upload (desktop e mobile)', async ({
+    page,
+  }) => {
+    assertNotProduction('avatar-fallback-ui');
+
+    let currentAvatarUrl = '/api/media/avatars/ausente-404.png';
+    let brokenHits = 0;
+    let validHits = 0;
+
+    await installMockApi(page, makeUserSession(['client'], { avatar_url: currentAvatarUrl }), ({ route, path, method }) => {
+      if (path === '/api/me/session') {
+        route.fulfill({ json: makeUserSession(['client'], { avatar_url: currentAvatarUrl }) });
+        return true;
+      }
+      if (path === '/api/me/stats') {
+        route.fulfill({ json: { minutes_played: 10, sessions: 1, total_spent_cents: 500, favorites: 0, top_games: [] } });
+        return true;
+      }
+      if (path === '/api/me/linked-accounts') {
+        route.fulfill({ json: [] });
+        return true;
+      }
+      if (path === '/api/media/avatars/ausente-404.png') {
+        brokenHits += 1;
+        route.fulfill({ status: 404, json: { detail: 'Not Found' } });
+        return true;
+      }
+      if (path === '/api/media/avatars/recuperado.png') {
+        validHits += 1;
+        route.fulfill({ status: 200, contentType: 'image/png', body: VALID_PNG });
+        return true;
+      }
+      if (path === '/api/me/avatar' && method === 'POST') {
+        currentAvatarUrl = '/api/media/avatars/recuperado.png';
+        route.fulfill({ json: { avatar_url: currentAvatarUrl } });
+        return true;
+      }
+      return false;
+    });
+
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/perfil', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { level: 1, name: 'Perfil' })).toBeVisible({ timeout: 15_000 });
+
+    const headerFallback = page.locator('header .user-chip [data-avatar-fallback="true"]');
+    const profileFallback = page.locator('button[aria-label="Trocar avatar"] [data-avatar-fallback="true"]');
+    await expect(headerFallback).toBeVisible({ timeout: 10_000 });
+    await expect(profileFallback).toBeVisible({ timeout: 10_000 });
+    expect(brokenHits).toBeLessThanOrEqual(2);
+
+    const fileInput = page.locator('input[type="file"]');
+    await fileInput.setInputFiles({ name: 'recuperado.png', mimeType: 'image/png', buffer: VALID_PNG });
+    await expect(page.getByText('Avatar atualizado.')).toBeVisible({ timeout: 10_000 });
+
+    await expect(page.locator('header .user-chip img.avatar')).toHaveAttribute('src', '/api/media/avatars/recuperado.png');
+    await expect(page.locator('button[aria-label="Trocar avatar"] img')).toHaveAttribute('src', '/api/media/avatars/recuperado.png');
+    expect(validHits).toBeGreaterThanOrEqual(1);
+  });
+
   test('[PERFIL][CT-02][REAL] Backend exige autenticação (401), bloqueia > 2 MB (400 file_too_large) e PNG falso (400 invalid_image) e persiste PNG real (200)', async ({
     request,
   }) => {

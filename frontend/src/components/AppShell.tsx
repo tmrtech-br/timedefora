@@ -11,6 +11,7 @@ import { get } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import Toaster from '@/components/Toaster';
 import LogoIcon from '@/components/LogoIcon';
+import UserAvatar from '@/components/UserAvatar';
 
 const TOP = [
   { href: '/', label: 'Início', icon: Home },
@@ -59,7 +60,7 @@ export function Header({ onMenu, menuOpen }: { onMenu: () => void; menuOpen: boo
               <Bell size={18} />{me.unread_notifications > 0 && <span className="badge-dot">{me.unread_notifications}</span>}
             </Link>
             <Link href="/perfil" className="user-chip" title={me.username} aria-label={`Perfil de ${me.username}`}>
-              {me.avatar_url ? <img className="avatar" src={me.avatar_url} alt="" /> : <span className="avatar" aria-hidden>{me.username[0]?.toUpperCase()}</span>}
+              <UserAvatar src={me.avatar_url} username={me.username} fullName={me.full_name} className="avatar" />
               <span>{me.username}</span>
             </Link>
           </>
