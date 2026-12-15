@@ -139,11 +139,13 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     return () => window.clearInterval(timer);
   }, [horizon]);
   const account = accountId ?? inventory.psn_account_id;
+  const refreshRef = useRef(onRefreshed);
+  refreshRef.current = onRefreshed;
   useEffect(() => {
     if (!inventory.metadata_pending) return;
-    const timer = window.setTimeout(() => { void onRefreshed(); }, 1500);
+    const timer = window.setTimeout(() => { void Promise.resolve(refreshRef.current()).catch(() => undefined); }, 1500);
     return () => window.clearTimeout(timer);
-  }, [inventory, onRefreshed]);
+  }, [inventory]);
   const notice = inventoryNotice(inventory, now);
   const expired = inventoryExpired(inventory, now);
   const { unregistered, waiting } = splitPending(inventory);
@@ -196,7 +198,8 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
           <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
       </li>)}</ul>
       {unregistered.some((p) => !p.name) && <p className="small muted" style={{ margin: 0 }}>
-        Nome não encontrado? {admin ? 'Cadastre' : 'Sugira'} o jogo informando o nome manualmente.</p>}
+        {inventory.metadata_pending ? 'Consultando nomes na Sony. Você já pode informar o nome manualmente.'
+          : `Não foi possível obter todos os nomes na Sony. ${admin ? 'Cadastre' : 'Sugira'} o jogo informando o nome manualmente.`}</p>}
     </div>}
     {waiting.length > 0 && <details className="small muted">
       <summary>{waiting.length} jogo(s) instalado(s) aguardando a equipe</summary>
