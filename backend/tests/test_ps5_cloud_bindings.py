@@ -953,7 +953,7 @@ def test_card356_cloud_options_without_active_psapp_returns_409_and_does_not_cal
     # 2) Conta PSN com psapp_links revogado -> continua 409 psapp_link_required, 0 chamadas ao agente.
     activate(w)
     with tx() as conn:
-        conn.execute("update psapp_links set state='revoked' where psn_account_id=%s", (aid,))
+        conn.execute("update psapp_links set state='revoked', vault_ref=null, revoked_at=clock_timestamp() where psn_account_id=%s", (aid,))
     r2 = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)})
     assert r2.status_code == 409
     assert r2.json()['code'] == 'psapp_link_required'
@@ -968,7 +968,7 @@ def test_card356_apply_approved_cloud_binding_only_if_changed_preserves_validati
     from app.services import cloud_suspension, connection_config, ps5_selection, psapp_flow
 
     w = link_world
-    owner_user = make_user('card356_only_if_changed_owner', roles=('client',))
+    owner_user = make_user('card356_oic_owner', roles=('client',))
     cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
     validated_at = timeutil.now()
     with tx() as conn:
