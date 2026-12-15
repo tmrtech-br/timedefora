@@ -1,6 +1,7 @@
 fastapi>=0.115
 uvicorn>=0.30
 httpx>=0.27
+certifi  # raízes confiáveis do contexto TLS dedicado ao PUSH PSN
 # Parte 2 (Windows)
 pillow>=10.0        # captura da janela do chiaki-ng (teste de imagem)
 pycaw>=20240210     # medidor de áudio do processo do chiaki-ng (teste de áudio)

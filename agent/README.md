@@ -231,6 +231,9 @@ enviam apenas a folha. O contexto exige hostname, `CERT_REQUIRED` e
 confiável. Não usa cache de certificados do Windows, AIA dinâmico ou exceção
 de verificação. As demais conexões permanecem com seus contextos existentes.
 
+O `certifi` é declarado explicitamente em `requirements.txt` por ser usado
+diretamente nesse contexto; já era instalado como dependência transitiva do httpx.
+
 Para renovar o intermediário (atual válido até **11/02/2029 23:59:59 UTC**):
 
 1. Obtenha o certificado público da autoridade certificadora por um canal
