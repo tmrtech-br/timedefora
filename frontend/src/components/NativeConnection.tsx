@@ -5,7 +5,7 @@ import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field } from '@/components/ui';
 import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
-import { nextCloudSelection, type CloudSelectionEvent, type CloudBindingSummary, type CloudOption } from '@/lib/ps5Cloud';
+import { nextCloudSelection, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -34,7 +34,7 @@ export function nativePayload(platform: string, values: Values, option: string) 
 /** Formulário comum; autorização, proposta e aplicação pertencem aos adaptadores. */
 export default function NativeConnection({ platform, consoleId, scope, value, set, accountId, accounts,
   optionId, onSelect, disabled = false, lanPicker, toggles,
-  cloudSummary: _cloudSummary, cloudOptionId = '', onSelectCloud, cloudConfirmed = false, onConfirmCloud,
+  cloudOptionId = '', onSelectCloud, cloudConfirmed = false, onConfirmCloud,
   onDiscoveringChange }: {
   platform: string; consoleId: string; scope: 'admin' | 'owner'; value: Values;
   set: (key: string, value: unknown) => void; accountId: string;
@@ -42,7 +42,6 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   disabled?: boolean; lanPicker?: React.ReactNode;
   /** Outras chaves exibidas na mesma linha do repouso. */
   toggles?: React.ReactNode;
-  cloudSummary?: CloudBindingSummary | null;
   cloudOptionId?: string;
   onSelectCloud?: (id: string) => void;
   cloudConfirmed?: boolean;
@@ -77,12 +76,13 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
     setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
-    onDiscoveringChangeRef.current?.(false);
-    return () => {
-      generation.current++;
-      onDiscoveringChangeRef.current?.(false);
-    };
+    return () => { generation.current++; };
   }, [context]);
+
+  useEffect(() => {
+    onDiscoveringChangeRef.current?.(loading);
+    return () => { onDiscoveringChangeRef.current?.(false); };
+  }, [loading]);
 
   const options = result?.context === context ? result.options : [];
   const cloudOptions = cloudResult?.context === context ? cloudResult.options : [];
@@ -108,20 +108,14 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     applyCloud({ type: 'remote', remoteName: referenceName, explicit: Boolean(chosenRemote), options: cloudList });
   }
 
-  function notifyDiscovering(next: boolean) {
-    onDiscoveringChangeRef.current?.(next);
-  }
-
   function startCloudDiscovery(request: number) {
-    selectedRemoteRef.current = '';
     if (!onSelectCloud) return null;
     latestCloudRef.current = [];
     setCloudResult(undefined);
     setCloudError('');
     applyCloud({ type: 'reset' });
     if (!accountId || !value.agent_id) return null;
-    // Card #356: não bloqueia no cliente por cloudSummary.psapp_ready (que reflete a conta salva antes da
-    // edição/criação). O backend valida psapp_links em tempo real para o accountId selecionado.
+    // Card #356: não bloqueia no cliente por estado salvo de PS App; o backend valida psapp_links em tempo real para o accountId selecionado.
     setCloudLoading(true);
     return post<{ online_id: string | null; options: CloudOption[] }>(
       `/${scope}/consoles/${consoleId}/ps5-cloud-options`,
@@ -163,7 +157,6 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   async function discover() {
     const request = ++generation.current;
     onSelect(''); setResult(undefined); setLoading(true); setError('');
-    if (typeof notifyDiscovering === 'function') notifyDiscovering(true);
     const cloudPromise = typeof startCloudDiscovery === 'function' ? startCloudDiscovery(request) : null;
     try {
       const response = await post<{ options: Option[] }>(`/${scope}/consoles/${consoleId}/ps5-options`, { account_id: accountId, agent_id: value.agent_id || undefined });
@@ -175,10 +168,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       if (generation.current === request) setError(error instanceof ApiError ? safeErrorMessage(error) : 'Não foi possível consultar os consoles. Confira a conta e tente novamente.');
     } finally {
       if (cloudPromise) await cloudPromise;
-      if (generation.current === request) {
-        setLoading(false);
-        if (typeof notifyDiscovering === 'function') notifyDiscovering(false);
-      }
+      if (generation.current === request) setLoading(false);
     }
   }
   return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>

@@ -576,3 +576,86 @@ def test_card356_cloud_binding_summary_reports_psapp_ready_false_before_account_
     summary = ps5_cloud.cloud_binding_summary(object(), cid)
     assert summary['status'] == 'psapp_required'
     assert summary['psapp_ready'] is False
+
+
+def test_card356_discover_cloud_options_duplicate_case_and_outer_spaces_vs_internal_space(monkeypatch):
+    """Backend marca duplicados por strip+casefold (sem colapsar espaços internos)."""
+    cid, pid, aid, agid, vref = (uuid4() for _ in range(5))
+    console = {
+        'id': cid, 'owner_user_id': None, 'physical_device_id': pid, 'platform_code': 'PS5',
+        'agent_id': agid, 'requested_account': None, 'configured_account': aid,
+        'owner_approved_at': None, 'owner_review_status': None,
+    }
+    account = {
+        'id': aid, 'owner_user_id': None, 'agent_id': agid, 'status': 'linked',
+        'account_id': '987654321', 'agent_action': None,
+    }
+    link = {
+        'psn_account_id': aid, 'state': 'active', 'cleanup_pending': False,
+        'vault_ref': vref, 'revision': 1, 'confirmed_account_id': '987654321',
+        'confirmed_online_id': 'JogadorPS5',
+    }
+
+    @contextmanager
+    def fake_tx(*_a, **_k):
+        yield object()
+
+    monkeypatch.setattr(ps5_cloud_discovery, 'tx', fake_tx)
+    monkeypatch.setattr(ps5_cloud_discovery, '_context', lambda *_a, **_k: (console, account, link))
+    monkeypatch.setattr(ps5_cloud_discovery, '_agent_target', lambda *_a, **_k: ('https://agent.invalid', 'tok'))
+    monkeypatch.setattr(ps5_cloud_discovery, '_previous_hardware_hmac', lambda *_a, **_k: None)
+
+    def fake_agent(_target, suffix, method='POST', payload=None):
+        if suffix == '/':
+            return {'capabilities': ['ps5_cloud_v1']}
+        return {'result': 'success', 'clients': [
+            {'platform': 'PS5', 'duid': 'duid-dup-1', 'name': '  PS5 Sala ', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'duid-dup-2', 'name': 'ps5 sala', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'duid-distinct', 'name': 'PS5  Sala', 'cloud_ready': True},
+        ]}
+
+    monkeypatch.setattr(ps5_cloud_discovery, '_agent_request', fake_agent)
+    opts = ps5_cloud_discovery.discover_cloud_options(cid, aid)['options']
+    assert len(opts) == 3
+    # Mesma grafia após strip+casefold -> ambos bloqueados como duplicados.
+    assert opts[0]['duplicate_name'] is True and opts[0]['option_id'] is None
+    assert opts[1]['duplicate_name'] is True and opts[1]['option_id'] is None
+    # Espaço interno duplo permanece nome distinto (regra restritiva do backend).
+    assert opts[2]['duplicate_name'] is False and opts[2]['option_id'] is not None
+
+
+def test_card356_apply_approved_cloud_binding_sql_guards_console_account_and_validation(monkeypatch):
+    """apply_approved_cloud_binding só promove binding aprovado do mesmo console/conta e nunca toca validated_at."""
+    cid, bid = uuid4(), uuid4()
+    executed = []
+    select_sql = {}
+
+    class FakeConn:
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+
+    monkeypatch.setattr(ps5_cloud, '_table_exists', lambda _c: True)
+
+    def fake_one(_conn, sql, params):
+        select_sql['sql'] = sql
+        select_sql['params'] = params
+        return {'binding_id': bid}
+
+    monkeypatch.setattr(ps5_cloud, 'one', fake_one)
+    ps5_cloud.apply_approved_cloud_binding(FakeConn(), cid)
+
+    sql_lower = select_sql['sql'].lower()
+    assert 'b.invalidated_at is null' in sql_lower
+    assert 'b.approved_at is not null' in sql_lower
+    assert 'b.console_id=c.id' in sql_lower
+    assert 'b.psn_account_id=cfg.psn_account_id' in sql_lower
+    assert len(executed) == 1
+    assert 'ps5_cloud_binding_id=%s' in executed[0][0].lower()
+    assert 'validated_at' not in executed[0][0].lower()
+    assert executed[0][1] == (bid, cid)
+
+    # Sem vínculo compatível (ex.: outra conta, outro console ou não aprovado) -> não executa UPDATE.
+    executed.clear()
+    monkeypatch.setattr(ps5_cloud, 'one', lambda *_a, **_k: None)
+    ps5_cloud.apply_approved_cloud_binding(FakeConn(), cid)
+    assert executed == []

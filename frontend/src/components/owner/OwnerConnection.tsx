@@ -130,7 +130,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     <ConnectionPendingNotice pending={data.data?.pending} current={data.data?.current} reviewStatus={c.review_status} onGoToTest={onGoToTest} />
     {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
       accountId={accountId} optionId={optionId} onSelect={selectOption}
-      cloudSummary={cloudSummary} cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
+      cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
       onDiscoveringChange={setDiscovering}
       disabled={locked || busy} /> : <>
     {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}

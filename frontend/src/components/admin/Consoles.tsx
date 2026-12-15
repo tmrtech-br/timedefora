@@ -497,7 +497,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           </>}
           {nativeForm && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin" toggles={streamToggles}
             value={{ ...cfg, ps5_selection_id: savedSelection, ps5_display_name: c.connection.ps5_display_name }} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
-            cloudSummary={c.cloud_binding} cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
+            cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
             onDiscoveringChange={setDiscovering}
             accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
             lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}

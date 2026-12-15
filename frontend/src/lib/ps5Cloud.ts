@@ -140,13 +140,9 @@ export function cloudBindingPayload(params: {
   };
 }
 
-/** Normaliza nome de console para comparação segura (remove caracteres invisíveis e espaços extras). */
+/** Normaliza nome de console com a mesma regra restritiva do backend (strip + casefold, sem colapsar espaços internos). */
 export function normalizeConsoleName(name: string | null | undefined): string {
-  return (name || '')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
+  return (name || '').trim().toLowerCase();
 }
 
 /**
