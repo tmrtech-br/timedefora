@@ -99,6 +99,27 @@ No ambiente **combinado backend+agente**, executados novamente `agent/tests/test
 
 Não houve reinício, acesso Sony, teste gráfico ou em console físico, alteração de banco, labels ou merge. A revisão e a validação real permanecem independentes.
 
-A busca adicional de call sites encontrou `SpectatorHub.answer` em `agent/consoleagent/spectators.py:201`, que cria outro peer e não chama `_require` diretamente; o caminho de jogador em `webrtc.py:645–651` chama antes da criação. O adaptador é global após a inicialização do jogador, mas não afirmo que o fluxo independente de espectadores seja sempre precedido por ela. O módulo de espectadores não foi alterado neste ajuste de dependências; coordenador deve avaliar essa observação separadamente.
+A busca adicional de call sites encontrou `SpectatorHub.answer`, que antes criava outro peer sem inicializar a compatibilidade DTLS; a revisão seguinte solicitou corrigir esse caminho no mesmo PR. O ajuste e sua evidência estão registrados abaixo.
 
 O CI novo será vinculado ao commit no PR #445 após o push; a CI antiga 49526974484 permanece como evidência do conflito corrigido, não como validação deste ajuste.
+
+## Ajuste da revisão R2: inicialização independente do espectador
+
+`SpectatorHub.answer` agora chama `ensure_dtls12()` depois das validações de acesso e antes de alocar fontes, filas ou o peer. Isso preserva a garantia mesmo quando nenhum jogador criou peer no processo e evita criar recursos se a versão do aiortc não for auditada. Nenhuma outra regra de espectadores foi alterada.
+
+A busca `rg -n 'RTCPeerConnection\(' agent -g '*.py' -g '!test*' -g '!benchmark*'` encontrou somente os pontos de produção em `consoleagent/webrtc.py` e `consoleagent/spectators.py`: o primeiro continua passando por `_require`, e o segundo agora inicializa diretamente a mesma adaptação idempotente.
+
+Novo teste `test_spectator_initializes_dtls_before_its_first_peer`, em `agent/tests/test_dtls_compat.py`, desfaz a instalação global anterior para simular processo novo e observa o estado do adaptador no instante de construção do peer. Após a oferta, valida entrega de frame sintético 320x180 e protocolo DTLS 1.2 por loopback, sem jogador, Sony, navegador ou hardware real.
+
+Antes da alteração de produção, a execução desse teste falhou:
+
+```text
+____________ test_spectator_initializes_dtls_before_its_first_peer ____________
+agent\tests\test_dtls_compat.py:139: in test_spectator_initializes_dtls_before_its_first_peer
+    assert initialized == [True]  # Deve estar aplicado antes do construtor.
+E   assert [False] == [True]
+FAILED agent/tests/test_dtls_compat.py::test_spectator_initializes_dtls_before_its_first_peer
+1 failed in 1.19s
+```
+
+Após a correção, no ambiente combinado backend+agente: `PYTHONPATH=agent`, `python -m pytest agent/tests/test_dtls_compat.py agent/tests/test_direct.py agent/tests/test_spectator_lease.py agent/tests/test_spectator_overlay.py agent/tests/test_card323_spectator_policy.py tests/test_mel0133.py -q --tb=short --disable-warnings` → **82 passed, 61 warnings in 5.68s**. Inclui teste real de vídeo/revogação/isolamento de espectadores. `git diff --check` aprovado. O teste novo está no diretório já coletado pelo CI unitário.

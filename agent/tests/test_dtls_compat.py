@@ -99,3 +99,54 @@ async def test_local_video_completes_dtls12_and_receives_frame(invalid_fingerpri
         for task in readers:
             task.cancel()
         await asyncio.gather(*readers, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_spectator_initializes_dtls_before_its_first_peer(monkeypatch):
+    import inspect
+    import aiortc
+    from aiortc.rtcdtlstransport import RTCCertificate
+    from consoleagent.spectators import SpectatorHub, SyntheticSource
+
+    # Simula processo novo: nenhum peer do jogador instalou o adaptador global.
+    monkeypatch.setattr(RTCCertificate, '_create_ssl_context',
+                        inspect.unwrap(RTCCertificate._create_ssl_context))
+    monkeypatch.setattr('aioice.ice.get_host_addresses', lambda **kwargs: ['127.0.0.1'])
+    client = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    client.addTransceiver('video', direction='recvonly')
+    initialized = []
+    def create_peer(*args, **kwargs):
+        initialized.append(getattr(RTCCertificate._create_ssl_context, '_locaplay_dtls12', False))
+        return RTCPeerConnection(*args, **kwargs)
+    monkeypatch.setattr(aiortc, 'RTCPeerConnection', create_peer)
+    hub = SpectatorHub(cpu=lambda: 0)
+    binding = ('console', 'session', 1, 'spectator')
+    got = asyncio.get_running_loop().create_future()
+    readers = []
+
+    @client.on('track')
+    def on_track(track):
+        async def read():
+            frame = await track.recv()
+            if not got.done():
+                got.set_result(frame)
+        readers.append(asyncio.create_task(read()))
+
+    try:
+        await client.setLocalDescription(await client.createOffer())
+        answer = await hub.answer(binding, {'type': 'offer', 'sdp': client.localDescription.sdp},
+                                  SyntheticSource(), lambda: True)
+        assert initialized == [True]  # Deve estar aplicado antes do construtor.
+        await client.setRemoteDescription(RTCSessionDescription(**answer))
+        hub.renew(binding, 2)
+        frame = await asyncio.wait_for(got, 5)
+        assert (frame.width, frame.height) == (320, 180)
+        transport = hub.peers[binding]['pc'].getTransceivers()[0].sender.transport
+        assert transport.state == 'connected'
+        assert transport._ssl.get_protocol_version_name() == 'DTLSv1.2'
+    finally:
+        await hub.stop()
+        await client.close()
+        for task in readers:
+            task.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
