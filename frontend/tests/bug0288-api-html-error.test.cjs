@@ -215,7 +215,7 @@ function renderCloudSuspension(error, listing = false) {
   const mod = loadModule('components/admin/Consoles.tsx', {
     '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
     '@/components/Ps5CloudBinding': { default: () => null },
-    '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {} },
+    '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {}, cloudMissingBanner: () => null },
     '@/lib/features': { useFeatures: () => ({}) },
     '@/components/DateFilter': { default: () => null },
     '@/components/admin/ConsoleHours': { default: () => null },

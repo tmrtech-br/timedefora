@@ -73,3 +73,21 @@ test('payload de confirmação nunca carrega DUID bruto e exige confirmação bo
   assert.equal('duid' in payload, false);
   assert.equal(cloud.cloudBindingPayload({ accountId: 'a', optionId: 'o', confirmed: false }).confirmed, false);
 });
+
+test('R3: banner visível de aviso quando psapp_link_enabled=false e bloqueio quando true', () => {
+  const missing = { status: 'missing', display_name: null, confirmed_at: null, approved_at: null, revision: null, psapp_ready: true };
+  const warnFlagOff = cloud.cloudMissingBanner(missing, { scope: 'admin', psappLinkEnabled: false, method: 'remote_play_direct' });
+  assert.ok(warnFlagOff);
+  assert.match(warnFlagOff.title, /sem vínculo Cloud/i);
+  assert.match(warnFlagOff.text, /abertura e a reabertura automática/i);
+
+  const blockFlagOn = cloud.cloudMissingBanner(missing, { scope: 'admin', psappLinkEnabled: true, method: 'remote_play_direct' });
+  assert.ok(blockFlagOn);
+  assert.match(blockFlagOn.title, /Publicação bloqueada/i);
+
+  assert.equal(cloud.cloudMissingBanner(missing, { scope: 'admin', psappLinkEnabled: false, method: 'simulated' }), null);
+  assert.equal(
+    cloud.cloudMissingBanner({ ...missing, status: 'active' }, { scope: 'admin', psappLinkEnabled: false, method: 'remote_play_direct' }),
+    null,
+  );
+});

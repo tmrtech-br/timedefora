@@ -220,3 +220,114 @@ def test_d6_inventory_uses_cloud_duid_not_remote_play_duid(link_world, monkeypat
     sent_payload = send.call_args.args[2]
     assert sent_payload['duid'] == 'cloud-duid-for-inv-9'
     assert sent_payload['duid'] != 'cd' * 32
+
+
+def test_r1_suspension_blocks_owner_remove_and_duid_swap_but_allows_binding_missing(link_world, monkeypatch):
+    """R1: suspensão Cloud ativa bloqueia remoção pelo proprietário e troca de DUID;
+    quando o agente devolve cloud_binding_missing (active=False), permite continuar."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    owner_user = make_user('card337_r1_owner', roles=('client',))
+    cid, aid = w['console']['id'], w['account']['id']
+    with tx() as conn:
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s where id=%s',
+                     (owner_user['id'], w['agent']['id'], aid, cid))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+    activate(w)
+    _mock_agent_cloud(monkeypatch, w['agent']['id'], {
+        str(aid): [
+            {'platform': 'PS5', 'duid': 'cloud-duid-r1-a', 'name': 'PS5 Um', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'cloud-duid-r1-b', 'name': 'PS5 Dois', 'cloud_ready': True},
+        ],
+    })
+    owner_client = login(owner_user)
+    terms = owner_client.get('/owner/program-terms').json()
+    assert owner_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+    admin_client, _ = admin_api('card337_r1_admin')
+
+    # Vínculo inicial (sem suspensão).
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+    opts = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    opt_a = next(o['option_id'] for o in opts['options'] if o['name'] == 'PS5 Um')
+    opt_b = next(o['option_id'] for o in opts['options'] if o['name'] == 'PS5 Dois')
+    assert owner_client.put(f'/owner/consoles/{cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': opt_a, 'confirmed': True,
+    }).status_code == 200
+
+    # Ativa suspensão Cloud no agente: proprietário não pode remover NEM trocar o DUID.
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': True, 'blocked_until': '2026-12-15T12:00:00+00:00'})
+    del_resp = owner_client.delete(f'/owner/consoles/{cid}/ps5-cloud-binding', json={'reason': 'Tentando remover suspenso'})
+    assert del_resp.status_code == 409 and del_resp.json()['code'] == 'cloud_suspension_active'
+
+    swap_owner = owner_client.put(f'/owner/consoles/{cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': opt_b, 'confirmed': True,
+    })
+    assert swap_owner.status_code == 409 and swap_owner.json()['code'] == 'cloud_suspension_active'
+
+    # Admin também não pode substituir DUID enquanto houver suspensão ativa.
+    opts_admin = admin_client.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    opt_admin_b = next(o['option_id'] for o in opts_admin['options'] if o['name'] == 'PS5 Dois')
+    swap_admin = admin_client.put(f'/admin/consoles/{cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': opt_admin_b, 'confirmed': True,
+    })
+    assert swap_admin.status_code == 409 and swap_admin.json()['code'] == 'cloud_suspension_active'
+
+    # Fail-open controlado quando cloud_suspension.status devolve cloud_binding_missing (active=False).
+    monkeypatch.setattr(cloud_suspension, 'status',
+                        lambda _cid: {'active': False, 'blocked_until': None, 'cloud_binding_missing': True})
+    ok_del = owner_client.delete(f'/owner/consoles/{cid}/ps5-cloud-binding', json={'reason': 'Remocao sem vinculo no agente'})
+    assert ok_del.status_code == 200
+
+
+def test_r2_remove_orphan_db_binding_protects_active_and_other_agent_and_cleans_real_orphan(link_world, monkeypatch):
+    """R2: remove_orphan(source='db_binding') recusa vínculo ativo ou de outro agente e limpa órfão real."""
+    from app.core.db import insert
+    from app.services import cloud_suspension
+
+    w = link_world
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-r2-1', 'name': 'PS5 R2', 'cloud_ready': True}],
+    })
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+    api, _ = admin_api('card337_r2_admin')
+    opts = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    assert api.put(f'/admin/consoles/{cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': opts['options'][0]['option_id'], 'confirmed': True,
+    }).status_code == 200
+
+    with tx() as conn:
+        active_id = str(one(conn, 'select id from ps5_cloud_bindings where console_id=%s and invalidated_at is null', (cid,))['id'])
+        other_agent = insert(conn, 'console_agents', {'name': 'outro-agente-r2', 'host_name': 'other', 'is_simulated': False, 'status': 'online'})
+
+    # 1) Vínculo ativo NÃO pode ser removido por /cloud-orphans/remove (409 not_an_orphan).
+    resp_active = api.post(f'/admin/agents/{agid}/cloud-orphans/remove', json={
+        'source': 'db_binding', 'key': active_id, 'confirm_key': active_id,
+        'reason': 'Tentativa indevida em vinculo ativo',
+    })
+    assert resp_active.status_code == 409 and resp_active.json()['code'] == 'not_an_orphan'
+    with tx() as conn:
+        assert one(conn, 'select invalidated_at from ps5_cloud_bindings where id=%s', (active_id,))['invalidated_at'] is None
+
+    # 2) Transforma o registro em órfão real no banco (sem referência em console_connection_configs).
+    with tx() as conn:
+        conn.execute('update console_connection_configs set ps5_cloud_binding_id=null where console_id=%s', (cid,))
+
+    # 3) Outro agente NÃO pode remover órfão que não lhe pertence (404).
+    resp_wrong_agent = api.post(f"/admin/agents/{other_agent['id']}/cloud-orphans/remove", json={
+        'source': 'db_binding', 'key': active_id, 'confirm_key': active_id,
+        'reason': 'Tentativa em agente errado',
+    })
+    assert resp_wrong_agent.status_code == 404
+
+    # 4) O agente dono do órfão consegue limpar com confirmação exata.
+    resp_ok = api.post(f'/admin/agents/{agid}/cloud-orphans/remove', json={
+        'source': 'db_binding', 'key': active_id, 'confirm_key': active_id,
+        'reason': 'Limpeza confirmada de vinculo orfao',
+    })
+    assert resp_ok.status_code == 200
+    with tx() as conn:
+        row = one(conn, 'select invalidated_at, invalidation_reason from ps5_cloud_bindings where id=%s', (active_id,))
+        assert row['invalidated_at'] is not None and row['invalidation_reason'] == 'orphan_cleaned'

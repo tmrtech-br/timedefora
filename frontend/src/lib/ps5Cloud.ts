@@ -88,6 +88,32 @@ export function cloudBindingNotice(
   };
 }
 
+/** R3: banner visível no topo do console PS5 quando falta vínculo Cloud (inclusive com psapp_link_enabled=false). */
+export function cloudMissingBanner(
+  summary: CloudBindingSummary | null | undefined,
+  options: { scope?: 'admin' | 'owner'; psappLinkEnabled?: boolean; method?: string | null } = {},
+): { title: string; text: string } | null {
+  const status = summary?.status;
+  if (!status || status === 'unsupported' || status === 'active' || status === 'proposed' || status === 'approved_pending_apply') {
+    return null;
+  }
+  if (!options.method || options.method === 'unconfigured' || options.method === 'simulated') {
+    return null;
+  }
+  if (options.psappLinkEnabled) {
+    return {
+      title: 'Publicação bloqueada: falta o vínculo Cloud do PS5',
+      text: options.scope === 'owner'
+        ? 'Confirme o vínculo Cloud do PS5 em "Conexão" e aguarde a aprovação da equipe antes de publicar.'
+        : 'Confirme o vínculo Cloud do PS5 em "Método de conexão e transmissão" antes de publicar este console.',
+    };
+  }
+  return {
+    title: 'Atenção: PS5 sem vínculo Cloud configurado',
+    text: 'A publicação ainda está permitida enquanto a exigência do PlayStation App estiver desligada, mas a abertura e a reabertura automática de jogos pela nuvem ficarão indisponíveis neste console até confirmar o vínculo Cloud em "Método de conexão e transmissão".',
+  };
+}
+
 /** Monta payload seguro de confirmação (jamais inclui DUID bruto). */
 export function cloudBindingPayload(params: {
   accountId: string;

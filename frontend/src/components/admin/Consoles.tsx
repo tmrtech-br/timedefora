@@ -2,7 +2,7 @@
 import { useDetectionRefresh } from '@/lib/detectionRefresh';
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
 import Ps5CloudBinding from '@/components/Ps5CloudBinding';
-import { CLOUD_STATUS_LABEL, CLOUD_STATUS_TONE, type CloudBindingSummary } from '@/lib/ps5Cloud';
+import { CLOUD_STATUS_LABEL, CLOUD_STATUS_TONE, cloudMissingBanner, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
 import ConsoleHours from '@/components/admin/ConsoleHours';
@@ -228,7 +228,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   c: AdminConsole; onChange: () => void; onDelete?: () => void; onboarding?: boolean; publication?: boolean;
 }) {
   const { me } = useAuth();
-  const enabled = useFeatures()?.ps5_psn_enabled === true;
+  const features = useFeatures();
+  const enabled = features?.ps5_psn_enabled === true;
+  const psappLinkEnabled = features?.psapp_link_enabled === true;
   const methods = useApi<Method[]>(`/admin/connection-methods?platform=${c.platform_code}`).data;
   const agents = useApi<Agent[]>('/admin/agents').data;
   const psnAccounts = useApi<PsnAccount[]>('/admin/psn-accounts').data;
@@ -384,10 +386,18 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const nativeForm = enabled && m === 'remote_play_native';
   const nativeLegacy = !enabled && m === 'remote_play_native';
   const flag = (v: unknown) => (v ? <span className="pill green">validado</span> : <span className="pill red">não validado</span>);
+  const cloudBanner = c.platform_code === 'PS5'
+    ? cloudMissingBanner(c.cloud_binding, { scope: 'admin', psappLinkEnabled, method: savedMethod })
+    : null;
   return (
     <div className="stack">
       {confirmation}
       {msg}
+      {cloudBanner && (
+        <Alert inline kind="warn">
+          <span><b>{cloudBanner.title}:</b> {cloudBanner.text}</span>
+        </Alert>
+      )}
       <ConsoleSection group={group} title="Dados do console" summary="">
         <ConsoleDataFields value={basic} onChange={setBasic} platforms={PLATFORMS} />
         <ConsoleFormFooter dirty={basicDirty} busy={busy} canSave={basic.name.trim().length >= 2} onCancel={() => setBasic(savedBasic)}

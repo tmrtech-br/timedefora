@@ -174,7 +174,20 @@ export default function Ps5CloudBinding({
           {summary?.revision ? <span className="small muted"> · revisão {summary.revision}</span> : null}
         </p>
       )}
-      {notice && <Alert inline kind={notice.kind}>{notice.text}</Alert>}
+      {notice && (
+        <Alert inline kind={notice.kind}>
+          {notice.kind === 'warn' ? (
+            <span>
+              <strong>
+                {psappLinkEnabled ? 'Vínculo Cloud obrigatório: ' : 'Atenção — PS5 sem vínculo Cloud: '}
+              </strong>
+              {notice.text}
+            </span>
+          ) : (
+            notice.text
+          )}
+        </Alert>
+      )}
       {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
       {error && <Alert inline kind="error">{error}</Alert>}
 

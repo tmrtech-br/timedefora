@@ -306,3 +306,103 @@ def test_psapp_inventory_d6_prefers_cloud_duid_over_remote_play_duid(monkeypatch
     assert captured['action'] == 'inventory'
     assert captured['payload']['duid'] == 'cloud-duid-distinct-1'
     assert captured['payload']['duid'] != 'ab' * 32
+
+
+def test_r1_active_suspension_blocks_owner_remove_and_save_replacement_and_allows_missing(monkeypatch):
+    """R1: suspensão Cloud ativa bloqueia remoção (owner) e substituição em save_cloud_binding;
+    cloud_binding_missing (active=False) não bloqueia."""
+    cid, aid, owner_id, agid = (uuid4() for _ in range(4))
+    principal = SimpleNamespace(user_id=owner_id)
+    suspension_state = {'active': True, 'blocked_until': '2026-12-15T12:00:00+00:00'}
+
+    class _DummyConn:
+        def execute(self, *_a, **_k):
+            return SimpleNamespace(rowcount=1)
+
+    @contextmanager
+    def fake_tx(*_a, **_k):
+        yield _DummyConn()
+
+    from app.services import cloud_suspension
+    monkeypatch.setattr(ps5_cloud, 'tx', fake_tx)
+    monkeypatch.setattr(ps5_cloud, '_table_exists', lambda _c: True)
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: dict(suspension_state))
+
+    # 1) Proprietário tentando remover com suspensão ativa -> bloqueado (409).
+    monkeypatch.setattr(ps5_cloud, 'one', lambda _c, sql, _p=(): (
+        {'owner_user_id': owner_id} if 'select owner_user_id' in sql else None
+    ))
+    with pytest.raises(AppError) as err_owner:
+        ps5_cloud.remove_cloud_binding(cid, 'Tentativa de remover com suspensao', principal, owner_user_id=owner_id)
+    assert err_owner.value.status == 409
+    assert err_owner.value.code == 'cloud_suspension_active'
+
+    # 2) Outro proprietário recebe 404 sem sequer sondar a suspensão.
+    probed = {'called': False}
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: probed.update(called=True) or dict(suspension_state))
+    with pytest.raises(AppError) as err_other:
+        ps5_cloud.remove_cloud_binding(cid, 'Outro proprietario tentando', principal, owner_user_id=uuid4())
+    assert err_other.value.status == 404
+    assert probed['called'] is False
+
+    # 3) Substituição via save_cloud_binding com vínculo existente + suspensão ativa -> bloqueado (409).
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: dict(suspension_state))
+    monkeypatch.setattr(ps5_cloud_discovery, 'resolve_cloud_option',
+                        lambda *_a, **_k: {'cloud_duid': 'new-duid', 'previously_linked': False, 'display_name': 'PS5'})
+    monkeypatch.setattr(ps5_cloud, 'one', lambda _c, sql, _p=(): (
+        {'1': 1} if 'from ps5_cloud_bindings' in sql else None
+    ))
+    discover_called = {'n': 0}
+    monkeypatch.setattr(ps5_cloud_discovery, 'discover_cloud_options',
+                        lambda *_a, **_k: discover_called.update(n=discover_called['n'] + 1) or {'options': []})
+    with pytest.raises(AppError) as err_replace:
+        ps5_cloud.save_cloud_binding(cid, aid, 'opt-1', True, principal, owner_user_id=owner_id, agent_id=agid)
+    assert err_replace.value.status == 409
+    assert err_replace.value.code == 'cloud_suspension_active'
+    assert discover_called['n'] == 0
+
+    # 4) Fail-open controlado: cloud_binding_missing (active=False) permite prosseguir.
+    suspension_state.clear()
+    suspension_state.update({'active': False, 'blocked_until': None, 'cloud_binding_missing': True})
+    ps5_cloud._check_no_active_suspension(None, cid)
+
+
+def test_r2_remove_orphan_db_binding_rejects_active_binding_and_wrong_agent(monkeypatch):
+    """R2: remove_orphan(source='db_binding') recalcula condição de órfão e exige agent_id."""
+    agid, other_agid, bid = uuid4(), uuid4(), uuid4()
+    principal = SimpleNamespace(user_id=uuid4())
+
+    @contextmanager
+    def fake_tx(*_a, **_k):
+        yield object()
+
+    monkeypatch.setattr(ps5_cloud, 'tx', fake_tx)
+    monkeypatch.setattr(ps5_cloud, '_table_exists', lambda _c: True)
+
+    # Caso 1: vínculo ativo do mesmo agente (não passa no filtro de órfão) -> 409 not_an_orphan.
+    def fake_one_active(_conn, sql, _params=()):
+        if 'c.deleted_at is not null' in sql:
+            return None
+        return {'id': bid, 'agent_id': agid}
+
+    monkeypatch.setattr(ps5_cloud, 'one', fake_one_active)
+    with pytest.raises(AppError) as err_active:
+        ps5_cloud.remove_orphan(agid, 'db_binding', str(bid), str(bid), 'Motivo valido longo', principal)
+    assert err_active.value.status == 409
+    assert err_active.value.code == 'not_an_orphan'
+
+    # Caso 2: vínculo pertence a outro agente -> 404.
+    def fake_one_other_agent(_conn, sql, _params=()):
+        if 'c.deleted_at is not null' in sql:
+            return None
+        return {'id': bid, 'agent_id': other_agid}
+
+    monkeypatch.setattr(ps5_cloud, 'one', fake_one_other_agent)
+    with pytest.raises(AppError) as err_wrong:
+        ps5_cloud.remove_orphan(agid, 'db_binding', str(bid), str(bid), 'Motivo valido longo', principal)
+    assert err_wrong.value.status == 404
+
+    # Caso 3: chave não-UUID -> 404 limpo.
+    with pytest.raises(AppError) as err_bad:
+        ps5_cloud.remove_orphan(agid, 'db_binding', 'not-a-uuid', 'not-a-uuid', 'Motivo valido longo', principal)
+    assert err_bad.value.status == 404

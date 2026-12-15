@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 
 from psycopg import IntegrityError
 from psycopg.errors import DeadlockDetected, SerializationFailure
@@ -123,6 +124,14 @@ def save_cloud_binding(console_id, account_id, option_id, confirmed, principal, 
     with tx() as conn:
         resolved = discovery.resolve_cloud_option(option_id, console_id, account_id,
                                                   owner_user_id=owner_user_id, conn=conn, agent_id=agent_id)
+        has_existing = _table_exists(conn) and bool(one(
+            conn,
+            'select 1 from ps5_cloud_bindings where console_id=%s and invalidated_at is null',
+            (console_id,),
+        ))
+    # R1: trocar DUID de vínculo existente não pode contornar suspensão Cloud ativa.
+    if has_existing:
+        _check_no_active_suspension(None, console_id)
     # Revalida na Sony via PlayStation App fora de qualquer lock do banco.
     fresh = discovery.discover_cloud_options(console_id, account_id,
                                              owner_user_id=owner_user_id, agent_id=agent_id)
@@ -232,8 +241,13 @@ def remove_cloud_binding(console_id, reason, principal, *, owner_user_id=None):
     reason = (reason or '').strip()
     if len(reason) < 5:
         raise unprocessable('reason_required', 'Informe o motivo para remover o vínculo Cloud (mínimo 5 caracteres).')
-    if owner_user_id is None:
-        _check_no_active_suspension(None, console_id)
+    if owner_user_id is not None:
+        with tx() as conn:
+            owner_row = one(conn, 'select owner_user_id from consoles where id=%s and deleted_at is null', (console_id,))
+            if not owner_row or str(owner_row['owner_user_id']) != str(owner_user_id):
+                raise not_found()
+    # R1: checa suspensão Cloud ativa tanto para admin quanto para proprietário.
+    _check_no_active_suspension(None, console_id)
     with tx(principal.user_id) as conn:
         c = one(conn, '''select c.id, c.owner_user_id, c.owner_approved_at, c.owner_review_status
                          from consoles c where c.id=%s and c.deleted_at is null for update''', (console_id,))
@@ -331,6 +345,22 @@ def require_publish_cloud_binding(conn, console_id, *, owner=False) -> None:
                        f'Publicação bloqueada: conclua o vínculo Cloud do PS5 em {where} antes de publicar.')
 
 
+_DB_ORPHAN_FROM_WHERE = '''
+    from ps5_cloud_bindings b
+    join consoles c on c.id=b.console_id
+    left join console_connection_configs cfg on cfg.console_id=c.id
+    left join psapp_links l on l.psn_account_id=b.psn_account_id
+    where b.invalidated_at is null
+      and coalesce(cfg.agent_id, c.owner_onboarding_agent_id)=%s
+      and (c.deleted_at is not null
+           or l.state is distinct from 'active'
+           or coalesce(l.cleanup_pending, false)
+           or (b.approved_at is null and c.owner_ps5_cloud_binding_id is distinct from b.id)
+           or (b.approved_at is not null and cfg.ps5_cloud_binding_id is distinct from b.id
+               and c.owner_ps5_cloud_binding_id is distinct from b.id))
+'''
+
+
 def list_orphans(agent_id) -> dict:
     """Lista entradas órfãs no config.json do agente e propostas/vínculos órfãos no banco."""
     with tx() as conn:
@@ -350,19 +380,7 @@ def list_orphans(agent_id) -> dict:
         if _table_exists(conn):
             rows = all_(conn, '''select b.id, b.console_id, b.display_name, b.confirmed_at, b.approved_at,
                                  c.code console_code, c.name console_name, c.deleted_at,
-                                 l.state psapp_state, l.cleanup_pending
-                                 from ps5_cloud_bindings b
-                                 join consoles c on c.id=b.console_id
-                                 left join console_connection_configs cfg on cfg.console_id=c.id
-                                 left join psapp_links l on l.psn_account_id=b.psn_account_id
-                                 where b.invalidated_at is null
-                                   and coalesce(cfg.agent_id, c.owner_onboarding_agent_id)=%s
-                                   and (c.deleted_at is not null
-                                        or l.state is distinct from 'active'
-                                        or coalesce(l.cleanup_pending, false)
-                                        or (b.approved_at is null and c.owner_ps5_cloud_binding_id is distinct from b.id)
-                                        or (b.approved_at is not null and cfg.ps5_cloud_binding_id is distinct from b.id
-                                            and c.owner_ps5_cloud_binding_id is distinct from b.id))''', (agent_id,))
+                                 l.state psapp_state, l.cleanup_pending ''' + _DB_ORPHAN_FROM_WHERE, (agent_id,))
             for r in rows:
                 reason = ('Console excluído no painel' if r['deleted_at']
                           else 'Vínculo do PlayStation App revogado ou incompleto'
@@ -465,18 +483,37 @@ def remove_orphan(agent_id, source: str, key: str, confirm_key: str, reason: str
     if not key or key != confirm_key:
         raise unprocessable('confirmation_required', 'Digite exatamente a chave da entrada para confirmar a remoção.')
     if source == 'db_binding':
-        with tx(principal.user_id) as conn:
+        try:
+            uuid.UUID(str(key))
+        except ValueError:
+            raise not_found('Vínculo órfão não encontrado.') from None
+        with tx() as conn:
             if not _table_exists(conn):
                 raise not_found('Vínculo não encontrado.')
-            row = one(conn, 'select id, console_id from ps5_cloud_bindings where id=%s and invalidated_at is null for update',
-                      (key,))
+            orphan = one(conn, 'select b.id, b.console_id, c.deleted_at ' + _DB_ORPHAN_FROM_WHERE + ' and b.id=%s',
+                         (agent_id, key))
+            if not orphan:
+                existing = one(conn, '''select b.id, coalesce(cfg.agent_id, c.owner_onboarding_agent_id) agent_id
+                                        from ps5_cloud_bindings b
+                                        join consoles c on c.id=b.console_id
+                                        left join console_connection_configs cfg on cfg.console_id=c.id
+                                        where b.id=%s and b.invalidated_at is null''', (key,))
+                if existing and str(existing['agent_id']) == str(agent_id):
+                    raise conflict('not_an_orphan', 'Este vínculo Cloud está ativo e não é uma entrada órfã.')
+                raise not_found('Vínculo órfão não encontrado para este agente.')
+        if not orphan['deleted_at']:
+            _check_no_active_suspension(None, orphan['console_id'])
+        with tx(principal.user_id) as conn:
+            row = one(conn, 'select b.id, b.console_id ' + _DB_ORPHAN_FROM_WHERE + ' and b.id=%s for update of b',
+                      (agent_id, key))
             if not row:
-                raise not_found('Vínculo órfão não encontrado.')
+                raise conflict('not_an_orphan', 'O estado do vínculo mudou; consulte os órfãos novamente.')
             conn.execute('''update ps5_cloud_bindings
                             set invalidated_at=clock_timestamp(), invalidation_reason='orphan_cleaned'
                             where id=%s''', (key,))
             audit_event(conn, 'console.cloud_orphan_removed', 'ps5_cloud_bindings', key,
-                        reason=reason, details={'source': 'db_binding', 'console_id': str(row['console_id'])})
+                        reason=reason, details={'source': 'db_binding', 'agent_id': str(agent_id),
+                                                'console_id': str(row['console_id'])})
         return {'ok': True, 'source': 'db_binding', 'key': key}
 
     if source != 'agent_config':
