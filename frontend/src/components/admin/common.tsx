@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, safeErrorMessage, type ApiError } from '@/lib/api';
 import cards from '@/components/ResponsiveTable.module.css';
@@ -92,24 +92,95 @@ export function ScrollableDataGrid<T extends Record<string, unknown>>({ rows, co
 
 export const DataTable = ScrollableDataGrid;
 
-export function DropdownActions({ actions, disabled, placeholder = 'Ações', label = 'Selecionar ação' }: {
-  actions: { id: string; label: string; execute: () => void; disabled?: boolean }[];
-  disabled?: boolean; placeholder?: string; label?: string;
+const DROPDOWN_LOADING_VALUE = '__dropdown_action_loading__';
+
+export type DropdownActionItem = {
+  id: string;
+  label: string;
+  execute: () => void | Promise<unknown>;
+  disabled?: boolean;
+};
+
+export function DropdownActions({
+  actions,
+  disabled,
+  loading = false,
+  loadingLabel = 'Executando…',
+  placeholder = 'Selecione uma ação',
+  label = 'Selecionar ação',
+}: {
+  actions: DropdownActionItem[];
+  disabled?: boolean;
+  loading?: boolean;
+  loadingLabel?: string;
+  placeholder?: string;
+  label?: string;
 }) {
-  const [selected, setSelected] = useState('');
-  const active = actions.find((item) => item.id === selected && !item.disabled);
-  useEffect(() => { if (selected && !active) setSelected(''); }, [selected, active]);
-  return <div className="row">
-    <select className="btn sm" aria-label={label} value={active?.id ?? ''} disabled={disabled}
-      onChange={(event) => setSelected(event.target.value)}>
-      <option value="">{placeholder}</option>
-      {actions.map((action) => <option key={action.id} value={action.id} disabled={action.disabled}>{action.label}</option>)}
-    </select>
-    {active && <button type="button" className="btn sm primary" disabled={disabled} onClick={() => {
-      setSelected('');
-      active.execute();
-    }}>Executar</button>}
-  </div>;
+  const [running, setRunning] = useState(false);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const isLoading = running || loading;
+  const isDisabled = Boolean(disabled || isLoading);
+
+  function handleChange(event: ChangeEvent<HTMLSelectElement>) {
+    const nextId = event.target.value;
+    if (event.currentTarget) event.currentTarget.value = '';
+    if (!nextId || isDisabled || inFlightRef.current) return;
+
+    const action = actions.find((item) => item.id === nextId && !item.disabled);
+    if (!action) return;
+
+    inFlightRef.current = true;
+    try {
+      const result = action.execute();
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        setRunning(true);
+        Promise.resolve(result)
+          .catch(() => { /* erros tratados pelo fluxo da ação */ })
+          .finally(() => {
+            inFlightRef.current = false;
+            if (mountedRef.current) setRunning(false);
+          });
+      } else {
+        inFlightRef.current = false;
+      }
+    } catch {
+      inFlightRef.current = false;
+      if (mountedRef.current) setRunning(false);
+    }
+  }
+
+  return (
+    <div className={`dropdown-actions${isLoading ? ' is-loading' : ''}`}>
+      <select
+        className={`btn sm dropdown-actions-select${isLoading ? ' is-loading' : ''}`}
+        aria-label={label}
+        aria-busy={isLoading || undefined}
+        value={isLoading ? DROPDOWN_LOADING_VALUE : ''}
+        disabled={isDisabled}
+        onChange={handleChange}
+      >
+        <option value="">{placeholder}</option>
+        {isLoading && <option value={DROPDOWN_LOADING_VALUE} disabled>{loadingLabel}</option>}
+        {actions.map((action) => (
+          <option key={action.id} value={action.id} disabled={action.disabled}>
+            {action.label}
+          </option>
+        ))}
+      </select>
+      {isLoading && (
+        <span className="dropdown-actions-indicator" role="status" aria-live="polite" aria-label={loadingLabel}>
+          <span className="dropdown-actions-spinner spin" aria-hidden="true" />
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Lista suspensa com marcação múltipla (aparência de <select>, sem caixa com rolagem). */

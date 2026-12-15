@@ -306,7 +306,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       return;
     }
     setDiagNotice(undefined);
-    void run(async () => {
+    return run(async () => {
       try {
         const code = pinLocked ? null : (pairCode || null);
         const job = await post<{ id: string }>(`/admin/consoles/${c.id}/diagnostic-runs`, { code, test_type });
@@ -901,8 +901,14 @@ export default function Consoles({ registration = false }: { registration?: bool
   const [onboarding, setOnboarding] = useState(false);
   const [viewing, setViewing] = useState<AdminConsole | null>(null);
   const [creating, setCreating] = useState(false);
-  const { run, msg } = useAction();
+  const { run, msg, busy } = useAction();
   const load = async (id: string) => setDetail(await get<AdminConsole>(`/admin/consoles/${id}`));
+  const openEdit = (id: string) => run(async () => {
+    const data = await get<AdminConsole>(`/admin/consoles/${id}`);
+    setOnboarding(false);
+    setSel(id);
+    setDetail(data);
+  });
   const [delC, setDelC] = useState<{ id: string; code: string; name: string } | null>(null);
   const [delTyped, setDelTyped] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
@@ -932,7 +938,6 @@ export default function Consoles({ registration = false }: { registration?: bool
     }
   }
   const askRelease = (x: { id: string; code: string; name: string }) => { setReleaseReason(''); setReleaseC(x); };
-  useEffect(() => { if (sel) load(sel); }, [sel]);
   return (
     <div className="stack">
       <AdminHeader eyebrow="Consoles" title={registration ? "Cadastro de console" : "Consoles e conexão"} subtitle="Cadastro independente de jogos; método de conexão individual por console." />
@@ -945,9 +950,9 @@ export default function Consoles({ registration = false }: { registration?: bool
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
         ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
         ['Ações', (r) => <div className="console-actions">
-          <DropdownActions label={`Ações de ${String(r.name)}`} actions={[
-            { id: 'view', label: 'Ver', execute: () => { void run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))); } },
-            { id: 'edit', label: 'Editar', execute: () => { setOnboarding(false); setSel(String(r.id)); } },
+          <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={[
+            { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },
+            { id: 'edit', label: 'Editar', execute: () => openEdit(String(r.id)) },
             ...(isSuperadmin ? [{ id: 'release', label: 'Liberar console', execute: () => askRelease({ id: String(r.id), code: String(r.code), name: String(r.name) }) }] : []),
             { id: 'delete', label: 'Excluir', execute: () => askDelete({ id: String(r.id), code: String(r.code), name: String(r.name) }) },
           ]} />

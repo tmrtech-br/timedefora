@@ -312,6 +312,45 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
   .console-pin-field input.console-pin-input { font-size: 18px; letter-spacing: .16em; text-indent: .16em; }
 }
 
+/* ---------- Ações diretas por seleção (DropdownActions) ---------- */
+.dropdown-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.dropdown-actions-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.dropdown-actions-select.is-loading {
+  background-image: none;
+  padding-right: 30px;
+  border-color: rgba(177, 60, 255, .45);
+  color: var(--muted);
+  cursor: progress;
+}
+.dropdown-actions-indicator {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  color: #c9b8ff;
+  pointer-events: none;
+}
+.dropdown-actions-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(201, 184, 255, .28);
+  border-top-color: #c9b8ff;
+  border-radius: 50%;
+}
+
 /* ---------- Ações e suspensão cloud na tabela de consoles ---------- */
 .console-actions {
   display: flex;

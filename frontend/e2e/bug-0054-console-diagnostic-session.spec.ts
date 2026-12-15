@@ -147,7 +147,6 @@ async function mockAdminConsoles(page: Page, activeSession: { id: string } | nul
 async function openDiagnosticsTab(page: Page) {
   await page.goto('/admin/consoles');
   await page.getByRole('combobox', { name: /^Ações de/ }).first().selectOption({ label: 'Editar' });
-  await page.getByRole('button', { name: 'Executar', exact: true }).first().click();
   await page.getByRole('button', { name: /Testes e diagnóstico/i }).first().click();
   await expect(page.getByRole('button', { name: 'Executar todos os testes' })).toBeVisible();
 }
@@ -166,7 +165,6 @@ test.describe('BUG-0054: Diagnóstico do console no admin', () => {
     for (const testName of [null, 'Testar imagem e áudio', 'Testar controles']) {
       if (testName) {
         await page.getByRole('combobox', { name: 'Selecionar teste' }).selectOption({ label: testName });
-        await page.getByRole('button', { name: 'Executar', exact: true }).click();
       } else await page.getByRole('button', { name: 'Executar todos os testes' }).click();
       await expect(page.getByText(/não foi executado.*sessão de jogo em andamento.*aguarde a sessão terminar/i)).toBeVisible({
         timeout: 2000,
@@ -199,7 +197,6 @@ test.describe('BUG-0054: Diagnóstico do console no admin', () => {
 
     await openDiagnosticsTab(page);
     await page.getByRole('combobox', { name: 'Selecionar teste' }).selectOption({ label: 'Testar imagem e áudio' });
-    await page.getByRole('button', { name: 'Executar', exact: true }).click();
 
     await expect(page.getByText('Resultado do diagnóstico')).toBeVisible({ timeout: 5000 });
     await expect(page.getByText(/sessão de jogo em andamento/i)).toHaveCount(0);
@@ -240,7 +237,6 @@ test.describe('BUG-0054: Diagnóstico do console no admin', () => {
 
     await openDiagnosticsTab(page);
     await page.getByRole('combobox', { name: 'Selecionar teste' }).selectOption({ label: 'Testar controles' });
-    await page.getByRole('button', { name: 'Executar', exact: true }).click();
 
     await expect(page.getByText(/não foi executado.*cancelado antes de iniciar/i)).toBeVisible({ timeout: 5000 });
   });
