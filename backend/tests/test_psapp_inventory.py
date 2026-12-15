@@ -448,6 +448,11 @@ def test_card345_owner_listing_does_not_perform_external_code_lookups(owner_draf
 
     monkeypatch.setattr(title_catalog, '_request', fake_external)
     w, api, user = owner_draft_world
+    from app.services import auth
+    import pyotp
+    p = load_principal(api.c.cookies.get('lp_session'))
+    secret = auth.mfa_setup(p.user_id, p.username)['secret']
+    auth.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
     with tx() as conn:
         conn.execute('set local session_replication_role = replica')
         conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (user['id'], w['account']['id']))
