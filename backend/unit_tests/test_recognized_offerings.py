@@ -16,6 +16,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.services import owner_terms
+from app.services.game_offerings import account_identity_sql
+from app.services.profile_policy import normalize_account
+from app.core.errors import AppError
 
 ROOT = Path(__file__).resolve().parents[1] / 'app'
 NOW = datetime(2026, 12, 2, tzinfo=timezone.utc)
@@ -40,6 +43,12 @@ class Database:
         self.db.create_function('btrim', 1, lambda value: None if value is None else str(value).strip())
         self.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())
         self.db.create_function('inventory_cutoff', 0, lambda: (NOW-timedelta(minutes=5)).isoformat())
+        def identity(value):
+            try:
+                return normalize_account(value)
+            except AppError:
+                return None
+        self.db.create_function('normalized_account', 1, identity)
         self.queries = []
         self.db.executescript('''
             create table global_settings (key text, value);
@@ -69,6 +78,10 @@ class Database:
 
     def execute(self, sql, params=()):
         self.queries.append(sql)
+        # A normalização PostgreSQL tem cobertura real em test_card338_publication.
+        # Aqui só adaptamos o dialeto, como já fazemos com arrays e intervalos.
+        for column in ('account.account_id', 'link.confirmed_account_id'):
+            sql = sql.replace(account_identity_sql(column), f'normalized_account({column})')
         # SQLite não possui advisory locks; a concorrência real é coberta na suíte PostgreSQL.
         if sql == 'select pg_advisory_xact_lock_shared(%s)':
             return self.db.execute('select 1')
@@ -625,7 +638,9 @@ def test_blocked_by_psn_link_or_selection(inventory, mutation):
     only_approved(db)
     db.execute(mutation)
     message = blocked(db, ns)
-    assert 'vínculo da conta PSN e a seleção do PS5 em "Conexão e transmissão": Aprovado' in message
+    expected = ('vínculo do PlayStation App ausente ou cancelado, refaça o vínculo e selecione o PS5'
+                if "state='revoked'" in mutation else 'confira o vínculo da conta PSN e a seleção do PS5')
+    assert f'{expected} em "Conexão e transmissão": Aprovado' in message
     assert 'atualize os jogos instalados' not in message
 
 

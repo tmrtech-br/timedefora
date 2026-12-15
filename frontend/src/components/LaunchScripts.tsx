@@ -1,4 +1,5 @@
 'use client';
+import { notifyDetectionChanged } from '@/lib/detectionRefresh';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Camera, CircleHelp, FlaskConical, Plus, Save, Trash2, Wand2, X } from 'lucide-react';
@@ -560,9 +561,10 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
   }, []);
   const reloadData = data.reload;
   const handleSaved = useCallback(async () => {
+    notifyDetectionChanged(base.split('/').at(-1)!);
     await reloadData();
     onChange?.();
-  }, [reloadData, onChange]);
+  }, [base, reloadData, onChange]);
   const gameCount = d?.games.length ?? 0;
   useEffect(() => {
     const el = listRef.current;

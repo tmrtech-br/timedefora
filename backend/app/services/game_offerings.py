@@ -41,6 +41,24 @@ def recognized_sql(console='a.console_id', game='a.game_id') -> str:
                 and {inventory_sql(console, game)})"""
 
 
+def account_identity_sql(value: str) -> str:
+    """Equivalente SQL de normalize_account; entrada inválida vira NULL (fail closed).
+
+    NUMERIC evita overflow para IDs unsigned de 64 bits. O regex base64 exige
+    oito bytes e padding canônico antes de decode, que nunca recebe lixo.
+    `value` é uma expressão interna, nunca entrada do usuário.
+    """
+    little_endian = ' + '.join(
+        f"get_byte(decode({value}, 'base64'), {i})::numeric * {256**i}"
+        for i in range(8))
+    return f"""(select case when identity_value > 0 and identity_value < 18446744073709551616
+                          then identity_value end
+        from (select case
+            when {value} ~ '^[0-9]{{1,20}}$' then {value}::numeric
+            when {value} ~ '^[A-Za-z0-9+/]{{10}}[AEIMQUYcgkosw048]=$' then {little_endian}
+            end identity_value) normalized_identity)"""
+
+
 def inventory_sql(console, game) -> str:
     """PS5/PSN: último inventário do contexto atual; LAN e feature desligada preservados."""
     return f"""(not exists (select 1 from global_settings
@@ -65,7 +83,7 @@ def inventory_sql(console, game) -> str:
               and sel.console_id=ic.id and sel.physical_device_id=ic.physical_device_id
               and sel.owner_user_id is not distinct from ic.owner_user_id
               and account.status='linked' and account.agent_action is null
-              and account.account_id=link.confirmed_account_id
+              and {account_identity_sql('account.account_id')}={account_identity_sql('link.confirmed_account_id')}
               and link.state='active' and not link.cleanup_pending
               and snap.result='success' and snap.captured_at<=clock_timestamp()
               and snap.captured_at>clock_timestamp()-interval '5 minutes'
@@ -136,7 +154,7 @@ def psn_ready_sql(console) -> str:
               and sel.console_id=ic.id and sel.physical_device_id=ic.physical_device_id
               and sel.owner_user_id is not distinct from ic.owner_user_id
               and account.status='linked' and account.agent_action is null
-              and account.account_id=link.confirmed_account_id
+              and {account_identity_sql('account.account_id')}={account_identity_sql('link.confirmed_account_id')}
               and link.state='active' and not link.cleanup_pending))"""
 
 
@@ -163,6 +181,23 @@ def publication_blocker(conn, console_id, *, owner=False) -> str:
                 f'Vincule um jogo publicado em {link_screen}.')
     psn = conn.execute(f"select {psn_ready_sql('c.id')} ready from consoles c where c.id=%s", (console_id,)).fetchone()
     psn_ready = simulated or bool(psn and psn['ready'])
+    psn_reason = 'psn'
+    if not psn_ready:
+        identity = conn.execute(f'''select link.state, link.cleanup_pending,
+                {account_identity_sql('account.account_id')} account_identity,
+                {account_identity_sql('link.confirmed_account_id')} confirmed_identity
+            from consoles c
+            join console_connection_configs cfg on cfg.console_id=c.id
+            join ps5_console_selections sel on sel.id=coalesce(c.owner_ps5_selection_id,cfg.ps5_selection_id)
+            join psn_accounts account on account.id=sel.psn_account_id
+            left join psapp_links link on link.psn_account_id=account.id
+            where c.id=%s''', (console_id,)).fetchone()
+        if not identity or identity['state'] != 'active' or identity['cleanup_pending']:
+            psn_reason = 'psn_missing'
+        elif identity['account_identity'] is None or identity['confirmed_identity'] is None:
+            psn_reason = 'psn_invalid'
+        elif identity['account_identity'] != identity['confirmed_identity']:
+            psn_reason = 'psn_different'
     games = {}
     for row in rows:
         game = games.setdefault(str(row['game_id']), {**row, 'links': set()})
@@ -183,6 +218,9 @@ def publication_blocker(conn, console_id, *, owner=False) -> str:
         'waiting': ('reconhecimento enviado, aguarde a aprovação da equipe' if owner
                     else 'reconhecimento enviado, a equipe precisa aprovar em "Detectar jogo no console"'),
         'psn': 'confira o vínculo da conta PSN e a seleção do PS5 em "Conexão e transmissão"',
+        'psn_missing': 'vínculo do PlayStation App ausente ou cancelado, refaça o vínculo e selecione o PS5 em "Conexão e transmissão"',
+        'psn_invalid': 'identidade da conta PSN inválida, refaça o vínculo PSN e do PlayStation App em "Conexão e transmissão"',
+        'psn_different': 'conta PSN diferente da do PlayStation App, vincule a mesma conta e selecione o PS5 em "Conexão e transmissão"',
         'inventory': 'não confirmado na lista recente de jogos instalados, atualize os jogos instalados e tente de novo',
     }
     missing = {key: [] for key in steps}
@@ -196,7 +234,7 @@ def publication_blocker(conn, console_id, *, owner=False) -> str:
             if not game['approved']:
                 found.append('waiting' if game['submitted'] else 'detect')
             if not psn_ready:
-                found.append('psn')
+                found.append(psn_reason)
             elif game['approved'] and not game['in_inventory']:
                 found.append('inventory')
         for key in found:
