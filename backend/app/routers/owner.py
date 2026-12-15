@@ -1307,6 +1307,20 @@ def put_connection_settings(console_id: UUID, body: ConnectionSettingsIn, p: Pri
             console_id, account_id, body.ps5_cloud_option_id, body.ps5_cloud_confirmed,
             owner_user_id=p.user_id,
         )
+    elif body.network_route == 'lan':
+        # R1: propor troca para LAN (que removeria a conta PSN / invalidaria o vínculo Cloud)
+        # não pode contornar suspensão Cloud ativa. Verifica posse antes de sondar suspensão.
+        has_active_cloud = False
+        with tx() as conn:
+            owned_console(conn, console_id, p.user_id, edit=True)
+            if ps5_cloud._table_exists(conn):
+                has_active_cloud = bool(one(
+                    conn,
+                    'select 1 from ps5_cloud_bindings where console_id=%s and invalidated_at is null limit 1',
+                    (console_id,),
+                ))
+        if has_active_cloud:
+            ps5_cloud._check_no_active_suspension(None, console_id)
     try:
         with tx(p.user_id) as conn:
             row = owned_console(conn, console_id, p.user_id, edit=True)

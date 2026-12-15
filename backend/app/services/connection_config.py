@@ -411,7 +411,34 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
 
 
 def _prepare_ps5_cloud(cid, body, owner_user_id):
+    from . import ps5_cloud
     if not body.ps5_cloud_option_id:
+        # R1: alteração unificada que invalidaria vínculo Cloud ativo (ex.: desativar, desvincular conta,
+        # trocar conta PSN ou trocar agente) não pode contornar suspensão Cloud ativa.
+        must_check_suspension = False
+        with tx() as conn:
+            if ps5_cloud._table_exists(conn):
+                existing = one(
+                    conn,
+                    'select psn_account_id from ps5_cloud_bindings where console_id=%s and invalidated_at is null limit 1',
+                    (cid,),
+                )
+                if existing:
+                    cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
+                    effective_psn = (
+                        body.psn_account_id
+                        if body.method == 'remote_play_native' and body.network_route in ('internet_psn', 'lan')
+                        else None
+                    )
+                    psn_invalidates = str(effective_psn or '') != str(existing['psn_account_id'])
+                    agent_invalidates = (
+                        cfg is not None
+                        and cfg.get('agent_id') is not None
+                        and str(body.agent_id or '') != str(cfg['agent_id'])
+                    )
+                    must_check_suspension = psn_invalidates or agent_invalidates
+        if must_check_suspension:
+            ps5_cloud._check_no_active_suspension(None, cid)
         return None
     if owner_user_id is not None:
         raise unprocessable('ps5_cloud_invalid', 'A confirmação Cloud do proprietário deve ser enviada na proposta.')
@@ -421,7 +448,6 @@ def _prepare_ps5_cloud(cid, body, owner_user_id):
         raise not_found()
     if c['platform_code'] != 'PS5' or body.method in ('unconfigured', 'simulated') or not body.psn_account_id:
         raise unprocessable('ps5_cloud_invalid', 'Vínculo Cloud só se aplica a PS5 com conta PSN vinculada.')
-    from . import ps5_cloud
     return ps5_cloud.prepare_cloud_binding(
         cid, body.psn_account_id, body.ps5_cloud_option_id, body.ps5_cloud_confirmed,
         owner_user_id=None, agent_id=body.agent_id,
