@@ -40,7 +40,7 @@ def test_resolve_title_by_code_uses_sony_store_br_and_validates_cover():
     assert result['genres'] == ['RPG', 'Ação']
     assert result['source'] == 'sony_store'
     assert result['platform_codes'] == ['PS5']
-    assert len(calls) == 1 and '/BR/pt/99/PPSA04610' in calls[0]
+    assert calls == ['https://store.playstation.com/store/api/chihiro/00_09_000/container/BR/pt/999/PPSA04610_00']
 
     # Cache evita nova chamada externa
     cached = catalog.resolve_title_by_code('PPSA04610', request=lambda *a: (_ for _ in ()).throw(AssertionError('cache miss')))
@@ -241,7 +241,9 @@ def test_enrich_pending_external_respects_max_lookups_and_resolves_incrementally
     calls = []
 
     def fake_request(method, url, headers, data):
-        code = url.rsplit('/', 1)[-1]
+        container_id = url.rsplit('/', 1)[-1]
+        assert container_id.endswith('_00')
+        code = container_id.removesuffix('_00')
         calls.append(code)
         return 200, {
             'name': f'Game {code}',
@@ -281,7 +283,9 @@ def test_enrich_pending_external_respects_time_budget(monkeypatch):
         return now[0]
 
     def slow_request(method, url, headers, data):
-        code = url.rsplit('/', 1)[-1]
+        container_id = url.rsplit('/', 1)[-1]
+        assert container_id.endswith('_00')
+        code = container_id.removesuffix('_00')
         calls.append(code)
         now[0] += 3.0   # cada consulta consome 3s; orçamento total é 5s
         return 200, {'name': f'Slow {code}', 'images': []}, {}

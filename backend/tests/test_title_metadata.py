@@ -116,7 +116,7 @@ def test_card345_title_metadata_resolves_by_code_and_returns_not_found_when_unkn
     monkeypatch.setenv('IGDB_CLIENT_SECRET', 'test-client-secret')
 
     def fake_request(method, url, headers, data):
-        if '/BR/pt/99/PPSA04610' in url:
+        if url == 'https://store.playstation.com/store/api/chihiro/00_09_000/container/BR/pt/999/PPSA04610_00':
             return 200, {
                 'name': 'Elden Ring',
                 'images': [{'type': 1, 'url': 'https://image.api.playstation.com/er-cover.jpg'}],
