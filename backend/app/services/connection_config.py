@@ -220,6 +220,9 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
                 _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_id)
             if owner_user_id is not None and approved_proposal is not None:
                 conn.execute("update consoles set owner_pending = owner_pending - 'connection' where id=%s", (cid,))
+            if c.get('owner_ps5_cloud_binding_id'):
+                from . import ps5_cloud
+                ps5_cloud.apply_approved_cloud_binding(conn, cid)
             return {'ok': True, 'applied': False}
         _ensure_idle(conn, cid)
         if cfg['method'] != body.method:

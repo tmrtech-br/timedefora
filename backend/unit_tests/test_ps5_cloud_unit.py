@@ -553,3 +553,26 @@ def test_card346_r1_unified_invalidation_blocks_active_suspension(monkeypatch):
             None,
         )
     assert err_ag.value.status == 409 and err_ag.value.code == 'cloud_suspension_active'
+
+
+def test_card356_remote_play_and_cloud_safe_name_strip_consistently():
+    from app.services import ps5_discovery
+
+    account = {'id': 'acc-1', 'account_id': '1234567890'}
+    assert ps5_discovery._safe_name('  PS5-TDF-0001  ', account, []) == 'PS5-TDF-0001'
+    assert ps5_cloud_discovery._safe_name('  PS5-TDF-0001  ', account, []) == 'PS5-TDF-0001'
+    assert ps5_discovery._safe_name('   ', account, []) == 'PS5'
+
+
+def test_card356_cloud_binding_summary_reports_psapp_ready_false_before_account_saved(monkeypatch):
+    """Console novo sem psn_account_id salvo retorna psapp_ready=False; frontend não pode bloquear consulta por isso."""
+    cid = uuid4()
+    monkeypatch.setattr(ps5_cloud, '_table_exists', lambda _c: True)
+    monkeypatch.setattr(ps5_cloud, 'one', lambda *_a, **_k: {
+        'platform_code': 'PS5', 'owner_user_id': None, 'owner_ps5_cloud_binding_id': None,
+        'owner_requested_psn_account_id': None, 'agent_id': None, 'method': 'unconfigured',
+        'psn_account_id': None, 'ps5_cloud_binding_id': None,
+    })
+    summary = ps5_cloud.cloud_binding_summary(object(), cid)
+    assert summary['status'] == 'psapp_required'
+    assert summary['psapp_ready'] is False

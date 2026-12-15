@@ -190,7 +190,8 @@ def _safe_name(name, account, devices):
         return 'PS5'
     if re.search(r'[0-9a-fA-F]{16,}', name) or re.search(r'[\x00-\x1f\x7f]', name):
         return 'PS5'
-    return name[:80] or 'PS5'
+    cleaned = name.strip()[:80]
+    return cleaned or 'PS5'
 
 
 def discover(console_id, account_id, *, owner_user_id=None, agent_id=None):

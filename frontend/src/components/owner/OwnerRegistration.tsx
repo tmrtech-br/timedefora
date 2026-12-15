@@ -312,6 +312,8 @@ export default function OwnerRegistration({ initial, records, accounts, draft, d
               <p className="small muted" style={{ margin: 0 }}>Reconheça cada jogo vinculado: o sistema abre o jogo no seu console, confirma o código pelo próprio
                 console e tira um print. Envie o reconhecimento para a equipe conferir: basta um jogo aprovado para publicar. Os jogos sem reconhecimento aprovado ficam ocultos ao cliente.</p>
               <OwnerReviewPanel consoleId={current.id} phase="publish" onChange={() => { void refresh(); setScriptsKey((k) => k + 1); }}
+                cloudBinding={current.platform_code === 'PS5' ? current.cloud_binding : undefined}
+                onGoToConnection={() => move(CONNECTION)}
                 onPublished={() => { toast('ok', 'Console publicado para aluguel.'); onClose(); }} />
               <LaunchScripts key={scriptsKey} base={`/owner/consoles/${current.id}`} onChange={() => { void review.reload(); }} /></>}
             {(index === CONNECTION || index === AVAILABILITY) && pending && max > index && <div className="owner-step-actions">{nextButton}</div>}

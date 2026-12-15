@@ -34,7 +34,8 @@ export function nativePayload(platform: string, values: Values, option: string) 
 /** Formulário comum; autorização, proposta e aplicação pertencem aos adaptadores. */
 export default function NativeConnection({ platform, consoleId, scope, value, set, accountId, accounts,
   optionId, onSelect, disabled = false, lanPicker, toggles,
-  cloudSummary, cloudOptionId = '', onSelectCloud, cloudConfirmed = false, onConfirmCloud }: {
+  cloudSummary: _cloudSummary, cloudOptionId = '', onSelectCloud, cloudConfirmed = false, onConfirmCloud,
+  onDiscoveringChange }: {
   platform: string; consoleId: string; scope: 'admin' | 'owner'; value: Values;
   set: (key: string, value: unknown) => void; accountId: string;
   accounts?: { id: string; label?: string }[]; optionId: string; onSelect: (id: string) => void;
@@ -46,6 +47,8 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   onSelectCloud?: (id: string) => void;
   cloudConfirmed?: boolean;
   onConfirmCloud?: (confirmed: boolean) => void;
+  /** Notifica o formulário pai enquanto a consulta Remote Play + Cloud está em andamento. */
+  onDiscoveringChange?: (discovering: boolean) => void;
 }) {
   const psn = value.network_route === 'internet_psn';
   const ps5 = platform === 'PS5' && psn;
@@ -54,6 +57,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const [result, setResult] = useState<{ context: string; options: Option[] }>();
   const [cloudResult, setCloudResult] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
   const [cloudError, setCloudError] = useState('');
+  const [cloudLoading, setCloudLoading] = useState(false);
   // Card #350: vínculo Cloud inferido do console Remote Play escolhido (confirmação implícita; sem 2º pedido).
   const [cloudAuto, setCloudAuto] = useState(false);
   const [cloudManual, setCloudManual] = useState(false);
@@ -65,13 +69,19 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const latestCloudRef = useRef<CloudOption[]>([]);
   const selectedRemoteRef = useRef(optionId);
   selectedRemoteRef.current = optionId;
+  const onDiscoveringChangeRef = useRef(onDiscoveringChange);
+  onDiscoveringChangeRef.current = onDiscoveringChange;
 
   useEffect(() => {
     generation.current++;
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
-    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
-    return () => { generation.current++; };
+    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
+    onDiscoveringChangeRef.current?.(false);
+    return () => {
+      generation.current++;
+      onDiscoveringChangeRef.current?.(false);
+    };
   }, [context]);
 
   const options = result?.context === context ? result.options : [];
@@ -98,17 +108,21 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     applyCloud({ type: 'remote', remoteName: referenceName, explicit: Boolean(chosenRemote), options: cloudList });
   }
 
+  function notifyDiscovering(next: boolean) {
+    onDiscoveringChangeRef.current?.(next);
+  }
+
   function startCloudDiscovery(request: number) {
+    selectedRemoteRef.current = '';
     if (!onSelectCloud) return null;
     latestCloudRef.current = [];
     setCloudResult(undefined);
     setCloudError('');
     applyCloud({ type: 'reset' });
     if (!accountId || !value.agent_id) return null;
-    if (cloudSummary?.psapp_ready === false) {
-      setCloudError('Conclua o vínculo do PlayStation App nesta conta PSN para consultar e confirmar o PS5 Cloud.');
-      return null;
-    }
+    // Card #356: não bloqueia no cliente por cloudSummary.psapp_ready (que reflete a conta salva antes da
+    // edição/criação). O backend valida psapp_links em tempo real para o accountId selecionado.
+    setCloudLoading(true);
     return post<{ online_id: string | null; options: CloudOption[] }>(
       `/${scope}/consoles/${consoleId}/ps5-cloud-options`,
       { account_id: accountId, agent_id: value.agent_id || undefined },
@@ -124,6 +138,8 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           ? safeErrorMessage(failure)
           : 'Não foi possível consultar o PS5 Cloud no PlayStation App. Você ainda pode salvar a conexão Remote Play.',
       );
+    }).finally(() => {
+      if (generation.current === request) setCloudLoading(false);
     });
   }
 
@@ -136,6 +152,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   }
 
   function handleSelectRemote(nextOptionId: string) {
+    selectedRemoteRef.current = nextOptionId;
     onSelect(nextOptionId);
     if (onSelectCloud && cloudOptions.length) {
       const chosen = options.find((o) => o.option_id && o.option_id === nextOptionId);
@@ -146,6 +163,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   async function discover() {
     const request = ++generation.current;
     onSelect(''); setResult(undefined); setLoading(true); setError('');
+    if (typeof notifyDiscovering === 'function') notifyDiscovering(true);
     const cloudPromise = typeof startCloudDiscovery === 'function' ? startCloudDiscovery(request) : null;
     try {
       const response = await post<{ options: Option[] }>(`/${scope}/consoles/${consoleId}/ps5-options`, { account_id: accountId, agent_id: value.agent_id || undefined });
@@ -157,7 +175,10 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       if (generation.current === request) setError(error instanceof ApiError ? safeErrorMessage(error) : 'Não foi possível consultar os consoles. Confira a conta e tente novamente.');
     } finally {
       if (cloudPromise) await cloudPromise;
-      if (generation.current === request) setLoading(false);
+      if (generation.current === request) {
+        setLoading(false);
+        if (typeof notifyDiscovering === 'function') notifyDiscovering(false);
+      }
     }
   }
   return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
@@ -190,7 +211,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           </option>;
         })}
       </select></Field>}
-      {onSelectCloud && (cloudResult?.context === context || cloudError) && (
+      {onSelectCloud && (cloudLoading || cloudResult?.context === context || cloudError) && (
         <div
           className="stack"
           style={{
@@ -207,6 +228,11 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
               <span className="small muted">Conta PS App: <strong>{cloudResult.onlineId}</strong></span>
             )}
           </div>
+          {cloudLoading && (
+            <p role="status" className="small muted" style={{ margin: 0 }}>
+              Consultando vínculo Cloud do PS5 no PlayStation App… aguarde concluir antes de salvar.
+            </p>
+          )}
           {cloudError && <Alert inline kind="warn">{cloudError}</Alert>}
           {cloudResult?.context === context && !cloudOptions.length && !cloudError && (
             <p role="status" className="small muted" style={{ margin: 0 }}>

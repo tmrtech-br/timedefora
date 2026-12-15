@@ -117,9 +117,11 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   const [optionId, selectOption, savedSelection] = useNativeSelection(selectionContext, saved.id, saved.context);
   const [cloudOptionId, setCloudOptionId] = useState('');
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); }, [selectionContext]);
   const cloudSummary = data.data?.cloud_binding ?? c.cloud_binding;
   const needsOption = enabled && c.platform_code === 'PS5' && s.network_route === 'internet_psn';
+  const connectionSaved = Boolean(data.data?.current && data.data.current.method !== 'unconfigured');
 
   return <div className="card stack">
     {!wizard && <h2 style={{ margin: 0 }}>Conexão e transmissão</h2>}
@@ -129,6 +131,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
     {enabled ? <NativeConnection platform={c.platform_code} consoleId={c.id} scope="owner" value={{ ...s, agent_id: c.agent_id, ps5_selection_id: savedSelection, ps5_display_name: saved.name }} set={set}
       accountId={accountId} optionId={optionId} onSelect={selectOption}
       cloudSummary={cloudSummary} cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
+      onDiscoveringChange={setDiscovering}
       disabled={locked || busy} /> : <>
     {!isPs4 && <Alert inline kind="warn">Por enquanto o aluguel pela internet (PSN) funciona só com PS4. Este console ainda não pode ser configurado.</Alert>}
     <div className="stack" style={{ gap: 6 }}>
@@ -152,7 +155,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         onChange={(e) => set('standby_after_session', e.target.checked)} />
       Colocar o console em repouso quando ninguém for usar</label>
     </>}
-    <div><button className="btn primary" disabled={busy || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
+    <div><button className="btn primary" disabled={busy || discovering || locked || (!enabled && !isPs4) || needsOption && !optionId && !savedSelection} onClick={() => run(async () => {
       const body = { method: 'remote_play_native', network_route: 'internet_psn',
         console_identifier: s.console_identifier || null, resolution: s.resolution, fps: s.fps, bitrate_kbps: s.bitrate_kbps,
         standby_after_session: s.standby_after_session, keep_awake_minutes: s.keep_awake_minutes };
@@ -172,9 +175,10 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       setCloudOptionId('');
       setCloudConfirmed(false);
       data.reload(); onSaved();
-    }, 'Configuração de conexão salva.')}>{wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
+    }, 'Configuração de conexão salva.')}>{discovering ? 'Aguardando consulta PS5…' : wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
     {c.platform_code === 'PS5' && (
       <Ps5CloudBinding
+        id="ps5-cloud-binding"
         consoleId={c.id}
         scope="owner"
         accountId={accountId}
@@ -182,6 +186,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
         summary={cloudSummary}
         disabled={locked || busy}
         unifiedInForm={needsOption}
+        connectionSaved={connectionSaved}
         onChanged={() => {
           data.reload();
           onSaved();
