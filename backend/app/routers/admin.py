@@ -972,6 +972,12 @@ def get_console(cid: uuid.UUID, p: Principal = Depends(OPERATOR)):
         return out
 
 
+@router.get('/consoles/{cid}/video-quality')
+def get_console_video_quality(cid: uuid.UUID, agent_id: uuid.UUID | None = None, p: Principal = Depends(OPERATOR)):
+    from ..services import video_quality
+    return video_quality.get_console_video_quality(str(cid), agent_id_override=str(agent_id) if agent_id else None)
+
+
 class ConsoleDiscoveryIn(BaseModel):
     agent_id: uuid.UUID
 
@@ -2308,6 +2314,12 @@ def admin_sessions(active_only: bool = True, p: Principal = Depends(OPERATOR)):
            join games g on g.id=r.game_id join consoles c on c.id=s.console_id'''
     with tx() as conn:
         return jsonable(all_(conn, q + (" where s.status in ('ready','active')" if active_only else '') + ' order by s.contract_starts_at desc limit 200'))
+
+
+@router.get('/sessions/{sid}/video-diag')
+def admin_session_video_diag(sid: uuid.UUID, p: Principal = Depends(OPERATOR)):
+    from ..services import video_diag_store
+    return video_diag_store.session_report(str(sid))
 
 
 class TerminateIn(BaseModel):

@@ -886,6 +886,14 @@ class WebRtcHub:
             family = offer.get('device_family')
             if family not in ('ios', 'android', 'desktop'):
                 family = None
+            entry['metrics'] = metrics
+            entry['device_family'] = family
+            sender_ref = weakref.ref(video_sender)
+            def current_route():
+                sender_obj = sender_ref()
+                transport = getattr(sender_obj, 'transport', None) if sender_obj is not None else None
+                return ice_route(getattr(transport, 'transport', None)) if transport is not None else None
+            entry['ice_route'] = current_route
             entry['telemetry'] = asyncio.create_task(report_video(metrics, video_sender, link, family, console_id, console_name))
         message = f'Transmissão de {note} iniciada.'
         if warning:
@@ -1078,6 +1086,51 @@ class WebRtcHub:
     def fps(self, console_id: str) -> float | None:
         e = self.peers.get(console_id)
         return e['video'].fps() if e and e['video'] is not None else None
+
+    def video_quality(self, console_id: str) -> dict | None:
+        """Retorna retrato somente-leitura da qualidade efetiva de vídeo da sessão ativa."""
+        entry = self.peers.get(console_id)
+        if not entry:
+            return None
+        metrics = entry.get('metrics')
+        if metrics is None:
+            return None
+        last = metrics.last_report if isinstance(metrics.last_report, dict) else {}
+        codec = last.get('codec') or metrics.codec
+        profile_level = last.get('perfil_nivel') or metrics.profile_level
+        encoder = last.get('encoder') or metrics.encoder
+        resolution = last.get('resolucao') or list(metrics.size)
+        if resolution == [0, 0]:
+            resolution = None
+        target_bps = last.get('bitrate_alvo_bps') if last.get('bitrate_alvo_bps') is not None else metrics.target
+        eff_bps = last.get('bitrate_efetivo_bps')
+        route = last.get('rota_ice')
+        if route is None and callable(entry.get('ice_route')):
+            try:
+                route = entry['ice_route']()
+            except Exception:
+                route = None
+        fps_sent = last.get('fps_enviado')
+        if fps_sent is None:
+            fps_sent = self.fps(console_id)
+        return {
+            'codec': codec,
+            'profile_level': profile_level,
+            'encoder': encoder,
+            'preset': last.get('preset') or metrics.preset,
+            'resolution': resolution,
+            'fps_received': last.get('fps_recebido'),
+            'fps_sent': round(fps_sent, 2) if isinstance(fps_sent, (int, float)) else None,
+            'bitrate_target_kbps': round(target_bps / 1000) if isinstance(target_bps, (int, float)) else None,
+            'bitrate_effective_kbps': round(eff_bps / 1000) if isinstance(eff_bps, (int, float)) else None,
+            'route_ice': route,
+            'encoder_recreations_per_min': last.get('encoder_recriacoes_por_min'),
+            'encoder_recreations_total': metrics.encoder_recreations_total,
+            'forced_idrs': last.get('idrs_forcados'),
+            'forced_idrs_total': metrics.forced_idrs_total,
+            'device_family': entry.get('device_family'),
+            'sampled_at': metrics.last_report_at,
+        }
 
 
 def _control_trace_for_link(link):

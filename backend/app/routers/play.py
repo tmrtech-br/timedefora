@@ -1,22 +1,23 @@
 """Rotas do jogador: reservas, cancelamento, checkout, sessões/controles, suporte. Webhooks e agentes."""
 import json
 import math
+import re
 import uuid
 from datetime import date as DateType, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, StrictBool, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
 from .. import turn
 from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
-from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, verified_user as verified_account
+from ..core.deps import Principal, authorize_staff, client_ip, current_user as authenticated_user, optional_user, verified_user as verified_account
 from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
-from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments
+from ..services import console_power, legal, notifications, payments, preparation, recovery, scheduling, session_feedback, sessions, spectators, support, support_attachments, video_diag_store
 from ..services.payment_providers import verify_mp_signature
 from ..services.settings_store import get_settings, require_enabled
 from .common import SupportMessageIn, jsonable
@@ -657,6 +658,113 @@ def session_webrtc_config(sid: uuid.UUID, response: Response, x_input_token: str
 class TurnUsageIn(BaseModel):
     via_relay: bool = Field(strict=True)
     bytes: int = Field(ge=0, le=10**12, strict=True)
+
+
+_CODEC_RE = re.compile(r'^[A-Za-z0-9_./-]{2,32}$')
+_PROFILE_RE = re.compile(r'^[0-9a-fA-F]{6}$')
+_DECODER_RE = re.compile(r'^[A-Za-z0-9 _.:/+()-]{1,64}$')
+
+
+class VideoDiagMetricsIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    frame_width: int | None = Field(default=None, ge=1, le=8192)
+    frame_height: int | None = Field(default=None, ge=1, le=8192)
+    display_width: int | None = Field(default=None, ge=1, le=16384)
+    display_height: int | None = Field(default=None, ge=1, le=16384)
+    device_pixel_ratio: float | None = Field(default=None, gt=0, le=16)
+    physical_display_width: int | None = Field(default=None, ge=1, le=32768)
+    physical_display_height: int | None = Field(default=None, ge=1, le=32768)
+    scale_factor: float | None = Field(default=None, gt=0, le=32)
+    frames_per_second: float | None = Field(default=None, ge=0, le=240)
+    bitrate_kbps: int | None = Field(default=None, ge=0, le=200_000)
+    qp_avg: float | None = Field(default=None, ge=0, le=512)
+    qp_sum: int | None = Field(default=None, ge=0, le=10**12)
+    frames_decoded: int | None = Field(default=None, ge=0, le=10**9)
+    frames_received: int | None = Field(default=None, ge=0, le=10**9)
+    frames_dropped: int | None = Field(default=None, ge=0, le=10**9)
+    key_frames_decoded: int | None = Field(default=None, ge=0, le=10**9)
+    pli_count: int | None = Field(default=None, ge=0, le=10**9)
+    nack_count: int | None = Field(default=None, ge=0, le=10**9)
+    fir_count: int | None = Field(default=None, ge=0, le=10**9)
+    packets_lost: int | None = Field(default=None, ge=0, le=10**9)
+    freeze_count: int | None = Field(default=None, ge=0, le=10**9)
+    total_freezes_duration: float | None = Field(default=None, ge=0, le=86400)
+    jitter_ms: float | None = Field(default=None, ge=0, le=60000)
+    jitter_buffer_ms: float | None = Field(default=None, ge=0, le=60000)
+    jitter_buffer_delay: float | None = Field(default=None, ge=0, le=10**7)
+    decode_ms: float | None = Field(default=None, ge=0, le=60000)
+    codec: str | None = Field(default=None, max_length=32)
+    profile_level_id: str | None = Field(default=None, max_length=6)
+    decoder_implementation: str | None = Field(default=None, max_length=64)
+    power_efficient_decoder: StrictBool | None = None
+
+    @field_validator('codec')
+    @classmethod
+    def _v_codec(cls, v):
+        if v is None:
+            return None
+        v = v.strip()
+        return v if _CODEC_RE.match(v) else None
+
+    @field_validator('profile_level_id')
+    @classmethod
+    def _v_profile(cls, v):
+        if v is None:
+            return None
+        v = v.strip().lower()
+        return v if _PROFILE_RE.match(v) else None
+
+    @field_validator('decoder_implementation')
+    @classmethod
+    def _v_decoder(cls, v):
+        if v is None:
+            return None
+        v = v.strip()
+        return v if _DECODER_RE.match(v) else None
+
+
+class VideoDiagIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    browser_family: Literal['Chrome', 'Safari', 'Firefox', 'Edge', 'Outro'] = 'Outro'
+    os_family: Literal['Windows', 'macOS', 'Linux', 'iOS', 'Android', 'Outro'] = 'Outro'
+    metrics: VideoDiagMetricsIn
+
+
+def _device_family_from_ua(user_agent: str) -> str | None:
+    ua = (user_agent or '').lower()
+    if any(device in ua for device in ('iphone', 'ipad', 'ipod')):
+        return 'ios'
+    if 'android' in ua:
+        return 'android'
+    return 'desktop' if ua else None
+
+
+@router.post('/sessions/{sid}/video-diag')
+def session_video_diag(sid: uuid.UUID, body: VideoDiagIn, x_input_token: str = Header(default=''),
+                       user_agent: str = Header(default=''), p: Principal | None = Depends(optional_user)):
+    """Telemetria amostrada de diagnóstico de vídeo (somente admin/equipe, opt-in, sem PII e sem banco)."""
+    with tx() as conn:
+        s = sessions._token_session(conn, sid, x_input_token, recovery=True)
+        allowed = bool(p and p.is_staff)
+        if not allowed:
+            staff = one(conn, '''
+                select 1 from role_assignments ra join roles r on r.id=ra.role_id
+                where ra.user_id=%s and ra.revoked_at is null and r.code in ('operator','admin','superadmin')
+                limit 1
+            ''', (s['user_id'],))
+            allowed = staff is not None
+        if not allowed:
+            raise forbidden('Telemetria de diagnóstico de vídeo disponível apenas para a equipe.')
+    security.rate_limit(f'video-diag:{sid}', 12, 60)
+    family = _device_family_from_ua(user_agent)
+    entry = video_diag_store.record_sample(
+        str(sid),
+        device_family=family,
+        browser_family=body.browser_family,
+        os_family=body.os_family,
+        metrics=body.metrics.model_dump(),
+    )
+    return {'ok': True, 'device_group': entry['device_group']}
 
 
 @router.post('/sessions/{sid}/turn-usage')

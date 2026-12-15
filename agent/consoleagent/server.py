@@ -65,6 +65,55 @@ DIRECT_METHODS = {'remote_play_direct', 'remote_play_native'}
 # Contrato anunciado independentemente da autorização local do protótipo.
 # Deve coincidir com backend/app/services/ps5_psn.py; não habilita operações.
 PS5_PSN_CAPABILITY = 'ps5_psn_v1'
+_PS5_QUALITY_KBPS = {'very_high': 15000, 'high': 10000, 'medium': 6000, 'low': 3000}
+
+
+def configured_ps5_video_quality(cfg: AgentConfig) -> dict:
+    """Descreve a qualidade configurada (console -> agente e agente -> jogador) sem iniciar sessão."""
+    if cfg.ps5_psn_1080p_enabled is True:
+        req = {'resolution': '1080p', 'fps': 30, 'quality': 'very_high', 'bitrate_kbps': 15000, 'codec': 'H.264'}
+    else:
+        quality = 'high' if cfg.ps5_psn_720p_high_enabled is True else 'medium'
+        req = {
+            'resolution': '720p',
+            'fps': 60 if cfg.ps5_psn_fps60_enabled is True else 30,
+            'quality': quality,
+            'bitrate_kbps': _PS5_QUALITY_KBPS[quality],
+            'codec': 'H.264',
+        }
+    ps5_1080p = cfg.ps5_psn_1080p_enabled is True
+    h264_60 = bool(cfg.prefer_h264 and (cfg.video_h264_hardware in ('nvenc', 'qsv') or bool(cfg.video_h264_preset)))
+    passthrough = bool(cfg.experimental_h264_passthrough and not ps5_1080p)
+    if passthrough:
+        codec, encoder = 'H.264', 'passthrough'
+    elif ps5_1080p:
+        codec = 'H.264' if cfg.prefer_h264 else 'VP8'
+        encoder = 'libx264' if cfg.prefer_h264 else 'libvpx'
+    elif req['fps'] == 60 and not h264_60:
+        codec, encoder = 'VP8', 'libvpx'
+    elif cfg.prefer_h264:
+        codec = 'H.264'
+        if cfg.video_h264_hardware == 'nvenc':
+            encoder = 'h264_nvenc'
+        elif cfg.video_h264_hardware == 'qsv':
+            encoder = 'h264_qsv'
+        else:
+            encoder = 'libx264'
+    else:
+        codec, encoder = 'VP8', 'libvpx'
+    return {
+        'console_request': req,
+        'player_webrtc': {
+            'codec': codec,
+            'encoder': encoder,
+            'hardware': cfg.video_h264_hardware,
+            'preset': cfg.video_h264_preset,
+            'prefer_h264': bool(cfg.prefer_h264),
+            'passthrough': passthrough,
+            'fps_adaptive': bool(cfg.video_fps_adaptive_enabled),
+            'agent_max_kbps': int(cfg.video_max_kbps),
+        },
+    }
 
 
 def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, deps: Deps | None = None) -> FastAPI:
@@ -725,6 +774,19 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             if callable(cancel_idle):
                 cancel_idle()
         # Não liberar locks/ledger sem limpeza; o SO os libera ao sair do processo.
+
+    @app.get('/v1/consoles/{console_id}/video-quality')
+    def video_quality(console_id: str, request: Request):
+        """Qualidade de vídeo configurada e efetiva (somente leitura; não cria runtime nem toca na sessão)."""
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        effective = hub.video_quality(console_id)
+        return {
+            'ok': True,
+            'active_session': effective is not None,
+            'configured': configured_ps5_video_quality(cfg),
+            'effective': effective,
+        }
 
     @app.get('/v1/consoles/{console_id}/preview.jpg')
     def preview(console_id: str, request: Request):

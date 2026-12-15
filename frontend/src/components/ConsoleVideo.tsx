@@ -8,6 +8,8 @@ import { applyJitterTarget, currentTuning, nativeVideoSize, separateAudioMsid } 
 import { videoOverlayText } from '@/lib/consoleConnectionText';
 import {
   computeVideoDiagnostic,
+  videoDiagnosticToReportPayload,
+  type CodecVideoSample,
   type InboundVideoSample,
   type VideoDiagnostic,
   type VideoDisplaySample,
@@ -19,7 +21,23 @@ const MAX_AUTO = 8;          // Falhas consecutivas sem imagem, incluindo a tent
 const RETRY_MS = 6000;
 const FIRST_FRAME_MS = 20000;   // conta a partir da resposta aplicada (quando o ICE realmente começa)
 const SIGNALING_MS = 35000;     // oferta/resposta pela API: leva ~8 s (até 12 s) mesmo no Wi-Fi
+const DIAG_REPORT_INTERVAL_MS = 10000; // amostragem da telemetria de diagnóstico (somente opt-in/admin)
 type Probe = { stamp: number; sentAt: number; receivedAt: number; rtt: number | null };
+
+function clientFamilies(): { browser_family: string; os_family: string } {
+  if (typeof navigator === 'undefined') return { browser_family: 'Outro', os_family: 'Outro' };
+  const ua = navigator.userAgent || '';
+  const browser_family = ua.includes('Edg/') ? 'Edge'
+    : ua.includes('Firefox/') ? 'Firefox'
+      : ua.includes('Chrome/') && !ua.includes('Edg/') ? 'Chrome'
+        : ua.includes('Safari/') && !ua.includes('Chrome/') ? 'Safari' : 'Outro';
+  const os_family = /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
+    : /Android/i.test(ua) ? 'Android'
+      : /Windows/i.test(ua) ? 'Windows'
+        : /Mac OS X/i.test(ua) ? 'macOS'
+          : /Linux/i.test(ua) ? 'Linux' : 'Outro';
+  return { browser_family, os_family };
+}
 
 function iceRoundTrip(report: RTCStatsReport): number | null {
   let selected: string | undefined;
@@ -37,10 +55,10 @@ function iceRoundTrip(report: RTCStatsReport): number | null {
  * Vídeo do console (WebRTC). A oferta vai para a API com o token de controle; o agente do console responde.
  * Métricas vêm do próprio navegador (getStats): valores medidos, nunca estimados.
  */
-export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
+export default function ConsoleVideo({ sessionId, token, muted, paused = false, videoGeneration = 0, reconnectSeconds, diagVideo = false, reportVideoDiag = false, onToggleSound, onStats, onVideoDiag, awaitingVideo = false, onVideoReady, hadVideo = true }: {
   sessionId: string; token: string; muted: boolean; onToggleSound: () => void; onStats?: (s: VideoStats | null) => void;
   onVideoDiag?: (d: VideoDiagnostic | null) => void;
-  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number; diagVideo?: boolean;
+  paused?: boolean; videoGeneration?: number; reconnectSeconds?: number; diagVideo?: boolean; reportVideoDiag?: boolean;
   awaitingVideo?: boolean; onVideoReady?: () => void; hadVideo?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -90,6 +108,9 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
   const showVideo = !paused && phase === 'live' && visibleMedia === mediaIdentity;
   const last = useRef<{ t: number; bytes: number; frames: number; lost: number; recv: number } | null>(null);
   const lastDiag = useRef<InboundVideoSample | null>(null);
+  const lastDiagReportAt = useRef<number>(0);
+  const diagUploadBlocked = useRef<boolean>(false);
+  const diagUploading = useRef<boolean>(false);
   const readyCallback = useRef(onVideoReady);
   readyCallback.current = onVideoReady;
   const awaitingVideoRef = useRef(awaitingVideo);
@@ -321,6 +342,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       if (frameCallback !== null) video.current?.cancelVideoFrameCallback(frameCallback);
       if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
       unregisterControl?.(); pc.current?.close(); pcRef.current = null; last.current = null; lastDiag.current = null;
+      lastDiagReportAt.current = 0; diagUploadBlocked.current = false;
       if (video.current) {
         const stream = video.current.srcObject as MediaStream | null;
         stream?.getTracks?.().forEach((track) => track.stop?.());
@@ -359,19 +381,37 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       }
       if (diagVideo) {
         const raw = inbound as (RTCInboundRtpStreamStats & InboundVideoSample) | undefined;
+        const rawCodec = (raw?.codecId && rep ? rep.get(raw.codecId) : undefined) as (RTCStats & CodecVideoSample) | undefined;
+        const codecInfo: CodecVideoSample | null = rawCodec && rawCodec.type === 'codec' ? {
+          mimeType: rawCodec.mimeType,
+          sdpFmtpLine: rawCodec.sdpFmtpLine,
+        } : null;
         const currSample: InboundVideoSample | null = raw ? {
           id: raw.id,
           ssrc: raw.ssrc,
           codecId: raw.codecId,
+          timestamp: typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : now,
+          bytesReceived: raw.bytesReceived,
+          framesPerSecond: raw.framesPerSecond,
+          framesReceived: raw.framesReceived,
           jitterBufferDelay: raw.jitterBufferDelay,
           jitterBufferEmittedCount: raw.jitterBufferEmittedCount,
           totalDecodeTime: raw.totalDecodeTime,
           framesDecoded: raw.framesDecoded,
           framesDropped: raw.framesDropped,
+          qpSum: raw.qpSum,
+          keyFramesDecoded: raw.keyFramesDecoded,
+          pliCount: raw.pliCount,
+          nackCount: raw.nackCount,
+          firCount: raw.firCount,
+          packetsLost: raw.packetsLost,
+          jitter: raw.jitter,
           freezeCount: raw.freezeCount,
           totalFreezesDuration: raw.totalFreezesDuration,
           frameWidth: raw.frameWidth,
           frameHeight: raw.frameHeight,
+          decoderImplementation: raw.decoderImplementation,
+          powerEfficientDecoder: raw.powerEfficientDecoder,
         } : null;
         const rect = video.current?.getBoundingClientRect();
         const display: VideoDisplaySample = {
@@ -379,8 +419,28 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           displayWidth: rect ? rect.width : null,
           displayHeight: rect ? rect.height : null,
         };
-        onVideoDiag?.(computeVideoDiagnostic(lastDiag.current, currSample, display));
+        const computed = computeVideoDiagnostic(lastDiag.current, currSample, display, codecInfo);
+        onVideoDiag?.(computed);
         lastDiag.current = currSample;
+        if (
+          reportVideoDiag && currSample && !diagUploadBlocked.current && !diagUploading.current
+          && (lastDiagReportAt.current === 0 || now - lastDiagReportAt.current >= DIAG_REPORT_INTERVAL_MS)
+        ) {
+          lastDiagReportAt.current = now;
+          diagUploading.current = true;
+          const families = clientFamilies();
+          void call('video-diag', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...families,
+              metrics: videoDiagnosticToReportPayload(computed),
+            }),
+          }).catch((err: { status?: number }) => {
+            if (err?.status === 403) diagUploadBlocked.current = true;
+          }).finally(() => {
+            diagUploading.current = false;
+          });
+        }
       }
       if (!inbound) {
         onStats({ fps: null, rtt_ms: rtt === null ? null : Math.round(rtt), bitrate_kbps: null, jitter_ms: null, packet_loss_pct: null });
@@ -400,7 +460,7 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
       });
     }, 2000);
     return () => clearInterval(t);
-  }, [phase, onStats, diagVideo, onVideoDiag]);
+  }, [phase, onStats, diagVideo, reportVideoDiag, onVideoDiag, call]);
 
   return (
     <div className="console-video">

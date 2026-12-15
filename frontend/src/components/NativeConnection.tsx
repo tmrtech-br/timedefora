@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field } from '@/components/ui';
+import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { nextCloudSelection, type CloudSelectionEvent, type CloudBindingSummary, type CloudOption } from '@/lib/ps5Cloud';
 
@@ -284,7 +285,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           )}
         </div>
       )}
-      <Alert inline kind="info">Qualidade efetiva: H.264 · 720p · 30 fps · 6000 kbps (console → agente). O teto WebRTC ao jogador é separado. Sem vibração, gatilhos adaptativos e microfone.</Alert>
+      <VideoQualityPanel consoleId={consoleId} scope={scope} agentId={String(value.agent_id || '') || undefined} disabled={disabled} />
     </>}
     {!ps5 && <div className="grid2">
       <Field label="Resolução"><select value={String(value.resolution || '720p')} onChange={e => set('resolution', e.target.value)}><option>720p</option><option>1080p</option></select></Field>
