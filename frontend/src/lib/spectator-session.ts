@@ -32,7 +32,7 @@ export class SpectatorSession {
     this.token = null;
     const pc = this.pc; this.pc = null;
     if (pc) {
-      pc.ontrack = null; pc.onconnectionstatechange = null;
+      pc.ontrack = null; pc.onconnectionstatechange = null; pc.oniceconnectionstatechange = null;
       pc.getReceivers().forEach((receiver) => receiver.track?.stop());
       pc.close();
     }
@@ -57,11 +57,11 @@ export class SpectatorSession {
     const current = () => this.generation === generation && !abort.signal.aborted;
     this.options.onStatus('connecting');
     try {
-      const grant = await this.options.request<{token: string}>(`/reservations/${this.reservation}/spectator-token`,
+      const grant = await this.options.request<{token: string; ice_servers?: RTCIceServer[]}>(`/reservations/${this.reservation}/spectator-token`,
         { method: 'POST', json: { attempt_id: attempt }, signal: abort.signal });
       if (!current()) return;
       this.token = grant.token;
-      const pc = this.options.peer?.() ?? new RTCPeerConnection({ iceServers: [] });
+      const pc = this.options.peer?.() ?? new RTCPeerConnection({ iceServers: Array.isArray(grant.ice_servers) ? grant.ice_servers : [] });
       this.pc = pc;
       pc.addTransceiver('video', { direction: 'recvonly' });
       pc.ontrack = (event) => {
@@ -70,7 +70,11 @@ export class SpectatorSession {
         this.stream = stream;
         this.options.onStream(stream); this.options.onStatus('watching');
       };
+      pc.oniceconnectionstatechange = () => {
+        if (current()) console.info('[espectador] ice', pc.iceConnectionState, 'coleta', pc.iceGatheringState);
+      };
       pc.onconnectionstatechange = () => {
+        if (current()) console.info('[espectador] conexao', pc.connectionState, 'ice', pc.iceConnectionState);
         if (current() && ['failed', 'closed', 'disconnected'].includes(pc.connectionState))
           this.stop('error', 'A transmissão foi interrompida.');
       };

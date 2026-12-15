@@ -21,6 +21,19 @@ def lease_seconds(lease_ms):
     return lease_ms/1000
 
 
+def candidate_types(description):
+    """Só tipos (host/srflx/relay/mdns) para diagnóstico; nunca IP, porta ou credencial."""
+    counts = {}
+    for line in (getattr(description, 'sdp', '') or '').splitlines():
+        if line.startswith('a=candidate:'):
+            parts = line.split()
+            kind = parts[7] if len(parts) > 7 and parts[6] == 'typ' else '?'
+            if kind == 'host' and parts[4].endswith('.local'):
+                kind = 'mdns'
+            counts[kind] = counts.get(kind, 0) + 1
+    return counts
+
+
 class PeerLease:
     """Negotiation never authorizes media; first renew starts the short lease."""
     def __init__(self,*,clock=time.monotonic):
@@ -152,10 +165,12 @@ class ExistingVideoSource:
 
 class SpectatorHub:
     """Separate peers and sources; bounded fanout, short lease, CPU kill switch."""
-    def __init__(self, *, cap=1, cpu=None, clock=time.monotonic):
+    def __init__(self, *, cap=1, cpu=None, clock=time.monotonic, ice_servers=None):
         if type(cap) is not int or not 1 <= cap <= 50:
             raise ValueError('Invalid spectator cap')
         self.cap, self.cpu, self.clock = cap, cpu, clock
+        # Servidores STUN/TURN estáticos já configurados (cfg.ice_servers); nunca dinâmicos.
+        self.ice_servers = list(ice_servers or [])
         self.peers, self.sources = {}, {}
         self._lock = asyncio.Lock()
 
@@ -176,7 +191,7 @@ class SpectatorHub:
         if type(source) is ExistingVideoSource and (source.session != binding[1] or source.generation != binding[2]):
             log.warning('espectador_negado etapa=admissao motivo=geracao_divergente')
             raise PermissionError('Spectator generation changed')
-        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+        from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
         from aiortc.mediastreams import MediaStreamError
         from .webrtc import guard_track, guard_transport
         from .dtls_compat import ensure_dtls12
@@ -207,7 +222,9 @@ class SpectatorHub:
                         entry['frames'].close()
                 entry['task'] = asyncio.create_task(produce())
             queue = entry['frames'].subscribe()
-            pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=[
+                RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential'))
+                for s in self.ice_servers if isinstance(s, dict) and s.get('urls')]))
             lease = PeerLease(clock=self.clock)
             def live():
                 return (lease.valid() and allowed() and self.healthy() and source.allowed()
@@ -241,8 +258,13 @@ class SpectatorHub:
         def incoming(track):
             track.stop()
             asyncio.create_task(self.close(binding, record))
+        @pc.on('iceconnectionstatechange')
+        async def ice_changed():
+            log.info('espectador_ice estado=%s coleta=%s locais=%s', pc.iceConnectionState,
+                     pc.iceGatheringState, candidate_types(pc.localDescription))
         @pc.on('connectionstatechange')
         async def state_changed():
+            log.info('espectador_conexao estado=%s ice=%s', pc.connectionState, pc.iceConnectionState)
             if pc.connectionState in ('failed', 'closed', 'disconnected'):
                 await self.close(binding, record)
         async def watch():
@@ -267,7 +289,8 @@ class SpectatorHub:
             if not live():
                 raise PermissionError('Spectator revoked during negotiation')
             record['answer_ready']=True
-            log.info('espectador_resposta_pronta ativos=%s', len(self.peers))
+            log.info('espectador_resposta_pronta ativos=%s stun_turn=%s locais=%s remotos=%s', len(self.peers),
+                     len(self.ice_servers), candidate_types(pc.localDescription), candidate_types(pc.remoteDescription))
             return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}
         except BaseException:
             await self.close(binding, record)
@@ -278,8 +301,10 @@ class SpectatorHub:
         if record is None or (expected is not None and record is not expected):
             return
         self.peers.pop(binding)
-        log.info('espectador_peer_encerrado ativos=%s lease_valida=%s cpu_ok=%s',
-                 len(self.peers), record['lease'].valid(), self.healthy())
+        pc = record['pc']
+        log.info('espectador_peer_encerrado ativos=%s lease_valida=%s cpu_ok=%s conexao=%s ice=%s',
+                 len(self.peers), record['lease'].valid(), self.healthy(),
+                 pc.connectionState, pc.iceConnectionState)
         record['track'].stop()
         entry = self.sources[record['source']]
         entry['frames'].unsubscribe(record['queue'])

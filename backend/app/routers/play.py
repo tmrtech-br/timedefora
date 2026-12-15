@@ -511,7 +511,9 @@ def spectator_token(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response
     try:
         with tx() as conn:
             token, grant = spectator_authority.issue(conn, p.user_id, rid, body.attempt_id)
-        return {'token': token, 'expires_at': grant['expires_at'].isoformat()}
+        # Só os servidores estáticos já configurados (mesmos do agente); nada dinâmico/TURN novo.
+        return {'token': token, 'expires_at': grant['expires_at'].isoformat(),
+                'ice_servers': settings.webrtc_ice_servers}
     except spectators.Denied:
         raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
 
