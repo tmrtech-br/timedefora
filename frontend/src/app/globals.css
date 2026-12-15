@@ -231,6 +231,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .installed-pending li span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .installed-pending li .btn { flex-shrink: 0; }
 .installed-pending.scroll { max-height: 220px; overflow-y: auto; padding-right: 4px; }
+/* No celular o botão desce para baixo do texto: o vão maior mostra a qual jogo ele pertence. */
+@media (max-width: 620px) { .installed-pending { gap: 16px; } }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .04); font-weight: 500; }
 .btn:hover:not(:disabled) { border-color: #6d5aa8; }
 .btn.primary { border: 0; background: linear-gradient(90deg, #9b2ff0, #c13eff); color: #fff; font-weight: 600; box-shadow: 0 0 14px rgba(190, 60, 255, .35); }

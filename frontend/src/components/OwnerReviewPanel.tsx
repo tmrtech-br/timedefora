@@ -387,7 +387,7 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   const pendingWindows = !!r?.pending_windows.length;
   const det = r?.detections;
   const detectionsApproved = (r?.publication_games?.offered_count ?? 0) > 0;
-  const blocker = r && !r.is_published ? r.publication_games?.blocker : undefined;
+  const blocker = phase === 'publish' && r?.approved_at && !r.is_published ? r.publication_games?.blocker : undefined;
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
   const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed;

@@ -608,6 +608,7 @@ def test_blocked_history_is_listed_only_without_a_current_link(inventory):
 def test_blocked_by_recognition_waiting_approval(inventory, owner, expected):
     db, ns = inventory
     only_approved(db)
+    db.execute('update consoles set is_published=false')
     db.execute("update game_launch_scripts set detection_approved_at=null, detection_submitted_at='sent'")
     message = ns['game_offerings'].publication_games(db, 'c', owner=owner)['blocker']
     assert expected in message and 'sem reconhecimento' not in message
@@ -655,3 +656,15 @@ def test_no_blocker_when_publishable_or_simulated_house_console(inventory):
     db.execute('delete from console_game_assignments')
     db.execute("update console_connection_configs set method='simulated'")
     assert 'blocker' not in ns['game_offerings'].publication_games(db, 'c')
+
+
+def test_blocker_is_built_only_for_unpublished_console_that_asks(inventory):
+    db, ns = inventory
+    db.execute('delete from game_launch_scripts')
+    report = ns['game_offerings'].publication_games
+    assert 'blocker' not in report(db, 'c')   # publicado
+    db.execute('update consoles set is_published=false')
+    assert 'blocker' not in report(db, 'c', explain=False)
+    db.queries.clear()
+    blocked(db, ns)
+    assert sum('a.ends_at>%s in_period' in query for query in db.queries) == 1

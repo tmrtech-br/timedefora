@@ -72,7 +72,7 @@ def inventory_sql(console, game) -> str:
               and script.title_id=any(snap.codes)))"""
 
 
-def publication_games(conn, console_id, *, owner=False) -> dict:
+def publication_games(conn, console_id, *, owner=False, explain=True) -> dict:
     rows = conn.execute(f'''select distinct g.id game_id, g.title, {recognized_sql()} offered
         from console_game_assignments a join games g on g.id=a.game_id
         where a.console_id=%s and a.status='active' and a.ends_at>%s
@@ -80,11 +80,12 @@ def publication_games(conn, console_id, *, owner=False) -> dict:
                         (console_id, timeutil.now())).fetchall()
     report = {'offered_count': sum(bool(r['offered']) for r in rows),
               'excluded_games': [{'game_id': str(r['game_id']), 'title': r['title']} for r in rows if not r['offered']]}
-    if not report['offered_count']:
-        console = conn.execute('''select c.owner_user_id, cfg.method from consoles c
+    if explain and not report['offered_count']:
+        console = conn.execute('''select c.owner_user_id, c.is_published, cfg.method from consoles c
             left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,)).fetchone()
         # Console simulado da casa publica sem jogo reconhecido: não há bloqueio a explicar.
-        if console and (console['method'] != 'simulated' or console['owner_user_id']):
+        # Publicado não mostra o motivo: não gasta as consultas.
+        if console and not console['is_published'] and (console['method'] != 'simulated' or console['owner_user_id']):
             report['blocker'] = publication_blocker(conn, console_id, owner=owner)
     return report
 
@@ -114,7 +115,7 @@ def require_publishable(conn, console_id, *, owner=False) -> None:
     cfg = conn.execute('select method from console_connection_configs where console_id=%s', (console_id,)).fetchone()
     if cfg and cfg['method'] == 'simulated':
         return
-    if not publication_games(conn, console_id)['offered_count']:
+    if not publication_games(conn, console_id, explain=False)['offered_count']:
         raise conflict('no_recognized_games', publication_blocker(conn, console_id, owner=owner))
 
 
