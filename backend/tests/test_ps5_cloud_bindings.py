@@ -819,11 +819,13 @@ def test_card356_new_console_unified_save_publishes_without_reasking_and_standal
     from datetime import timedelta
     from app.core import timeutil
     from app.core.db import insert
-    from app.services import cloud_suspension
+    from app.services import cloud_suspension, psapp_flow
 
     w = link_world
     aid, agid = w['account']['id'], w['agent']['id']
     activate(w)
+    monkeypatch.setattr(psapp_flow, '_send', lambda *_a, **_k: {'result': 'success', 'codes': ['PPSA35601']})
+    monkeypatch.setattr(psapp_flow, '_transport', lambda *_a, **_k: ('https://agent.invalid', 'synthetic-token'))
     _mock_agent_cloud(monkeypatch, agid, {
         str(aid): [
             {'platform': 'PS5', 'duid': 'cloud-duid-356-unified', 'name': 'PS5-TDF-0001', 'cloud_ready': True},
@@ -862,7 +864,7 @@ def test_card356_new_console_unified_save_publishes_without_reasking_and_standal
             insert(conn, 'psapp_inventory_snapshots', {
                 'console_id': cid, 'psn_account_id': aid, 'selection_id': selection_id,
                 'selection_revision': sel['revision'], 'link_revision': link['revision'],
-                'result': 'success', 'codes': ['PPSA35601'], 'captured_at': now,
+                'result': 'success', 'codes': ['PPSA35601'],
             })
 
     # --- Fluxo 1: console novo com salvamento unificado (passo único) ---
