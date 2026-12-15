@@ -36,7 +36,8 @@ def db():
             create temp table psapp_links (psn_account_id text, confirmed_account_id text,
                 state text, cleanup_pending bool, revision int);
             create temp table game_launch_scripts (console_id text, game_id text, title_id text,
-                detection_approved_at timestamptz, detection_submitted_at timestamptz);
+                detection_approved_at timestamptz, detection_submitted_at timestamptz,
+                detected_at timestamptz);
             create temp table psapp_inventory_snapshots (id text, console_id text, psn_account_id text,
                 selection_id text, selection_revision int, link_revision int,
                 result text, captured_at timestamptz, codes text[]);
@@ -50,7 +51,7 @@ def db():
             insert into ps5_console_selections values ('s','a',null,'c','physical',null,1);
             insert into psn_accounts values ('a','12345','linked',null);
             insert into psapp_links values ('a','12345','active',false,1);
-            insert into game_launch_scripts values ('c','g','PPSA12345',now(),null);
+            insert into game_launch_scripts values ('c','g','PPSA12345',now(),null,now());
             insert into psapp_inventory_snapshots values
                 ('snap','c','a','s',1,1,'success',clock_timestamp(),array['PPSA12345']);
             insert into games values ('g','Jogo sintético','published',null);
@@ -62,6 +63,16 @@ def db():
 
 def encoded(number):
     return base64.b64encode(number.to_bytes(8, 'little')).decode()
+
+
+def test_detection_indicator_requires_observation_in_postgres(db):
+    assert service.publication_games(db, 'c', explain=False)['detection'] == {
+        'total_count': 1, 'recognized_count': 1,
+    }
+    db.execute('update game_launch_scripts set detected_at=null')
+    assert service.publication_games(db, 'c', explain=False)['detection'] == {
+        'total_count': 1, 'recognized_count': 0,
+    }
 
 
 @pytest.mark.parametrize('owner', [False, True])

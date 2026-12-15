@@ -18,6 +18,16 @@ from remoteplay.psn.accounts import PsnAccountStore
 TITLE, DUID = 'PPSA12345', 'console-ficticio-123456'
 
 
+def test_card355_missing_binding_reports_reason_without_sending(rig):
+    messages = []
+    result = rig.launcher(duid='').open(TITLE, reservation_id='test', authorized=lambda: True,
+                                      observe=lambda: None, progress=messages.append)
+    assert result is None
+    assert not rig.calls
+    assert len(messages) == 1
+    assert 'sem vínculo confirmado' in messages[0]
+
+
 class Protector:
     def encrypt(self, value):
         return value
@@ -657,6 +667,21 @@ def test_runtime_prepares_and_recognizes_via_cloud(rig, runtime_rig, detect):
     assert len(posts(rig)) == 1
     if detect:
         assert r.job.data['screenshot'] == 'fake-evidence'
+
+
+def test_card355_failed_screen_fallback_explains_missing_cloud_binding(rig, runtime_rig, monkeypatch):
+    from consoleagent.runtime import Fail
+    r = runtime_rig
+    r.target.ps5_cloud_duid = ''
+    monkeypatch.setattr(r.runtime, '_cloud_launcher', lambda *args: rig.launcher(duid=''))
+    monkeypatch.setattr(r.runtime, 'ensure_pad', lambda: object())
+    def refused(*args, **kwargs):
+        raise r.flow.PS5FlowError('Não foi possível confirmar a tela inicial de Jogos.')
+    monkeypatch.setattr(r.flow, 'open_game', refused)
+    with pytest.raises(Fail, match='vincule este PS5 no PlayStation App'):
+        r.runtime._standard_open(r.target, r.job, r.game, 'Jogo fictício')
+    assert r.job.data['cloud_binding_missing'] is True
+    assert not posts(rig)
 
 
 def test_disabled_runtime_uses_original_flow_only(runtime_rig, monkeypatch):

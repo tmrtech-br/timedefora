@@ -374,12 +374,13 @@ function parseGameCodeInput(raw: string): { code: string; warning?: string } {
   return { code: upper.replace(/[^A-Z0-9_]/g, '').slice(0, 12) };
 }
 
-function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, onJobFinish, onSaved, onAdvanced }: {
+export function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, onJobFinish, onSaved, onAdvanced }: {
   base: string; game: GameScript; agentReady: boolean; account: string | null;
   jobLocked: boolean; onJobStart: () => void; onJobFinish: () => void;
   onSaved: () => Promise<void>; onAdvanced?: () => void;
 }) {
   const staff = base.startsWith('/admin');
+  const detected = Boolean(game.title_id && game.detected_at);
   const [job, setJob] = useState<{ kind: 'detect' | 'test'; result: AgentResult; started: number; log: { at: string; text: string }[] }>();
   const [code, setCode] = useState(game.title_id ?? '');
   const [codeWarning, setCodeWarning] = useState<string>();
@@ -435,22 +436,24 @@ function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, o
   const saveTitle = (g: Seen, fromDetection: boolean) => run(async () => {
     await put(`${base}/launch-scripts/${game.game_id}/title`, { title_id: g.title_id, title_name: g.title_name, from_detection: fromDetection });
     setJob(undefined); await onSaved();
-  }, 'Jogo reconhecido. As próximas preparações abrem e confirmam este jogo automaticamente.');
+  }, fromDetection ? 'Jogo reconhecido. As próximas preparações abrem e confirmam este jogo automaticamente.'
+    : 'Código salvo. Reconheça o jogo no console para confirmar a detecção.');
 
   return <div className="card stack launch-opening">
     <div className="spread"><strong>{game.title}</strong>
       <div className="row" style={{ gap: 6 }}>
-        {game.title_id ? <StatusPill status="ok" map={{ ok: `Reconhecido · ${game.title_id}` }} tone="green" />
+        {detected ? <StatusPill status="ok" map={{ ok: `Reconhecido · ${game.title_id}` }} tone="green" />
+          : game.title_id ? <StatusPill status="pending" map={{ pending: `Código cadastrado · ${game.title_id} · falta detectar` }} />
           : game.steps.length ? <StatusPill status="s" map={{ s: `Roteiro · ${game.steps.length} passos` }} tone="amber" />
           : <StatusPill status="missing" map={{ missing: 'Não reconhecido' }} tone="red" />}
-        {game.title_id && (game.detection_approved_at ? <StatusPill status="a" map={{ a: 'Aprovado pela equipe' }} tone="green" />
+        {detected && (game.detection_approved_at ? <StatusPill status="a" map={{ a: 'Aprovado pela equipe' }} tone="green" />
           : game.detection_submitted_at ? <StatusPill status="w" map={{ w: 'Aguardando a equipe' }} tone="amber" />
           : <StatusPill status="n" map={{ n: 'Não enviado à equipe' }} tone="purple" />)}
       </div></div>
     {msg}
     {game.detection_notes && !game.detection_approved_at && <div className="owner-review-notes">
       <span className="owner-review-notes-label">Equipe recusou o reconhecimento</span><p>{game.detection_notes}</p></div>}
-    {staff && game.title_id && !game.detection_approved_at && <div className="launch-review stack">
+    {staff && detected && !game.detection_approved_at && <div className="launch-review stack">
       <b className="small">{game.detection_submitted_at ? 'O proprietário enviou este reconhecimento. Confira o print e aprove.' : 'Reconhecimento ainda não enviado pelo proprietário.'}</b>
       {rejecting && <Field label="O que o proprietário precisa corrigir"><textarea maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>}
       <div className="row">
@@ -472,7 +475,7 @@ function GameOpening({ base, game, agentReady, account, jobLocked, onJobStart, o
     {job && !running && !job.result.ok && <div className="alert error" role="alert"><div>{job.result.message}</div></div>}
     <div className="row">
       <button className="btn primary sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('detect')}>
-        {running && job?.kind === 'detect' ? 'Reconhecendo…' : game.title_id ? 'Reconhecer de novo' : 'Reconhecer jogo'}</button>
+        {running && job?.kind === 'detect' ? 'Reconhecendo…' : detected ? 'Reconhecer de novo' : 'Reconhecer jogo'}</button>
       {(game.title_id || game.steps.length > 0) && <button className="btn sm" disabled={busy || running || !agentReady || jobLocked} onClick={() => void start('test')}>
         {running && job?.kind === 'test' ? 'Testando…' : 'Testar abertura'}</button>}
       {job && <button className="btn sm" onClick={() => setOpen(true)}>{running ? 'Ver andamento' : 'Ver resumo'}</button>}

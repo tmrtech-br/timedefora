@@ -91,3 +91,31 @@ test('351: lista relê nomes pendentes e cancela o timer ao sair', () => {
     }
   }
 });
+
+test('354: atualizações do formulário não adiam a releitura dos nomes', () => {
+  const refs = [], effects = [], timers = [];
+  let refIndex = 0, effectIndex = 0, oldCalls = 0, latestCalls = 0;
+  const hooks = { ...react,
+    useRef: (v) => refs[refIndex++] ?? (refs[refIndex - 1] = { current: v }),
+    useEffect: (fn, deps) => {
+      const index = effectIndex++;
+      const previous = effects[index];
+      if (!previous || deps.some((v, i) => !Object.is(v, previous.deps[i]))) {
+        previous?.cleanup?.();
+        effects[index] = { deps, cleanup: fn() };
+      }
+    },
+  };
+  const { default: InstalledGames } = load('components/owner/InstalledGames.tsx', {
+    react: hooks, '@/components/admin/common': { useAction: () => ({ busy: false }) },
+  }, { window: { setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => assert.fail('A mudança do callback não deve cancelar a consulta pendente') } });
+  const inventory = { result: 'success', games: [], pending: [], metadata_pending: true };
+  InstalledGames({ inventory, consoleId: 'c', onRefreshed: () => oldCalls++ });
+  refIndex = effectIndex = 0;
+  InstalledGames({ inventory, consoleId: 'c', onRefreshed: () => latestCalls++ });
+  assert.equal(timers.length, 1);
+  timers[0]();
+  assert.equal(oldCalls, 0);
+  assert.equal(latestCalls, 1);
+});

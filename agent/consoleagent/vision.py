@@ -221,6 +221,14 @@ def _ps5_home_title_agrees(name: str, line: str) -> bool:
                 and re.findall(r'\d+', name_base) == re.findall(r'\d+', line_base))
     from difflib import SequenceMatcher
     short, long = sorted((name, line), key=len)
+    # Duas leituras do mesmo título curto podem divergir numa letra interna
+    # (captura #355: Fortnite / Foftnite). Só classifica a home; abas e toda
+    # a geometria continuam obrigatórias. ps5_title_matches não usa isto.
+    if (8 <= len(name) == len(line) <= 15 and name[:2] == line[:2]
+            and name[-2:] == line[-2:]
+            and sum(a != b for a, b in zip(name, line)) == 1
+            and all(a == b or a.isalpha() and b.isalpha() for a, b in zip(name, line))):
+        return True
     if len(short) < 16 or len(short) < .70 * len(long):
         return False
     name_numbers, line_numbers = re.findall(r'\d+', name), re.findall(r'\d+', line)

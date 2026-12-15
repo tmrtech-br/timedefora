@@ -213,6 +213,7 @@ class CloudLauncher:
         if not authorized():
             raise CloudLaunchError('unauthorized')
         if not self.duid:
+            progress('abertura cloud indisponível: PS5 sem vínculo confirmado; usando abertura pela tela')
             return None
         if not isinstance(self.duid, str) or not _ID.fullmatch(self.duid):
             raise CloudLaunchError('invalid_duid')

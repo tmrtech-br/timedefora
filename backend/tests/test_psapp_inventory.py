@@ -406,7 +406,7 @@ def test_card345_pending_unknown_resolves_name_and_cover_from_catalog(inventory_
     monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
 
     def fake_request(method, url, headers, data):
-        if '/BR/pt/99/PPSA77777' in url:
+        if url == 'https://store.playstation.com/store/api/chihiro/00_09_000/container/BR/pt/999/PPSA77777_00':
             return 200, {
                 'name': 'Astro Bot',
                 'images': [{'type': 1, 'url': 'https://image.api.playstation.com/astro-cover.jpg'}],
@@ -502,7 +502,7 @@ def test_card351_owner_listing_resolves_in_background_with_limits_and_cache(owne
     expected_locales = title_catalog.SONY_STORE_LOCALES[:1] if found else title_catalog.SONY_STORE_LOCALES
     assert len(external_calls) == len(expected_locales)
     for (url, timeout), (region, lang) in zip(external_calls, expected_locales):
-        assert f'/{region}/{lang}/99/PPSA77777' in url
+        assert url == f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/999/PPSA77777_00'
         assert 0 < timeout <= title_catalog.CODE_LOOKUP_TIMEOUT
     assert all(b[1] <= a[1] for a, b in zip(external_calls, external_calls[1:]))
     hit, cached = title_catalog.get_cached_title_by_code('PPSA77777')

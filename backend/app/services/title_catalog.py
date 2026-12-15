@@ -1082,17 +1082,25 @@ def _parse_sony_store_container(body: object, code: str) -> dict | None:
         return None
     target = body
     name = _clean_store_name(body.get('name') or body.get('title_name'))
+    if body.get('top_category') == 'add_on':
+        return None
     if not name and isinstance(body.get('links'), list):
+        candidates = []
         for entry in body['links']:
             if not isinstance(entry, dict):
                 continue
             cand_name = _clean_store_name(entry.get('name') or entry.get('title_name'))
             entry_id = str(entry.get('id') or '').upper()
+            category = entry.get('top_category')
+            if category not in (None, '', 'downloadable_game'):
+                continue
             if cand_name and re.search(rf'(?<![A-Z0-9]){re.escape(code)}(?![0-9])', entry_id):
-                target = entry
-                name = cand_name
-                if code in entry_id:
-                    break
+                # A Sony mistura jogo, edições e créditos no mesmo título.
+                # Prefere jogo explicitamente classificado e o nome mais curto,
+                # sem remover palavras nem inventar um nome fora da resposta.
+                candidates.append((category != 'downloadable_game', len(cand_name), entry_id, entry, cand_name))
+        if candidates:
+            _, _, _, target, name = min(candidates, key=lambda item: item[:3])
     if not name:
         return None
     cover_url, banner_url = _pick_store_images(target.get('images') or body.get('images'))
@@ -1130,7 +1138,7 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        url = f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/99/{code}'
+        url = f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/999/{code}_00'
         try:
             if request is not None:
                 status, body, _ = request('GET', url, {'Accept': 'application/json'}, None)
