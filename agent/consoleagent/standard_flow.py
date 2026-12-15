@@ -471,11 +471,33 @@ def close_ps5_game(pad, app, target, screen, *, sleep=time.sleep, clock=time.mon
 
 def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
                      progress, max_tiles, launch_timeout, screen_timeout, settle, references,
-                     *, on_ps_prompt=None):
+                     *, on_ps_prompt=None, can_close_existing=None):
     from .vision import normalize, ps5_title_matches
     seen = []
     limit = max(1, min(15, max_tiles))
     steps = limit + MAX_APPS
+
+    def require_authorization():
+        if can_close_existing is None or not can_close_existing():
+            raise PS5FlowError(
+                'PS5: reconhecimento por código não autorizado. '
+                'É necessário Reconhecer jogo, sem sessão ativa, ativação ou reconexão.')
+
+    # A busca abre e fecha candidatos. Revalidar também a navegação e o PS
+    # impede continuar enviando comandos se uma sessão começar durante a busca.
+    original_pad = pad
+
+    class RecognitionPad:
+        def press(self, button, hold):
+            require_authorization()
+            original_pad.press(button, hold)
+
+    pad = RecognitionPad()
+    original_ps_prompt = on_ps_prompt
+    if original_ps_prompt is not None:
+        def on_ps_prompt():
+            require_authorization()
+            return original_ps_prompt()
 
     def anchor():
         focus = _ps5_home(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
@@ -505,6 +527,7 @@ def _ps5_detect_code(pad, app, expected, target, screen, frame_ok, sleep, clock,
         return p
 
     try:
+        require_authorization()
         before = empty_presence()
         if before.title_id or before.title_name:
             close_ps5_game(pad, app, before.title_name, screen, sleep=sleep, clock=clock, timeout=launch_timeout)
@@ -601,7 +624,7 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
     if detect and expected and app_presence_enabled:
         return _ps5_detect_code(pad, app_presence, expected, target, screen, frame_ok, sleep, clock,
                                 progress, max_tiles, launch_timeout, screen_timeout, settle, game_references,
-                                on_ps_prompt=on_ps_prompt)
+                                on_ps_prompt=on_ps_prompt, can_close_existing=can_close_existing)
 
     # detect também indica by_name no preparo de reservas. O fechamento novo
     # exige autorização explícita do reconhecimento administrativo sem jogador.
