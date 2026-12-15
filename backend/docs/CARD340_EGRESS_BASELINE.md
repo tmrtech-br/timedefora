@@ -12,6 +12,27 @@ Desativada por padrão (`DB_EGRESS_METRICS=false`). Para coleta autorizada, conf
 `DB_EGRESS_METRICS=true` no ambiente da API/workers e configurar o logger
 `locaplay.db_egress` em INFO com destino **local** e rotação. O launcher atual da API
 não configura esse logger: só mudar a variável não garante a captura dos registros.
+Exemplo mínimo para **processo isolado de teste**, executado a partir de backend
+com DATABASE_URL de teste já validada (não é comando de rollout):
+
+```python
+import logging
+import logging.handlers
+import uvicorn
+
+logger = logging.getLogger('locaplay.db_egress')
+logger.setLevel(logging.INFO)
+handler = logging.handlers.RotatingFileHandler(
+    'db-egress.log', maxBytes=10_000_000, backupCount=5, encoding='utf-8')
+handler.setFormatter(logging.Formatter('%(asctime)s %(message)s'))
+logger.addHandler(handler)
+logger.propagate = False
+uvicorn.run('app.main:app', host='127.0.0.1', port=18000)
+```
+
+Definir `DB_EGRESS_METRICS=true` antes de importar a aplicação. Ajustar retenção ao período
+do baseline e guardar todos os arquivos rotacionados necessários. Os coletores
+remotos não devem ser destinos desse logger.
 Fazer isso em ambiente isolado primeiro. Publicação, alteração do launcher e reinício
 de produção continuam sob responsabilidade/autorização do coordenador/owner.
 Este PR não modifica o launcher nem adiciona endpoint de métricas.
@@ -146,11 +167,16 @@ executemany, framing, escopos aninhados, overflow, deduplicação e dois pools;
 regressões afetadas de middleware/manutenção, worker, inventário e leases.
 Comando local (PYTHONPATH=backend, APP_ENV=test, DSN sentinela em loopback porta 1):
 `python -m pytest -q backend/unit_tests/test_card340_egress.py backend/unit_tests/test_slow_request_logging.py backend/unit_tests/test_maintenance_probe.py backend/unit_tests/test_profile_worker_c1.py backend/unit_tests/test_aud0030_worker.py backend/unit_tests/test_psapp_inventory_unit.py backend/unit_tests/test_operational_lease_transport.py`.
-Resultado: **100 passaram**. Os três testes de contrato do driver em
+Resultado após a revisão R1: **110 passaram**. O teste de reprodução demonstrou
+oito falhas antes da correção; os casos de erro em `_site`, `_results`, `rowcount`
+e contabilização agora preservam retorno/exceção original e avisam no máximo uma
+vez por processo, sem mensagem da exceção. O caminho desligado também é testado
+com getters de instrumentação que falhariam se fossem acessados.
+Os três testes de contrato do driver em
 `backend/tests/test_card340_egress_driver.py` usam PostgreSQL descartável protegido pelo
 conftest; execução pendente no CI, sem PostgreSQL local disponível nesta sessão.
-Microbenchmark sintético de 10.000 execuções em memória (psycopg 3.3.10): 1,563 µs
-por escopo desativado, 23,122 µs ativado, mesmas 10.000 execuções em ambos. A
+Microbenchmark sintético de 10.000 execuções em memória (psycopg 3.3.10): 1,774 µs
+por escopo desativado, 28,974 µs ativado, mesmas 10.000 execuções em ambos. A
 telemetria contou exatamente 10.000 calls e estimou 6.720.000 bytes de payload
 (21 linhas × 2 colunas × 16 bytes × 10.000). Isso não mede impacto de produção,
 rede nem redução de consultas. Evidência: `reports/card340_pr_a_local_validation.json`.

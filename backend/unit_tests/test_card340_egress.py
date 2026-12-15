@@ -20,6 +20,7 @@ def isolated(monkeypatch):
     monkeypatch.setattr(metrics, '_buckets', {})
     monkeypatch.setattr(metrics, '_window_started', metrics.time.monotonic())
     monkeypatch.setattr(metrics, 'WINDOW_SECONDS', 10_000)
+    monkeypatch.setattr(metrics, '_failure_logged', False)
 
 
 class Result:
@@ -204,6 +205,57 @@ def test_cursor_preserves_results_and_original_error(monkeypatch):
         cursor.execute('SECRET', ('SECRET',))
     assert totals().errors == 1
     assert 'SECRET' not in repr(metrics._buckets)
+
+
+@pytest.mark.parametrize('broken', ['_site', '_results', 'rowcount', '_observe_results'])
+@pytest.mark.parametrize('batch', [False, True])
+def test_private_api_or_accounting_failure_never_changes_success(monkeypatch, caplog, broken, batch):
+    class FragileCursor(metrics.EgressCursor):
+        def __getattribute__(self, name):
+            if name == broken:
+                raise RuntimeError('SECRET private API changed')
+            return super().__getattribute__(name)
+
+    cursor = object.__new__(FragileCursor)
+    def execute(self, *args, **kwargs):
+        self._results = [Result([[b'abc']])]
+        self._rowcount = 1
+        return 'original-success'
+    monkeypatch.setattr(psycopg.Cursor, 'execute', execute)
+    monkeypatch.setattr(psycopg.Cursor, 'executemany', execute)
+    if broken in ('_site', '_observe_results'):
+        monkeypatch.setattr(metrics, broken, lambda *a, **k: (_ for _ in ()).throw(RuntimeError('SECRET')))
+    with caplog.at_level('WARNING', logger='locaplay.db_egress'):
+        for _ in range(3):
+            assert (cursor.executemany('SECRET', [(1,)]) if batch else cursor.execute('SECRET')) == 'original-success'
+    assert len([r for r in caplog.records if r.name == 'locaplay.db_egress']) <= 1
+    assert 'SECRET' not in caplog.text
+
+
+def test_accounting_failure_never_replaces_original_driver_exception(monkeypatch):
+    cursor = object.__new__(metrics.EgressCursor)
+    original = psycopg.OperationalError('original')
+    monkeypatch.setattr(psycopg.Cursor, 'execute', lambda *a, **k: (_ for _ in ()).throw(original))
+    monkeypatch.setattr(metrics, '_observe_results', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('telemetry')))
+    with pytest.raises(psycopg.OperationalError) as caught:
+        cursor.execute('SECRET')
+    assert caught.value is original
+
+
+def test_disabled_cursor_never_accesses_accounting_or_private_state(monkeypatch):
+    monkeypatch.setattr(metrics.settings, 'db_egress_metrics', False)
+    monkeypatch.setattr(metrics, '_site', lambda: (_ for _ in ()).throw(AssertionError('site touched')))
+    class FragileCursor(metrics.EgressCursor):
+        def __getattribute__(self, name):
+            if name in ('_results', 'rowcount'):
+                raise AssertionError('private state touched')
+            return super().__getattribute__(name)
+    cursor = object.__new__(FragileCursor)
+    monkeypatch.setattr(psycopg.Cursor, 'execute', lambda *a, **k: 'execute-original')
+    monkeypatch.setattr(psycopg.Cursor, 'executemany', lambda *a, **k: 'batch-original')
+    assert cursor.execute('SECRET') == 'execute-original'
+    assert cursor.executemany('SECRET', [(1,)]) == 'batch-original'
+    assert metrics._buckets == {}
 
 
 def test_executemany_consumes_generator_once_and_counts_affected_rows(monkeypatch):

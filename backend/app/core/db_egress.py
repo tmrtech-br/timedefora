@@ -30,6 +30,8 @@ _lock = threading.Lock()
 _buckets = {}
 _window_started = time.monotonic()
 _window_id = 0
+_failure_logged = False
+_failure_lock = threading.Lock()
 
 
 def enabled():
@@ -151,24 +153,57 @@ def _observe_results(results, *, calls=1, cycles=1, error=False, site=None, affe
     _record(counters, site)
 
 
+def _measurement_failure_once():
+    global _failure_logged
+    try:
+        with _failure_lock:
+            if _failure_logged:
+                return
+            _failure_logged = True
+        log.warning('db_egress measurement unavailable; some counters omitted')
+    except Exception:
+        pass
+
+
+def _safe_site():
+    try:
+        return _site()
+    except Exception:
+        _measurement_failure_once()
+        return '<measurement>'
+
+
+def _safe_cursor_observation(cursor, *, site, calls=1, error=False, batch=False, returning=False):
+    try:
+        _observe_results(() if error else cursor._results, calls=calls, error=error, site=site,
+                         affected=cursor.rowcount if batch and not returning and not error else None)
+    except Exception:
+        _measurement_failure_once()
+        try:
+            _record(Counters(calls=calls, command_cycles=1, errors=int(error), measurement_errors=1),
+                    '<measurement>')
+        except Exception:
+            pass
+
+
 class EgressCursor(psycopg.Cursor):
     def execute(self, query, params=None, *, prepare=None, binary=None):
         if not enabled():
             return super().execute(query, params, prepare=prepare, binary=binary)
-        site = _site()
+        site = _safe_site()
         try:
             result = super().execute(query, params, prepare=prepare, binary=binary)
         except Exception:
-            _observe_results((), error=True, site=site)
+            _safe_cursor_observation(self, error=True, site=site)
             raise
         # _results includes all already-received sets, including unfetched rows.
-        _observe_results(self._results, site=site)
+        _safe_cursor_observation(self, site=site)
         return result
 
     def executemany(self, query, params_seq, *, returning=False):
         if not enabled():
             return super().executemany(query, params_seq, returning=returning)
-        site = _site()
+        site = _safe_site()
         submitted = 0
 
         def parameters():
@@ -180,10 +215,9 @@ class EgressCursor(psycopg.Cursor):
         try:
             result = super().executemany(query, parameters(), returning=returning)
         except Exception:
-            _observe_results((), calls=submitted, cycles=1, error=True, site=site)
+            _safe_cursor_observation(self, calls=submitted, error=True, site=site, batch=True)
             raise
-        _observe_results(self._results, calls=submitted, cycles=1, site=site,
-                         affected=self.rowcount if not returning else None)
+        _safe_cursor_observation(self, calls=submitted, site=site, batch=True, returning=returning)
         return result
 
 
