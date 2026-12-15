@@ -807,3 +807,276 @@ def test_card346_r1_active_suspension_blocks_owner_unified_replace_and_remove(li
     with tx() as conn:
         owner_after = one(conn, 'select owner_pending, owner_ps5_cloud_binding_id from consoles where id=%s', (cid,))
         assert owner_after == owner_before
+
+
+def test_card356_new_console_unified_save_publishes_without_reasking_and_standalone_preserves_validation(link_world, monkeypatch):
+    """Card #356:
+    1) Console PS5 recriado do zero nasce com cloud_binding.psapp_ready=False; consultando Remote Play + Cloud
+       e salvando no PUT unificado, o vínculo Cloud fica ativo e publicar NÃO pede vínculo de novo.
+    2) Se o vínculo Cloud realmente faltou após validar os testes, publicar bloqueia com ps5_cloud_binding_required,
+       e confirmar via PUT /ps5-cloud-binding libera a publicação SEM apagar validated_at.
+    """
+    from datetime import timedelta
+    from app.core import timeutil
+    from app.core.db import insert
+    from app.services import cloud_suspension, psapp_flow
+
+    w = link_world
+    aid, agid = w['account']['id'], w['agent']['id']
+    activate(w)
+    monkeypatch.setattr(psapp_flow, '_send', lambda *_a, **_k: {'result': 'success', 'codes': ['PPSA35601']})
+    monkeypatch.setattr(psapp_flow, '_transport', lambda *_a, **_k: ('https://agent.invalid', 'synthetic-token'))
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [
+            {'platform': 'PS5', 'duid': 'cloud-duid-356-unified', 'name': 'PS5-TDF-0001', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'cloud-duid-356-late', 'name': 'PS5-TDF-0002', 'cloud_ready': True},
+        ],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'e5' * 32, 'PS5-TDF-0001')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+    with tx() as conn:
+        for key in ('ps5_psn_enabled', 'psapp_link_enabled'):
+            conn.execute("insert into global_settings(key,value) values (%s,%s) "
+                         "on conflict (key) do update set value=excluded.value", (key, Jsonb(True)))
+        game = one(conn, "select id from games where status='published' and deleted_at is null limit 1")
+
+    api, admin_user = admin_api('card356_publish_admin')
+
+    def _make_publishable_except_cloud(cid, selection_id):
+        now = timeutil.now()
+        with tx() as conn:
+            conn.execute('''update console_connection_configs
+                            set connection_status='online', video_validated_at=%s, audio_validated_at=%s,
+                                control_validated_at=%s, heartbeat_validated_at=%s, validated_at=%s, validated_by=%s
+                            where console_id=%s''',
+                         (now, now, now, now, now, admin_user['id'], cid))
+            conn.execute("update consoles set status='online' where id=%s", (cid,))
+            insert(conn, 'console_game_assignments', {
+                'console_id': cid, 'game_id': game['id'], 'status': 'active',
+                'starts_at': now - timedelta(hours=1), 'ends_at': now + timedelta(days=2),
+            })
+            insert(conn, 'game_launch_scripts', {
+                'console_id': cid, 'game_id': game['id'], 'title_id': 'PPSA35601',
+                'title_name': 'Jogo 356', 'detection_approved_at': now, 'detection_approved_by': admin_user['id'],
+            })
+            sel = one(conn, 'select revision from ps5_console_selections where id=%s', (selection_id,))
+            link = one(conn, 'select revision from psapp_links where psn_account_id=%s', (aid,))
+            insert(conn, 'psapp_inventory_snapshots', {
+                'console_id': cid, 'psn_account_id': aid, 'selection_id': selection_id,
+                'selection_revision': sel['revision'], 'link_revision': link['revision'],
+                'result': 'success', 'codes': ['PPSA35601'],
+            })
+
+    # --- Fluxo 1: console novo com salvamento unificado (passo único) ---
+    c1 = api.post('/admin/consoles', json={
+        'code': 'PS5-356-UNI', 'name': 'PS5-TDF-0001', 'platform_code': 'PS5',
+    }).json()
+    cid1 = c1['id']
+    initial = api.get(f'/admin/consoles/{cid1}').json()
+    assert initial['cloud_binding']['psapp_ready'] is False
+
+    rp1 = api.post(f'/admin/consoles/{cid1}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    cld1 = api.post(f'/admin/consoles/{cid1}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    rp_opt1 = rp1['options'][0]['option_id']
+    cld_opt1 = next(o['option_id'] for o in cld1['options'] if o['name'] == 'PS5-TDF-0001')
+
+    saved1 = api.put(f'/admin/consoles/{cid1}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt1, 'ps5_cloud_option_id': cld_opt1, 'ps5_cloud_confirmed': True,
+    })
+    assert saved1.status_code == 200, saved1.text
+    detail1 = saved1.json()
+    assert detail1['cloud_binding']['status'] == 'active'
+    assert detail1['cloud_binding']['display_name'] == 'PS5-TDF-0001'
+
+    _make_publishable_except_cloud(cid1, detail1['connection']['ps5_selection_id'])
+    pub1 = api.post(f'/admin/consoles/{cid1}/publish')
+    assert pub1.status_code == 200, pub1.text
+    assert pub1.json()['is_published'] is True
+
+    # --- Fluxo 2: se faltou vínculo Cloud de fato, publicar bloqueia e confirmar isolado preserva validated_at ---
+    _mock_remote_play_discovery(monkeypatch, 'f6' * 32, 'PS5-TDF-0002')
+    c2 = api.post('/admin/consoles', json={
+        'code': 'PS5-356-LATE', 'name': 'PS5-TDF-0002', 'platform_code': 'PS5',
+    }).json()
+    cid2 = c2['id']
+    rp2 = api.post(f'/admin/consoles/{cid2}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    saved2 = api.put(f'/admin/consoles/{cid2}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp2['options'][0]['option_id'],
+    })
+    assert saved2.status_code == 200, saved2.text
+    detail2 = saved2.json()
+    assert detail2['cloud_binding']['status'] == 'missing'
+
+    _make_publishable_except_cloud(cid2, detail2['connection']['ps5_selection_id'])
+    blocked = api.post(f'/admin/consoles/{cid2}/publish')
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'ps5_cloud_binding_required'
+
+    cld2 = api.post(f'/admin/consoles/{cid2}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    cld_opt2 = next(o['option_id'] for o in cld2['options'] if o['name'] == 'PS5-TDF-0002')
+    bound2 = api.put(f'/admin/consoles/{cid2}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'agent_id': str(agid), 'option_id': cld_opt2, 'confirmed': True,
+    })
+    assert bound2.status_code == 200, bound2.text
+    assert bound2.json()['status'] == 'active'
+
+    # Publicação funciona imediatamente sem refazer testes.
+    pub2 = api.post(f'/admin/consoles/{cid2}/publish')
+    assert pub2.status_code == 200, pub2.text
+    assert pub2.json()['is_published'] is True
+
+
+def test_card356_cloud_options_without_active_psapp_returns_409_and_does_not_call_agent(link_world, monkeypatch):
+    """Negativo: console novo ou conta sem PS App ativo falha em ps5-cloud-options com 409 psapp_link_required, sem chamar agente."""
+    from app.services import ps5_cloud_discovery
+
+    w = link_world
+    aid, agid = w['account']['id'], w['agent']['id']
+    agent_calls = []
+    monkeypatch.setattr(ps5_cloud_discovery, '_agent_request', lambda *a, **k: agent_calls.append((a, k)))
+
+    api, _ = admin_api('card356_no_psapp_admin')
+    created = api.post('/admin/consoles', json={
+        'code': 'PS5-356-NOPSAPP', 'name': 'PS5 Sem PSApp', 'platform_code': 'PS5',
+    }).json()
+    cid = created['id']
+
+    # 1) Conta PSN vinculada, mas sem nenhum psapp_links -> 409 psapp_link_required, 0 chamadas ao agente.
+    r1 = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)})
+    assert r1.status_code == 409
+    assert r1.json()['code'] == 'psapp_link_required'
+    assert agent_calls == []
+
+    # 2) Conta PSN com psapp_links revogado -> continua 409 psapp_link_required, 0 chamadas ao agente.
+    activate(w)
+    with tx() as conn:
+        conn.execute("update psapp_links set state='revoked', vault_ref=null, revoked_at=clock_timestamp(), revision=revision+1 where psn_account_id=%s", (aid,))
+    r2 = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)})
+    assert r2.status_code == 409
+    assert r2.json()['code'] == 'psapp_link_required'
+    assert agent_calls == []
+
+
+def test_card356_apply_approved_cloud_binding_only_if_changed_preserves_validation_and_isolates_context(link_world, monkeypatch):
+    """Card #356: caminho only_if_changed promove vínculo Cloud aprovado preservando validated_at,
+    e apply_approved_cloud_binding nunca vincula proposta não aprovada nem console/conta diferente."""
+    from app.core import timeutil
+    from app.services import cloud_suspension, connection_config, ps5_selection, psapp_flow
+
+    w = link_world
+    owner_user = make_user('card356_oic_owner', roles=('client',))
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    validated_at = timeutil.now()
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+        conn.execute('''update consoles
+                        set owner_user_id=%s, owner_onboarding_agent_id=%s,
+                            owner_requested_psn_account_id=%s, owner_approved_at=%s, owner_review_status='approved'
+                        where id=%s''',
+                     (owner_user['id'], agid, aid, validated_at, cid))
+    activate(w)
+    monkeypatch.setattr(psapp_flow, '_send', lambda *_a, **_k: {'result': 'success', 'codes': []})
+    monkeypatch.setattr(psapp_flow, '_transport', lambda *_a, **_k: ('https://agent.invalid', 'synthetic-token'))
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-356-oic', 'name': 'PS5 OIC', 'cloud_ready': True}],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'd7' * 32, 'PS5 OIC')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+
+    owner_client = login(owner_user)
+    terms = owner_client.get('/owner/program-terms').json()
+    assert owner_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+
+    # Configura conexão já aplicada e validada no console, sem vínculo Cloud ativo ainda.
+    with tx() as conn:
+        sel = ps5_selection.persist_resolved_selection('d7' * 32, cid, aid, display_name='PS5 OIC',
+                                                       destination='configuration', conn=conn)
+        conn.execute('''update console_connection_configs
+                        set method='remote_play_native', network_route='internet_psn',
+                            agent_id=%s, psn_account_id=%s, ps5_selection_id=%s,
+                            resolution='720p', fps=30, codec='h264', bitrate_kbps=6000,
+                            standby_after_session=true, keep_awake_minutes=15,
+                            connection_status='online',
+                            video_validated_at=%s, audio_validated_at=%s,
+                            control_validated_at=%s, heartbeat_validated_at=%s,
+                            validated_at=%s, validated_by=%s
+                        where console_id=%s''',
+                     (agid, aid, sel['selection_id'], validated_at, validated_at, validated_at,
+                      validated_at, validated_at, owner_user['id'], cid))
+
+    # Proprietário propõe vínculo Cloud (approved_at=NULL).
+    cld = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    opt_id = cld['options'][0]['option_id']
+    assert owner_client.put(f'/owner/consoles/{cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': opt_id, 'confirmed': True,
+    }).status_code == 200
+
+    # 1) Proposta ainda NÃO aprovada -> apply_approved_cloud_binding NÃO promove.
+    with tx() as conn:
+        ps5_cloud.apply_approved_cloud_binding(conn, cid)
+        cfg_unapproved = one(conn, 'select ps5_cloud_binding_id from console_connection_configs where console_id=%s', (cid,))
+        assert cfg_unapproved['ps5_cloud_binding_id'] is None
+
+    # 2) Aprova o vínculo (sem promover ainda na config, simulando estado approved_pending_apply)
+    # e cria outro console na mesma base para testar isolamento entre consoles.
+    admin_client, admin_user = admin_api('card356_oic_admin')
+    other_console = admin_client.post('/admin/consoles', json={
+        'code': 'PS5-356-ISO', 'name': 'PS5 Outro Console', 'platform_code': 'PS5',
+    }).json()
+    other_cid = other_console['id']
+    with tx() as conn:
+        binding_id = one(conn, 'select owner_ps5_cloud_binding_id from consoles where id=%s', (cid,))['owner_ps5_cloud_binding_id']
+        conn.execute('update ps5_cloud_bindings set approved_by=%s, approved_at=clock_timestamp() where id=%s',
+                     (admin_user['id'], binding_id))
+        conn.execute("update consoles set owner_review_status='approved', owner_pending='{}'::jsonb where id=%s", (cid,))
+        # Isolamento entre consoles: aplicar em outro console não vincula nada nele.
+        ps5_cloud.apply_approved_cloud_binding(conn, other_cid)
+        other_cfg = one(conn, 'select ps5_cloud_binding_id from console_connection_configs where console_id=%s', (other_cid,))
+        assert other_cfg['ps5_cloud_binding_id'] is None
+        cfg_before = one(conn, 'select * from console_connection_configs where console_id=%s', (cid,))
+        assert cfg_before['ps5_cloud_binding_id'] is None
+        assert cfg_before['validated_at'] is not None
+
+    # 3) Caminho real only_if_changed=True em apply_connection promove vínculo Cloud aprovado preservando validated_at.
+    principal = SimpleNamespace(user_id=owner_user['id'])
+    payload_data = {k: cfg_before[k] for k in connection_config.ConnectionIn.model_fields if k in cfg_before and k != 'reason'}
+    payload_data['expected_version'] = cfg_before['version']
+    body = connection_config.ConnectionIn(**payload_data)
+    res = connection_config.apply_connection(cid, body, principal, owner_user_id=owner_user['id'],
+                                             approved_proposal=None, only_if_changed=True)
+    assert res == {'ok': True, 'applied': False}
+
+    with tx() as conn:
+        cfg_after = one(conn, 'select ps5_cloud_binding_id, validated_at, version from console_connection_configs where console_id=%s', (cid,))
+        assert str(cfg_after['ps5_cloud_binding_id']) == str(binding_id)
+        assert cfg_after['validated_at'] == cfg_before['validated_at']
+        assert cfg_after['version'] == cfg_before['version']
+        assert ps5_cloud.cloud_binding_summary(conn, cid)['status'] == 'active'
+
+    # 4) Isolamento entre contas: console B tem vínculo Cloud aprovado na conta `aid`, mas cfg.psn_account_id ainda é NULL (outra conta) -> NÃO promove.
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-356-diffacc', 'name': 'PS5 Outra Conta', 'cloud_ready': True}],
+    })
+    with tx() as conn:
+        conn.execute('''update consoles
+                        set owner_user_id=%s, owner_onboarding_agent_id=%s,
+                            owner_requested_psn_account_id=%s, owner_approved_at=%s, owner_review_status='approved'
+                        where id=%s''',
+                     (owner_user['id'], agid, aid, validated_at, other_cid))
+    cld_other = owner_client.post(f'/owner/consoles/{other_cid}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    assert owner_client.put(f'/owner/consoles/{other_cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': cld_other['options'][0]['option_id'], 'confirmed': True,
+    }).status_code == 200
+    with tx() as conn:
+        other_bid = one(conn, 'select owner_ps5_cloud_binding_id from consoles where id=%s', (other_cid,))['owner_ps5_cloud_binding_id']
+        conn.execute('update ps5_cloud_bindings set approved_by=%s, approved_at=clock_timestamp() where id=%s',
+                     (admin_user['id'], other_bid))
+        # cfg.psn_account_id de other_cid é NULL (diferente de b.psn_account_id=aid) -> apply_approved_cloud_binding NÃO promove.
+        ps5_cloud.apply_approved_cloud_binding(conn, other_cid)
+        other_cfg_after = one(conn, 'select ps5_cloud_binding_id from console_connection_configs where console_id=%s', (other_cid,))
+        assert other_cfg_after['ps5_cloud_binding_id'] is None

@@ -239,8 +239,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   </ConsoleSection>;
 }
 
-export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publication = true }: {
-  c: AdminConsole; onChange: () => void; onDelete?: () => void; onboarding?: boolean; publication?: boolean;
+export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding = false, publication = true }: {
+  c: AdminConsole; onChange: () => void; onDelete?: () => void; onSelectTab?: (title: string) => void; onboarding?: boolean; publication?: boolean;
 }) {
   const { me } = useAuth();
   const features = useFeatures();
@@ -320,7 +320,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   const [optionId, selectOption, savedSelection] = useNativeSelection(selectionContext, String(c.connection.ps5_selection_id || ''), savedContext);
   const [cloudOptionId, setCloudOptionId] = useState('');
   const [cloudConfirmed, setCloudConfirmed] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [cloudFocusSeq, setCloudFocusSeq] = useState(0);
   useEffect(() => { setCloudOptionId(''); setCloudConfirmed(false); }, [selectionContext]);
+  const goToCloudBinding = () => {
+    onSelectTab?.('Método de conexão e transmissão');
+    setCloudFocusSeq((n) => n + 1);
+  };
   const hasUnsavedCloudContext = String(cfg.agent_id || '') !== String(c.connection.agent_id || c.owner_onboarding_agent_id || '')
     || String(cfg.psn_account_id || '') !== String(c.connection.psn_account_id || c.owner_requested_psn_account_id || '');
   const needsOption = enabled && c.platform_code === 'PS5' && m === 'remote_play_native' && cfg.network_route === 'internet_psn';
@@ -420,7 +426,14 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       {msg}
       {cloudBanner && (
         <Alert inline kind="warn">
-          <span><b>{cloudBanner.title}:</b> {cloudBanner.text}</span>
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>{cloudBanner.title}:</b> {cloudBanner.text}</span>
+            {!c.is_published && (
+              <button type="button" className="btn sm primary" onClick={goToCloudBinding}>
+                {cloudBanner.actionLabel || 'Confirmar vínculo Cloud agora'}
+              </button>
+            )}
+          </div>
         </Alert>
       )}
       <ConsoleSection group={group} title="Dados do console" summary="">
@@ -484,7 +497,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </>}
           {nativeForm && <NativeConnection platform={c.platform_code} consoleId={c.id} scope="admin" toggles={streamToggles}
             value={{ ...cfg, ps5_selection_id: savedSelection, ps5_display_name: c.connection.ps5_display_name }} set={set} accountId={String(cfg.psn_account_id || '')} optionId={optionId} onSelect={selectOption}
-            cloudSummary={c.cloud_binding} cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
+            cloudOptionId={cloudOptionId} onSelectCloud={setCloudOptionId} cloudConfirmed={cloudConfirmed} onConfirmCloud={setCloudConfirmed}
+            onDiscoveringChange={setDiscovering}
             accounts={psnAccounts?.filter(a => a.agent_id === cfg.agent_id && a.status === 'linked' && (a.owner_user_id ?? null) === (c.owner_user_id ?? null)) ?? []}
             lanPicker={<LanConsolePicker key={String(cfg.agent_id)} consoleId={c.id} agentId={String(cfg.agent_id || '')}
               address={String(cfg.internal_host || '')} label="IP / hostname LAN do console" help="Endereço do console na mesma rede do agente."
@@ -536,12 +550,13 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           </fieldset>
         </div>}
         <Field label="Motivo da alteração (registrado na auditoria)" help="Justificativa registrada junto às alterações de conexão."><input maxLength={500} value={String(cfg.reason || '')} onChange={(e) => set('reason', e.target.value)} /></Field>
-        <div className="row"><button className="btn primary" disabled={busy || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>Salvar configuração</button>
+        <div className="row"><button className="btn primary" disabled={busy || discovering || (m !== 'unconfigured' && m !== 'simulated' && !cfg.agent_id)} onClick={save}>{discovering ? 'Aguardando consulta PS5…' : 'Salvar configuração'}</button>
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>
         {c.platform_code === 'PS5' && m !== 'unconfigured' && m !== 'simulated' && (
           <Ps5CloudBinding
+            id="ps5-cloud-binding"
             consoleId={c.id}
             scope="admin"
             accountId={String(cfg.psn_account_id || '')}
@@ -550,6 +565,8 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             disabled={busy}
             requiresSavedConnection={hasUnsavedCloudContext}
             unifiedInForm={needsOption}
+            connectionSaved={savedMethod !== 'unconfigured'}
+            forceExpandKey={cloudFocusSeq}
             onChanged={onChange}
           />
         )}
@@ -731,6 +748,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
             {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
           <div className="row">
           <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
+          {!c.is_published && cloudBanner && psappLinkEnabled && (
+            <button type="button" className="btn" onClick={goToCloudBinding}>{cloudBanner.actionLabel || 'Confirmar vínculo Cloud agora'}</button>
+          )}
           <button className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</button>
         </div></ConsoleSection>}
     </div>
@@ -806,7 +826,7 @@ export function AdminConsoleWizard({ c, onCreated, onChange, onDelete, onboardin
       <ConsoleStepHeading icon={tab.icon} title={tab.title}
         subtitle={isData ? 'Gerencie as informações de identificação e operação do console.' : tab.hint} />
       {c ? <ActiveTab.Provider value={active}>
-        <ConsoleEditor key={c.id + JSON.stringify(c.connection.version)} c={c} onboarding={onboarding} publication={publication} onChange={onChange} onDelete={onDelete} />
+        <ConsoleEditor key={c.id + JSON.stringify(c.connection.version)} c={c} onboarding={onboarding} publication={publication} onChange={onChange} onDelete={onDelete} onSelectTab={select} />
       </ActiveTab.Provider> : <NewConsoleForm onCreated={(created) => { onCreated(created); setActive(tabs[1].title); }} />}
     </ConsoleEditLayout>
   </section>;

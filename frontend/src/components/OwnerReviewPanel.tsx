@@ -6,6 +6,8 @@ import { Alert, StatusPill } from '@/components/ui';
 import { post } from '@/lib/api';
 import { dateTime, duration, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
+import { useFeatures } from '@/lib/features';
+import { cloudMissingBanner, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { DataTable, useAction } from '@/components/admin/common';
 import { ConnectionPendingNotice, type ConnectionSettings } from '@/components/owner/OwnerConnection';
 import {
@@ -374,9 +376,11 @@ function PublishChecklist({ items }: { items: { label: string; ok: boolean; hint
 }
 
 /** Situação da validação do console pela equipe + ações do proprietário + filas/sessões que o console teve. */
-export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest }: {
+export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublished, onGoToTest, onGoToConnection, cloudBinding }: {
   consoleId: string; onChange: () => void; phase: 'review' | 'test' | 'publish'; onPublished?: () => void; onGoToTest?: () => void;
+  onGoToConnection?: () => void; cloudBinding?: CloudBindingSummary | null;
 }) {
+  const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const review = useApi<Review>(`/owner/consoles/${consoleId}/review`, phase === 'publish' ? 8000 : 15000);
   const conn = useApi<{ current: ConnectionSettings | null; pending: ConnectionSettings | null }>(
     phase !== 'publish' ? `/owner/consoles/${consoleId}/connection-settings` : null, 15000);
@@ -388,9 +392,16 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
   const det = r?.detections;
   const detectionsApproved = (r?.publication_games?.offered_count ?? 0) > 0;
   const blocker = phase === 'publish' && r?.approved_at && !r.is_published ? r.publication_games?.blocker : undefined;
+  const cloudBanner = phase === 'publish' && r?.approved_at && !r.is_published && psappLinkEnabled && cloudBinding
+    ? cloudMissingBanner(cloudBinding, { scope: 'owner', psappLinkEnabled: true, method: diag.data?.validation?.method || 'remote_play_native' })
+    : null;
+  const cloudRequiredPending = Boolean(
+    phase === 'publish' && psappLinkEnabled && cloudBinding
+    && cloudBinding.status !== 'unsupported' && cloudBinding.status !== 'active',
+  );
   const cardStatus = r?.status === 'approved' && (!validated || !r.is_published) ? 'in_progress' : r?.status;
   const act = (path: string, ok: string) => run(async () => { await post(`/owner/consoles/${consoleId}/${path}`); review.reload(); onChange(); }, ok);
-  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed;
+  const canPublish = validated && !pendingWindows && detectionsApproved && !!r?.network?.passed && !cloudRequiredPending;
   const title = phase === 'review' ? 'Envio para aprovação' : phase === 'test' ? 'Testes do console' : 'Publicação';
   const Icon = phase === 'review' ? Send : phase === 'test' ? ShieldCheck : Rocket;
   return <section className={`card stack owner-review-card phase-${phase}`} id="validacao">
@@ -442,7 +453,27 @@ export default function OwnerReviewPanel({ consoleId, onChange, phase, onPublish
         { label: 'Ao menos um jogo com reconhecimento aprovado (simulados dispensados)', ok: detectionsApproved,
           hint: blocker ? 'Veja abaixo o que falta.' : 'Reconheça ao menos um jogo e envie para aprovação da equipe.' },
         { label: 'Períodos dos jogos aprovados', ok: !pendingWindows, hint: 'Aguarde a equipe aprovar o período do jogo.' },
+        ...(psappLinkEnabled && cloudBinding && cloudBinding.status !== 'unsupported'
+          ? [{ label: 'Vínculo Cloud do PS5 ativo', ok: cloudBinding.status === 'active',
+            hint: cloudBinding.status === 'proposed'
+              ? 'Vínculo Cloud enviado; aguarde a aprovação da equipe.'
+              : cloudBinding.status === 'approved_pending_apply'
+                ? 'Vínculo Cloud aprovado; clique em "Aplicar configuração e testar" na aba Teste.'
+                : 'Confirme o vínculo Cloud do PS5 na aba Conexão e transmissão.' }]
+          : []),
       ]} />}
+      {cloudBanner && (
+        <Alert inline kind="warn">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span><b>{cloudBanner.title}:</b> {cloudBanner.text}</span>
+            {onGoToConnection && (
+              <button type="button" className="btn sm primary" onClick={onGoToConnection}>
+                {cloudBanner.actionLabel}
+              </button>
+            )}
+          </div>
+        </Alert>
+      )}
       {blocker ? <Alert kind="warn">{blocker}</Alert> : !!r.publication_games?.excluded_games.length && <Alert kind="warn">
         Jogos ocultos ao cliente por falta de reconhecimento aprovado: {r.publication_games.excluded_games.map((g) => g.title).join(', ')}.
         {' '}Você pode publicar os demais jogos. Reservas existentes são mantidas.

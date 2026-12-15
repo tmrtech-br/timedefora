@@ -14,6 +14,7 @@ import {
 } from '@/lib/ps5Cloud';
 
 export default function Ps5CloudBinding({
+  id,
   consoleId,
   scope,
   accountId,
@@ -22,8 +23,11 @@ export default function Ps5CloudBinding({
   disabled = false,
   requiresSavedConnection = false,
   unifiedInForm = false,
+  connectionSaved = false,
+  forceExpandKey = 0,
   onChanged,
 }: {
+  id?: string;
   consoleId: string;
   scope: 'admin' | 'owner';
   accountId: string;
@@ -32,11 +36,16 @@ export default function Ps5CloudBinding({
   disabled?: boolean;
   requiresSavedConnection?: boolean;
   unifiedInForm?: boolean;
+  /** Quando true e o vínculo Cloud ainda falta, abre a seção pronta para confirmar sem refazer testes. */
+  connectionSaved?: boolean;
+  /** Incrementado pelo pai ao clicar no botão direto do banner/Publicação para abrir e rolar até aqui. */
+  forceExpandKey?: number;
   onChanged: () => void;
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
   const context = `${consoleId}/${scope}/${accountId}/${agentId ?? ''}`;
   const generation = useRef(0);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [discovery, setDiscovery] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
   const [optionId, setOptionId] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -62,6 +71,12 @@ export default function Ps5CloudBinding({
     };
   }, [context]);
 
+  useEffect(() => {
+    if (!forceExpandKey) return;
+    setExpanded(true);
+    sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }, [forceExpandKey]);
+
   const status = summary?.status ?? 'missing';
   useEffect(() => {
     if (status === 'active') setExpanded(false);
@@ -75,9 +90,12 @@ export default function Ps5CloudBinding({
     psappLinkEnabled,
     hasAgent: Boolean(agentId),
   });
-  const canQuery = !disabled && !loading && !saving && Boolean(accountId) && Boolean(agentId) && summary?.psapp_ready !== false;
+  // Card #356: não bloqueia o botão no cliente por summary.psapp_ready (pode estar desatualizado se o
+  // vínculo do PlayStation App acabou de ser concluído ou a conta mudou). O backend valida em tempo real.
+  const canQuery = !disabled && !loading && !saving && Boolean(accountId) && Boolean(agentId);
   const hasBinding = status === 'active' || status === 'proposed' || status === 'approved_pending_apply';
-  const collapsedByDefault = status === 'active' || (unifiedInForm && !error && !discovery);
+  const missingOnSavedConnection = connectionSaved && !hasBinding && !requiresSavedConnection;
+  const collapsedByDefault = status === 'active' || (unifiedInForm && !missingOnSavedConnection && !error && !discovery);
 
   async function discover() {
     const request = ++generation.current;
@@ -163,6 +181,8 @@ export default function Ps5CloudBinding({
   if (collapsedByDefault && !expanded) {
     return (
       <section
+        id={id}
+        ref={sectionRef}
         className="stack"
         aria-label="Vínculo Cloud do PS5"
         style={{
@@ -206,6 +226,8 @@ export default function Ps5CloudBinding({
 
   return (
     <section
+      id={id}
+      ref={sectionRef}
       className="stack"
       aria-label="Vínculo Cloud do PS5"
       style={{
@@ -233,6 +255,9 @@ export default function Ps5CloudBinding({
       </div>
       <p className="small muted" style={{ margin: 0 }}>
         Identidade separada do Remote Play, usada para abrir e reabrir jogos pela nuvem sem editar o <code>config.json</code>.
+        {missingOnSavedConnection && scope === 'admin'
+          ? ' Confirmar por aqui ativa o vínculo Cloud imediatamente sem precisar refazer os testes de conexão.'
+          : ''}
       </p>
       {hasBinding && (
         <p role="status" style={{ margin: 0 }}>

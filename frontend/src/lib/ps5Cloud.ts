@@ -92,7 +92,7 @@ export function cloudBindingNotice(
 export function cloudMissingBanner(
   summary: CloudBindingSummary | null | undefined,
   options: { scope?: 'admin' | 'owner'; psappLinkEnabled?: boolean; method?: string | null } = {},
-): { title: string; text: string } | null {
+): { title: string; text: string; actionLabel: string } | null {
   const status = summary?.status;
   if (!status || status === 'unsupported' || status === 'active' || status === 'proposed' || status === 'approved_pending_apply') {
     return null;
@@ -101,16 +101,27 @@ export function cloudMissingBanner(
     return null;
   }
   if (options.psappLinkEnabled) {
+    if (status === 'psapp_required') {
+      return {
+        title: 'Publicação bloqueada: falta o vínculo do PlayStation App e do PS5 Cloud',
+        text: options.scope === 'owner'
+          ? 'Conclua o vínculo do PlayStation App na conta PSN, confirme o PS5 Cloud em "Conexão" e aguarde a aprovação da equipe antes de publicar.'
+          : 'Conclua o vínculo do PlayStation App na conta PSN e confirme o vínculo Cloud do PS5 em "Método de conexão e transmissão" antes de publicar este console.',
+        actionLabel: options.scope === 'owner' ? 'Ir para Conexão' : 'Ir para Conexão e transmissão',
+      };
+    }
     return {
       title: 'Publicação bloqueada: falta o vínculo Cloud do PS5',
       text: options.scope === 'owner'
         ? 'Confirme o vínculo Cloud do PS5 em "Conexão" e aguarde a aprovação da equipe antes de publicar.'
         : 'Confirme o vínculo Cloud do PS5 em "Método de conexão e transmissão" antes de publicar este console.',
+      actionLabel: 'Confirmar vínculo Cloud agora',
     };
   }
   return {
     title: 'Atenção: PS5 sem vínculo Cloud configurado',
     text: 'A publicação ainda está permitida enquanto a exigência do PlayStation App estiver desligada, mas a abertura e a reabertura automática de jogos pela nuvem ficarão indisponíveis neste console até confirmar o vínculo Cloud em "Método de conexão e transmissão".',
+    actionLabel: 'Configurar vínculo Cloud',
   };
 }
 
@@ -129,6 +140,11 @@ export function cloudBindingPayload(params: {
   };
 }
 
+/** Normaliza nome de console com a mesma regra restritiva do backend (strip + casefold, sem colapsar espaços internos). */
+export function normalizeConsoleName(name: string | null | undefined): string {
+  return (name || '').trim().toLowerCase();
+}
+
 /**
  * Pré-seleciona a opção Cloud correspondente ao PS5 escolhido no Remote Play somente quando
  * a correspondência é inequívoca (nunca compara nem infere DUID, nunca escolhe nomes duplicados).
@@ -139,9 +155,9 @@ export function pickMatchingCloudOption(
 ): CloudOption | null {
   const selectable = options.filter((opt) => Boolean(opt.option_id) && !opt.duplicate_name);
   if (!selectable.length) return null;
-  const normalizedTarget = (remoteDisplayName || '').trim().toLowerCase();
+  const normalizedTarget = normalizeConsoleName(remoteDisplayName);
   if (normalizedTarget) {
-    const byName = selectable.filter((opt) => opt.name.trim().toLowerCase() === normalizedTarget);
+    const byName = selectable.filter((opt) => normalizeConsoleName(opt.name) === normalizedTarget);
     if (byName.length === 1) return byName[0];
   }
   const previousHw = selectable.filter((opt) => opt.previously_linked_on_hardware);
@@ -177,8 +193,8 @@ export function resolveCloudAutoSelection(params: {
   const matched = pickMatchingCloudOption(params.remoteName, params.options);
   if (!matched?.option_id) return null;
   // Confirmação implícita só com nome idêntico; fallback por aparelho/opção única exige o checkbox.
-  const sameName = (params.remoteName || '').trim().toLowerCase() === matched.name.trim().toLowerCase()
-    && Boolean((params.remoteName || '').trim());
+  const target = normalizeConsoleName(params.remoteName);
+  const sameName = Boolean(target) && target === normalizeConsoleName(matched.name);
   const explicit = params.explicitRemoteChoice === true && sameName;
   return { optionId: matched.option_id, confirmed: explicit, auto: explicit };
 }
