@@ -390,6 +390,84 @@ test('psapp_link_enabled=false oculta PlayStation App e libera Consultar PS5 ape
   await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeEnabled();
 });
 
+test('ressalva 1: com psapp_link_enabled=false e App ativo, Desvincular Sony revoga o App antes do PATCH disabled', async ({ page }) => {
+  const { calls } = await setupAdminMock(page, {
+    psappLinkEnabled: false,
+    initial: { status: 'linked', online_id: 'JogadorPS5', app_link_status: 'active' },
+  });
+  const dialog = await openActionsModal(page);
+
+  await expect(dialog.getByRole('button', { name: /PlayStation App/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Desvincular Sony', exact: true }).click();
+  const confirmForm = dialog.getByRole('form', { name: 'Confirmação de desvinculação Sony' });
+  await expect(confirmForm).toContainText('também desfará o vínculo do PlayStation App');
+  await confirmForm.getByLabel('Sua senha').fill('Senha-admin-1');
+  await confirmForm.getByRole('button', { name: 'Confirmar desvinculação' }).click();
+
+  await expect(dialog.getByText('Conta Sony e PlayStation App desvinculados.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
+  expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    'POST /app-link/start',
+    'GET /app-link/state',
+    'POST /app-link/revoke',
+    'PATCH ',
+  ]);
+});
+
+test('ressalva 1b: com psapp_link_enabled=false e App ativo, se o servidor recusar revoke (404), não envia PATCH disabled nem simula sucesso', async ({ page }) => {
+  const { calls } = await setupAdminMock(page, {
+    psappLinkEnabled: false,
+    initial: { status: 'linked', online_id: 'JogadorPS5', app_link_status: 'active' },
+    failRevokeStart: { status: 404, code: 'not_found', detail: 'Recurso desabilitado.' },
+  });
+  const dialog = await openActionsModal(page);
+
+  await dialog.getByRole('button', { name: 'Desvincular Sony', exact: true }).click();
+  const confirmForm = dialog.getByRole('form', { name: 'Confirmação de desvinculação Sony' });
+  await confirmForm.getByLabel('Sua senha').fill('Senha-admin-1');
+  await confirmForm.getByRole('button', { name: 'Confirmar desvinculação' }).click();
+
+  await expect(dialog.getByRole('alert')).toContainText('A conta Sony não foi desvinculada.');
+  expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
+});
+
+test('ressalva 2: App ativo com Sony expirada permite desvincular o App ou refazer o vínculo Sony sem travar', async ({ page }) => {
+  await setupAdminMock(page, {
+    initial: { status: 'expired', online_id: 'JogadorPS5', app_link_status: 'active' },
+  });
+  const dialog = await openActionsModal(page);
+
+  await expect(dialog.getByText('O login Sony expirou.', { exact: false })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+
+  // Desvincular o PlayStation App funciona mesmo com a Sony expirada
+  await dialog.getByRole('button', { name: 'Desvincular PlayStation App', exact: true }).click();
+  const revokeDialog = page.getByRole('dialog', { name: /Desvincular o PlayStation App/ });
+  await revokeDialog.getByLabel('Sua senha').fill('Senha-admin-1');
+  await revokeDialog.getByRole('button', { name: 'Desvincular', exact: true }).click();
+  const revokedDialog = page.getByRole('dialog', { name: /Vínculo removido/ });
+  await expect(revokedDialog.getByText('Vínculo removido.')).toBeVisible();
+  await revokedDialog.getByRole('button', { name: 'Fechar' }).last().click();
+
+  await expect(dialog.getByRole('button', { name: 'Vincular Sony', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+
+  // Refazer o vínculo Sony reabilita Testar autenticação e Vincular PlayStation App
+  await dialog.getByRole('button', { name: 'Vincular Sony', exact: true }).click();
+  await dialog.getByLabel('URL completa de retorno da Sony').fill('https://example.test/redirect?code=relink-334');
+  await dialog.getByRole('button', { name: 'Concluir vínculo', exact: true }).click();
+
+  await expect(dialog.getByRole('button', { name: 'Desvincular Sony', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Testar autenticação', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Vincular PlayStation App', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Consultar PS5', exact: true })).toBeDisabled();
+});
+
 test('CT10: layout alinhado no desktop, acessível, tema escuro e sem overflow no mobile', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await setupAdminMock(page, {

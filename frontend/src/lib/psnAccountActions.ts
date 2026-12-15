@@ -60,10 +60,13 @@ export function getPs5ActionState(
 ): Ps5ActionState {
   const hasAgent = Boolean(account.agent_id);
   const sonyLinked = account.status === 'linked';
-  const appCleanupPending = appLinkOn && Boolean(account.app_link_cleanup_pending);
-  const appActive = appLinkOn && sonyLinked && account.app_link_status === 'active' && !appCleanupPending;
-  const requiresAppRevokeOnSonyUnlink =
-    appLinkOn && (account.app_link_status === 'active' || Boolean(account.app_link_cleanup_pending));
+  const hasAppCleanupPending = Boolean(account.app_link_cleanup_pending);
+  const hasActiveAppLink = account.app_link_status === 'active' && !hasAppCleanupPending;
+  const appCleanupPending = appLinkOn && hasAppCleanupPending;
+  const appActive = appLinkOn && hasActiveAppLink;
+  // Mesmo com a flag psapp_link_enabled desligada na UI, se existir vínculo ativo ou limpeza
+  // pendente do PlayStation App no banco, Desvincular Sony deve revogar/limpar antes do PATCH.
+  const requiresAppRevokeOnSonyUnlink = hasActiveAppLink || hasAppCleanupPending;
 
   const appActionMode: 'link' | 'revoke' | 'cleanup' = appCleanupPending
     ? 'cleanup'

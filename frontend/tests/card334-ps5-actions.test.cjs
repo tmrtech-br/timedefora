@@ -140,6 +140,44 @@ test('feature flag psapp_link_enabled=false oculta PlayStation App e libera Cons
   assert.equal(linked.sonyAction.label, 'Desvincular Sony');
   assert.equal(linked.testAuth.disabled, false);
   assert.equal(linked.queryPs5.disabled, false);
+
+  const flagOffWithActiveApp = getPs5ActionState(
+    { agent_id: 'ag-1', status: 'linked', app_link_status: 'active', app_link_cleanup_pending: false },
+    { appLinkOn: false, busy: false },
+  );
+  assert.equal(flagOffWithActiveApp.appLinkVisible, false);
+  assert.equal(flagOffWithActiveApp.requiresAppRevokeOnSonyUnlink, true);
+
+  const flagOffWithPendingCleanup = getPs5ActionState(
+    { agent_id: 'ag-1', status: 'linked', app_link_status: 'revoked', app_link_cleanup_pending: true },
+    { appLinkOn: false, busy: false },
+  );
+  assert.equal(flagOffWithPendingCleanup.appLinkVisible, false);
+  assert.equal(flagOffWithPendingCleanup.requiresAppRevokeOnSonyUnlink, true);
+});
+
+test('ressalva 2: App ativo com Sony expirada/pendente/erro mantém Vincular Sony e Desvincular PlayStation App habilitados sem liberar Consultar PS5', () => {
+  for (const status of ['expired', 'pending', 'error', 'disabled']) {
+    const state = getPs5ActionState(
+      { agent_id: 'ag-1', status, app_link_status: 'active', app_link_cleanup_pending: false },
+      { appLinkOn: true, busy: false },
+    );
+    assert.equal(state.sonyLinked, false);
+    assert.equal(state.appActive, true);
+    assert.equal(state.sonyAction.mode, 'link');
+    assert.equal(state.sonyAction.label, 'Vincular Sony');
+    assert.equal(state.sonyAction.disabled, false);
+    assert.equal(state.testAuth.disabled, true);
+    assert.equal(state.appStatusLabel, 'Vinculado');
+    assert.equal(state.appAction.mode, 'revoke');
+    assert.equal(state.appAction.label, 'Desvincular PlayStation App');
+    assert.equal(state.appAction.variant, 'danger');
+    assert.equal(state.appAction.disabled, false);
+    assert.equal(state.queryPs5.disabled, true);
+    assert.equal(state.steps.sony, 'current');
+    assert.equal(state.steps.app, 'done');
+    assert.equal(state.steps.query, 'locked');
+  }
 });
 
 test('sem agente, ações que dependem do agente ficam desabilitadas, mas Desvincular Sony continua disponível', () => {

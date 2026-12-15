@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
-import { api, patch, post } from '@/lib/api';
+import { api, ApiError, patch, post } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { DataTable, NewRecord, useAction, useDelete } from './common';
 import { dateTime } from '@/lib/format';
@@ -135,7 +135,11 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
       get: api,
       patch,
       onRefresh: onChange,
-      formatAppError: friendlyError,
+      formatAppError: (error) => (
+        error instanceof ApiError && error.code === 'not_found'
+          ? 'Não foi possível revogar o PlayStation App porque o recurso está desabilitado no servidor. A conta Sony não foi desvinculada.'
+          : friendlyError(error)
+      ),
     });
     setLoginUrl('');
     setRedirect('');
@@ -147,12 +151,18 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
     ? (account.online_id ? `Conta autenticada como ${account.online_id}.` : 'Conta Sony autenticada no agente.')
     : !account.agent_id
       ? 'Associe um agente Windows para vincular a conta Sony.'
-      : 'Vincule a conta Sony no agente para liberar a autenticação.';
+      : account.status === 'expired'
+        ? 'O login Sony expirou. Refaça o vínculo da conta Sony para reativar a autenticação.'
+        : account.status === 'error'
+          ? 'O vínculo Sony apresentou erro. Refaça o vínculo da conta Sony.'
+          : 'Vincule a conta Sony no agente para liberar a autenticação.';
 
   const appDesc = ps5.appCleanupPending
     ? 'Limpeza pendente no agente. Conclua a remoção antes de vincular novamente.'
     : ps5.appActive
-      ? 'Vínculo ativo com o PlayStation App.'
+      ? (ps5.sonyLinked
+        ? 'Vínculo ativo com o PlayStation App.'
+        : 'Vínculo ativo com o PlayStation App. Você pode desvincular o App ou refazer o vínculo Sony.')
       : ps5.sonyLinked
         ? 'Necessário para habilitar a consulta e a abertura de jogos no PS5.'
         : 'Disponível após concluir o vínculo da Conta Sony.';
@@ -325,7 +335,7 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
           </h4>
           {ps5.requiresAppRevokeOnSonyUnlink ? <>
             <p>
-              {ps5.appCleanupPending
+              {account.app_link_cleanup_pending
                 ? `Há uma limpeza pendente do PlayStation App no agente. Confirme sua senha para concluir a limpeza e desvincular a conta Sony ${account.label}.`
                 : `Desvincular a conta Sony também desfará o vínculo do PlayStation App. A conta ${account.label} ficará indisponível para novas conexões até ser vinculada novamente.`}
             </p>
