@@ -75,6 +75,7 @@ export type VideoQualityViewModel = {
   consoleRows: QualityRow[];
   playerHeading: string;
   playerRows: QualityRow[];
+  bitrateExplanation: string;
 };
 
 export function isVp8Codec(codec: string | null | undefined): boolean {
@@ -162,6 +163,7 @@ export function buildVideoQualityView(
   options?: { scope?: 'admin' | 'owner' },
 ): VideoQualityViewModel {
   const scope = options?.scope ?? 'admin';
+  const bitrateExplanation = 'O pedido ao PS5 define o vídeo do console para o agente; o limite do painel é o teto enviado ao jogador.';
   const req = data.configured.console_request;
   const pCfg = data.configured.player_webrtc;
   const tier = formatQualityTier(req.quality);
@@ -174,7 +176,7 @@ export function buildVideoQualityView(
       label: 'Resolução e FPS',
       value: `${req.resolution || '720p'} · ${req.fps ?? 30} fps`,
     },
-    { label: 'Taxa pedida', value: reqBitrate },
+    { label: 'Pedido ao PS5 (console para o agente)', value: reqBitrate },
     { label: 'Codec de origem', value: formatCodecName(req.codec || 'H.264') },
     { label: 'Rota do console', value: formatRouteCode(data.network_route) },
   ];
@@ -217,7 +219,7 @@ export function buildVideoQualityView(
         value: fpsParts.length ? `${resStr} · ${fpsParts.join(' / ')}` : resStr,
       },
       { label: 'Bitrate efetivo', value: bitrateValue },
-      { label: 'Teto do painel', value: formatKbps(pCfg.panel_max_kbps) },
+      { label: 'Limite enviado ao jogador', value: formatKbps(pCfg.panel_max_kbps) },
       { label: 'Rota WebRTC', value: formatIceRoute(eff.route_ice) },
     ];
 
@@ -237,6 +239,7 @@ export function buildVideoQualityView(
       consoleRows,
       playerHeading: 'Efetivo ao jogador (agente → navegador)',
       playerRows,
+      bitrateExplanation,
     };
   }
 
@@ -255,7 +258,7 @@ export function buildVideoQualityView(
       highlight: encCfgWarn ? 'warn' : (isNvencEncoder(pCfg.encoder) ? 'ok' : undefined),
     },
     {
-      label: 'Teto ao jogador',
+      label: 'Limite enviado ao jogador',
       value: `${formatKbps(pCfg.panel_max_kbps)} (painel)`,
     },
     {
@@ -277,5 +280,6 @@ export function buildVideoQualityView(
     consoleRows,
     playerHeading: 'Saída configurada ao jogador',
     playerRows,
+    bitrateExplanation,
   };
 }

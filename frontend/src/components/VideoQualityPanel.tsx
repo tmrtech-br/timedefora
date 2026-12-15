@@ -97,6 +97,8 @@ export default function VideoQualityPanel({
             <p className={styles.notice} role="status">{view.agentNotice}</p>
           )}
 
+          <p className={styles.notice}>{view.bitrateExplanation}</p>
+
           <div className={styles.columns}>
             <div className={styles.column}>
               <h4 className={styles.columnTitle}>{view.consoleHeading}</h4>

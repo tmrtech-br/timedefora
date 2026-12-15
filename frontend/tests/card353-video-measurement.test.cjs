@@ -19,6 +19,23 @@ function loadTsModule(relPath) {
 const videoDiag = loadTsModule('src/lib/video-diagnostics.ts');
 const videoQuality = loadTsModule('src/lib/video-quality.ts');
 
+for (const live of [false, true]) {
+  test(`card 361: identifica os dois trechos de bitrate sem alterar valores, sessão ${live}`, () => {
+    const view = videoQuality.buildVideoQualityView({
+      active_session: live, agent_reachable: true, network_route: 'internet_psn',
+      configured: { console_request: { quality: 'high', bitrate_kbps: 10000 },
+        player_webrtc: { panel_max_kbps: 6000 } },
+      effective: live ? { bitrate_effective_kbps: 5800, bitrate_target_kbps: 6000 } : null,
+      alerts: [],
+    });
+    assert.ok(view.consoleRows.some((row) => row.label === 'Pedido ao PS5 (console para o agente)'
+      && row.value === '10.000 kbps (alta)'));
+    assert.ok(view.playerRows.some((row) => row.label === 'Limite enviado ao jogador'
+      && row.value.includes('6.000 kbps')));
+    assert.match(view.bitrateExplanation, /pedido ao PS5.*console.*agente.*limite do painel.*jogador/i);
+  });
+}
+
 test('video-diagnostics: calcula fator de escala, bitrate, QP médio, codec/profile e decoder sem PII', () => {
   const prev = {
     id: 'R1', ssrc: 99, codecId: 'C1', timestamp: 1000, bytesReceived: 200_000,
