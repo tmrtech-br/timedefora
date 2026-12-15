@@ -1,6 +1,8 @@
 'use client';
 import { useDetectionRefresh } from '@/lib/detectionRefresh';
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
+import Ps5CloudBinding from '@/components/Ps5CloudBinding';
+import { CLOUD_STATUS_LABEL, CLOUD_STATUS_TONE, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
 import ConsoleHours from '@/components/admin/ConsoleHours';
@@ -41,7 +43,8 @@ export type AdminConsole = { id: string; code: string; name: string; platform_co
   last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
   pairing: { status: string } | null; method_history?: { id: string; from_method: string; to_method: string; reason: string; created_at: string }[];
   operating_starts_at?: string | null; operating_ends_at?: string | null;
-  hours?: { weekday: number; opens_at: string; closes_at: string }[] };
+  hours?: { weekday: number; opens_at: string; closes_at: string }[];
+  cloud_binding?: CloudBindingSummary };
 type Agent = { id: string; name: string; is_simulated: boolean };
 type PsnAccount = { id: string; label?: string; agent_id: string; owner_user_id?: string | null; status: string };
 type Dev = { id: string; agent_id: string; manufacturer: string; model: string; device_identifier?: string; identifier?: string; input_port?: string; used_by_console: string | null; authorized?: boolean };
@@ -501,6 +504,17 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
           <button className="btn" disabled={busy || m === 'unconfigured'} onClick={() => run(async () => { await put(`/admin/consoles/${c.id}/connection`, { method: 'unconfigured', reason: 'Desativado no painel' }); onChange(); }, 'Conexão desativada.')}>Desativar</button>
           {c.connection.psn_account_id && <button className="btn danger" disabled={busy} onClick={unlinkPsn}>Desvincular conta PSN</button>}
         </div>
+        {c.platform_code === 'PS5' && m !== 'unconfigured' && m !== 'simulated' && (
+          <Ps5CloudBinding
+            consoleId={c.id}
+            scope="admin"
+            accountId={String(cfg.psn_account_id || '')}
+            agentId={String(cfg.agent_id || '')}
+            summary={c.cloud_binding}
+            disabled={busy}
+            onChanged={onChange}
+          />
+        )}
       </ConsoleSection>
 
       <ConsoleWindows c={c} group={group} onChange={onChange} />
@@ -839,14 +853,15 @@ export function CloudSuspension({ console: c, onChange }: {
 }) {
   const configured = c.configured !== false;
   const path = configured ? `/admin/consoles/${c.id}/cloud-suspension` : null;
-  const suspension = useApi<{ active: boolean; blocked_until: string | null }>(path, 20000);
+  const suspension = useApi<{ active: boolean; blocked_until: string | null; cloud_binding_missing?: boolean }>(path, 20000);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [now, setNow] = useState(Date.now);
   const { run, msg, busy } = useAction();
   const until = suspension.data?.blocked_until;
+  const missingCloudBinding = suspension.data?.cloud_binding_missing === true;
   const showError = Boolean(suspension.error) && !isTransientCloudPollError(suspension.error, Boolean(suspension.data));
-  const active = !showError && suspension.data?.active && !!until && Date.parse(until) > now;
+  const active = !showError && !missingCloudBinding && suspension.data?.active && !!until && Date.parse(until) > now;
   useEffect(() => {
     if (!configured) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -949,7 +964,15 @@ export default function Consoles({ registration = false }: { registration?: bool
       <section className="card"><h2>Consoles cadastrados</h2><DataTable error={list.error?.message} rows={list.data as unknown as Record<string, unknown>[] | null} cols={[
         ['Nome', (r) => String(r.name)], ['Modelo', (r) => String(r.model || '—')], ['Plataforma', (r) => String(r.platform_code)],
         ['Método', (r) => String((r.connection as Conn)?.method_label || '—')], ['Status', (r) => <StatusPill status={String(r.status)} />],
-        ['Conta PSN', (r) => (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo'], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
+        ['Conta PSN', (r) => {
+          const cb = r.cloud_binding as CloudBindingSummary | undefined;
+          const psnLabel = (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
+          if (r.platform_code !== 'PS5' || !cb || cb.status === 'unsupported') return psnLabel;
+          return <div className="stack" style={{ gap: 4 }}>
+            <span>{psnLabel}</span>
+            <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />
+          </div>;
+        }], ['Publicado', (r) => (r.is_published ? 'sim' : 'não')], ['Jogos agora', (r) => currentGames(r as unknown as { current_assignments?: { title: string }[]; current_assignment?: { title: string } | null })],
         ['Ações', (r) => <div className="console-actions">
           <DropdownActions label={`Ações de ${String(r.name)}`} disabled={busy} actions={[
             { id: 'view', label: 'Ver', execute: () => run(async () => setViewing(await get<AdminConsole>(`/admin/consoles/${r.id}`))) },

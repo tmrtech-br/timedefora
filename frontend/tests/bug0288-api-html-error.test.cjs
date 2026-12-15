@@ -214,6 +214,8 @@ function renderCloudSuspension(error, listing = false) {
   const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
   const mod = loadModule('components/admin/Consoles.tsx', {
     '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
+    '@/components/Ps5CloudBinding': { default: () => null },
+    '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {} },
     '@/lib/features': { useFeatures: () => ({}) },
     '@/components/DateFilter': { default: () => null },
     '@/components/admin/ConsoleHours': { default: () => null },

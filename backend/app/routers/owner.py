@@ -18,7 +18,7 @@ from ..core import security, timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff, verified_user
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, psapp_flow, psapp_inventory
+from ..services import agent_capacity, game_offerings, notifications, owners as owner_program, ps_app_link, ps5_cloud, psapp_flow, psapp_inventory
 from ..services.consoles import console_ref
 from .common import DeleteIn, jsonable
 from . import admin, psn_accounts
@@ -187,7 +187,7 @@ def state_app_link(account_id: UUID, action: Literal['link', 'revoke'] = 'link',
 @router.get('/consoles')
 def consoles(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
-        return jsonable(all_(conn, '''
+        rows = all_(conn, '''
             select c.id, c.code, c.name, c.status, c.is_published, p.code platform_code, c.model, c.location, c.description, c.serial_number,
                    coalesce(c.owner_onboarding_agent_id, cfg.agent_id) agent_id, cfg.psn_account_id,
                    c.owner_requested_psn_account_id, c.owner_review_status review_status, c.owner_review_notes review_notes,
@@ -196,7 +196,10 @@ def consoles(p: Principal = Depends(enrolled_owner)):
             from consoles c join platforms p on p.id=c.platform_id
             left join console_connection_configs cfg on cfg.console_id=c.id
             where c.owner_user_id=%s and c.deleted_at is null order by c.name
-        ''', (p.user_id,)))
+        ''', (p.user_id,))
+        for r in rows:
+            r['cloud_binding'] = ps5_cloud.cloud_binding_summary(conn, r['id'])
+        return jsonable(rows)
 
 
 class ConsoleIn(BaseModel):
@@ -1237,6 +1240,29 @@ def discover_ps5_options(console_id: UUID, body: admin.Ps5DiscoveryIn,
                     **({'agent_id': body.agent_id} if body.agent_id else {}))
 
 
+@router.post('/consoles/{console_id}/ps5-cloud-options')
+def discover_ps5_cloud_options(console_id: UUID, body: admin.Ps5DiscoveryIn,
+                               p: Principal = Depends(enrolled_owner)):
+    from ..services.ps5_cloud_discovery import discover_cloud_options
+    return discover_cloud_options(console_id, body.account_id, owner_user_id=p.user_id,
+                                  **({'agent_id': body.agent_id} if body.agent_id else {}))
+
+
+@router.put('/consoles/{console_id}/ps5-cloud-binding')
+def set_ps5_cloud_binding(console_id: UUID, body: admin.Ps5CloudBindingIn,
+                          p: Principal = Depends(enrolled_owner)):
+    return jsonable(ps5_cloud.save_cloud_binding(
+        console_id, body.account_id, body.option_id, body.confirmed, p,
+        owner_user_id=p.user_id, agent_id=body.agent_id,
+    ))
+
+
+@router.delete('/consoles/{console_id}/ps5-cloud-binding')
+def delete_ps5_cloud_binding(console_id: UUID, body: DeleteIn,
+                             p: Principal = Depends(enrolled_owner)):
+    return jsonable(ps5_cloud.remove_cloud_binding(console_id, body.reason, p, owner_user_id=p.user_id))
+
+
 @router.get('/consoles/{console_id}/connection-settings')
 def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
@@ -1256,7 +1282,8 @@ def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_ow
             ref = pending.pop('ps5_selection_id', None)
             pending.update(connection_config.ps5_selection.selection_summary(
                 conn, console_id, ref, row.get('requested_account')))
-        return jsonable({'current': cfg, 'pending': pending})
+        return jsonable({'current': cfg, 'pending': pending,
+                         'cloud_binding': ps5_cloud.cloud_binding_summary(conn, console_id)})
 
 
 @router.put('/consoles/{console_id}/connection-settings')

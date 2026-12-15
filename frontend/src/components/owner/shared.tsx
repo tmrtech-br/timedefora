@@ -1,5 +1,6 @@
 'use client';
 import { Field } from '@/components/ui';
+import type { CloudBindingSummary } from '@/lib/ps5Cloud';
 
 export type OwnerConsole = {
   id: string; code: string; name: string; platform_code: string; agent_id: string | null; is_published: boolean; status: string;
@@ -9,6 +10,7 @@ export type OwnerConsole = {
     rate?: { rate_cents: number; rate_unit: string; min_minutes: number; max_minutes: number };
     connection?: Record<string, unknown>;
   };
+  cloud_binding?: CloudBindingSummary;
 };
 export type PsnAccount = { id: string; label: string; online_id: string | null; status: string; agent_id: string | null; app_link_status?: string; app_link_cleanup_pending?: boolean };
 

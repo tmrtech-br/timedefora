@@ -24,6 +24,8 @@ function loadConsolesModule({ useApiImpl }) {
   const src = fs.readFileSync(path.join(__dirname, '../src/components/admin/Consoles.tsx'), 'utf8');
   const imports = {
     '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
+    '@/components/Ps5CloudBinding': { default: () => null },
+    '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {} },
     '@/lib/features': { useFeatures: () => ({}) },
     '@/components/DateFilter': { default: () => null },
     '@/components/admin/ConsoleHours': { default: () => null },

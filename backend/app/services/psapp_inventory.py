@@ -117,7 +117,25 @@ def _context(conn, account_id, console_id, *, owner_id=None, lock=False):
         (account_id, console_id, owner_id, owner_id, owner_id))
     if not row or not flow._current_identity(conn, account_id):
         raise conflict('psapp_inventory_incomplete', 'Conclua o vínculo e selecione o PS5 para consultar os jogos.')
+    cloud_duid_enc = _cloud_duid_for_inventory(conn, console_id, account_id, row['vault_ref'])
+    if cloud_duid_enc:
+        row = {**row, 'cloud_duid_enc': cloud_duid_enc}
     return row
+
+
+def _cloud_duid_for_inventory(conn, console_id, account_id, vault_ref):
+    """D6: prioriza o DUID Cloud confirmado em ps5_cloud_bindings sobre a seleção Remote Play."""
+    from . import ps5_cloud
+    if not ps5_cloud._table_exists(conn):
+        return None
+    binding = one(conn, '''select b.cloud_duid_enc
+        from consoles c
+        left join console_connection_configs cfg on cfg.console_id=c.id
+        join ps5_cloud_bindings b on b.id=coalesce(cfg.ps5_cloud_binding_id, c.owner_ps5_cloud_binding_id)
+        where c.id=%s and b.console_id=c.id and b.psn_account_id=%s
+          and b.psapp_vault_ref=%s and b.invalidated_at is null''',
+        (console_id, account_id, vault_ref))
+    return binding['cloud_duid_enc'] if binding else None
 
 
 def _latest(conn, context):
@@ -194,7 +212,11 @@ def _read(conn, account_id, console_id, *, refresh=False, owner_id=None):
     target = None
     try:
         target = flow._transport(conn, account_id)
-        duid = security.decrypt(context['device_identity_enc'])
+        enc = context.get('cloud_duid_enc')
+        if not enc:
+            log.warning('psapp_inventory_usando_selecao_legada console_id=%s', console_id)
+            enc = context['device_identity_enc']
+        duid = security.decrypt(enc)
         result = flow._send(target, 'inventory', {'duid': duid, 'vault_ref': str(context['vault_ref'])})
     except Exception as error:
         log.warning('psapp_inventory_falhou etapa=agente tipo=%s', failure_kind(error))

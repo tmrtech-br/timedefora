@@ -174,6 +174,33 @@ def register(router, authorize, remote_vault, path=None, protector=None):
         return JSONResponse(status_code=503, content={'code': 'psapp_unavailable',
                             'message': 'Vínculo PS App indisponível. Refaça a tentativa.'})
 
+    @router.post('/{account_id}/app-link/clients')
+    async def cloud_clients(account_id: UUID, body: Remove, request: Request):
+        if failure := authorize(request):
+            return failure
+        def read():
+            from .inventory import list_cloud_clients
+            app = factory(str(account_id))
+            with app._gate.lock:
+                with app._vault_lock():
+                    record = app.store.get(str(account_id))
+                    if not record or record.get('vault_ref') != str(body.vault_ref):
+                        log.warning('clientes_cloud_ps5_falhou motivo=link_changed')
+                        return {'result': 'unavailable', 'clients': [], 'reason': 'link_changed'}
+            result = list_cloud_clients(app)
+            with app._gate.lock:
+                with app._vault_lock():
+                    record = app.store.get(str(account_id))
+                    if not record or record.get('vault_ref') != str(body.vault_ref):
+                        log.warning('clientes_cloud_ps5_falhou motivo=link_changed')
+                        return {'result': 'unavailable', 'clients': [], 'reason': 'link_changed'}
+            return result
+        try:
+            return await run_in_threadpool(read)
+        except Exception as error:
+            log.warning('clientes_cloud_ps5_falhou motivo=%s', type(error).__name__)
+            return {'result': 'unavailable', 'clients': [], 'reason': 'agent_unavailable'}
+
     @router.post('/{account_id}/app-link/inventory')
     async def inventory(account_id: UUID, body: Inventory, request: Request):
         if failure := authorize(request):

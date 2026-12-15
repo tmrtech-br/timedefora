@@ -4,7 +4,7 @@ import { Clipboard } from 'lucide-react';
 import { Alert, Field, FieldHelp, Modal, StatusPill, Switch } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import { toast } from '@/components/Toaster';
-import { ApiError, del, patch, post } from '@/lib/api';
+import { ApiError, del, get, patch, post, safeErrorMessage } from '@/lib/api';
 import { useApi } from '@/lib/hooks';
 import { dateKey, dateTime, shortDateTime, shortDay, shortRange, shortTime } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
@@ -102,6 +102,167 @@ function usageRange(start: string, end: string) {
   // A data final permanece explícita, inclusive quando o período termina à meia-noite.
   const compactDate = (value: string) => shortDay(value).replace(/^[^,]+, /, '');
   return `${compactDate(start)} ${shortTime(start)}–${compactDate(end)} ${shortTime(end)}`;
+}
+
+type CloudOrphanItem = {
+  source: 'agent_config' | 'db_binding';
+  key: string;
+  label: string;
+  reason_code: string;
+  reason: string;
+  has_other_fields: boolean;
+  suspension_active: boolean;
+};
+
+type CloudOrphansResponse = {
+  agent_online: boolean;
+  agent_supports_cloud_v1: boolean;
+  orphans: CloudOrphanItem[];
+  legacy_in_use: CloudOrphanItem[];
+};
+
+function AgentCloudOrphans({ agentId, isSimulated }: { agentId: string; isSimulated: boolean }) {
+  const [data, setData] = useState<CloudOrphansResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [removing, setRemoving] = useState<CloudOrphanItem | null>(null);
+  const [confirmKey, setConfirmKey] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [okMsg, setOkMsg] = useState('');
+
+  if (isSimulated) return null;
+
+  async function inspect() {
+    setLoading(true);
+    setError('');
+    setOkMsg('');
+    try {
+      setData(await get<CloudOrphansResponse>(`/admin/agents/${agentId}/cloud-orphans`));
+    } catch (failure) {
+      setError(failure instanceof ApiError ? safeErrorMessage(failure) : 'Não foi possível inspecionar as entradas Cloud órfãs.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function confirmRemove() {
+    if (!removing || confirmKey !== removing.key || reason.trim().length < 10 || busy) return;
+    setBusy(true);
+    setError('');
+    setOkMsg('');
+    try {
+      await post(`/admin/agents/${agentId}/cloud-orphans/remove`, {
+        source: removing.source,
+        key: removing.key,
+        confirm_key: confirmKey,
+        reason: reason.trim(),
+      });
+      setRemoving(null);
+      setConfirmKey('');
+      setReason('');
+      setOkMsg('Entrada órfã removida com sucesso.');
+      await inspect();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? safeErrorMessage(failure) : 'Não foi possível remover a entrada órfã.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className={styles.capacitySection}>
+      <summary>Entradas Cloud órfãs (PS5)</summary>
+      <div className="stack" style={{ marginTop: 8 }}>
+        <p className="small muted" style={{ margin: 0 }}>
+          Inspeciona vínculos Cloud órfãos no banco e entradas legadas em <code>config.json</code>. Nenhuma entrada é removida sem confirmação explícita.
+        </p>
+        <div>
+          <button type="button" className="btn sm" disabled={loading || busy} onClick={() => void inspect()}>
+            {loading ? 'Inspecionando…' : 'Inspecionar entradas órfãs'}
+          </button>
+        </div>
+        {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
+        {error && <Alert inline kind="error">{error}</Alert>}
+        {data && (
+          <div className="stack" style={{ gap: 8 }}>
+            {!data.agent_online && (
+              <Alert inline kind="warn">Agente offline: somente órfãos do banco puderam ser verificados.</Alert>
+            )}
+            {data.agent_online && !data.agent_supports_cloud_v1 && (
+              <Alert inline kind="warn">Agente desatualizado: atualize o ConsoleAgent para inspecionar entradas legadas do config.json.</Alert>
+            )}
+            {!data.orphans.length ? (
+              <p role="status" className="small muted" style={{ margin: 0 }}>Nenhuma entrada Cloud órfã encontrada.</p>
+            ) : (
+              <ul className="stack" style={{ margin: 0, paddingLeft: 18, gap: 6 }}>
+                {data.orphans.map((item) => (
+                  <li key={`${item.source}:${item.key}`}>
+                    <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong>{item.label}</strong>
+                        <div className="small muted">{item.reason}</div>
+                        {item.has_other_fields && (
+                          <div className="small muted">Somente <code>ps5_cloud_duid</code> será removido; os demais campos locais serão preservados.</div>
+                        )}
+                        {item.suspension_active && (
+                          <div className="small err">Suspensão Cloud ativa: libere a suspensão antes de remover.</div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn sm danger"
+                        disabled={busy || item.suspension_active}
+                        onClick={() => {
+                          setConfirmKey('');
+                          setReason('');
+                          setRemoving(item);
+                        }}
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!!data.legacy_in_use.length && (
+              <p className="small muted" style={{ margin: 0 }}>
+                {data.legacy_in_use.length} entrada(s) manual(is) do <code>config.json</code> ainda em uso como fallback.
+              </p>
+            )}
+          </div>
+        )}
+        {removing && (
+          <div className="stack" style={{ padding: 10, borderRadius: 8, border: '1px solid var(--line)' }}>
+            <strong>Confirmar remoção de entrada órfã</strong>
+            <p className="small" style={{ margin: 0 }}>
+              Entrada: <code>{removing.key}</code> ({removing.label}). {removing.reason}
+            </p>
+            <Field label={`Digite a chave exatamente para confirmar: ${removing.key}`} required>
+              <input value={confirmKey} disabled={busy} onChange={(e) => setConfirmKey(e.target.value)} />
+            </Field>
+            <Field label="Motivo da remoção (10 a 500 caracteres)" required>
+              <textarea minLength={10} maxLength={500} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} />
+            </Field>
+            <div className="row">
+              <button
+                type="button"
+                className="btn danger sm"
+                disabled={busy || confirmKey !== removing.key || reason.trim().length < 10}
+                onClick={() => void confirmRemove()}
+              >
+                {busy ? 'Removendo…' : 'Confirmar remoção'}
+              </button>
+              <button type="button" className="btn sm" disabled={busy} onClick={() => setRemoving(null)}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </details>
+  );
 }
 
 function AgentCapacity({ value, id }: { value?: AgentOccupancy; id: string }) {
@@ -424,6 +585,7 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
         </form>}
       </div>
       <AgentCapacity value={agent.occupancy as AgentOccupancy | undefined} id={String(agent.id)} />
+      <AgentCloudOrphans agentId={String(agent.id)} isSimulated={Boolean(agent.is_simulated)} />
       {summary && <p role="status">{summary}</p>}
       {error && <p role="alert" className="field invalid"><span className="err">{error}</span></p>}
       {!!conflicts.length && <div className={styles.dayGroups} aria-label="Conflitos de horário">

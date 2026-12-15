@@ -55,10 +55,21 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 raise AdapterError('agent_unavailable', 'Agente indisponível para consultar a suspensão.')
             if not isinstance(capabilities, list) or 'cloud_suspension_v1' not in capabilities:
                 raise AdapterError('not_implemented', 'Atualize o agente para reconciliar a suspensão cloud.')
+            cloud_target = {'console_identifier': (ref.settings or {}).get('console_identifier')}
+            if ref.platform_code == 'PS5' and 'ps5_cloud_v1' in capabilities:
+                from ..services.ps5_cloud import binding_for_dispatch
+                cloud_binding = binding_for_dispatch(ref, {'capabilities': capabilities})
+                if cloud_binding is not None:
+                    cloud_target.update({
+                        'physical_device_id': str((ref.settings or {}).get('physical_device_id') or ''),
+                        'psn_account_id': str((ref.settings or {}).get('psn_account_id') or ''),
+                        'ps5_cloud_binding': cloud_binding,
+                    })
             response = endpoint_http.post(f'{base}/v1/cloud-suspensions/{ref.console_id}/{action}',
-                headers=headers, timeout=self.timeout, json={'target': {
-                    'console_identifier': (ref.settings or {}).get('console_identifier')}, **(payload or {})})
+                headers=headers, timeout=self.timeout, json={'target': cloud_target, **(payload or {})})
             result = response.json()
+            if response.status_code == 422 and result.get('code') == 'cloud_binding_missing':
+                raise AdapterError('cloud_binding_missing', 'Este PS5 ainda não tem vínculo Cloud configurado.')
             if response.status_code == 409:
                 raise AdapterError('suspension_changed', 'A suspensão mudou ou está ocupada; consulte novamente.')
             if response.status_code != 200 or result.get('ok') is not True or result.get('simulated') is not False:
@@ -131,6 +142,7 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                          and (ref.settings or {}).get('network_route') == 'internet_psn'
                          and action not in ('health', 'disconnect', 'stream/stop', 'input/revoke'))
         association = None
+        cloud_binding = None
         url = f"{ref.agent_endpoint.rstrip('/')}/v1/consoles/{ref.console_id}/{action}"
         try:
             if ps5_admission and action in operational_leases.PASSIVE_ACTIONS:
@@ -151,7 +163,12 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             idle_cleanup = action == 'disconnect' and (payload or {}).get('idle_only') is True
             preparation_cleanup = (ref.settings or {}).get('_preparation_cleanup') is True
             linked_recognition = ((payload or {}).get('game') or {}).get('row_name_verified') is True
-            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or idle_cleanup or preparation_cleanup or linked_recognition:
+            wants_cloud_binding = (
+                ref.platform_code == 'PS5'
+                and (ref.settings or {}).get('has_ps5_cloud_binding') is True
+                and action not in ('disconnect', 'stream/stop', 'input/revoke')
+            )
+            if (ref.settings or {}).get('protected_identity') is True or guard or error_guard or needs_lease or ps5_admission or diagnostic_cleanup or idle_cleanup or preparation_cleanup or linked_recognition or wants_cloud_binding:
                 # Não enviar comandos a uma versão que ignore o campo novo.
                 probe = endpoint_http.get(ref.agent_endpoint.rstrip('/') + '/',
                                  headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=self.timeout)
@@ -177,6 +194,9 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                     from ..services.ps5_psn import association_for_dispatch
                     association = association_for_dispatch(ref, {'capabilities': capabilities},
                         {'action': action, 'session_id': (payload or {}).get('session_id')})
+                if wants_cloud_binding and isinstance(capabilities, list) and 'ps5_cloud_v1' in capabilities:
+                    from ..services.ps5_cloud import binding_for_dispatch
+                    cloud_binding = binding_for_dispatch(ref, {'capabilities': capabilities})
                 if action == 'script/test':
                     from ..core.permissions import action_key
                     operation = 'detect' if (payload or {}).get('game', {}).get('detect') else 'test'
@@ -202,6 +222,8 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
             if association is not None:
                 # Payload de chamada não pode substituir a associação validada.
                 body['target'] = self._target(ref) | {'ps5_association': association}
+            if cloud_binding is not None:
+                body['target'] = {**body['target'], 'ps5_cloud_binding': cloud_binding}
             if grant:
                 body['operational_lease'] = grant
             r = endpoint_http.post(url, json=body,

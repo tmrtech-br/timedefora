@@ -36,6 +36,8 @@ function InstalledGames() {}
 
 const { consoleTabs, ConsoleWindows } = load('components/admin/Consoles.tsx', {
   '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
+  '@/components/Ps5CloudBinding': { default: () => null },
+  '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {} },
   '@/lib/features': { useFeatures: () => ({}) },
   '@/components/admin/ConsoleHours': { default: () => null },
   '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },

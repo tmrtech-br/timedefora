@@ -1,0 +1,302 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Field, Modal, StatusPill } from '@/components/ui';
+import { ApiError, del, post, put, safeErrorMessage } from '@/lib/api';
+import { useFeatures } from '@/lib/features';
+import {
+  CLOUD_STATUS_LABEL,
+  CLOUD_STATUS_TONE,
+  cloudBindingNotice,
+  cloudBindingPayload,
+  type CloudBindingSummary,
+  type CloudOption,
+} from '@/lib/ps5Cloud';
+
+export default function Ps5CloudBinding({
+  consoleId,
+  scope,
+  accountId,
+  agentId,
+  summary,
+  disabled = false,
+  onChanged,
+}: {
+  consoleId: string;
+  scope: 'admin' | 'owner';
+  accountId: string;
+  agentId?: string | null;
+  summary?: CloudBindingSummary | null;
+  disabled?: boolean;
+  onChanged: () => void;
+}) {
+  const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
+  const context = `${consoleId}/${scope}/${accountId}/${agentId ?? ''}`;
+  const generation = useRef(0);
+  const [discovery, setDiscovery] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
+  const [optionId, setOptionId] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [okMsg, setOkMsg] = useState('');
+  const [removing, setRemoving] = useState(false);
+  const [removeReason, setRemoveReason] = useState('');
+
+  useEffect(() => {
+    generation.current++;
+    setDiscovery(undefined);
+    setOptionId('');
+    setConfirmed(false);
+    setLoading(false);
+    setError('');
+    setOkMsg('');
+    return () => {
+      generation.current++;
+    };
+  }, [context]);
+
+  const status = summary?.status ?? 'missing';
+  if (status === 'unsupported') return null;
+
+  const options = discovery?.context === context ? discovery.options : [];
+  const selectedOption = options.find((item) => item.option_id && item.option_id === optionId);
+  const notice = cloudBindingNotice(summary, {
+    scope,
+    psappLinkEnabled,
+    hasAgent: Boolean(agentId),
+  });
+  const canQuery = !disabled && !loading && !saving && Boolean(accountId) && Boolean(agentId) && summary?.psapp_ready !== false;
+  const hasBinding = status === 'active' || status === 'proposed' || status === 'approved_pending_apply';
+
+  async function discover() {
+    const request = ++generation.current;
+    setOptionId('');
+    setConfirmed(false);
+    setDiscovery(undefined);
+    setLoading(true);
+    setError('');
+    setOkMsg('');
+    try {
+      const response = await post<{ online_id: string | null; options: CloudOption[] }>(
+        `/${scope}/consoles/${consoleId}/ps5-cloud-options`,
+        { account_id: accountId, ...(agentId ? { agent_id: agentId } : {}) },
+      );
+      if (generation.current === request) {
+        setDiscovery({ context, onlineId: response.online_id, options: response.options });
+      }
+    } catch (failure) {
+      if (generation.current === request) {
+        setError(
+          failure instanceof ApiError
+            ? safeErrorMessage(failure)
+            : 'Não foi possível consultar os consoles PS5 no PlayStation App. Tente novamente.',
+        );
+      }
+    } finally {
+      if (generation.current === request) setLoading(false);
+    }
+  }
+
+  async function save() {
+    if (!optionId || !confirmed || saving) return;
+    setSaving(true);
+    setError('');
+    setOkMsg('');
+    try {
+      await put(
+        `/${scope}/consoles/${consoleId}/ps5-cloud-binding`,
+        cloudBindingPayload({ accountId, optionId, confirmed, agentId }),
+      );
+      setDiscovery(undefined);
+      setOptionId('');
+      setConfirmed(false);
+      setOkMsg(
+        scope === 'owner'
+          ? 'Vínculo Cloud salvo para aprovação da equipe.'
+          : 'Vínculo Cloud do PS5 salvo e ativo no agente.',
+      );
+      onChanged();
+    } catch (failure) {
+      setError(
+        failure instanceof ApiError
+          ? safeErrorMessage(failure)
+          : 'Não foi possível salvar o vínculo Cloud. Consulte novamente e tente de novo.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmRemove() {
+    if (removeReason.trim().length < 5 || saving) return;
+    setSaving(true);
+    setError('');
+    setOkMsg('');
+    try {
+      await del(`/${scope}/consoles/${consoleId}/ps5-cloud-binding`, { reason: removeReason.trim() });
+      setRemoving(false);
+      setRemoveReason('');
+      setOkMsg('Vínculo Cloud removido.');
+      onChanged();
+    } catch (failure) {
+      setError(
+        failure instanceof ApiError
+          ? safeErrorMessage(failure)
+          : 'Não foi possível remover o vínculo Cloud.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section
+      className="stack"
+      aria-label="Vínculo Cloud do PS5"
+      style={{
+        padding: 12,
+        borderRadius: 10,
+        border: '1px solid var(--line)',
+        background: 'rgba(255, 255, 255, .02)',
+      }}
+    >
+      <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <strong>Vínculo Cloud do PS5 (PlayStation App)</strong>
+        <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        Identidade separada do Remote Play, usada para abrir e reabrir jogos pela nuvem sem editar o <code>config.json</code>.
+      </p>
+      {hasBinding && (
+        <p role="status" style={{ margin: 0 }}>
+          PS5 Cloud vinculado: <strong>{summary?.display_name || 'PS5'}</strong>
+          {summary?.revision ? <span className="small muted"> · revisão {summary.revision}</span> : null}
+        </p>
+      )}
+      {notice && <Alert inline kind={notice.kind}>{notice.text}</Alert>}
+      {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
+      {error && <Alert inline kind="error">{error}</Alert>}
+
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="btn" disabled={!canQuery} onClick={() => void discover()}>
+          {loading ? 'Consultando PS5 no PlayStation App…' : 'Consultar PS5 no PlayStation App'}
+        </button>
+        {hasBinding && (
+          <button
+            type="button"
+            className="btn danger sm"
+            disabled={disabled || saving}
+            onClick={() => {
+              setRemoveReason('');
+              setRemoving(true);
+            }}
+          >
+            Remover vínculo Cloud
+          </button>
+        )}
+      </div>
+
+      {discovery?.context === context && (
+        <div className="stack" style={{ gap: 8 }}>
+          {discovery.onlineId && (
+            <p className="small muted" style={{ margin: 0 }}>
+              Conta PlayStation App conferida: <strong>{discovery.onlineId}</strong>
+            </p>
+          )}
+          {!options.length ? (
+            <p role="status" className="small muted" style={{ margin: 0 }}>
+              Nenhum console PS5 encontrado no PlayStation App desta conta.
+            </p>
+          ) : (
+            <>
+              <Field label="Escolha o console PS5 da conta (Cloud)">
+                <select
+                  value={optionId}
+                  disabled={disabled || saving}
+                  onChange={(e) => {
+                    setOptionId(e.target.value);
+                    setConfirmed(false);
+                  }}
+                >
+                  <option value="">Selecione o PS5</option>
+                  {options.map((opt, idx) => (
+                    <option
+                      key={idx}
+                      value={opt.option_id ?? `unavailable-${idx}`}
+                      disabled={!opt.option_id || opt.duplicate_name}
+                    >
+                      {opt.name}
+                      {opt.previously_linked_on_hardware ? ' (vínculo anterior deste aparelho)' : ''}
+                      {opt.reason ? ` — ${opt.reason}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {selectedOption?.previously_linked_on_hardware && (
+                <Alert inline kind="info">
+                  Encontramos um vínculo Cloud anterior para este mesmo aparelho físico. Confirme abaixo para restaurar o vínculo.
+                </Alert>
+              )}
+              {optionId && (
+                <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    disabled={disabled || saving}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                  />
+                  <span>
+                    Confirmo explicitamente que <strong>{selectedOption?.name || 'este PS5'}</strong> pertence a este cadastro e à conta PlayStation App acima.
+                  </span>
+                </label>
+              )}
+              <div>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={disabled || saving || !optionId || !confirmed}
+                  onClick={() => void save()}
+                >
+                  {saving ? 'Salvando vínculo Cloud…' : 'Confirmar vínculo Cloud'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {removing && (
+        <Modal title="Remover vínculo Cloud do PS5" onClose={() => { if (!saving) setRemoving(false); }}>
+          <div className="stack">
+            <p style={{ margin: 0 }}>
+              Sem o vínculo Cloud, a abertura automática de jogos pela nuvem fica desativada até um novo vínculo ser confirmado.
+            </p>
+            <Field label="Motivo da remoção (mínimo 5 caracteres)" required>
+              <textarea
+                minLength={5}
+                maxLength={500}
+                value={removeReason}
+                disabled={saving}
+                onChange={(e) => setRemoveReason(e.target.value)}
+              />
+            </Field>
+            <div className="row">
+              <button
+                type="button"
+                className="btn danger"
+                disabled={saving || removeReason.trim().length < 5}
+                onClick={() => void confirmRemove()}
+              >
+                Confirmar remoção
+              </button>
+              <button type="button" className="btn" disabled={saving} onClick={() => setRemoving(false)}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}

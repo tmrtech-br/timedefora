@@ -5,6 +5,7 @@ import { Alert, Field, Loading, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import ConsoleProfileReviews from './ConsoleProfileReviews';
 import { patch, post } from '@/lib/api';
+import { CLOUD_STATUS_LABEL, type CloudBindingSummary } from '@/lib/ps5Cloud';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { useAuth } from '@/lib/auth';
@@ -28,6 +29,7 @@ type Review = {
   current_fps: number | null; current_bitrate: number | null; validated_at: string | null; hours: Hour[];
   agent_id: string | null; agent_name: string | null; owner_username: string; owner_email: string;
   psn_label: string | null; psn_online_id: string | null;
+  cloud_binding?: CloudBindingSummary;
   min_minutes: number | null; max_minutes: number | null; rate_unit: string | null; rate_cents: number | null; windows: Window[];
 };
 const REVIEW_STATUS: Record<string, string> = { submitted: 'Em análise', changes_pending: 'Proprietário editando' };
@@ -66,6 +68,16 @@ function reviewChecks(r: Review): Check[] {
     { id: 'sent', label: 'Enviado para análise', ok: r.status === 'submitted', detail: r.status === 'submitted' ? (r.submitted_at ? dateTime(r.submitted_at) : 'Enviado') : 'Proprietário ainda editando' },
     { id: 'connection', label: 'Conexão configurada', ok: !!conn, detail: conn ? 'Remote Play definido' : 'Falta configurar a conexão' },
     ...(usesPsn ? [{ id: 'psn', label: 'Conta PSN conectada', ok: r.psn_status === 'linked', detail: r.psn_label ? (PSN_STATUS[r.psn_status ?? ''] ?? r.psn_status ?? '—') : 'Conta não vinculada' }] : []),
+    ...(r.platform_code === 'PS5' ? [{
+      id: 'cloud',
+      label: 'Vínculo Cloud PS5',
+      ok: r.cloud_binding?.status === 'active' || r.cloud_binding?.status === 'proposed' || r.cloud_binding?.status === 'approved_pending_apply',
+      detail: r.cloud_binding?.display_name
+        ? `${CLOUD_STATUS_LABEL[r.cloud_binding.status]} · ${r.cloud_binding.display_name}`
+        : r.cloud_binding
+          ? CLOUD_STATUS_LABEL[r.cloud_binding.status]
+          : 'Sem vínculo Cloud',
+    }] : []),
     { id: 'games', label: 'Jogos vinculados', ok: r.windows.length > 0, detail: r.windows.length ? `${r.windows.length} período(s)` : 'Nenhum jogo vinculado' },
     { id: 'published', label: 'Jogos publicados', ok: r.windows.length > 0 && draftGames === 0, detail: draftGames ? `${draftGames} jogo(s) aguardando publicação` : 'Todos publicados' },
     { id: 'rate', label: 'Tarifa definida', ok: !!rate, detail: rate ? rateText(rate as Review) : 'Sem tarifa' },
@@ -197,6 +209,11 @@ function ReviewCard({ r, agents, onDone, superadmin }: { r: Review; agents: { id
         <section className="rv-card" style={{ '--i': 3, minWidth: 0 } as React.CSSProperties}><h4><Network size={16} aria-hidden />Conta PSN e tarifa</h4><dl>
           <div><dt>Conta PSN</dt><dd>{r.psn_label ? `${r.psn_label}${r.psn_online_id ? ` (${r.psn_online_id})` : ''}` : '—'}</dd></div>
           <div><dt>Situação</dt><dd style={{ color: r.psn_status === 'linked' ? '#8ff0b9' : '#ffd98a' }}>{PSN_STATUS[r.psn_status ?? ''] ?? r.psn_status ?? '—'}</dd></div>
+          {r.platform_code === 'PS5' && (
+            <div><dt>Vínculo Cloud PS5</dt><dd>{r.cloud_binding?.display_name
+              ? `${CLOUD_STATUS_LABEL[r.cloud_binding.status]} (${r.cloud_binding.display_name})`
+              : (r.cloud_binding ? CLOUD_STATUS_LABEL[r.cloud_binding.status] : 'Sem vínculo Cloud')}</dd></div>
+          )}
           <div><dt>Tarifa atual</dt><dd>{rateText(r)}</dd></div>
           {r.pending.rate && <div><dt>Tarifa pedida</dt><dd><b>{rateText(r.pending.rate)}</b></dd></div>}
         </dl></section>

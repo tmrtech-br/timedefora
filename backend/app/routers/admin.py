@@ -13,7 +13,7 @@ import psycopg
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import StreamingResponse
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, SecretStr, StrictBool, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints, field_validator
 
 from ..config import settings
 from ..core import security, timeutil
@@ -29,7 +29,7 @@ from ..services.consoles import console_ref
 from ..services.settings_store import DEFAULTS, get_settings
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
-from ..services import psapp_flow, title_catalog
+from ..services import psapp_flow, ps5_cloud, title_catalog
 
 router = APIRouter(prefix='/admin', tags=['admin'])
 OPERATOR = require_role('operator')
@@ -681,6 +681,24 @@ def rotate_agent(aid: uuid.UUID, p: Principal = Depends(ADMIN)):
     return {'agent_token': inbound, 'api_to_agent_token': outbound}
 
 
+class CloudOrphanRemoveIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    source: Literal['agent_config', 'db_binding']
+    key: str = Field(min_length=1, max_length=200)
+    confirm_key: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@router.get('/agents/{aid}/cloud-orphans')
+def list_agent_cloud_orphans(aid: uuid.UUID, p: Principal = Depends(ADMIN)):
+    return jsonable(ps5_cloud.list_orphans(aid))
+
+
+@router.post('/agents/{aid}/cloud-orphans/remove')
+def remove_agent_cloud_orphan(aid: uuid.UUID, body: CloudOrphanRemoveIn, p: Principal = Depends(ADMIN)):
+    return jsonable(ps5_cloud.remove_orphan(aid, body.source, body.key, body.confirm_key, body.reason, p))
+
+
 class CaptureIn(BaseModel):
     agent_id: uuid.UUID
     manufacturer: str
@@ -834,12 +852,14 @@ def _console_view(conn, c: dict) -> dict:
     out['platform_code'] = one(conn, 'select code from platforms where id=%s', (c['platform_id'],))['code']
     out['connection'] = jsonable(cfg)
     if cfg:
+        out['connection'].pop('ps5_cloud_binding_id', None)
         if cfg.get('ps5_selection_id'):
             out['connection'].pop('ps5_selection_id', None)
             out['connection'].update(jsonable(connection_config.ps5_selection.selection_summary(
                 conn, c['id'], cfg['ps5_selection_id'], cfg.get('psn_account_id'))))
         info = method_info(cfg['method'])
         out['connection']['method_label'] = info['label'] if info else cfg['method']
+    out.pop('owner_ps5_cloud_binding_id', None)
     out['tests'] = jsonable(all_(conn, '''
         select id, test_type,
           case when test_type='controls' and metrics->>'control_result'='inconclusive'
@@ -858,6 +878,7 @@ def _console_view(conn, c: dict) -> dict:
         join consoles c on c.id=p.console_id join physical_console_devices d on d.id=c.physical_device_id
         where p.console_id=%s order by p.created_at desc limit 1''', (c['id'],)))
     out['active_session'] = jsonable(one(conn, "select id, status, contract_ends_at from game_sessions where console_id=%s and status in ('ready','active')", (c['id'],)))
+    out['cloud_binding'] = jsonable(ps5_cloud.cloud_binding_summary(conn, c['id']))
     return out
 
 
@@ -1132,6 +1153,38 @@ def discover_ps5_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = De
     # Preservar também a permissão de escrita já usada pelo cadastro.
     authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
     return discover(cid, body.account_id, **({'agent_id': body.agent_id} if body.agent_id else {}))
+
+
+class Ps5CloudBindingIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: uuid.UUID
+    option_id: str = Field(min_length=20, max_length=8192)
+    confirmed: StrictBool
+    agent_id: uuid.UUID | None = None
+
+
+@router.post('/consoles/{cid}/ps5-cloud-options')
+def discover_ps5_cloud_options(cid: uuid.UUID, body: Ps5DiscoveryIn, p: Principal = Depends(ADMIN)):
+    from ..core.deps import authorize_staff
+    from ..services.ps5_cloud_discovery import discover_cloud_options
+    authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
+    return discover_cloud_options(cid, body.account_id, **({'agent_id': body.agent_id} if body.agent_id else {}))
+
+
+@router.put('/consoles/{cid}/ps5-cloud-binding')
+def set_ps5_cloud_binding(cid: uuid.UUID, body: Ps5CloudBindingIn, p: Principal = Depends(ADMIN)):
+    from ..core.deps import authorize_staff
+    authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
+    return jsonable(ps5_cloud.save_cloud_binding(
+        cid, body.account_id, body.option_id, body.confirmed, p, agent_id=body.agent_id,
+    ))
+
+
+@router.delete('/consoles/{cid}/ps5-cloud-binding')
+def delete_ps5_cloud_binding(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)):
+    from ..core.deps import authorize_staff
+    authorize_staff(p, 'admin', 'PUT', '/admin/consoles/{cid}/connection')
+    return jsonable(ps5_cloud.remove_cloud_binding(cid, body.reason, p))
 
 
 @router.put('/consoles/{cid}/connection')
@@ -1578,6 +1631,8 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_v
                 'assignment_pending_review' if window['game_status'] == 'published' else 'game_pending_review')
         raise conflict(code, game_offerings.publication_blocker(conn, cid, owner=owner_view))
     game_offerings.require_publishable(conn, cid, owner=owner_view)
+    from app.services.ps5_cloud import require_publish_cloud_binding
+    require_publish_cloud_binding(conn, cid, owner=owner_view)
     current_agent = agent_capacity.for_console(conn, cid)
     cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
     target = (cfg and cfg['agent_id']) or current_agent
@@ -3260,6 +3315,7 @@ def owner_reviews(p: Principal = Depends(ADMIN)):
                                          from console_game_assignments a join games g on g.id=a.game_id
                                          where a.console_id=%s and a.status in ('active','pending_review') and a.ends_at > %s
                                          order by a.starts_at''', (c['id'], timeutil.now()))
+            c['cloud_binding'] = ps5_cloud.cloud_binding_summary(conn, c['id'])
         return jsonable(rows)
 
 
@@ -3389,6 +3445,7 @@ def approve_owner_console(cid: uuid.UUID, body: OwnerReviewIn, p: Principal = De
                             owner_reviewed_by=%s, owner_approved_at=coalesce(owner_approved_at, %s),
                             owner_pending = owner_pending - 'rate' - 'hours'   -- conexão: aplicada no "Aplicar e testar" do proprietário
                             where id=%s''', (body.notes, n, p.user_id, n, cid))
+            ps5_cloud.approve_owner_cloud_binding(conn, cid, p.user_id)
             audit_event(conn, 'owner.console_approved', 'consoles', cid, reason=body.notes, details={'agent_id': str(agent)})
             _notify_owner_review(conn, cid, True, body.notes)
     except psycopg.errors.ExclusionViolation:
