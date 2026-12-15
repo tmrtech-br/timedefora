@@ -10,6 +10,34 @@ from uuid import uuid4
 from .spectators import Denied, has_current_consent
 
 
+# Shared by admission and every HTTP revalidation; do not diverge their rules.
+_ELIGIBLE_SQL = '''select r.id reservation_id,r.user_id,c.physical_device_id,
+        s.id session_id,s.console_id,s.console_video_generation media_generation,
+        (playing.spectator_broadcast_allowed and s.spectator_broadcast_allowed) broadcast_allowed,s.contract_ends_at,
+        playing.id playing_reservation_id, playing.user_id playing_user_id,
+        clock_timestamp() instant
+        from reservations r join users u on u.id=r.user_id
+        join consoles c on c.id=r.console_id
+        join platforms p on p.id=c.platform_id and p.code='PS5'
+        join consoles pc on pc.physical_device_id=c.physical_device_id
+        join platforms pp on pp.id=pc.platform_id and pp.code='PS5'
+        join game_sessions s on s.console_id=pc.id
+        join reservations playing on playing.id=s.reservation_id
+        join users player on player.id=s.user_id
+        where r.id=%s and r.user_id=%s and r.mode='queue' and r.status='confirmed'
+          and c.deleted_at is null and pc.deleted_at is null
+          and u.status='active' and u.deleted_at is null
+          and player.status='active' and player.deleted_at is null
+          and r.starts_at>clock_timestamp() and r.ends_at>clock_timestamp()
+          and playing.game_id=r.game_id and playing.status='active'
+          and s.user_id<>r.user_id and s.status='active'
+          and s.contract_starts_at<=clock_timestamp() and s.contract_ends_at>clock_timestamp()
+          and not exists (select 1 from console_preparations prep
+            join consoles cp on cp.id=prep.console_id
+            where cp.physical_device_id=c.physical_device_id and prep.status='pending')
+        order by s.id limit 1'''
+
+
 def settings(conn):
     rows = conn.execute("""select key,value from global_settings
         where key in ('spectator_mode_enabled','spectator_console_ids','spectator_max_per_console',
@@ -32,30 +60,7 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
         conn.execute('select id from physical_console_devices where id=%s for update',
                      (device['physical_device_id'],))
     suffix = ' for share of r,u,c,s,playing,player' if lock else ''
-    row = conn.execute('''select r.id reservation_id,r.user_id,c.physical_device_id,
-        s.id session_id,s.console_id,s.console_video_generation media_generation,
-        (playing.spectator_broadcast_allowed and s.spectator_broadcast_allowed) broadcast_allowed,s.contract_ends_at,
-        playing.id playing_reservation_id, playing.user_id playing_user_id,
-        clock_timestamp() instant
-        from reservations r join users u on u.id=r.user_id
-        join consoles c on c.id=r.console_id
-        join platforms p on p.id=c.platform_id and p.code='PS5'
-        join consoles pc on pc.physical_device_id=c.physical_device_id
-        join platforms pp on pp.id=pc.platform_id and pp.code='PS5'
-        join game_sessions s on s.console_id=pc.id
-        join reservations playing on playing.id=s.reservation_id
-        join users player on player.id=s.user_id
-        where r.id=%s and r.user_id=%s and r.mode='queue' and r.status='confirmed'
-          and u.status='active' and u.deleted_at is null
-          and player.status='active' and player.deleted_at is null
-          and r.starts_at>clock_timestamp() and r.ends_at>clock_timestamp()
-          and playing.game_id=r.game_id and playing.status='active'
-          and s.user_id<>r.user_id and s.status='active'
-          and s.contract_starts_at<=clock_timestamp() and s.contract_ends_at>clock_timestamp()
-          and not exists (select 1 from console_preparations prep
-            join consoles cp on cp.id=prep.console_id
-            where cp.physical_device_id=c.physical_device_id and prep.status='pending')
-        order by s.id limit 1''' + suffix, (reservation_id, user_id)).fetchone()
+    row = conn.execute(_ELIGIBLE_SQL + suffix, (reservation_id, user_id)).fetchone()
     if not row:
         raise Denied('Spectator unavailable')
     cfg = settings(conn)
@@ -106,12 +111,34 @@ def issue(conn, user_id, reservation_id, attempt_id=None):
 def validate(conn, user_id, reservation_id, token):
     if not isinstance(token, str) or not 32 <= len(token) <= 128:
         raise Denied('Spectator unavailable')
-    row, _ = eligible(conn, user_id, reservation_id)
-    grant = conn.execute('''select * from spectator_grants where token_hash=%s and
-        user_id=%s and reservation_id=%s and revoked_at is null and expires_at>clock_timestamp()''',
-        (sha256(token.encode()).hexdigest(), user_id, reservation_id)).fetchone()
-    if (not grant or row['broadcast_allowed'] is not True or
-        any(grant[key] != row[key] for key in ('console_id','physical_device_id','session_id','media_generation'))):
+    # A remote DB previously cost 4-5 sequential round trips per validation,
+    # twice per renew, consuming the agent's two-second lease. Resolve the same
+    # authority in one statement, including current consent and locked settings.
+    grant = conn.execute('''with candidate as (''' + _ELIGIBLE_SQL + '''),
+        locked_settings as materialized (select key,value from global_settings
+            where key in ('spectator_mode_enabled','spectator_console_ids',
+                          'screen_guard_enabled','spectator_requires_screen_guard') for share),
+        config as (select coalesce(jsonb_object_agg(key,value),'{}'::jsonb) cfg from locked_settings)
+        select g.*,e.broadcast_allowed from candidate e join spectator_grants g
+          on g.console_id=e.console_id and g.physical_device_id=e.physical_device_id
+          and g.session_id=e.session_id and g.media_generation=e.media_generation
+        cross join config
+        where g.token_hash=%s and g.user_id=%s and g.reservation_id=%s
+          and g.revoked_at is null and g.expires_at>clock_timestamp()
+          and e.broadcast_allowed is true
+          and coalesce(cfg->'spectator_mode_enabled','true'::jsonb)='true'::jsonb
+          and jsonb_typeof(cfg->'spectator_console_ids')='array'
+          and (cfg->'spectator_console_ids') ? e.console_id::text
+          and (cfg->'spectator_requires_screen_guard'='false'::jsonb
+               or cfg->'screen_guard_enabled'='true'::jsonb)
+          and (cfg->'spectator_requires_screen_guard' is distinct from 'false'::jsonb
+               or (select a.details->'allowed'='true'::jsonb
+                          and a.details->>'consent_version'='2:unguarded'
+                   from audit_logs a where a.source='app' and a.action='spectator.preference'
+                     and a.table_name='reservations' and a.record_id=e.playing_reservation_id::text
+                     and a.actor_user_id=e.playing_user_id order by a.id desc limit 1))''',
+        (reservation_id, user_id, sha256(token.encode()).hexdigest(), user_id, reservation_id)).fetchone()
+    if not grant or grant.get('broadcast_allowed') is not True:
         raise Denied('Spectator unavailable')
     return grant
 

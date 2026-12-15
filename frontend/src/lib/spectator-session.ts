@@ -107,12 +107,15 @@ export class SpectatorSession {
       armLease();
       const renew = async () => {
         if (!current() || !this.token) return;
+        const started = performance.now();
         try {
           await this.options.request(`/reservations/${this.reservation}/spectator-renew`, {
             method: 'POST', json: {}, headers: { 'X-Spectator-Token': this.token }, signal: abort.signal });
           if (current()) {
             armLease();
-            this.timer = setTimeout(() => { void renew(); }, 700);
+            // Keep start-to-start cadence; DB/network time already spent must
+            // not be added to the short media lease. Requests remain serialized.
+            this.timer = setTimeout(() => { void renew(); }, Math.max(0, 700 - (performance.now() - started)));
           }
         } catch {
           if (current()) this.stop('error', 'A autorização para assistir foi encerrada.');

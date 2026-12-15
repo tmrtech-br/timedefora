@@ -5,6 +5,7 @@ Este módulo só fala o protocolo do agente; nenhuma biblioteca de terceiros
 (Chiaki, drivers de captura) é importada pela API central.
 """
 import math
+import logging
 from datetime import datetime, timezone
 
 import httpx
@@ -13,6 +14,8 @@ from fastapi.encoders import jsonable_encoder
 
 from .contract import (AdapterError, AdapterResult, ConsoleRef, ConsoleStreamingAdapter, StreamMetrics, StreamState,
                        validate_command)
+
+log = logging.getLogger(__name__)
 
 
 class AgentDelegatingAdapter(ConsoleStreamingAdapter):
@@ -32,9 +35,11 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
                 timeout=timeout if timeout is not None else (8 if action == 'offer' else 2))
             body = result.json()
             if result.status_code != 200 or not isinstance(body, dict) or body.get('ok') is not True:
+                log.warning('espectador_negado origem=agente acao=%s status=%s', action, result.status_code)
                 raise AdapterError('spectator_unavailable', 'Transmissão de espectador indisponível.')
             return body.get('data') or {}
         except (httpx.HTTPError, ValueError):
+            log.warning('espectador_falha origem=transporte acao=%s', action)
             raise AdapterError('spectator_unavailable', 'Transmissão de espectador indisponível.') from None
 
     def cloud_suspension_status(self, ref: ConsoleRef) -> AdapterResult:

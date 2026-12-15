@@ -40,7 +40,7 @@ class Database(unittest.TestCase):
                 create table physical_console_devices(id uuid primary key);
                 create table platforms(id uuid primary key,code text unique not null);
                 create table consoles(id uuid primary key,physical_device_id uuid references physical_console_devices,
-                    platform_id uuid not null references platforms);
+                    platform_id uuid not null references platforms,deleted_at timestamptz);
                 create table reservations(id uuid primary key,user_id uuid references users,
                     console_id uuid references consoles,game_id uuid,mode text,status text,starts_at timestamptz,ends_at timestamptz);
                 create table game_sessions(id uuid primary key,reservation_id uuid references reservations,
@@ -63,7 +63,7 @@ class Database(unittest.TestCase):
             c.execute('insert into physical_console_devices values (%s)', (self.device,))
             platform = uuid4()
             c.execute("insert into platforms values (%s,'PS5'),(%s,'PS4')", (platform, uuid4()))
-            c.execute('insert into consoles values (%s,%s,%s)', (self.console, self.device, platform))
+            c.execute('insert into consoles(id,physical_device_id,platform_id) values (%s,%s,%s)', (self.console, self.device, platform))
             for rid, uid, status, start in ((self.queue, self.viewer, 'confirmed', '10 minutes'),
                                              (self.playing, self.player, 'active', '-10 minutes')):
                 c.execute('''insert into reservations(id,user_id,console_id,game_id,mode,status,starts_at,ends_at)
@@ -84,6 +84,90 @@ class Database(unittest.TestCase):
             with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
             self.assertEqual(c.execute('select count(*) n from spectator_revocations').fetchone()['n'],1)
 
+    def test_card347_atomic_validation_requires_latest_unguarded_consent(self):
+        with self.connect() as c:
+            c.execute("insert into global_settings values ('spectator_requires_screen_guard','false')")
+            c.execute("update global_settings set value='false' where key='screen_guard_enabled'")
+            for details, allowed in [({}, False),
+                    ({'allowed': True, 'consent_version': '2:guard'}, False),
+                    ({'allowed': True, 'consent_version': '2:unguarded'}, True),
+                    ({'allowed': False, 'consent_version': '2:unguarded'}, False)]:
+                from psycopg.types.json import Jsonb
+                c.execute('''insert into audit_logs(source,action,table_name,record_id,actor_user_id,details)
+                    values('app','spectator.preference','reservations',%s,%s,%s)''',
+                    (str(self.playing), self.player, Jsonb(details)))
+                if allowed:
+                    token, grant = authority.issue(c, self.viewer, self.queue)
+                    self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'],grant['id'])
+                else:
+                    with self.assertRaises(Denied): authority.issue(c,self.viewer,self.queue)
+                    if 'token' in locals():
+                        with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+
+    def test_card347_remote_database_latency_does_not_starve_agent_lease(self):
+        """Real SQL + virtual WAN time + real monotonic lease, no network/console."""
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from consoleagent.spectators import PeerLease
+        from app.services import spectator_transport
+        with self.connect() as c:
+            token, _ = authority.issue(c,self.viewer,self.queue)
+        clock = [0.]
+        lease = PeerLease(clock=lambda: clock[0])
+
+        class RemoteConnection:
+            def __init__(self, conn): self.conn = conn
+            def execute(self, *args):
+                clock[0] += .15  # bounded remote DB round trip
+                return self.conn.execute(*args)
+
+        @contextmanager
+        def qa_tx():
+            clock[0] += .15
+            with self.connect() as c:
+                yield RemoteConnection(c)
+            clock[0] += .15
+
+        def ref(*args):
+            clock[0] += .3  # console reference + current policy
+            return SimpleNamespace(method='synthetic')
+
+        def renew(ref, action, payload):
+            self.assertEqual(action,'renew')
+            lease.renew_ms(payload['lease_ms'])  # cannot resurrect an expired peer
+            return {'ok': True}
+
+        with patch('app.core.db.tx',qa_tx),patch('app.services.consoles.console_ref',ref), \
+             patch('app.gamebridge.get_adapter',return_value=SimpleNamespace(spectator_call=renew)), \
+             patch.object(spectator_transport,'time',SimpleNamespace(monotonic=lambda:clock[0])):
+            for _ in range(4):
+                self.assertEqual(spectator_transport.renew(self.viewer,self.queue,token),{'ok':True})
+                clock[0] += .7
+
+    def test_card347_deleted_consoles_pruned_and_recreation_needs_permission(self):
+        from psycopg.types.json import Jsonb
+        from app.services import spectator_consoles
+        removed, new = uuid4(), uuid4()
+        with self.connect() as c:
+            platform = c.execute("select id from platforms where code='PS5'").fetchone()['id']
+            c.execute('''insert into consoles(id,physical_device_id,platform_id,deleted_at)
+                values(%s,%s,%s,clock_timestamp()),(%s,%s,%s,null)''',
+                (removed,self.device,platform,new,self.device,platform))
+            c.execute("update global_settings set value=%s where key='spectator_console_ids'",
+                      (Jsonb([str(removed),str(self.console)]),))
+            spectator_consoles.prune_deleted(c)
+            saved = c.execute("select value from global_settings where key='spectator_console_ids'").fetchone()['value']
+            self.assertEqual(saved,[str(self.console)])
+            self.assertNotIn(str(new),saved)
+            token, grant = authority.issue(c,self.viewer,self.queue)
+            spectator_consoles.prune_deleted(c)  # no-op must not fire revocation trigger
+            self.assertEqual(authority.validate(c,self.viewer,self.queue,token)['id'],grant['id'])
+            c.execute('update consoles set deleted_at=clock_timestamp() where id=%s',(self.console,))
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            spectator_consoles.prune_deleted(c)
+            self.assertEqual(c.execute("select value from global_settings where key='spectator_console_ids'").fetchone()['value'],[])
+
     def test_ps4_source_or_reservation_denied_even_without_screen_guard(self):
         for ps4_reservation in (False, True):
             with self.subTest(ps4_reservation=ps4_reservation):
@@ -103,7 +187,7 @@ class Database(unittest.TestCase):
                     row, _ = authority.eligible(c, self.viewer, self.queue)
                     self.assertTrue(row['broadcast_allowed'])
                     alias = uuid4()
-                    c.execute('''insert into consoles values (%s,%s,
+                    c.execute('''insert into consoles(id,physical_device_id,platform_id) values (%s,%s,
                         (select id from platforms where code='PS4'))''', (alias, self.device))
                     if ps4_reservation:
                         c.execute('update reservations set console_id=%s where id=%s', (alias, self.queue))

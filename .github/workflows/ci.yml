@@ -154,6 +154,8 @@ jobs:
       - run: npm ci
       - run: eval "$LINT_CMD"
       - run: eval "$FRONTEND_TEST_CMD"
+      - name: Regressao da lease de espectador (card 347)
+        run: node --test tests/spectator-session.test.cjs
       - run: eval "$BUILD_CMD"
 
   resumo:

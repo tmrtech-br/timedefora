@@ -37,6 +37,7 @@ function currentGames(c: { current_assignments?: { title: string }[]; current_as
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
+  spectator_warning?: string | null;
   publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[]; blocker?: string };
   owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
@@ -765,6 +766,7 @@ export function AdminConsoleWizard({ c, onCreated, onChange, onDelete, onboardin
         <ConsoleBadge tone={statusTone}>{statusLabel}</ConsoleBadge>
         {c.is_published ? <ConsoleBadge tone="purple" icon={BadgeCheck}>Publicado</ConsoleBadge> : <ConsoleBadge tone="amber">Não publicado</ConsoleBadge>}
       </>} />
+    {c?.spectator_warning && <Alert kind="warn">{c.spectator_warning}</Alert>}
     <ConsoleEditLayout
       tabs={<ConsoleSideMenu items={items} active={active} onSelect={select} vertical={false} />}
       menu={<ConsoleSideMenu items={items} active={active} onSelect={select} vertical />}>
