@@ -7,7 +7,7 @@ pillow>=10.0        # captura da janela do chiaki-ng (teste de imagem)
 pycaw>=20240210     # medidor de áudio do processo do chiaki-ng (teste de áudio)
 vgamepad>=0.1.0     # controle virtual DS4 — requer o driver ViGEmBus (o instalador do vgamepad oferece)
 # Remote Play direto (biblioteca pyremoteplay incorporada em agent/pyremoteplay, GPL-3.0)
-cryptography==46.0.7  # compatível com o teto <47 do backend/instalador
+cryptography==50.0.0  # compatível com o teto <47 do backend/instalador
 pycryptodomex>=3.20
 protobuf>=4.21
 pyee>=9
