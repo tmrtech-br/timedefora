@@ -232,6 +232,7 @@ function renderCloudSuspension(error, listing = false) {
     'react/jsx-runtime': jsxRuntime,
     'lucide-react': iconStub,
     '@/components/LaunchScripts': { default: () => null },
+    '@/lib/detectionRefresh': { useDetectionRefresh: () => {} },
     '@/components/DigitCodeField': { default: () => null },
     '@/components/ui': { Alert: ({ children }) => children, Field: () => null, FieldHelp: () => null, Modal: () => null, StatusPill: () => null },
     './AdminHeader': { default: () => null },

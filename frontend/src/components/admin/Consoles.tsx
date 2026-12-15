@@ -1,4 +1,5 @@
 'use client';
+import { useDetectionRefresh } from '@/lib/detectionRefresh';
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
 import { useFeatures } from '@/lib/features';
 import DateFilter from '@/components/DateFilter';
@@ -147,7 +148,8 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   const [linkError, setLinkError] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
-  const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string; detection_approved: boolean }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`);
+  const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string; detection_approved: boolean }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`, 5000);
+  useDetectionRefresh(c.id, assignments.reload);
   const { run, msg, busy } = useAction();
   useEffect(() => { setLinkError(null); }, [c.id]);
   // PS5 pela conta PlayStation: só os jogos instalados (e cadastrados) podem ser vinculados.

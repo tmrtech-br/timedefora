@@ -30,6 +30,10 @@ const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
 const { consoleTabs } = load('components/admin/Consoles.tsx', {
   '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
   '@/lib/features': { useFeatures: () => ({}) },
+  '@/components/admin/ConsoleHours': { default: () => null },
+  '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
+  '@/components/owner/InstalledGames': { default: () => null },
+  '@/components/DigitCodeField': { default: () => null },
   '@/components/DateFilter': { default: () => null },
   '@/app/configuracoes/settings.module.css': { default: {} },
   '@/components/admin/ProgressModal': { CONSOLE_TESTS: [], ProgressModal: () => null },
@@ -44,6 +48,7 @@ const { consoleTabs } = load('components/admin/Consoles.tsx', {
   'react/jsx-runtime': runtime,
   'lucide-react': iconStub,
   '@/components/LaunchScripts': { default: () => null },
+  '@/lib/detectionRefresh': { useDetectionRefresh: () => {} },
   '@/components/ui': { Alert: () => null, Field: () => null, FieldHelp: () => null, Modal: () => null, StatusPill: () => null },
   './AdminHeader': { default: () => null },
   '@/lib/api': { del: async () => {}, get: async () => ({}), patch: async () => {}, post: async () => {}, put: async () => {} },

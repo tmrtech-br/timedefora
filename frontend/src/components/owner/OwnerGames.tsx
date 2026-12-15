@@ -1,4 +1,5 @@
 'use client';
+import { useDetectionRefresh } from '@/lib/detectionRefresh';
 import { useState } from 'react';
 import { MINIMUM_DURATION_MESSAGE, validBookingMinutes } from '@/lib/bookingDuration.mjs';
 import { CalendarRange, Clock3, Library, Pause, Pencil, Tag, Timer } from 'lucide-react';
@@ -123,7 +124,8 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   actions?: React.ReactNode;
 }) {
   const current = consoles?.find((c) => c.id === selected);
-  const games = useApi<Games>(current ? `/owner/consoles/${current.id}/games` : null);
+  const games = useApi<Games>(current ? `/owner/consoles/${current.id}/games` : null, 5000);
+  useDetectionRefresh(current?.id, games.reload);
   const [gameDraft, setGameDraft] = useDraftValue<Record<string, unknown>>('game', EMPTY_GAME);
   const [win, setWin] = useDraftValue('gameWindow', { game_id: '', starts_at: '', ends_at: '' });
   const [winKey, setWinKey] = useState(0);
