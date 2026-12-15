@@ -75,6 +75,11 @@ class PresetH264(SessionH264):
         super().__init__(max_kbps)
         self.preset = preset
         self.limit_bitrate = limit_bitrate
+        self.encoder_opens = 0
+        self.encoder_recreations = 0
+        self.forced_idrs = 0
+        self.recreation_reasons = {}
+        self._pending_recreation_reason = None
 
     def _open(self, frame, bitrate):
         context = av.CodecContext.create('libx264', 'w')
@@ -93,16 +98,34 @@ class PresetH264(SessionH264):
         context.open()
         return context
 
+    def _reset_reason(self, frame, bitrate):
+        if (frame.width, frame.height) != (self.codec.width, self.codec.height):
+            return 'resolution'
+        if Fraction(self._frame_rate()) != getattr(self.codec, 'framerate', Fraction(self._frame_rate())):
+            return 'framerate'
+        if abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10:
+            return 'bitrate'
+        return 'other'
+
     def _encode_frame(self, frame, force_keyframe):
         bitrate = self.target_bitrate
         if self.codec and self._needs_reset(frame, bitrate):
+            self._pending_recreation_reason = self._reset_reason(frame, bitrate)
             self.reset()
         if self.codec is None:
             self.codec = self._open(frame, bitrate)
+            if self.encoder_opens > 0:
+                self.encoder_recreations += 1
+                reason = self._pending_recreation_reason or 'other'
+                self.recreation_reasons[reason] = self.recreation_reasons.get(reason, 0) + 1
+            self._pending_recreation_reason = None
+            self.encoder_opens += 1
             force_keyframe = True
         picture = av.video.frame.PictureType
         if frame.format.name != self.codec.pix_fmt:
             frame = frame.reformat(format=self.codec.pix_fmt)
+        if force_keyframe:
+            self.forced_idrs += 1
         frame.pict_type = picture.I if force_keyframe else picture.NONE
         data = b''.join(bytes(packet) for packet in self.codec.encode(frame))
         if data:
@@ -180,6 +203,7 @@ class HardwareH264(PresetH264):
             log.warning('Encoder %s falhou (%s, %sx%s %sfps). Ativando fallback libx264 nesta sessão.',
                         self.hardware, type(error).__name__, frame.width, frame.height, self._frame_rate())
             self.hardware = None
+            self._pending_recreation_reason = 'hardware_fallback'
             self.reset()
             yield from super()._encode_frame(frame, True)
 

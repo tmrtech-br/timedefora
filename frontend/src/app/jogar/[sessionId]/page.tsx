@@ -17,6 +17,7 @@ import RotateHint from '@/components/RotateHint';
 import { GAMEPAD_BUTTONS } from '@/components/InputTester';
 import { Alert, ErrorBox, Modal, Skeleton } from '@/components/ui';
 import { api, ApiError, post } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { useApi, useServerClock } from '@/lib/hooks';
 import { duration } from '@/lib/format';
 import { sessionSecondsLeft, sessionTimeWarning } from '@/lib/sessionClock';
@@ -63,6 +64,8 @@ function Player() {
   const [vstats, setVstats] = useState<VideoStats | null>(null);
   const [diagVideo, setDiagVideo] = useState(false);
   const [videoDiag, setVideoDiag] = useState<VideoDiagnostic | null>(null);
+  const { me } = useAuth();
+  const isStaff = Boolean(me?.roles?.some((r) => r === 'operator' || r === 'admin' || r === 'superadmin'));
   useEffect(() => {
     try { setDiagVideo(isVideoDiagEnabled(window.location.search)); } catch { setDiagVideo(false); }
   }, []);
@@ -422,7 +425,7 @@ function Player() {
                 ? <ConsoleVideo sessionId={sessionId} token={token} muted={muted} paused={(reconnecting && !playerConnecting) || profilePaused || restoringProfile || profileRestoreFailed || takenOver}
                     awaitingVideo={playerConnecting} onVideoReady={reload} hadVideo={hadVideo}
                     videoGeneration={s.console_connection?.video_generation || 0} reconnectSeconds={reconnecting ? reconnectLeft : undefined}
-                    diagVideo={diagVideo} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
+                    diagVideo={diagVideo} reportVideoDiag={diagVideo && isStaff} onToggleSound={toggleSound} onStats={setVstats} onVideoDiag={diagVideo ? setVideoDiag : undefined} />
                 : <div className="sim-screen"><Gamepad2 size={64} aria-hidden /><h2>{s.simulated ? 'Stream simulado' : 'Sua partida está quase pronta…'}</h2>
                   {s.simulated && <p>Entrada: {inputStatus}</p>}
                   {!token && <p>Esta aba não tem o acesso ao controle. <button className="btn sm" onClick={() => router.push('/sessoes')}>Reconectar pela sala de espera</button></p>}</div>}

@@ -5,6 +5,7 @@ import { ApiError, api, get, post } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
 import { TICKET_STATUS, time } from '@/lib/format';
 import { buildSessionDiagnostic, type SessionDiagnosticInput } from '@/lib/session-diagnostics';
+import { videoDiagnosticToReportPayload } from '@/lib/video-diagnostics';
 import { Alert } from './ui';
 import styles from './SupportPanel.module.css';
 
@@ -42,6 +43,7 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
   const [showForm, setShowForm] = useState(!reservationId);
   const [netPingMs, setNetPingMs] = useState<number | null>(null);
   const [pinging, setPinging] = useState(false);
+  const [copiedDiag, setCopiedDiag] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const list = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -231,7 +233,27 @@ export default function SupportPanel({ open, onClose, reservationId, game, conso
                 </ul>
                 {diag.videoDiagnosticItems && (
                   <div className={styles.diagVideo} aria-label="Diagnóstico local de vídeo">
-                    <strong className={styles.diagVideoTitle}>Vídeo (local)</strong>
+                    <div className={styles.diagHead}>
+                      <strong className={styles.diagVideoTitle}>Vídeo (local)</strong>
+                      {sessionDiagnostic?.videoDiagnostic && (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => {
+                            const payload = {
+                              session_id: sessionDiagnostic.sessionId,
+                              captured_at: new Date().toISOString(),
+                              metrics: videoDiagnosticToReportPayload(sessionDiagnostic.videoDiagnostic!),
+                            };
+                            void navigator.clipboard?.writeText(JSON.stringify(payload, null, 2))
+                              .then(() => { setCopiedDiag(true); window.setTimeout(() => setCopiedDiag(false), 2000); })
+                              .catch(() => {});
+                          }}
+                        >
+                          {copiedDiag ? 'Copiado' : 'Copiar JSON'}
+                        </button>
+                      )}
+                    </div>
                     <ul className={styles.diagAxes}>
                       {diag.videoDiagnosticItems.map((item) => (
                         <li key={item.label} className={styles.diagVideoRow}>

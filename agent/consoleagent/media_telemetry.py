@@ -313,8 +313,25 @@ class VideoTelemetry:
         self.stream_id = uuid.uuid4().hex
         self.size = [0, 0]
         self.frames = self.bytes = self.empty = 0
+        self.encoder_recreations = self.encoder_recreations_total = 0
+        self.forced_idrs = self.forced_idrs_total = 0
+        self.recreation_reasons = {}
+        self.last_report = None
+        self.last_report_at = None
         self.codec = self.profile_level = self.encoder = self.preset = self.target = None
         self.limit_bitrate = False
+
+    def record_encoder_events(self, *, recreations=0, forced_idrs=0, reasons=None):
+        if recreations > 0:
+            self.encoder_recreations += recreations
+            self.encoder_recreations_total += recreations
+        if forced_idrs > 0:
+            self.forced_idrs += forced_idrs
+            self.forced_idrs_total += forced_idrs
+        if reasons:
+            for key, count in reasons.items():
+                if count > 0:
+                    self.recreation_reasons[key] = self.recreation_reasons.get(key, 0) + count
 
     def record_encode(self, seconds, width, height):
         self.encode_ms.append(seconds * 1000)
@@ -340,8 +357,17 @@ class VideoTelemetry:
             'encode_media_ms': round(sum(times) / len(times), 2) if times else None,
             'encode_p95_ms': round(times[math.ceil(len(times) * .95) - 1], 2) if times else None,
             'quadros_sem_payload': self.empty, 'resolucao': self.size, 'limite_taxa': self.limit_bitrate,
+            'encoder_recriacoes': self.encoder_recreations,
+            'encoder_recriacoes_por_min': round(self.encoder_recreations * 60 / seconds, 2) if seconds > 0 else 0.0,
+            'encoder_recriacoes_total': self.encoder_recreations_total,
+            'idrs_forcados': self.forced_idrs,
+            'idrs_forcados_por_min': round(self.forced_idrs * 60 / seconds, 2) if seconds > 0 else 0.0,
+            'idrs_forcados_total': self.forced_idrs_total,
+            'encoder_recriacoes_motivos': dict(self.recreation_reasons),
         }
         self.frames = self.bytes = self.empty = 0
+        self.encoder_recreations = self.forced_idrs = 0
+        self.recreation_reasons = {}
         if self.source is not None:
             row.update(self.source.snapshot(seconds))
         if self.network is not None:
@@ -363,6 +389,14 @@ class ObservedEncoder:
         self.encoder, self.metrics = encoder, metrics
         self.diagnostics = getattr(metrics, 'diagnostics', None)
         self.performance = getattr(metrics, 'performance', None)
+        raw_rec = getattr(encoder, 'encoder_recreations', None)
+        raw_idr = getattr(encoder, 'forced_idrs', None)
+        self._prev_recreations = raw_rec if type(raw_rec) is int else 0
+        self._prev_forced_idrs = raw_idr if type(raw_idr) is int else 0
+        raw_reasons = getattr(encoder, 'recreation_reasons', None)
+        self._prev_reasons = dict(raw_reasons) if isinstance(raw_reasons, dict) else {}
+        ctx = getattr(encoder, 'codec', None)
+        self._prev_codec_id = id(ctx) if ctx is not None else None
 
     def __getattr__(self, name):
         return getattr(self.encoder, name)
@@ -394,6 +428,7 @@ class ObservedEncoder:
                 self.diagnostics.timing('encode', elapsed)
                 self.diagnostics.generated_keyframe(answer[0], self.metrics.codec)
             context = getattr(self.encoder, 'codec', None)
+            self._sync_encoder_counters(context, force_keyframe)
             self.metrics.encoder = context.name if context else type(self.encoder).__name__
             if self.diagnostics is not None:
                 self.diagnostics.encoder(self.metrics.encoder)
@@ -404,6 +439,41 @@ class ObservedEncoder:
         except Exception:
             log.debug('Encoder measurement unavailable.', exc_info=True)
         return answer
+
+    def _sync_encoder_counters(self, context, force_keyframe):
+        raw_rec = getattr(self.encoder, 'encoder_recreations', None)
+        raw_idr = getattr(self.encoder, 'forced_idrs', None)
+        has_native_counters = type(raw_rec) is int and type(raw_idr) is int
+        if has_native_counters:
+            d_rec = max(0, raw_rec - self._prev_recreations)
+            d_idr = max(0, raw_idr - self._prev_forced_idrs)
+            self._prev_recreations = raw_rec
+            self._prev_forced_idrs = raw_idr
+            reason_deltas = {}
+            raw_reasons = getattr(self.encoder, 'recreation_reasons', None)
+            if isinstance(raw_reasons, dict):
+                for key, val in raw_reasons.items():
+                    if type(val) is int:
+                        delta = max(0, val - int(self._prev_reasons.get(key, 0)))
+                        if delta > 0:
+                            reason_deltas[key] = delta
+                self._prev_reasons = {k: v for k, v in raw_reasons.items() if type(v) is int}
+            if d_rec or d_idr or reason_deltas:
+                self.metrics.record_encoder_events(recreations=d_rec, forced_idrs=d_idr, reasons=reason_deltas)
+        else:
+            d_rec = 0
+            d_idr = 1 if force_keyframe else 0
+            ctx_id = id(context) if context is not None else None
+            if ctx_id is not None:
+                if self._prev_codec_id is not None and ctx_id != self._prev_codec_id:
+                    d_rec = 1
+                    d_idr = max(d_idr, 1)
+                self._prev_codec_id = ctx_id
+            if d_rec or d_idr:
+                self.metrics.record_encoder_events(
+                    recreations=d_rec, forced_idrs=d_idr,
+                    reasons={'other': d_rec} if d_rec else None,
+                )
 
     def pack(self, packet):
         try:
@@ -477,6 +547,8 @@ async def report_video(metrics, sender, link, family, console_id=None, console_n
         if performance is not None:
             performance.safe('video_report', row)
             await performance.network_sample()
+        metrics.last_report = dict(row)
+        metrics.last_report_at = time.time()
         log.info('video_metrics %s', json.dumps(row, separators=(',', ':')))
 
 

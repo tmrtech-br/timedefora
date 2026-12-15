@@ -1290,6 +1290,12 @@ def get_connection_settings(console_id: UUID, p: Principal = Depends(enrolled_ow
                          'cloud_binding': ps5_cloud.cloud_binding_summary(conn, console_id)})
 
 
+@router.get('/consoles/{console_id}/video-quality')
+def get_owner_console_video_quality(console_id: UUID, p: Principal = Depends(enrolled_owner)):
+    from ..services import video_quality
+    return video_quality.get_console_video_quality(str(console_id), owner_user_id=p.user_id)
+
+
 @router.put('/consoles/{console_id}/connection-settings')
 def put_connection_settings(console_id: UUID, body: ConnectionSettingsIn, p: Principal = Depends(enrolled_owner)):
     """Proposta do proprietário: aplicada (com o agente) depois que a equipe aprovar, no botão "Aplicar e testar"."""
