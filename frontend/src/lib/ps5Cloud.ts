@@ -162,3 +162,56 @@ export function unifiedCloudFields(params: {
   if (!optionId || params.confirmed !== true) return {};
   return { ps5_cloud_option_id: optionId, ps5_cloud_confirmed: true };
 }
+
+/**
+ * Card #350: decide a seleção Cloud a partir do console Remote Play escolhido.
+ * - `confirmed`/`auto` só ficam true quando o usuário escolheu o console explicitamente e a
+ *   correspondência no PlayStation App é inequívoca (o vínculo é feito ao salvar, sem 2º pedido).
+ * - Sem escolha explícita (inferência por console único), apenas pré-seleciona; o usuário ainda confirma.
+ */
+export function resolveCloudAutoSelection(params: {
+  remoteName: string | null | undefined;
+  explicitRemoteChoice: boolean;
+  options: CloudOption[];
+}): { optionId: string; confirmed: boolean; auto: boolean } | null {
+  const matched = pickMatchingCloudOption(params.remoteName, params.options);
+  if (!matched?.option_id) return null;
+  // Confirmação implícita só com nome idêntico; fallback por aparelho/opção única exige o checkbox.
+  const sameName = (params.remoteName || '').trim().toLowerCase() === matched.name.trim().toLowerCase()
+    && Boolean((params.remoteName || '').trim());
+  const explicit = params.explicitRemoteChoice === true && sameName;
+  return { optionId: matched.option_id, confirmed: explicit, auto: explicit };
+}
+
+/** Estado da seleção Cloud no formulário unificado (Card #350). `manual` = usuário abriu a escolha manual. */
+export type CloudSelectionState = { optionId: string; confirmed: boolean; auto: boolean; manual: boolean };
+
+export const CLOUD_SELECTION_EMPTY: CloudSelectionState = { optionId: '', confirmed: false, auto: false, manual: false };
+
+export type CloudSelectionEvent =
+  /** Troca de console/rota/conta/nova consulta: descarta tudo. */
+  | { type: 'reset' }
+  /** Console Remote Play escolhido (ou inferido) com as opções Cloud carregadas. */
+  | { type: 'remote'; remoteName: string | null | undefined; explicit: boolean; options: CloudOption[] }
+  /** Botão "Usar outro console Cloud". */
+  | { type: 'use_other' }
+  /** Escolha manual no select Cloud (sempre exige o checkbox). */
+  | { type: 'manual_select'; optionId: string };
+
+/** Transição pura da seleção Cloud; o componente apenas aplica o resultado. */
+export function nextCloudSelection(prev: CloudSelectionState, event: CloudSelectionEvent): CloudSelectionState {
+  switch (event.type) {
+    case 'reset':
+      return CLOUD_SELECTION_EMPTY;
+    case 'use_other':
+      return { optionId: '', confirmed: false, auto: false, manual: true };
+    case 'manual_select':
+      return { optionId: event.optionId, confirmed: false, auto: false, manual: true };
+    case 'remote': {
+      const resolved = resolveCloudAutoSelection({ remoteName: event.remoteName, explicitRemoteChoice: event.explicit, options: event.options });
+      if (resolved) return { optionId: resolved.optionId, confirmed: resolved.confirmed, auto: resolved.auto, manual: false };
+      // Sem correspondência: descarta inferência anterior; escolha manual do usuário é preservada.
+      return prev.auto ? CLOUD_SELECTION_EMPTY : prev;
+    }
+  }
+}
