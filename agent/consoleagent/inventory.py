@@ -9,10 +9,10 @@ log = logging.getLogger(__name__)
 
 
 def query_inventory(client, duid):
-    def outcome(result, codes=(), why=None):
+    def outcome(result, codes=(), why=None, reason=None):
         if why:   # só tipo/status: nunca token, duid, vault_ref nem corpo da resposta
             log.warning('inventario_ps5 resultado=%s motivo=%s', result, why)
-        return {'result': result, 'codes': sorted(codes)}
+        return {'result': result, 'codes': sorted(codes), **({'reason': reason} if reason else {})}
 
     if not isinstance(duid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,256}', duid):
         return outcome('invalid')
@@ -22,7 +22,8 @@ def query_inventory(client, duid):
             status, body = client.cloud('GET', 'clients', params={
                 'platform': 'PS5', 'includeFields': 'device,systemData', 'limit': 10, 'offset': offset})
             if status != 200:
-                return outcome('unavailable', why='http_%s' % status if isinstance(status, int) else 'http_desconhecido')
+                return outcome('unavailable', reason='sony_unavailable',
+                               why='http_%s' % status if isinstance(status, int) else 'http_desconhecido')
             if not isinstance(body, dict) or not isinstance(body.get('clients'), list):
                 return outcome('invalid', why='corpo_inesperado')
             rows = body['clients']
@@ -34,7 +35,15 @@ def query_inventory(client, duid):
         else:
             return outcome('invalid')
     except Exception as error:
-        return outcome('unavailable', why=type(error).__name__)
+        from .presence_app import _Failure
+        # Somente códigos conhecidos; str(error) pode conter credenciais ou dados da Sony.
+        detail = error.args[0] if isinstance(error, _Failure) and error.args else None
+        safe = detail if detail in ('link_expired', 'not_linked', 'account_mismatch',
+            'refresh_unavailable', 'cooldown', 'local_or_transport_error') else type(error).__name__
+        reason = ('link_expired' if safe in ('link_expired', 'not_linked') else
+                  'link_changed' if safe == 'account_mismatch' else
+                  'cooldown' if safe == 'cooldown' else 'sony_unavailable')
+        return outcome('unavailable', why=safe, reason=reason)
     if len(matches) != 1:
         return outcome('invalid', why='console_nao_encontrado' if not matches else 'console_duplicado')
     system = matches[0].get('systemData')

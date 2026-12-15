@@ -8,7 +8,7 @@ const ts = require('typescript');
 const jsx = (type, props) => ({ type, props });
 const runtime = { jsx, jsxs: jsx, Fragment: Symbol('Fragment') };
 
-function load(file, imports = {}) {
+function load(file, imports = {}, extra = '') {
   const context = {
     exports: {},
     require: (name) => {
@@ -17,7 +17,7 @@ function load(file, imports = {}) {
     },
   };
   vm.runInNewContext(
-    ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
+    ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8') + extra, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
     }).outputText,
     context,
@@ -26,13 +26,20 @@ function load(file, imports = {}) {
 }
 
 const iconStub = new Proxy({}, { get: (_t, prop) => String(prop) });
+const inventoryHelpers = load('components/owner/InstalledGames.tsx', {
+  react: {}, 'react/jsx-runtime': runtime, 'lucide-react': iconStub,
+  '@/components/ui': {}, '@/components/TitleCombobox': {}, '@/lib/api': {},
+  '@/lib/format': {}, '@/components/admin/common': {},
+});
+let inventoryError = null;
+function InstalledGames() {}
 
-const { consoleTabs } = load('components/admin/Consoles.tsx', {
+const { consoleTabs, ConsoleWindows } = load('components/admin/Consoles.tsx', {
   '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
   '@/lib/features': { useFeatures: () => ({}) },
   '@/components/admin/ConsoleHours': { default: () => null },
   '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
-  '@/components/owner/InstalledGames': { default: () => null },
+  '@/components/owner/InstalledGames': { ...inventoryHelpers, __esModule: true, default: InstalledGames },
   '@/components/DigitCodeField': { default: () => null },
   '@/components/DateFilter': { default: () => null },
   '@/app/configuracoes/settings.module.css': { default: {} },
@@ -53,9 +60,29 @@ const { consoleTabs } = load('components/admin/Consoles.tsx', {
   './AdminHeader': { default: () => null },
   '@/lib/api': { del: async () => {}, get: async () => ({}), patch: async () => {}, post: async () => {}, put: async () => {} },
   '@/lib/auth': { useAuth: () => ({ me: null }) },
-  '@/lib/hooks': { useApi: () => ({ data: null, error: null, loading: false, reload: async () => {} }) },
+  '@/lib/hooks': { useApi: (url) => ({ data: null,
+    error: url?.includes('/games?console_id=') ? inventoryError : null,
+    loading: false, reload: async () => {} }) },
   '@/lib/format': { dateTime: () => '', money: () => '' },
   './common': { DataTable: () => null, FIELD_LABELS: {}, fromLocalInput: (v) => v, useAction: () => ({ run: async () => {}, msg: null, busy: false }), useConfirm: () => [async () => false, null] },
+}, '\nexport { ConsoleWindows };');
+
+test('card 327: falha inicial mantém painel e botão de atualização no vínculo admin', () => {
+  const children = (node) => !node || typeof node !== 'object' ? [] :
+    [node, ...[node.props?.children].flat(Infinity).flatMap(children)];
+  for (const status of [503, 404]) {
+    inventoryError = { status, message: 'Indisponível' };
+    const c = baseConsole({ connection: { psn_account_id: 'account' } });
+    const tree = ConsoleWindows({ c, group: 'g', onChange() {} });
+    const panel = children(tree).find((n) => n.type === InstalledGames);
+    assert.equal(Boolean(panel), status === 503);
+    if (panel) {
+      assert.equal(panel.props.scope, 'admin');
+      assert.equal(panel.props.accountId, 'account');
+      assert.equal(panel.props.inventory.result, 'unavailable');
+    }
+  }
+  inventoryError = null;
 });
 
 function baseConsole(overrides = {}) {

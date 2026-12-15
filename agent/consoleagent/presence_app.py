@@ -264,10 +264,20 @@ class AppClient:
             raise _Failure('not_linked')
         async with self._client() as client:
             async def renew(refresh):
-                return await self._token(client, grant_type='refresh_token', refresh_token=refresh)
+                try:
+                    return await self._token(client, grant_type='refresh_token', refresh_token=refresh)
+                except Exception as error:
+                    detail = error.args[0] if isinstance(error, _Failure) and error.args else None
+                    safe = (detail if isinstance(detail, str) and
+                            (re.fullmatch(r'http_[0-9]{3}', detail) or detail in ('invalid_response', 'invalid_token'))
+                            else type(error).__name__)
+                    # O cofre encapsula a exceção: registra o código seguro antes de perdê-lo.
+                    log.warning('psapp_token_refresh_falhou motivo=%s', safe)
+                    raise
             try:
                 token = await self.store.access_token(self.record_id, renew)
-            except Exception:
+            except Exception as error:
+                log.warning('psapp_token_indisponivel tipo=%s', type(error).__name__)
                 saved = self.store.get(self.record_id)
                 raise _Failure('link_expired' if saved and saved.get('status') == 'expired'
                                else 'refresh_unavailable') from None
