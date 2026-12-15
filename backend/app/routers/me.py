@@ -1,5 +1,6 @@
 """Perfil do jogador: dados, segurança, sessões, MFA, contas vinculadas, preferências, favoritos,
 estatísticas, notificações, LGPD (exportação e solicitações)."""
+import logging
 import os
 import re
 import uuid
@@ -17,13 +18,14 @@ from ..config import settings
 from ..core import timeutil
 from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, client_ip, current_user, optional_user
-from ..core.errors import bad_request, conflict, forbidden, not_found, unprocessable
+from ..core.errors import AppError, bad_request, conflict, forbidden, not_found, unprocessable
 from ..core.usernames import username_problem
 from ..services import auth, legal, owners, account_deletion
 from ..services.settings_store import require_enabled
 from .common import clear_session_cookies, jsonable, pick
 
 router = APIRouter(prefix='/me', tags=['perfil'])
+log = logging.getLogger('locaplay.me')
 MEDIA_DIR = Path(os.getenv('MEDIA_DIR', Path(__file__).resolve().parents[2] / 'media'))
 
 
@@ -155,18 +157,34 @@ async def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(cur
         raise bad_request('invalid_image', 'Envie uma imagem PNG, JPEG ou WebP.')
     clean_data = await run_in_threadpool(_clean_avatar, data, ext)
     avatars_dir = (MEDIA_DIR / 'avatars').resolve()
-    avatars_dir.mkdir(parents=True, exist_ok=True)
     name = f'{uuid.uuid4()}.{ext}'
-    (avatars_dir / name).write_bytes(clean_data)
-    with tx() as conn:
-        row = one(conn, 'select avatar_url from users where id=%s', (p.user_id,))
-        old_url = row['avatar_url'] if row else None
-        conn.execute('update users set avatar_url=%s where id=%s', (f'/api/media/avatars/{name}', p.user_id))
+    target_path = avatars_dir / name
+    try:
+        avatars_dir.mkdir(parents=True, exist_ok=True)
+        target_path.write_bytes(clean_data)
+    except OSError:
+        log.warning('Armazenamento de avatares indisponível ao gravar upload (user_id=%s).', p.user_id)
+        raise AppError(503, 'avatar_storage_unavailable',
+                       'Não foi possível salvar a foto de perfil no momento. Tente novamente em instantes.')
+    try:
+        with tx() as conn:
+            row = one(conn, 'select avatar_url from users where id=%s', (p.user_id,))
+            old_url = row['avatar_url'] if row else None
+            conn.execute('update users set avatar_url=%s where id=%s', (f'/api/media/avatars/{name}', p.user_id))
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     prefix = '/api/media/avatars/'
     if old_url and old_url.startswith(prefix):
         old_path = (avatars_dir / old_url[len(prefix):]).resolve()
         if old_path != avatars_dir and old_path.is_relative_to(avatars_dir) and old_path.is_file():
-            old_path.unlink(missing_ok=True)
+            try:
+                old_path.unlink(missing_ok=True)
+            except OSError:
+                log.warning('Não foi possível remover avatar antigo após substituição (user_id=%s).', p.user_id)
     return {'avatar_url': f'/api/media/avatars/{name}'}
 
 

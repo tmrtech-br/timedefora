@@ -22,6 +22,7 @@ function loadTsModule(relPath, imports = {}, globals = {}) {
     AbortSignal,
     FormData,
     Response,
+    URL,
     Date,
     Number,
     Set,
@@ -97,6 +98,10 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
   };
 
   const iconStub = new Proxy({}, { get: () => () => null });
+  const userAvatarMod = loadTsModule('components/UserAvatar.tsx', {
+    react: reactStub,
+    'react/jsx-runtime': jsxRuntime,
+  });
   const pageMod = loadTsModule('app/perfil/page.tsx', {
     'next/navigation': { useSearchParams: () => new URLSearchParams() },
     react: reactStub,
@@ -106,6 +111,7 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
     '@/components/PasswordForm': { default: () => null },
     '@/components/AccountDeletion': { default: () => null },
     '@/components/RequireAuth': { default: ({ children }) => children },
+    '@/components/UserAvatar': userAvatarMod,
     '@/components/admin/common': { useConfirm: () => [async () => false, null] },
     '@/components/ui': {
       Alert: ({ kind, children }) => ({ type: 'Alert', props: { kind, children } }),
@@ -171,12 +177,15 @@ function createPerfilHarness({ fetchImpl, initialAvatarUrl = '/api/media/avatars
     const fileInputs = findAll(tree, (n) => n.type === 'input' && n.props?.type === 'file');
     const avatarButtons = findAll(tree, (n) => n.type === 'button' && n.props?.['aria-label'] === 'Trocar avatar');
     const avatarImgs = avatarButtons.length ? findAll(avatarButtons[0], (n) => n.type === 'img') : [];
+    const avatarFallbacks = avatarButtons.length ? findAll(avatarButtons[0], (n) => n.type === 'span' && n.props?.['data-avatar-fallback'] === 'true') : [];
     return {
       tree,
       alert: alerts[0] || null,
       fileInput: fileInputs[0] || null,
       avatarButton: avatarButtons[0] || null,
+      avatarImg: avatarImgs[0] || null,
       avatarSrc: avatarImgs[0]?.props?.src ?? null,
+      avatarFallback: avatarFallbacks[0] || null,
     };
   }
 
@@ -411,4 +420,129 @@ test('Perfil: 413 simulado, resposta não JSON do gateway e falha de rede preser
   assert.equal(r5.view.alert?.props?.children, 'Avatar atualizado.');
   assert.equal(r5.view.avatarSrc, '/api/media/avatars/novo.png');
   assert.equal(harness.getRefreshCount(), 1);
+});
+
+test('UserAvatar valida URLs seguras, exibe fallback acessível em 404/indisponibilidade sem retries e recupera em novo upload', async () => {
+  let stateIdx = 0;
+  let refIdx = 0;
+  const states = [];
+  const refs = [];
+  const effects = [];
+
+  const reactStub = {
+    useEffect: (fn) => { effects.push(fn); },
+    useRef: (init) => {
+      const idx = refIdx++;
+      if (!(idx in refs)) refs[idx] = { current: init };
+      return refs[idx];
+    },
+    useState: (init) => {
+      const idx = stateIdx++;
+      if (!(idx in states)) states[idx] = typeof init === 'function' ? init() : init;
+      const setState = (next) => {
+        states[idx] = typeof next === 'function' ? next(states[idx]) : next;
+      };
+      return [states[idx], setState];
+    },
+  };
+
+  const avatarComp = loadTsModule('components/UserAvatar.tsx', {
+    react: reactStub,
+    'react/jsx-runtime': jsxRuntime,
+  });
+
+  // Validação de URL segura (CT04 / CT06)
+  assert.equal(avatarComp.resolveSafeAvatarUrl('/api/media/avatars/ok.png'), '/api/media/avatars/ok.png');
+  assert.equal(avatarComp.resolveSafeAvatarUrl('https://cdn.example.com/a.webp'), 'https://cdn.example.com/a.webp');
+  assert.equal(avatarComp.resolveSafeAvatarUrl(null), null);
+  assert.equal(avatarComp.resolveSafeAvatarUrl('   '), null);
+  assert.equal(avatarComp.resolveSafeAvatarUrl('//evil.example/a.png'), null);
+  assert.equal(avatarComp.resolveSafeAvatarUrl('/api\\evil.png'), null);
+  assert.equal(avatarComp.resolveSafeAvatarUrl('javascript:alert(1)'), null);
+  assert.equal(avatarComp.resolveSafeAvatarUrl('data:image/svg+xml,<svg/>'), null);
+  assert.equal(avatarComp.resolveSafeAvatarUrl('http://insecure.example/a.png'), null);
+
+  // Inicial com fallback seguro (username, fullName, '?')
+  assert.equal(avatarComp.avatarInitial('jogador', 'Nome'), 'J');
+  assert.equal(avatarComp.avatarInitial('', 'Maria'), 'M');
+  assert.equal(avatarComp.avatarInitial('  ', '  '), '?');
+
+  const renderAvatar = (props) => {
+    stateIdx = 0;
+    refIdx = 0;
+    effects.length = 0;
+    return avatarComp.default(props);
+  };
+
+  // 1) URL válida renderiza <img> com className="avatar" (compatível com desktop e mobile <=360px)
+  const v1 = renderAvatar({ src: '/api/media/avatars/broken-404.png', username: 'thiago', className: 'avatar' });
+  assert.equal(v1.type, 'img');
+  assert.equal(v1.props.src, '/api/media/avatars/broken-404.png');
+  assert.equal(v1.props.className, 'avatar');
+  assert.equal(v1.props.alt, '');
+
+  // 2) Erro de carregamento (404 / 503 / Storage indisponível) ativa fallback acessível e desmonta <img> (sem retry loop)
+  v1.props.onError();
+  const v2 = renderAvatar({ src: '/api/media/avatars/broken-404.png', username: 'thiago', className: 'avatar' });
+  assert.equal(v2.type, 'span');
+  assert.equal(v2.props.className, 'avatar');
+  assert.equal(v2.props['aria-hidden'], 'true');
+  assert.equal(v2.props['data-avatar-fallback'], 'true');
+  assert.equal(v2.props.children, 'T');
+
+  // 3) Re-renderizações com a mesma URL quebrada continuam no fallback (zero novas tentativas)
+  const v3 = renderAvatar({ src: '/api/media/avatars/broken-404.png', username: 'thiago', className: 'avatar' });
+  assert.equal(v3.type, 'span');
+  assert.equal(v3.props.children, 'T');
+
+  // 4) Nova foto enviada (nova URL) volta a renderizar <img> automaticamente
+  const v4 = renderAvatar({ src: '/api/media/avatars/nova-foto.png', username: 'thiago', className: 'avatar' });
+  assert.equal(v4.type, 'img');
+  assert.equal(v4.props.src, '/api/media/avatars/nova-foto.png');
+
+  // 5) Falha ocorrida antes da hidratação (complete && naturalWidth === 0) é detectada via useEffect
+  refs[0].current = { complete: true, naturalWidth: 0 };
+  for (const fx of effects) fx();
+  const v5 = renderAvatar({ src: '/api/media/avatars/nova-foto.png', username: 'thiago', className: 'avatar' });
+  assert.equal(v5.type, 'span');
+  assert.equal(v5.props.children, 'T');
+});
+
+test('Perfil: 503 avatar_storage_unavailable preserva avatar anterior e erro na <img> exibe fallback até novo upload', async () => {
+  let failUpload = true;
+  const harness = createPerfilHarness({
+    initialAvatarUrl: '/api/media/avatars/quebrado-404.png',
+    fetchImpl: async () => {
+      if (failUpload) {
+        return Response.json(
+          { code: 'avatar_storage_unavailable', detail: 'Não foi possível salvar a foto de perfil no momento. Tente novamente em instantes.' },
+          { status: 503 },
+        );
+      }
+      return Response.json({ avatar_url: '/api/media/avatars/novo.png' }, { status: 200 });
+    },
+  });
+
+  // Inicialmente tenta renderizar a foto quebrada; onError ativa o fallback acessível no botão Trocar avatar
+  const initial = harness.render();
+  assert.equal(initial.avatarSrc, '/api/media/avatars/quebrado-404.png');
+  initial.avatarImg.props.onError();
+  const afterErr = harness.render();
+  assert.equal(afterErr.avatarSrc, null);
+  assert.equal(afterErr.avatarFallback?.props?.children, 'J');
+  assert.equal(afterErr.avatarFallback?.props?.['aria-hidden'], 'true');
+
+  // Simula indisponibilidade de Storage no upload (503): mostra mensagem amigável sem quebrar a tela
+  const validFile = { name: 'foto.png', size: 12_000, type: 'image/png' };
+  const r503 = await harness.pickFile(validFile);
+  assert.equal(r503.view.alert?.props?.kind, 'error');
+  assert.equal(r503.view.alert?.props?.children, 'Não foi possível salvar a foto de perfil no momento. Tente novamente em instantes.');
+  assert.equal(r503.view.avatarButton?.props?.disabled, false);
+
+  // Novo upload bem-sucedido restaura a imagem imediatamente
+  failUpload = false;
+  const rOk = await harness.pickFile(validFile);
+  assert.equal(rOk.view.alert?.props?.kind, 'ok');
+  assert.equal(rOk.view.avatarSrc, '/api/media/avatars/novo.png');
+  assert.equal(rOk.view.avatarFallback, null);
 });

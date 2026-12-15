@@ -272,6 +272,8 @@ def test_save_uses_legacy_layout_and_manifest_is_final(tmp_path, monkeypatch):
     assert unseal((install.s.backup / 'segredos.tdfvault').read_bytes(), PASSWORD) == {'db-password.dpapi': 'public-test'}
     calls = [str(call.args[1].relative_to(install.s.backup)) for call in copy.call_args_list]
     assert 'Timedefora' in calls and 'orca-roaming' in calls and 'dot-orca' in calls
+    tdf_excluded = copy.call_args_list[0].args[2]
+    assert 'media' not in tdf_excluded
     assert '*.dpapi' in copy.call_args_list[0].args[3]
 
 

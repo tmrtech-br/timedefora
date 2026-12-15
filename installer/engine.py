@@ -300,7 +300,7 @@ class Installer:
         s.backup.mkdir(parents=True, exist_ok=True)
         cache = ('Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
                  'ShaderCache', 'GrShaderCache', 'Crashpad', 'logs')
-        copy_tree(s.tdf, s.backup / 'Timedefora', ('agent-venv', 'api-venv', 'logs', '__pycache__', 'media'), ('*.dpapi', '*.dpapi.tmp'))
+        copy_tree(s.tdf, s.backup / 'Timedefora', ('agent-venv', 'api-venv', 'logs', '__pycache__'), ('*.dpapi', '*.dpapi.tmp'))
         for name in ('_orchestrator', 'planos', 'prompts', 'regressivo', 'bancada', 'diagnosticos',
                      'anexos-cards', 'auditoria_chatgpt', 'local', '_LocaPlay_Backups', 'Portatil'):
             copy_tree(s.root / name, s.backup / 'LocadoraOnline' / name)
