@@ -397,12 +397,13 @@ def test_mel333_incomplete_com_limpeza_pendente_tambem_conclui(linked_world, mon
     assert [a for a, _ in w['calls']].count('revoke') == 1
 
 
-def test_mel333_proprietario_repete_limpeza_so_da_propria_conta(world, monkeypatch):
+def test_mel333_proprietario_repete_limpeza_so_da_propria_conta(world, monkeypatch, freeze):
     user = make_user('psapp_owner333', roles=('owner',))
     api = login(user)
     assert api.post('/me/mfa/setup').status_code == 403
     from app.services import auth as auth_service
     from app.core import timeutil
+    from datetime import timedelta
     import pyotp
     p = load_principal(api.c.cookies.get('lp_session'))
     secret = auth_service.mfa_setup(p.user_id, p.username)['secret']
@@ -429,7 +430,11 @@ def test_mel333_proprietario_repete_limpeza_so_da_propria_conta(world, monkeypat
             return {'ok': mode['revoke_ok']}
         return result
     monkeypatch.setattr(flow, '_send', send)
+    clock = {'extra': 0}
     def grant(action):
+        # A cota de provas é persistente (5 por 5 min): avança só o relógio descartável.
+        clock['extra'] += 301
+        freeze(timeutil.now() + timedelta(seconds=clock['extra']))
         r = api.post(prefix + str(account['id']) + '/app-link/start',
                      json={'password': user['password'], 'action': action, 'version': auth.VERSION})
         assert r.status_code == 200, r.text
