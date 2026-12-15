@@ -10,6 +10,8 @@ import math
 import time
 import logging
 
+from .webrtc import connection_ice_servers, _private_turn_transport
+
 log = logging.getLogger('consoleagent.spectators')
 
 REVIEW_APPROVED = True  # Owner-authorized release; no config/env bypass.
@@ -181,6 +183,7 @@ class SpectatorHub:
         except Exception:
             return False
 
+    @_private_turn_transport
     async def answer(self, binding, offer, source, allowed, *, lease_seconds=2):
         validate_offer(offer)
         if type(source) is not SyntheticSource and not (REVIEW_APPROVED and type(source) is ExistingVideoSource):
@@ -224,7 +227,7 @@ class SpectatorHub:
             queue = entry['frames'].subscribe()
             pc = RTCPeerConnection(RTCConfiguration(iceServers=[
                 RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential'))
-                for s in self.ice_servers if isinstance(s, dict) and s.get('urls')]))
+                for s in connection_ice_servers(offer, self.ice_servers) if isinstance(s, dict) and s.get('urls')]))
             lease = PeerLease(clock=self.clock)
             def live():
                 return (lease.valid() and allowed() and self.healthy() and source.allowed()
@@ -273,7 +276,7 @@ class SpectatorHub:
             await self.close(binding, record)
         record['watch'] = asyncio.create_task(watch())
         try:
-            await asyncio.wait_for(pc.setRemoteDescription(RTCSessionDescription(**offer)), 5)
+            await asyncio.wait_for(pc.setRemoteDescription(RTCSessionDescription(type=offer['type'], sdp=offer['sdp'])), 5)
             sender = pc.addTrack(track)
             send=sender.transport._send_rtp
             async def send_authorized(packet):

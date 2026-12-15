@@ -72,14 +72,14 @@ def _servers(payload):
     return result or None
 
 
-def fetch_servers():
+def fetch_servers(ttl=None):
     token = _private_http.set(True)
     try:
         response = httpx.post(
             'https://rtc.live.cloudflare.com/v1/turn/keys/'
             + quote(settings.cloudflare_turn_key_id, safe='') + '/credentials/generate-ice-servers',
             headers={'Authorization': 'Bearer ' + settings.cloudflare_turn_api_token},
-            json={'ttl': settings.turn_credential_ttl_s}, timeout=3.0, follow_redirects=False)
+            json={'ttl': settings.turn_credential_ttl_s if ttl is None else ttl}, timeout=3.0, follow_redirects=False)
         if response.status_code not in (200, 201):
             raise ValueError('status')
         payload = response.json()
@@ -112,18 +112,23 @@ def _session(conn, month, sid):
     return conn.execute('select * from turn_session_usage where month=%s and session_id=%s', (month, sid)).fetchone()
 
 
-def reserve_budget(conn, sid, now, end):
+def reserve_budget(conn, sid, now, end, *, spectator=False):
     """Reserva até o fim contratado + TTL, por mês UTC. Maior estimativa nunca é liberada por relato do cliente."""
     cursor = now.astimezone(timezone.utc)
-    end = max(end, now + timedelta(seconds=settings.turn_credential_ttl_s)).astimezone(timezone.utc)
+    end = (end if spectator else max(end, now + timedelta(seconds=settings.turn_credential_ttl_s))).astimezone(timezone.utc)
+    table, key = ("turn_spectator_usage", "grant_id") if spectator else ("turn_session_usage", "session_id")
     changes = []
     while cursor < end:
         month = _month(cursor)
         stop = min(end, _next_month(cursor))
         total = _lock_month(conn, month)
-        row = _session(conn, month, sid)
+        if spectator:
+            conn.execute('insert into turn_spectator_usage(month, grant_id) values (%s,%s) on conflict do nothing', (month, sid))
+            row = conn.execute('select * from turn_spectator_usage where month=%s and grant_id=%s', (month, sid)).fetchone()
+        else:
+            row = _session(conn, month, sid)
         start = max(cursor, row['reserved_until'] or cursor)
-        estimate = math.ceil(max(0, (stop - start).total_seconds()) * settings.turn_reserve_gb_per_hour * 10**9 / 3600)
+        estimate = math.ceil(max(0, (stop - start).total_seconds()) * (1 if spectator else settings.turn_reserve_gb_per_hour) * 10**9 / 3600)
         reserved = row['reserved_bytes'] + estimate
         delta = max(row['reported_bytes'], reserved) - max(row['reported_bytes'], row['reserved_bytes'])
         if total >= settings.turn_monthly_limit_gb * 10**9 or total + delta > settings.turn_monthly_limit_gb * 10**9:
@@ -132,7 +137,7 @@ def reserve_budget(conn, sid, now, end):
         changes.append((month, reserved, delta, max(stop, row['reserved_until'] or stop)))
         cursor = stop
     for month, reserved, delta, until in changes:
-        conn.execute('update turn_session_usage set reserved_bytes=%s, reserved_until=%s where month=%s and session_id=%s', (reserved, until, month, sid))
+        conn.execute(f'update {table} set reserved_bytes=%s, reserved_until=%s where month=%s and {key}=%s', (reserved, until, month, sid))
         conn.execute('update turn_usage set bytes=bytes+%s where month=%s', (delta, month))
     return True
 
@@ -202,3 +207,49 @@ def report_usage(conn, sid, report_id, via_relay, byte_count):
     delta = max(reported, row['reserved_bytes']) - max(row['reported_bytes'], row['reserved_bytes'])
     conn.execute('update turn_session_usage set reported_bytes=%s where month=%s and session_id=%s', (reported, month, sid))
     conn.execute('update turn_usage set bytes=bytes+%s where month=%s', (delta, month))
+
+
+def prepare_spectator_configuration(conn, grant, now=None):
+    """Reserve 1 GB/h per validated grant, sharing the global monthly lock."""
+    if not enabled():
+        return 0
+    now = now or timeutil.now()
+    # Leave the provider HTTP timeout as margin; credentials never outlive the grant.
+    ttl = min(3600, math.floor((grant['expires_at'] - now).total_seconds()) - 4)
+    if ttl <= 0 or grant.get('revoked_at') is not None:
+        return 0
+    from .core.errors import AppError
+    try:
+        ready = prepare_configuration(conn, 'spectator:' + str(grant['id']), grant, now)
+    except AppError as exc:
+        if exc.status != 429:
+            raise
+        return 0  # TURN rate limiting must not revoke an admitted spectator.
+    if not ready:
+        return 0
+    if not reserve_budget(conn, grant['id'], now, grant['expires_at'], spectator=True):
+        return 0
+    return ttl
+
+
+def build_spectator_configuration(grant, servers, ttl, now):
+    merged = settings.webrtc_ice_servers + servers
+    ticket = security.encrypt(json.dumps({
+        'spectator_grant': str(grant['id']), 'expires': (now + timedelta(seconds=ttl)).timestamp(),
+        'ice_servers': merged}))
+    return {'ice_servers': merged, 'turn_ticket': ticket}
+
+
+def spectator_offer_servers(grant, ticket):
+    if not enabled() or not isinstance(ticket, str) or len(ticket) > 65536:
+        return None
+    try:
+        data = json.loads(security.decrypt(ticket))
+        now = timeutil.now()
+        if (data['spectator_grant'] != str(grant['id']) or data['expires'] <= now.timestamp()
+                or data['expires'] > grant['expires_at'].timestamp()
+                or grant['expires_at'] <= now or grant.get('revoked_at') is not None):
+            return None
+        return data['ice_servers']
+    except Exception:
+        return None

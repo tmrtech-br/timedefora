@@ -35,6 +35,11 @@ def offer(user_id, reservation_id, token, description):
     with tx() as conn:
         grant = _validate(conn, user_id, reservation_id, token, 'offer_antes')
         ref = console_ref(conn, grant['console_id'])
+        from .. import turn
+        servers = turn.spectator_offer_servers(grant, description.get('turn_ticket'))
+    description = {'type': description['type'], 'sdp': description['sdp']}
+    if servers:
+        description['ice_servers'] = servers
     adapter = get_adapter(ref.method)
     payload = {'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
                'generation': grant['media_generation'], 'lease_ms': 2000}

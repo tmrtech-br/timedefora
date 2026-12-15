@@ -45,3 +45,38 @@ usa somente o primeiro servidor TURN da lista; failover entre URLs e conexão
 com relay real não foram confirmados. Ambos os peers ainda recebem a lista completa.
 
 Referência do contrato: [Cloudflare Generate Credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
+
+
+## Espectador — card #360
+
+O grant autenticado recebe credenciais efêmeras somente após a admissão pela
+`spectator_authority`. A migration **107**
+cria `turn_spectator_usage`, necessária porque a 082 vincula o contador de jogo a
+`game_sessions`. Aplicação da 107 depende de autorização; este card somente a cria.
+Não reaplicar a 082 já existente em produção. `TURN_ENABLED` permanece **false**
+até autorização explícita do owner após o merge.
+
+Cada grant reserva **1 GB/h** até seu vencimento, sem reduzir a reserva do jogador.
+O lock de `turn_usage` mantém o teto mensal compartilhado de **800 GB**. Emissões
+repetidas para o mesmo período não duplicam reserva. Não há contador no cliente.
+O TTL é o tempo restante do grant (hoje até 60 s), menos 4 s de margem para a
+chamada externa de timeout 3 s; nenhuma alteração amplia a duração do grant.
+A API revalida o grant após a Cloudflare responder. Grants vencidos ou revogados
+não recebem ticket. O ticket AES-GCM usa domínio e ID próprios do espectador;
+a oferta autentica novamente o grant e nunca encaminha credenciais injetadas
+pelo cliente. Falhas do provedor/teto/desligamento preservam o ICE padrão STUN.
+
+O agente recebe as credenciais apenas na oferta autenticada pela API e usa
+`connection_ice_servers` por peer. O fallback compartilhado não é alterado.
+O aiortc usa **somente o primeiro TURN** da lista: a ordem do provedor é mantida,
+sem prometer failover UDP/TCP/TLS automático. Configurar os fallbacks do backend
+e agente somente com STUN público; nunca adicionar TURN estático ao frontend,
+env público ou `config.json`. Logs de aioice/aiortc são omitidos no contexto TURN.
+
+O frontend consulta `getStats` ao conectar e registra `espectador_relay` com um
+booleano do par selecionado, sem IP, SDP ou credenciais. Reteste manual pendente:
+com autorização do owner para habilitar TURN, abrir espectador em 5G/CGNAT,
+confirmar ICE `connected` e `espectador_relay: { relay: true }`, assistir até o
+vencimento do grant e repetir com TURN desligado. Validar renovação da allocation,
+banda real e comportamento ao vencer; TTL não implica corte imediato no provedor.
+Nenhum teste real, restart, deploy ou migração em produção foi executado.

@@ -511,9 +511,23 @@ def spectator_token(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response
     try:
         with tx() as conn:
             token, grant = spectator_authority.issue(conn, p.user_id, rid, body.attempt_id)
-        # Só os servidores estáticos já configurados (mesmos do agente); nada dinâmico/TURN novo.
+            now = timeutil.now()
+            ttl = turn.prepare_spectator_configuration(conn, grant, now)
+        configuration = {'ice_servers': settings.webrtc_ice_servers}
+        # Never hold authority locks or pool connections during provider I/O.
+        if ttl:
+            now = timeutil.now()
+            ttl = max(0, min(ttl, int((grant['expires_at'] - now).total_seconds()) - 4))
+        servers = turn.fetch_servers(ttl=ttl) if ttl else None
+        if servers:
+            with tx() as conn:
+                current = spectator_authority.validate(conn, p.user_id, rid, token)
+                if current['id'] != grant['id']:
+                    raise spectators.Denied('Spectator unavailable')
+            if timeutil.now() < now + timedelta(seconds=ttl):
+                configuration = turn.build_spectator_configuration(grant, servers, ttl, now)
         return {'token': token, 'expires_at': grant['expires_at'].isoformat(),
-                'ice_servers': settings.webrtc_ice_servers}
+                **configuration}
     except spectators.Denied:
         raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
 
@@ -525,6 +539,7 @@ def _spectator_review_gate():
 
 
 class SpectatorOfferIn(BaseModel):
+    turn_ticket: str | None = Field(default=None, max_length=65536)
     type: Literal['offer']
     sdp: str = Field(min_length=1, max_length=32768)
 
