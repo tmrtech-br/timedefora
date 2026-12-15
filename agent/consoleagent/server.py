@@ -161,7 +161,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     def spectator_cpu_value():
         import time
         return spectator_cpu['value'] if time.monotonic()-spectator_cpu['at'] < 1 else None
-    spectator_hub = SpectatorHub(cap=50, cpu=spectator_cpu_value)
+    spectator_hub = SpectatorHub(cap=50, cpu=spectator_cpu_value, ice_servers=cfg.ice_servers)
     app.state.spectators = spectator_hub
 
     @app.on_event('startup')

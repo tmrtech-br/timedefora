@@ -5,29 +5,30 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function harness(request, now = () => 0) {
-  const exports = {};
+function harness(request, now = () => 0, ownPeer = false) {
+  const exports = {}; const configs = [];
+  let pc;
   const timers = new Map(); const delays = []; let counter = 0;
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/spectator-session.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  vm.runInNewContext(code, { exports, AbortController, performance: { now }, crypto: { randomUUID: () => `attempt-${++counter}` },
+  vm.runInNewContext(code, { exports, RTCPeerConnection: function (config) { configs.push(config); return pc; }, AbortController, performance: { now }, crypto: { randomUUID: () => `attempt-${++counter}` },
     navigator:{mediaDevices:{getDisplayMedia:()=>assert.fail('User screen capture forbidden'),
       getUserMedia:()=>assert.fail('User camera/microphone capture forbidden')}},
     setTimeout: (fn, delay) => { delays.push(delay); const id=++counter; timers.set(id,fn); return id; }, clearTimeout: (id) => timers.delete(id) });
   const events=[], calls=[];
-  const pc={ iceGatheringState:'complete',connectionState:'new',closed:0,
+  pc={ iceGatheringState:'complete',connectionState:'new',closed:0,
     localDescription:{type:'offer',sdp:'synthetic'},directions:[],
     addTransceiver: (...args) => pc.directions.push(args),
     createOffer: async () => ({type:'offer',sdp:'synthetic'}),
     setLocalDescription: async () => {},setRemoteDescription: async () => {},
     getReceivers: () => [], close: () => pc.closed++,
   };
-  const session=new exports.SpectatorSession('queue', { peer:()=>pc,
+  const session=new exports.SpectatorSession('queue', { ...(ownPeer ? {} : { peer:()=>pc }),
     request: async (url,init) => { calls.push({url,init}); return request(url,init); },
     onStream:(s)=>events.push(['stream',s]),onStatus:(s)=>events.push(['status',s]),
   });
-  return {session,pc,calls,events,timers,delays};
+  return {session,pc,calls,events,timers,delays,configs};
 }
 
 test('slow authority response does not add another 700ms to the media lease gap', async () => {
@@ -115,4 +116,27 @@ test('stalled renewal locally cuts video and selects fallback without waiting fo
   assert.equal(h.pc.closed,1);
   assert.ok(h.events.some(e=>e[0]==='status'&&e[1]==='error'));
   assert.equal(h.timers.size,0);
+});
+
+test('viewer peer uses the static ICE servers returned with the grant (card #357)', async () => {
+  const servers = [{ urls: 'stun:stun.example.invalid:19302' }];
+  const h = harness(async (url) => {
+    if (url.endsWith('spectator-token')) return {token: 'fake', ice_servers: servers};
+    if (url.endsWith('spectator-offer')) return {answer: {type:'answer', sdp:'synthetic'}};
+    return {ok:true};
+  }, () => 0, true);
+  await h.session.start();
+  assert.equal(JSON.stringify(h.configs), JSON.stringify([{ iceServers: servers }]));
+  h.session.stop();
+});
+
+test('viewer peer falls back to no ICE servers only when the grant has none', async () => {
+  const h = harness(async (url) => {
+    if (url.endsWith('spectator-token')) return {token: 'fake'};
+    if (url.endsWith('spectator-offer')) return {answer: {type:'answer', sdp:'synthetic'}};
+    return {ok:true};
+  }, () => 0, true);
+  await h.session.start();
+  assert.equal(JSON.stringify(h.configs), JSON.stringify([{ iceServers: [] }]));
+  h.session.stop();
 });
