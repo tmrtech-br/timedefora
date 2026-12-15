@@ -219,7 +219,9 @@ class Window(QMainWindow):
         self.reconfigure.setEnabled(not success)
         self.next.setEnabled(True)
         self.summary_title.setText('Backup conferido.' if success and self.mode == 'save' else 'Sistema preparado.' if success else 'Há uma etapa pendente.')
-        self.summary_text.setText(('A cópia foi salva e seu manifesto foi conferido.\n\n' if self.mode == 'save' else '') + MANUAL)
+        warnings = ''.join(f'ATENÇÃO: {text}\n' for text in self.settings.warnings)
+        self.summary_text.setText(('A cópia foi salva e seu manifesto foi conferido.\n\n' if self.mode == 'save' else '')
+                                  + (warnings + '\n' if warnings else '') + MANUAL)
         self.panel.setEnabled(success and self.mode != 'save')
         if success:
             self.settings.password = ''

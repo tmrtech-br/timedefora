@@ -15,6 +15,14 @@ class DpapiError(RuntimeError):
     pass
 
 
+class DpapiKeyError(DpapiError):
+    """A chave que cifrou não existe para este usuário (PC formatado ou outro usuário): nunca vai abrir."""
+
+
+# NTE_BAD_KEY_STATE, NTE_BAD_DATA e ERROR_INVALID_DATA. Qualquer outro código pode ser passageiro.
+UNREADABLE_CODES = frozenset({0x8009000B, 0x80090005, 0x0000000D})
+
+
 class WindowsDpapi:
     def __init__(self):
         if os.name != 'nt':
@@ -42,7 +50,9 @@ class WindowsDpapi:
                           ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(blob)])
         func.restype = wintypes.BOOL
         if not func(ctypes.byref(source), None, None, None, None, 0x1, ctypes.byref(output)):
-            raise DpapiError('A criptografia DPAPI falhou. Use o mesmo usuário Windows do cadastro.')
+            unreadable = not encrypt and ctypes.get_last_error() & 0xFFFFFFFF in UNREADABLE_CODES
+            raise (DpapiKeyError if unreadable else DpapiError)(
+                'A criptografia DPAPI falhou. Use o mesmo usuário Windows do cadastro.')
         try:
             return ctypes.string_at(output.pbData, output.cbData)
         finally:

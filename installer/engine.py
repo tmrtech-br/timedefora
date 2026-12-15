@@ -8,13 +8,15 @@ import subprocess
 import time
 import urllib.request
 
+from installer import psn
 from installer.files import BackupError, inventory, reject_links, remap_tree, verify_manifest, write_manifest
 from installer.vault import VaultError, protect_secret, read_secret, seal, unseal
 
 REPO = 'https://github.com/tmrtech-br/timedefora.git'
 MANUAL = ('Refazer logins: GitHub CLI, Orca, Claude, Codex e Gemini.\n'
           'Reconectar integrações e conferir túnel/DNS.\n'
-          'Instalar drivers de GPU, captura, controle e ViGEm.\n'
+          'Instalar drivers de GPU, captura e controle; conferir ViGEmBus, chiaki-ng e PS Remote Play.\n'
+          'Refazer o login Sony das contas PSN que o painel pedir.\n'
           'Validar consoles e acesso externo com o responsável.\n'
           'Guardar duas cópias do backup e a senha fora do computador.')
 
@@ -78,6 +80,7 @@ class Settings:
     user: Path = field(default_factory=lambda: Path(os.environ['USERPROFILE']))
     local: Path = field(default_factory=lambda: Path(os.environ['LOCALAPPDATA']))
     roaming: Path = field(default_factory=lambda: Path(os.environ['APPDATA']))
+    warnings: list = field(default_factory=list)   # avisos sem segredos, mostrados no resumo
 
     @property
     def tdf(self):
@@ -88,9 +91,32 @@ class Settings:
         return self.root / 'locaplay'
 
 
+def program(relative):
+    return any(Path(os.environ[name], relative).is_file()
+               for name in ('ProgramFiles', 'ProgramFiles(x86)') if os.environ.get(name))
+
+
+def vigembus():
+    import winreg
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Services\ViGEmBus'))
+    except OSError:
+        return False
+    return True
+
+
+REMOTE_PLAY_TOOLS = (('StreetPea.chiaki-ng', lambda: program('chiaki-ng/chiaki.exe')),
+                     ('PlayStation.PSRemotePlay', lambda: program('Sony/PS Remote Play/RemotePlay.exe')),
+                     ('ViGEm.ViGEmBus', vigembus))
+
+
 class Installer:
     def __init__(self, settings):
         self.s = settings
+
+    def warn(self, text):
+        if text not in self.s.warnings:
+            self.s.warnings.append(text)
 
     def preflight(self):
         s = self.s
@@ -153,10 +179,20 @@ class Installer:
             raise StageError('Cofre sem todos os segredos essenciais. Refaça o backup completo.')
         s.tdf.mkdir(parents=True, exist_ok=True)
         for name, value in values.items():
+            if name in psn.FILES:       # contas do agente: recriadas depois do clone
+                continue
             path = s.tdf / name
             temp = path.with_suffix('.dpapi.tmp')
             temp.write_text(protect_secret(value), encoding='ascii')
             temp.replace(path)
+
+    def psn_logins(self):
+        s = self.s
+        values = unseal((s.backup / 'segredos.tdfvault').read_bytes(), s.password)
+        if not any(name in values for name in psn.FILES):
+            self.warn('O backup não traz logins PSN: faça o login Sony novamente no painel.')
+            return
+        psn.restore(s.repo, values)
 
     def paths(self):
         s = self.s
@@ -176,6 +212,7 @@ class Installer:
             command(['winget', 'install', '--id', package, '-e', '--silent',
                      '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'],
                     (0, -1978335189, 2316632107))
+        self.remote_play_tools()
         # O processo atual não herda o PATH atualizado pelo winget.
         import winreg
         paths = []
@@ -184,6 +221,20 @@ class Installer:
             with winreg.OpenKey(hive, key) as handle:
                 paths.append(os.path.expandvars(winreg.QueryValueEx(handle, 'Path')[0]))
         os.environ['PATH'] = ';'.join(paths) + ';' + os.environ.get('PATH', '')
+
+    def remote_play_tools(self):
+        """Usados só por algumas rotas de console: falha vira aviso, não interrompe a preparação."""
+        for package, present in REMOTE_PLAY_TOOLS:
+            if present():
+                continue
+            try:
+                command(['winget', 'install', '--id', package, '-e', '--silent',
+                         '--accept-package-agreements', '--accept-source-agreements',
+                         '--disable-interactivity'], (0, -1978335189, 2316632107))
+            except StageError:
+                pass
+            if not present():
+                self.warn(f'Instale manualmente (ou reinicie e confira): winget install --id {package} -e')
 
     def clone(self):
         s = self.s
@@ -270,7 +321,14 @@ class Installer:
         if (s.repo / '.git').exists():
             command(['git', '-C', s.repo, 'bundle', 'create', s.backup / 'locaplay.bundle', '--all'])
         command(['winget', 'export', '-o', s.backup / 'programas.json', '--accept-source-agreements'])
-        values = {p.name: read_secret(p) for p in s.tdf.glob('*.dpapi')}
+        values = {p.name: read_secret(p) for p in s.tdf.glob('*.dpapi') if p.name not in psn.FILES}
+        logins, unreadable = psn.export(s.repo)
+        values.update(logins)
+        for filename in unreadable:
+            self.warn(f'{filename} não abre neste usuário do Windows e ficou fora do backup: '
+                      'refaça o login Sony antes de salvar.')
+        if not logins and not unreadable:
+            self.warn('Nenhum login PSN encontrado no agente; o backup não os contém.')
         vault = seal(values, s.password)
         unseal(vault, s.password)
         (s.backup / 'segredos.tdfvault').write_bytes(vault)
@@ -285,6 +343,7 @@ class Installer:
         return [('Conferir backup e senha', self.preflight), ('Restaurar arquivos', self.restore),
                 ('Recriar segredos para este usuário', self.secrets), ('Ajustar caminhos', self.paths),
                 ('Instalar ferramentas', self.tools), ('Preparar código do Time de Fora', self.clone),
+                ('Recriar logins PSN para este usuário', self.psn_logins),
                 ('Criar ambientes e conferir painel', self.environments), ('Configurar energia', self.power),
                 ('Registrar início automático', self.startup), ('Iniciar sistema', self.start),
                 ('Aguardar API responder', self.health)]

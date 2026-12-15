@@ -62,11 +62,12 @@ export default function OwnerPsn({ consoles, accounts, reloadAccounts, reloadCon
         cols={[['Conta', (a) => a.label], ['ID PSN', (a) => a.online_id ?? '—'],
           ['Status', (a) => <StatusPill status={a.status} map={PSN_STATUS} />],
           ['Console', (a) => linkedTo(a.id) || '—'],
-          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => <StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
-            tone={a.app_link_status === 'active' ? 'green' : 'amber'} />] as [string, (a: PsnAccount) => React.ReactNode]] : []),
+          ...(appLinkOn ? [['PlayStation App', (a: PsnAccount) => <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL}
+            tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
+            {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}</>] as [string, (a: PsnAccount) => React.ReactNode]] : []),
           ['', (a) => <div className="row" style={{ gap: 6 }}>
-            {appLinkOn && (a.app_link_status === 'active'
-              ? <button className="btn sm" disabled={busy} onClick={() => setAppLink({ account: a, mode: 'revoke' })}>Desvincular App</button>
+            {appLinkOn && (a.app_link_status === 'active' || a.app_link_cleanup_pending
+              ? <button className="btn sm" disabled={busy} onClick={() => setAppLink({ account: a, mode: 'revoke' })}>{a.app_link_status === 'active' ? 'Desvincular App' : 'Concluir limpeza'}</button>
               : <button className="btn sm primary" disabled={busy || a.status === 'disabled'} onClick={() => setAppLink({ account: a, mode: 'link' })}>Vincular PlayStation App</button>)}
             <button className={`btn sm${a.status === 'linked' ? '' : ' primary'}`} disabled={busy || a.status === 'disabled'} onClick={() => startLogin(a)}>
               {a.status === 'linked' ? 'Refazer login Sony' : 'Fazer login Sony'}</button>
