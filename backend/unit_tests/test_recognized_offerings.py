@@ -323,6 +323,37 @@ def test_publication_partial_or_zero_for_both_roles(inventory, role, scenario):
     assert lock < check
 
 
+def test_card352_detection_state_covers_games_on_screen_without_changing_offers(inventory):
+    db, ns = inventory
+    service = ns['game_offerings']
+    report = service.publication_games(db, 'c', explain=False)
+    assert report['detection'] == {'total_count': 2, 'recognized_count': 1}
+    assert report['offered_count'] == 1
+    service.require_publishable(db, 'c')  # Laranja não bloqueia a publicação.
+    db.execute("insert into game_launch_scripts values ('c','hidden','CUSA00002','ok',null,null)")
+    db.execute("update games set status='draft' where id='hidden'")
+    report = service.publication_games(db, 'c', explain=False)
+    assert report['detection'] == {'total_count': 2, 'recognized_count': 2}
+    assert report['offered_count'] == 1  # Rascunho reconhecido não vira oferta.
+    db.execute("update console_game_assignments set status='cancelled' where game_id='hidden'")
+    assert service.publication_games(db, 'c', explain=False)['detection'] == {
+        'total_count': 1, 'recognized_count': 1,
+    }
+
+
+def test_card352_recognition_indicator_does_not_replace_approval(inventory):
+    db, ns = inventory
+    service = ns['game_offerings']
+    db.execute("insert into game_launch_scripts values ('c','hidden','CUSA00002',null,'sent',null)")
+    db.execute('update game_launch_scripts set detection_approved_at=null')
+    report = service.publication_games(db, 'c', explain=False)
+    assert report['detection'] == {'total_count': 2, 'recognized_count': 2}
+    assert report['offered_count'] == 0
+    with pytest.raises(ns['AppError']) as error:
+        service.require_publishable(db, 'c')
+    assert error.value.code == 'no_recognized_games'
+
+
 def test_catalog_hides_unapproved_but_keeps_editorial_and_other_console_approval(inventory):
     db, ns = inventory
     db.db.create_function('clock_timestamp', 0, lambda: NOW.isoformat())

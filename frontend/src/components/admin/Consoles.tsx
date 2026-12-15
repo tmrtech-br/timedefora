@@ -39,7 +39,8 @@ type Conn = Record<string, unknown> & { method: string; method_label?: string; c
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
   spectator_warning?: string | null;
-  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[]; blocker?: string };
+  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[]; blocker?: string;
+    detection?: { total_count: number; recognized_count: number } };
   owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
   last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
@@ -736,7 +737,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
   );
 }
 
-type Tab = { title: string; label?: string; group: string; icon: LucideIcon; hint: string; done?: boolean; danger?: boolean };
+type Tab = { title: string; label?: string; group: string; icon: LucideIcon; hint: string; done?: boolean; warning?: boolean; danger?: boolean };
 const CONFIG = 'Configuração', OPERATION = 'Operação', MANAGEMENT = 'Gerenciamento';
 
 export function consoleTabs(c: AdminConsole | null, { onboarding = false, publication = true, deletable = false } = {}): Tab[] {
@@ -748,7 +749,11 @@ export function consoleTabs(c: AdminConsole | null, { onboarding = false, public
     c?.publication_games?.excluded_games?.length,
   );
   const hasHours = Boolean(c?.hours?.length || c?.operating_starts_at);
-  const hasApprovedDetection = (c?.publication_games?.offered_count ?? 0) > 0;
+  const detection = c?.publication_games?.detection;
+  const recognized = detection?.recognized_count ?? c?.publication_games?.offered_count ?? 0;
+  const total = detection?.total_count ?? recognized + (c?.publication_games?.excluded_games.length ?? 0);
+  const allRecognized = total > 0 && recognized === total;
+  const pendingDetection = total > recognized;
   const tabs: (Tab | false)[] = [
     { title: 'Dados do console', group: CONFIG, icon: Gamepad2, hint: c ? `${c.code} · ${c.platform_code}` : 'Código, nome e plataforma', done: !!c },
     { title: 'Método de conexão e transmissão', label: 'Conexão e transmissão', group: CONFIG, icon: Radio, hint: conn && conn.method !== 'unconfigured' ? conn.method_label ?? 'Configurado' : 'Não configurado',
@@ -756,7 +761,9 @@ export function consoleTabs(c: AdminConsole | null, { onboarding = false, public
     { title: 'Vínculo de jogos', label: 'Vínculo de jogos', group: CONFIG, icon: Link2, hint: c ? `Agora: ${currentGames(c)}` : 'Jogos e períodos', done: hasAssignments },
     { title: 'Horário de funcionamento', group: CONFIG, icon: CalendarClock, hint: hasHours ? 'Configurado' : 'Sem restrição', done: hasHours },
     { title: 'Testes e diagnóstico', group: OPERATION, icon: FlaskConical, hint: conn?.validated_at ? 'Validado' : 'Pendente', done: !!conn?.validated_at },
-    { title: 'Detectar jogo no console', group: OPERATION, icon: ScanSearch, hint: 'Código e print', done: hasApprovedDetection },
+    { title: 'Detectar jogo no console', group: OPERATION, icon: ScanSearch,
+      hint: pendingDetection ? `${recognized} de ${total} jogos reconhecidos` : 'Código e print',
+      done: allRecognized, warning: pendingDetection },
     !onboarding && { title: 'Manutenção / status', group: OPERATION, icon: Wrench, hint: c?.status === 'maintenance' ? 'Em manutenção' : 'Em operação' },
     !onboarding && { title: 'Histórico de métodos (rollback)', label: 'Histórico de métodos', group: OPERATION, icon: History, hint: `${c?.method_history?.length ?? 0} alterações` },
     publication && { title: 'Publicação', group: MANAGEMENT, icon: Rocket, hint: c?.is_published ? 'Publicado' : 'Não publicado', done: !!c?.is_published },
@@ -779,8 +786,8 @@ export function AdminConsoleWizard({ c, onCreated, onChange, onDelete, onboardin
   const index = Math.max(0, tabs.findIndex((t) => t.title === active));
   const tab = tabs[index];
   useEffect(() => { if (!tabs.some((t) => t.title === active)) setActive(tabs[0].title); }, [tabs, active]);
-  const items: ConsoleMenuItem[] = tabs.map(({ title, label, group, icon, done, danger }, position) => ({
-    key: title, title, label, group, icon, done, danger, disabled: !c && position > 0 }));
+  const items: ConsoleMenuItem[] = tabs.map(({ title, label, group, icon, done, warning, danger }, position) => ({
+    key: title, title, label, group, icon, done, warning, danger, disabled: !c && position > 0 }));
   const [statusLabel, statusTone] = c ? STATUS_BADGE[c.status] ?? [c.status, 'gray' as const] : ['', 'gray' as const];
   const select = (key: string) => setActive(key);
   const isData = index === 0;

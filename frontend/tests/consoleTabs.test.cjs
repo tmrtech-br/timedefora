@@ -125,6 +125,17 @@ function baseConsole(overrides = {}) {
   };
 }
 
+test('card 352: detecção usa todos os jogos da tela e mostra pendência parcial', () => {
+  for (const [total, recognized, done, warning] of [[2, 2, true, false], [2, 1, false, true], [2, 0, false, true], [0, 0, false, false]]) {
+    const tabs = consoleTabs(baseConsole({ publication_games: {
+      offered_count: 0, excluded_games: [], detection: { total_count: total, recognized_count: recognized },
+    } }));
+    const tab = tabs.find((t) => t.title === 'Detectar jogo no console');
+    assert.equal(tab.done, done);
+    assert.equal(tab.warning, warning);
+  }
+});
+
 function tabDone(tabs, title) {
   const tab = tabs.find((t) => t.title === title);
   assert(tab, `Aba não encontrada: ${title}`);

@@ -11,7 +11,7 @@ import './console-edit.css';
 
 export type ConsoleMenuItem = {
   key: string; title: string; /** Texto visível, se mais curto que o título (o título vira nome acessível). */ label?: string; icon: LucideIcon; group: string;
-  done?: boolean; danger?: boolean; disabled?: boolean; hint?: string;
+  done?: boolean; warning?: boolean; danger?: boolean; disabled?: boolean; hint?: string;
 };
 
 /** Ilustração original do console (PS5 branco/preto + DualSense); sem arquivo de imagem nem material de terceiros. */
@@ -75,13 +75,14 @@ export function ConsoleSideMenu({ items, active, onSelect, vertical, navRef, loc
     aria-label={vertical ? 'Etapas do cadastro' : 'Progresso do cadastro'}>
     {groups.map((group) => <Fragment key={group}>
       <span className="ce-menu-group" role="presentation">{group}</span>
-      {items.filter((item) => item.group === group).map(({ key, title, label, icon: Icon, done, danger, disabled }) => {
+      {items.filter((item) => item.group === group).map(({ key, title, label, icon: Icon, done, warning, danger, disabled }) => {
         const current = key === active;
         return <button key={key} type="button" disabled={disabled} aria-label={label && label !== title ? title : undefined} aria-current={current ? 'step' : undefined}
           className={['ce-item', danger ? 'danger' : '', done && !current ? 'done' : ''].filter(Boolean).join(' ')} onClick={() => onSelect(key)}>
           <Icon size={19} aria-hidden />
           <span className="ce-item-title">{label ?? title}</span>
           {disabled ? <LockKeyhole size={15} aria-label={lockedLabel} className="ce-lock" />
+            : warning && !danger ? <span className="ce-check ce-check-warning" aria-label="Há jogos sem reconhecimento"><Check size={13} aria-hidden /></span>
             : done && !danger ? <span className="ce-check" aria-label="Etapa concluída"><Check size={13} aria-hidden /></span> : null}
         </button>;
       })}
