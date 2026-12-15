@@ -396,7 +396,9 @@ def _ps5_snapshot(screen, sleep, clock, *, on_ps_prompt=None):
 def _ps5_home(screen, sleep, clock, *, on_ps_prompt=None):
     kind, focus, image = _ps5_snapshot(screen, sleep, clock, on_ps_prompt=on_ps_prompt)
     if kind != 'home':
-        raise PS5FlowError(f"PS5: tela inicial de Jogos e foco não reconhecidos (tipo={kind}, foco={str(focus or '')[:40]!r}).", image)
+        raise PS5FlowError(f"PS5: não foi possível confirmar a tela inicial de Jogos. "
+                           f"Nenhum jogo foi aberto nesta etapa. Deixe o console na aba Jogos e tente novamente "
+                           f"(tipo={kind}, foco lido={str(focus or '')[:40]!r}).", image)
     return focus
 
 

@@ -59,7 +59,8 @@ class Database:
             create table users (id text, username text, deleted_at text);
             create table console_game_assignments (id text, console_id text, game_id text, status text, ends_at text);
             create table game_launch_scripts (console_id text, game_id text, title_id text,
-                detection_approved_at text, detection_submitted_at text, detection_notes text);
+                detection_approved_at text, detection_submitted_at text, detection_notes text,
+                detected_at text default 'observed');
             create table games (id text, title text, status text, deleted_at text,
                 is_coming_soon bool not null default false);
             create table platforms (id text, code text);
@@ -68,7 +69,7 @@ class Database:
             insert into games (id,title,status,deleted_at) values
                 ('approved','Aprovado','published',null), ('hidden','Oculto','published',null);
             insert into console_game_assignments values ('a','c','approved','active','2027'), ('b','c','hidden','active','2027');
-            insert into game_launch_scripts values ('c','approved','CUSA00001','ok',null,null);
+            insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('c','approved','CUSA00001','ok',null,null);
             alter table consoles add column agent_capacity_released bool;
             alter table console_connection_configs add column agent_id text;
             alter table consoles add column network_tested_at text;
@@ -141,7 +142,7 @@ def inventory():
 ])
 def test_unrecognized_pending_rejected_and_missing_title_hidden(inventory, title, approved, submitted, notes):
     db, ns = inventory
-    db.execute('insert into game_launch_scripts values (%s,%s,%s,%s,%s,%s)', ('c', 'hidden', title, approved, submitted, notes))
+    db.execute('insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values (%s,%s,%s,%s,%s,%s)', ('c', 'hidden', title, approved, submitted, notes))
     assert ns['eligible_consoles'](db, 'hidden') == []
     assert len(ns['eligible_consoles'](db, 'approved')) == 1
     assert len(ns['eligible_consoles'](db, None)) == 1
@@ -149,7 +150,7 @@ def test_unrecognized_pending_rejected_and_missing_title_hidden(inventory, title
 
 def test_simulated_exempt_and_approval_scoped_to_console(inventory):
     db, ns = inventory
-    db.execute("insert into game_launch_scripts values ('other','hidden','CUSA00002','ok',null,null)")
+    db.execute("insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('other','hidden','CUSA00002','ok',null,null)")
     assert ns['eligible_consoles'](db, 'hidden') == []
     db.execute("update console_connection_configs set method='simulated'")
     assert len(ns['eligible_consoles'](db, 'hidden')) == 1
@@ -204,7 +205,7 @@ def test_later_link_hidden_until_approved(inventory):
     db.execute("insert into games (id,title,status,deleted_at) values ('later','Posterior','published',null)")
     db.execute("insert into console_game_assignments values ('later','c','later','active','2027')")
     assert ns['eligible_consoles'](db, 'later') == []
-    db.execute("insert into game_launch_scripts values ('c','later','CUSA00003','ok',null,null)")
+    db.execute("insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('c','later','CUSA00003','ok',null,null)")
     assert len(ns['eligible_consoles'](db, 'later')) == 1
 
 
@@ -330,7 +331,7 @@ def test_card352_detection_state_covers_games_on_screen_without_changing_offers(
     assert report['detection'] == {'total_count': 2, 'recognized_count': 1}
     assert report['offered_count'] == 1
     service.require_publishable(db, 'c')  # Laranja não bloqueia a publicação.
-    db.execute("insert into game_launch_scripts values ('c','hidden','CUSA00002','ok',null,null)")
+    db.execute("insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('c','hidden','CUSA00002','ok',null,null)")
     db.execute("update games set status='draft' where id='hidden'")
     report = service.publication_games(db, 'c', explain=False)
     assert report['detection'] == {'total_count': 2, 'recognized_count': 2}
@@ -344,7 +345,7 @@ def test_card352_detection_state_covers_games_on_screen_without_changing_offers(
 def test_card352_recognition_indicator_does_not_replace_approval(inventory):
     db, ns = inventory
     service = ns['game_offerings']
-    db.execute("insert into game_launch_scripts values ('c','hidden','CUSA00002',null,'sent',null)")
+    db.execute("insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('c','hidden','CUSA00002',null,'sent',null)")
     db.execute('update game_launch_scripts set detection_approved_at=null')
     report = service.publication_games(db, 'c', explain=False)
     assert report['detection'] == {'total_count': 2, 'recognized_count': 2}
@@ -352,6 +353,16 @@ def test_card352_recognition_indicator_does_not_replace_approval(inventory):
     with pytest.raises(ns['AppError']) as error:
         service.require_publishable(db, 'c')
     assert error.value.code == 'no_recognized_games'
+
+
+def test_card355_catalog_code_without_detection_is_not_recognized(inventory):
+    db, ns = inventory
+    db.execute("update game_launch_scripts set detected_at=null")
+    assert ns['game_offerings'].publication_games(db, 'c', explain=False)['detection'] == {
+        'total_count': 2, 'recognized_count': 0,
+    }
+    db.execute("update game_launch_scripts set detected_at='observed'")
+    assert ns['game_offerings'].publication_games(db, 'c', explain=False)['detection']['recognized_count'] == 1
 
 
 def test_catalog_hides_unapproved_but_keeps_editorial_and_other_console_approval(inventory):
@@ -365,7 +376,7 @@ def test_catalog_hides_unapproved_but_keeps_editorial_and_other_console_approval
     assert [r['id'] for r in db.execute(sql)] == ['approved', 'editorial']
     db.execute("insert into consoles (id,is_published) values ('other',true)")
     db.execute("insert into console_game_assignments values ('x','other','hidden','active','2027')")
-    db.execute("insert into game_launch_scripts values ('other','hidden','CUSA00002','ok',null,null)")
+    db.execute("insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('other','hidden','CUSA00002','ok',null,null)")
     assert [r['id'] for r in db.execute(sql)] == ['approved', 'editorial', 'hidden']
 
 
@@ -509,7 +520,7 @@ def test_deleted_console_approval_does_not_unhide_live_unrecognized_link(invento
     functions('services/catalog.py', ['visible_sql'], ns)
     db.execute("insert into consoles (id,deleted_at,is_published) values ('deleted','deleted',true)")
     db.execute("insert into console_game_assignments values ('deleted','deleted','hidden','active','2027')")
-    db.execute("insert into game_launch_scripts values ('deleted','hidden','CUSA00002','ok',null,null)")
+    db.execute("insert into game_launch_scripts (console_id,game_id,title_id,detection_approved_at,detection_submitted_at,detection_notes) values ('deleted','hidden','CUSA00002','ok',null,null)")
     assert [r['id'] for r in db.execute('select id from games where ' + ns['visible_sql']())] == ['approved']
 
 

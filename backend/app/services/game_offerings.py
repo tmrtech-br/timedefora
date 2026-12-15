@@ -100,14 +100,14 @@ def publication_games(conn, console_id, *, owner=False, explain=True) -> dict:
               'excluded_games': [{'game_id': str(r['game_id']), 'title': r['title']} for r in rows if not r['offered']]}
     # Mesmo conjunto da tela launch-scripts: inclui rascunhos e vínculos em análise.
     # O indicador informa reconhecimento; aprovação e inventário continuam exigidos na oferta.
-    detection = conn.execute('''select g.id, s.title_id from games g
+    detection = conn.execute('''select g.id, s.title_id, s.detected_at from games g
         left join game_launch_scripts s on s.game_id=g.id and s.console_id=%s
         where g.deleted_at is null and exists (
             select 1 from console_game_assignments a where a.console_id=%s and a.game_id=g.id
               and a.status in ('active','pending_review') and a.ends_at>%s)''',
         (console_id, console_id, timeutil.now())).fetchall()
     report['detection'] = {'total_count': len(detection),
-                           'recognized_count': sum(bool(r['title_id']) for r in detection)}
+                           'recognized_count': sum(bool(r['title_id'] and r['detected_at']) for r in detection)}
     if explain and not report['offered_count']:
         console = conn.execute('''select c.owner_user_id, c.is_published, cfg.method from consoles c
             left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,)).fetchone()

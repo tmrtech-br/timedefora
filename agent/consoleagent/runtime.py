@@ -1740,7 +1740,9 @@ class ConsoleRuntime:
                                    'PS5 aberto pelo código; presença e tela confirmadas.',
                                    [{'title_id': p.title_id, 'title_name': p.title_name}], 'psn+tela', '')
                 else:
-                    progress('cloud sem envio; usando abertura pela tela')
+                    progress('PS5 sem vínculo confirmado para abertura cloud; usando abertura pela tela'
+                             if not t.ps5_cloud_duid else
+                             'abertura cloud não enviada; usando abertura pela tela')
             if r is None:
                 def can_send_ps_prompt() -> bool:
                     self._check_cancelled()
@@ -1786,7 +1788,10 @@ class ConsoleRuntime:
                         j.data['screenshot'] = png_base64(image)
                     else:
                         j.data['screenshot'] = self._evidence()
-            failure = Fail(str(e))
+            message = str(e)
+            if cloud_enabled and not t.ps5_cloud_duid:
+                message = 'Abertura cloud não enviada: vincule este PS5 no PlayStation App. A tentativa pela tela falhou: ' + message
+            failure = Fail(message)
             if isinstance(e, PS5FlowError):
                 failure.diagnostic_message = str(e)
                 if trace is not None and e.image is not None:
