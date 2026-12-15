@@ -224,7 +224,7 @@ class SpectatorHub:
             queue = entry['frames'].subscribe()
             pc = RTCPeerConnection(RTCConfiguration(iceServers=[
                 RTCIceServer(urls=s.get('urls'), username=s.get('username'), credential=s.get('credential'))
-                for s in self.ice_servers if isinstance(s, dict)]))
+                for s in self.ice_servers if isinstance(s, dict) and s.get('urls')]))
             lease = PeerLease(clock=self.clock)
             def live():
                 return (lease.valid() and allowed() and self.healthy() and source.allowed()
