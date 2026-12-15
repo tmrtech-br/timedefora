@@ -50,8 +50,8 @@ versão instalada ou licença de wheel foi inferida dos limites `>=`.
 | Área | Dependências diretas declaradas |
 |---|---|
 | API/rede | fastapi, uvicorn, httpx, requests, aiohttp |
-| Criptografia/protocolo | cryptography, pycryptodomex, protobuf, pyee, psutil |
-| WebRTC/mídia/captura | aiortc (fixado em 1.17.0), numpy, pillow, mss, soundcard |
+| Criptografia/protocolo | cryptography (46.0.7), pyOpenSSL (25.3.0), pycryptodomex, protobuf, pyee, psutil |
+| WebRTC/mídia/captura | aiortc (1.17.0), aioice (0.15.1), pylibsrtp (1.1.0), av/PyAV (18.1.1), numpy, pillow, mss, soundcard |
 | Integração Windows | pycaw, vgamepad e os sete pacotes winrt declarados |
 
 Também revisar no artefato efetivamente entregue: Python e seu OpenSSL,

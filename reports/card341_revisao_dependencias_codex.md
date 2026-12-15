@@ -123,3 +123,11 @@ FAILED agent/tests/test_dtls_compat.py::test_spectator_initializes_dtls_before_i
 ```
 
 Após a correção, no ambiente combinado backend+agente: `PYTHONPATH=agent`, `python -m pytest agent/tests/test_dtls_compat.py agent/tests/test_direct.py agent/tests/test_spectator_lease.py agent/tests/test_spectator_overlay.py agent/tests/test_card323_spectator_policy.py tests/test_mel0133.py -q --tb=short --disable-warnings` → **82 passed, 61 warnings in 5.68s**. Inclui teste real de vídeo/revogação/isolamento de espectadores. `git diff --check` aprovado. O teste novo está no diretório já coletado pelo CI unitário.
+
+## Alinhamento do inventário de declarações diretas
+
+A falha de CI em `test_direct_dependency_declarations_are_complete` foi reproduzida localmente antes da alteração: **1 failed in 0.23s**, divergência no índice 7 (`cryptography==46.0.7` versus `cryptography>=42`) e quatro itens adicionais. O teste compara integralmente e em ordem as declarações de `agent/requirements.txt` com `direct_requirements` de `docs/MEL-0068-f2e10-inventario.json`.
+
+Atualizados somente os dados desse inventário (pin cryptography e inclusões pyOpenSSL, aioice, pylibsrtp e av) e a tabela correspondente em `docs/MEL-0068-f2e10-licencas.md`. Preservados hashes de licenças, avisos e estados de revisão do artefato; nenhuma alteração de lógica ou asserção dos testes.
+
+No ambiente combinado, `PYTHONPATH=agent`, `python -m pytest agent/tests/test_ps5_notices_f2e10.py agent/tests/test_dtls_compat.py installer/tests/test_media_requirements.py -q --tb=short --disable-warnings` → **13 passed in 1.22s**. A suíte verifica inventário integral, hashes de textos, links, DTLS, vídeo sintético e requisitos do instalador. `git diff --check` aprovado.
