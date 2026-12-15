@@ -788,3 +788,63 @@ def test_card332_unknown_code_shows_name_already_detected_elsewhere(inventory_wo
     w['send'].return_value = {'result': 'success', 'codes': ['PPSA99999', 'PPSA88888']}
     assert read(w)['pending'] == [{'code': 'PPSA88888', 'reason': 'unknown'},
                                   {'code': 'PPSA99999', 'reason': 'unknown', 'name': 'Jogo Detectado'}]
+
+
+def test_card346_deleted_console_scripts_do_not_leak_to_recreated_console(inventory_world):
+    """Card #346 (B): roteiros de consoles excluídos não vazam para _catalog() nem para name_unknown()."""
+    w = inventory_world
+    with tx() as conn:
+        plat = one(conn, "select id from platforms where code='PS5'")['id']
+        # Console excluído com roteiro aprovado de jogo publicado (w['game']) e de jogo desconhecido (PPSA99991).
+        deleted_console = insert(conn, 'consoles', {
+            'code': 'PS5-DEL-346', 'name': 'PS5 Excluido', 'platform_id': plat, 'deleted_at': timeutil.now(),
+        })
+        published_only_deleted = insert(conn, 'games', {
+            'title': 'Gran Turismo Excluido', 'slug': 'gt-excluido-346', 'status': 'published',
+        })
+        insert(conn, 'game_platforms', {'game_id': published_only_deleted['id'], 'platform_id': plat})
+        insert(conn, 'game_launch_scripts', {
+            'console_id': deleted_console['id'], 'game_id': published_only_deleted['id'],
+            'title_id': 'PPSA70001', 'title_name': 'GT Excluido',
+            'detected_by': w['p'].user_id, 'detection_approved_at': timeutil.now(),
+        })
+        removed_game = insert(conn, 'games', {
+            'title': 'Removido 346', 'slug': 'rem-346', 'status': 'published', 'deleted_at': timeutil.now(),
+        })
+        insert(conn, 'game_launch_scripts', {
+            'console_id': deleted_console['id'], 'game_id': removed_game['id'],
+            'title_id': 'PPSA70002', 'title_name': 'Nome do Console Excluido',
+            'detected_by': w['p'].user_id, 'detection_approved_at': timeutil.now(),
+        })
+
+        # Console ativo paralelo com roteiro aprovado (deve continuar sendo reconhecido).
+        active_peer = insert(conn, 'consoles', {
+            'code': 'PS5-ACT-346', 'name': 'PS5 Ativo Peer', 'platform_id': plat,
+        })
+        published_active = insert(conn, 'games', {
+            'title': 'Astro Bot Ativo', 'slug': 'astro-ativo-346', 'status': 'published',
+        })
+        insert(conn, 'game_platforms', {'game_id': published_active['id'], 'platform_id': plat})
+        insert(conn, 'game_launch_scripts', {
+            'console_id': active_peer['id'], 'game_id': published_active['id'],
+            'title_id': 'PPSA70003', 'title_name': 'Astro Bot Peer',
+            'detected_by': w['p'].user_id, 'detection_approved_at': timeutil.now(),
+        })
+
+        # Novo console recém-recriado (sem roteiros próprios).
+        recreated = insert(conn, 'consoles', {
+            'code': 'PS5-NEW-346', 'name': 'PS5 Recriado', 'platform_id': plat,
+        })
+
+        catalog_codes = {row['title_id'] for row in service._catalog(conn, recreated['id'])}
+        assert 'PPSA70001' not in catalog_codes
+        assert 'PPSA70003' in catalog_codes
+
+        named = service.name_unknown(conn, [
+            {'code': 'PPSA70002', 'reason': 'unknown'},
+            {'code': 'PPSA70003', 'reason': 'unknown'},
+        ])
+        assert named == [
+            {'code': 'PPSA70002', 'reason': 'unknown'},
+            {'code': 'PPSA70003', 'reason': 'unknown', 'name': 'Astro Bot Peer'},
+        ]

@@ -175,7 +175,7 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     {inventory.captured_at && <p className="small muted" style={{ margin: 0 }}>Consultado em {dateTime(inventory.captured_at)}. A lista vale 5 minutos e mostra o que está instalado no console, não prova que a licença é da conta.</p>}
     {notice && <Alert inline kind={expired ? 'warn' : 'info'}>{notice}</Alert>}
     {!expired && inventory.games.length > 0 && <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
-      {inventory.games.map((g) => <li key={g.id}>{g.title}{admin && <span className="muted"> · {g.detected ? 'detecção aprovada' : 'aguardando detecção'}</span>}</li>)}
+      {inventory.games.map((g) => <li key={g.id}>{g.title}{admin && <span className="muted"> · {g.detected ? 'detecção aprovada' : 'Instalado no PS5 - ainda sem detecção neste console'}</span>}</li>)}
     </ul>}
     {unregistered.length > 0 && <div className="stack" style={{ gap: 4 }}>
       <strong className="small" id={headingId}>Jogos instalados sem cadastro</strong>

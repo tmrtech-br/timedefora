@@ -331,3 +331,479 @@ def test_r2_remove_orphan_db_binding_protects_active_and_other_agent_and_cleans_
     with tx() as conn:
         row = one(conn, 'select invalidated_at, invalidation_reason from ps5_cloud_bindings where id=%s', (active_id,))
         assert row['invalidated_at'] is not None and row['invalidation_reason'] == 'orphan_cleaned'
+
+
+def _mock_remote_play_discovery(monkeypatch, duid, display_name):
+    import json
+    import time
+    from app.services import ps5_discovery
+
+    monkeypatch.setattr(
+        ps5_discovery,
+        '_agent_request',
+        lambda _target, suffix, method='GET', payload=None: {'capabilities': ['ps5_psn_v1', 'ps5_cloud_v1']},
+    )
+
+    def fake_discover(console_id, account_id, *, owner_user_id=None, agent_id=None):
+        with tx() as conn:
+            c, a = ps5_discovery._context(conn, console_id, account_id, owner_user_id, agent_id=agent_id)
+            opt = security.encrypt(json.dumps({
+                'display_name': display_name,
+                'purpose': 'ps5-discovery-v1',
+                'binding': ps5_discovery._binding(c, a),
+                'expires': int(time.time()) + 300,
+                'duid': duid,
+            }))
+        return {'options': [{'name': display_name, 'platform': 'PS5', 'remoteplay_enabled': True, 'option_id': opt}]}
+
+    monkeypatch.setattr(ps5_discovery, 'discover', fake_discover)
+
+
+def test_card346_admin_unified_save_binds_remote_play_and_cloud_on_new_console(link_world, monkeypatch):
+    """Card #346 (A): admin salva agente, conta, Remote Play e vínculo Cloud em um único PUT (corrige bug latente da 105)."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    aid, agid = w['account']['id'], w['agent']['id']
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-unified-346', 'name': 'PS5 Novo', 'cloud_ready': True}],
+    })
+    remote_duid = 'a1' * 32
+    _mock_remote_play_discovery(monkeypatch, remote_duid, 'PS5 Novo')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+
+    api, _ = admin_api('card346_unified_admin')
+    created = api.post('/admin/consoles', json={
+        'code': 'PS5-346-NEW', 'name': 'PS5 Novo Cadastro', 'platform_code': 'PS5',
+    }).json()
+    new_cid = created['id']
+
+    # 1) Consulta Remote Play e Cloud antes de salvar agente/conta no banco.
+    rp_opts = api.post(f'/admin/consoles/{new_cid}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)})
+    assert rp_opts.status_code == 200, rp_opts.text
+    cloud_opts = api.post(f'/admin/consoles/{new_cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)})
+    assert cloud_opts.status_code == 200, cloud_opts.text
+    rp_opt_id = rp_opts.json()['options'][0]['option_id']
+    cloud_opt_id = cloud_opts.json()['options'][0]['option_id']
+
+    # 2) Bug latente corrigido: confirmar vínculo Cloud isoladamente antes de salvar agente/conta retorna 409 claro.
+    standalone_before = api.put(f'/admin/consoles/{new_cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'agent_id': str(agid), 'option_id': cloud_opt_id, 'confirmed': True,
+    })
+    assert standalone_before.status_code == 409
+    assert standalone_before.json()['code'] == 'ps5_connection_save_required'
+
+    # 3) Fluxo unificado sem checkbox explícito é rejeitado com 422 sem alterar o banco.
+    unconfirmed = api.put(f'/admin/consoles/{new_cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': False,
+    })
+    assert unconfirmed.status_code == 422 and unconfirmed.json()['code'] == 'confirmation_required'
+
+    # 4) Fluxo unificado com checkbox explícito salva Remote Play + vínculo Cloud atomicamente em 1 passo.
+    saved = api.put(f'/admin/consoles/{new_cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': True,
+    })
+    assert saved.status_code == 200, saved.text
+    detail = api.get(f'/admin/consoles/{new_cid}').json()
+    assert detail['cloud_binding']['status'] == 'active'
+    assert detail['cloud_binding']['display_name'] == 'PS5 Novo'
+    assert detail['connection']['ps5_selection_id'] is not None
+
+    # Nunca copia cloud_duid do Remote Play: identidades permanecem distintas no banco e no despacho.
+    ref = SimpleNamespace(console_id=str(new_cid), platform_code='PS5')
+    env = ps5_cloud.binding_for_dispatch(ref, {'capabilities': ['ps5_cloud_v1']})
+    assert env is not None and env['cloud_duid'] == 'cloud-duid-unified-346'
+    assert env['cloud_duid'] != remote_duid
+
+
+def test_card346_owner_unified_connection_settings_proposes_remote_play_and_cloud(link_world, monkeypatch):
+    """Card #346 (A): proprietário envia proposta Remote Play + proposta Cloud em um único PUT /connection-settings."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    owner_user = make_user('card346_owner', roles=('client',))
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s where id=%s',
+                     (owner_user['id'], agid, aid, cid))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-owner-346', 'name': 'PS5 do Dono', 'cloud_ready': True}],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'b2' * 32, 'PS5 do Dono')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+
+    owner_client = login(owner_user)
+    terms = owner_client.get('/owner/program-terms').json()
+    assert owner_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+
+    rp_opts = owner_client.post(f'/owner/consoles/{cid}/ps5-options', json={'account_id': str(aid)})
+    assert rp_opts.status_code == 200, rp_opts.text
+    cloud_opts = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)})
+    assert cloud_opts.status_code == 200, cloud_opts.text
+    rp_opt_id = rp_opts.json()['options'][0]['option_id']
+    cloud_opt_id = cloud_opts.json()['options'][0]['option_id']
+
+    # Sem confirmação explícita -> 422.
+    bad = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': False,
+    })
+    assert bad.status_code == 422 and bad.json()['code'] == 'confirmation_required'
+
+    # Com confirmação explícita -> cria proposta de conexão e proposta Cloud (aguardando aprovação).
+    ok = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': True,
+    })
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body['pending'] is True
+    assert body['cloud_binding']['status'] == 'proposed'
+    assert body['cloud_binding']['display_name'] == 'PS5 do Dono'
+    with tx() as conn:
+        row = one(conn, 'select owner_pending, owner_ps5_cloud_binding_id from consoles where id=%s', (cid,))
+        assert row['owner_ps5_cloud_binding_id'] is not None
+        assert 'ps5_cloud_option_id' not in (row['owner_pending'] or {}).get('connection', {})
+        assert 'ps5_cloud_confirmed' not in (row['owner_pending'] or {}).get('connection', {})
+        b = one(conn, 'select approved_at from ps5_cloud_bindings where id=%s', (row['owner_ps5_cloud_binding_id'],))
+        assert b['approved_at'] is None
+
+
+def test_card346_admin_unified_save_rollback_on_cloud_or_remote_play_failure(link_world, monkeypatch):
+    """Card #346 (R-A): atomicidade do salvamento unificado do admin.
+    Se a parte Cloud falhar (conflito GiST, revalidação Sony negada ou console/opção de outro agente),
+    a configuração Remote Play permanece intacta; e vice-versa."""
+    from app.core.db import insert
+    from app.services import cloud_suspension
+
+    w = link_world
+    cid1, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    activate(w)
+    cloud_clients = {
+        str(aid): [
+            {'platform': 'PS5', 'duid': 'cloud-duid-conflict-346', 'name': 'PS5 Um', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'cloud-duid-ephemeral-346', 'name': 'PS5 Dois', 'cloud_ready': True},
+        ],
+    }
+    _mock_agent_cloud(monkeypatch, agid, cloud_clients)
+    _mock_remote_play_discovery(monkeypatch, 'd1' * 32, 'PS5 Dois')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+
+    api, _ = admin_api('card346_rollback_admin')
+
+    # Vincula cloud-duid-conflict-346 ao Console 1 (hardware físico 1).
+    c1_opts = api.post(f'/admin/consoles/{cid1}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    c1_opt_conflict = next(o['option_id'] for o in c1_opts['options'] if o['name'] == 'PS5 Um')
+    assert api.put(f'/admin/consoles/{cid1}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': c1_opt_conflict, 'confirmed': True,
+    }).status_code == 200
+
+    # Cria Console 2 (hardware físico diferente, unconfigured).
+    c2 = api.post('/admin/consoles', json={
+        'code': 'PS5-346-RB', 'name': 'PS5 Rollback', 'platform_code': 'PS5',
+    }).json()
+    cid2 = c2['id']
+
+    def _c2_state():
+        with tx() as conn:
+            cfg = one(conn, 'select method, agent_id, psn_account_id, ps5_selection_id, ps5_cloud_binding_id, version '
+                            'from console_connection_configs where console_id=%s', (cid2,))
+            sel_n = one(conn, 'select count(*) n from ps5_console_selections where console_id=%s', (cid2,))['n']
+            cld_n = one(conn, 'select count(*) n from ps5_cloud_bindings where console_id=%s', (cid2,))['n']
+            return cfg, sel_n, cld_n
+
+    cfg_before, sel_before, cld_before = _c2_state()
+    assert cfg_before['method'] == 'unconfigured' and sel_before == 0 and cld_before == 0
+
+    rp_opts = api.post(f'/admin/consoles/{cid2}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    rp_opt_id = rp_opts['options'][0]['option_id']
+    c2_cloud_opts = api.post(f'/admin/consoles/{cid2}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    c2_conflict_opt = next(o['option_id'] for o in c2_cloud_opts['options'] if o['name'] == 'PS5 Um')
+    c2_ephemeral_opt = next(o['option_id'] for o in c2_cloud_opts['options'] if o['name'] == 'PS5 Dois')
+
+    # 1) Falha Cloud por conflito de constraint GiST (DUID já vinculado a outro hardware físico) -> rollback completo.
+    r_conflict = api.put(f'/admin/consoles/{cid2}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': c2_conflict_opt, 'ps5_cloud_confirmed': True,
+    })
+    assert r_conflict.status_code == 409 and r_conflict.json()['code'] == 'ps5_cloud_binding_conflict'
+    assert _c2_state() == (cfg_before, 0, 0)
+
+    # 2) Falha Cloud por revalidação Sony negada (console desaparece na revalidação) -> rollback completo.
+    saved_clients = list(cloud_clients[str(aid)])
+    cloud_clients[str(aid)] = [c for c in saved_clients if c['name'] != 'PS5 Dois']
+    r_denied = api.put(f'/admin/consoles/{cid2}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': c2_ephemeral_opt, 'ps5_cloud_confirmed': True,
+    })
+    cloud_clients[str(aid)] = saved_clients
+    assert r_denied.status_code == 409 and r_denied.json()['code'] == 'ps5_cloud_option_invalid'
+    assert _c2_state() == (cfg_before, 0, 0)
+
+    # 3) Falha Cloud por opção gerada para outro console / outro agente -> rollback completo.
+    with tx() as conn:
+        other_agent = insert(conn, 'console_agents', {
+            'name': 'agente-outro-346', 'host_name': 'other-346', 'is_simulated': False, 'status': 'online',
+            'endpoint_url': 'https://agent-other.invalid', 'outbound_token_enc': security.encrypt('tok-other'),
+        })
+    r_other_console_opt = api.put(f'/admin/consoles/{cid2}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': c1_opt_conflict, 'ps5_cloud_confirmed': True,
+    })
+    assert r_other_console_opt.status_code == 409 and r_other_console_opt.json()['code'] == 'ps5_cloud_option_invalid'
+    assert _c2_state() == (cfg_before, 0, 0)
+
+    r_other_agent = api.put(f'/admin/consoles/{cid2}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(other_agent['id']), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': c2_ephemeral_opt, 'ps5_cloud_confirmed': True,
+    })
+    assert r_other_agent.status_code == 409
+    assert _c2_state() == (cfg_before, 0, 0)
+
+    # 4) Inverso: Remote Play falha na revalidação enquanto Cloud é válido -> rollback completo, sem vínculo Cloud.
+    _mock_remote_play_discovery(monkeypatch, 'e2' * 32, 'PS5 Outro')
+    r_rp_fail = api.put(f'/admin/consoles/{cid2}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': c2_ephemeral_opt, 'ps5_cloud_confirmed': True,
+    })
+    assert r_rp_fail.status_code == 409 and r_rp_fail.json()['code'] == 'ps5_selection_invalid'
+    assert _c2_state() == (cfg_before, 0, 0)
+
+
+def test_card346_owner_unified_save_rollback_on_cloud_or_remote_play_failure(link_world, monkeypatch):
+    """Card #346 (R-A): atomicidade do salvamento unificado do proprietário (nos dois sentidos)."""
+    from app.core.db import insert
+    from app.services import cloud_suspension
+
+    w = link_world
+    owner_user = make_user('card346_rb_owner', roles=('client',))
+    oc1_id, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    with tx() as conn:
+        plat = one(conn, "select id from platforms where code='PS5'")['id']
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s where id=%s',
+                     (owner_user['id'], agid, aid, oc1_id))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+        oc2 = insert(conn, 'consoles', {
+            'code': 'PS5-ORB-2', 'name': 'Owner PS5 2', 'platform_id': plat,
+            'owner_user_id': owner_user['id'], 'owner_onboarding_agent_id': agid,
+            'owner_requested_psn_account_id': aid,
+        })
+        insert(conn, 'console_connection_configs', {'console_id': oc2['id'], 'method': 'unconfigured'})
+    activate(w)
+    cloud_clients = {
+        str(aid): [
+            {'platform': 'PS5', 'duid': 'cloud-duid-owner-rb-1', 'name': 'Owner PS5 A', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'cloud-duid-owner-rb-2', 'name': 'Owner PS5 B', 'cloud_ready': True},
+        ],
+    }
+    _mock_agent_cloud(monkeypatch, agid, cloud_clients)
+    _mock_remote_play_discovery(monkeypatch, 'f3' * 32, 'Owner PS5 B')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+
+    owner_client = login(owner_user)
+    terms = owner_client.get('/owner/program-terms').json()
+    assert owner_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+
+    # Propõe cloud-duid-owner-rb-1 no oc1 (hardware físico 1).
+    oc1_cloud = owner_client.post(f'/owner/consoles/{oc1_id}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    oc1_opt_a = next(o['option_id'] for o in oc1_cloud['options'] if o['name'] == 'Owner PS5 A')
+    assert owner_client.put(f'/owner/consoles/{oc1_id}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'option_id': oc1_opt_a, 'confirmed': True,
+    }).status_code == 200
+
+    oc2_rp = owner_client.post(f"/owner/consoles/{oc2['id']}/ps5-options", json={'account_id': str(aid)}).json()['options'][0]['option_id']
+    oc2_cloud = owner_client.post(f"/owner/consoles/{oc2['id']}/ps5-cloud-options", json={'account_id': str(aid)}).json()
+    oc2_opt_a = next(o['option_id'] for o in oc2_cloud['options'] if o['name'] == 'Owner PS5 A')
+    oc2_opt_b = next(o['option_id'] for o in oc2_cloud['options'] if o['name'] == 'Owner PS5 B')
+
+    def _oc2_clean():
+        with tx() as conn:
+            row = one(conn, 'select owner_pending, owner_ps5_selection_id, owner_ps5_cloud_binding_id from consoles where id=%s', (oc2['id'],))
+            sel_n = one(conn, 'select count(*) n from ps5_console_selections where console_id=%s', (oc2['id'],))['n']
+            cld_n = one(conn, 'select count(*) n from ps5_cloud_bindings where console_id=%s', (oc2['id'],))['n']
+            return (row['owner_pending'] or {}).get('connection'), row['owner_ps5_selection_id'], row['owner_ps5_cloud_binding_id'], sel_n, cld_n
+
+    # 1) Conflito GiST no Cloud reverte a seleção Remote Play proposta no oc2.
+    owner_conflict = owner_client.put(f"/owner/consoles/{oc2['id']}/connection-settings", json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': oc2_rp, 'ps5_cloud_option_id': oc2_opt_a, 'ps5_cloud_confirmed': True,
+    })
+    assert owner_conflict.status_code == 409 and owner_conflict.json()['code'] == 'ps5_cloud_binding_conflict'
+    assert _oc2_clean() == (None, None, None, 0, 0)
+
+    # 2) Revalidação Sony Cloud negada no oc2 -> rollback completo.
+    saved_clients = list(cloud_clients[str(aid)])
+    cloud_clients[str(aid)] = [c for c in saved_clients if c['name'] != 'Owner PS5 B']
+    owner_denied = owner_client.put(f"/owner/consoles/{oc2['id']}/connection-settings", json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': oc2_rp, 'ps5_cloud_option_id': oc2_opt_b, 'ps5_cloud_confirmed': True,
+    })
+    cloud_clients[str(aid)] = saved_clients
+    assert owner_denied.status_code == 409 and owner_denied.json()['code'] == 'ps5_cloud_option_invalid'
+    assert _oc2_clean() == (None, None, None, 0, 0)
+
+    # 3) Inverso: erro na opção Remote Play impede gravação da proposta Cloud no oc2.
+    owner_rp_bad = owner_client.put(f"/owner/consoles/{oc2['id']}/connection-settings", json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': 'token-remote-play-invalido', 'ps5_cloud_option_id': oc2_opt_b, 'ps5_cloud_confirmed': True,
+    })
+    assert owner_rp_bad.status_code == 409 and owner_rp_bad.json()['code'] == 'ps5_option_invalid'
+    assert _oc2_clean() == (None, None, None, 0, 0)
+
+
+def test_card346_r1_active_suspension_blocks_admin_unified_replace_and_remove(link_world, monkeypatch):
+    """Card #346 (R-B / R1): suspensão Cloud ativa recusa substituir ou remover/invalidar vínculo Cloud
+    no salvamento unificado do admin, permitindo alterações neutras que preservam o vínculo."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [
+            {'platform': 'PS5', 'duid': 'cloud-duid-r1u-a', 'name': 'PS5 Um', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'cloud-duid-r1u-b', 'name': 'PS5 Dois', 'cloud_ready': True},
+        ],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'c3' * 32, 'PS5 Um')
+    suspension = {'active': False, 'blocked_until': None}
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: dict(suspension))
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+
+    api, _ = admin_api('card346_r1_admin')
+
+    # Setup inicial (sem suspensão): salva Remote Play + vínculo Cloud PS5 Um no fluxo unificado.
+    rp_opt = api.post(f'/admin/consoles/{cid}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()['options'][0]['option_id']
+    cld_opts = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
+    opt_a = next(o['option_id'] for o in cld_opts['options'] if o['name'] == 'PS5 Um')
+    opt_b = next(o['option_id'] for o in cld_opts['options'] if o['name'] == 'PS5 Dois')
+    assert api.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt, 'ps5_cloud_option_id': opt_a, 'ps5_cloud_confirmed': True,
+    }).status_code == 200
+
+    with tx() as conn:
+        orig_cfg = one(conn, 'select method, agent_id, psn_account_id, ps5_selection_id, ps5_cloud_binding_id from console_connection_configs where console_id=%s', (cid,))
+
+    # Ativa suspensão Cloud no agente.
+    suspension.update({'active': True, 'blocked_until': '2026-12-15T12:00:00+00:00'})
+
+    # 1) Admin tentando SUBSTITUIR vínculo Cloud no fluxo unificado -> 409 cloud_suspension_active.
+    rep_admin = api.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_selection_id': str(orig_cfg['ps5_selection_id']),
+        'ps5_cloud_option_id': opt_b, 'ps5_cloud_confirmed': True,
+    })
+    assert rep_admin.status_code == 409 and rep_admin.json()['code'] == 'cloud_suspension_active'
+
+    # 2) Admin tentando REMOVER/invalidar vínculo Cloud via method='unconfigured' (Desativar/Desvincular) -> 409.
+    rem_admin = api.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'unconfigured', 'agent_id': str(agid), 'reason': 'Tentativa de contornar suspensao',
+    })
+    assert rem_admin.status_code == 409 and rem_admin.json()['code'] == 'cloud_suspension_active'
+
+    # Estado do admin continua intacto.
+    with tx() as conn:
+        cur_cfg = one(conn, 'select method, agent_id, psn_account_id, ps5_selection_id, ps5_cloud_binding_id from console_connection_configs where console_id=%s', (cid,))
+        assert cur_cfg == orig_cfg
+
+    # 3) Admin fazendo alteração neutra (sem trocar conta/agente/Cloud) continua liberado.
+    neutral_admin = api.put(f'/admin/consoles/{cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_selection_id': str(orig_cfg['ps5_selection_id']),
+        'keep_awake_minutes': 30,
+    })
+    assert neutral_admin.status_code == 200, neutral_admin.text
+
+
+def test_card346_r1_active_suspension_blocks_owner_unified_replace_and_remove(link_world, monkeypatch):
+    """Card #346 (R-B / R1): suspensão Cloud ativa recusa substituir ou remover (troca para LAN)
+    vínculo Cloud no salvamento unificado do proprietário."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    owner_user = make_user('card346_r1_owner', roles=('client',))
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s where id=%s',
+                     (owner_user['id'], agid, aid, cid))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [
+            {'platform': 'PS5', 'duid': 'cloud-duid-or1-a', 'name': 'Owner PS5 Um', 'cloud_ready': True},
+            {'platform': 'PS5', 'duid': 'cloud-duid-or1-b', 'name': 'Owner PS5 Dois', 'cloud_ready': True},
+        ],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'c4' * 32, 'Owner PS5 Um')
+    suspension = {'active': False, 'blocked_until': None}
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: dict(suspension))
+
+    owner_client = login(owner_user)
+    terms = owner_client.get('/owner/program-terms').json()
+    assert owner_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+
+    # Vínculo inicial sem suspensão.
+    o_rp = owner_client.post(f'/owner/consoles/{cid}/ps5-options', json={'account_id': str(aid)}).json()['options'][0]['option_id']
+    o_cld = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)}).json()
+    o_opt_a = next(o['option_id'] for o in o_cld['options'] if o['name'] == 'Owner PS5 Um')
+    o_opt_b = next(o['option_id'] for o in o_cld['options'] if o['name'] == 'Owner PS5 Dois')
+    assert owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': o_rp, 'ps5_cloud_option_id': o_opt_a, 'ps5_cloud_confirmed': True,
+    }).status_code == 200
+
+    with tx() as conn:
+        owner_before = one(conn, 'select owner_pending, owner_ps5_cloud_binding_id from consoles where id=%s', (cid,))
+
+    # Ativa suspensão Cloud no agente.
+    suspension.update({'active': True, 'blocked_until': '2026-12-15T12:00:00+00:00'})
+
+    # 1) Proprietário tentando SUBSTITUIR vínculo Cloud no fluxo unificado -> 409 cloud_suspension_active.
+    rep_owner = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_selection_id': owner_before['owner_pending']['connection']['ps5_selection_id'],
+        'ps5_cloud_option_id': o_opt_b, 'ps5_cloud_confirmed': True,
+    })
+    assert rep_owner.status_code == 409 and rep_owner.json()['code'] == 'cloud_suspension_active'
+
+    # 2) Proprietário tentando mudar para LAN (que removeria o vínculo Cloud) -> 409 cloud_suspension_active.
+    lan_owner = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'lan',
+        'internal_host': '192.168.1.50', 'console_identifier': 'PS5-LAN-R1',
+    })
+    assert lan_owner.status_code == 409 and lan_owner.json()['code'] == 'cloud_suspension_active'
+
+    # Estado do proprietário permanece intacto.
+    with tx() as conn:
+        owner_after = one(conn, 'select owner_pending, owner_ps5_cloud_binding_id from consoles where id=%s', (cid,))
+        assert owner_after == owner_before

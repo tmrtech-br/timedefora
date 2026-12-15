@@ -25,7 +25,7 @@ function loadConsolesModule({ useApiImpl }) {
   const imports = {
     '@/components/NativeConnection': { default: () => null, nativePayload: () => ({}), useNativeSelection: () => ({}) },
     '@/components/Ps5CloudBinding': { default: () => null },
-    '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {}, cloudMissingBanner: () => null },
+    '@/lib/ps5Cloud': { CLOUD_STATUS_LABEL: {}, CLOUD_STATUS_TONE: {}, cloudMissingBanner: () => null, unifiedCloudFields: () => ({}) },
     '@/lib/features': { useFeatures: () => ({}) },
     '@/components/DateFilter': { default: () => null },
     '@/components/admin/ConsoleHours': { default: () => null },
