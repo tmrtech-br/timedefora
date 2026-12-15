@@ -26,7 +26,7 @@ from ..gamebridge import METHODS, AdapterError, ConsoleRef, get_adapter, method_
 from ..services import notifications, owner_settlements, payments, preparation, recovery, scheduling, sessions, support, support_attachments
 from ..services.connection_config import ConnectionIn
 from ..services.consoles import console_ref
-from ..services.settings_store import DEFAULTS, get_settings
+from ..services.settings_store import DEFAULTS, get_settings, invalidate_settings_snapshots, without_settings_snapshot
 from .common import DeleteIn, SupportMessageIn, jsonable
 from . import psn_accounts
 from ..services import psapp_flow, ps5_cloud, title_catalog
@@ -3196,6 +3196,7 @@ class SettingIn(BaseModel):
 
 
 @router.put('/settings/{key}')
+@without_settings_snapshot()
 def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
     if key not in DEFAULTS:
         raise not_found('Configuração desconhecida.')
@@ -3291,6 +3292,8 @@ def put_setting(key: str, body: SettingIn, p: Principal = Depends(ADMIN)):
         for agent_id, before in occupancy_before.items():
             agent_capacity.validate(conn, agent_id, previous=before)
         audit_event(conn, 'settings.changed', 'global_settings', key, reason=body.reason, details={'value': body.value})
+    # The transaction has committed; validators above deliberately run uncached.
+    invalidate_settings_snapshots()
     return {'ok': True}
 
 

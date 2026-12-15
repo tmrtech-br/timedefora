@@ -1,6 +1,9 @@
 """Leitura de global_settings com valores padrão documentados."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
+from dataclasses import dataclass, field
+import threading
 
 DEFAULTS = {
     'psapp_link_enabled': False,               # MEL-0074: ativação explícita após QA
@@ -96,18 +99,56 @@ def disabled_platforms(conn) -> list[str]:
 def require_enabled(conn, key: str, message: str) -> None:
     """Bloqueia a ação quando o parâmetro estiver desligado (409 feature_disabled)."""
     from ..core.errors import AppError
-    if not get_settings(conn).get(key, True):
+    # Action gates always re-read; a caller's public read snapshot is not authority.
+    with without_settings_snapshot():
+        enabled = get_settings(conn).get(key, True)
+    if not enabled:
         raise AppError(409, 'feature_disabled', message)
 
 
-_snapshot: ContextVar[dict | None] = ContextVar('settings_snapshot', default=None)
+@dataclass
+class _SettingsSnapshot:
+    conn: object = None
+    values: dict | None = None
+    generation: int = -1
+    lock: object = field(default_factory=threading.RLock)
+
+
+_snapshot: ContextVar[_SettingsSnapshot | None] = ContextVar('settings_snapshot', default=None)
+_generation = 0
+_generation_lock = threading.Lock()
+
+
+def invalidate_settings_snapshots() -> None:
+    """Invalidate process-local in-flight read snapshots after a committed save.
+
+    Only an epoch is global, never settings data. Other processes start each read
+    operation afresh; there is no shared persistent cache to invalidate there.
+    """
+    global _generation
+    with _generation_lock:
+        _generation += 1
+
+
+@contextmanager
+def without_settings_snapshot():
+    """Writes and action gates must see the current transaction's settings."""
+    token = _snapshot.set(None)
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
 
 
 @contextmanager
 def settings_snapshot():
     """Lê os parâmetros uma vez só dentro do bloco. Apenas para leituras públicas que
     consultam o mesmo valor dezenas de vezes (listagem do catálogo); nunca em escritas."""
-    token = _snapshot.set({})
+    # Nested read helpers reuse the outer read operation, never extend its lifetime.
+    if _snapshot.get() is not None:
+        yield
+        return
+    token = _snapshot.set(_SettingsSnapshot())
     try:
         yield
     finally:
@@ -116,12 +157,22 @@ def settings_snapshot():
 
 def get_settings(conn) -> dict:
     cache = _snapshot.get()
-    if cache:
-        return dict(cache)
-    out = dict(DEFAULTS)
+    if cache is None:
+        return _read_settings(conn)
+    with cache.lock:
+        generation = _generation
+        if cache.conn is conn and cache.generation == generation and cache.values is not None:
+            return deepcopy(cache.values)
+        out = _read_settings(conn)
+        # Capture epoch before SELECT: a concurrent save during the query must
+        # not make an older result valid for the new generation.
+        cache.conn, cache.generation, cache.values = conn, generation, deepcopy(out)
+        return out
+
+
+def _read_settings(conn) -> dict:
+    out = deepcopy(DEFAULTS)
     for r in conn.execute('select key, value from global_settings').fetchall():
         if r['key'] != 'wake_on_reservation_enabled':  # legado sem efeito e sem exposição
             out[r['key']] = r['value']
-    if cache is not None:
-        cache.update(out)
     return out
