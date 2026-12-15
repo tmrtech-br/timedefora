@@ -93,6 +93,8 @@ class PresetH264(SessionH264):
         context.options = {'level': level, 'tune': 'zerolatency', 'preset': self.preset}
         if self.profile == 'Main':
             context.options['x264-params'] = 'cabac=1'  # Main real inclusive com preset ultrafast.
+        elif self.profile == 'High':
+            context.options['x264-params'] = 'cabac=1:8x8dct=1'
         if self.limit_bitrate:
             context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
@@ -213,11 +215,118 @@ class MainH264(PresetH264):
     level = '40'
 
 
+class QualityNVENC(HardwareH264):
+    """#358: NVENC preferencial, perfil negociado e fallback por sender.
+
+    Falha de hardware degrada para o encoder software existente, com log.
+    Level 4.2 permanece bloqueado até
+    validação de receptor; a bancada offline pode exercitar o hardware à parte.
+    """
+    def __init__(self, max_kbps, experiment, codec, floor_source=None, software_preset=None):
+        from aiortc.sdp import H264Profile, parse_h264_profile_level_id
+        profile, level = parse_h264_profile_level_id(codec.parameters.get('profile-level-id',''))
+        expected = {'main': H264Profile.PROFILE_MAIN, 'high': H264Profile.PROFILE_HIGH,
+                    'baseline': H264Profile.PROFILE_CONSTRAINED_BASELINE}[experiment.profile]
+        if profile != expected or level.value != 40:
+            raise ValueError('Experimento NVENC requer perfil simetrico e level 4.0 negociado.')
+        self.experiment, self.floor_source = experiment, floor_source
+        self.software_preset = software_preset or 'medium'
+        super().__init__(max_kbps, None, 'nvenc', False)
+        self.max_bitrate = min(int(max_kbps), experiment.max_kbps) * 1000
+        self.session_ceiling = self.max_bitrate
+        self.nvenc_preset = experiment.preset
+        self._rate_changed_at = -float('inf')
+        self.rate_reconfigurations = 0
+        self.rate_session = None
+        self.target_bitrate = 2_500_000
+
+    @property
+    def target_bitrate(self):
+        raw = SessionBitrate.target_bitrate.fget(self)
+        floor = self.floor_source() if self.floor_source is not None else 0
+        return min(self.max_bitrate, max(raw, floor))
+
+    @target_bitrate.setter
+    def target_bitrate(self, value):
+        SessionBitrate.target_bitrate.fset(self, value)
+
+    def _needs_reset(self, frame, bitrate):
+        if self.hardware is None:
+            return PresetH264._needs_reset(self, frame, bitrate)
+        if not self.experiment.stabilize_remb:
+            return super()._needs_reset(frame, bitrate)
+        return ((frame.width, frame.height) != (self.codec.width, self.codec.height)
+                or Fraction(self._frame_rate()) != self.codec.framerate)
+
+    def _open_hardware(self, frame, bitrate):
+        # Mantém o cálculo/rejeição de level do caminho já auditado.
+        level = nvenc_level(frame.width, frame.height, self._frame_rate(), self.max_bitrate)
+        if level == '4.2':
+            raise NVENCLevel42Disabled('NVENC level 4.2 disabled pending SDP and receiver validation')
+        if level not in ('3.1','3.2','4.0'):
+            raise ValueError('Dimensoes/taxa excedem level 4.0 negociado.')
+        c = av.CodecContext.create('h264_nvenc','w')
+        c.width, c.height, c.pix_fmt = frame.width, frame.height, 'nv12'
+        c.framerate, c.time_base = Fraction(self._frame_rate()), Fraction(1,self._frame_rate())
+        c.bit_rate, c.gop_size, c.max_b_frames = bitrate, 60, 0
+        c.options = {'profile': self.experiment.profile, 'level': '4.0',
+                     'preset': self.experiment.preset, 'tune': 'ull', 'rc': 'cbr',
+                     'coder': 'cabac' if self.experiment.profile != 'baseline' else 'cavlc',
+                     'forced-idr': '1', 'zerolatency': '1', 'rc-lookahead': '0', 'delay': '0',
+                     'spatial-aq': '1' if self.experiment.spatial_aq else '0', 'aq-strength': '8',
+                     'maxrate': str(self.max_bitrate),
+                     'bufsize': str(int(self.max_bitrate * self.experiment.vbv_seconds))}
+        c.open()
+        if c.options:
+            raise ValueError('Opcoes NVENC nao reconhecidas no experimento.')
+        self._rate_changed_at = time.monotonic()
+        return c
+
+    def _encode_frame(self, frame, force_keyframe):
+        self.max_bitrate = min(self.session_ceiling,
+            self.experiment.ceiling(self._frame_rate(), frame.width) * 1000)
+        if self.hardware is not None and self.codec is not None and self.experiment.stabilize_remb:
+            target, current = self.target_bitrate, self.codec.bit_rate
+            # FFmpeg/NVENC força IDR ao reconfigurar a taxa (medido na bancada).
+            # Não basta evitar reset(). Histerese de 20% + janela mínima de 10 s;
+            # queda forte continua imediata para proteger rede móvel/congestionada.
+            if (current > self.max_bitrate or target < current / 2 or
+                    abs(target-current) >= current * .20 and time.monotonic()-self._rate_changed_at >= 10):
+                self.codec.bit_rate = target
+                self._rate_changed_at = time.monotonic()
+                self.rate_reconfigurations += 1
+                log.info('quality_experiment_rate sessao_opaca=%s anterior_bps=%s aplicada_bps=%s reconfiguracoes=%s',
+                         self.rate_session,current,target,self.rate_reconfigurations)
+        try:
+            yield from PresetH264._encode_frame(self, frame, force_keyframe)
+        except NVENCLevel42Disabled:
+            raise  # Não contornar limites SDP/receptor mediante fallback.
+        except (av.FFmpegError,ValueError) as error:
+            if self.hardware is None:
+                raise
+            lease = getattr(self, 'resource_lease', None)
+            if lease is not None:
+                lease.software()  # Reserva antes de abrir fallback, como HardwareH264.
+            log.warning('quality_experiment_nvenc_failed sessao_opaca=%s motivo=%s acao=fallback_libx264',
+                        self.rate_session,type(error).__name__)
+            self.hardware = None
+            self.profile = {'main':'Main','high':'High','baseline':'Baseline'}[self.experiment.profile]
+            self.level, self.preset, self.limit_bitrate = '40', self.software_preset, True
+            self._pending_recreation_reason = 'hardware_fallback'
+            self.reset()
+            yield from PresetH264._encode_frame(self, frame, True)
+
+
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
-                ps5_h264=False, frame_rate_source=None):
-    encoder = _encoder_for(codec, max_kbps, preset=preset, hardware=hardware, limit_bitrate=limit_bitrate,
-                           experimental_main=experimental_main, ps5_h264=ps5_h264)
-    if frame_rate_source is not None and isinstance(encoder, SessionBitrate) and not ps5_h264:
+                ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None):
+    if quality_experiment is not None and quality_experiment.enabled:
+        if aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264':
+            raise ValueError('Experimento requer H.264 e aiortc 1.17.0.')
+        encoder = QualityNVENC(max_kbps, quality_experiment, codec, floor_source, preset)
+    else:
+        encoder = _encoder_for(codec, max_kbps, preset=preset, hardware=hardware, limit_bitrate=limit_bitrate,
+                               experimental_main=experimental_main, ps5_h264=ps5_h264)
+    if frame_rate_source is not None and isinstance(encoder, SessionBitrate) and (not ps5_h264 or quality_experiment is not None and quality_experiment.enabled):
         encoder.frame_rate_source = frame_rate_source
     return encoder
 

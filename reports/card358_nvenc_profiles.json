@@ -1,0 +1,1109 @@
+{
+  "av": "18.1.1",
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "libraries": {
+    "libavutil": [
+      60,
+      26,
+      103
+    ],
+    "libavcodec": [
+      62,
+      28,
+      103
+    ],
+    "libavformat": [
+      62,
+      12,
+      103
+    ],
+    "libavdevice": [
+      62,
+      3,
+      103
+    ],
+    "libavfilter": [
+      11,
+      14,
+      103
+    ],
+    "libswscale": [
+      9,
+      5,
+      103
+    ],
+    "libswresample": [
+      6,
+      3,
+      103
+    ]
+  },
+  "script_sha256": "9698e8aaa162534b2e74f6998fbee7777bc93f25c998f0e8f883b35bf04b5251",
+  "encoder_sha256": "874232c5eb9a7a70c708221c417909968c444579024699920f1cda2df724eacd",
+  "nvidia_smi": "Tue Dec 15 18:00:56 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 621.47                 KMD Version: 621.47        CUDA UMD Version: 13.5     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                  Driver-Model | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  NVIDIA GeForce GTX 1650      WDDM  |   00000000:01:00.0  On |                  N/A |\n| N/A   56C    P8              1W /   65W |     992MiB /   4096MiB |     31%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|    0   N/A  N/A            1704    C+G   ...SnippingTool\\SnippingTool.exe      N/A      |\n|    0   N/A  N/A            4680    C+G   ...t\\Edge\\Application\\msedge.exe      N/A      |\n|    0   N/A  N/A            7072    C+G   ..._cw5n1h2txyewy\\SearchHost.exe      N/A      |\n|    0   N/A  N/A            7488    C+G   ...\\Local\\Programs\\orca\\Orca.exe      N/A      |\n|    0   N/A  N/A            7772    C+G   ...5n1h2txyewy\\TextInputHost.exe      N/A      |\n|    0   N/A  N/A            8592    C+G   C:\\Windows\\explorer.exe               N/A      |\n|    0   N/A  N/A            9676    C+G   ...2txyewy\\CrossDeviceResume.exe      N/A      |\n|    0   N/A  N/A           10328    C+G   ...\\Local\\Programs\\orca\\Orca.exe      N/A      |\n|    0   N/A  N/A           11408    C+G   ...yb3d8bbwe\\WindowsTerminal.exe      N/A      |\n|    0   N/A  N/A           11684    C+G   ...xyewy\\ShellExperienceHost.exe      N/A      |\n|    0   N/A  N/A           11836    C+G   ....0.4402.55\\msedgewebview2.exe      N/A      |\n|    0   N/A  N/A           14816    C+G   ...Browser\\Application\\brave.exe      N/A      |\n|    0   N/A  N/A           15612    C+G   ...crosoft\\OneDrive\\OneDrive.exe      N/A      |\n|    0   N/A  N/A           17368    C+G   ....0.4402.55\\msedgewebview2.exe      N/A      |\n|    0   N/A  N/A           18056    C+G   ...a\\Local\\MEGAsync\\MEGAsync.exe      N/A      |\n|    0   N/A  N/A           19272    C+G   ...yb3d8bbwe\\Notepad\\Notepad.exe      N/A      |\n|    0   N/A  N/A           19876    C+G   ...Browser\\Application\\brave.exe      N/A      |\n|    0   N/A  N/A           21972    C+G   ...indows\\System32\\ShellHost.exe      N/A      |\n|    0   N/A  N/A           23972    C+G   ...ntrolPanel\\SystemSettings.exe      N/A      |\n+-----------------------------------------------------------------------------------------+\n",
+  "started": 1797368456.401108,
+  "seconds": 5.0,
+  "initial_verdict": {
+    "pressure_level": "normal",
+    "recommended_max_workers": 3,
+    "allow_heavy_ops": true,
+    "protect_gaming_sessions": false,
+    "reasons": [
+      "recursos dentro dos limites normais"
+    ]
+  },
+  "matrix": [
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "3.1",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c01f95a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c01f",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "3.2",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02095a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c020",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02895a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c028",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02995a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c029",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02a95a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c02a",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "main",
+      "level": "3.1",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d401f95a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d401f",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "main",
+      "level": "3.2",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402095a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d4020",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "main",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402895a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d4028",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "main",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402995a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d4029",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "main",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402a95a014016ec04400000fa00003a9838000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d402a",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "high",
+      "level": "3.1",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016764001fac2b402802dd808800001f400007530700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "64001f",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "high",
+      "level": "3.2",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "0000000167640020ac2b402802dd808800001f400007530700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640020",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "high",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "0000000167640028ac2b402802dd808800001f400007530700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640028",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "high",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "0000000167640029ac2b402802dd808800001f400007530700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640029",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "profile": "high",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016764002aac2b402802dd808800001f400007530700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "64002a",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "3.2",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02095a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c020",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02895a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c028",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02995a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c029",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016742c02a95a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ce3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "42c02a",
+      "cabac": false
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "main",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "main",
+      "level": "3.2",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402095a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d4020",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "main",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402895a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d4028",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "main",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402995a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d4029",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "main",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "00000001674d402a95a014016ec04400000fa0000753038000007a1200000f4241bbca23e385540000000168ee3c800000000106000780afc80000030040800000000106010400000810800000000165"
+      ],
+      "sps_profile_level_id": "4d402a",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "high",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "high",
+      "level": "3.2",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "0000000167640020ac2b402802dd808800001f40000ea60700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640020",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "high",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "0000000167640028ac2b402802dd808800001f40000ea60700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640028",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "high",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "0000000167640029ac2b402802dd808800001f40000ea60700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640029",
+      "cabac": true
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "profile": "high",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1280,
+      "decoded_height": 720,
+      "sps_prefixes": [
+        "000000016764002aac2b402802dd808800001f40000ea60700000300f42400001e8483779447c70aa80000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "64002a",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "3.2",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'3.2\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "000000016742c02895a01e0089f9701100000303e80000ea60e000001e84800003d0906ef288f8e1550000000168ce3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "42c028",
+      "cabac": false
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "000000016742c02995a01e0089f9701100000303e80000ea60e000001e84800003d0906ef288f8e1550000000168ce3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "42c029",
+      "cabac": false
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "baseline",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "000000016742c02a95a01e0089f9701100000303e80000ea60e000001e84800003d0906ef288f8e1550000000168ce3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "42c02a",
+      "cabac": false
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "main",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "main",
+      "level": "3.2",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'3.2\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "main",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "00000001674d402895a01e0089f9701100000303e80000ea60e000001e84800003d0906ef288f8e1550000000168ee3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "4d4028",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "main",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "00000001674d402995a01e0089f9701100000303e80000ea60e000001e84800003d0906ef288f8e1550000000168ee3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "4d4029",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "main",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "00000001674d402a95a01e0089f9701100000303e80000ea60e000001e84800003d0906ef288f8e1550000000168ee3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "4d402a",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "high",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "high",
+      "level": "3.2",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'3.2\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "high",
+      "level": "4.0",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "0000000167640028ac2b403c0113f2e022000007d00001d4c1c000003d09000007a120dde511f1c2aa0000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640028",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "high",
+      "level": "4.1",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "0000000167640029ac2b403c0113f2e022000007d00001d4c1c000003d09000007a120dde511f1c2aa0000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "640029",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "profile": "high",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "000000016764002aac2b403c0113f2e022000007d00001d4c1c000003d09000007a120dde511f1c2aa0000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "64002a",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "3.2",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'3.2\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "4.0",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'4.0\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "4.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'baseline\\', \\'level\\': \\'4.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "baseline",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Constrained Baseline",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "000000016742c02a95a01e0089f9701100000303e80001d4c0e000001e84800003d0906ef288f8e1550000000168ce3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "42c02a",
+      "cabac": false
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "main",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "main",
+      "level": "3.2",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'3.2\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "main",
+      "level": "4.0",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'4.0\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "main",
+      "level": "4.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'main\\', \\'level\\': \\'4.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "main",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "Main",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "00000001674d402a95a01e0089f9701100000303e80001d4c0e000001e84800003d0906ef288f8e1550000000168ee3c800000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "4d402a",
+      "cabac": true
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "high",
+      "level": "3.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'3.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "high",
+      "level": "3.2",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'3.2\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "high",
+      "level": "4.0",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'4.0\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "high",
+      "level": "4.1",
+      "ok": false,
+      "error": "Invalid argument: 'avcodec_open2(\"h264_nvenc\", {\\'profile\\': \\'high\\', \\'level\\': \\'4.1\\', \\'preset\\': \\'p5\\', \\'tune\\': \\'ull\\', \\'rc\\': \\'cbr\\', \\'zerolatency\\': \\'1\\', \\'rc-lookahead\\': \\'0\\', \\'delay\\': \\'0\\', \\'maxrate\\': \\'8000000\\', \\'bufsize\\': \\'8000000\\', \\'spatial-aq\\': \\'1\\', \\'aq-strength\\': \\'8\\'})' returned 22"
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "profile": "high",
+      "level": "4.2",
+      "ok": true,
+      "decoded_profile": "High",
+      "decoded_width": 1920,
+      "decoded_height": 1080,
+      "sps_prefixes": [
+        "000000016764002aac2b403c0113f2e022000007d00003a981c000003d09000007a120dde511f1c2aa0000000168ee3cb00000000106000780afc8000003004080000000010601040000081080000000"
+      ],
+      "sps_profile_level_id": "64002a",
+      "cabac": true
+    }
+  ],
+  "cases": [],
+  "decode": [],
+  "limitations": "Synthetic, unpaced, no network, no console, no input latency",
+  "complete": true,
+  "finished": 1797368470.5748901,
+  "samples": [
+    {
+      "time": 1797368456.3110244,
+      "cpu": {
+        "percent": 15.8,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 29.0,
+        "nvenc_util_pct": 0.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 992.0,
+        "vram_free_mib": 2944.0,
+        "vram_util_pct": 24.2,
+        "temp_c": 56.3,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4424.3,
+        "used_mb": 11790.8,
+        "used_pct": 72.7
+      }
+    },
+    {
+      "time": 1797368458.385443,
+      "cpu": {
+        "percent": 24.1,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 25.0,
+        "nvenc_util_pct": 0.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1067.0,
+        "vram_free_mib": 2869.0,
+        "vram_util_pct": 26.0,
+        "temp_c": 59.4,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4321.5,
+        "used_mb": 11893.5,
+        "used_pct": 73.3
+      }
+    },
+    {
+      "time": 1797368460.3911164,
+      "cpu": {
+        "percent": 38.5,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 7.0,
+        "nvenc_util_pct": 1.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1000.0,
+        "vram_free_mib": 2936.0,
+        "vram_util_pct": 24.4,
+        "temp_c": 60.0,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4305.8,
+        "used_mb": 11909.3,
+        "used_pct": 73.4
+      }
+    },
+    {
+      "time": 1797368462.3835433,
+      "cpu": {
+        "percent": 21.4,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 1.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1040.0,
+        "vram_free_mib": 2896.0,
+        "vram_util_pct": 25.4,
+        "temp_c": 60.4,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4395.8,
+        "used_mb": 11819.3,
+        "used_pct": 72.9
+      }
+    },
+    {
+      "time": 1797368464.3761241,
+      "cpu": {
+        "percent": 27.3,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 1.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 992.0,
+        "vram_free_mib": 2944.0,
+        "vram_util_pct": 24.2,
+        "temp_c": 60.8,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4294.2,
+        "used_mb": 11920.9,
+        "used_pct": 73.5
+      }
+    },
+    {
+      "time": 1797368466.4347303,
+      "cpu": {
+        "percent": 53.6,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 1.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1040.0,
+        "vram_free_mib": 2896.0,
+        "vram_util_pct": 25.4,
+        "temp_c": 61.1,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4365.4,
+        "used_mb": 11849.7,
+        "used_pct": 73.1
+      }
+    },
+    {
+      "time": 1797368468.5014908,
+      "cpu": {
+        "percent": 16.4,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 3.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1020.0,
+        "vram_free_mib": 2916.0,
+        "vram_util_pct": 24.9,
+        "temp_c": 61.5,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4273.2,
+        "used_mb": 11941.8,
+        "used_pct": 73.6
+      }
+    },
+    {
+      "time": 1797368470.5373418,
+      "cpu": {
+        "percent": 17.3,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 1.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1089.0,
+        "vram_free_mib": 2847.0,
+        "vram_util_pct": 26.6,
+        "temp_c": 61.8,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4271.9,
+        "used_mb": 11943.2,
+        "used_pct": 73.7
+      }
+    }
+  ]
+}

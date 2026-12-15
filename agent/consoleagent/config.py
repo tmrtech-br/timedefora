@@ -170,6 +170,11 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     if not isinstance(cfg.consoles, dict) or not all(isinstance(v, dict) for v in cfg.consoles.values()):
         raise ConfigError('"consoles" deve ser um objeto: {"PS4-118": {"nickname": ..., "regist_key": ...}}.')
     for name, c in cfg.consoles.items():
+        from .video_quality import QualityExperiment
+        try:
+            QualityExperiment.from_local(c.get('video_quality_experiment'))
+        except ValueError as error:
+            raise ConfigError(f'consoles.{name}: {error}') from error
         duid = c.get('ps5_cloud_duid', '')
         if not isinstance(duid, str) or (duid and (len(duid) > 256 or not all(
                 ch.isascii() and (ch.isalnum() or ch in '_-') for ch in duid))):
