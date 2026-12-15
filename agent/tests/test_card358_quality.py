@@ -32,7 +32,7 @@ def test_invalid_local_experiment_is_rejected(bad):
         QualityExperiment.from_local(bad)
 
 
-def test_nvenc_options_and_no_software_fallback(monkeypatch):
+def test_nvenc_options(monkeypatch):
     options = QualityExperiment.from_local({'enabled': True})
     encoder = ve.QualityNVENC(8000, options, main_codec())
     c = NS()
@@ -47,9 +47,75 @@ def test_nvenc_options_and_no_software_fallback(monkeypatch):
     assert int(c.applied_options['bufsize']) >= 6000000
     assert c.max_b_frames == 0 and c.applied_options['rc-lookahead']=='0'
     assert c.applied_options['level']=='4.0'
-    monkeypatch.setattr(ve.PresetH264, '_encode_frame', Mock(side_effect=av.ArgumentError(22,'offline')))
+
+
+@pytest.mark.parametrize('profile,profile_id', [('baseline','42e028'),('main','4d4028'),('high','640028')])
+@pytest.mark.parametrize('failure', [av.ArgumentError,av.PermissionError])
+def test_nvenc_open_failure_falls_back_only_for_this_encoder(monkeypatch,profile,profile_id,failure):
+    from remoteplay.media.encoded_h264 import EncodedH264Buffer
+    original=ve.av.CodecContext.create
+    calls=[]
+    def create(name,mode):
+        calls.append(name)
+        if name=='h264_nvenc':
+            raise failure(22,'NVENC indisponivel ou limite de sessoes')
+        assert lease.software.called  # Reserva deve anteceder a abertura software.
+        return original(name,mode)
+    monkeypatch.setattr(ve.av,'CodecContext',NS(create=create))
+    q=QualityExperiment(enabled=True,profile=profile)
+    encoder=ve.QualityNVENC(8000,q,main_codec(profile_id))
+    other=ve.QualityNVENC(8000,q,main_codec(profile_id))
+    lease=NS(software=Mock())
+    encoder.resource_lease=lease
+    encoded=[]
+    for i in range(3):
+        frame=av.VideoFrame(1920,1080,'yuv420p')
+        for p in frame.planes:
+            p.update(bytes([128])*p.buffer_size)
+        frame.pts,frame.time_base=i,Fraction(1,30)
+        encoded.append(b''.join(b'\x00\x00\x01'+n for n in encoder._encode_frame(frame,False)))
+    assert calls.count('h264_nvenc')==1
+    assert encoder.hardware is None and encoder.codec.name=='libx264'
+    assert other.hardware=='nvenc' and other.codec is None
+    lease.software.assert_called_once()
+    decoder=original('h264','r')
+    frames=[f for data in encoded for f in decoder.decode(av.Packet(data))]
+    frames.extend(decoder.decode(None))
+    assert len(frames)==3 and (frames[0].width,frames[0].height)==(1920,1080)
+    sps=next(n for kind,n in EncodedH264Buffer.nal_units(encoded[0]) if kind==7)
+    from aiortc.sdp import parse_h264_profile_level_id
+    assert parse_h264_profile_level_id(sps[4:7].hex())==parse_h264_profile_level_id(profile_id)
+
+
+def test_software_failure_is_not_retried_indefinitely(monkeypatch):
+    encoder=ve.QualityNVENC(8000,QualityExperiment(enabled=True),main_codec())
+    create=Mock(side_effect=av.ArgumentError(22,'offline'))
+    monkeypatch.setattr(ve.av,'CodecContext',NS(create=create))
+    frame=av.VideoFrame(1920,1080,'yuv420p')
     with pytest.raises(av.FFmpegError):
-        list(encoder._encode_frame(NS(width=1920),False))
+        list(encoder._encode_frame(frame,False))
+    assert [c.args[0] for c in create.call_args_list]==['h264_nvenc','libx264']
+
+
+def test_fallback_does_not_bypass_unvalidated_level42(monkeypatch):
+    encoder=ve.QualityNVENC(8000,QualityExperiment(enabled=True),main_codec())
+    encoder.frame_rate_source=lambda:60
+    create=Mock()
+    monkeypatch.setattr(ve.av,'CodecContext',NS(create=create))
+    with pytest.raises(ve.NVENCLevel42Disabled):
+        list(encoder._encode_frame(av.VideoFrame(1920,1080,'yuv420p'),False))
+    create.assert_not_called()
+    assert encoder.hardware=='nvenc'
+
+
+def test_fallback_respects_denied_software_budget(monkeypatch):
+    encoder=ve.QualityNVENC(8000,QualityExperiment(enabled=True),main_codec())
+    encoder.resource_lease=NS(software=Mock(side_effect=RuntimeError('orcamento indisponivel')))
+    create=Mock(side_effect=av.ArgumentError(22,'NVENC indisponivel'))
+    monkeypatch.setattr(ve.av,'CodecContext',NS(create=create))
+    with pytest.raises(RuntimeError,match='orcamento'):
+        list(encoder._encode_frame(av.VideoFrame(1920,1080,'yuv420p'),False))
+    assert [c.args[0] for c in create.call_args_list]==['h264_nvenc']
     assert encoder.hardware=='nvenc'
 
 

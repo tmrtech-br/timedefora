@@ -2,6 +2,8 @@
 
 15/12/2026. Fase 1: bancada offline na máquina do agente e implementação opt-in.
 **Nada foi habilitado em produção. Não há homologação visual, de rede ou de latência de entrada.**
+**Ativação gradual: UM console por vez**, em janela sem jogadores. Cinco contextos 1080p30 tiveram encode
+p95 de até **70 ms** nesta GTX 1650; throughput médio não garante prazo nem autoriza ativar cinco consoles.
 O bloqueio de ambiente do relatório preliminar foi superado com o Python existente do agente;
 aquele relatório descreve apenas a tentativa inicial.
 
@@ -124,6 +126,8 @@ A alteração direta de `CodecContext.bit_rate` mudou o bitrate efetivo, **sem r
 o FFmpeg/NVENC inseriu IDR em cada reconfiguração. Não prometer zero IDR só por retirar `reset()`.
 O experimento aplica **histerese de 20% e intervalo mínimo de 10 s**, mantendo redução imediata quando
 o alvo cai para menos da metade da taxa aplicada. PLI e mudanças reais de resolução/fps mantêm a recuperação.
+**Quedas moderadas, por exemplo 8 → 5 Mbps (−37,5%), podem esperar até 10 s** e causar perda/freeze
+durante a espera, especialmente no celular. A revisão não alterou essa política: medir no A/B antes de expandir.
 Oscilações pequenas deixam de reconfigurar; mudanças efetivamente aplicadas ainda podem gerar IDR do driver,
 além dos IDRs periódicos do GOP original. O JSON distingue IDRs do bitstream e IDRs forçados pela aplicação.
 
@@ -157,7 +161,13 @@ original, inclusive 1080p por software. Flags não entram pela oferta do jogador
 Somente o coordenador aplica/recarrega a configuração em janela autorizada, preservando as demais chaves do console.
 Desligar/remover a chave e reconectar reverte. O executor não reinicia API/ConsoleAgent.
 
-- `mode=encode`: NVENC obrigatório, Main/CABAC ou High/CABAC; erro de hardware não cai em libx264.
+- `mode=encode`: NVENC preferencial, Main/CABAC ou High/CABAC. Se NVENC não abrir, atingir limite de sessões
+  ou falhar ao codificar, o sender daquele console recua para o encoder existente **libx264**, com log explícito
+  `quality_experiment_nvenc_failed ... acao=fallback_libx264`. Mantém perfil negociado, level 4.0, teto da sessão
+  e força quadro-chave para recuperação; não tenta reabrir NVENC a cada quadro. Usa o preset software local
+  (ou `medium`). Não altera os outros consoles. Conferir **encoder efetivo**, pois 1080p pode passar a software
+  nessa degradação, com maior custo de CPU. Quando há orçamento de recursos configurado, a reserva software
+  deve ser aceita antes de abrir libx264; não contorna recusas de orçamento, SDP incompatível ou level 4.2.
 - `profile=main` é a primeira comparação; `high` só aceita High normal compatível (6400), não trata
   Constrained High (640c) como equivalente. Baseline é opção de controle do experimento. Sem SDP compatível,
   a negociação experimental é recusada com instrução de desligar a flag; nenhum global de aiortc é alterado.
@@ -217,8 +227,13 @@ Protocolo A/B do owner, uma mudança por rodada e mesmo jogo/cena em movimento:
 ## 5. Validação e limites
 
 - Testes próprios demonstrados antes da implementação: **8 falhas e 13 aprovações**, por ausência do novo
-  encoder/negociação. Validação final: **224 aprovados**, incluindo as regressões de espectadores #347
+  encoder/negociação. Validação inicial: **224 aprovados**, incluindo as regressões de espectadores #347
   após atualizar a branch com `main` (`1a749fc5`).
+- Revisão independente: sete casos novos de indisponibilidade/limite NVENC e falha dupla falhavam antes da
+  correção; depois, **233 testes afetados aprovados**, incluindo esses casos, isolamento por sender, SPS e
+  decode reais do fallback Baseline/Main/High 1080p30, reserva antes de software, orçamento recusado e
+  bloqueio de level 4.2. Software é o `PresetH264/libx264` existente; o primeiro quadro de recuperação é IDR.
+  O fallback pode aumentar CPU/latência e não homologa ativação simultânea: **ligar um console por vez**.
 - Suíte completa do agente no Windows: **3300 aprovados, 35 falhas, 1 erro, 10 skips**. Todas as 36 ocorrências
   de falha/erro foram reproduzidas no código-base inalterado `d9b1c9ad`, combinando execução completa e
   confirmação isolada. Incluem dependências backend ausentes (`argon2`/`psycopg`), OCR, timers e cleanup.
@@ -254,7 +269,7 @@ Comandos de testes (venv temporário com pytest; apenas reutiliza bibliotecas j�
 ```powershell
 $env:PYTHONPATH = "agent;$env:LOCALAPPDATA\Timedefora\agent-venv\Lib\site-packages"
 & "$env:TEMP\card358-tests\Scripts\python.exe" -m pytest -q agent/tests/test_card358_quality.py agent/tests/test_ps5_h264_browser.py agent/tests/test_ps5_psn_1080p.py agent/tests/test_h264_main.py agent/tests/test_nvenc_levels.py agent/tests/test_encoder_framerate.py agent/tests/test_h264_repasse.py agent/tests/test_card353_agent_video_measurement.py agent/tests/test_card347_spectator.py --tb=short --junitxml=output/card358-after-rebase.xml
-# 224 passed
+# 233 passed após correção da revisão independente (output/card358-review-affected.xml)
 $env:PYTHONPATH = "agent;backend;$env:LOCALAPPDATA\Timedefora\agent-venv\Lib\site-packages"
 & "$env:TEMP\card358-tests\Scripts\python.exe" -m pytest -q agent/tests --tb=short --junitxml=output/card358-agent-tests.xml
 # 3300 passed, 35 failed, 1 error, 10 skipped (comparados com a base inalterada)
