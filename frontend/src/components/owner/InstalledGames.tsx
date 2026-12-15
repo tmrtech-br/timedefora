@@ -15,6 +15,7 @@ export type PendingInstalledGame = {
 };
 
 export type Inventory = {
+  metadata_pending?: boolean;
   result: 'success' | 'empty' | 'unavailable' | 'invalid' | 'incomplete' | string;
   reason?: string;
   captured_at?: string; expires_at?: string; refresh_after?: string; psn_account_id?: string;
@@ -138,6 +139,11 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
     return () => window.clearInterval(timer);
   }, [horizon]);
   const account = accountId ?? inventory.psn_account_id;
+  useEffect(() => {
+    if (!inventory.metadata_pending) return;
+    const timer = window.setTimeout(() => { void onRefreshed(); }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [inventory, onRefreshed]);
   const notice = inventoryNotice(inventory, now);
   const expired = inventoryExpired(inventory, now);
   const { unregistered, waiting } = splitPending(inventory);

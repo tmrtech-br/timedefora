@@ -8,6 +8,7 @@ import re
 import time
 import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -34,8 +35,10 @@ _STORE_IMAGE_HOSTS = frozenset({
 _STORE_IMAGE_PATH_RE = re.compile(r'^/[A-Za-z0-9_./%+-]+$')
 CODE_LOOKUP_TIMEOUT = 2
 CODE_LOOKUP_TTL = 1800.0
-CODE_NEGATIVE_TTL = 300.0
+CODE_NEGATIVE_TTL = 1800.0
 CODE_CACHE_MAX = 512
+CODE_BACKGROUND_WORKERS = 2
+CODE_BACKGROUND_MAX = 16
 # A mesma integração Sony já utilizada; prioridade ao português do Brasil.
 SONY_STORE_LOCALES = (('BR', 'pt'), ('US', 'en'), ('GB', 'en'), ('JP', 'ja'),
                       ('PT', 'pt'), ('ES', 'es'), ('DE', 'de'), ('HK', 'en'))
@@ -402,6 +405,9 @@ _code_lock = threading.Lock()
 _code_cache: dict[str, tuple[float, dict | None]] = {}
 _code_inflight_lock = threading.Lock()
 _code_inflight: dict[str, dict] = {}
+_code_background_lock = threading.Lock()
+_code_background: dict[str, object] = {}
+_code_executor = ThreadPoolExecutor(max_workers=CODE_BACKGROUND_WORKERS, thread_name_prefix='nomes-sony')
 _SEARCH_STOPWORDS = {
     'the', 'a', 'an', 'of', 'and', 'or', 'in', 'on', 'at', 'to', 'for',
     'de', 'da', 'do', 'das', 'dos', 'e', 'o', 'os', 'as', 'em', 'na', 'no', 'nas', 'nos',
@@ -1270,6 +1276,31 @@ def get_cached_title_by_code(code: str, *, clock=time.monotonic) -> tuple[bool, 
         if cached and cached[0] > now:
             return True, (dict(cached[1]) if cached[1] is not None else None)
     return False, None
+
+
+def schedule_title_code_lookup(code: str):
+    """Agenda rede sem bloquear a lista; fila limitada e deduplicada por código normalizado."""
+    norm = _normalize_title_code(code)
+    if not norm or not code_lookup_enabled():
+        return None
+    with _code_background_lock:
+        if get_cached_title_by_code(norm)[0]:
+            return None
+        if norm in _code_background:
+            return _code_background[norm]
+        if len(_code_background) >= CODE_BACKGROUND_MAX:
+            return None
+        future = _code_executor.submit(resolve_title_by_code, norm)
+        _code_background[norm] = future
+
+    def completed(done):
+        with _code_background_lock:
+            if _code_background.get(norm) is done:
+                _code_background.pop(norm, None)
+
+    # Fora do lock: uma tarefa curta pode já ter terminado ao registrar o callback.
+    future.add_done_callback(completed)
+    return future
 
 
 def lookup_igdb_external_id(conn, title: str, platform: str | None = None) -> str | None:

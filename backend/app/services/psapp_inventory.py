@@ -356,9 +356,23 @@ def games(p, account_id, console_id, *, refresh=False, owner_scope=False):
                        owner_id=p.user_id if owner_scope else None)
         _authorize(conn, p, account_id, owner_scope)
     if result.get('pending'):
-        # Nome já na lista, também com cache frio do proprietário. Rede fora da transação,
-        # com orçamento limitado; sem resposta, o código continua disponível ao cadastro manual.
-        result['pending'] = enrich_pending_external(result['pending'], max_lookups=4, time_budget_seconds=8.0)
+        from . import title_catalog
+        # Nenhuma espera de rede na listagem. A UI relê enquanto houver tarefas pendentes.
+        result['pending'] = enrich_pending_external(result['pending'], cache_only=True)
+        scheduled = 0
+        for item in result['pending']:
+            if (scheduled >= 4 or item.get('reason') != 'unknown'
+                    or item.get('name') and item.get('cover_url')):
+                continue
+            if title_catalog.get_cached_title_by_code(item['code'])[0]:
+                continue
+            if title_catalog.code_lookup_enabled():
+                title_catalog.schedule_title_code_lookup(item['code'])
+                scheduled += 1
+        if scheduled:
+            result['metadata_pending'] = True
+        # Uma tarefa de outro request pode ter concluído entre a leitura e o agendamento.
+        result['pending'] = enrich_pending_external(result['pending'], cache_only=True)
     return result
 
 

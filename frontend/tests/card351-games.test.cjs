@@ -68,3 +68,26 @@ test('351: resposta tardia sem nome preserva cadastro manual completo e permite 
   assert.equal(saved.title, 'Jogo manual');
   assert.equal(saved.code, 'PPSA00001');
 });
+
+test('351: lista relê nomes pendentes e cancela o timer ao sair', () => {
+  for (const pending of [true, false]) {
+    const effects = [], timers = [], cleared = [];
+    let reloads = 0;
+    const { default: InstalledGames } = load('components/owner/InstalledGames.tsx', {
+      react: { ...react, useEffect: (fn) => effects.push(fn) },
+      '@/components/admin/common': { useAction: () => ({ busy: false }) },
+    }, { window: { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return 1; },
+      clearTimeout: (id) => cleared.push(id) } });
+    InstalledGames({ inventory: { result: 'success', games: [], pending: [], metadata_pending: pending },
+      consoleId: 'c', onRefreshed: () => { reloads++; } });
+    const cleanups = effects.map((fn) => fn());
+    assert.equal(timers.length, pending ? 1 : 0);
+    if (pending) {
+      assert.equal(timers[0].ms, 1500);
+      timers[0].fn();
+      assert.equal(reloads, 1);
+      cleanups.forEach((fn) => fn?.());
+      assert.deepEqual(cleared, [1]);
+    }
+  }
+});

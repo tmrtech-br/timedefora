@@ -414,10 +414,15 @@ def test_card345_pending_unknown_resolves_name_and_cover_from_catalog(inventory_
         return 404, {}, {}
 
     monkeypatch.setattr(title_catalog, '_request', fake_request)
+    futures = _collect_code_lookups(monkeypatch, title_catalog)
     w = inventory_world
     cid = _linkable_world(w)
     w['send'].return_value = {'result': 'success', 'codes': ['PPSA77777', 'PPSA66666']}
     api, _ = admin_api('card345_admin')
+    resp = api.get(f"/admin/psn-accounts/{w['account']['id']}/games?console_id={cid}")
+    assert resp.status_code == 200, resp.text
+    for future in futures:
+        future.result(timeout=3)
     resp = api.get(f"/admin/psn-accounts/{w['account']['id']}/games?console_id={cid}")
     assert resp.status_code == 200, resp.text
     pending = {item['code']: item for item in resp.json()['pending']}
@@ -435,18 +440,41 @@ def test_card345_pending_unknown_resolves_name_and_cover_from_catalog(inventory_
     title_catalog.clear_metadata_cache()
 
 
-def test_card345_owner_listing_does_not_perform_external_code_lookups(owner_draft_world, monkeypatch):
-    """#345: listagem do proprietário não dispara chamadas externas (usa somente cache se já aquecido)."""
+def _collect_code_lookups(monkeypatch, catalog):
+    futures = []
+    schedule = catalog.schedule_title_code_lookup
+
+    def collect(code):
+        future = schedule(code)
+        if future is not None:
+            futures.append(future)
+        return future
+
+    monkeypatch.setattr(catalog, 'schedule_title_code_lookup', collect)
+    return futures
+
+
+@pytest.mark.parametrize('found', [True, False])
+def test_card351_owner_listing_resolves_in_background_with_limits_and_cache(owner_draft_world, monkeypatch, found):
+    """#351: Sony permitida fora da resposta; cache positivo/negativo evita novas consultas."""
     from app.services import title_catalog
     title_catalog.clear_metadata_cache()
     monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
     external_calls = []
+    started, release = Event(), Event()
+    monkeypatch.delenv('IGDB_CLIENT_ID', raising=False)
+    monkeypatch.delenv('IGDB_CLIENT_SECRET', raising=False)
 
-    def fake_external(method, url, headers, data):
-        external_calls.append(url)
+    def fake_external(method, url, headers, data, *, timeout):
+        external_calls.append((url, timeout))
+        started.set()
+        assert release.wait(timeout=5), 'O teste deve liberar a Sony após receber a listagem'
+        if not found:
+            return 404, {}, {}
         return 200, {'name': 'External Name', 'images': [{'type': 1, 'url': 'https://image.api.playstation.com/ext.jpg'}]}, {}
 
-    monkeypatch.setattr(title_catalog, '_request', fake_external)
+    monkeypatch.setattr(title_catalog, '_http_call', fake_external)
+    futures = _collect_code_lookups(monkeypatch, title_catalog)
     w, api, user = owner_draft_world
     from app.services import auth
     import pyotp
@@ -458,23 +486,39 @@ def test_card345_owner_listing_does_not_perform_external_code_lookups(owner_draf
         conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (user['id'], w['account']['id']))
 
     path = f"/owner/psn-accounts/{w['account']['id']}/games?console_id={w['console']['id']}"
-    cold = api.get(path)
-    assert cold.status_code == 200, cold.text
-    assert external_calls == []
-    assert cold.json()['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
+    try:
+        cold = api.get(path)
+        assert cold.status_code == 200, cold.text
+        assert started.wait(timeout=2)
+        assert not release.is_set()  # Resposta concluída enquanto a Sony permanece bloqueada.
+        assert cold.json()['metadata_pending'] is True
+        assert cold.json()['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
+    finally:
+        release.set()
+        for future in futures:
+            future.result(timeout=3)
 
-    # Após aquecer o cache (ex.: consulta admin), proprietário lê do cache sem nova chamada externa.
-    assert title_catalog.resolve_title_by_code('PPSA77777')['name'] == 'External Name'
-    assert len(external_calls) == 1
+    # Número exato de chamadas, ordem de regiões e timeout compartilhado.
+    expected_locales = title_catalog.SONY_STORE_LOCALES[:1] if found else title_catalog.SONY_STORE_LOCALES
+    assert len(external_calls) == len(expected_locales)
+    for (url, timeout), (region, lang) in zip(external_calls, expected_locales):
+        assert f'/{region}/{lang}/99/PPSA77777' in url
+        assert 0 < timeout <= title_catalog.CODE_LOOKUP_TIMEOUT
+    assert all(b[1] <= a[1] for a, b in zip(external_calls, external_calls[1:]))
+    hit, cached = title_catalog.get_cached_title_by_code('PPSA77777')
+    assert hit
+    assert (cached['name'] if found else cached) == ('External Name' if found else None)
+    calls_before = len(external_calls)
     warm = api.get(path)
     assert warm.status_code == 200, warm.text
-    assert len(external_calls) == 1
-    assert warm.json()['pending'] == [{
+    assert len(external_calls) == calls_before
+    assert warm.json()['pending'] == ([{
         'code': 'PPSA77777',
         'reason': 'unknown',
         'name': 'External Name',
         'cover_url': 'https://image.api.playstation.com/ext.jpg',
-    }]
+    }] if found else [{'code': 'PPSA77777', 'reason': 'unknown'}])
+    assert not warm.json().get('metadata_pending')
     title_catalog.clear_metadata_cache()
 
 
