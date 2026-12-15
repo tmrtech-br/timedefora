@@ -14,7 +14,7 @@ type Platform = 'PS4' | 'PS5';
 type Account = Record<string, unknown> & {
   id: string; agent_id: string | null; agent_name: string | null; label: string; status: string;
   online_id: string | null; last_check_at: string | null; last_error: string; platforms?: Platform[];
-  agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null; app_link_status?: string;
+  agent_action?: 'pending' | 'disabled' | 'delete' | null; agent_action_until?: string | null; app_link_status?: string; app_link_cleanup_pending?: boolean;
 };
 type Agent = { id: string; name: string; is_simulated: boolean };
 type PsnDevice = { platform: string; duid: string; name: string; remoteplay_enabled: boolean };
@@ -88,8 +88,8 @@ function AccountActions({ account, initialPlatform, canImport, onChange, onClose
             return <div className="stack"><span>{response.message}</span>{response.duid && <span>DUID <code>{response.duid}</code></span>}</div>;
           })}>Diagnosticar PS4 via PSN</button>
         </>}
-        {platform === 'PS5' && appLinkOn && (account.app_link_status === 'active'
-          ? <button className="btn" disabled={busy} onClick={() => setAppLink('revoke')}>Desvincular PlayStation App</button>
+        {platform === 'PS5' && appLinkOn && (account.app_link_status === 'active' || account.app_link_cleanup_pending
+          ? <button className="btn" disabled={busy} onClick={() => setAppLink('revoke')}>{account.app_link_status === 'active' ? 'Desvincular PlayStation App' : 'Concluir limpeza do PlayStation App'}</button>
           : <button className="btn primary" disabled={busy || account.status === 'disabled'} onClick={() => setAppLink('link')}>Vincular PlayStation App</button>)}
         {platform === 'PS5' && <button className="btn" disabled={busy || account.status !== 'linked'} onClick={() => execute('Consultar PS5', async () => {
           const response = await post<{ devices: PsnDevice[] }>(path + '/devices');
@@ -193,7 +193,8 @@ export default function PsnAccounts({ onAccountsChanged, initialPlatform = 'all'
           ['Rótulo', (a) => <b>{a.label}</b>], ['Agente', (a) => a.agent_name ?? 'Aguardando agente'],
           ['PSN ID', (a) => a.online_id || '—'], ['Plataforma', (a) => a.platforms?.join(', ') || '—'],
           ...(appLinkOn ? [['PlayStation App', (a: Account) => a.platforms?.includes('PS5')
-            ? <StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL} tone={a.app_link_status === 'active' ? 'green' : 'amber'} /> : '—'] as [string, (a: Account) => ReactNode]] : []),
+            ? <><StatusPill status={a.app_link_status ?? 'incomplete'} map={APP_LINK_LABEL} tone={a.app_link_status === 'active' ? 'green' : 'amber'} />
+            {a.app_link_cleanup_pending && <div className="small muted">Limpeza no agente pendente</div>}</> : '—'] as [string, (a: Account) => ReactNode]] : []),
           ['Estado', (a) => <div className="stack"><StatusPill status={a.status} map={STATUS} />
             {a.agent_action && <Alert inline kind="warn">Aguardando confirmação do agente.
               Retome {a.agent_action === 'delete' ? 'a exclusão' : a.agent_action === 'disabled' ? 'a desvinculação' : 'a reativação'}.

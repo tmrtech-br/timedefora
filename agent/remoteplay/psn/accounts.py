@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import glob
 import json
+import logging
 import os
 import threading
 import time
@@ -16,9 +18,13 @@ from pathlib import Path
 from typing import Protocol
 
 from .oauth import OAuthCredentialsRejected
-from .secrets import WindowsDpapi
+from .secrets import DpapiKeyError, WindowsDpapi
 
 MAGIC = b'LOCAPLAY-PSN-DPAPI-V1\n'
+ASIDE = '.ilegivel-'
+RELOGIN_MESSAGE = ('Os logins PSN salvos neste PC não abrem com o usuário atual do Windows. '
+                   'Faça o login Sony novamente.')
+log = logging.getLogger(__name__)
 
 
 class Protector(Protocol):
@@ -73,20 +79,47 @@ class PsnAccountStore:
             self._items = self._read()
 
     def _read(self) -> dict[str, dict]:
-        self._mtime = self._stat()
-        if self._mtime is None:
+        # _mtime só avança em leitura concluída: uma falha passageira é tentada de novo,
+        # sem gravar por cima do arquivo a partir de uma cópia antiga em memória.
+        mtime = self._stat()
+        if mtime is None:
+            self._mtime = None
             return {}
-        raw = self.path.read_bytes()
+        try:
+            raw = self.path.read_bytes()
+        except OSError as e:
+            raise AccountError('O cofre PSN está ocupado ou inacessível agora. Tente de novo.') from e
         if not raw.startswith(MAGIC):
             raise AccountError('Arquivo de contas PSN inválido ou não cifrado. Não foi carregado.')
         try:
             decrypted = self.protector.decrypt(base64.b64decode(raw[len(MAGIC):], validate=True))
             data = json.loads(decrypted)
+        except DpapiKeyError:
+            self._set_aside(mtime)
+            return {}
         except Exception as e:
             raise AccountError('Não foi possível abrir as contas PSN. Confira o usuário Windows/DPAPI.') from e
         if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in data.items()):
             raise AccountError('Formato do cofre PSN inválido.')
+        self._mtime = mtime
         return data
+
+    def _set_aside(self, mtime: int) -> None:
+        """Guarda o cofre comprovadamente ilegível com outro nome (nunca apaga) e segue vazio."""
+        aside = self.path.with_name(f'{self.path.name}{ASIDE}{time.time_ns()}')
+        try:
+            if self._stat() != mtime:
+                raise OSError('cofre alterado durante a leitura')
+            os.rename(self.path, aside)
+        except OSError as e:
+            raise AccountError('O cofre PSN está ocupado ou inacessível agora. Tente de novo.') from e
+        self._mtime = None
+        log.warning('cofre_psn_ilegivel preservado=%s: faça o login Sony novamente', aside.name)
+
+    def missing_message(self, default: str) -> str:
+        """Mensagem para conta ausente: explica o novo login quando o cofre antigo foi posto de lado."""
+        aside = self.path.parent.glob(glob.escape(self.path.name + ASIDE) + '*')
+        return RELOGIN_MESSAGE if any(aside) else default
 
     def _write(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,7 +169,7 @@ class PsnAccountStore:
     def update(self, record_id: str, **updates) -> dict:
         record = self.get(record_id)
         if record is None:
-            raise AccountError('Conta PSN não encontrada no agente. Inicie o vínculo novamente.')
+            raise AccountError(self.missing_message('Conta PSN não encontrada no agente. Inicie o vínculo novamente.'))
         return self.upsert(record_id, record['label'], **updates)
 
     def delete(self, account_id: str) -> bool:
@@ -161,7 +194,9 @@ class PsnAccountStore:
         """
         async with self.refresh_lock(record_id):
             record = self.get(record_id)
-            if not record or record.get('status') in ('disabled', 'expired', 'error'):
+            if not record:
+                raise AccountError(self.missing_message('Conta PSN indisponível; verifique a autenticação.'))
+            if record.get('status') in ('disabled', 'expired', 'error'):
                 raise AccountError('Conta PSN indisponível; verifique a autenticação.')
             token = record.get('access_token')
             expires = float(record.get('expires_at') or 0)
@@ -192,7 +227,7 @@ class PsnAccountStore:
             self._sync()
             record = self._items.get(account_id)
             if record is None:
-                raise AccountError('Conta PSN não encontrada.')
+                raise AccountError(self.missing_message('Conta PSN não encontrada.'))
             if record.get('expires_at') and float(record['expires_at']) <= time.time() and not record.get('refresh_token'):
                 return self.update(account_id, status='expired', last_error='Token expirado. Vincule a conta novamente.')
             return self.public(record)

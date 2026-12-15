@@ -249,6 +249,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 
       {step === 'revogar' && <form className="stack" onSubmit={(e) => { e.preventDefault(); void revoke(); }}>
         <p>Ao desvincular, o console deixa de abrir jogos pela nuvem até você vincular de novo. A chave guardada no agente é apagada.</p>
+        <p className="small muted">Se a limpeza no agente ficou pendente, confirme a senha de novo para repeti-la.</p>
         <p className="small muted">Se houver preparo ou sessão em andamento, aguarde o fim. Em emergência, só o superadministrador pode encerrar a sessão antes.</p>
         <Field label="Sua senha"><input type="password" required autoComplete="current-password" maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
         <div className={styles.actions}><button className="btn danger" disabled={busy || !password}>{busy ? 'Desvinculando…' : 'Desvincular'}</button>

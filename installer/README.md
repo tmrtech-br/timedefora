@@ -86,6 +86,19 @@ o aplicativo, use outra pasta vazia para uma nova tentativa.
   a preparação. Pip reexecuta instalações idempotentes; ferramentas já disponíveis são
   preservadas e winget aceita o código de pacote já instalado.
 
+## Logins PSN e ferramentas de console (card #333)
+
+- O agente cifra `agent/data/psn_accounts.json.dpapi` e `psn_app_accounts.json.dpapi` para o
+  usuário do Windows. **Salvar tudo** decifra em memória e os grava dentro do `segredos.tdfvault`
+  (entradas `psn-agent-accounts.dpapi` e `psn-agent-app-accounts.dpapi`, formato TDFV1 inalterado).
+  A restauração os recifra para o usuário novo depois do clone. Login que já abre no PC prevalece;
+  arquivo que não abre é renomeado para `*.ilegivel-*`, nunca apagado. Nada em claro vai para
+  disco, log ou argumento de processo.
+- Cofre antigo sem essas entradas restaura normalmente e avisa para refazer o login Sony.
+- Arquivo PSN que não abre no usuário de origem fica fora do backup, com aviso no resumo.
+- chiaki-ng, PS Remote Play e ViGEmBus são instalados pelo winget quando ausentes. Falha (por
+  exemplo, falta de elevação ou reinício pendente) vira aviso no resumo e não interrompe.
+
 ## Evidência e limites
 
 Os testes mockam cópia, ferramentas e ordem/repetição das etapas. Não chamam winget,

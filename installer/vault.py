@@ -15,6 +15,10 @@ class VaultError(ValueError):
     pass
 
 
+class DpapiKeyError(VaultError):
+    """Cifrado por outro usuário/PC: a chave não existe aqui (nunca vai abrir)."""
+
+
 def validate(data):
     if not isinstance(data, dict) or any(
         not isinstance(k, str) or not re.fullmatch(r'[a-zA-Z0-9_-]+\.dpapi', k)
@@ -78,7 +82,9 @@ def dpapi(raw, protect=True):
                    ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
     fn.restype = wintypes.BOOL
     if not fn(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
-        raise VaultError('Não foi possível acessar o segredo DPAPI deste usuário.')
+        # NTE_BAD_KEY_STATE, NTE_BAD_DATA, ERROR_INVALID_DATA (mesma lista do agente).
+        unreadable = not protect and ctypes.get_last_error() & 0xFFFFFFFF in (0x8009000B, 0x80090005, 0x0D)
+        raise (DpapiKeyError if unreadable else VaultError)('Não foi possível acessar o segredo DPAPI deste usuário.')
     try:
         return ctypes.string_at(output.data, output.size)
     finally:

@@ -133,7 +133,7 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
             async with s.refresh_lock(account_id):
                 record = s.get(account_id)
                 if not record:
-                    raise AccountError('Conta não vinculada no agente.')
+                    raise AccountError(s.missing_message('Conta não vinculada no agente.'))
                 if record.get('status') == 'disabled':
                     raise AccountError('Conta desativada no painel.')
                 access = record.get('access_token')
@@ -168,7 +168,7 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
         try:
             data = vault().public_get(account_id)
             if not data:
-                return error(404, 'not_found', 'Conta PSN não encontrada no agente.')
+                return error(404, 'not_found', vault().missing_message('Conta PSN não encontrada no agente.'))
             return data
         except (AccountError, RuntimeError) as e:
             return error(503, 'vault_error', str(e))
@@ -178,6 +178,9 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
         if failure := authorize(request):
             return failure
         try:
+            # Sem registro (ex.: PC formatado) não há o que desativar: responder ok deixa o painel concluir.
+            if vault().get(account_id) is None:
+                return {'ok': True, 'account': None}
             return {'ok': True, 'account': vault().update(account_id, status='disabled')}
         except (AccountError, RuntimeError) as e:
             return error(404, 'not_found', str(e))
@@ -197,7 +200,8 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
         if failure := authorize(request):
             return failure
         try:
-            return {'ok': vault().delete(account_id)}
+            vault().delete(account_id)      # já ausente também é remoção concluída
+            return {'ok': True}
         except (AccountError, RuntimeError) as e:
             return error(503, 'vault_error', str(e))
 
@@ -302,7 +306,9 @@ def create_psn_router(token: str, data_path: str | Path | None = None, protector
             s = vault()
             async with s.refresh_lock(account_id):
                 record = s.get(account_id)
-                if not record or record.get('status') != 'linked':
+                if not record:
+                    raise AccountError(s.missing_message('Conta PSN não está vinculada e ativa. Entre novamente na Sony.'))
+                if record.get('status') != 'linked':
                     raise AccountError('Conta PSN não está vinculada e ativa. Entre novamente na Sony.')
                 async with httpx.AsyncClient() as client:
                     token = record.get('access_token', '')

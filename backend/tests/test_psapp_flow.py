@@ -355,6 +355,28 @@ def test_revoke_offline_preserves_pending_cleanup_and_can_retry(linked_world, mo
     assert result['state'] == 'revoked' and not result['cleanup_pending']
 
 
+def test_mel333_cleanup_pending_repete_ate_o_agente_confirmar(linked_world, monkeypatch, freeze):
+    """Vínculo revogado com limpeza pendente (agente respondeu não-ok): relink recusado, revogar de novo conclui."""
+    w = linked_world
+    result = flow.confirm(w['p'], w['account']['id'], candidate(w))
+    monkeypatch.setattr(flow, '_send', lambda *a: {'ok': False})
+    r = flow.revoke(w['p'], w['account']['id'], flow.ProofIn(authorization=issue(w, 'revoke'), revision=result['revision']))
+    assert r['state'] == 'revoked' and r['cleanup_pending']
+    from app.core import timeutil
+    from datetime import timedelta
+    freeze(timeutil.now() + timedelta(seconds=301))
+    with pytest.raises(AppError) as exc:
+        flow.identify(w['p'], w['account']['id'], flow.IdentifyIn(
+            authorization=issue(w), revision=r['revision'], npsso='synthetic-npsso'))
+    assert exc.value.code == 'psapp_relink'
+    # a tela repete a mesma revogação com a mesma confirmação de senha
+    sent = []
+    monkeypatch.setattr(flow, '_send', lambda target, action, payload: sent.append((action, payload)) or {'ok': True})
+    again = flow.revoke(w['p'], w['account']['id'], flow.ProofIn(authorization=issue(w, 'revoke'), revision=r['revision']))
+    assert again['state'] == 'revoked' and not again['cleanup_pending']
+    assert [a for a, _ in sent] == ['revoke']
+
+
 def test_console_edit_blocked_during_session(linked_world, freeze):
     w = linked_world
     flow.confirm(w['p'], w['account']['id'], candidate(w))

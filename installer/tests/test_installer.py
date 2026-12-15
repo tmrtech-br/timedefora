@@ -172,7 +172,8 @@ def settings(tmp_path, mode='restore'):
 def test_order_and_save_mode(tmp_path):
     install = Installer(settings(tmp_path))
     assert [action.__name__ for _, action in install.steps()] == [
-        'preflight', 'restore', 'secrets', 'paths', 'tools', 'clone', 'environments', 'power', 'startup', 'start', 'health']
+        'preflight', 'restore', 'secrets', 'paths', 'tools', 'clone', 'psn_logins', 'environments', 'power',
+        'startup', 'start', 'health']
     assert [action.__name__ for _, action in Installer(settings(tmp_path, 'save')).steps()] == ['preflight', 'save']
 
 

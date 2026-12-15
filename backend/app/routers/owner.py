@@ -134,7 +134,8 @@ def accounts(p: Principal = Depends(enrolled_owner)):
     with tx() as conn:
         return jsonable(all_(conn, '''
             select a.id, a.label, a.online_id, a.status, a.last_check_at, a.agent_id,
-                   coalesce(l.state,'incomplete') app_link_status from psn_accounts a
+                   coalesce(l.state,'incomplete') app_link_status,
+                   coalesce(l.cleanup_pending,false) app_link_cleanup_pending from psn_accounts a
             left join psapp_links l on l.psn_account_id=a.id
             where a.owner_user_id=%s order by a.label
         ''', (p.user_id,)))

@@ -157,6 +157,7 @@ def list_accounts(p: Principal = Depends(OPERATOR)):
         rows = all_(conn, '''select p.id, p.agent_id, p.owner_user_id, a.name agent_name, p.label, p.online_id, p.account_id, p.status,
                                     p.last_check_at, p.last_error, p.created_at, p.updated_at, p.agent_action, p.agent_action_until,
                                     coalesce(l.state,'incomplete') app_link_status,
+                                    coalesce(l.cleanup_pending,false) app_link_cleanup_pending,
                                     array(select distinct pl.code from console_connection_configs cfg
                                           join consoles c on c.id=cfg.console_id and c.deleted_at is null
                                           join platforms pl on pl.id=c.platform_id
