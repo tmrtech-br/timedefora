@@ -42,6 +42,7 @@ const { consoleTabs, ConsoleWindows } = load('components/admin/Consoles.tsx', {
   '@/components/admin/ConsoleHours': { default: () => null },
   '@/components/owner/OwnerHours': { AvailabilityCalendar: () => null },
   '@/components/owner/InstalledGames': { ...inventoryHelpers, __esModule: true, default: InstalledGames },
+  './InstalledGameRegisterModal': { default: () => null },
   '@/components/DigitCodeField': { default: () => null },
   '@/components/DateFilter': { default: () => null },
   '@/app/configuracoes/settings.module.css': { default: {} },

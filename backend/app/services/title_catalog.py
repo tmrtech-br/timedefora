@@ -23,6 +23,18 @@ _YOUTUBE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{6,32}$')
 _IGDB_IMAGE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{2,64}$')
 _IGDB_IMAGE_PATH_RE = re.compile(r'^/igdb/image/upload/[A-Za-z0-9_./-]+$')
 _IGDB_SLUG_RE = re.compile(r'^[a-z0-9-]+$')
+_TITLE_CODE_RE = re.compile(r'^((?:PPSA|CUSA|PCJS|PLJS|PLAS|PCAS|ELJM|ELAS)[0-9]{5})(?:_[0-9]{2})?$')
+_STORE_IMAGE_HOSTS = frozenset({
+    'image.api.playstation.com',
+    'apollo2.dl.playstation.net',
+    'store.playstation.com',
+    'gmedia.playstation.com',
+})
+_STORE_IMAGE_PATH_RE = re.compile(r'^/[A-Za-z0-9_./%+-]+$')
+CODE_LOOKUP_TIMEOUT = 4
+CODE_LOOKUP_TTL = 1800.0
+CODE_NEGATIVE_TTL = 300.0
+CODE_CACHE_MAX = 512
 _CLASSIND_RATING_INT = {28: 'L', 29: '10', 30: '12', 31: '14', 32: '16', 33: '18'}
 _CLASSIND_RATING_STR = {
     'L': 'L', 'LIVRE': 'L', 'CLASS_IND_L': 'L',
@@ -381,6 +393,10 @@ _inflight_lookups: dict[tuple, dict] = {}
 _igdb_concurrency = threading.BoundedSemaphore(4)
 _rate_limit_lock = threading.Lock()
 _rate_limit_until = 0.0
+_code_lock = threading.Lock()
+_code_cache: dict[str, tuple[float, dict | None]] = {}
+_code_inflight_lock = threading.Lock()
+_code_inflight: dict[str, dict] = {}
 _SEARCH_STOPWORDS = {
     'the', 'a', 'an', 'of', 'and', 'or', 'in', 'on', 'at', 'to', 'for',
     'de', 'da', 'do', 'das', 'dos', 'e', 'o', 'os', 'as', 'em', 'na', 'no', 'nas', 'nos',
@@ -388,7 +404,7 @@ _SEARCH_STOPWORDS = {
 
 
 def clear_metadata_cache() -> None:
-    """Limpa cache curto de metadados, token OAuth e cooldown 429 em memória (útil em testes)."""
+    """Limpa cache curto de metadados, token OAuth, cache de códigos e cooldown 429 em memória (útil em testes)."""
     global _rate_limit_until
     with _token_lock:
         _token_cache.update({'key': '', 'token': '', 'expires_at': 0.0})
@@ -396,6 +412,10 @@ def clear_metadata_cache() -> None:
         _metadata_cache.clear()
     with _inflight_lock:
         _inflight_lookups.clear()
+    with _code_lock:
+        _code_cache.clear()
+    with _code_inflight_lock:
+        _code_inflight.clear()
     with _rate_limit_lock:
         _rate_limit_until = 0.0
 
@@ -457,6 +477,34 @@ def validate_igdb_image_url(url: str | None) -> str | None:
     if '//' in parsed.path or '..' in parsed.path.split('/'):
         return None
     return f'https://images.igdb.com{parsed.path}'
+
+
+def validate_store_image_url(url: str | None) -> str | None:
+    """Valida URL HTTPS de capa/banner proveniente da PlayStation Store oficial ou IGDB."""
+    if not isinstance(url, str):
+        return None
+    raw = url.strip()
+    if raw.startswith('//'):
+        raw = 'https:' + raw
+    if not raw or len(raw) > 500 or re.search(r'[\x00-\x1f\x7f\s]', raw):
+        return None
+    igdb = validate_igdb_image_url(raw)
+    if igdb:
+        return igdb
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return None
+    host = (parsed.hostname or '').lower()
+    if parsed.scheme.lower() != 'https' or host not in _STORE_IMAGE_HOSTS:
+        return None
+    if parsed.username or parsed.password or parsed.port or parsed.fragment:
+        return None
+    if not _STORE_IMAGE_PATH_RE.fullmatch(parsed.path):
+        return None
+    if '//' in parsed.path or '..' in parsed.path.split('/'):
+        return None
+    return f'https://{host}{parsed.path}'
 
 
 def _build_igdb_image_url(obj, size: str) -> str | None:
@@ -932,3 +980,439 @@ def fetch_igdb_metadata(
             with _inflight_lock:
                 _inflight_lookups.pop(cache_key, None)
             slot['event'].set()
+
+
+def code_lookup_enabled() -> bool:
+    """Resolução externa de nome/capa por código PlayStation (desligada em testes via env var)."""
+    raw = os.getenv('TITLE_CODE_LOOKUP_ENABLED')
+    if raw is None:
+        return True
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _normalize_title_code(value: str | None) -> str:
+    if not isinstance(value, str):
+        return ''
+    match = _TITLE_CODE_RE.fullmatch(value.strip().upper())
+    return match.group(1) if match else ''
+
+
+def _platform_for_code(code: str) -> str:
+    return 'PS5' if code.startswith('PPSA') else 'PS4'
+
+
+def _strip_html(text: str | None) -> str:
+    if not isinstance(text, str):
+        return ''
+    cleaned = re.sub(r'<br\s*/?>', '\n', text, flags=re.IGNORECASE)
+    cleaned = re.sub(r'</p\s*>', '\n\n', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'<[^>]+>', ' ', cleaned)
+    cleaned = cleaned.replace('&nbsp;', ' ').replace('&amp;', '&').replace('&quot;', '"').replace('&#39;', "'")
+    paragraphs = [' '.join(part.split()) for part in cleaned.splitlines()]
+    return '\n\n'.join(p for p in paragraphs if p)
+
+
+def _clean_store_name(value: object) -> str:
+    if not isinstance(value, str):
+        return ''
+    cleaned = ''.join(ch for ch in value if ch.isprintable())
+    return ' '.join(cleaned.split())[:120]
+
+
+def _pick_store_images(images: object) -> tuple[str | None, str | None]:
+    if not isinstance(images, list):
+        return None, None
+    cover_candidates: list[tuple[int, int, str]] = []
+    banner_candidates: list[tuple[int, int, str]] = []
+    for idx, item in enumerate(images):
+        if not isinstance(item, dict):
+            continue
+        url = validate_store_image_url(item.get('url'))
+        if not url:
+            continue
+        img_type = item.get('type')
+        type_str = str(img_type or '').upper()
+        if img_type in (1, 10) or any(tok in type_str for tok in ('MASTER', 'COVER', 'ICON')):
+            cover_candidates.append((0 if img_type == 1 or 'MASTER' in type_str else 1, idx, url))
+        elif img_type in (2, 13, 14) or any(tok in type_str for tok in ('BACKGROUND', 'HERO', 'SCREENSHOT', 'BANNER')):
+            banner_candidates.append((0 if img_type in (2, 13) or 'HERO' in type_str else 1, idx, url))
+        else:
+            cover_candidates.append((2, idx, url))
+    cover_candidates.sort()
+    banner_candidates.sort()
+    cover = cover_candidates[0][2] if cover_candidates else None
+    banner = banner_candidates[0][2] if banner_candidates else None
+    if banner == cover:
+        banner = None
+    return cover, banner
+
+
+def _parse_store_release_date(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    match = re.match(r'^(\d{4}-\d{2}-\d{2})', raw.strip())
+    if not match:
+        return None
+    try:
+        year = int(match.group(1)[:4])
+        if 1970 <= year <= 2100:
+            return match.group(1)
+    except ValueError:
+        return None
+    return None
+
+
+def _parse_sony_store_container(body: object, code: str) -> dict | None:
+    if not isinstance(body, dict):
+        return None
+    target = body
+    name = _clean_store_name(body.get('name') or body.get('title_name'))
+    if not name and isinstance(body.get('links'), list):
+        for entry in body['links']:
+            if not isinstance(entry, dict):
+                continue
+            cand_name = _clean_store_name(entry.get('name') or entry.get('title_name'))
+            entry_id = str(entry.get('id') or '').upper()
+            if cand_name and (code in entry_id or not target or target is body):
+                target = entry
+                name = cand_name
+                if code in entry_id:
+                    break
+    if not name:
+        return None
+    cover_url, banner_url = _pick_store_images(target.get('images') or body.get('images'))
+    raw_desc = _strip_html(target.get('long_desc') or body.get('long_desc') or target.get('short_desc') or body.get('short_desc'))
+    short_description = _truncate_text(raw_desc, 140) if raw_desc else ''
+    description = _truncate_text(raw_desc, 5000) if raw_desc else ''
+    release_date = _parse_store_release_date(target.get('release_date') or body.get('release_date'))
+    raw_genres = target.get('metadata', {}).get('genre', {}).get('values') if isinstance(target.get('metadata'), dict) else []
+    genres = _extract_genres({'genres': raw_genres if isinstance(raw_genres, list) else []})
+    return {
+        'code': code,
+        'name': name,
+        'cover_url': cover_url,
+        'banner_url': banner_url,
+        'short_description': short_description,
+        'description': description,
+        'release_date': release_date,
+        'genres': genres,
+        'platform_codes': [_platform_for_code(code)],
+        'source': 'sony_store',
+    }
+
+
+def _lookup_sony_store_code(code: str, *, request=None) -> dict | None:
+    for region, lang in (('BR', 'pt'), ('US', 'en')):
+        url = f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/99/{code}'
+        try:
+            if request is not None:
+                status, body, _ = request('GET', url, {'Accept': 'application/json'}, None)
+            elif _request is not _DEFAULT_REQUEST:
+                status, body, _ = _request('GET', url, {'Accept': 'application/json'}, None)
+            else:
+                status, body, _ = _http_call(
+                    'GET',
+                    url,
+                    {'Accept': 'application/json', 'User-Agent': 'LocaPlay/1.0'},
+                    None,
+                    timeout=CODE_LOOKUP_TIMEOUT,
+                )
+        except Exception:
+            continue
+        if 200 <= status < 300:
+            parsed = _parse_sony_store_container(body, code)
+            if parsed:
+                return parsed
+        elif status in (429, 500, 502, 503, 504):
+            break
+    return None
+
+
+def _lookup_igdb_external_code(code: str, *, request=None, clock=time.monotonic) -> dict | None:
+    now = clock()
+    with _rate_limit_lock:
+        if _rate_limit_until > now:
+            return None
+    client_id, secret = os.getenv('IGDB_CLIENT_ID', ''), os.getenv('IGDB_CLIENT_SECRET', '')
+    if not client_id or not secret:
+        return None
+    query = (
+        'fields uid,url,name,game.id,game.name,game.cover.image_id,game.cover.url,game.platforms; '
+        f'where uid ~ *"{code}"*; limit 5;'
+    )
+    if not _igdb_concurrency.acquire(timeout=2.0):
+        return None
+    try:
+        token, from_cache = _get_igdb_token(client_id, secret, request_fn=request, clock=clock)
+        status, body, resp_headers = 503, {}, {}
+        for attempt in range(2):
+            try:
+                status, body, resp_headers = _interactive_http(
+                    request,
+                    'POST',
+                    'https://api.igdb.com/v4/external_games',
+                    {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
+                    query.encode(),
+                )
+            except Exception:
+                return None
+            if status == 401 and from_cache and attempt == 0:
+                token, from_cache = _get_igdb_token(
+                    client_id,
+                    secret,
+                    request_fn=request,
+                    clock=clock,
+                    force_refresh=True,
+                    rejected_token=token,
+                )
+                continue
+            break
+    except CatalogError:
+        return None
+    finally:
+        _igdb_concurrency.release()
+
+    if status == 429:
+        _record_rate_limit(resp_headers, clock)
+        return None
+    if not (200 <= status < 300) or not isinstance(body, list):
+        return None
+
+    preferred_pid = 167 if code.startswith('PPSA') else 48
+    candidates = []
+    for idx, row in enumerate(body):
+        if not isinstance(row, dict):
+            continue
+        uid = str(row.get('uid') or '').upper()
+        url = str(row.get('url') or '').upper()
+        if code not in uid and code not in url:
+            continue
+        game = row.get('game') if isinstance(row.get('game'), dict) else {}
+        name = _clean_store_name(game.get('name') or row.get('name'))
+        if not name:
+            continue
+        pids = {p.get('id') if isinstance(p, dict) else p for p in (game.get('platforms') or []) if isinstance(p, (int, dict))}
+        plat_rank = 0 if preferred_pid in pids else (1 if pids & {48, 167} else 2)
+        ext_id = str(game.get('id')).strip() if isinstance(game.get('id'), int) and not isinstance(game.get('id'), bool) else None
+        cover_url = _build_igdb_image_url(game.get('cover'), 't_cover_big')
+        platforms = _extract_platforms(game) or [_platform_for_code(code)]
+        candidates.append((plat_rank, idx, {
+            'code': code,
+            'name': name,
+            'cover_url': cover_url,
+            'external_id': ext_id,
+            'platform_codes': platforms,
+            'source': 'igdb',
+        }))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return candidates[0][2]
+
+
+def resolve_title_by_code(
+    code: str,
+    *,
+    request=None,
+    clock=time.monotonic,
+    use_cache: bool = True,
+) -> dict | None:
+    """Resolve nome e capa de um código PlayStation (PPSA/CUSA) via Sony Store e fallback IGDB.
+
+    Usa cache em memória (positivo e negativo) e deduplicação em voo. Nunca levanta exceção de rede.
+    """
+    norm = _normalize_title_code(code)
+    if not norm:
+        return None
+    now = clock()
+    if use_cache:
+        with _code_lock:
+            cached = _code_cache.get(norm)
+            if cached and cached[0] > now:
+                return dict(cached[1]) if cached[1] is not None else None
+
+    leader = False
+    slot: dict | None = None
+    if use_cache:
+        with _code_inflight_lock:
+            existing = _code_inflight.get(norm)
+            if existing is not None:
+                slot = existing
+            else:
+                slot = {'event': threading.Event(), 'result': None}
+                _code_inflight[norm] = slot
+                leader = True
+    else:
+        leader = True
+
+    if not leader and slot is not None:
+        if not slot['event'].wait(timeout=CODE_LOOKUP_TIMEOUT + 2.0):
+            return None
+        return dict(slot['result']) if slot['result'] is not None else None
+
+    try:
+        resolved = _lookup_sony_store_code(norm, request=request)
+        if not resolved:
+            resolved = _lookup_igdb_external_code(norm, request=request, clock=clock)
+        if use_cache:
+            ttl = CODE_LOOKUP_TTL if resolved is not None else CODE_NEGATIVE_TTL
+            with _code_lock:
+                if len(_code_cache) >= CODE_CACHE_MAX:
+                    expired = [k for k, (exp, _) in _code_cache.items() if exp <= now]
+                    for k in expired:
+                        _code_cache.pop(k, None)
+                    if len(_code_cache) >= CODE_CACHE_MAX:
+                        _code_cache.pop(next(iter(_code_cache)), None)
+                _code_cache[norm] = (clock() + ttl, dict(resolved) if resolved is not None else None)
+        if slot is not None:
+            slot['result'] = resolved
+        return dict(resolved) if resolved is not None else None
+    except Exception:
+        return None
+    finally:
+        if leader and slot is not None:
+            with _code_inflight_lock:
+                _code_inflight.pop(norm, None)
+            slot['event'].set()
+
+
+def fetch_metadata_by_code(
+    code: str,
+    *,
+    conn=None,
+    detected_name: str | None = None,
+    catalog_lookup=None,
+    title_hint: str | None = None,
+    platform: str | None = None,
+    request=None,
+    clock=time.monotonic,
+    use_cache: bool = True,
+) -> dict | None:
+    """Resolve metadados completos para cadastro a partir de um código PlayStation (PPSA/CUSA).
+
+    Combina: (1) reconhecimento aprovado local, (2) Sony PlayStation Store / IGDB external_games,
+    e (3) enriquecimento completo via IGDB (descrição, gêneros, capa, banner, trailer, classificação).
+    """
+    from ..core.db import one
+    norm = _normalize_title_code(code)
+    if not norm:
+        raise CatalogError('invalid_title')
+    clean_plat = (platform or '').strip().upper() or _platform_for_code(norm)
+    clean_hint = ' '.join((title_hint or '').split())
+
+    local_detected = ' '.join((detected_name or '').split())[:120]
+    if not clean_hint and not local_detected and conn is not None:
+        row = one(
+            conn,
+            """select title_name from game_launch_scripts
+               where title_id=%s and detected_by is not null and detection_approved_at is not null
+                 and coalesce(title_name, '') <> ''
+               order by updated_at desc limit 1""",
+            (norm,),
+        )
+        if row:
+            local_detected = ' '.join(str(row['title_name'] or '').split())[:120]
+
+    code_info = None
+    if code_lookup_enabled() or request is not None or _request is not _DEFAULT_REQUEST:
+        code_info = resolve_title_by_code(norm, request=request, clock=clock, use_cache=use_cache)
+
+    resolved_title = clean_hint or (code_info.get('name') if code_info else '') or local_detected
+    resolved_ext = str(code_info.get('external_id') or '').strip() if code_info else ''
+    if not resolved_ext and resolved_title:
+        if catalog_lookup is not None:
+            cand_ext = str(catalog_lookup(resolved_title, clean_plat) or '').strip()
+            if re.fullmatch(r'\d{1,20}', cand_ext):
+                resolved_ext = cand_ext
+        elif conn is not None:
+            cat_row = one(
+                conn,
+                """select external_id from game_title_catalog
+                   where source='igdb' and name_folded=%s
+                   order by case when %s <> '' and %s = any(platforms) then 0
+                                 when 'PS5' = any(platforms) then 1 else 2 end, external_id
+                   limit 1""",
+                (fold(resolved_title), clean_plat, clean_plat),
+            )
+            if cat_row and re.fullmatch(r'\d{1,20}', str(cat_row['external_id'])):
+                resolved_ext = str(cat_row['external_id'])
+
+    igdb_meta = None
+    if resolved_ext or resolved_title:
+        try:
+            igdb_meta = fetch_igdb_metadata(
+                external_id=resolved_ext or None,
+                title=resolved_title or None,
+                platform=clean_plat,
+                request=request,
+                clock=clock,
+                use_cache=use_cache,
+            )
+        except CatalogError:
+            igdb_meta = None
+
+    if igdb_meta:
+        merged = dict(igdb_meta)
+        merged['code'] = norm
+        if not merged.get('cover_url') and code_info and code_info.get('cover_url'):
+            merged['cover_url'] = code_info['cover_url']
+            merged['source'] = 'mixed'
+        if not merged.get('banner_url') and code_info and code_info.get('banner_url'):
+            merged['banner_url'] = code_info['banner_url']
+            merged['source'] = 'mixed'
+        plats = list(merged.get('platform_codes') or [])
+        if clean_plat in ('PS4', 'PS5') and clean_plat not in plats:
+            plats.insert(0, clean_plat)
+        merged['platform_codes'] = plats or [clean_plat]
+        return merged
+
+    if code_info:
+        title_value = (code_info.get('name') or resolved_title)[:100]
+        plats = list(code_info.get('platform_codes') or [clean_plat])
+        if clean_plat in ('PS4', 'PS5') and clean_plat not in plats:
+            plats.insert(0, clean_plat)
+        return {
+            'found': True,
+            'code': norm,
+            'source': code_info.get('source') or 'sony_store',
+            'external_id': code_info.get('external_id') or norm,
+            'title': title_value,
+            'slug': slugify_title(title_value, fallback=norm.lower()),
+            'short_description': code_info.get('short_description') or '',
+            'description': code_info.get('description') or '',
+            'cover_url': code_info.get('cover_url'),
+            'banner_url': code_info.get('banner_url'),
+            'trailer_url': None,
+            'platform_codes': plats,
+            'genres': code_info.get('genres') or [],
+            'age_rating': None,
+            'release_date': code_info.get('release_date'),
+            'requirements': '',
+            'source_url': None,
+            'rights_notice': 'Dados obtidos da PlayStation Store pelo código do jogo. Complete e confira todos os campos antes de salvar.',
+        }
+
+    if local_detected:
+        title_value = local_detected[:100]
+        return {
+            'found': True,
+            'code': norm,
+            'source': 'console_detection',
+            'external_id': norm,
+            'title': title_value,
+            'slug': slugify_title(title_value, fallback=norm.lower()),
+            'short_description': '',
+            'description': '',
+            'cover_url': None,
+            'banner_url': None,
+            'trailer_url': None,
+            'platform_codes': [clean_plat],
+            'genres': [],
+            'age_rating': None,
+            'release_date': None,
+            'requirements': '',
+            'source_url': None,
+            'rights_notice': 'Nome obtido de reconhecimento aprovado em console. Complete os demais dados do cadastro antes de salvar.',
+        }
+
+    return None

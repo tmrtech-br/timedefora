@@ -26,7 +26,8 @@ import { del, get, patch, post, put, safeErrorMessage, type ApiError } from '@/l
 import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, money } from '@/lib/format';
-import InstalledGames, { linkState, type Inventory } from '@/components/owner/InstalledGames';
+import InstalledGames, { linkState, type Inventory, type PendingInstalledGame } from '@/components/owner/InstalledGames';
+import InstalledGameRegisterModal from './InstalledGameRegisterModal';
 import { DataTable, DropdownActions, FIELD_LABELS, fromLocalInput, useAction, useConfirm } from './common';
 
 type Method = { method: string; label: string; status: string; applicable: boolean; operational: boolean; guide: string; needs: string[] };
@@ -149,6 +150,7 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   const [formKey, setFormKey] = useState(0);
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [registeringGame, setRegisteringGame] = useState<PendingInstalledGame | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const games = useApi<{ id: string; title: string; platform_codes: string[] }[]>('/admin/games');
   const assignments = useApi<{ id: string; game_id: string; game_title: string; starts_at: string; ends_at: string; detection_approved: boolean }[]>(`/admin/assignments?console_id=${c.id}&date_from=${now}`, 5000);
@@ -172,7 +174,18 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
     {accountId && (inventory.data || failed) && <InstalledGames scope="admin" accountId={accountId}
       inventory={inventory.data ?? { result: 'unavailable', games: [], pending: [] }} consoleId={c.id}
       allGames={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
+      onRegister={(item) => setRegisteringGame(item)}
       onRefreshed={async () => { await Promise.all([inventory.reload(), games.reload()]); }} />}
+    {registeringGame && accountId && <InstalledGameRegisterModal
+      accountId={accountId}
+      consoleId={c.id}
+      consolePlatform={c.platform_code}
+      code={registeringGame.code}
+      name={registeringGame.name}
+      coverUrl={registeringGame.cover_url}
+      existing={(games.data ?? []).filter((g) => g.platform_codes.includes(c.platform_code))}
+      onClose={() => setRegisteringGame(null)}
+      onDone={async () => { await Promise.all([inventory.reload(), games.reload()]); onChange(); }} />}
     <form key={formKey} className="stack" onSubmit={async (e) => {
       e.preventDefault();
       if (!validWindow || linking) return;

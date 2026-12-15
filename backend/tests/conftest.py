@@ -36,6 +36,7 @@ os.environ['RUN_WORKER'] = 'false'
 os.environ['PAYMENT_PROVIDER'] = 'simulated'
 os.environ['EMAIL_PROVIDER'] = 'dev'
 os.environ['MP_WEBHOOK_SECRET'] = 'whsec-test'
+os.environ.setdefault('TITLE_CODE_LOOKUP_ENABLED', 'false')
 
 from fastapi.testclient import TestClient  # noqa: E402
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 
 import httpx
@@ -193,20 +193,63 @@ class RegisterGameIn(BaseModel):
     code: str = Field(min_length=9, max_length=14)
     game_id: uuid.UUID | None = None
     title: str = Field(default='', max_length=120)
+    slug: str | None = Field(default=None, max_length=100)
+    short_description: str = Field(default='', max_length=300)
+    description: str = Field(default='', max_length=5000)
     cover_url: str | None = Field(default=None, max_length=500)
+    banner_url: str | None = Field(default=None, max_length=500)
+    trailer_url: str | None = Field(default=None, max_length=500)
+    trailer_licensed: bool = False
+    age_rating: str | None = None
+    release_date: date | None = None
+    requirements: str = Field(default='', max_length=500)
+    min_minutes: int = Field(default=10, ge=10)
+    max_minutes: int = Field(default=120, ge=1)
+    featured_manual: bool = False
+    featured_rank: int | None = None
+    image_rights_notes: str = Field(default='', max_length=500)
+    stream_rights_allowed: bool = False
+    is_coming_soon: bool = False
+    platform_codes: list[str] = Field(default_factory=list)
+    genres: list[str] = Field(default_factory=list)
 
 
 @router.post('/{account_id}/games/register', status_code=201)
 def register_installed_game(account_id: uuid.UUID, console_id: uuid.UUID, body: RegisterGameIn,
                             p: Principal = Depends(ADMIN)):
-    """Jogo instalado sem cadastro: cria o jogo (rascunho) ou usa um existente e grava o código no console."""
+    """Jogo instalado sem cadastro: cria o jogo completo (rascunho) ou usa um existente e grava o código no console."""
     with tx(p.user_id) as conn:
         psapp_inventory._authorize(conn, p, account_id, False)
         selected = psapp_inventory._console_context(conn, console_id)
         if not selected or str(selected['psn_account_id']) != str(account_id):
             raise not_found()
         return jsonable(psapp_inventory.register_installed_game(
-            conn, p, console_id, body.code, game_id=body.game_id, title=body.title, cover_url=body.cover_url))
+            conn,
+            p,
+            console_id,
+            body.code,
+            game_id=body.game_id,
+            title=body.title,
+            slug=body.slug,
+            short_description=body.short_description,
+            description=body.description,
+            cover_url=body.cover_url,
+            banner_url=body.banner_url,
+            trailer_url=body.trailer_url,
+            trailer_licensed=body.trailer_licensed,
+            age_rating=body.age_rating,
+            release_date=body.release_date,
+            requirements=body.requirements,
+            min_minutes=body.min_minutes,
+            max_minutes=body.max_minutes,
+            featured_manual=body.featured_manual,
+            featured_rank=body.featured_rank,
+            image_rights_notes=body.image_rights_notes,
+            stream_rights_allowed=body.stream_rights_allowed,
+            is_coming_soon=body.is_coming_soon,
+            platform_codes=body.platform_codes,
+            genres=body.genres,
+        ))
 
 
 @router.post('/{account_id}/app-link/identify')
