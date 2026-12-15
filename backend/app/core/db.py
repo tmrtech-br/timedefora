@@ -16,6 +16,7 @@ from psycopg.types.json import Json, Jsonb
 from ..config import settings
 from .context import actor_id_var, actor_ip_var, request_id_var
 from .text_validation import invalid_text_error, validate_text
+from .db_egress import EgressConnection, EgressCursor
 
 log = logging.getLogger(__name__)
 _POOL_WAIT_WARN_MS = 100.0
@@ -39,7 +40,9 @@ def _get_pool() -> ConnectionPool:
         # prepare_threshold=None: compatível com o pooler do Supabase (modo transação).
         max_size = max(2, int(settings.db_pool_max_size))
         _pool = ConnectionPool(settings.database_url, min_size=1, max_size=max_size, open=True,
-                               kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None})
+                               connection_class=EgressConnection,
+                               kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None,
+                                       'cursor_factory': EgressCursor})
         import atexit
         atexit.register(close_pool)
     return _pool
@@ -52,7 +55,9 @@ def get_heartbeat_pool() -> ConnectionPool:
         if _heartbeat_pool is None:
             _heartbeat_pool = ConnectionPool(
                 settings.database_url, min_size=1, max_size=settings.db_heartbeat_pool_max_size,
-                open=True, kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None},
+                connection_class=EgressConnection,
+                open=True, kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None,
+                                   'cursor_factory': EgressCursor},
             )
             import atexit
             atexit.register(close_pool)

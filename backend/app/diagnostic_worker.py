@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from .core import security, timeutil
 from .core.context import actor_id_var
 from .core.db import audit_event, one, tx
+from .core.db_egress import observed
 from .core.deps import Principal
 from .core.errors import AppError, forbidden
 from .core.permissions import action_key, effective_permissions_sql, is_allowed
@@ -88,6 +89,7 @@ def _principal(conn, actor_id, console_id=None, *, staff_level='admin', permissi
     raise forbidden()
 
 
+@observed('worker.diagnostics')
 def process_one() -> bool:
     job = _claim()
     if not job:

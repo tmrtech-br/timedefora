@@ -1,0 +1,25 @@
+{
+  "scenario": "Synthetic in-memory driver result: 21 rows x 2 columns; 16 bytes/cell; one execute/scope; no database or network",
+  "psycopg_version": "3.3.10",
+  "runs": [
+    {
+      "instrumentation": false,
+      "synthetic_execute_calls": 10000,
+      "seconds": 0.015626,
+      "microseconds_per_scope": 1.563,
+      "counted_calls": 0,
+      "payload_bytes_estimate": 0
+    },
+    {
+      "instrumentation": true,
+      "synthetic_execute_calls": 10000,
+      "seconds": 0.231218,
+      "microseconds_per_scope": 23.122,
+      "counted_calls": 10000,
+      "payload_bytes_estimate": 6720000
+    }
+  ],
+  "local_affected_tests_passed": 100,
+  "real_driver_integration": "Pending CI disposable PostgreSQL; not executed locally",
+  "production_before_after": "Not measured; instrumentation does not reduce SQL calls"
+}

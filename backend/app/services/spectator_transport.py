@@ -5,6 +5,7 @@ import logging
 
 from . import spectator_authority as authority
 from .spectators import Denied
+from ..core.db_egress import observed
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ def renew(user_id, reservation_id, token):
     return result
 
 
+@observed('worker.spectator_revocations')
 def flush_revocations(*, budget_seconds=.75, batch_size=4):
     from .spectators import REVIEW_APPROVED
     if not REVIEW_APPROVED:
