@@ -601,6 +601,21 @@ def _ps5_open(pad, state, frame_ok, expected, target, screen, sleep, clock, prog
                                 progress, max_tiles, launch_timeout, screen_timeout, settle, game_references,
                                 on_ps_prompt=on_ps_prompt)
 
+    if detect and app_presence_enabled:
+        before = _app_read(app_presence)
+        if before is not None and (before.title_id or before.title_name):
+            progress('fechando o jogo aberto antes de reconhecer no PS5')
+            log.info('ps5_reconhecimento fechando aplicativo anterior')
+            try:
+                close_ps5_game(pad, app_presence, before.title_name, screen,
+                               sleep=sleep, clock=clock, timeout=launch_timeout)
+            except FlowError as error:
+                log.warning('ps5_reconhecimento fechamento anterior não confirmado')
+                raise PS5FlowError(
+                    'PS5: não foi possível fechar o jogo aberto antes de reconhecer. '
+                    'Feche o aplicativo no console e tente reconhecer novamente.',
+                    getattr(error, 'image', None)) from error
+
     def snapshot():
         image = None
         try:

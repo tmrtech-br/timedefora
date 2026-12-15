@@ -100,6 +100,33 @@ def test_close_requires_presence_to_clear(monkeypatch):
         close(monkeypatch, console)
 
 
+@pytest.mark.parametrize('kind', ['home', 'game'])
+def test_card344_detect_by_name_closes_existing_game_before_launch(monkeypatch, kind):
+    console = Console()
+    console.running, console.kind = 'PPSA11111', kind
+    result = detect(monkeypatch, console, code='')
+    assert result.title_id == 'PPSA11111'
+    assert result.confirmation_source == 'psn'
+    assert console.calls[:3] == ['ps', 'options', 'cross']
+    assert console.calls.count('options') == 1
+    assert console.cross_names == ['Gran Turismo 7']
+
+
+def test_card344_detect_by_name_refuses_unconfirmed_close(monkeypatch):
+    console = Console(stale=True)
+    console.running, console.kind = 'PPSA11111', 'game'
+    with pytest.raises(flow.PS5FlowError, match='fechar.*antes de reconhecer'):
+        detect(monkeypatch, console, code='')
+    assert not console.cross_names
+
+
+def test_card344_detect_by_name_closed_game_needs_no_close(monkeypatch):
+    console = Console()
+    result = detect(monkeypatch, console, code='')
+    assert result.title_id == 'PPSA11111'
+    assert 'options' not in console.calls
+
+
 def test_close_wrong_home_focus_never_opens_options(monkeypatch):
     console = Console()
     with pytest.raises(flow.PS5FlowError):
