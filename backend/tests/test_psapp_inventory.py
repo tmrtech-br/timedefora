@@ -435,23 +435,41 @@ def test_card345_pending_unknown_resolves_name_and_cover_from_catalog(inventory_
     title_catalog.clear_metadata_cache()
 
 
-def test_card345_owner_listing_does_not_perform_external_code_lookups(inventory_world, monkeypatch):
+def test_card345_owner_listing_does_not_perform_external_code_lookups(owner_draft_world, monkeypatch):
     """#345: listagem do proprietário não dispara chamadas externas (usa somente cache se já aquecido)."""
     from app.services import title_catalog
     title_catalog.clear_metadata_cache()
     monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
     external_calls = []
 
-    def fail_if_called(method, url, headers, data):
+    def fake_external(method, url, headers, data):
         external_calls.append(url)
-        return 200, {'name': 'External Name', 'images': []}, {}
+        return 200, {'name': 'External Name', 'images': [{'type': 1, 'url': 'https://image.api.playstation.com/ext.jpg'}]}, {}
 
-    monkeypatch.setattr(title_catalog, '_request', fail_if_called)
-    w = inventory_world
-    w['send'].return_value = {'result': 'success', 'codes': ['PPSA77777']}
-    result = service.games(w['p'], w['account']['id'], w['console']['id'], refresh=True, owner_scope=True)
+    monkeypatch.setattr(title_catalog, '_request', fake_external)
+    w, api, user = owner_draft_world
+    with tx() as conn:
+        conn.execute('set local session_replication_role = replica')
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (user['id'], w['account']['id']))
+
+    path = f"/owner/psn-accounts/{w['account']['id']}/games?console_id={w['console']['id']}"
+    cold = api.get(path)
+    assert cold.status_code == 200, cold.text
     assert external_calls == []
-    assert result['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
+    assert cold.json()['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
+
+    # Após aquecer o cache (ex.: consulta admin), proprietário lê do cache sem nova chamada externa.
+    assert title_catalog.resolve_title_by_code('PPSA77777')['name'] == 'External Name'
+    assert len(external_calls) == 1
+    warm = api.get(path)
+    assert warm.status_code == 200, warm.text
+    assert len(external_calls) == 1
+    assert warm.json()['pending'] == [{
+        'code': 'PPSA77777',
+        'reason': 'unknown',
+        'name': 'External Name',
+        'cover_url': 'https://image.api.playstation.com/ext.jpg',
+    }]
     title_catalog.clear_metadata_cache()
 
 
