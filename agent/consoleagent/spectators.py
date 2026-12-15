@@ -172,7 +172,9 @@ class SpectatorHub:
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
         from aiortc.mediastreams import MediaStreamError
         from .webrtc import guard_track, guard_transport
+        from .dtls_compat import ensure_dtls12
         from fractions import Fraction
+        ensure_dtls12()  # Espectador pode ser o primeiro peer deste processo.
         # binding = (console, active session, generation, immutable peer id).
         console, session, generation, peer = binding
         async with self._lock:
