@@ -210,8 +210,8 @@ def enrich_pending_external(
     """Enriquece itens 'unknown' fora da transação do banco com nome e capa via catálogo externo (Sony Store / IGDB).
 
     - Acertos de cache em memória são sempre aproveitados sem gastar orçamento.
-    - Com `cache_only=True` (ex.: listagem do proprietário), nunca faz chamadas externas.
-    - No admin (`cache_only=False`), limita tanto o número de consultas externas não cacheadas
+    - Com `cache_only=True`, nunca faz chamadas externas.
+    - Com rede habilitada, limita tanto o número de consultas externas não cacheadas
       (`max_lookups`) quanto o orçamento total de tempo (`time_budget_seconds`); o restante permanece
       apenas com o código e é resolvido incrementalmente nas próximas chamadas.
     - Preserva sempre o nome já aprovado em console (`name_unknown`); nunca falha a listagem.
@@ -356,8 +356,9 @@ def games(p, account_id, console_id, *, refresh=False, owner_scope=False):
                        owner_id=p.user_id if owner_scope else None)
         _authorize(conn, p, account_id, owner_scope)
     if result.get('pending'):
-        # Proprietário lê apenas do cache (zero chamadas externas síncronas); admin usa orçamento limitado.
-        result['pending'] = enrich_pending_external(result['pending'], cache_only=owner_scope)
+        # Nome já na lista, também com cache frio do proprietário. Rede fora da transação,
+        # com orçamento limitado; sem resposta, o código continua disponível ao cadastro manual.
+        result['pending'] = enrich_pending_external(result['pending'], max_lookups=4, time_budget_seconds=8.0)
     return result
 
 

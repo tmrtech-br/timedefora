@@ -189,6 +189,8 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
         {account && !expired && <button type="button" className="btn sm" onClick={() => (onRegister ? onRegister(p) : setRegistering(p))}>
           <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
       </li>)}</ul>
+      {unregistered.some((p) => !p.name) && <p className="small muted" style={{ margin: 0 }}>
+        Nome não encontrado? {admin ? 'Cadastre' : 'Sugira'} o jogo informando o nome manualmente.</p>}
     </div>}
     {waiting.length > 0 && <details className="small muted">
       <summary>{waiting.length} jogo(s) instalado(s) aguardando a equipe</summary>

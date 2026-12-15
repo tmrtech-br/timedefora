@@ -1,0 +1,70 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+const jsx = (type, props) => ({ type, props });
+const runtime = { jsx, jsxs: jsx, Fragment: 'Fragment' };
+const empty = new Proxy({ __esModule: true, default: 'Componente' }, { get: (obj, key) => obj[key] ?? key });
+function load(file, imports = {}, globals = {}) {
+  const context = { exports: {}, Set, URL, AbortController, ...globals,
+    require: (name) => imports[name] ?? (name === 'react/jsx-runtime' ? runtime : empty) };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText, context);
+  return context.exports;
+}
+function nodes(tree) {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...nodes(tree.props?.children)];
+}
+const react = { useEffect() {}, useId: () => 'id', useRef: (v) => ({ current: v }),
+  useState: (v) => [typeof v === 'function' ? v() : v, () => {}] };
+
+test('351: resposta tardia sem nome preserva cadastro manual completo e permite salvar', async () => {
+  const autofill = load('lib/gameMetadataAutofill.ts');
+  const registration = load('lib/installedGameRegistration.ts', { './gameMetadataAutofill': autofill });
+  let release;
+  const response = new Promise((resolve) => { release = resolve; });
+  const effects = [], states = [], refs = [];
+  let stateIndex = 0, refIndex = 0;
+  const hooks = {
+    useEffect: (fn) => effects.push(fn),
+    useRef: (v) => refs[refIndex++] ?? (refs[refIndex - 1] = { current: v }),
+    useState: (v) => {
+      const i = stateIndex++;
+      if (!(i in states)) states[i] = typeof v === 'function' ? v() : v;
+      return [states[i], (next) => { states[i] = next; }];
+    },
+  };
+  let saved;
+  const { default: Modal } = load('components/admin/InstalledGameRegisterModal.tsx', {
+    react: hooks,
+    '@/lib/gameMetadataAutofill': autofill,
+    '@/lib/installedGameRegistration': registration,
+    '@/lib/api': { api: () => response, post: async (url, payload) => { saved = payload; } },
+    './common': { useAction: () => ({ busy: false, run: (fn) => fn() }) },
+  }, { window: { setTimeout: () => 1, clearTimeout() {} } });
+  const props = { code: 'PPSA00001', accountId: 'a', consoleId: 'c', existing: [], onDone() {}, onClose() {} };
+  const tree = Modal(props);
+  effects[0]();
+  const fields = nodes(tree).find((n) => n.type === 'GameRegistrationFields');
+  for (const [key, value] of Object.entries({ title: 'Jogo manual', slug: 'jogo-manual',
+    short_description: 'Uma aventura.', description: 'Descrição informada manualmente.',
+    cover_url: 'https://image.api.playstation.com/manual.jpg', genres: 'Ação' })) fields.props.set(key, value);
+  release({ found: false });
+  await new Promise(setImmediate);
+  assert.equal(states[1].title, 'Jogo manual');
+  assert.equal(states[1].description, 'Descrição informada manualmente.');
+  stateIndex = refIndex = 0;
+  const updated = Modal(props);
+  const button = nodes(updated).find((n) => n.type === 'button' && n.props.type === 'submit');
+  assert.equal(button.props.disabled, false);
+  nodes(updated).find((n) => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.equal(saved.title, 'Jogo manual');
+  assert.equal(saved.code, 'PPSA00001');
+});

@@ -120,10 +120,8 @@ export default function InstalledGameRegisterModal({
       if (seq !== seqRef.current || controller.signal.aborted) return;
 
       if (!meta.found) {
-        // Se o código não foi reconhecido pelo catálogo, abre vazio para preenchimento manual.
-        if (params.byCode && !name?.trim()) {
-          commitForm(initialInstalledGameForm(consolePlatform));
-        } else if (params.byCode && name?.trim() && !manualFieldsRef.current.has('title')) {
+        // O formulário já abriu vazio; preserve o que foi digitado durante a consulta.
+        if (params.byCode && name?.trim() && !manualFieldsRef.current.has('title')) {
           const fallbackMeta: TitleMetadataResponse = {
             found: true,
             code,

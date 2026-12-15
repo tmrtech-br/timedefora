@@ -36,6 +36,9 @@ CODE_LOOKUP_TIMEOUT = 2
 CODE_LOOKUP_TTL = 1800.0
 CODE_NEGATIVE_TTL = 300.0
 CODE_CACHE_MAX = 512
+# A mesma integração Sony já utilizada; prioridade ao português do Brasil.
+SONY_STORE_LOCALES = (('BR', 'pt'), ('US', 'en'), ('GB', 'en'), ('JP', 'ja'),
+                      ('PT', 'pt'), ('ES', 'es'), ('DE', 'de'), ('HK', 'en'))
 log = logging.getLogger(__name__)
 _CLASSIND_RATING_INT = {28: 'L', 29: '10', 30: '12', 31: '14', 32: '16', 33: '18'}
 _CLASSIND_RATING_STR = {
@@ -1079,7 +1082,7 @@ def _parse_sony_store_container(body: object, code: str) -> dict | None:
                 continue
             cand_name = _clean_store_name(entry.get('name') or entry.get('title_name'))
             entry_id = str(entry.get('id') or '').upper()
-            if cand_name and (code in entry_id or not target or target is body):
+            if cand_name and re.search(rf'(?<![A-Z0-9]){re.escape(code)}(?![0-9])', entry_id):
                 target = entry
                 name = cand_name
                 if code in entry_id:
@@ -1116,7 +1119,11 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
     inesperados são tratados de forma fechada com log seguro (sem dados sensíveis) e fallback para IGDB/código.
     """
     eff_timeout = max(0.5, min(float(timeout), float(CODE_LOOKUP_TIMEOUT)))
-    for region, lang in (('BR', 'pt'), ('US', 'en')):
+    deadline = time.monotonic() + eff_timeout
+    for region, lang in SONY_STORE_LOCALES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         url = f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/99/{code}'
         try:
             if request is not None:
@@ -1129,14 +1136,14 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
                     url,
                     {'Accept': 'application/json', 'User-Agent': 'LocaPlay/1.0'},
                     None,
-                    timeout=eff_timeout,
+                    timeout=remaining,
                 )
         except TimeoutError:
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=timeout', region)
             break
         except ValueError:
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=json_invalido', region)
-            break
+            continue
         except Exception as exc:
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=%s', region, type(exc).__name__)
             continue
@@ -1145,12 +1152,12 @@ def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LO
                 parsed = _parse_sony_store_container(body, code)
             except Exception:
                 log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
-                return None
+                continue
             if parsed:
                 return parsed
             if not isinstance(body, dict):
                 log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
-                return None
+                continue
         elif status in (429, 500, 502, 503, 504):
             log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=http_%d', region, status)
             break
