@@ -56,6 +56,65 @@ def test_orphan_recovery_never_dispatches_live_lease(selected_world, monkeypatch
     assert leases.recover_orphans(selected_world['console']['id']) is True
 
 
+@pytest.mark.parametrize('case,dispatch', [
+    ('waiting', True), ('bad_receipt', True), ('offline', True),
+    ('live_lease', False), ('session', False), ('attempt', False),
+    ('ready', False), ('unscoped', False), ('other_operation', False),
+    ('newer_detection', False), ('diagnostic', False),
+])
+def test_card343_waiting_reservation_recovers_only_old_idle_detection(selected_world, monkeypatch, case, dispatch):
+    """A reserva que aguarda não pode impedir a limpeza da detecção anterior."""
+    from types import SimpleNamespace
+    from test_assignment_delete import reservation, session
+    from app.core import timeutil
+    from app.gamebridge.contract import AdapterError
+    from app.gamebridge import registry
+
+    old = claim(selected_world)
+    booking = reservation(selected_world, confirmed_at=timeutil.now())
+    with tx() as conn:
+        conn.execute('''update operational_leases set
+            created_at=clock_timestamp()-interval '1 minute',
+            expires_at=clock_timestamp()-interval '1 second',job_permission=%s
+            where generation=%s''',
+            ('action:POST:/admin/consoles/{console_id}/launch-scripts/{game_id}/detect', old['generation']))
+        insert(conn, 'console_preparations', dict(reservation_id=booking['id'],
+            console_id=booking['console_id'], status='ready' if case == 'ready' else 'pending'))
+        if case == 'session':
+            session(conn, booking)
+        if case == 'attempt':
+            conn.execute("update console_preparations set attempt_until=clock_timestamp()+interval '1 minute'")
+        if case == 'live_lease':
+            conn.execute("update operational_leases set expires_at=clock_timestamp()+interval '1 minute'")
+        if case == 'other_operation':
+            conn.execute('update operational_leases set job_permission=null')
+        if case == 'newer_detection':
+            conn.execute("update operational_leases set created_at=clock_timestamp()+interval '1 second'")
+        if case == 'diagnostic':
+            insert(conn, 'console_diagnostic_runs', dict(console_id=booking['console_id'],
+                requested_by=selected_world['owner']['id'], status='running', started_at=timeutil.now()))
+
+    calls = []
+
+    def cleanup(ref):
+        calls.append(ref.settings['central_exclusion_generation'])
+        if case == 'offline':
+            raise AdapterError('agent_unreachable', 'offline')
+        # Simula o recibo validado pelo adapter, nunca liberação por tempo.
+        confirmed = case != 'bad_receipt'
+        leases.release(old, confirmed=confirmed)
+        return SimpleNamespace(ok=confirmed)
+
+    monkeypatch.setattr(registry, 'get_adapter', lambda method: SimpleNamespace(cleanup_idle_connection=cleanup))
+    waiting = None if case == 'unscoped' else booking['id']
+    recovered = leases.recover_orphans(booking['console_id'], waiting_reservation_id=waiting)
+    assert calls == ([old['generation']] if dispatch else [])
+    assert recovered is (case not in ('bad_receipt', 'offline'))
+    with tx() as conn:
+        released = one(conn, 'select released_at from operational_leases where generation=%s', (old['generation'],))
+        assert (released['released_at'] is not None) is (dispatch and case not in ('bad_receipt', 'offline'))
+
+
 @pytest.mark.parametrize('owner', ['reservation', 'session', 'preparation', 'diagnostic_alias'])
 def test_orphan_recovery_preserves_active_owners(selected_world, monkeypatch, owner):
     from test_assignment_delete import reservation, session

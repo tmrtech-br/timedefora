@@ -200,7 +200,7 @@ def _busy(code='operation_busy'):
     return conflict(code, 'Console ou conta ocupado; aguarde a limpeza confirmada da operação anterior.')
 
 
-def recover_orphans(console_id=None):
+def recover_orphans(console_id=None, *, waiting_reservation_id=None):
     """Recupera leases expiradas sem dono ativo; só recibo do agente libera.
 
     A lease continua reservando os recursos durante a rede. idle_only nunca
@@ -222,14 +222,19 @@ def recover_orphans(console_id=None):
               and not exists(select 1 from reservations r where r.console_id in
                 (select public.physical_console_ids(l.console_id))
                 and (r.status in ('confirmed','active')
-                     or (r.status='pending_payment' and r.blocked_until>clock_timestamp())))
+                     or (r.status='pending_payment' and r.blocked_until>clock_timestamp()))
+                and not coalesce((r.id=%s and r.status='confirmed' and r.confirmed_at>l.created_at
+                    and l.job_permission='action:POST:/admin/consoles/{console_id}/launch-scripts/{game_id}/detect'),false))
               and not exists(select 1 from console_preparations p join reservations pr on pr.id=p.reservation_id
                 where p.console_id in (select public.physical_console_ids(l.console_id))
                 and (p.attempt_until>clock_timestamp()
-                     or (p.status in ('pending','ready') and pr.status in ('confirmed','active'))))
+                     or (p.status in ('pending','ready') and pr.status in ('confirmed','active')))
+                and not coalesce((pr.id=%s and pr.status='confirmed' and pr.confirmed_at>l.created_at
+                    and p.status='pending' and p.attempt_until is null
+                    and l.job_permission='action:POST:/admin/consoles/{console_id}/launch-scripts/{game_id}/detect'),false))
               and not exists(select 1 from console_diagnostic_runs d where d.console_id in
                 (select public.physical_console_ids(l.console_id)) and d.status='running')
-            order by l.generation''', (console_id, console_id)).fetchall()
+            order by l.generation''', (console_id, console_id, waiting_reservation_id, waiting_reservation_id)).fetchall()
         targets = []
         for lease in pending:
             ref = console_ref(conn, lease['console_id'])
@@ -238,6 +243,8 @@ def recover_orphans(console_id=None):
     recovered = True
     for ref, grant in targets:
         try:
+            log.info('Recuperando operação expirada e ociosa: geração=%s console=%s reserva_aguardando=%s',
+                     grant['generation'], ref.console_id, waiting_reservation_id)
             # _call consome/valida o recibo e chama release(confirmed=True).
             cleanup = getattr(get_adapter(ref.method), 'cleanup_idle_connection', None)
             if cleanup is None or cleanup(ref).ok is not True:
