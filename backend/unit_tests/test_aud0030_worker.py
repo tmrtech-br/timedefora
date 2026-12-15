@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import pytest
 
 import app.worker as worker
 from app.config import Settings
@@ -30,10 +31,19 @@ def test_step_isolates_exception_and_records_error(caplog):
     assert any('etapa_x' in r.getMessage() for r in caplog.records)
 
 
-def test_tick_continues_after_step_failure(monkeypatch):
+@pytest.mark.parametrize('inventory_failure', [False, True])
+def test_tick_continues_after_step_failure(monkeypatch, inventory_failure):
+    from app.services import ai_chat, ai_assist
+    monkeypatch.setattr(ai_chat, 'purge_expired', lambda conn: 0)
+    monkeypatch.setattr(ai_assist, 'auto_reply_pending', lambda: 0)
+    active = {'lock': 0, 'transaction': 0}
     @contextmanager
     def fake_lock():
-        yield True
+        active['lock'] += 1
+        try:
+            yield True
+        finally:
+            active['lock'] -= 1
 
     class FakeResult:
         def fetchall(self):
@@ -45,7 +55,11 @@ def test_tick_continues_after_step_failure(monkeypatch):
 
     @contextmanager
     def fake_tx():
-        yield FakeConn()
+        active['transaction'] += 1
+        try:
+            yield FakeConn()
+        finally:
+            active['transaction'] -= 1
 
     standby_calls = []
 
@@ -79,8 +93,22 @@ def test_tick_continues_after_step_failure(monkeypatch):
     monkeypatch.setattr(worker.support_attachments, 'purge_expired', lambda n: 10)
     monkeypatch.setattr(worker, 'process_cleanup', lambda: 11)
     monkeypatch.setattr(worker, 'schedule_weekly_sync', lambda: 12)
+    refresh_calls = []
+    def refresh_inventory():
+        assert active == {'lock': 0, 'transaction': 0}
+        refresh_calls.append(True)
+        if inventory_failure:
+            raise RuntimeError('Sony indisponível')
+        return 3
+    monkeypatch.setattr(worker.psapp_inventory, 'refresh_due', refresh_inventory)
 
     out = worker.tick()
+
+    assert refresh_calls == [True]
+    if inventory_failure:
+        assert out['inventory_refresh_error'] is True
+    else:
+        assert out['inventory_refreshes'] == 3
 
     assert out['expire_stale_holds_error'] is True
     assert 'holds_expired' not in out

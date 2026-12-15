@@ -12,6 +12,8 @@ from .settings_store import get_settings
 
 TTL = 300
 COOLDOWN = 30
+RENEW_AFTER = 180   # margem de 2 minutos antes do TTL; também backoff periódico de falha
+PERIODIC_BATCH = 12
 STALE_MAX_AGE = '24 hours'   # teto do último sucesso aceito no preparo de reserva já paga
 _renewing = set()
 _renewing_lock = threading.Lock()
@@ -295,8 +297,8 @@ def require_game(conn, console_id, game_id, *, allow_pending=False, for_play=Fal
                        'Detecção pendente neste PS5. Detecte o jogo e aprove antes de liberar ao jogador.')
 
 
-def ensure_fresh(console_id, *, only_psn=False):
-    """Renova UMA vez o inventário vencido, fora de qualquer trava do console. Respeita lock e cooldown
+def ensure_fresh(console_id, *, only_psn=False, proactive=False):
+    """Renova uma vez o inventário vencido (ou com 3 min no job), fora da trava do console. Respeita lock e cooldown
     (`_read`); nunca levanta: quem decide é `require_game`."""
     try:
         with tx() as conn:
@@ -309,14 +311,20 @@ def ensure_fresh(console_id, *, only_psn=False):
                 return   # PS5 na LAN não consulta a Sony para jogar
             context = _context(conn, selected['psn_account_id'], console_id)
             latest = _latest(conn, context)
+            refresh = False
             if latest and latest['result'] == 'success' and latest['fresh']:
-                return
-            _read(conn, selected['psn_account_id'], console_id)
+                if not proactive:
+                    return
+                now = one(conn, 'select clock_timestamp() instant')['instant']
+                if (now - latest['captured_at']).total_seconds() < RENEW_AFTER:
+                    return
+                refresh = True   # aos 3 min: não reutilizar o cache que ainda vale 5 min
+            _read(conn, selected['psn_account_id'], console_id, refresh=refresh)
     except Exception as error:
         log.info('psapp_inventory_renovacao_ignorada tipo=%s', failure_kind(error))
 
 
-def ensure_fresh_background(console_id):
+def ensure_fresh_background(console_id, *, proactive=False):
     """Renovação fora do caminho crítico (join do jogador, laço do worker): thread própria, uma por console,
     sem espera. O preparo usa o último sucesso (allow_stale); a lista renovada vale para o próximo."""
     key = str(console_id)
@@ -328,17 +336,58 @@ def ensure_fresh_background(console_id):
         _renewing.add(key)
     def work():
         try:
-            ensure_fresh(console_id, only_psn=True)
+            ensure_fresh(console_id, only_psn=True, **({'proactive': True} if proactive else {}))
         finally:
             _renew_slots.release()
             with _renewing_lock:
                 _renewing.discard(key)
     try:
         threading.Thread(target=work, name='psapp-inventory-renew', daemon=True).start()
+        return True
     except Exception:
         _renew_slots.release()
         with _renewing_lock:
             _renewing.discard(key)
+
+
+def refresh_due():
+    """Etapa periódica do worker: enumera sem FOR UPDATE e despacha após fechar a transação.
+
+    Os mais antigos vêm primeiro, em lotes limitados; threads/slots são compartilhados com join/preparo.
+    Cada captura revalida contexto e usa advisory lock PostgreSQL/cooldown, inclusive entre workers.
+    Falhas ficam no histórico e aguardam 3 min; nunca removemos o último sucesso do preparo pago.
+    """
+    from .game_offerings import account_identity_sql
+    try:
+        with tx() as conn:
+            if get_settings(conn).get('psapp_link_enabled') is not True:
+                return 0
+            due = all_(conn, f'''select c.id console_id from consoles c
+                join platforms p on p.id=c.platform_id
+                join console_connection_configs cfg on cfg.console_id=c.id
+                join ps5_console_selections s on s.id=coalesce(c.owner_ps5_selection_id,cfg.ps5_selection_id)
+                join psn_accounts a on a.id=s.psn_account_id
+                join psapp_links l on l.psn_account_id=a.id
+                left join lateral (select captured_at from psapp_inventory_snapshots snap
+                    where snap.console_id=c.id and snap.psn_account_id=a.id
+                    and snap.selection_id=s.id and snap.selection_revision=s.revision
+                    and snap.link_revision=l.revision
+                    order by captured_at desc, id desc limit 1) latest on true
+                where c.deleted_at is null and p.code='PS5' and cfg.network_route='internet_psn'
+                and s.invalidated_at is null and s.console_id=c.id
+                and s.physical_device_id=c.physical_device_id
+                and s.owner_user_id is not distinct from c.owner_user_id
+                and a.status='linked' and a.agent_action is null
+                and l.state='active' and not l.cleanup_pending
+                and {account_identity_sql('a.account_id')}={account_identity_sql('l.confirmed_account_id')}
+                and (latest.captured_at is null or
+                    latest.captured_at<=clock_timestamp()-%s::integer * interval '1 second')
+                order by latest.captured_at asc nulls first, c.id limit %s''',
+                (RENEW_AFTER, PERIODIC_BATCH))
+        return sum(bool(ensure_fresh_background(row['console_id'], proactive=True)) for row in due)
+    except Exception as error:
+        log.warning('psapp_inventory_periodico_falhou tipo=%s', failure_kind(error))
+        return 0
 
 
 def register_installed_game(conn, p, console_id, code, *, game_id=None, title='', cover_url=None):

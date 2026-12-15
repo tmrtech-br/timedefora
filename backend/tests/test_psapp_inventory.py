@@ -38,6 +38,84 @@ def read(w, **kw):
     return service.games(w['p'], w['account']['id'], w['console']['id'], **kw)
 
 
+@pytest.mark.parametrize('installed', [True, False])
+def test_card326_periodic_refresh_renews_before_catalog_ttl(inventory_world, freeze, monkeypatch, installed):
+    w = inventory_world
+    cid = w['console']['id']
+    with tx() as conn:
+        conn.execute("update console_connection_configs set network_route='internet_psn' where console_id=%s", (cid,))
+    read(w)
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA12345'] if installed else []}
+    def launch(console_id, *, proactive=False):
+        assert proactive
+        service.ensure_fresh(console_id, only_psn=True, proactive=True)
+        return True
+    monkeypatch.setattr(service, 'ensure_fresh_background', launch)
+    freeze(timeutil.now() + timedelta(seconds=179))
+    assert service.refresh_due() == 0
+    freeze(timeutil.now() + timedelta(seconds=1))
+    assert service.refresh_due() == 1
+    assert w['send'].call_count == 2
+    freeze(timeutil.now() + timedelta(seconds=121))  # > 5 min desde a leitura original
+    with tx() as conn:
+        latest = service._latest(conn, service._context(conn, w['account']['id'], cid))
+        assert latest['result'] == 'success' and latest['fresh']
+        from app.services.game_offerings import inventory_sql
+        assert one(conn, f'''select {inventory_sql('c.id', 'g.id')} offered
+            from consoles c cross join games g where c.id=%s and g.id=%s''',
+            (cid, w['game']['id']))['offered'] is installed
+    assert service.refresh_due() == 0
+
+
+@pytest.mark.parametrize('excluded', ['disabled', 'lan', 'account', 'link', 'eligible'])
+def test_card326_periodic_refresh_only_eligible_psn_contexts(inventory_world, freeze, monkeypatch, excluded):
+    w = inventory_world
+    cid = w['console']['id']
+    with tx() as conn:
+        conn.execute("update console_connection_configs set network_route='internet_psn' where console_id=%s", (cid,))
+        if excluded == 'disabled':
+            conn.execute("update global_settings set value='false' where key='psapp_link_enabled'")
+        elif excluded == 'lan':
+            conn.execute("update console_connection_configs set network_route='lan' where console_id=%s", (cid,))
+        elif excluded == 'account':
+            conn.execute("update psn_accounts set status='expired' where id=%s", (w['account']['id'],))
+        elif excluded == 'link':
+            data.mark_state(conn, w['account']['id'], 'revoked', expected_revision=w['state']['revision'])
+    launch = Mock()
+    monkeypatch.setattr(service, 'ensure_fresh_background', launch)
+    freeze(timeutil.now() + timedelta(seconds=180))
+    assert service.refresh_due() == (1 if excluded == 'eligible' else 0)
+    if excluded == 'eligible':
+        launch.assert_called_once_with(cid, proactive=True)
+    else:
+        launch.assert_not_called()
+
+
+def test_card326_periodic_sony_failure_backs_off_and_keeps_success(inventory_world, freeze, monkeypatch, caplog):
+    w = inventory_world
+    cid = w['console']['id']
+    with tx() as conn:
+        conn.execute("update console_connection_configs set network_route='internet_psn' where console_id=%s", (cid,))
+    read(w)
+    monkeypatch.setattr(service, 'ensure_fresh_background',
+        lambda console_id, **kw: (service.ensure_fresh(console_id, only_psn=True, **kw), True)[1])
+    freeze(timeutil.now() + timedelta(seconds=180))
+    w['send'].side_effect = RuntimeError('SECRET-TOKEN')
+    assert service.refresh_due() == 1
+    with tx() as conn:
+        context = service._context(conn, w['account']['id'], cid)
+        assert service._latest(conn, context)['result'] == 'unavailable'
+        assert service._latest_success(conn, context)['codes'] == ['PPSA12345']
+    freeze(timeutil.now() + timedelta(seconds=179))
+    assert service.refresh_due() == 0
+    assert w['send'].call_count == 2
+    freeze(timeutil.now() + timedelta(seconds=1))
+    w['send'].side_effect = None
+    assert service.refresh_due() == 1
+    assert w['send'].call_count == 3
+    assert 'SECRET' not in caplog.text
+
+
 def test_card324_first_assignment_waits_for_detection_and_inventory(inventory_world):
     from app.services import game_offerings
     w = inventory_world
@@ -502,7 +580,8 @@ def test_card328_register_blocks_on_code_advisory_lock(inventory_world):
     pool.shutdown()
 
 
-def test_card328_background_renewals_have_global_ceiling(inventory_world, monkeypatch):
+@pytest.mark.parametrize('proactive', [False, True])
+def test_card328_background_renewals_have_global_ceiling(inventory_world, monkeypatch, proactive):
     release, started = Event(), []
     def blocked(console_id, **kw):
         started.append(console_id)
@@ -510,13 +589,13 @@ def test_card328_background_renewals_have_global_ceiling(inventory_world, monkey
     monkeypatch.setattr(service, 'ensure_fresh', blocked)
     ids = [uuid4() for _ in range(6)]
     for console_id in ids:
-        service.ensure_fresh_background(console_id)
+        service.ensure_fresh_background(console_id, proactive=proactive)
     import time
     time.sleep(0.5)
     assert len(started) == 3   # teto global; as demais esperam o próximo ciclo
     release.set()
     time.sleep(0.5)
-    service.ensure_fresh_background(ids[5])
+    service.ensure_fresh_background(ids[5], proactive=proactive)
     time.sleep(0.5)
     assert ids[5] in started
 

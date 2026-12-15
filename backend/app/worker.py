@@ -19,6 +19,7 @@ from .services.settings_store import get_settings
 from .services.console_reconnect import ConsoleStatusWorker, defer_time_up, lock_session
 from .services.title_catalog import schedule_weekly_sync
 from .services.account_deletion import process_cleanup
+from .services import psapp_inventory
 
 log = logging.getLogger('locaplay.worker')
 LOCK_KEY = 815_2026
@@ -273,6 +274,8 @@ def tick() -> dict:
 
         _step(out, 'end_expired_sessions', _run_end_sessions)
     _step(out, 'dispatch_agent_cleanup', sessions.dispatch_agent_cleanup)
+    # Fora de _tick_lock e das transações/travas de reserva: apenas despacha I/O em segundo plano.
+    out['inventory_refreshes'] = _step(out, 'inventory_refresh', psapp_inventory.refresh_due)
     try:
         operational_leases.recover_orphans()
     except Exception:

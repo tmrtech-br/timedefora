@@ -9,6 +9,10 @@ from app import worker
 @pytest.mark.parametrize('raise_error', [True, False])
 @pytest.mark.parametrize('cleanup_error', [True, False])
 def test_deadline_failure_keeps_tick_preparation_sessions_and_payments(monkeypatch, raise_error, cleanup_error, caplog):
+    from app.services import ai_chat, ai_assist
+    monkeypatch.setattr(ai_chat, 'purge_expired', lambda conn: 0)
+    monkeypatch.setattr(ai_assist, 'auto_reply_pending', lambda: 0)
+    monkeypatch.setattr(worker.psapp_inventory, 'refresh_due', lambda: 0)
     connection = Mock()
     connection.execute.return_value.fetchall.return_value = []
     @contextmanager
