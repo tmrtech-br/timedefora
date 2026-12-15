@@ -57,7 +57,7 @@ class Database(unittest.TestCase):
                 end $$;
                 alter default privileges in schema public grant select,insert,update,delete on tables to anon,authenticated''')
             for name in ('099_spectator_preference.sql', '100_spectator_grants.sql','101_spectator_outbox_retry.sql',
-                         '102_spectator_screen_guard.sql'):
+                         '102_spectator_screen_guard.sql', '106_spectator_agent_generation.sql'):
                 c.execute((ROOT / 'backend/migrations' / name).read_text(encoding='utf-8'))
             c.execute('insert into users values (%s,\'active\',null),(%s,\'active\',null)', (self.viewer, self.player))
             c.execute('insert into physical_console_devices values (%s)', (self.device,))
@@ -74,6 +74,43 @@ class Database(unittest.TestCase):
                 clock_timestamp()+interval '10 minutes',1)''', (self.session,self.playing,self.player,self.console))
             c.execute('insert into global_settings values (\'spectator_console_ids\',%s)', (Jsonb([str(self.console)]),))
             c.execute("insert into global_settings values ('screen_guard_enabled','true')")
+            c.execute('update game_sessions set agent_video_generation=1,agent_video_observed_at=clock_timestamp()')
+
+    def test_card349_runtime_generation_is_independent_from_player_epoch(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        with self.connect() as c:
+            c.execute('update game_sessions set agent_video_generation=null,agent_video_observed_at=null')
+            with self.assertRaises(Denied):
+                authority.issue(c, self.viewer, self.queue)
+            session = c.execute('select * from game_sessions where id=%s for update', (self.session,)).fetchone()
+            data = dict(session_id=str(self.session), session_active=True, streaming=True,
+                        media_readiness_v1=True, video_generation=0)
+            authority.confirm_generation(c, session, data, now)
+            token, grant = authority.issue(c, self.viewer, self.queue)
+            self.assertEqual(grant['media_generation'], 0)
+            self.assertEqual(authority.validate(c, self.viewer, self.queue, token)['id'], grant['id'])
+            session = c.execute('select * from game_sessions where id=%s for update', (self.session,)).fetchone()
+            self.assertEqual(session['console_video_generation'], 1)
+            authority.confirm_generation(c, session, {**data, 'video_generation': 2}, now + timedelta(seconds=2))
+            session = c.execute('select * from game_sessions where id=%s for update', (self.session,)).fetchone()
+            authority.confirm_generation(c, session, data, now + timedelta(seconds=1))
+            authority.confirm_generation(c, session, data, now + timedelta(seconds=3))
+            self.assertEqual(c.execute('select agent_video_generation from game_sessions').fetchone()['agent_video_generation'], 2)
+            with self.assertRaises(Denied):
+                authority.validate(c, self.viewer, self.queue, token)
+            self.assertEqual(c.execute('select revoke_reason from spectator_grants where id=%s',
+                                      (grant['id'],)).fetchone()['revoke_reason'], 'agent_generation_changed')
+            self.assertEqual(c.execute('select count(*) n from spectator_revocations where grant_id=%s',
+                                      (grant['id'],)).fetchone()['n'], 1)
+
+    def test_card349_deploy_before_migration_preserves_legacy_contract(self):
+        with self.connect() as c:
+            c.execute('alter table game_sessions drop column agent_video_generation cascade')
+            c.execute('alter table game_sessions drop column agent_video_observed_at')
+            token, grant = authority.issue(c, self.viewer, self.queue)
+            self.assertEqual(grant['media_generation'], 1)
+            self.assertEqual(authority.validate(c, self.viewer, self.queue, token)['id'], grant['id'])
 
     def test_screen_guard_off_revokes_and_denies_new_issuance(self):
         with self.connect() as c: token,_=authority.issue(c,self.viewer,self.queue)
