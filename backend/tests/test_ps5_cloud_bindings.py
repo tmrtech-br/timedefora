@@ -669,7 +669,7 @@ def test_card346_owner_unified_save_rollback_on_cloud_or_remote_play_failure(lin
         'method': 'remote_play_native', 'network_route': 'internet_psn',
         'ps5_option_id': 'token-remote-play-invalido', 'ps5_cloud_option_id': oc2_opt_b, 'ps5_cloud_confirmed': True,
     })
-    assert owner_rp_bad.status_code == 409 and owner_rp_bad.json()['code'] == 'ps5_selection_invalid'
+    assert owner_rp_bad.status_code == 409 and owner_rp_bad.json()['code'] == 'ps5_option_invalid'
     assert _oc2_clean() == (None, None, None, 0, 0)
 
 

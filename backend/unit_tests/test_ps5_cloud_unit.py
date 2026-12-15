@@ -506,7 +506,7 @@ def test_card346_r1_unified_invalidation_blocks_active_suspension(monkeypatch):
         if 'from ps5_cloud_bindings' in sql:
             return {'psn_account_id': aid}
         if 'from console_connection_configs' in sql:
-            return {'agent_id': agid}
+            return {'agent_id': agid, 'ps5_cloud_binding_id': uuid4()}
         return {'platform_code': 'PS5'}
 
     suspension_calls = {'n': 0}

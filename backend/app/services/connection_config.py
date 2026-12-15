@@ -415,16 +415,22 @@ def _prepare_ps5_cloud(cid, body, owner_user_id):
     if not body.ps5_cloud_option_id:
         # R1: alteração unificada que invalidaria vínculo Cloud ativo (ex.: desativar, desvincular conta,
         # trocar conta PSN ou trocar agente) não pode contornar suspensão Cloud ativa.
+        # Só consulta ps5_cloud_bindings quando o console é PS5 e já possui referência Cloud salva.
         must_check_suspension = False
         with tx() as conn:
-            if ps5_cloud._table_exists(conn):
+            c = one(conn, 'select c.*, p.code platform_code from consoles c join platforms p on p.id=c.platform_id where c.id=%s', (cid,))
+            cfg = one(conn, 'select * from console_connection_configs where console_id=%s', (cid,))
+            has_binding_ref = bool(
+                c and c.get('platform_code') == 'PS5'
+                and ((cfg or {}).get('ps5_cloud_binding_id') or c.get('owner_ps5_cloud_binding_id'))
+            )
+            if has_binding_ref and ps5_cloud._table_exists(conn):
                 existing = one(
                     conn,
                     'select psn_account_id from ps5_cloud_bindings where console_id=%s and invalidated_at is null limit 1',
                     (cid,),
                 )
                 if existing:
-                    cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
                     effective_psn = (
                         body.psn_account_id
                         if body.method == 'remote_play_native' and body.network_route in ('internet_psn', 'lan')
