@@ -25,6 +25,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from . import VERSION, discovery
+from .cloud_binding import (
+    LegacyBindingError,
+    PS5_CLOUD_CAPABILITY,
+    legacy_entries,
+    remove_legacy_entry,
+    validate_cloud_binding,
+)
 from .config import AgentConfig
 from .gamepad import GamepadUnavailable
 from .links import ChiakiLink, DirectLink, PsnLink
@@ -254,12 +261,48 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     @app.get('/')
     def root():
         # Sem dados sensíveis: só para conferir no navegador que o agente está de pé.
-        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'linked_game_recognition_v1']
+        capabilities = [CAPABILITY, PS5_PSN_CAPABILITY, PS5_CLOUD_CAPABILITY, LEASE_CAPABILITY, 'diagnostic_cleanup_v1', 'idle_cleanup_v1', 'preparation_cleanup_v1', 'cloud_suspension_v1', 'media_readiness_v1', 'linked_game_recognition_v1']
         if cfg.screen_guard_enabled:
             capabilities.append('screen_guard')
         if cfg.console_error_guard_enabled:
             capabilities.append('console_error_guard')
         return {'service': 'LocaPlay ConsoleAgent', 'version': VERSION, 'capabilities': capabilities}
+
+    @app.get('/v1/cloud-bindings/legacy')
+    async def list_legacy_cloud_bindings(request: Request):
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        entries = await run_in_threadpool(legacy_entries, cfg)
+        return {'ok': True, 'entries': entries}
+
+    @app.post('/v1/cloud-bindings/legacy/remove')
+    async def remove_legacy_cloud_binding(request: Request):
+        if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
+            return _error(401, 'unauthorized', 'Credencial inválida.')
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError()
+            key = body.get('key')
+            confirm_key = body.get('confirm_key')
+            if not isinstance(key, str) or not isinstance(confirm_key, str):
+                raise ValueError()
+        except (ValueError, TypeError):
+            return _error(422, 'invalid_request', 'Informe a chave e a confirmação exata para remover.')
+        active_keys: set[str] = set()
+        with runtime_lock:
+            for alias, runtime in list(runtimes.items()):
+                job = runtime.job
+                busy = bool(runtime.session_id or (job and (job.is_protected() or job.state == 'running')))
+                if busy:
+                    active_keys.add(alias)
+                    target = getattr(runtime, '_target', None)
+                    if target and getattr(target, 'identifier', ''):
+                        active_keys.add(target.identifier)
+        try:
+            return await run_in_threadpool(remove_legacy_entry, cfg, key, confirm_key, active_keys=active_keys)
+        except LegacyBindingError as exc:
+            return _error(exc.status, exc.code, exc.message)
 
     @app.post('/v1/cloud-suspensions/{console_id}/{action}')
     async def cloud_suspension(console_id: str, action: str, request: Request):
@@ -272,15 +315,23 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         try:
             body = await request.json()
             target = body.get('target') or {}
+            if not isinstance(target, dict):
+                raise ValueError()
             ident = target.get('console_identifier') or ''
             if not isinstance(ident, str):
                 raise ValueError()
-            entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
-            duid = entry.get('ps5_cloud_duid')
-            if not duid or (action == 'release' and not isinstance(body.get('expected'), dict)):
+            if target.get('ps5_cloud_binding') is not None:
+                duid, _ = validate_cloud_binding(console_id, target)
+            else:
+                entry = cfg.consoles.get(ident.strip()) or cfg.consoles.get(console_id) or {}
+                duid = entry.get('ps5_cloud_duid')
+            if action == 'release' and not isinstance(body.get('expected'), dict):
                 raise ValueError()
         except (ValueError, TypeError, AttributeError):
             return _error(422, 'invalid_target', 'Console sem vínculo cloud local válido.')
+        if not duid:
+            log.info('ps5_cloud_suspensao_sem_vinculo console_id=%s', console_id)
+            return _error(422, 'cloud_binding_missing', 'Console PS5 sem vínculo Cloud configurado.')
         try:
             data = await run_in_threadpool(suspension, duid,
                 **({'expected': body['expected'], 'request_id': body.get('request_id')} if action == 'release' else {}))
@@ -342,6 +393,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                         return _error(422, 'ps5_association_required', 'Destino PS5 PSN sem associação backend válida.')
             if action in ('discover', 'pair', 'connect', 'console/prepare') and not target.get('psn_account_id'):
                 return _error(422, 'psn_account_required', 'Vincule uma conta PSN ao PS4 antes de conectar.')
+        if target.get('ps5_cloud_binding') is not None:
+            try:
+                validate_cloud_binding(console_id, target)
+            except ValueError:
+                return _error(422, 'ps5_cloud_binding_invalid', 'Vínculo Cloud PS5 inválido ou divergente.')
         if action == 'stream/webrtc':
             return await _webrtc(console_id, sid, body.get('offer') or {}, body)
         # As ações podem esperar (capturas de tela, preparação): fora do laço assíncrono do servidor.

@@ -62,6 +62,7 @@ class Target:
     profile_version: int = 0
     profile_name_unique: bool = False
     ps5_cloud_duid: str = field(default='', repr=False)
+    ps5_cloud_binding_revision: tuple = field(default=(), repr=False)
     psn_device_uid: str = field(default='', repr=False)
     ps5_psn_authorized: bool = field(default=False, repr=False)
     psn_expected_account: str = field(default='', repr=False)
@@ -135,12 +136,22 @@ def target_from(cfg: AgentConfig, console_id: str, body: dict) -> Target:
         bitrate = int(t.get('bitrate_kbps') or settings.get('bitrate_kbps') or 0)
     except (TypeError, ValueError):
         bitrate = 0
+    cloud_duid = str(entry.get('ps5_cloud_duid') or '')
+    cloud_binding_revision = ()
+    if t.get('ps5_cloud_binding') is not None:
+        from .cloud_binding import validate_cloud_binding
+        bound_duid, cloud_binding_revision = validate_cloud_binding(console_id, t)
+        if cloud_duid and cloud_duid != bound_duid:
+            log.warning('ps5_cloud_conflito_legado console_id=%s acao=usando_vinculo_central', console_id)
+        cloud_duid = bound_duid
+    elif cloud_duid and platform == 'PS5':
+        log.info('ps5_cloud_origem=legado_config_json console_id=%s', console_id)
     return Target(console_id=console_id, route=route, host=(host or '').strip() or None,
                   ps5_lifecycle_enabled=t.get('ps5_lifecycle_enabled') is True,
                   psn_device_uid=native_duid or str(t.get('psn_device_uid') or ''),
                   ps5_psn_authorized=bool(native_duid),
                   psn_expected_account=canonical_account, ps5_association_revision=association_revision,
-                  ps5_cloud_duid=str(entry.get('ps5_cloud_duid') or ''),
+                  ps5_cloud_duid=cloud_duid, ps5_cloud_binding_revision=cloud_binding_revision,
                   expected_profile_name=str(t.get('expected_profile_name') or ''),
                   profile_version=t.get('profile_version', 0),
                   profile_name_unique=t.get('profile_name_unique') is True,
@@ -429,6 +440,8 @@ class ConsoleRuntime:
         from .standard_flow import _app_read
         log.info('event=exit_reopen.start session=%s attempt=%s', sid, attempt)
         try:
+            if not t.ps5_cloud_duid:
+                log.warning('ps5_cloud_sem_vinculo console_id=%s acao=exit_reopen sessao=%s', t.console_id, sid)
             app = AppPresence(t.psn_account_id)
 
             def authorized():
@@ -1433,6 +1446,9 @@ class ConsoleRuntime:
         except CloudLaunchError as error:
             self._cloud_failure(j, error)
         j.data['ps5_readiness'] = self.ps5_launch_readiness(t)
+        if not t.ps5_cloud_duid:
+            log.warning('ps5_cloud_sem_vinculo console_id=%s acao=prepare fallback=navegacao_tela', t.console_id)
+            j.data['cloud_binding_missing'] = True
         if self.cfg.screen_guard_enabled:
             # Sem prova PS5 dentro do jogo: não substituir cloud por navegação
             # protegida apenas pelo OCR PS4, nem desligar a guarda para prosseguir.
@@ -1754,6 +1770,8 @@ class ConsoleRuntime:
             if hasattr(self.link, 'check_connection'):
                 self.link.check_connection()
             j.data = {'seen': e.seen}
+            if cloud_enabled and not t.ps5_cloud_duid:
+                j.data['cloud_binding_missing'] = True
             if app_enabled:
                 j.data.update(confirmation_source=getattr(e, 'confirmation_source', ''),
                               fallback_reason=getattr(e, 'fallback_reason', ''))
@@ -1777,6 +1795,8 @@ class ConsoleRuntime:
             j.data.update(confirmation_source=r.confirmation_source, fallback_reason=r.fallback_reason)
         if cloud_enabled:
             j.data['ps5_readiness'] = self.ps5_launch_readiness(t)
+            if not t.ps5_cloud_duid:
+                j.data['cloud_binding_missing'] = True
         if game.get('detect'):
             j.step = f'"{title}": tirando o print do jogo para a aprovação'
             self._sleep(8)                      # o jogo sai da tela preta de carregamento

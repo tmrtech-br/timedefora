@@ -76,6 +76,7 @@ class AgentConfig:
     ps5_cloud_observation_seconds: float = 60.0
     ps5_cloud_inconclusive_seconds: float = 600.0
     extra: dict = field(default_factory=dict)
+    config_path: str | None = field(default=None, repr=False)
 
     @property
     def chiaki_found(self) -> bool:
@@ -94,9 +95,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
                or str(raw.get(k)).startswith('COLE_')]
     if missing:
         raise ConfigError('Preencha em config.json: ' + ', '.join(missing) + ' (tokens em Painel → Agentes e dispositivos → Rotacionar tokens).')
-    known = {f for f in AgentConfig.__dataclass_fields__ if f != 'extra'}
+    known = {f for f in AgentConfig.__dataclass_fields__ if f not in ('extra', 'config_path')}
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
+    cfg.config_path = str(p.resolve())
     cfg.api_url = cfg.api_url.rstrip('/')
     if type(cfg.exit_reopen_enabled) is not bool:
         raise ConfigError('exit_reopen_enabled deve ser booleano.')

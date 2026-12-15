@@ -19,6 +19,7 @@ import OwnerGames, { OwnerPrice, type GameWindow } from './OwnerGames';
 import OwnerHours from './OwnerHours';
 import { DraftFieldsContext, useDraftValue, type RegistrationDraft } from './registrationDraft';
 import { OWNER_RENTAL_ONLY_NOTICE, type OwnerConsole, type PsnAccount } from './shared';
+import { CLOUD_STATUS_LABEL } from '@/lib/ps5Cloud';
 
 const STEPS = [
   { title: 'Dados do console', icon: Gamepad2 },
@@ -75,6 +76,13 @@ export function RegistrationSummary({ console: c, accounts }: { console: OwnerCo
       </dl> : <p className="owner-summary-note">Conexão não configurada</p>}
       {usesPsn && <div className={`owner-summary-chip${account?.status === 'linked' ? ' ok' : ''}`}>
         {account ? `${account.label} · ${account.status === 'linked' ? 'PSN conectada' : 'Login PSN pendente'}` : 'Conta PSN não vinculada'}</div>}
+      {c.platform_code === 'PS5' && (
+        <div className={`owner-summary-chip${c.cloud_binding?.status === 'active' ? ' ok' : ''}`}>
+          {c.cloud_binding?.display_name
+            ? `${CLOUD_STATUS_LABEL[c.cloud_binding.status]} · ${c.cloud_binding.display_name}`
+            : (c.cloud_binding ? CLOUD_STATUS_LABEL[c.cloud_binding.status] : 'Sem vínculo Cloud')}
+        </div>
+      )}
     </section>
     <section style={{ '--i': 2 } as React.CSSProperties}>
       <header><span><CircleDollarSign size={18} aria-hidden /></span><h3>Jogos e preço</h3>{!!games.data?.assignments?.length && reviewed && <Check size={16} className="ok" aria-label="Configurado" />}</header>

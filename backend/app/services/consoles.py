@@ -34,6 +34,8 @@ def console_ref(conn, console_id) -> ConsoleRef:
     if row:
         ref.settings['central_exclusion_context'] = [str(row[k]) for k in
             ('physical_device_id', 'agent_id', 'version', 'method', 'network_route', 'psn_account_id')]
+        if row.get('ps5_cloud_binding_id'):
+            ref.settings['has_ps5_cloud_binding'] = True
     generation = (flags.get('_operational_active_leases') or {}).get(ref.console_id)
     if type(generation) is int:
         ref.settings['central_exclusion_generation'] = generation

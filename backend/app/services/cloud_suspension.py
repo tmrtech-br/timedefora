@@ -35,6 +35,8 @@ def status(cid):
     try:
         result = _command(ref, 'status')
     except AppError as exc:
+        if exc.code == 'cloud_binding_missing':
+            return {'active': False, 'blocked_until': None, 'cloud_binding_missing': True}
         if exc.code in ('not_configured', 'unsupported_platform'):
             return {'active': False, 'blocked_until': None}
         raise

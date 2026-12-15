@@ -163,6 +163,13 @@ def test_migration_preserves_existing_overlaps(world):
         conn.execute('drop table public.spectator_grants, public.spectator_attempts, public.spectator_revocations')
         # A 084 referencia a seleção da 075; remova a dependência antes dela.
         conn.execute('drop table public.psapp_inventory_snapshots')
+        # Dependências aditivas da 105 também não existiam no snapshot 061.
+        for function in ['ps5_cloud_guard_binding()', 'ps5_cloud_clear_references()',
+                         'ps5_cloud_validate_reference()', 'ps5_cloud_invalidate_context()']:
+            conn.execute('drop function public.' + function + ' cascade')
+        conn.execute('alter table consoles drop column owner_ps5_cloud_binding_id')
+        conn.execute('alter table console_connection_configs drop column ps5_cloud_binding_id')
+        conn.execute('drop table public.ps5_cloud_bindings')
         # Dependências aditivas da 075 também não existiam no snapshot 061.
         for function in ['ps5_guard_selection()', 'ps5_clear_selection_references()',
                          'ps5_validate_selection_reference()', 'ps5_invalidate_context()']:

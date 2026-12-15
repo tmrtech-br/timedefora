@@ -1,5 +1,7 @@
 'use client';
 import NativeConnection, { nativePayload, useNativeSelection } from '@/components/NativeConnection';
+import Ps5CloudBinding from '@/components/Ps5CloudBinding';
+import type { CloudBindingSummary } from '@/lib/ps5Cloud';
 import { useFeatures } from '@/lib/features';
 import { useEffect, useMemo } from 'react';
 import { CheckCircle2, Wifi } from 'lucide-react';
@@ -93,7 +95,7 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
   console: OwnerConsole; onSaved: () => void; wizard?: boolean; onGoToTest?: () => void;
 }) {
   const enabled = useFeatures()?.ps5_psn_enabled === true;
-  const data = useApi<{ current: (Omit<Partial<Settings>, 'method'> & { method: string }) | null; pending: Settings | null }>(`/owner/consoles/${c.id}/connection-settings`);
+  const data = useApi<{ current: (Omit<Partial<Settings>, 'method'> & { method: string }) | null; pending: Settings | null; cloud_binding?: CloudBindingSummary }>(`/owner/consoles/${c.id}/connection-settings`);
   const [stored, setS, cached] = useDraftValue<Settings>('connection', DEFAULT);
   const s = { ...DEFAULT, ...stored };
   const { run, msg, busy } = useAction();
@@ -159,5 +161,19 @@ export default function OwnerConnection({ console: c, onSaved, wizard = false, o
       }
       data.reload(); onSaved();
     }, 'Configuração de conexão salva.')}>{wizard ? 'Salvar e continuar' : 'Salvar conexão e transmissão'}</button></div>
+    {c.platform_code === 'PS5' && (
+      <Ps5CloudBinding
+        consoleId={c.id}
+        scope="owner"
+        accountId={accountId}
+        agentId={c.agent_id}
+        summary={data.data?.cloud_binding ?? c.cloud_binding}
+        disabled={locked || busy}
+        onChanged={() => {
+          data.reload();
+          onSaved();
+        }}
+      />
+    )}
   </div>;
 }

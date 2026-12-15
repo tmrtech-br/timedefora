@@ -256,6 +256,9 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
                 schedule_refresh(conn, body.psn_account_id, cid)
         if owner_user_id is not None and approved_proposal is not None:
             conn.execute("update consoles set owner_pending = owner_pending - 'connection' where id=%s", (cid,))
+        if c.get('owner_ps5_cloud_binding_id'):
+            from . import ps5_cloud
+            ps5_cloud.apply_approved_cloud_binding(conn, cid)
         conn.execute("update consoles set is_published=false, status=%s where id=%s",
                      ('unconfigured' if body.method == 'unconfigured' else 'offline', cid))
     release_connection(previous)
