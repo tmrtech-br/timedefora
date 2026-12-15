@@ -1093,6 +1093,8 @@ def delete_console(console_id: UUID, body: DeleteIn, p: Principal = Depends(enro
         n = timeutil.now()
         previous = console_ref(conn, console_id)
         conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (n, console_id))
+        from ..services import spectator_consoles
+        spectator_consoles.prune_deleted(conn)
         conn.execute("""update console_game_assignments set status='archived' where console_id=%s
                         and status in ('active','pending_review') and ends_at > %s""", (console_id, n))
         # Libera a conta PSN e os dispositivos: senão a conta seguia "presa" ao console excluído.

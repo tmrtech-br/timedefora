@@ -9,7 +9,8 @@ from conftest import at, login, make_user, pay, reserve
 import pytest
 
 
-def test_card347_console_lifecycle_prunes_permission_and_prompts_for_new_identity(world):
+@pytest.mark.parametrize('deleted_by', ['admin', 'owner'])
+def test_card347_console_lifecycle_prunes_permission_and_prompts_for_new_identity(world, deleted_by):
     from conftest import admin_api
     api, _ = admin_api('card347_superadmin')
     body = {'code': 'PS5-CARD347', 'name': 'Console espectador', 'platform_code': 'PS5'}
@@ -20,7 +21,14 @@ def test_card347_console_lifecycle_prunes_permission_and_prompts_for_new_identit
                     json={'value': [old], 'reason': 'Card 347: liberar console de teste'})
     assert saved.status_code == 200, saved.text
     assert api.get(f'/admin/consoles/{old}').json()['spectator_warning'] is None
-    deleted = api.request('DELETE', f'/admin/consoles/{old}', json={'reason': 'Card 347: recriar cadastro'})
+    deleting_api = api
+    if deleted_by == 'owner':
+        from test_owner import _owner
+        deleting_api, owner = _owner('card347_owner')
+        with tx() as conn:
+            conn.execute('update consoles set owner_user_id=%s where id=%s', (owner['id'],old))
+    deleted = deleting_api.delete(f'/{deleted_by}/consoles/{old}',
+                                  json={'reason': 'Card 347: recriar cadastro'})
     assert deleted.status_code == 200, deleted.text
     assert api.get('/admin/settings').json()['values']['spectator_console_ids'] == []
     recreated = api.post('/admin/consoles', json=body)

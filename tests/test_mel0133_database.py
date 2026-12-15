@@ -145,6 +145,33 @@ class Database(unittest.TestCase):
                 self.assertEqual(spectator_transport.renew(self.viewer,self.queue,token),{'ok':True})
                 clock[0] += .7
 
+    def test_card347_denial_diagnostics_expiry_scope_and_session_window(self):
+        with self.connect() as c:
+            token, grant = authority.issue(c,self.viewer,self.queue)
+            self.assertEqual(authority.denial_reason(c,self.player,self.queue,token),'grant_ausente')
+            # contract_starts_at changes do not trigger grant revocation; the
+            # live window must independently deny, and be observable as such.
+            c.execute("update game_sessions set contract_starts_at=clock_timestamp()+interval '1 minute' where id=%s", (self.session,))
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            self.assertEqual(authority.denial_reason(c,self.viewer,self.queue,token),'janela_sessao')
+            c.execute("update spectator_grants set created_at=clock_timestamp()-interval '10 seconds',expires_at=clock_timestamp()-interval '1 second' where id=%s", (grant['id'],))
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            self.assertEqual(authority.denial_reason(c,self.viewer,self.queue,token),'grant_expirado')
+
+    def test_card347_denial_diagnostics_current_unguarded_consent(self):
+        with self.connect() as c:
+            c.execute("insert into global_settings values ('spectator_requires_screen_guard','false')")
+            c.execute("update global_settings set value='false' where key='screen_guard_enabled'")
+            c.execute('''insert into audit_logs(source,action,table_name,record_id,actor_user_id,details)
+                values('app','spectator.preference','reservations',%s,%s,
+                    '{"allowed":true,"consent_version":"2:unguarded"}'::jsonb)''', (str(self.playing),self.player))
+            token, _ = authority.issue(c,self.viewer,self.queue)
+            c.execute('''insert into audit_logs(source,action,table_name,record_id,actor_user_id,details)
+                values('app','spectator.preference','reservations',%s,%s,
+                    '{"allowed":false,"consent_version":"2:unguarded"}'::jsonb)''', (str(self.playing),self.player))
+            with self.assertRaises(Denied): authority.validate(c,self.viewer,self.queue,token)
+            self.assertEqual(authority.denial_reason(c,self.viewer,self.queue,token),'consentimento_ausente')
+
     def test_card347_deleted_consoles_pruned_and_recreation_needs_permission(self):
         from psycopg.types.json import Jsonb
         from app.services import spectator_consoles

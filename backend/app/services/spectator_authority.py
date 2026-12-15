@@ -143,6 +143,48 @@ def validate(conn, user_id, reservation_id, token):
     return grant
 
 
+def denial_reason(conn, user_id, reservation_id, token):
+    """Best-effort observation after denial; never grants or changes authority.
+
+    A concurrent state change may affect this later snapshot. Only fixed reason
+    codes leave this function, never the token, identifiers or database content.
+    """
+    if not isinstance(token, str) or not 32 <= len(token) <= 128:
+        return 'token_invalido'
+    row = conn.execute('''with matching_grant as (
+        select * from spectator_grants where token_hash=%s and user_id=%s and reservation_id=%s),
+        config as (select coalesce(jsonb_object_agg(key,value),'{}'::jsonb) cfg from global_settings
+            where key='spectator_requires_screen_guard')
+        select case
+          when g.id is null then 'grant_ausente'
+          when g.revoked_at is not null then 'grant_revogado'
+          when g.expires_at<=clock_timestamp() then 'grant_expirado'
+          when r.status<>'confirmed' or r.mode<>'queue' or r.starts_at<=clock_timestamp()
+            or r.ends_at<=clock_timestamp() then 'janela_reserva'
+          when s.id is null or s.status<>'active' or s.contract_starts_at>clock_timestamp()
+            or s.contract_ends_at<=clock_timestamp() then 'janela_sessao'
+          when s.console_id<>g.console_id or s.console_video_generation<>g.media_generation
+            then 'vinculo_sessao'
+          when (s.spectator_broadcast_allowed and playing.spectator_broadcast_allowed) is not true
+            then 'consentimento_revogado'
+          when cfg->'spectator_requires_screen_guard'='false'::jsonb and
+            (select a.details->'allowed'='true'::jsonb and a.details->>'consent_version'='2:unguarded'
+             from audit_logs a where a.source='app' and a.action='spectator.preference'
+               and a.table_name='reservations' and a.record_id=s.reservation_id::text
+               and a.actor_user_id=s.user_id order by a.id desc limit 1) is not true
+            then 'consentimento_ausente'
+          else 'elegibilidade_ou_configuracao' end reason
+        from (values(1)) seed(n) left join matching_grant g on true
+        left join reservations r on r.id=g.reservation_id
+        left join game_sessions s on s.id=g.session_id
+        left join reservations playing on playing.id=s.reservation_id cross join config''',
+        (sha256(token.encode()).hexdigest(),user_id,reservation_id)).fetchone()
+    reason = row.get('reason') if row else None
+    allowed = {'grant_ausente','grant_revogado','grant_expirado','janela_reserva','janela_sessao',
+               'vinculo_sessao','consentimento_revogado','consentimento_ausente','elegibilidade_ou_configuracao'}
+    return reason if reason in allowed else 'diagnostico_indisponivel'
+
+
 def revoke(conn, user_id, reservation_id, attempt_id=None):
     if attempt_id is not None:
         conn.execute('''insert into spectator_attempts(id,user_id,reservation_id,cancelled) values(%s,%s,%s,true)

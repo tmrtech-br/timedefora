@@ -34,3 +34,12 @@ Ambiente isolado `.venv`, `PYTHONPATH=backend;agent`; banco apontado apenas para
 ## Pendências e limites
 
 CI PostgreSQL/integração e revisão independente/humana precisam aprovar o commit do PR. A tentativa histórica continua sem diagnóstico conclusivo; os novos eventos permitem distinguir a próxima negativa. Validação com console físico depende de autorização expressa do owner e não foi realizada. Não houve escrita em produção, deploy, migração aplicada ou alteração das opções de proteção definidas pelo owner. O limite existente de 60 segundos do grant foi preservado. Nenhuma etiqueta, merge ou alteração da migração 105/gate foi feita.
+
+## Ajustes após revisão independente
+
+- A busca nos routers, serviços e migrations identificou somente dois caminhos que excluem consoles: `admin.delete_console` e `owner.delete_console`. Ambos agora chamam `prune_deleted` após a exclusão lógica e antes do commit; o teste HTTP foi parametrizado para executar cada caminho. A anonimização de cadastro no serviço de exclusão de usuário não exclui/arquiva o console e não foi alterada.
+- A regressão unitária do caminho owner falhou antes da correção (nenhuma poda antes do commit) e passou depois, também verificando que a comunicação de liberação do agente fica após o commit.
+- A falha do primeiro CI de integração era do teste: o wrapper `Api` expõe `.delete`, não `.request`. A chamada foi corrigida para usar o helper existente, incluindo seu CSRF, sem alterar os asserts.
+- Negativas da autoridade passam a registrar códigos fixos de grant ausente/revogado/expirado, janela de reserva/sessão, vínculo de sessão e consentimento. A consulta diagnóstica só acontece após negativa, nunca autoriza nem altera estado e mantém a negativa original mesmo se falhar. O log explicita `snapshot=apos_negativa`, pois uma alteração concorrente pode afetar o estado observado. Motivos de lease expirada continuam registrados no agente.
+- Novos testes PostgreSQL verificam escopo do diagnóstico, grant expirado, janela da sessão e consentimento vigente. Testes unitários verificam que tokens, IDs e mensagens de exceção não vazam e que o caminho aprovado não executa diagnóstico adicional.
+- Validação local da revisão: `python -m pytest -q backend/unit_tests/test_card347_owner_delete.py backend/unit_tests/test_card347_authority.py backend/unit_tests/test_card325_consent.py tests/test_mel0133_transport.py` → **35 passaram, 2 subtests passaram**; `git diff --check` aprovado. Evidência do CI do commit revisado é referenciada no PR.

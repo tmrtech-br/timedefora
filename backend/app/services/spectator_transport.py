@@ -14,7 +14,12 @@ def _validate(conn, user_id, reservation_id, token, stage):
     try:
         return authority.validate(conn, user_id, reservation_id, token)
     except Denied:
-        log.warning('espectador_negado origem=autoridade etapa=%s', stage)
+        reason = 'diagnostico_indisponivel'
+        try:
+            reason = authority.denial_reason(conn, user_id, reservation_id, token)
+        except Exception:
+            pass  # Observability must never replace the original authorization denial.
+        log.warning('espectador_negado origem=autoridade etapa=%s motivo=%s snapshot=apos_negativa', stage, reason)
         raise
     finally:
         elapsed = time.monotonic() - started
