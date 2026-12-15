@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field } from '@/components/ui';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
-import { resolveCloudAutoSelection, type CloudBindingSummary, type CloudOption } from '@/lib/ps5Cloud';
+import { nextCloudSelection, type CloudSelectionEvent, type CloudBindingSummary, type CloudOption } from '@/lib/ps5Cloud';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -55,6 +55,9 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const [cloudError, setCloudError] = useState('');
   // Card #350: vínculo Cloud inferido do console Remote Play escolhido (confirmação implícita; sem 2º pedido).
   const [cloudAuto, setCloudAuto] = useState(false);
+  const [cloudManual, setCloudManual] = useState(false);
+  const cloudStateRef = useRef({ optionId: cloudOptionId, confirmed: cloudConfirmed, auto: cloudAuto, manual: cloudManual });
+  cloudStateRef.current = { optionId: cloudOptionId, confirmed: cloudConfirmed, auto: cloudAuto, manual: cloudManual };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const latestRemoteRef = useRef<Option[]>([]);
@@ -66,7 +69,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     generation.current++;
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
-    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudAuto(false); setLoading(false); setError('');
+    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
     return () => { generation.current++; };
   }, [context]);
 
@@ -74,17 +77,24 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const cloudOptions = cloudResult?.context === context ? cloudResult.options : [];
   const selectedCloudOption = cloudOptions.find((item) => item.option_id && item.option_id === cloudOptionId);
 
+  /** Aplica a transição pura (`nextCloudSelection`) à seleção Cloud, à confirmação e aos indicadores locais. */
+  function applyCloud(event: CloudSelectionEvent) {
+    if (!onSelectCloud) return;
+    // O ref evita estado velho em callbacks assíncronos (consulta Cloud que termina depois de um reset).
+    const next = nextCloudSelection(cloudStateRef.current, event);
+    cloudStateRef.current = next;
+    onSelectCloud(next.optionId);
+    if (onConfirmCloud) onConfirmCloud(next.confirmed);
+    setCloudAuto(next.auto);
+    setCloudManual(next.manual);
+  }
+
   function autoMatchCloud(remoteList: Option[], cloudList: CloudOption[], currentRemoteOptionId: string) {
     if (!onSelectCloud || !cloudList.length) return;
     const chosenRemote = remoteList.find((o) => o.option_id && o.option_id === currentRemoteOptionId);
     const selectableRemote = remoteList.filter((o) => Boolean(o.option_id) && o.remoteplay_enabled);
     const referenceName = chosenRemote?.name ?? (selectableRemote.length === 1 ? selectableRemote[0].name : null);
-    const resolved = resolveCloudAutoSelection({ remoteName: referenceName, explicitRemoteChoice: Boolean(chosenRemote), options: cloudList });
-    if (resolved) {
-      onSelectCloud(resolved.optionId);
-      if (onConfirmCloud) onConfirmCloud(resolved.confirmed);
-      setCloudAuto(resolved.auto);
-    }
+    applyCloud({ type: 'remote', remoteName: referenceName, explicit: Boolean(chosenRemote), options: cloudList });
   }
 
   function startCloudDiscovery(request: number) {
@@ -92,9 +102,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     latestCloudRef.current = [];
     setCloudResult(undefined);
     setCloudError('');
-    onSelectCloud('');
-    if (onConfirmCloud) onConfirmCloud(false);
-    setCloudAuto(false);
+    applyCloud({ type: 'reset' });
     if (!accountId || !value.agent_id) return null;
     if (cloudSummary?.psapp_ready === false) {
       setCloudError('Conclua o vínculo do PlayStation App nesta conta PSN para consultar e confirmar o PS5 Cloud.');
@@ -130,17 +138,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     onSelect(nextOptionId);
     if (onSelectCloud && cloudOptions.length) {
       const chosen = options.find((o) => o.option_id && o.option_id === nextOptionId);
-      const resolved = resolveCloudAutoSelection({ remoteName: chosen?.name, explicitRemoteChoice: Boolean(chosen), options: cloudOptions });
-      if (resolved) {
-        onSelectCloud(resolved.optionId);
-        if (onConfirmCloud) onConfirmCloud(resolved.confirmed);
-        setCloudAuto(resolved.auto);
-      } else if (cloudAuto) {
-        // O console escolhido mudou e não há correspondência inequívoca: descarta a inferência anterior.
-        onSelectCloud('');
-        if (onConfirmCloud) onConfirmCloud(false);
-        setCloudAuto(false);
-      }
+      applyCloud({ type: 'remote', remoteName: chosen?.name, explicit: Boolean(chosen), options: cloudOptions });
     }
   }
 
@@ -162,11 +160,11 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     }
   }
   return <fieldset className="stack" disabled={disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, gridColumn: '1 / -1' }}>
-    <div className="grid2"><Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); setCloudAuto(false); if (onSelectCloud) onSelectCloud(''); if (onConfirmCloud) onConfirmCloud(false); set('network_route', e.target.value); }}>
+    <div className="grid2"><Field label="Rota de rede"><select value={String(value.network_route || 'lan')} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('network_route', e.target.value); }}>
       <option value="lan">Mesma rede (LAN)</option><option value="internet_psn">Outra rede (PSN)</option>
     </select></Field>
     {accounts && <Field label={psn ? 'Conta PSN vinculada' : 'Conta PSN do console'}>
-      <select value={accountId} onChange={e => { onSelect(''); setCloudAuto(false); if (onSelectCloud) onSelectCloud(''); if (onConfirmCloud) onConfirmCloud(false); set('psn_account_id', e.target.value); }}>
+      <select value={accountId} onChange={e => { onSelect(''); applyCloud({ type: 'reset' }); set('psn_account_id', e.target.value); }}>
         <option value="">{psn ? 'Selecione uma conta' : 'Seleção automática (comportamento atual)'}</option>
         {accounts.map(a => <option key={a.id} value={a.id}>{a.label ?? 'Conta PSN vinculada'}</option>)}
       </select></Field>}</div>
@@ -222,7 +220,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
               </p>
               <div>
                 <button type="button" className="btn sm" disabled={disabled}
-                  onClick={() => { setCloudAuto(false); onSelectCloud(''); if (onConfirmCloud) onConfirmCloud(false); }}>
+                  onClick={() => applyCloud({ type: 'use_other' })}>
                   Usar outro console Cloud
                 </button>
               </div>
@@ -230,7 +228,12 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           )}
           {cloudOptions.length > 0 && !(cloudAuto && selectedCloudOption) && (
             <>
-              {!cloudOptionId && (
+              {!cloudOptionId && cloudManual && (
+                <p className="small muted" style={{ margin: 0 }}>
+                  Escolha o console Cloud correspondente ao seu PS5 e marque a confirmação para vincular ao salvar.
+                </p>
+              )}
+              {!cloudOptionId && !cloudManual && (
                 <p className="small muted" style={{ margin: 0 }}>
                   Não foi possível identificar sozinho qual console do PlayStation App corresponde ao console escolhido acima
                   (nomes diferentes ou repetidos). Escolha abaixo e confirme, ou deixe como está para não alterar o vínculo Cloud.
@@ -241,9 +244,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
                   value={cloudOptionId}
                   disabled={disabled}
                   onChange={(e) => {
-                    setCloudAuto(false);
-                    onSelectCloud(e.target.value);
-                    if (onConfirmCloud) onConfirmCloud(false);
+                    applyCloud({ type: 'manual_select', optionId: e.target.value });
                   }}
                 >
                   <option value="">Não alterar vínculo Cloud agora</option>

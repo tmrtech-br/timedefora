@@ -182,3 +182,36 @@ export function resolveCloudAutoSelection(params: {
   const explicit = params.explicitRemoteChoice === true && sameName;
   return { optionId: matched.option_id, confirmed: explicit, auto: explicit };
 }
+
+/** Estado da seleção Cloud no formulário unificado (Card #350). `manual` = usuário abriu a escolha manual. */
+export type CloudSelectionState = { optionId: string; confirmed: boolean; auto: boolean; manual: boolean };
+
+export const CLOUD_SELECTION_EMPTY: CloudSelectionState = { optionId: '', confirmed: false, auto: false, manual: false };
+
+export type CloudSelectionEvent =
+  /** Troca de console/rota/conta/nova consulta: descarta tudo. */
+  | { type: 'reset' }
+  /** Console Remote Play escolhido (ou inferido) com as opções Cloud carregadas. */
+  | { type: 'remote'; remoteName: string | null | undefined; explicit: boolean; options: CloudOption[] }
+  /** Botão "Usar outro console Cloud". */
+  | { type: 'use_other' }
+  /** Escolha manual no select Cloud (sempre exige o checkbox). */
+  | { type: 'manual_select'; optionId: string };
+
+/** Transição pura da seleção Cloud; o componente apenas aplica o resultado. */
+export function nextCloudSelection(prev: CloudSelectionState, event: CloudSelectionEvent): CloudSelectionState {
+  switch (event.type) {
+    case 'reset':
+      return CLOUD_SELECTION_EMPTY;
+    case 'use_other':
+      return { optionId: '', confirmed: false, auto: false, manual: true };
+    case 'manual_select':
+      return { optionId: event.optionId, confirmed: false, auto: false, manual: true };
+    case 'remote': {
+      const resolved = resolveCloudAutoSelection({ remoteName: event.remoteName, explicitRemoteChoice: event.explicit, options: event.options });
+      if (resolved) return { optionId: resolved.optionId, confirmed: resolved.confirmed, auto: resolved.auto, manual: false };
+      // Sem correspondência: descarta inferência anterior; escolha manual do usuário é preservada.
+      return prev.auto ? CLOUD_SELECTION_EMPTY : prev;
+    }
+  }
+}
