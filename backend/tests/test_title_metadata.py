@@ -107,3 +107,59 @@ def test_title_metadata_handles_429_and_5xx_without_leaking_credentials(monkeypa
     r503 = adm.get('/admin/games/title-metadata', params={'external_id': '124', 'source': 'igdb'})
     assert r503.status_code == 503
     assert 'SUPER_SECRET' not in r503.text
+
+
+def test_card345_title_metadata_resolves_by_code_and_returns_not_found_when_unknown(monkeypatch):
+    adm, _ = admin_api('meta_admin_code', role='admin')
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    monkeypatch.setenv('IGDB_CLIENT_ID', 'test-client-id')
+    monkeypatch.setenv('IGDB_CLIENT_SECRET', 'test-client-secret')
+
+    def fake_request(method, url, headers, data):
+        if '/BR/pt/99/PPSA04610' in url:
+            return 200, {
+                'name': 'Elden Ring',
+                'images': [{'type': 1, 'url': 'https://image.api.playstation.com/er-cover.jpg'}],
+            }, {}
+        if 'store.playstation.com' in url:
+            return 404, {}, {}
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok-code', 'expires_in': 3600}, {}
+        if 'external_games' in url:
+            return 200, [], {}
+        if 'api.igdb.com/v4/games' in url:
+            return 200, [{
+                'id': 119133,
+                'name': 'Elden Ring',
+                'slug': 'elden-ring',
+                'summary': 'RPG de ação em mundo aberto criado pela FromSoftware.',
+                'platforms': [48, 167],
+                'genres': [{'name': 'RPG'}, {'name': 'Ação'}],
+                'cover': {'image_id': 'co4jni'},
+                'artworks': [{'image_id': 'ar1er', 'width': 1920, 'height': 1080}],
+                'videos': [{'video_id': 'E3Huy2cdih0', 'name': 'Official Launch Trailer'}],
+                'age_ratings': [{'category': 6, 'rating': 32}],
+                'release_dates': [{'platform': 167, 'date': 1645747200, 'date_format': 0}],
+            }], {}
+        raise AssertionError(f'URL inesperada: {url}')
+
+    monkeypatch.setattr(catalog, '_request', fake_request)
+
+    bad = adm.get('/admin/games/title-metadata', params={'code': 'INVALID'})
+    assert bad.status_code == 422
+
+    res = adm.get('/admin/games/title-metadata', params={'code': 'ppsa04610', 'platform': 'PS5'})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body['found'] is True
+    assert body['code'] == 'PPSA04610'
+    assert body['title'] == 'Elden Ring'
+    assert body['slug'] == 'elden-ring'
+    assert body['cover_url'] == 'https://images.igdb.com/igdb/image/upload/t_cover_big/co4jni.jpg'
+    assert body['genres'] == ['RPG', 'Ação']
+    assert 'PS5' in body['platform_codes']
+
+    unknown = adm.get('/admin/games/title-metadata', params={'code': 'PPSA88888', 'platform': 'PS5'})
+    assert unknown.status_code == 200, unknown.text
+    assert unknown.json()['found'] is False
+    assert unknown.json()['code'] == 'PPSA88888'

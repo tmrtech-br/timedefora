@@ -355,6 +355,7 @@ def title_metadata(
     title: str | None = Query(None, max_length=200),
     name: str | None = Query(None, max_length=200),
     external_id: str | None = Query(None, max_length=200),
+    code: str | None = Query(None, max_length=20),
     source: str | None = Query(None, max_length=20),
     platform: str | None = Query(None, max_length=20),
     p: Principal = Depends(ADMIN),
@@ -367,27 +368,60 @@ def title_metadata(
         raise unprocessable('invalid_platform', 'Plataforma deve ser PS4 ou PS5.')
     clean_title = ' '.join((title or name or '').split())
     clean_ext = (external_id or '').strip()
-    if not clean_ext and not clean_title:
-        raise unprocessable('validation_error', 'Informe o título ou external_id do jogo.')
+    raw_code = (code or '').strip()
+    clean_code = ''
+    if raw_code:
+        from ..services.psapp_inventory import normalize_code
+        clean_code = normalize_code(raw_code)
+        if not clean_code:
+            raise unprocessable('invalid_code', 'Código de jogo PlayStation inválido.')
+    if not clean_ext and not clean_title and not clean_code:
+        raise unprocessable('validation_error', 'Informe o título, código ou external_id do jogo.')
     if clean_ext and not re.fullmatch(r'\d{1,20}', clean_ext):
         raise unprocessable('invalid_external_id', 'Identificador externo inválido para o IGDB.')
 
     security.rate_limit(f'title_metadata:{p.user_id}', limit=30, window_seconds=60)
 
+    if clean_code:
+        detected_name = None
+        if not clean_title:
+            with tx() as conn:
+                det_row = one(
+                    conn,
+                    """select title_name from game_launch_scripts
+                       where title_id=%s and detected_by is not null and detection_approved_at is not null
+                         and coalesce(title_name, '') <> ''
+                       order by updated_at desc limit 1""",
+                    (clean_code,),
+                )
+                if det_row:
+                    detected_name = str(det_row['title_name'] or '')
+
+        def _catalog_lookup(resolved_title: str, plat: str) -> str | None:
+            with tx() as conn:
+                return title_catalog.lookup_igdb_external_id(conn, resolved_title, plat)
+
+        meta = title_catalog.fetch_metadata_by_code(
+            clean_code,
+            detected_name=detected_name,
+            catalog_lookup=_catalog_lookup,
+            title_hint=clean_title or None,
+            platform=clean_plat or None,
+        )
+        if not meta:
+            return {'found': False, 'code': clean_code, 'source': 'igdb', 'title': clean_title}
+        with tx() as conn:
+            meta['slug'] = title_catalog.unique_game_slug(
+                conn,
+                meta.get('title') or meta.get('igdb_name') or clean_title,
+                fallback=clean_code.lower(),
+            )
+        return meta
+
     resolved_ext = clean_ext
     if not resolved_ext and clean_title:
         with tx() as conn:
-            row = one(
-                conn,
-                """select external_id from game_title_catalog
-                   where source='igdb' and name_folded=%s
-                   order by case when %s <> '' and %s = any(platforms) then 0
-                                 when 'PS5' = any(platforms) then 1 else 2 end, external_id
-                   limit 1""",
-                (title_catalog.fold(clean_title), clean_plat, clean_plat),
-            )
-        if row and re.fullmatch(r'\d{1,20}', str(row['external_id'])):
-            resolved_ext = str(row['external_id'])
+            resolved_ext = title_catalog.lookup_igdb_external_id(conn, clean_title, clean_plat) or ''
 
     try:
         meta = title_catalog.fetch_igdb_metadata(

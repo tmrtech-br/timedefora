@@ -9,7 +9,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.core import timeutil
-from app.core.db import insert, one, tx
+from app.core.db import all_, insert, one, tx
 from app.core.deps import load_principal
 from app.core.errors import AppError
 from app.services import psapp_inventory as service, psapp_flow as flow, psapp_link as data, ps5_selection
@@ -359,16 +359,123 @@ def test_card328_register_uninstalled_code_creates_draft_and_links(inventory_wor
     assert api.post(path, json={'code': 'PPSA99999', 'title': 'Not installed'}).status_code == 409
     assert api.post(path, json={'code': 'PPSA12345', 'title': 'Already mapped'}).status_code == 409
     assert api.post(path, json={'code': 'PPSA77777', 'title': ''}).status_code in (409, 422)
-    created = api.post(path, json={'code': 'ppsa77777', 'title': 'FIFA 27', 'cover_url': 'https://img.example/f.png'})
+    # #345: nunca salvar cadastro quase vazio (só título/slug ou sem dados mínimos completos).
+    almost_empty = api.post(path, json={'code': 'ppsa77777', 'title': 'FIFA 27'})
+    assert almost_empty.status_code == 422, almost_empty.text
+    assert almost_empty.json()['code'] == 'incomplete_game_registration'
+    created = api.post(path, json={
+        'code': 'ppsa77777',
+        'title': 'FIFA 27',
+        'slug': 'fifa-27',
+        'short_description': 'Simulador oficial de futebol de nova geração.',
+        'description': 'Partidas rápidas, ligas internacionais e modo carreira completo no PS5.',
+        'cover_url': 'https://img.example/f.png',
+        'banner_url': 'https://img.example/f-banner.png',
+        'trailer_url': 'https://www.youtube.com/watch?v=abc12345',
+        'age_rating': 'L',
+        'release_date': '2026-09-25',
+        'genres': ['Esporte', 'Simulação'],
+        'platform_codes': ['PS5'],
+        'min_minutes': 15,
+        'max_minutes': 120,
+    })
     assert created.status_code == 201, created.text
     assert created.json()['status'] == 'draft'
     with tx() as conn:
         row = one(conn, 'select title_id, detection_approved_at from game_launch_scripts where game_id=%s', (created.json()['id'],))
         assert row == {'title_id': 'PPSA77777', 'detection_approved_at': None}
+        saved = one(conn, 'select slug, short_description, description, cover_url, banner_url, age_rating from games where id=%s',
+                    (created.json()['id'],))
+        assert saved['slug'] == 'fifa-27'
+        assert saved['short_description'] == 'Simulador oficial de futebol de nova geração.'
+        assert saved['banner_url'] == 'https://img.example/f-banner.png'
+        assert saved['age_rating'] == 'L'
+        genres = all_(conn, 'select ge.name from game_genres gg join genres ge on ge.id=gg.genre_id where gg.game_id=%s order by ge.name',
+                      (created.json()['id'],))
+        assert [g['name'] for g in genres] == ['Esporte', 'Simulação']
     view = read(w)
     assert view['pending'] == []
     assert {g['title']: g['detected'] for g in view['games']}['FIFA 27'] is False
     assert _assign(api, cid, created.json()['id']).status_code == 201
+
+
+def test_card345_pending_unknown_resolves_name_and_cover_from_catalog(inventory_world, monkeypatch):
+    """#345: Jogos instalados sem cadastro resolvem nome e capa via catálogo (mockado), mantendo o código."""
+    from app.services import title_catalog
+    title_catalog.clear_metadata_cache()
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+
+    def fake_request(method, url, headers, data):
+        if '/BR/pt/99/PPSA77777' in url:
+            return 200, {
+                'name': 'Astro Bot',
+                'images': [{'type': 1, 'url': 'https://image.api.playstation.com/astro-cover.jpg'}],
+            }, {}
+        return 404, {}, {}
+
+    monkeypatch.setattr(title_catalog, '_request', fake_request)
+    w = inventory_world
+    cid = _linkable_world(w)
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA77777', 'PPSA66666']}
+    api, _ = admin_api('card345_admin')
+    resp = api.get(f"/admin/psn-accounts/{w['account']['id']}/games?console_id={cid}")
+    assert resp.status_code == 200, resp.text
+    pending = {item['code']: item for item in resp.json()['pending']}
+    assert pending['PPSA77777'] == {
+        'code': 'PPSA77777',
+        'reason': 'unknown',
+        'name': 'Astro Bot',
+        'cover_url': 'https://image.api.playstation.com/astro-cover.jpg',
+    }
+    assert pending['PPSA66666'] == {'code': 'PPSA66666', 'reason': 'unknown'}
+    # Valida limite max_length das listas no schema RegisterGameIn
+    reg_path = f"/admin/psn-accounts/{w['account']['id']}/games/register?console_id={cid}"
+    assert api.post(reg_path, json={'code': 'PPSA77777', 'title': 'Too Many', 'genres': [f'G{i}' for i in range(31)]}).status_code == 422
+    assert api.post(reg_path, json={'code': 'PPSA77777', 'title': 'Too Many', 'platform_codes': ['PS5'] * 11}).status_code == 422
+    title_catalog.clear_metadata_cache()
+
+
+def test_card345_owner_listing_does_not_perform_external_code_lookups(owner_draft_world, monkeypatch):
+    """#345: listagem do proprietário não dispara chamadas externas (usa somente cache se já aquecido)."""
+    from app.services import title_catalog
+    title_catalog.clear_metadata_cache()
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    external_calls = []
+
+    def fake_external(method, url, headers, data):
+        external_calls.append(url)
+        return 200, {'name': 'External Name', 'images': [{'type': 1, 'url': 'https://image.api.playstation.com/ext.jpg'}]}, {}
+
+    monkeypatch.setattr(title_catalog, '_request', fake_external)
+    w, api, user = owner_draft_world
+    from app.services import auth
+    import pyotp
+    p = load_principal(api.c.cookies.get('lp_session'))
+    secret = auth.mfa_setup(p.user_id, p.username)['secret']
+    auth.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
+    with tx() as conn:
+        conn.execute('set local session_replication_role = replica')
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (user['id'], w['account']['id']))
+
+    path = f"/owner/psn-accounts/{w['account']['id']}/games?console_id={w['console']['id']}"
+    cold = api.get(path)
+    assert cold.status_code == 200, cold.text
+    assert external_calls == []
+    assert cold.json()['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
+
+    # Após aquecer o cache (ex.: consulta admin), proprietário lê do cache sem nova chamada externa.
+    assert title_catalog.resolve_title_by_code('PPSA77777')['name'] == 'External Name'
+    assert len(external_calls) == 1
+    warm = api.get(path)
+    assert warm.status_code == 200, warm.text
+    assert len(external_calls) == 1
+    assert warm.json()['pending'] == [{
+        'code': 'PPSA77777',
+        'reason': 'unknown',
+        'name': 'External Name',
+        'cover_url': 'https://image.api.playstation.com/ext.jpg',
+    }]
+    title_catalog.clear_metadata_cache()
 
 
 def test_card328_expired_list_renews_once_and_paid_preparation_uses_last_success(inventory_world, freeze, caplog):
@@ -537,7 +644,14 @@ def test_card328_concurrent_registration_of_same_code_creates_one_mapping(invent
     path = f"/admin/psn-accounts/{w['account']['id']}/games/register?console_id={cid}"
     apis = [admin_api('card328_race_a')[0], admin_api('card328_race_b')[0]]
     def register(api, title):
-        return api.post(path, json={'code': 'PPSA77777', 'title': title}).status_code
+        return api.post(path, json={
+            'code': 'PPSA77777',
+            'title': title,
+            'short_description': 'Corrida competitiva em alta velocidade.',
+            'description': 'Simulador de corrida completo para teste de concorrência no cadastro.',
+            'cover_url': 'https://img.example/race.png',
+            'genres': ['Corrida'],
+        }).status_code
     with ThreadPoolExecutor(max_workers=2) as pool:
         codes = sorted(f.result(timeout=30) for f in [pool.submit(register, apis[0], 'Race One'), pool.submit(register, apis[1], 'Race Two')])
     assert codes == [201, 409]
@@ -569,7 +683,17 @@ def test_card328_register_blocks_on_code_advisory_lock(inventory_world):
     read(w, refresh=True)
     def register():
         with tx() as conn:
-            return service.register_installed_game(conn, w['p'], cid, 'PPSA77777', title='Lock Game')
+            return service.register_installed_game(
+                conn,
+                w['p'],
+                cid,
+                'PPSA77777',
+                title='Lock Game',
+                short_description='Jogo de teste para concorrência.',
+                description='Descrição completa do jogo usado no teste de trava transacional.',
+                cover_url='https://img.example/lock.png',
+                genres=['Ação'],
+            )
     pool = ThreadPoolExecutor(max_workers=1)
     with tx() as holder:
         holder.execute('select pg_advisory_xact_lock(hashtextextended(%s,0))', (f'psapp-code:{cid}:PPSA77777',))

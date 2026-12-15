@@ -1,5 +1,6 @@
 export type TitleMetadataResponse = {
   found: boolean;
+  code?: string;
   source?: string;
   external_id?: string;
   title?: string;
@@ -64,6 +65,13 @@ export const AUTOFILL_FIELD_LABELS: Record<AutofillFieldKey, string> = {
 const VALID_AGE_RATINGS = new Set(['L', '10', '12', '14', '16', '18']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const IGDB_IMAGE_PATH_RE = /^\/igdb\/image\/upload\/[A-Za-z0-9_./-]+$/;
+const STORE_IMAGE_HOSTS = new Set([
+  'image.api.playstation.com',
+  'apollo2.dl.playstation.net',
+  'store.playstation.com',
+  'gmedia.playstation.com',
+]);
+const STORE_IMAGE_PATH_RE = /^\/[A-Za-z0-9_./%+-]+$/;
 const TRAILER_HOSTS = new Set(['www.youtube.com', 'youtube.com', 'youtu.be']);
 
 export function isValidIgdbImageUrl(raw: unknown): raw is string {
@@ -80,6 +88,28 @@ export function isValidIgdbImageUrl(raw: unknown): raw is string {
       && !parsed.search
       && !parsed.hash
       && IGDB_IMAGE_PATH_RE.test(parsed.pathname)
+      && !parsed.pathname.includes('//')
+      && !parsed.pathname.split('/').includes('..');
+  } catch {
+    return false;
+  }
+}
+
+export function isValidCatalogImageUrl(raw: unknown, source?: string): raw is string {
+  if (isValidIgdbImageUrl(raw)) return true;
+  if (source !== 'sony_store' && source !== 'mixed' && source !== 'console_detection') return false;
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500 || /[\x00-\x1f\x7f\s]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:'
+      && STORE_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())
+      && !parsed.username
+      && !parsed.password
+      && !parsed.port
+      && !parsed.hash
+      && STORE_IMAGE_PATH_RE.test(parsed.pathname)
       && !parsed.pathname.includes('//')
       && !parsed.pathname.split('/').includes('..');
   } catch {
@@ -159,9 +189,9 @@ function extractSanitizedValue(
     case 'requirements':
       return sanitizeText(meta.requirements, 500);
     case 'cover_url':
-      return isValidIgdbImageUrl(meta.cover_url) ? meta.cover_url.trim() : '';
+      return isValidCatalogImageUrl(meta.cover_url, meta.source) ? meta.cover_url.trim() : '';
     case 'banner_url':
-      return isValidIgdbImageUrl(meta.banner_url) ? meta.banner_url.trim() : '';
+      return isValidCatalogImageUrl(meta.banner_url, meta.source) ? meta.banner_url.trim() : '';
     case 'trailer_url':
       return isValidTrailerUrl(meta.trailer_url) ? meta.trailer_url.trim() : '';
     case 'platform_codes':

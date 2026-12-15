@@ -7,12 +7,19 @@ import { post } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useAction } from '@/components/admin/common';
 
+export type PendingInstalledGame = {
+  code: string;
+  reason: 'unknown' | 'ambiguous' | 'unpublished' | string;
+  name?: string;
+  cover_url?: string | null;
+};
+
 export type Inventory = {
   result: 'success' | 'empty' | 'unavailable' | 'invalid' | 'incomplete' | string;
   reason?: string;
   captured_at?: string; expires_at?: string; refresh_after?: string; psn_account_id?: string;
   games: { id: string; title: string; status?: string; detected?: boolean }[];
-  pending: { code: string; reason: 'unknown' | 'ambiguous' | 'unpublished' | string; name?: string }[];
+  pending: PendingInstalledGame[];
 };
 export type Scope = 'admin' | 'owner';
 
@@ -112,13 +119,15 @@ function RegisterGame({ scope, accountId, consoleId, code, name, existing, onClo
 }
 
 /** Painel "Jogos instalados neste PS5" (admin e proprietário): lista com data/hora, expiração, sem cadastro e atualizar com espera. */
-export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [] }: {
+export default function InstalledGames({ inventory, consoleId, onRefreshed, scope = 'owner', accountId, allGames = [], onRegister }: {
   inventory: Inventory; consoleId: string; onRefreshed: () => Promise<void> | void; scope?: Scope; accountId?: string;
   allGames?: { id: string; title: string }[];
+  onRegister?: (item: PendingInstalledGame) => void;
 }) {
   const { busy, msg, run } = useAction();
   const [now, setNow] = useState(() => Date.now());
-  const [registering, setRegistering] = useState<{ code: string; name?: string } | null>(null);
+  const [registering, setRegistering] = useState<PendingInstalledGame | null>(null);
+  const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
   const after = inventory.refresh_after ? Date.parse(inventory.refresh_after) : 0;
   const expires = inventory.expires_at ? Date.parse(inventory.expires_at) : 0;
   const wait = Math.max(0, Math.ceil((after - now) / 1000));
@@ -173,8 +182,11 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
       <ul ref={listRef} role="list" aria-labelledby={headingId} tabIndex={scrollable ? 0 : undefined}
         className={scrollable ? 'small installed-pending scroll' : 'small installed-pending'}
         style={scrollable && listMaxHeight ? { maxHeight: listMaxHeight } : undefined}>{unregistered.map((p) => <li key={p.code}>
+        {p.cover_url && !brokenCovers[p.code] && <img src={p.cover_url} alt={p.name ? `Capa de ${p.name}` : `Capa de ${p.code}`}
+          className="installed-pending-cover" referrerPolicy="no-referrer"
+          onError={() => setBrokenCovers((prev) => ({ ...prev, [p.code]: true }))} />}
         <span title={p.name}>{p.name && <><strong>{p.name}</strong> · </>}<code>{p.code}</code> — {REASON[p.reason]}</span>
-        {account && !expired && <button type="button" className="btn sm" onClick={() => setRegistering(p)}>
+        {account && !expired && <button type="button" className="btn sm" onClick={() => (onRegister ? onRegister(p) : setRegistering(p))}>
           <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}
       </li>)}</ul>
     </div>}

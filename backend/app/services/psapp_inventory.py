@@ -2,6 +2,7 @@
 import logging
 import re
 import threading
+import time
 from datetime import timedelta
 
 from ..core import security
@@ -175,6 +176,108 @@ def name_unknown(conn, pending):
     return [{**item, 'name': names[item['code']]} if item['code'] in names else item for item in pending]
 
 
+ENRICH_MAX_LOOKUPS = 3
+ENRICH_TIME_BUDGET_SECONDS = 5.0
+
+
+def _apply_resolved(item, resolved, validate_cover):
+    if not isinstance(resolved, dict):
+        return item
+    needs_name = not item.get('name')
+    needs_cover = not item.get('cover_url')
+    updated = dict(item)
+    if needs_name and isinstance(resolved.get('name'), str) and resolved['name'].strip():
+        updated['name'] = resolved['name'].strip()[:120]
+    cover = validate_cover(resolved.get('cover_url'))
+    if needs_cover and cover:
+        updated['cover_url'] = cover
+    return updated
+
+
+def enrich_pending_external(
+    pending,
+    *,
+    resolver=None,
+    cache_only=False,
+    max_lookups=3,
+    time_budget_seconds=5.0,
+    clock=None,
+):
+    """Enriquece itens 'unknown' fora da transação do banco com nome e capa via catálogo externo (Sony Store / IGDB).
+
+    - Acertos de cache em memória são sempre aproveitados sem gastar orçamento.
+    - Com `cache_only=True` (ex.: listagem do proprietário), nunca faz chamadas externas.
+    - No admin (`cache_only=False`), limita tanto o número de consultas externas não cacheadas
+      (`max_lookups`) quanto o orçamento total de tempo (`time_budget_seconds`); o restante permanece
+      apenas com o código e é resolvido incrementalmente nas próximas chamadas.
+    - Preserva sempre o nome já aprovado em console (`name_unknown`); nunca falha a listagem.
+    """
+    from . import title_catalog
+    now_fn = clock or time.monotonic
+    use_default_cache = resolver is None
+    if resolver is None and not cache_only:
+        if not title_catalog.code_lookup_enabled():
+            cache_only = True
+        else:
+            resolver = title_catalog.resolve_title_by_code
+
+    deadline = now_fn() + max(0.0, float(time_budget_seconds))
+    out = []
+    lookups = 0
+    for item in pending:
+        if item.get('reason') != 'unknown':
+            out.append(item)
+            continue
+        needs_name = not item.get('name')
+        needs_cover = not item.get('cover_url')
+        if not (needs_name or needs_cover):
+            out.append(item)
+            continue
+        if use_default_cache:
+            hit, cached = title_catalog.get_cached_title_by_code(item['code'], clock=now_fn)
+            if hit:
+                out.append(_apply_resolved(item, cached, title_catalog.validate_store_image_url))
+                continue
+        if cache_only or resolver is None:
+            out.append(item)
+            continue
+        remaining = deadline - now_fn()
+        if lookups >= max_lookups or remaining <= 0:
+            out.append(item)
+            continue
+        lookups += 1
+        try:
+            if resolver is title_catalog.resolve_title_by_code:
+                resolved = resolver(item['code'], clock=now_fn, timeout=remaining)
+            else:
+                resolved = resolver(item['code'])
+        except Exception:
+            resolved = None
+        out.append(_apply_resolved(item, resolved, title_catalog.validate_store_image_url))
+    return out
+
+
+def enrich_unknown(
+    conn,
+    pending,
+    *,
+    resolver=None,
+    cache_only=False,
+    max_lookups=3,
+    time_budget_seconds=5.0,
+    clock=None,
+):
+    """Combina reconhecimento aprovado local (`name_unknown`) com enriquecimento externo (`enrich_pending_external`)."""
+    return enrich_pending_external(
+        name_unknown(conn, pending),
+        resolver=resolver,
+        cache_only=cache_only,
+        max_lookups=max_lookups,
+        time_budget_seconds=time_budget_seconds,
+        clock=clock,
+    )
+
+
 def _view(conn, context, snapshot):
     games, pending = (match_catalog(snapshot['codes'], _catalog(conn, context['console_id']))
                       if snapshot['result'] == 'success' else ([], []))
@@ -248,7 +351,10 @@ def games(p, account_id, console_id, *, refresh=False, owner_scope=False):
         result = _read(conn, account_id, console_id, refresh=refresh,
                        owner_id=p.user_id if owner_scope else None)
         _authorize(conn, p, account_id, owner_scope)
-        return result
+    if result.get('pending'):
+        # Proprietário lê apenas do cache (zero chamadas externas síncronas); admin usa orçamento limitado.
+        result['pending'] = enrich_pending_external(result['pending'], cache_only=owner_scope)
+    return result
 
 
 def _console_context(conn, console_id):
@@ -412,9 +518,48 @@ def refresh_due():
         return 0
 
 
-def register_installed_game(conn, p, console_id, code, *, game_id=None, title='', cover_url=None):
-    """Cadastra um jogo instalado sem cadastro: cria o jogo (rascunho, ou usa `game_id`) e grava o código
-    (title_id) no roteiro deste console, sem aprovação de detecção. Não há tabela nova."""
+_VALID_SLUG_RE = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
+_VALID_AGE_RATINGS = frozenset({'L', '10', '12', '14', '16', '18'})
+
+
+def _valid_http_url(url: str | None) -> bool:
+    if not isinstance(url, str):
+        return False
+    clean = url.strip()
+    return bool(clean) and len(clean) <= 500 and clean.lower().startswith(('https://', 'http://'))
+
+
+def register_installed_game(
+    conn,
+    p,
+    console_id,
+    code,
+    *,
+    game_id=None,
+    title='',
+    slug=None,
+    short_description='',
+    description='',
+    cover_url=None,
+    banner_url=None,
+    trailer_url=None,
+    trailer_licensed=False,
+    age_rating=None,
+    release_date=None,
+    requirements='',
+    min_minutes=10,
+    max_minutes=120,
+    featured_manual=False,
+    featured_rank=None,
+    image_rights_notes='',
+    stream_rights_allowed=False,
+    is_coming_soon=False,
+    platform_codes=None,
+    genres=None,
+):
+    """Cadastra um jogo instalado sem cadastro: cria o jogo completo (rascunho, ou usa `game_id`) e grava o código
+    (title_id) no roteiro deste console, sem aprovação de detecção. Recusa cadastro quase vazio."""
+    from . import title_catalog
     code = normalize_code(code)
     if code:   # serializa cadastros do mesmo código no console (sem unique no banco)
         conn.execute('select pg_advisory_xact_lock(hashtextextended(%s,0))', ('psapp-code:' + str(console_id) + ':' + code,))
@@ -429,20 +574,85 @@ def register_installed_game(conn, p, console_id, code, *, game_id=None, title=''
         raise conflict('psapp_game_not_installed', 'Este código não está instalado no PS5 selecionado.')
     if any(normalize_code(row['title_id']) == code for row in _catalog(conn, console_id)):
         raise conflict('psapp_code_mapped', 'Este código já pertence a um jogo do catálogo.')
-    platform = one(conn, 'select c.platform_id from consoles c where c.id=%s', (console_id,))
+    platform = one(conn, 'select c.platform_id, p.code platform_code from consoles c join platforms p on p.id=c.platform_id where c.id=%s', (console_id,))
     if game_id is None:
         title = (title or '').strip()
+        short_desc = (short_description or '').strip()
+        full_desc = (description or '').strip()
+        clean_cover = (cover_url or '').strip() or None
+        clean_banner = (banner_url or '').strip() or None
+        clean_trailer = (trailer_url or '').strip() or None
+        clean_req = (requirements or '').strip()
+        clean_rights = (image_rights_notes or '').strip()
+        clean_age = (age_rating or '').strip() or None
+        clean_genres = [g.strip() for g in (genres or []) if isinstance(g, str) and g.strip()][:30]
         if not 2 <= len(title) <= 120:
             raise AppError(422, 'invalid_title', 'Informe o nome do jogo (2 a 120 caracteres).')
-        if cover_url and (len(cover_url) > 500 or not cover_url.lower().startswith(('https://', 'http://'))):
-            raise AppError(422, 'invalid_media_url', 'Informe URL de capa HTTP ou HTTPS.')
-        slug = (re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:60] or 'jogo') + '-' + code.lower()
-        if one(conn, 'select 1 from games where slug=%s', (slug,)):
-            raise conflict('slug_taken', 'Já existe um jogo com este nome e código.')
-        game = one(conn, '''insert into games(slug,title,cover_url,status,created_by,updated_by)
-            values (%s,%s,%s,'draft',%s,%s) returning id,title,status''',
-            (slug, title, cover_url or None, p.user_id, p.user_id))
-        conn.execute('insert into game_platforms(game_id, platform_id) values (%s,%s)', (game['id'], platform['platform_id']))
+        missing_fields: dict[str, str] = {}
+        if len(short_desc) < 5:
+            missing_fields['short_description'] = 'Informe uma frase de destaque (mínimo 5 caracteres).'
+        if len(full_desc) < 10:
+            missing_fields['description'] = 'Informe a descrição do jogo (mínimo 10 caracteres).'
+        if not clean_cover or not _valid_http_url(clean_cover):
+            missing_fields['cover_url'] = 'Informe uma URL HTTP/HTTPS válida para a capa do jogo.'
+        if not clean_genres:
+            missing_fields['genres'] = 'Informe pelo menos um gênero do jogo.'
+        if missing_fields:
+            raise AppError(
+                422,
+                'incomplete_game_registration',
+                'Complete os dados obrigatórios do jogo antes de salvar (não é permitido salvar cadastro quase vazio).',
+                {'fields': missing_fields},
+            )
+        if clean_banner and not _valid_http_url(clean_banner):
+            raise AppError(422, 'invalid_media_url', 'Informe URL de banner HTTP ou HTTPS válida.')
+        if clean_trailer and not _valid_http_url(clean_trailer):
+            raise AppError(422, 'invalid_media_url', 'Informe URL de trailer HTTP ou HTTPS válida.')
+        if clean_age and clean_age not in _VALID_AGE_RATINGS:
+            raise AppError(422, 'validation_error', 'Classificação etária inválida.')
+        if type(min_minutes) is not int or type(max_minutes) is not int or min_minutes < 10 or max_minutes < min_minutes:
+            raise AppError(422, 'validation_error', 'A duração mínima é 10 minutos e a máxima deve ser igual ou maior que a mínima.')
+        if slug is not None and str(slug).strip():
+            clean_slug = str(slug).strip().lower()
+            if len(clean_slug) > 100 or not _VALID_SLUG_RE.fullmatch(clean_slug):
+                raise AppError(422, 'validation_error', 'Slug inválido (use letras minúsculas, números e hífen).')
+            if one(conn, 'select 1 from games where slug=%s', (clean_slug,)):
+                raise conflict('slug_taken', 'Já existe um jogo com este slug.')
+        else:
+            clean_slug = title_catalog.unique_game_slug(conn, title, fallback=code.lower())
+            if one(conn, 'select 1 from games where slug=%s', (clean_slug,)):
+                raise conflict('slug_taken', 'Já existe um jogo com este nome e código.')
+
+        requested_platforms = [str(pc).strip().upper() for pc in (platform_codes or []) if str(pc).strip()]
+        if platform['platform_code'] not in requested_platforms:
+            requested_platforms.insert(0, platform['platform_code'])
+        unique_platforms = list(dict.fromkeys(requested_platforms))
+        plat_rows = all_(conn, 'select id, code from platforms where code = any(%s)', (unique_platforms,))
+        if len(plat_rows) != len(unique_platforms):
+            raise AppError(422, 'invalid_platform', 'Plataforma inválida.')
+
+        game = one(conn, '''insert into games(
+                slug, title, short_description, description, cover_url, banner_url, trailer_url,
+                trailer_licensed, age_rating, release_date, requirements, status,
+                min_minutes, max_minutes, featured_manual, featured_rank,
+                image_rights_notes, stream_rights_allowed, is_coming_soon, created_by, updated_by)
+            values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'draft',%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            returning id, slug, title, status, cover_url''',
+            (
+                clean_slug, title, short_desc[:300], full_desc[:5000], clean_cover, clean_banner, clean_trailer,
+                bool(trailer_licensed), clean_age, release_date, clean_req[:500],
+                min_minutes, max_minutes, bool(featured_manual), featured_rank,
+                clean_rights[:500], bool(stream_rights_allowed), bool(is_coming_soon),
+                p.user_id, p.user_id,
+            ))
+        for pr in plat_rows:
+            conn.execute('insert into game_platforms(game_id, platform_id) values (%s,%s) on conflict do nothing', (game['id'], pr['id']))
+        for genre_name in dict.fromkeys(clean_genres):
+            g_slug = re.sub(r'[^a-z0-9]+', '-', genre_name.lower()).strip('-') or 'genero'
+            g_row = one(conn, 'insert into genres(slug, name) values (%s,%s) on conflict (slug) do update set name=genres.name returning id',
+                        (g_slug, genre_name))
+            conn.execute('insert into game_genres(game_id, genre_id) values (%s,%s) on conflict do nothing', (game['id'], g_row['id']))
+        game = {**game, 'platform_codes': unique_platforms, 'genres': list(dict.fromkeys(clean_genres))}
     else:
         game = one(conn, '''select g.id,g.title,g.status from games g join game_platforms gp on gp.game_id=g.id
             where g.id=%s and g.deleted_at is null and gp.platform_id=%s''', (game_id, platform['platform_id']))
