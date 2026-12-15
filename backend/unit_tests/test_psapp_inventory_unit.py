@@ -241,15 +241,16 @@ def test_card328_draft_game_cannot_be_released_to_player_but_can_be_linked():
 
 
 def test_card332_unknown_code_gets_only_the_name_detected_on_a_console():
-    """Nome só de reconhecimento feito no console (detected_by); texto digitado em cadastro não vale."""
+    """Nome só de reconhecimento feito no console e aprovado; cadastro digitado ou sem aprovação não vale."""
     import sqlite3
     db = sqlite3.connect(':memory:')
     db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
     db.executescript('''create table game_launch_scripts (title_id text, title_name text,
-        detected_by text, updated_at text);
-        insert into game_launch_scripts values ('PPSA11111','Nome antigo','u','2026-01-01'),
-            ('PPSA11111','Nome do console','u','2026-02-01'), ('PPSA22222','Digitado',null,'2026-02-01'),
-            ('PPSA33333','','u','2026-02-01');''')
+        detected_by text, updated_at text, detection_approved_at text);
+        insert into game_launch_scripts values ('PPSA11111','Nome antigo','u','2026-01-01','ok'),
+            ('PPSA11111','Nome do console','u','2026-02-01','ok'), ('PPSA22222','Digitado',null,'2026-02-01','ok'),
+            ('PPSA33333','','u','2026-02-01','ok'), ('PPSA44444','Texto sem aprovação','u','2026-02-01',null),
+            ('PPSA11111','Sobreposição sem aprovação','u','2026-03-01',null);''')
 
     class Conn:
         def execute(self, sql, params):

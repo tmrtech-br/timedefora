@@ -1539,18 +1539,18 @@ def set_owner_agent(cid: uuid.UUID, body: OwnerAgentIn, p: Principal = Depends(S
     return {'ok': True}
 
 
-def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=None):
+def _publish_console(cid: uuid.UUID, require_assignment: bool = False, *, conn=None, owner_view: bool = False):
     # O proprietário já validou os requisitos na transação que mantém a trava.
     try:
         if conn is not None:
-            return _publish_console_in_transaction(conn, cid, require_assignment)
+            return _publish_console_in_transaction(conn, cid, require_assignment, owner_view)
         with tx() as conn:
-            return _publish_console_in_transaction(conn, cid, require_assignment)
+            return _publish_console_in_transaction(conn, cid, require_assignment, owner_view)
     except psycopg.errors.CheckViolation:
         raise conflict('not_validated', 'Publicação bloqueada: valide vídeo, áudio, controle, heartbeat e conexão primeiro.')
 
 
-def _publish_console_in_transaction(conn, cid, require_assignment=False):
+def _publish_console_in_transaction(conn, cid, require_assignment=False, owner_view=False):
     console = one(conn, '''select owner_user_id, network_download_mbps, network_upload_mbps, network_tested_at
                            from consoles where id=%s and deleted_at is null for update''', (cid,))
     if not console:
@@ -1574,12 +1574,10 @@ def _publish_console_in_transaction(conn, cid, require_assignment=False):
               and a.ends_at>%s and g.deleted_at is null and g.status in ('published','draft')
             order by (g.status='published') desc, a.starts_at limit 1
         ''', (cid, timeutil.now()))
-        if window and window['game_status'] == 'published':
-            raise conflict('assignment_pending_review', 'O jogo já está vinculado. A equipe precisa aprovar o período antes da publicação.')
-        if window and window['game_status'] == 'draft':
-            raise conflict('game_pending_review', 'O jogo vinculado ainda está em revisão. Aguarde a publicação do jogo pela equipe.')
-        raise conflict('assignment_required', 'Vincule um jogo publicado a um período que ainda não terminou.')
-    game_offerings.require_publishable(conn, cid)
+        code = ('assignment_required' if not window else
+                'assignment_pending_review' if window['game_status'] == 'published' else 'game_pending_review')
+        raise conflict(code, game_offerings.publication_blocker(conn, cid, owner=owner_view))
+    game_offerings.require_publishable(conn, cid, owner=owner_view)
     current_agent = agent_capacity.for_console(conn, cid)
     cfg = one(conn, 'select agent_id from console_connection_configs where console_id=%s', (cid,))
     target = (cfg and cfg['agent_id']) or current_agent

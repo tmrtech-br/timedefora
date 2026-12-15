@@ -135,12 +135,13 @@ def _catalog(conn, console_id):
 
 def name_unknown(conn, pending):
     """A Sony entrega só o código no inventário. O nome sai do que já foi reconhecido num console com esse
-    código (`detected_by`: veio do próprio console); sem registro, fica só o código — nunca se deduz."""
+    código, e só depois de aprovado pela equipe (o texto enviado pelo cliente não é prova);
+    sem isso fica só o código — nunca se deduz."""
     codes = [item['code'] for item in pending if item['reason'] == 'unknown']
     if not codes:
         return pending
     rows = all_(conn, '''select title_id, title_name from game_launch_scripts
-        where title_id = any(%s) and detected_by is not null and title_name<>''
+        where title_id = any(%s) and detected_by is not null and detection_approved_at is not null and title_name<>''
         order by updated_at''', (codes,))
     names = {row['title_id']: row['title_name'] for row in rows}   # o mais recente prevalece
     return [{**item, 'name': names[item['code']]} if item['code'] in names else item for item in pending]

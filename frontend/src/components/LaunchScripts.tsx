@@ -636,7 +636,7 @@ export default function LaunchScripts({ base, onChange }: { base: string; onChan
           Aguarde {cooldownSeconds} s para o próximo reconhecimento</p>}
         <fieldset className="launch-games" disabled={!staff && !understood} aria-describedby={!staff && !understood ? 'launch-locked-note' : undefined}>
           <div className="stack" style={{ gap: 8 }}>
-            <p className="small muted launch-intro">O “Reconhecer todos” abre, confirma e fecha os jogos vinculados um por um. Como isso
+            <p className="small muted launch-intro">O “Reconhecer todos”{RECOGNIZE_ALL_PAUSED && ', desativado por enquanto,'} abre, confirma e fecha os jogos vinculados um por um. Como isso
               mexe no console, ele precisa estar em manutenção e sem sessão, preparo ou reserva ativa, para não atrapalhar quem
               vai jogar. As capturas ficam no agente.</p>
             <div className="row">

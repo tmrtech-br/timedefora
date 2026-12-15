@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { PackagePlus, RefreshCw } from 'lucide-react';
 import { Alert, Field, Modal } from '@/components/ui';
 import TitleCombobox from '@/components/TitleCombobox';
@@ -126,6 +126,25 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
   const expired = inventoryExpired(inventory, now);
   const { unregistered, waiting } = splitPending(inventory);
   const admin = scope === 'admin';
+  // Três itens à vista: a altura é medida porque no celular o texto quebra linha.
+  const headingId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
+  const [listMaxHeight, setListMaxHeight] = useState<number>();
+  const scrollable = unregistered.length > 3;
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !scrollable) { setListMaxHeight(undefined); return; }
+    const rows = Array.from(list.children).slice(0, 3) as HTMLElement[];
+    const measure = () => {
+      const height = Math.ceil(rows[2].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top);
+      if (height > 0) setListMaxHeight(height);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    rows.forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  }, [scrollable, inventory]);
   return <div className="stack installed-games" style={{ gap: 8 }}>
     <div className="spread"><strong>Jogos instalados neste PS5</strong>
       {account && <button type="button" className={expired ? 'btn sm primary' : 'btn sm'} disabled={busy || wait > 0}
@@ -142,9 +161,10 @@ export default function InstalledGames({ inventory, consoleId, onRefreshed, scop
       {inventory.games.map((g) => <li key={g.id}>{g.title}{admin && <span className="muted"> · {g.detected ? 'detecção aprovada' : 'aguardando detecção'}</span>}</li>)}
     </ul>}
     {unregistered.length > 0 && <div className="stack" style={{ gap: 4 }}>
-      <strong className="small">Jogos instalados sem cadastro</strong>
-      <ul className={unregistered.length > 3 ? 'small installed-pending scroll' : 'small installed-pending'}
-        {...(unregistered.length > 3 ? { tabIndex: 0, 'aria-label': 'Jogos instalados sem cadastro' } : {})}>{unregistered.map((p) => <li key={p.code}>
+      <strong className="small" id={headingId}>Jogos instalados sem cadastro</strong>
+      <ul ref={listRef} role="list" aria-labelledby={headingId} tabIndex={scrollable ? 0 : undefined}
+        className={scrollable ? 'small installed-pending scroll' : 'small installed-pending'}
+        style={scrollable && listMaxHeight ? { maxHeight: listMaxHeight } : undefined}>{unregistered.map((p) => <li key={p.code}>
         <span title={p.name}>{p.name && <><strong>{p.name}</strong> · </>}<code>{p.code}</code> — {REASON[p.reason]}</span>
         {account && !expired && <button type="button" className="btn sm" onClick={() => setRegistering(p)}>
           <PackagePlus size={14} aria-hidden /> {admin ? 'Cadastrar jogo' : 'Sugerir jogo'}</button>}

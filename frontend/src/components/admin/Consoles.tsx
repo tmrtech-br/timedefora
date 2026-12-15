@@ -34,7 +34,7 @@ function currentGames(c: { current_assignments?: { title: string }[]; current_as
 type Conn = Record<string, unknown> & { method: string; method_label?: string; connection_status: string; agent_id: string | null; psn_account_id?: string | null; validated_at: string | null;
   video_validated_at: string | null; audio_validated_at: string | null; control_validated_at: string | null; heartbeat_validated_at: string | null };
 export type AdminConsole = { id: string; code: string; name: string; platform_code: string; status: string; is_published: boolean; model: string; serial_number: string | null;
-  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[] };
+  publication_games?: { offered_count: number; excluded_games: { game_id: string; title: string }[]; blocker?: string };
   owner_user_id?: string | null; owner_onboarding_agent_id?: string | null; owner_requested_psn_account_id?: string | null;
   location: string; description: string; connection: Conn; tests: { test_type: string; result: string; simulated: boolean; message: string; run_at: string }[];
   last_health: Record<string, unknown> | null; current_assignment: { title: string; ends_at: string } | null; current_assignments?: { title: string; ends_at: string }[]; active_session: { id: string } | null;
@@ -635,8 +635,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
 
       <ConsoleSection group={group} title="Detectar jogo no console" summary="Código do jogo e print do reconhecimento">
         <p className="small muted launch-intro">
-          {c.platform_code === 'PS5' && 'Comece pelo Vínculo de jogos, porque só os jogos vinculados aparecem aqui. '}
-          Depois reconheça cada jogo abaixo: o sistema o abre pelo menu do console, e o próprio console confirma o código dele
+          {c.platform_code === 'PS5' ? 'Comece pelo Vínculo de jogos, porque só os jogos vinculados aparecem aqui. Depois reconheça' : 'Reconheça'} cada jogo abaixo: o sistema o abre pelo menu do console, e o próprio console confirma o código dele
           (pela presença na PSN ou pela rede local), para que o jogador não receba o jogo errado. O que a equipe salva já fica
           aprovado; o que o proprietário envia precisa ser conferido pelo print da tela e aprovado. Por fim, libere o console,
           lembrando que jogo sem reconhecimento aprovado continua indisponível para o jogador.</p>
@@ -670,7 +669,9 @@ export function ConsoleEditor({ c, onChange, onDelete, onboarding = false, publi
       </ConsoleSection>}
         {publication && <ConsoleSection group={group} title="Publicação" summary={c.is_published ? 'Publicado' : 'Não publicado'}>
           <p className="small muted" style={{ margin: 0 }}>Publicar exige conexão validada e pelo menos um jogo com reconhecimento aprovado neste console. Simulados são dispensados do reconhecimento.</p>
-          {!!c.publication_games?.excluded_games.length && <p className="small muted" style={{ margin: 0 }}>
+          {!c.is_published && c.publication_games?.blocker
+            ? <Alert inline kind="warn">{c.publication_games.blocker}</Alert>
+            : !!c.publication_games?.excluded_games.length && <p className="small muted" style={{ margin: 0 }}>
             Jogos ocultos ao cliente por falta de reconhecimento aprovado: {c.publication_games.excluded_games.map((g) => g.title).join(', ')}.
             {' '}Os demais jogos podem ser publicados. Reservas existentes são mantidas.</p>}
           <div className="row">

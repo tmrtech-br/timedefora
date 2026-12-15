@@ -10,7 +10,7 @@ test('vínculo e detecção orientam a sequência sem prometer reserva imediata'
   assert.match(windows, /1\. Vincule o jogo\. 2\. Em Detectar jogo no console/);
   assert.match(windows, /Aguardando detecção: o vínculo não libera reservas/);
   // #332: a aba de detecção virou texto corrido; a sequência vincular → reconhecer → aprovar → liberar continua.
-  assert.match(source, /Vínculo de jogos, porque só os jogos vinculados[\s\S]*reconheça cada jogo[\s\S]*aprovado[\s\S]*libere o console/);
+  assert.match(source, /Vínculo de jogos, porque só os jogos vinculados[\s\S]*reconheça[\s\S]*cada jogo abaixo[\s\S]*aprovado[\s\S]*libere o console/);
   assert.match(source, /sem reconhecimento aprovado continua indisponível/);
   assert.match(windows, /inventário recente/);
 });

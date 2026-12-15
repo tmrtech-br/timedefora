@@ -72,14 +72,21 @@ def inventory_sql(console, game) -> str:
               and script.title_id=any(snap.codes)))"""
 
 
-def publication_games(conn, console_id) -> dict:
+def publication_games(conn, console_id, *, owner=False) -> dict:
     rows = conn.execute(f'''select distinct g.id game_id, g.title, {recognized_sql()} offered
         from console_game_assignments a join games g on g.id=a.game_id
         where a.console_id=%s and a.status='active' and a.ends_at>%s
           and g.status='published' and g.deleted_at is null order by g.title, g.id''',
                         (console_id, timeutil.now())).fetchall()
-    return {'offered_count': sum(bool(r['offered']) for r in rows),
-            'excluded_games': [{'game_id': str(r['game_id']), 'title': r['title']} for r in rows if not r['offered']]}
+    report = {'offered_count': sum(bool(r['offered']) for r in rows),
+              'excluded_games': [{'game_id': str(r['game_id']), 'title': r['title']} for r in rows if not r['offered']]}
+    if not report['offered_count']:
+        console = conn.execute('''select c.owner_user_id, cfg.method from consoles c
+            left join console_connection_configs cfg on cfg.console_id=c.id where c.id=%s''', (console_id,)).fetchone()
+        # Console simulado da casa publica sem jogo reconhecido: não há bloqueio a explicar.
+        if console and (console['method'] != 'simulated' or console['owner_user_id']):
+            report['blocker'] = publication_blocker(conn, console_id, owner=owner)
+    return report
 
 
 def lock_recognition(conn, console_ids) -> None:
@@ -98,7 +105,7 @@ def lock_recognition(conn, console_ids) -> None:
                     order by console_id, game_id for share''', (ids,)).fetchall()
 
 
-def require_publishable(conn, console_id) -> None:
+def require_publishable(conn, console_id, *, owner=False) -> None:
     """Chamado com o console travado, na transação que grava a publicação.
 
     Não se aplica a pagamento, preparação ou início de reservas já criadas.
@@ -108,49 +115,92 @@ def require_publishable(conn, console_id) -> None:
     if cfg and cfg['method'] == 'simulated':
         return
     if not publication_games(conn, console_id)['offered_count']:
-        raise conflict('no_recognized_games', publication_blocker(conn, console_id))
+        raise conflict('no_recognized_games', publication_blocker(conn, console_id, owner=owner))
 
 
-def publication_blocker(conn, console_id) -> str:
-    """Explica a recusa: o que falta em cada jogo vinculado a ESTE console. Não decide quem publica."""
+def psn_ready_sql(console) -> str:
+    """Só para explicar a recusa: conta PSN e seleção do PS5 em ordem (ou console que não depende delas)."""
+    return f"""(not exists (select 1 from global_settings
+                            where key='psapp_link_enabled' and value='true'::jsonb)
+        or not exists (select 1 from consoles ic join platforms ip on ip.id=ic.platform_id
+                       join console_connection_configs cfg on cfg.console_id=ic.id
+                       where ic.id={console} and ip.code='PS5' and cfg.network_route='internet_psn')
+        or exists (
+            select 1 from consoles ic
+            join console_connection_configs cfg on cfg.console_id=ic.id
+            join ps5_console_selections sel on sel.id=coalesce(ic.owner_ps5_selection_id,cfg.ps5_selection_id)
+            join psapp_links link on link.psn_account_id=sel.psn_account_id
+            join psn_accounts account on account.id=sel.psn_account_id
+            where ic.id={console} and sel.invalidated_at is null
+              and sel.console_id=ic.id and sel.physical_device_id=ic.physical_device_id
+              and sel.owner_user_id is not distinct from ic.owner_user_id
+              and account.status='linked' and account.agent_action is null
+              and account.account_id=link.confirmed_account_id
+              and link.state='active' and not link.cleanup_pending))"""
+
+
+def publication_blocker(conn, console_id, *, owner=False) -> str:
+    """Explica a recusa: o que falta nos jogos vinculados a ESTE console. Não decide quem publica.
+
+    `owner` troca os nomes das telas e o que depende da equipe.
+    """
+    cfg = conn.execute('select method from console_connection_configs where console_id=%s', (console_id,)).fetchone()
+    simulated = bool(cfg) and cfg['method'] == 'simulated'
     rows = conn.execute(f'''select g.id game_id, g.title, g.status game_status, a.status link_status,
                a.ends_at>%s in_period,
                exists (select 1 from game_launch_scripts r where r.console_id=a.console_id and r.game_id=a.game_id
                        and r.title_id is not null and r.detection_approved_at is not null) approved,
+               exists (select 1 from game_launch_scripts r where r.console_id=a.console_id and r.game_id=a.game_id
+                       and r.title_id is not null and r.detection_submitted_at is not null) submitted,
                {inventory_sql('a.console_id', 'a.game_id')} in_inventory
         from console_game_assignments a join games g on g.id=a.game_id
         where a.console_id=%s and g.deleted_at is null order by g.title, g.id''',
                         (timeutil.now(), console_id)).fetchall()
+    link_screen = '"Jogos vinculados"' if owner else '"Vínculo de jogos"'
     if not rows:
         return ('Publicação bloqueada: nenhum jogo vinculado a este console. '
-                'Vincule um jogo publicado em "Vínculo de jogos".')
+                f'Vincule um jogo publicado em {link_screen}.')
+    psn = conn.execute(f"select {psn_ready_sql('c.id')} ready from consoles c where c.id=%s", (console_id,)).fetchone()
+    psn_ready = simulated or bool(psn and psn['ready'])
     games = {}
     for row in rows:
         game = games.setdefault(str(row['game_id']), {**row, 'links': set()})
-        if row['in_period']:
+        if row['in_period'] and row['link_status'] in ('active', 'pending_review'):
             game['links'].add(row['link_status'])
+    # Vínculos antigos (jogos retirados de propósito) só entram quando não há nenhum vigente.
+    listed = [game for game in games.values() if game['links']] or list(games.values())
     steps = {
-        'link': 'vínculo cancelado ou vencido, vincule novamente em "Vínculo de jogos"',
-        'period': 'período aguardando aprovação, a equipe precisa aprovar o vínculo',
-        'draft': 'jogo em rascunho, publique no Catálogo',
-        'catalog': 'jogo fora do ar, publique novamente no Catálogo',
-        'detect': 'sem reconhecimento aprovado, detecte em "Detectar jogo no console" e peça a aprovação',
+        'link': f'vínculo cancelado ou vencido, vincule novamente em {link_screen}',
+        'period': ('período aguardando a aprovação da equipe' if owner
+                   else 'período aguardando aprovação, a equipe precisa aprovar o vínculo'),
+        'draft': ('jogo ainda em análise no catálogo, aguarde a equipe publicar' if owner
+                  else 'jogo em rascunho, publique no Catálogo'),
+        'catalog': ('jogo fora do ar no catálogo, fale com a equipe' if owner
+                    else 'jogo fora do ar, publique novamente no Catálogo'),
+        'detect': ('sem reconhecimento aprovado, reconheça em "Detectar jogo" e envie para a equipe' if owner
+                   else 'sem reconhecimento aprovado, detecte em "Detectar jogo no console" e aprove'),
+        'waiting': ('reconhecimento enviado, aguarde a aprovação da equipe' if owner
+                    else 'reconhecimento enviado, a equipe precisa aprovar em "Detectar jogo no console"'),
+        'psn': 'confira o vínculo da conta PSN e a seleção do PS5 em "Conexão e transmissão"',
         'inventory': 'não confirmado na lista recente de jogos instalados, atualize os jogos instalados e tente de novo',
     }
     missing = {key: [] for key in steps}
-    for game in games.values():
+    for game in listed:
         found = []
         if 'active' not in game['links']:
             found.append('period' if 'pending_review' in game['links'] else 'link')
         if game['game_status'] != 'published':
             found.append('draft' if game['game_status'] == 'draft' else 'catalog')
-        if not game['approved']:
-            found.append('detect')
-        elif not game['in_inventory']:
-            found.append('inventory')
+        if not simulated:
+            if not game['approved']:
+                found.append('waiting' if game['submitted'] else 'detect')
+            if not psn_ready:
+                found.append('psn')
+            elif game['approved'] and not game['in_inventory']:
+                found.append('inventory')
         for key in found:
             missing[key].append(game['title'])
     lines = [f"{steps[key]}: {', '.join(titles[:3])}{f' e mais {len(titles) - 3}' if len(titles) > 3 else ''}"
              for key, titles in missing.items() if titles]
     return ('Publicação bloqueada: nenhum jogo está pronto para o cliente neste console. '
-            f"Para resolver: {'; '.join(lines)}.")
+            f"Para liberar pelo menos um jogo: {'; '.join(lines)}.")

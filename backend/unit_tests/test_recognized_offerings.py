@@ -542,7 +542,7 @@ def test_blocked_without_approved_recognition(inventory):
     only_approved(db)
     db.execute('update game_launch_scripts set detection_approved_at=null')
     message = blocked(db, ns)
-    assert '"Detectar jogo no console" e peça a aprovação: Aprovado' in message
+    assert '"Detectar jogo no console" e aprove: Aprovado' in message
     assert 'Atualizar jogos instalados' not in message
 
 
@@ -567,9 +567,9 @@ def test_blocked_real_case_lists_each_game_with_its_own_path(inventory):
     db.execute("update games set status='draft' where id='approved'")
     db.execute("update console_game_assignments set status='cancelled' where game_id='hidden'")
     message = blocked(db, ns)
-    assert 'no Catálogo: Aprovado' in message
-    assert 'vincule novamente em "Vínculo de jogos": Oculto' in message
-    assert 'peça a aprovação: Oculto' in message
+    assert 'Para liberar pelo menos um jogo' in message and 'no Catálogo: Aprovado' in message
+    # Há vínculo vigente: o histórico cancelado não polui a mensagem.
+    assert 'Oculto' not in message
 
 
 def test_blocked_message_ignores_other_consoles_and_deleted_games(inventory):
@@ -592,3 +592,66 @@ def test_blocked_message_limits_long_name_lists(inventory):
         db.execute('insert into console_game_assignments values (%s,%s,%s,%s,%s)', (f'a{n}', 'c', f'g{n}', 'active', '2027'))
     message = blocked(db, ns)
     assert 'Jogo 0, Jogo 1, Jogo 2 e mais 2' in message and 'Jogo 3' not in message
+
+
+def test_blocked_history_is_listed_only_without_a_current_link(inventory):
+    db, ns = inventory
+    db.execute("update console_game_assignments set status='cancelled'")
+    message = blocked(db, ns)
+    assert 'vincule novamente em "Vínculo de jogos": Aprovado, Oculto' in message
+
+
+@pytest.mark.parametrize('owner,expected', [
+    (False, 'a equipe precisa aprovar em "Detectar jogo no console": Aprovado'),
+    (True, 'reconhecimento enviado, aguarde a aprovação da equipe: Aprovado'),
+])
+def test_blocked_by_recognition_waiting_approval(inventory, owner, expected):
+    db, ns = inventory
+    only_approved(db)
+    db.execute("update game_launch_scripts set detection_approved_at=null, detection_submitted_at='sent'")
+    message = ns['game_offerings'].publication_games(db, 'c', owner=owner)['blocker']
+    assert expected in message and 'sem reconhecimento' not in message
+
+
+@pytest.mark.parametrize('mutation', [
+    "update psn_accounts set status='expired'",
+    "update ps5_console_selections set invalidated_at='revoked'",
+    "update psapp_links set state='revoked'",
+])
+def test_blocked_by_psn_link_or_selection(inventory, mutation):
+    db, ns = inventory
+    ps5_inventory(db)
+    only_approved(db)
+    db.execute(mutation)
+    message = blocked(db, ns)
+    assert 'vínculo da conta PSN e a seleção do PS5 em "Conexão e transmissão": Aprovado' in message
+    assert 'atualize os jogos instalados' not in message
+
+
+def test_blocked_owner_console_refused_before_recognition_check(inventory, monkeypatch):
+    """Card #332 em console de proprietário: rascunho e vínculo cancelado são recusados antes, com o motivo."""
+    db, _ = inventory
+    ns, owner_ns = publishers(inventory)
+    policy = SimpleNamespace(require_network_test=lambda row: None)
+    monkeypatch.setitem(__import__('sys').modules, 'app.routers.owner', policy)
+    ns.update(__package__='app.routers', __name__='app.routers.admin')
+    db.execute('alter table console_game_assignments add column starts_at text')
+    db.execute("update consoles set is_published=false, owner_user_id='owner'")
+    db.execute("insert into owner_console_rates values ('c',false)")
+    db.execute("update games set status='draft' where id='approved'")
+    db.execute("update console_game_assignments set status='cancelled' where game_id='hidden'")
+    with pytest.raises(ns['AppError']) as error:
+        owner_ns['owner_publish']('c', SimpleNamespace(user_id='owner'))
+    assert error.value.code == 'game_pending_review'
+    assert 'aguarde a equipe publicar: Aprovado' in error.value.message
+    assert 'Catálogo:' not in error.value.message
+    report = ns['game_offerings'].publication_games(db, 'c', owner=True)
+    assert report['blocker'] == error.value.message
+
+
+def test_no_blocker_when_publishable_or_simulated_house_console(inventory):
+    db, ns = inventory
+    assert 'blocker' not in ns['game_offerings'].publication_games(db, 'c')
+    db.execute('delete from console_game_assignments')
+    db.execute("update console_connection_configs set method='simulated'")
+    assert 'blocker' not in ns['game_offerings'].publication_games(db, 'c')
