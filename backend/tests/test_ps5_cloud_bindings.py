@@ -43,13 +43,16 @@ def test_admin_cloud_binding_lifecycle_rename_and_context_invalidation(link_worl
     })
     api, _ = admin_api('card337_admin')
 
-    # Antes do vínculo: resumo indica missing e bloqueia publicação com psapp_link_enabled=True (D4).
+    # Antes do vínculo: resumo indica missing; simulated não exige vínculo Cloud (sem aparelho real),
+    # mas método real (remote_play_direct) bloqueia publicação com psapp_link_enabled=True (D4).
     before = api.get(f'/admin/consoles/{cid}')
     assert before.status_code == 200
     assert before.json()['cloud_binding']['status'] == 'missing'
     with tx() as conn:
         conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled',%s) "
                      "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        ps5_cloud.require_publish_cloud_binding(conn, cid)  # simulated: sem bloqueio
+        conn.execute("update console_connection_configs set method='remote_play_direct' where console_id=%s", (cid,))
         with pytest.raises(AppError) as pub_err:
             ps5_cloud.require_publish_cloud_binding(conn, cid)
         assert pub_err.value.code == 'ps5_cloud_binding_required'
@@ -201,15 +204,17 @@ def test_d6_inventory_uses_cloud_duid_not_remote_play_duid(link_world, monkeypat
         ps5_selection.persist_resolved_selection('cd' * 32, cid, aid, destination='configuration', conn=conn)
         conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled',%s) "
                      "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+    send = Mock(return_value={'result': 'success', 'codes': ['PPSA12345']})
+    monkeypatch.setattr(psapp_flow, '_send', send)
+    monkeypatch.setattr(psapp_flow, '_transport', lambda *_a: ('https://agent.invalid', 'tok'))
+    monkeypatch.setattr(psapp_inventory, 'schedule_refresh', lambda *_a, **_kw: None)
+
     api, _ = admin_api('card337_inv_admin')
     opts = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)})
     assert api.put(f'/admin/consoles/{cid}/ps5-cloud-binding', json={
         'account_id': str(aid), 'option_id': opts.json()['options'][0]['option_id'], 'confirmed': True,
     }).status_code == 200
 
-    send = Mock(return_value={'result': 'success', 'codes': ['PPSA12345']})
-    monkeypatch.setattr(psapp_flow, '_send', send)
-    monkeypatch.setattr(psapp_flow, '_transport', lambda *_a: ('https://agent.invalid', 'tok'))
     psapp_inventory.games(w['p'], aid, cid, refresh=True)
     send.assert_called_once()
     sent_payload = send.call_args.args[2]
