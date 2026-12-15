@@ -323,6 +323,45 @@ def test_card328_expired_list_renews_once_and_paid_preparation_uses_last_success
     assert 'RuntimeError' in logs and 'SECRET' not in logs and str(w['account']['id']) not in logs
 
 
+@pytest.mark.parametrize('newer_result', [None, 'unavailable', 'success'])
+def test_card326_prepare_paid_reservation_with_expired_success(inventory_world, freeze, newer_result):
+    """Preparo real em PostgreSQL: falha mais nova não apaga sucesso; sucesso vazio prevalece."""
+    from app.services import sessions
+    from conftest import at
+    w = inventory_world
+    freeze(at(2, 8))
+    with tx() as conn:
+        conn.execute("update console_connection_configs set network_route='internet_psn' where console_id=%s",
+                     (w['console']['id'],))
+    read(w)
+    freeze(timeutil.now() + timedelta(minutes=6))
+    if newer_result:
+        w['send'].return_value = {'result': newer_result, 'codes': []}
+        assert read(w)['result'] == newer_result
+    with tx() as conn:
+        n = timeutil.now()
+        reservation = insert(conn, 'reservations', {
+            'code': 'INV-' + uuid4().hex[:8], 'user_id': w['user']['id'],
+            'game_id': w['game']['id'], 'console_id': w['console']['id'],
+            'assignment_id': w['assignment']['id'], 'mode': 'scheduled', 'minutes': 10,
+            'starts_at': n, 'ends_at': n + timedelta(minutes=10),
+            'blocked_until': n + timedelta(minutes=10), 'status': 'confirmed',
+            'confirmed_at': n, 'price_cents': 100, 'discount_cents': 0, 'total_cents': 100})
+    sent = w['send'].call_count
+    with tx() as conn:
+        if newer_result == 'success':
+            with pytest.raises(AppError) as exc:
+                sessions.prepare_session(conn, reservation)
+            assert exc.value.code == 'psapp_game_not_installed'
+            assert not one(conn, 'select 1 from game_sessions where reservation_id=%s', (reservation['id'],))
+        else:
+            session = sessions.prepare_session(conn, reservation)
+            assert session['status'] == 'ready'
+            assert session['reservation_id'] == reservation['id']
+            assert one(conn, 'select status from reservations where id=%s', (reservation['id'],))['status'] == 'active'
+    assert w['send'].call_count == sent   # Sony não bloqueia a transação/trava do preparo.
+
+
 def test_card328_stale_inventory_has_age_ceiling(inventory_world, freeze):
     w = inventory_world
     cid, gid = w['console']['id'], w['game']['id']
