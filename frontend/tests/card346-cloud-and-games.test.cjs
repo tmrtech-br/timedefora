@@ -189,7 +189,7 @@ test('card 346: InstalledGames e Consoles exibem rótulo claro para jogo instala
 
   const nativeSrc = fs.readFileSync(path.join(__dirname, '../src/components/NativeConnection.tsx'), 'utf8');
   assert.match(nativeSrc, /ps5-cloud-options/);
-  assert.match(nativeSrc, /pickMatchingCloudOption/);
+  assert.match(nativeSrc, /resolveCloudAutoSelection/); // helper que encapsula pickMatchingCloudOption (card 350)
   const checkboxes = findAll(tree, () => false);
   assert.equal(checkboxes.length, 0);
 });

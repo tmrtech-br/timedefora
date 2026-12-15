@@ -185,7 +185,7 @@ export default function Ps5CloudBinding({
                 </>
               )}
               {!hasBinding && unifiedInForm && (
-                <span className="muted"> · confirme junto em &quot;Consultar consoles PS5&quot; acima</span>
+                <span className="muted"> · feito junto ao salvar: escolha o console em &quot;Consultar consoles PS5&quot; acima (não precisa vincular de novo aqui)</span>
               )}
             </span>
             <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />

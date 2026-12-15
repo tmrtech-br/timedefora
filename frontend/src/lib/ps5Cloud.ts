@@ -162,3 +162,23 @@ export function unifiedCloudFields(params: {
   if (!optionId || params.confirmed !== true) return {};
   return { ps5_cloud_option_id: optionId, ps5_cloud_confirmed: true };
 }
+
+/**
+ * Card #350: decide a seleção Cloud a partir do console Remote Play escolhido.
+ * - `confirmed`/`auto` só ficam true quando o usuário escolheu o console explicitamente e a
+ *   correspondência no PlayStation App é inequívoca (o vínculo é feito ao salvar, sem 2º pedido).
+ * - Sem escolha explícita (inferência por console único), apenas pré-seleciona; o usuário ainda confirma.
+ */
+export function resolveCloudAutoSelection(params: {
+  remoteName: string | null | undefined;
+  explicitRemoteChoice: boolean;
+  options: CloudOption[];
+}): { optionId: string; confirmed: boolean; auto: boolean } | null {
+  const matched = pickMatchingCloudOption(params.remoteName, params.options);
+  if (!matched?.option_id) return null;
+  // Confirmação implícita só com nome idêntico; fallback por aparelho/opção única exige o checkbox.
+  const sameName = (params.remoteName || '').trim().toLowerCase() === matched.name.trim().toLowerCase()
+    && Boolean((params.remoteName || '').trim());
+  const explicit = params.explicitRemoteChoice === true && sameName;
+  return { optionId: matched.option_id, confirmed: explicit, auto: explicit };
+}
