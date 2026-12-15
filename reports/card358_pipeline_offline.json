@@ -1,0 +1,830 @@
+{
+  "av": "18.1.1",
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "libraries": {
+    "libavutil": [
+      60,
+      26,
+      103
+    ],
+    "libavcodec": [
+      62,
+      28,
+      103
+    ],
+    "libavformat": [
+      62,
+      12,
+      103
+    ],
+    "libavdevice": [
+      62,
+      3,
+      103
+    ],
+    "libavfilter": [
+      11,
+      14,
+      103
+    ],
+    "libswscale": [
+      9,
+      5,
+      103
+    ],
+    "libswresample": [
+      6,
+      3,
+      103
+    ]
+  },
+  "script_sha256": "a99591d89ec2cef84be4b28d5a89e61d96969f17222b0822f4473963e7a07301",
+  "nvidia_smi": "Tue Dec 15 17:48:15 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 621.47                 KMD Version: 621.47        CUDA UMD Version: 13.5     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                  Driver-Model | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  NVIDIA GeForce GTX 1650      WDDM  |   00000000:01:00.0  On |                  N/A |\n| N/A   53C    P8              1W /   65W |     991MiB /   4096MiB |     30%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|    0   N/A  N/A            1704    C+G   ...SnippingTool\\SnippingTool.exe      N/A      |\n|    0   N/A  N/A            4680    C+G   ...t\\Edge\\Application\\msedge.exe      N/A      |\n|    0   N/A  N/A            7072    C+G   ..._cw5n1h2txyewy\\SearchHost.exe      N/A      |\n|    0   N/A  N/A            7488    C+G   ...\\Local\\Programs\\orca\\Orca.exe      N/A      |\n|    0   N/A  N/A            7772    C+G   ...5n1h2txyewy\\TextInputHost.exe      N/A      |\n|    0   N/A  N/A            8592    C+G   C:\\Windows\\explorer.exe               N/A      |\n|    0   N/A  N/A            9676    C+G   ...2txyewy\\CrossDeviceResume.exe      N/A      |\n|    0   N/A  N/A           10328    C+G   ...\\Local\\Programs\\orca\\Orca.exe      N/A      |\n|    0   N/A  N/A           11408    C+G   ...yb3d8bbwe\\WindowsTerminal.exe      N/A      |\n|    0   N/A  N/A           11684    C+G   ...xyewy\\ShellExperienceHost.exe      N/A      |\n|    0   N/A  N/A           11836    C+G   ....0.4402.55\\msedgewebview2.exe      N/A      |\n|    0   N/A  N/A           14816    C+G   ...Browser\\Application\\brave.exe      N/A      |\n|    0   N/A  N/A           15612    C+G   ...crosoft\\OneDrive\\OneDrive.exe      N/A      |\n|    0   N/A  N/A           17368    C+G   ....0.4402.55\\msedgewebview2.exe      N/A      |\n|    0   N/A  N/A           18056    C+G   ...a\\Local\\MEGAsync\\MEGAsync.exe      N/A      |\n|    0   N/A  N/A           19272    C+G   ...yb3d8bbwe\\Notepad\\Notepad.exe      N/A      |\n|    0   N/A  N/A           19876    C+G   ...Browser\\Application\\brave.exe      N/A      |\n|    0   N/A  N/A           21972    C+G   ...indows\\System32\\ShellHost.exe      N/A      |\n|    0   N/A  N/A           23972    C+G   ...ntrolPanel\\SystemSettings.exe      N/A      |\n+-----------------------------------------------------------------------------------------+\n",
+  "started": 1797367695.4755573,
+  "seconds": 5.0,
+  "initial_verdict": {
+    "pressure_level": "normal",
+    "recommended_max_workers": 4,
+    "allow_heavy_ops": true,
+    "protect_gaming_sessions": false,
+    "reasons": [
+      "recursos dentro dos limites normais"
+    ]
+  },
+  "matrix": [],
+  "cases": [],
+  "decode": [],
+  "limitations": "Synthetic, unpaced, no network, no console, no input latency",
+  "pipeline": [
+    {
+      "kind": "legacy",
+      "kbps": 4000,
+      "wall_s": 5.0135613000020385,
+      "frames": 176,
+      "fps": 35.10478669123452,
+      "dropped_latest_frame": 125,
+      "encode_p50_ms": 2.8662999902735464,
+      "encode_p95_ms": 4.1250500034948345,
+      "decode_p95_ms": 19.67270000022836,
+      "actual_kbps": 2410.5100699566765,
+      "process_cpu_core_percent": 63.88921583543215,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 3
+    },
+    {
+      "kind": "legacy",
+      "kbps": 6000,
+      "wall_s": 5.012342299989541,
+      "frames": 217,
+      "fps": 43.29313263390906,
+      "dropped_latest_frame": 84,
+      "encode_p50_ms": 3.0809000018052757,
+      "encode_p95_ms": 5.561259997193701,
+      "decode_p95_ms": 18.641399990883656,
+      "actual_kbps": 4411.818402754765,
+      "process_cpu_core_percent": 50.81207243179131,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 4
+    },
+    {
+      "kind": "legacy",
+      "kbps": 8000,
+      "wall_s": 5.019944399988162,
+      "frames": 175,
+      "fps": 34.8609438782654,
+      "dropped_latest_frame": 126,
+      "encode_p50_ms": 3.114799998002127,
+      "encode_p95_ms": 5.497509994893335,
+      "decode_p95_ms": 29.904399998486042,
+      "actual_kbps": 4647.562231975122,
+      "process_cpu_core_percent": 66.60930348168567,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 3
+    },
+    {
+      "kind": "legacy",
+      "kbps": 10000,
+      "wall_s": 5.057987200008938,
+      "frames": 206,
+      "fps": 40.72766336768032,
+      "dropped_latest_frame": 95,
+      "encode_p50_ms": 2.9759499957435764,
+      "encode_p95_ms": 5.138324999279575,
+      "decode_p95_ms": 31.046299991430715,
+      "actual_kbps": 6787.281707620639,
+      "process_cpu_core_percent": 54.06053617524315,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 4
+    },
+    {
+      "kind": "quality",
+      "kbps": 4000,
+      "wall_s": 5.0138792999932775,
+      "frames": 177,
+      "fps": 35.30200657208428,
+      "dropped_latest_frame": 124,
+      "encode_p50_ms": 3.2719000009819865,
+      "encode_p95_ms": 5.738739998196251,
+      "decode_p95_ms": 29.366799994022585,
+      "actual_kbps": 2355.592405269077,
+      "process_cpu_core_percent": 64.82006856456152,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 3
+    },
+    {
+      "kind": "quality",
+      "kbps": 6000,
+      "wall_s": 5.002189600010752,
+      "frames": 204,
+      "fps": 40.78214068486359,
+      "dropped_latest_frame": 95,
+      "encode_p50_ms": 3.318649993161671,
+      "encode_p95_ms": 4.939570002170512,
+      "decode_p95_ms": 24.579969995829547,
+      "actual_kbps": 4077.550359137958,
+      "process_cpu_core_percent": 54.03883531312348,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 4
+    },
+    {
+      "kind": "quality",
+      "kbps": 8000,
+      "wall_s": 5.014357399995788,
+      "frames": 180,
+      "fps": 35.89692270442294,
+      "dropped_latest_frame": 121,
+      "encode_p50_ms": 3.7172999946051277,
+      "encode_p95_ms": 7.099214990012113,
+      "decode_p95_ms": 19.219599998905323,
+      "actual_kbps": 4848.552677960374,
+      "process_cpu_core_percent": 64.50228298450997,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 3
+    },
+    {
+      "kind": "quality",
+      "kbps": 10000,
+      "wall_s": 5.002013999997871,
+      "frames": 204,
+      "fps": 40.783572377063884,
+      "dropped_latest_frame": 96,
+      "encode_p50_ms": 3.8040500003262423,
+      "encode_p95_ms": 6.391389999043892,
+      "decode_p95_ms": 19.164450007519918,
+      "actual_kbps": 6796.598330195491,
+      "process_cpu_core_percent": 58.41397085256546,
+      "recreations": 0,
+      "forced_idrs": 1,
+      "keyframes": 4
+    }
+  ],
+  "complete": true,
+  "finished": 1797367737.9804246,
+  "samples": [
+    {
+      "time": 1797367695.3799195,
+      "cpu": {
+        "percent": 5.4,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 31.0,
+        "nvenc_util_pct": 0.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 991.0,
+        "vram_free_mib": 2945.0,
+        "vram_util_pct": 24.2,
+        "temp_c": 53.7,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4682.7,
+        "used_mb": 11532.3,
+        "used_pct": 71.1
+      }
+    },
+    {
+      "time": 1797367697.4570365,
+      "cpu": {
+        "percent": 26.8,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 23.0,
+        "nvenc_util_pct": 4.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1000.0,
+        "vram_free_mib": 2936.0,
+        "vram_util_pct": 24.4,
+        "temp_c": 56.6,
+        "nvenc_sessions": 0,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4570.5,
+        "used_mb": 11644.5,
+        "used_pct": 71.8
+      }
+    },
+    {
+      "time": 1797367699.456411,
+      "cpu": {
+        "percent": 21.1,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 57.4,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 61.0,
+        "nvenc_avg_latency_us": 1364.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4544.4,
+        "used_mb": 11670.6,
+        "used_pct": 72.0
+      }
+    },
+    {
+      "time": 1797367701.43965,
+      "cpu": {
+        "percent": 36.5,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 57.7,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 62.0,
+        "nvenc_avg_latency_us": 1276.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4543.3,
+        "used_mb": 11671.7,
+        "used_pct": 72.0
+      }
+    },
+    {
+      "time": 1797367703.4566333,
+      "cpu": {
+        "percent": 39.4,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 57.8,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 71.0,
+        "nvenc_avg_latency_us": 1182.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4528.6,
+        "used_mb": 11686.5,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367705.515784,
+      "cpu": {
+        "percent": 22.8,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1069.0,
+        "vram_free_mib": 2867.0,
+        "vram_util_pct": 26.1,
+        "temp_c": 58.1,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 62.0,
+        "nvenc_avg_latency_us": 1208.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4523.7,
+        "used_mb": 11691.3,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367707.5759583,
+      "cpu": {
+        "percent": 4.1,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1067.0,
+        "vram_free_mib": 2869.0,
+        "vram_util_pct": 26.0,
+        "temp_c": 58.3,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 40.0,
+        "nvenc_avg_latency_us": 1215.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4523.7,
+        "used_mb": 11691.4,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367709.5788982,
+      "cpu": {
+        "percent": 31.1,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1069.0,
+        "vram_free_mib": 2867.0,
+        "vram_util_pct": 26.1,
+        "temp_c": 58.5,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4521.6,
+        "used_mb": 11693.5,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367711.5645726,
+      "cpu": {
+        "percent": 3.6,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 58.5,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4520.9,
+        "used_mb": 11694.1,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367713.5529804,
+      "cpu": {
+        "percent": 16.1,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 58.7,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 63.0,
+        "nvenc_avg_latency_us": 1261.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4521.0,
+        "used_mb": 11694.1,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367715.653951,
+      "cpu": {
+        "percent": 10.5,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 58.8,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4528.5,
+        "used_mb": 11686.5,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367717.6699376,
+      "cpu": {
+        "percent": 17.9,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1061.0,
+        "vram_free_mib": 2875.0,
+        "vram_util_pct": 25.9,
+        "temp_c": 59.0,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4521.5,
+        "used_mb": 11693.5,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367719.6785536,
+      "cpu": {
+        "percent": 41.2,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 7.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1074.0,
+        "vram_free_mib": 2862.0,
+        "vram_util_pct": 26.2,
+        "temp_c": 59.2,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 60.0,
+        "nvenc_avg_latency_us": 1561.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4531.4,
+        "used_mb": 11683.7,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367721.7365794,
+      "cpu": {
+        "percent": 12.5,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 7.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1074.0,
+        "vram_free_mib": 2862.0,
+        "vram_util_pct": 26.2,
+        "temp_c": 59.4,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 61.0,
+        "nvenc_avg_latency_us": 1577.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4529.7,
+        "used_mb": 11685.3,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367723.8066776,
+      "cpu": {
+        "percent": 6.2,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1074.0,
+        "vram_free_mib": 2862.0,
+        "vram_util_pct": 26.2,
+        "temp_c": 59.5,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 62.0,
+        "nvenc_avg_latency_us": 1641.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4525.6,
+        "used_mb": 11689.4,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367725.8206086,
+      "cpu": {
+        "percent": 7.1,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 5.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1074.0,
+        "vram_free_mib": 2862.0,
+        "vram_util_pct": 26.2,
+        "temp_c": 59.8,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4465.2,
+        "used_mb": 11749.8,
+        "used_pct": 72.5
+      }
+    },
+    {
+      "time": 1797367727.8492823,
+      "cpu": {
+        "percent": 19.6,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 5.0,
+        "nvenc_util_pct": 6.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1074.0,
+        "vram_free_mib": 2862.0,
+        "vram_util_pct": 26.2,
+        "temp_c": 60.0,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 60.0,
+        "nvenc_avg_latency_us": 1584.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4517.8,
+        "used_mb": 11697.2,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367729.9094942,
+      "cpu": {
+        "percent": 35.0,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 8.0,
+        "nvenc_util_pct": 4.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1074.0,
+        "vram_free_mib": 2862.0,
+        "vram_util_pct": 26.2,
+        "temp_c": 60.0,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 0.0,
+        "nvenc_avg_latency_us": 0.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4512.6,
+        "used_mb": 11702.4,
+        "used_pct": 72.2
+      }
+    },
+    {
+      "time": 1797367731.9244435,
+      "cpu": {
+        "percent": 41.7,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1080.0,
+        "vram_free_mib": 2856.0,
+        "vram_util_pct": 26.4,
+        "temp_c": 60.1,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 60.0,
+        "nvenc_avg_latency_us": 1433.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4512.9,
+        "used_mb": 11702.1,
+        "used_pct": 72.2
+      }
+    },
+    {
+      "time": 1797367733.9355004,
+      "cpu": {
+        "percent": 26.8,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 6.0,
+        "nvenc_util_pct": 3.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1080.0,
+        "vram_free_mib": 2856.0,
+        "vram_util_pct": 26.4,
+        "temp_c": 60.3,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 62.0,
+        "nvenc_avg_latency_us": 1575.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4508.1,
+        "used_mb": 11707.0,
+        "used_pct": 72.2
+      }
+    },
+    {
+      "time": 1797367735.9408712,
+      "cpu": {
+        "percent": 33.3,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 5.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1080.0,
+        "vram_free_mib": 2856.0,
+        "vram_util_pct": 26.4,
+        "temp_c": 60.3,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 59.0,
+        "nvenc_avg_latency_us": 1570.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4516.1,
+        "used_mb": 11698.9,
+        "used_pct": 72.1
+      }
+    },
+    {
+      "time": 1797367737.9804246,
+      "cpu": {
+        "percent": 47.4,
+        "cores_physical": 4,
+        "cores_logical": 8
+      },
+      "gpu": {
+        "name": "NVIDIA GeForce GTX 1650",
+        "util_pct": 5.0,
+        "nvenc_util_pct": 5.0,
+        "nvdec_util_pct": 0.0,
+        "vram_total_mib": 4096.0,
+        "vram_used_mib": 1080.0,
+        "vram_free_mib": 2856.0,
+        "vram_util_pct": 26.4,
+        "temp_c": 60.3,
+        "nvenc_sessions": 1,
+        "nvenc_avg_fps": 60.0,
+        "nvenc_avg_latency_us": 1605.0
+      },
+      "active": 0,
+      "ram": {
+        "total_mb": 16215.1,
+        "available_mb": 4516.0,
+        "used_mb": 11699.0,
+        "used_pct": 72.1
+      }
+    }
+  ]
+}

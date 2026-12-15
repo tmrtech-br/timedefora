@@ -38,6 +38,7 @@
   "consoles": {
     "PS4-118": {
       "nickname": "PS4-118",
+      "video_quality_experiment": { "enabled": false },
       "ps5_cloud_duid": "",
       "regist_key": "",
       "passcode": "",

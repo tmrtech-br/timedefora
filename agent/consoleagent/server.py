@@ -68,7 +68,7 @@ PS5_PSN_CAPABILITY = 'ps5_psn_v1'
 _PS5_QUALITY_KBPS = {'very_high': 15000, 'high': 10000, 'medium': 6000, 'low': 3000}
 
 
-def configured_ps5_video_quality(cfg: AgentConfig) -> dict:
+def configured_ps5_video_quality(cfg: AgentConfig, experiment=None) -> dict:
     """Descreve a qualidade configurada (console -> agente e agente -> jogador) sem iniciar sessão."""
     if cfg.ps5_psn_1080p_enabled is True:
         req = {'resolution': '1080p', 'fps': 30, 'quality': 'very_high', 'bitrate_kbps': 15000, 'codec': 'H.264'}
@@ -101,7 +101,7 @@ def configured_ps5_video_quality(cfg: AgentConfig) -> dict:
             encoder = 'libx264'
     else:
         codec, encoder = 'VP8', 'libvpx'
-    return {
+    configured = {
         'console_request': req,
         'player_webrtc': {
             'codec': codec,
@@ -114,6 +114,21 @@ def configured_ps5_video_quality(cfg: AgentConfig) -> dict:
             'agent_max_kbps': int(cfg.video_max_kbps),
         },
     }
+    if experiment is not None and experiment.enabled:
+        if experiment.source_resolution == '1080p':
+            configured['console_request'] = {'resolution':'1080p','fps':30,'quality':'very_high',
+                                             'bitrate_kbps':15000,'codec':'H.264'}
+        player = configured['player_webrtc']
+        player.update(codec='H.264',encoder='passthrough' if experiment.mode == 'passthrough' else 'h264_nvenc',
+                      hardware='nvenc',preset=experiment.preset,prefer_h264=True,
+                      passthrough=experiment.mode == 'passthrough',
+                      agent_max_kbps=experiment.ceiling(configured['console_request']['fps'],
+                          1920 if configured['console_request']['resolution'] == '1080p' else 1280),
+                      quality_experiment=True,profile=experiment.profile,
+                      vbv_seconds=experiment.vbv_seconds,spatial_aq=experiment.spatial_aq,
+                      stabilize_remb=experiment.stabilize_remb,
+                      direct_floor_kbps=experiment.direct_floor_kbps)
+    return configured
 
 
 def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, deps: Deps | None = None) -> FastAPI:
@@ -277,23 +292,29 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva o preparo pago; start_job responde ocupado
                 if not r.disconnect_if_idle():
                     return r  # preserva a sessao ativa; start_job recusa a troca
+            from .video_quality import for_console
+            quality = for_console(cfg, console_id, body)
             if kind == 'psn':
-                link = PsnLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                link = PsnLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
+                               or quality.enabled and quality.mode == 'passthrough'),
                                fec_enabled=cfg.remoteplay_fec_enabled,
                                idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                native_ctr=cfg.remoteplay_native_ctr, ps5_psn_native_enabled=cfg.ps5_psn_native_enabled,
-                               ps5_psn_1080p_enabled=cfg.ps5_psn_1080p_enabled,
+                               ps5_psn_1080p_enabled=(cfg.ps5_psn_1080p_enabled
+                               or quality.enabled and quality.source_resolution == '1080p'),
                                ps5_psn_720p_high_enabled=cfg.ps5_psn_720p_high_enabled,
                                ps5_psn_fps60_enabled=cfg.ps5_psn_fps60_enabled)
             elif kind == 'direct':
-                link = DirectLink(experimental_h264_passthrough=cfg.experimental_h264_passthrough,
+                link = DirectLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
+                                  or quality.enabled and quality.mode == 'passthrough'),
                                   fec_enabled=cfg.remoteplay_fec_enabled,
                                idr_on_loss_enabled=cfg.remoteplay_idr_on_loss_enabled,
                                   video_diagnostics_enabled=cfg.video_diagnostics_enabled,
                                   native_ctr=cfg.remoteplay_native_ctr)
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
+            link.video_quality_experiment = quality
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
             runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
             if physical_id:
@@ -781,10 +802,14 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
             return _error(401, 'unauthorized', 'Credencial inválida.')
         effective = hub.video_quality(console_id)
+        from .video_quality import for_console
+        runtime = runtimes.get(console_id)
+        quality = getattr(getattr(runtime,'link',None),'video_quality_experiment',None)
+        quality = quality or for_console(cfg,console_id,{})
         return {
             'ok': True,
             'active_session': effective is not None,
-            'configured': configured_ps5_video_quality(cfg),
+            'configured': configured_ps5_video_quality(cfg, quality),
             'effective': effective,
         }
 

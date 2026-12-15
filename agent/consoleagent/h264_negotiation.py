@@ -12,6 +12,60 @@ from aiortc.rtcrtpparameters import RTCRtpCodecCapability
 from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id
 
 
+def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, fps=30):
+    """#358: perfil exato, L4.0 e packetization 1; sem alterar CODECS globais.
+
+    Não equipara Constrained High (640c) a High (6400). Uma oferta sem o
+    perfil solicitado falha fechada; o operador pode desligar o experimento.
+    """
+    expected = {'main': H264Profile.PROFILE_MAIN, 'high': H264Profile.PROFILE_HIGH,
+                'baseline': H264Profile.PROFILE_CONSTRAINED_BASELINE}.get(profile)
+    original = getattr(pc.setRemoteDescription, '__func__', None)
+    transceivers = [t for t in pc.getTransceivers() if t.kind == 'video']
+    if (aiortc.__version__ != '1.17.0' or original is None or len(transceivers) != 1
+            or 'find_common_codecs' not in original.__code__.co_names
+            or not hasattr(transceivers[0], '_preferred_codecs')):
+        return 'negociacao_indisponivel'
+    if expected is None or (width,fps) not in ((1280,30),(1280,60),(1920,30)):
+        return 'qualidade_nao_suportada'
+    videos = [m for m in SessionDescription.parse(offer_sdp).media if m.kind == 'video'
+              and m.port != 0 and m.direction in ('recvonly','sendrecv')]
+    if len(videos) != 1:
+        return 'oferta_qualidade_incompativel'
+    mbs = 8160 if width == 1920 else 3600
+    for offered in videos[0].rtp.codecs:
+        if offered.mimeType.lower() != 'video/h264' or offered.clockRate != 90000:
+            continue
+        params = offered.parameters
+        try:
+            actual, level = parse_h264_profile_level_id(params.get('profile-level-id',''))
+        except (TypeError,ValueError):
+            continue
+        if (actual != expected or str(params.get('packetization-mode','0')) != '1'
+                or not _allows_size(params,mbs,fps)
+                or (level.value < 40 and str(params.get('level-asymmetry-allowed','0')) != '1')):
+            continue
+        codec = copy.deepcopy(offered)
+        codec.parameters = {'profile-level-id': params['profile-level-id'][:4]+'28',
+                            'packetization-mode': '1',
+                            'level-asymmetry-allowed': int(str(params.get('level-asymmetry-allowed','0')) == '1')}
+        from aiortc.codecs import CODECS
+        template = next(c for c in CODECS['video'] if c.mimeType.lower() == 'video/h264')
+        codec.rtcpFeedback = [f for f in copy.deepcopy(template.rtcpFeedback) if f in offered.rtcpFeedback]
+        common = original.__globals__['find_common_codecs']
+        def common_for_connection(local,remote):
+            if any(c.mimeType.lower().startswith('video/') for c in local):
+                return common([codec],[c for c in remote if c.payloadType == codec.payloadType])
+            return common(local,remote)
+        scope = dict(original.__globals__,find_common_codecs=common_for_connection)
+        scoped = FunctionType(original.__code__,scope,original.__name__,original.__defaults__,original.__closure__)
+        pc.setRemoteDescription = MethodType(scoped,pc)
+        transceivers[0]._preferred_codecs = [RTCRtpCodecCapability(mimeType=codec.mimeType,
+            clockRate=codec.clockRate,parameters=copy.deepcopy(codec.parameters))]
+        return None
+    return 'oferta_qualidade_incompativel'
+
+
 def _allows_size(params, macroblocks, rate):
     try:
         return (int(params.get('max-fs', macroblocks)) >= macroblocks

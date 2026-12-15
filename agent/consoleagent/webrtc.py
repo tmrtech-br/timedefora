@@ -440,7 +440,7 @@ def attach_fps_adapter(sender, track, controller):
     sender._handle_rtcp_packet = handle
 
 
-def connect_passthrough_feedback(sender, track):
+def connect_passthrough_feedback(sender, track, *, max_bitrate=None):
     from aiortc.rtp import (RTCP_PSFB_APP, RTCP_PSFB_PLI, RTCP_RTPFB_NACK,
                            RtcpPsfbPacket, RtcpRrPacket, RtcpSrPacket, RtcpRtpfbPacket,
                            unpack_remb_fci)
@@ -474,7 +474,7 @@ def connect_passthrough_feedback(sender, track):
                 pass
             else:
                 if sender._ssrc in ssrcs:
-                    track.apply_bandwidth(bitrate)
+                    track.apply_bandwidth(min(bitrate,max_bitrate) if max_bitrate is not None else bitrate)
         await handle_feedback(packet)
 
     sender._send_keyframe = keyframe
@@ -653,8 +653,13 @@ class WebRtcHub:
         if resource_lease is not None:
             entry['resource_lease'] = resource_lease
         self.peers[console_id] = entry
+        from .video_quality import QualityExperiment
+        quality = getattr(link, 'video_quality_experiment', None)
+        if not isinstance(quality, QualityExperiment):
+            quality = QualityExperiment()
+        quality_on = quality.enabled
         performance = None
-        if self.performance_diagnostics_enabled:
+        if self.performance_diagnostics_enabled or quality_on:
             from .perf_diagnostics import start_performance
             from .config import DEFAULT_PATH
             receiver = getattr(link, 'receiver', None)
@@ -664,14 +669,19 @@ class WebRtcHub:
                 platform, asyncio.get_running_loop(), receiver, flags={
                     'native_ctr': bool(getattr(link, '_native_ctr', False)),
                     'fec': bool(getattr(link, '_fec_enabled', True)),
-                    'passthrough': self.experimental_h264_passthrough,
+                    'passthrough': quality.mode == 'passthrough' if quality_on else self.experimental_h264_passthrough,
                     'frame_driven': self.video_frame_driven_enabled,
                     'video_diagnostics': self.video_diagnostics_enabled,
-                    'prefer_h264': self.prefer_h264, 'limit_bitrate': self.video_h264_limit_bitrate,
-                    'audio': self.audio, 'hardware_nvenc': self.video_h264_hardware == 'nvenc',
-                    'hardware_qsv': self.video_h264_hardware == 'qsv'})
+                    'prefer_h264': self.prefer_h264 or quality_on, 'limit_bitrate': self.video_h264_limit_bitrate or quality_on,
+                    'audio': self.audio, 'hardware_nvenc': quality_on or self.video_h264_hardware == 'nvenc',
+                    'hardware_qsv': not quality_on and self.video_h264_hardware == 'qsv'})
             entry['performance'] = performance
+            if quality_on and performance is None:
+                log.warning('quality_experiment_diagnostics indisponivel=true acao=conferir_permissoes_diretorio')
             if performance is not None:
+                if quality_on:
+                    from .video_quality import report_quality_host
+                    entry['quality_host_task'] = asyncio.create_task(report_quality_host(performance))
                 controller = getattr(link, '_controller', None) or getattr(getattr(link, 'device', None), 'controller', None)
                 if controller is not None:
                     performance.attach_controller(controller)
@@ -755,13 +765,14 @@ class WebRtcHub:
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
-        ps5_h264 = ps5_1080p and self.prefer_h264
+        ps5_h264 = ps5_1080p and (self.prefer_h264 or quality_on)
         if ps5_h264:
             decoded.frame_rate = 30
         encoded = None
-        if self.experimental_h264_passthrough and not ps5_h264 and hasattr(link, 'encoded_video_track'):
+        passthrough = (quality.mode == 'passthrough') if quality_on else (self.experimental_h264_passthrough and not ps5_h264)
+        if passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
-        elif self.experimental_h264_passthrough and not ps5_h264:
+        elif passthrough:
             from remoteplay.media.encoded_h264 import log_repasse
             log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
@@ -780,35 +791,70 @@ class WebRtcHub:
             metrics.performance = performance
             performance._sender = video_sender
         from .video_encoder import encoder_for
+        floor_source = None
+        if quality_on:
+            from .video_quality import DirectFloor, attach_direct_floor
+            from .media_telemetry import ice_route
+            floor = DirectFloor(quality.direct_floor_kbps * 1000)
+            sender_ref = weakref.ref(video_sender)
+            def floor_source():
+                sender = sender_ref()
+                if sender is None:
+                    return 0
+                return floor.value(ice_route(sender.transport.transport),
+                                   getattr(sender, '_RTCRtpSender__rtt', None))
+            attach_direct_floor(video_sender, floor)
         def make_encoder(codec):
             encoder = encoder_for(codec, max_kbps, preset=self.video_h264_preset,
                                   hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
                                   experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264,
-                                  frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None)
+                                  frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None,
+                                  quality_experiment=quality, floor_source=floor_source)
+            if quality_on:
+                encoder.rate_session = getattr(performance, 'session', None)
             if resource_lease is not None:
                 from .resource_budget import BudgetedEncoder
                 encoder = BudgetedEncoder(encoder, resource_lease)
             return encoder
-        h264_60 = self.prefer_h264 and (self.video_h264_hardware in ('nvenc', 'qsv') or bool(self.video_h264_preset))
+        h264_60 = quality_on or (self.prefer_h264 and (self.video_h264_hardware in ('nvenc', 'qsv') or bool(self.video_h264_preset)))
         source_60 = decoded.frame_rate == 60     # MEL-0135: origem a 60 FPS → encoder acompanha a taxa real
         max_kbps = offer.get('max_kbps', self.max_kbps)
-        if ps5_h264:
+        if quality_on:
+            cap = quality.ceiling(decoded.frame_rate, 1920 if ps5_1080p else 1280)
+            try:
+                # Um limite explícito do painel continua soberano. Nunca eleva
+                # bitrate só porque o operador ligou perfil/preset/AQ.
+                max_kbps = min(cap, int(offer['max_kbps'])) if 'max_kbps' in offer else cap
+            except (ValueError,TypeError,OverflowError):
+                raise WebRtcUnavailable('Teto de bitrate experimental invalido.') from None
+            if not 500 <= max_kbps <= 20000:
+                raise WebRtcUnavailable('Teto de bitrate experimental fora do intervalo.')
+        if ps5_h264 and not quality_on:
             try:
                 max_kbps = min(int(max_kbps), self.max_kbps)
             except (ValueError, TypeError, OverflowError):
                 max_kbps = self.max_kbps
             max_kbps = max(1, max_kbps)
         observed = observe_sender(video_sender, metrics, make_encoder)
-        if resource_lease is not None and not observed:
+        if (resource_lease is not None or quality_on) and not observed:
             raise WebRtcUnavailable('Observador necessário para aplicar orçamento de vídeo.')
         if encoded is not None:
             if observed:
-                connect_passthrough_feedback(video_sender, encoded)
+                if quality_on:
+                    # Repasse não consegue reduzir a taxa da origem. Não começar
+                    # enviando 10/15 Mbps por cima de um teto explícito de 6/8.
+                    # Conservador até haver amostra real; REMB depois também é
+                    # limitado pelo teto da sessão. Não altera o repasse legado.
+                    requested_source_kbps = 15000 if ps5_1080p else 10000
+                    if max_kbps < requested_source_kbps:
+                        encoded.use_fallback()
+                connect_passthrough_feedback(video_sender, encoded,
+                    max_bitrate=max_kbps * 1000 if quality_on else None)
             else:
                 from remoteplay.media.encoded_h264 import log_repasse
                 log_repasse(encoded, 'observador_indisponivel', 'acao=recodificar')
                 encoded.use_fallback()
-        if encoded is not None or self.prefer_h264 or decoded.frame_rate == 60 or ps5_1080p:
+        if encoded is not None or self.prefer_h264 or quality_on or decoded.frame_rate == 60 or ps5_1080p:
             from aiortc import RTCRtpSender
             transceiver = next(t for t in pc.getTransceivers() if t.sender is video_sender)
             capabilities = RTCRtpSender.getCapabilities('video').codecs
@@ -817,12 +863,18 @@ class WebRtcHub:
                 raise WebRtcUnavailable('O navegador/agente não suporta o codec H.264 para repasse direto.')
             # O aiortc anuncia H.264 nível 3.1 (720p30). VP8 permite 1080p30/720p60 sem
             # prometer um nível H.264 que o navegador não negociou.
-            if not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None and not h264_60)):
+            if not quality_on and not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None and not h264_60)):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
             else:
-                transceiver.setCodecPreferences(h264 if ps5_h264 else h264 + [c for c in capabilities if c not in h264])
-        if ps5_h264:
+                transceiver.setCodecPreferences(h264 if ps5_h264 or quality_on else h264 + [c for c in capabilities if c not in h264])
+        if quality_on:
+            from .h264_negotiation import enable_quality_for_connection
+            cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
+                                                  width=1920 if ps5_1080p else 1280, fps=decoded.frame_rate)
+            if cause:
+                raise WebRtcUnavailable('Oferta incompativel com perfil/nivel do experimento; desligue a flag para usar o padrao.')
+        elif ps5_h264:
             if not observed:
                 raise WebRtcUnavailable('Observador necessario para H.264 PS5 seguro.')
             from .h264_negotiation import enable_main_for_connection
@@ -916,6 +968,8 @@ class WebRtcHub:
             e['performance'].close()
         if e.get('video_diagnostics_task') is not None:
             e['video_diagnostics_task'].cancel()
+        if e.get('quality_host_task') is not None:
+            e['quality_host_task'].cancel()
         if e.get('telemetry') is not None:
             e['telemetry'].cancel()
         if e.get('control') is not None:
