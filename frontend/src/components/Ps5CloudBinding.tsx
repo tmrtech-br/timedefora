@@ -20,6 +20,8 @@ export default function Ps5CloudBinding({
   agentId,
   summary,
   disabled = false,
+  requiresSavedConnection = false,
+  unifiedInForm = false,
   onChanged,
 }: {
   consoleId: string;
@@ -28,6 +30,8 @@ export default function Ps5CloudBinding({
   agentId?: string | null;
   summary?: CloudBindingSummary | null;
   disabled?: boolean;
+  requiresSavedConnection?: boolean;
+  unifiedInForm?: boolean;
   onChanged: () => void;
 }) {
   const psappLinkEnabled = useFeatures()?.psapp_link_enabled === true;
@@ -42,6 +46,7 @@ export default function Ps5CloudBinding({
   const [okMsg, setOkMsg] = useState('');
   const [removing, setRemoving] = useState(false);
   const [removeReason, setRemoveReason] = useState('');
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     generation.current++;
@@ -51,12 +56,16 @@ export default function Ps5CloudBinding({
     setLoading(false);
     setError('');
     setOkMsg('');
+    setExpanded(false);
     return () => {
       generation.current++;
     };
   }, [context]);
 
   const status = summary?.status ?? 'missing';
+  useEffect(() => {
+    if (status === 'active') setExpanded(false);
+  }, [status]);
   if (status === 'unsupported') return null;
 
   const options = discovery?.context === context ? discovery.options : [];
@@ -68,6 +77,7 @@ export default function Ps5CloudBinding({
   });
   const canQuery = !disabled && !loading && !saving && Boolean(accountId) && Boolean(agentId) && summary?.psapp_ready !== false;
   const hasBinding = status === 'active' || status === 'proposed' || status === 'approved_pending_apply';
+  const collapsedByDefault = status === 'active' || (unifiedInForm && !error && !discovery);
 
   async function discover() {
     const request = ++generation.current;
@@ -99,7 +109,7 @@ export default function Ps5CloudBinding({
   }
 
   async function save() {
-    if (!optionId || !confirmed || saving) return;
+    if (!optionId || !confirmed || saving || requiresSavedConnection) return;
     setSaving(true);
     setError('');
     setOkMsg('');
@@ -150,6 +160,50 @@ export default function Ps5CloudBinding({
     }
   }
 
+  if (collapsedByDefault && !expanded) {
+    return (
+      <section
+        className="stack"
+        aria-label="Vínculo Cloud do PS5"
+        style={{
+          padding: '8px 12px',
+          borderRadius: 10,
+          border: '1px solid var(--line)',
+          background: 'rgba(255, 255, 255, .015)',
+          gap: 6,
+        }}
+      >
+        <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span className="small">
+              <strong>Vínculo Cloud do PS5</strong>
+              {hasBinding && (
+                <>
+                  {' · '}
+                  <strong>{summary?.display_name || 'PS5'}</strong>
+                  {summary?.revision ? <span className="muted"> · rev. {summary.revision}</span> : null}
+                </>
+              )}
+              {!hasBinding && unifiedInForm && (
+                <span className="muted"> · confirme junto em &quot;Consultar consoles PS5&quot; acima</span>
+              )}
+            </span>
+            <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
+          </div>
+          <button
+            type="button"
+            className="btn sm"
+            aria-expanded={false}
+            onClick={() => setExpanded(true)}
+          >
+            Gerenciar
+          </button>
+        </div>
+        {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
+      </section>
+    );
+  }
+
   return (
     <section
       className="stack"
@@ -161,9 +215,21 @@ export default function Ps5CloudBinding({
         background: 'rgba(255, 255, 255, .02)',
       }}
     >
-      <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <div className="spread" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <strong>Vínculo Cloud do PS5 (PlayStation App)</strong>
-        <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
+        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
+          {collapsedByDefault && (
+            <button
+              type="button"
+              className="btn sm"
+              aria-expanded={true}
+              onClick={() => setExpanded(false)}
+            >
+              Recolher
+            </button>
+          )}
+        </div>
       </div>
       <p className="small muted" style={{ margin: 0 }}>
         Identidade separada do Remote Play, usada para abrir e reabrir jogos pela nuvem sem editar o <code>config.json</code>.
@@ -186,6 +252,11 @@ export default function Ps5CloudBinding({
           ) : (
             notice.text
           )}
+        </Alert>
+      )}
+      {requiresSavedConnection && (
+        <Alert inline kind="info">
+          Salve primeiro o agente e a conta PSN em &quot;Salvar configuração&quot; acima (ou confirme o vínculo Cloud diretamente no formulário acima) antes de usar esta confirmação separada.
         </Alert>
       )}
       {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
@@ -256,7 +327,7 @@ export default function Ps5CloudBinding({
                   <input
                     type="checkbox"
                     checked={confirmed}
-                    disabled={disabled || saving}
+                    disabled={disabled || saving || requiresSavedConnection}
                     onChange={(e) => setConfirmed(e.target.checked)}
                   />
                   <span>
@@ -268,7 +339,7 @@ export default function Ps5CloudBinding({
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={disabled || saving || !optionId || !confirmed}
+                  disabled={disabled || saving || requiresSavedConnection || !optionId || !confirmed}
                   onClick={() => void save()}
                 >
                   {saving ? 'Salvando vínculo Cloud…' : 'Confirmar vínculo Cloud'}

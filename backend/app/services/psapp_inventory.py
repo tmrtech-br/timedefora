@@ -151,10 +151,13 @@ def _latest(conn, context):
 
 def _catalog(conn, console_id):
     """Código -> jogo. Deste console: qualquer roteiro com código (detecção pode estar pendente);
-    de outros consoles da plataforma: só jogo publicado com detecção aprovada. `detected` é deste console."""
+    de outros consoles ativos da plataforma: só jogo publicado com detecção aprovada (ignora consoles excluídos).
+    `detected` é deste console."""
     return all_(conn, '''select g.id, g.title, g.status, s.title_id,
         bool_or(s.console_id=c.id and s.detection_approved_at is not null) detected
-        from game_launch_scripts s join games g on g.id=s.game_id
+        from game_launch_scripts s
+        join consoles src on src.id=s.console_id and src.deleted_at is null
+        join games g on g.id=s.game_id
         join game_platforms gp on gp.game_id=g.id
         join consoles c on c.id=%s and c.platform_id=gp.platform_id
         where g.deleted_at is null and s.title_id is not null
@@ -163,15 +166,16 @@ def _catalog(conn, console_id):
 
 
 def name_unknown(conn, pending):
-    """A Sony entrega só o código no inventário. O nome sai do que já foi reconhecido num console com esse
-    código, e só depois de aprovado pela equipe (o texto enviado pelo cliente não é prova);
-    sem isso fica só o código — nunca se deduz."""
+    """A Sony entrega só o código no inventário. O nome sai do que já foi reconhecido num console ativo com esse
+    código, e só depois de aprovado pela equipe (o texto enviado pelo cliente não é prova; consoles excluídos são
+    ignorados); sem isso fica só o código — nunca se deduz."""
     codes = [item['code'] for item in pending if item['reason'] == 'unknown']
     if not codes:
         return pending
-    rows = all_(conn, '''select title_id, title_name from game_launch_scripts
-        where title_id = any(%s) and detected_by is not null and detection_approved_at is not null and title_name<>''
-        order by updated_at''', (codes,))
+    rows = all_(conn, '''select s.title_id, s.title_name from game_launch_scripts s
+        join consoles src on src.id=s.console_id and src.deleted_at is null
+        where s.title_id = any(%s) and s.detected_by is not null and s.detection_approved_at is not null and s.title_name<>''
+        order by s.updated_at''', (codes,))
     names = {row['title_id']: row['title_name'] for row in rows}   # o mais recente prevalece
     return [{**item, 'name': names[item['code']]} if item['code'] in names else item for item in pending]
 

@@ -250,16 +250,18 @@ def test_card328_draft_game_cannot_be_released_to_player_but_can_be_linked():
 
 
 def test_card332_unknown_code_gets_only_the_name_detected_on_a_console():
-    """Nome só de reconhecimento feito no console e aprovado; cadastro digitado ou sem aprovação não vale."""
+    """Nome só de reconhecimento feito no console ativo e aprovado; cadastro digitado ou sem aprovação não vale."""
     import sqlite3
     db = sqlite3.connect(':memory:')
     db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
-    db.executescript('''create table game_launch_scripts (title_id text, title_name text,
+    db.executescript('''create table consoles (id text, deleted_at text);
+        insert into consoles values ('c-active', null);
+        create table game_launch_scripts (console_id text, title_id text, title_name text,
         detected_by text, updated_at text, detection_approved_at text);
-        insert into game_launch_scripts values ('PPSA11111','Nome antigo','u','2026-01-01','ok'),
-            ('PPSA11111','Nome do console','u','2026-02-01','ok'), ('PPSA22222','Digitado',null,'2026-02-01','ok'),
-            ('PPSA33333','','u','2026-02-01','ok'), ('PPSA44444','Texto sem aprovação','u','2026-02-01',null),
-            ('PPSA11111','Sobreposição sem aprovação','u','2026-03-01',null);''')
+        insert into game_launch_scripts values ('c-active','PPSA11111','Nome antigo','u','2026-01-01','ok'),
+            ('c-active','PPSA11111','Nome do console','u','2026-02-01','ok'), ('c-active','PPSA22222','Digitado',null,'2026-02-01','ok'),
+            ('c-active','PPSA33333','','u','2026-02-01','ok'), ('c-active','PPSA44444','Texto sem aprovação','u','2026-02-01',null),
+            ('c-active','PPSA11111','Sobreposição sem aprovação','u','2026-03-01',null);''')
 
     class Conn:
         def execute(self, sql, params):
@@ -277,3 +279,42 @@ def test_card332_unknown_code_gets_only_the_name_detected_on_a_console():
     result = ns['name_unknown'](Conn(), pending)
     assert result[0] == {'code': 'PPSA11111', 'reason': 'unknown', 'name': 'Nome do console'}
     assert all('name' not in item for item in result[1:])
+
+
+def test_card346_catalog_and_name_unknown_ignore_deleted_consoles():
+    """Card #346: _catalog() e name_unknown() ignoram roteiros de consoles excluídos (src.deleted_at is null)."""
+    import sqlite3
+    db = sqlite3.connect(':memory:')
+    db.row_factory = lambda c, row: dict(zip([x[0] for x in c.description], row))
+    db.executescript('''create table consoles (id text, deleted_at text);
+        insert into consoles values ('c-deleted', '2026-12-10T00:00:00Z'), ('c-active', null);
+        create table game_launch_scripts (console_id text, title_id text, title_name text,
+            detected_by text, updated_at text, detection_approved_at text);
+        insert into game_launch_scripts values
+            ('c-deleted', 'PPSA11111', 'Gran Turismo 7 (excluido)', 'u', '2026-12-09', 'ok'),
+            ('c-active', 'PPSA22222', 'Astro Bot (ativo)', 'u', '2026-12-11', 'ok');''')
+
+    class Conn:
+        def execute(self, sql, params):
+            import json
+            sql = sql.replace('= any(%s)', ' in (select value from json_each(?))')
+            return db.execute(sql, [json.dumps(p) for p in params])
+
+    path = Path(__file__).resolve().parents[1] / 'app' / 'services' / 'psapp_inventory.py'
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    name_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'name_unknown')
+    catalog_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_catalog')
+    ns = {'all_': lambda conn, sql, params=(): conn.execute(sql, params).fetchall()}
+    exec(compile(ast.Module(body=[name_node], type_ignores=[]), str(path), 'exec'), ns)
+    pending = [{'code': 'PPSA11111', 'reason': 'unknown'}, {'code': 'PPSA22222', 'reason': 'unknown'}]
+    result = ns['name_unknown'](Conn(), pending)
+    assert result == [
+        {'code': 'PPSA11111', 'reason': 'unknown'},
+        {'code': 'PPSA22222', 'reason': 'unknown', 'name': 'Astro Bot (ativo)'},
+    ]
+    # _catalog também filtra src.deleted_at is null no SQL.
+    captured_sql = {}
+    cat_ns = {'all_': lambda conn, sql, params=(): captured_sql.update(sql=sql) or []}
+    exec(compile(ast.Module(body=[catalog_node], type_ignores=[]), str(path), 'exec'), cat_ns)
+    cat_ns['_catalog'](None, 'c-new')
+    assert 'join consoles src on src.id=s.console_id and src.deleted_at is null' in captured_sql['sql'].lower()

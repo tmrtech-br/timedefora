@@ -331,3 +331,151 @@ def test_r2_remove_orphan_db_binding_protects_active_and_other_agent_and_cleans_
     with tx() as conn:
         row = one(conn, 'select invalidated_at, invalidation_reason from ps5_cloud_bindings where id=%s', (active_id,))
         assert row['invalidated_at'] is not None and row['invalidation_reason'] == 'orphan_cleaned'
+
+
+def _mock_remote_play_discovery(monkeypatch, duid, display_name):
+    import json
+    import time
+    from app.services import ps5_discovery
+
+    monkeypatch.setattr(
+        ps5_discovery,
+        '_agent_request',
+        lambda _target, suffix, method='GET', payload=None: {'capabilities': ['ps5_psn_v1', 'ps5_cloud_v1']},
+    )
+
+    def fake_discover(console_id, account_id, *, owner_user_id=None, agent_id=None):
+        with tx() as conn:
+            c, a = ps5_discovery._context(conn, console_id, account_id, owner_user_id, agent_id=agent_id)
+            opt = security.encrypt(json.dumps({
+                'display_name': display_name,
+                'purpose': 'ps5-discovery-v1',
+                'binding': ps5_discovery._binding(c, a),
+                'expires': int(time.time()) + 300,
+                'duid': duid,
+            }))
+        return {'options': [{'name': display_name, 'platform': 'PS5', 'remoteplay_enabled': True, 'option_id': opt}]}
+
+    monkeypatch.setattr(ps5_discovery, 'discover', fake_discover)
+
+
+def test_card346_admin_unified_save_binds_remote_play_and_cloud_on_new_console(link_world, monkeypatch):
+    """Card #346 (A): admin salva agente, conta, Remote Play e vínculo Cloud em um único PUT (corrige bug latente da 105)."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    aid, agid = w['account']['id'], w['agent']['id']
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-unified-346', 'name': 'PS5 Novo', 'cloud_ready': True}],
+    })
+    remote_duid = 'a1' * 32
+    _mock_remote_play_discovery(monkeypatch, remote_duid, 'PS5 Novo')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+
+    api, _ = admin_api('card346_unified_admin')
+    created = api.post('/admin/consoles', json={
+        'code': 'PS5-346-NEW', 'name': 'PS5 Novo Cadastro', 'platform_code': 'PS5',
+    }).json()
+    new_cid = created['id']
+
+    # 1) Consulta Remote Play e Cloud antes de salvar agente/conta no banco.
+    rp_opts = api.post(f'/admin/consoles/{new_cid}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)})
+    assert rp_opts.status_code == 200, rp_opts.text
+    cloud_opts = api.post(f'/admin/consoles/{new_cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)})
+    assert cloud_opts.status_code == 200, cloud_opts.text
+    rp_opt_id = rp_opts.json()['options'][0]['option_id']
+    cloud_opt_id = cloud_opts.json()['options'][0]['option_id']
+
+    # 2) Bug latente corrigido: confirmar vínculo Cloud isoladamente antes de salvar agente/conta retorna 409 claro.
+    standalone_before = api.put(f'/admin/consoles/{new_cid}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'agent_id': str(agid), 'option_id': cloud_opt_id, 'confirmed': True,
+    })
+    assert standalone_before.status_code == 409
+    assert standalone_before.json()['code'] == 'ps5_connection_save_required'
+
+    # 3) Fluxo unificado sem checkbox explícito é rejeitado com 422 sem alterar o banco.
+    unconfirmed = api.put(f'/admin/consoles/{new_cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': False,
+    })
+    assert unconfirmed.status_code == 422 and unconfirmed.json()['code'] == 'confirmation_required'
+
+    # 4) Fluxo unificado com checkbox explícito salva Remote Play + vínculo Cloud atomicamente em 1 passo.
+    saved = api.put(f'/admin/consoles/{new_cid}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': True,
+    })
+    assert saved.status_code == 200, saved.text
+    detail = api.get(f'/admin/consoles/{new_cid}').json()
+    assert detail['cloud_binding']['status'] == 'active'
+    assert detail['cloud_binding']['display_name'] == 'PS5 Novo'
+    assert detail['connection']['ps5_selection_id'] is not None
+
+    # Nunca copia cloud_duid do Remote Play: identidades permanecem distintas no banco e no despacho.
+    ref = SimpleNamespace(console_id=str(new_cid), platform_code='PS5')
+    env = ps5_cloud.binding_for_dispatch(ref, {'capabilities': ['ps5_cloud_v1']})
+    assert env is not None and env['cloud_duid'] == 'cloud-duid-unified-346'
+    assert env['cloud_duid'] != remote_duid
+
+
+def test_card346_owner_unified_connection_settings_proposes_remote_play_and_cloud(link_world, monkeypatch):
+    """Card #346 (A): proprietário envia proposta Remote Play + proposta Cloud em um único PUT /connection-settings."""
+    from app.services import cloud_suspension
+
+    w = link_world
+    owner_user = make_user('card346_owner', roles=('client',))
+    cid, aid, agid = w['console']['id'], w['account']['id'], w['agent']['id']
+    with tx() as conn:
+        conn.execute("insert into global_settings(key,value) values ('ps5_psn_enabled',%s) "
+                     "on conflict (key) do update set value=excluded.value", (Jsonb(True),))
+        conn.execute('update consoles set owner_user_id=%s, owner_onboarding_agent_id=%s, owner_requested_psn_account_id=%s where id=%s',
+                     (owner_user['id'], agid, aid, cid))
+        conn.execute('update psn_accounts set owner_user_id=%s where id=%s', (owner_user['id'], aid))
+    activate(w)
+    _mock_agent_cloud(monkeypatch, agid, {
+        str(aid): [{'platform': 'PS5', 'duid': 'cloud-duid-owner-346', 'name': 'PS5 do Dono', 'cloud_ready': True}],
+    })
+    _mock_remote_play_discovery(monkeypatch, 'b2' * 32, 'PS5 do Dono')
+    monkeypatch.setattr(cloud_suspension, 'status', lambda _cid: {'active': False, 'blocked_until': None})
+
+    owner_client = login(owner_user)
+    terms = owner_client.get('/owner/program-terms').json()
+    assert owner_client.post('/owner/self-enroll', json=enrollment_payload(terms)).status_code == 200
+
+    rp_opts = owner_client.post(f'/owner/consoles/{cid}/ps5-options', json={'account_id': str(aid)})
+    assert rp_opts.status_code == 200, rp_opts.text
+    cloud_opts = owner_client.post(f'/owner/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid)})
+    assert cloud_opts.status_code == 200, cloud_opts.text
+    rp_opt_id = rp_opts.json()['options'][0]['option_id']
+    cloud_opt_id = cloud_opts.json()['options'][0]['option_id']
+
+    # Sem confirmação explícita -> 422.
+    bad = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': False,
+    })
+    assert bad.status_code == 422 and bad.json()['code'] == 'confirmation_required'
+
+    # Com confirmação explícita -> cria proposta de conexão e proposta Cloud (aguardando aprovação).
+    ok = owner_client.put(f'/owner/consoles/{cid}/connection-settings', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'ps5_option_id': rp_opt_id, 'ps5_cloud_option_id': cloud_opt_id, 'ps5_cloud_confirmed': True,
+    })
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body['pending'] is True
+    assert body['cloud_binding']['status'] == 'proposed'
+    assert body['cloud_binding']['display_name'] == 'PS5 do Dono'
+    with tx() as conn:
+        row = one(conn, 'select owner_pending, owner_ps5_cloud_binding_id from consoles where id=%s', (cid,))
+        assert row['owner_ps5_cloud_binding_id'] is not None
+        assert 'ps5_cloud_option_id' not in (row['owner_pending'] or {}).get('connection', {})
+        assert 'ps5_cloud_confirmed' not in (row['owner_pending'] or {}).get('connection', {})
+        b = one(conn, 'select approved_at from ps5_cloud_bindings where id=%s', (row['owner_ps5_cloud_binding_id'],))
+        assert b['approved_at'] is None

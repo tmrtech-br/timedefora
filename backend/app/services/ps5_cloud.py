@@ -117,8 +117,9 @@ def _check_no_active_suspension(conn, console_id):
                        'Existe uma suspensão Cloud ativa neste console. Aguarde ou libere a suspensão antes de alterar o vínculo.')
 
 
-def save_cloud_binding(console_id, account_id, option_id, confirmed, principal, *,
-                       owner_user_id=None, agent_id=None):
+def prepare_cloud_binding(console_id, account_id, option_id, confirmed, *,
+                          owner_user_id=None, agent_id=None) -> dict:
+    """Valida confirmação explícita, checa suspensão ativa (R1) e revalida na Sony fora de lock do banco."""
     if confirmed is not True:
         raise unprocessable('confirmation_required', 'Confirme explicitamente que este é o PS5 correto antes de salvar.')
     with tx() as conn:
@@ -135,64 +136,121 @@ def save_cloud_binding(console_id, account_id, option_id, confirmed, principal, 
     # Revalida na Sony via PlayStation App fora de qualquer lock do banco.
     fresh = discovery.discover_cloud_options(console_id, account_id,
                                              owner_user_id=owner_user_id, agent_id=agent_id)
+    return {
+        'resolved': resolved,
+        'fresh': fresh,
+        'option_id': option_id,
+        'account_id': account_id,
+        'agent_id': agent_id,
+    }
+
+
+def verify_prepared_cloud_binding(conn, console_id, account_id, prepared, *,
+                                  owner_user_id=None, agent_id=None,
+                                  require_saved_connection=False) -> dict:
+    """Revalida sob lock o contexto, o token original e a consulta atual da Sony antes de persistir."""
+    c, a, link = discovery._context(conn, console_id, account_id, owner_user_id, lock=True, agent_id=agent_id)
+    if require_saved_connection and owner_user_id is None:
+        saved_agent_id = c['saved_agent_id'] if 'saved_agent_id' in c else c['agent_id']
+        if a.get('agent_id') is not None and str(a['agent_id']) != str(saved_agent_id or ''):
+            raise conflict(
+                'ps5_connection_save_required',
+                'Salve primeiro a configuração de agente e conta PSN do console (ou confirme o vínculo Cloud junto em "Salvar configuração").',
+            )
+    resolved = prepared['resolved']
+    fresh_match = None
+    for opt in prepared['fresh']['options']:
+        if opt.get('option_id'):
+            candidate = discovery.resolve_cloud_option(
+                opt['option_id'], console_id, account_id,
+                owner_user_id=owner_user_id, conn=conn, agent_id=agent_id,
+            )
+            if candidate['cloud_duid'] == resolved['cloud_duid']:
+                fresh_match = candidate
+                break
+    if not fresh_match:
+        raise conflict('ps5_cloud_option_invalid',
+                       'O console escolhido não foi encontrado na consulta atual do PlayStation App. Consulte novamente.')
+    # Reconfirma que a opção original continua íntegra e válida sob lock.
+    rechecked = discovery.resolve_cloud_option(prepared['option_id'], console_id, account_id,
+                                               owner_user_id=owner_user_id, conn=conn, agent_id=agent_id)
+    if rechecked['cloud_duid'] != resolved['cloud_duid']:
+        raise conflict('ps5_cloud_option_invalid', discovery._INVALID)
+    return {
+        'console': c,
+        'account': a,
+        'link': link,
+        'cloud_duid': resolved['cloud_duid'],
+        'display_name': fresh_match['display_name'],
+        'previously_linked': rechecked['previously_linked'],
+    }
+
+
+def persist_verified_cloud_binding(conn, console_id, account_id, verified, principal, *,
+                                   owner_user_id=None, check_idle=True,
+                                   schedule_inventory_refresh=True) -> dict:
+    """Persiste o vínculo Cloud já verificado dentro da transação atual, respeitando todas as constraints da 105."""
+    if check_idle:
+        from .connection_config import _ensure_idle
+        _ensure_idle(conn, console_id)
+    from .psapp_flow import guard_console_change
+    guard_console_change(conn, console_id)
+
+    c = verified['console']
+    link = verified['link']
+    cloud_duid = verified['cloud_duid']
+    origin = 'reconfirmed_hardware_v1' if verified['previously_linked'] else 'psapp_discovery_v1'
+    conn.execute('''update ps5_cloud_bindings
+                    set invalidated_at=clock_timestamp(), invalidation_reason='replaced'
+                    where console_id=%s and invalidated_at is null''', (console_id,))
+    is_admin = owner_user_id is None
+    row = one(conn, '''insert into ps5_cloud_bindings
+        (console_id, psn_account_id, physical_device_id, owner_user_id,
+         psapp_vault_ref, psapp_link_revision, cloud_duid_enc, cloud_duid_hmac,
+         display_name, origin, revision, confirmed_by, approved_by, approved_at)
+        values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                (select coalesce(max(revision),0)+1 from ps5_cloud_bindings where console_id=%s),
+                %s, %s, case when %s then clock_timestamp() else null end)
+        returning id, revision, display_name, confirmed_at, approved_at''',
+        (console_id, account_id, c['physical_device_id'], c['owner_user_id'],
+         link['vault_ref'], link['revision'], security.encrypt(cloud_duid),
+         _cloud_hmac(cloud_duid), verified['display_name'], origin,
+         console_id, principal.user_id, principal.user_id if is_admin else None, is_admin))
+    if is_admin:
+        conn.execute('update console_connection_configs set ps5_cloud_binding_id=%s where console_id=%s',
+                     (row['id'], console_id))
+    else:
+        conn.execute('update consoles set owner_ps5_cloud_binding_id=%s where id=%s',
+                     (row['id'], console_id))
+        if c.get('owner_approved_at') is not None:
+            conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (console_id,))
+    audit_event(conn, 'console.cloud_binding_set' if is_admin else 'owner.cloud_binding_proposed',
+                'consoles', console_id,
+                details={'revision': row['revision'], 'origin': origin})
+    if schedule_inventory_refresh:
+        from .psapp_inventory import schedule_refresh
+        schedule_refresh(conn, account_id, console_id)
+    return cloud_binding_summary(conn, console_id)
+
+
+def save_cloud_binding(console_id, account_id, option_id, confirmed, principal, *,
+                       owner_user_id=None, agent_id=None):
+    prepared = prepare_cloud_binding(
+        console_id, account_id, option_id, confirmed,
+        owner_user_id=owner_user_id, agent_id=agent_id,
+    )
     try:
         with tx(principal.user_id) as conn:
-            c, a, link = discovery._context(conn, console_id, account_id, owner_user_id, lock=True, agent_id=agent_id)
-            fresh_match = None
-            for opt in fresh['options']:
-                if opt.get('option_id'):
-                    candidate = discovery.resolve_cloud_option(
-                        opt['option_id'], console_id, account_id,
-                        owner_user_id=owner_user_id, conn=conn, agent_id=agent_id,
-                    )
-                    if candidate['cloud_duid'] == resolved['cloud_duid']:
-                        fresh_match = candidate
-                        break
-            if not fresh_match:
-                raise conflict('ps5_cloud_option_invalid',
-                               'O console escolhido não foi encontrado na consulta atual do PlayStation App. Consulte novamente.')
-            # Reconfirma que a opção original continua íntegra e válida sob lock.
-            rechecked = discovery.resolve_cloud_option(option_id, console_id, account_id,
-                                                       owner_user_id=owner_user_id, conn=conn, agent_id=agent_id)
-            if rechecked['cloud_duid'] != resolved['cloud_duid']:
-                raise conflict('ps5_cloud_option_invalid', discovery._INVALID)
-
-            from .connection_config import _ensure_idle
-            from .psapp_flow import guard_console_change
-            _ensure_idle(conn, console_id)
-            guard_console_change(conn, console_id)
-
-            origin = 'reconfirmed_hardware_v1' if rechecked['previously_linked'] else 'psapp_discovery_v1'
-            conn.execute('''update ps5_cloud_bindings
-                            set invalidated_at=clock_timestamp(), invalidation_reason='replaced'
-                            where console_id=%s and invalidated_at is null''', (console_id,))
-            is_admin = owner_user_id is None
-            row = one(conn, '''insert into ps5_cloud_bindings
-                (console_id, psn_account_id, physical_device_id, owner_user_id,
-                 psapp_vault_ref, psapp_link_revision, cloud_duid_enc, cloud_duid_hmac,
-                 display_name, origin, revision, confirmed_by, approved_by, approved_at)
-                values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                        (select coalesce(max(revision),0)+1 from ps5_cloud_bindings where console_id=%s),
-                        %s, %s, case when %s then clock_timestamp() else null end)
-                returning id, revision, display_name, confirmed_at, approved_at''',
-                (console_id, account_id, c['physical_device_id'], c['owner_user_id'],
-                 link['vault_ref'], link['revision'], security.encrypt(resolved['cloud_duid']),
-                 _cloud_hmac(resolved['cloud_duid']), fresh_match['display_name'], origin,
-                 console_id, principal.user_id, principal.user_id if is_admin else None, is_admin))
-            if is_admin:
-                conn.execute('update console_connection_configs set ps5_cloud_binding_id=%s where console_id=%s',
-                             (row['id'], console_id))
-            else:
-                conn.execute('update consoles set owner_ps5_cloud_binding_id=%s where id=%s',
-                             (row['id'], console_id))
-                if c.get('owner_approved_at') is not None:
-                    conn.execute("update consoles set owner_review_status='changes_pending' where id=%s", (console_id,))
-            audit_event(conn, 'console.cloud_binding_set' if is_admin else 'owner.cloud_binding_proposed',
-                        'consoles', console_id,
-                        details={'revision': row['revision'], 'origin': origin})
-            from .psapp_inventory import schedule_refresh
-            schedule_refresh(conn, account_id, console_id)
-            return cloud_binding_summary(conn, console_id)
+            verified = verify_prepared_cloud_binding(
+                conn, console_id, account_id, prepared,
+                owner_user_id=owner_user_id, agent_id=agent_id,
+                require_saved_connection=True,
+            )
+            return persist_verified_cloud_binding(
+                conn, console_id, account_id, verified, principal,
+                owner_user_id=owner_user_id, check_idle=True,
+                schedule_inventory_refresh=True,
+            )
     except (IntegrityError, DeadlockDetected, SerializationFailure):
         raise conflict('ps5_cloud_binding_conflict',
                        'Este PS5 Cloud já está vinculado a outro aparelho físico ou titular. Confira o cadastro.') from None

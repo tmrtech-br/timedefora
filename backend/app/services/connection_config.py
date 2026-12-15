@@ -7,6 +7,7 @@ A estrutura privada 075 só é usada com ps5_psn_enabled literalmente True.
 import uuid
 import re
 from fastapi.encoders import jsonable_encoder
+from psycopg import IntegrityError
 from psycopg.errors import DeadlockDetected, SerializationFailure
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -45,6 +46,8 @@ class ConnectionIn(BaseModel):
     control_adapter_id: uuid.UUID | None = None
     ps5_option_id: str | None = Field(default=None, max_length=8192)
     ps5_selection_id: uuid.UUID | None = None
+    ps5_cloud_option_id: str | None = Field(default=None, max_length=8192)
+    ps5_cloud_confirmed: bool = False
     expected_version: int | None = Field(default=None, ge=1)
     reason: str = ''
 
@@ -93,6 +96,7 @@ def apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=None
 def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=None, only_if_changed=False):
     body = body.model_copy(deep=True)
     snapshot, selection, announcement, fresh_options = _prepare_ps5(cid, body, owner_user_id, approved_proposal)
+    cloud_prepared = _prepare_ps5_cloud(cid, body, owner_user_id)
     if body.method not in ('unconfigured', 'remote_play_chiaki', 'remote_play_direct', 'remote_play_native', 'native_remote_play', 'hdmi_capture', 'simulated'):
         raise unprocessable('validation_error', 'Método de conexão inválido.')
     errors = {}
@@ -203,10 +207,12 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
                     errors[fk] = 'Adaptador de controle não marcado como autorizado/compatível.'
         if errors:
             raise unprocessable('validation_error', 'Verifique a configuração.', fields=errors)
-        data = body.model_dump(exclude={'reason', 'expected_version', 'ps5_option_id', 'ps5_selection_id'})
+        data = body.model_dump(exclude={'reason', 'expected_version', 'ps5_option_id', 'ps5_selection_id',
+                                        'ps5_cloud_option_id', 'ps5_cloud_confirmed'})
         connection_fields = ('method', 'agent_id', 'network_route', 'internal_host', 'console_identifier', 'psn_account_id', 'psn_device_uid')
         connection_changed = any(str(cfg.get(k) or '') != str(data.get(k) or '') for k in connection_fields)
         connection_changed = connection_changed or bool(selection) and str(cfg.get('ps5_selection_id')) != str(body.ps5_selection_id)
+        connection_changed = connection_changed or bool(cloud_prepared)
         if only_if_changed and not connection_changed and all(cfg.get(k) == v for k, v in data.items()):
             # Mesmo sem reaplicar, aprovação/proposta/versão/conta foram conferidas
             # sob lock. PS5 também exige inventário atual antes de limpar a proposta.
@@ -240,6 +246,14 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
             # A migração 075 só é acessada sob a chave explicitamente ligada.
             conn.execute('update ps5_console_selections set invalidated_at=clock_timestamp() '
                          'where console_id=%s and invalidated_at is null', (cid,))
+        cloud_verified = None
+        if cloud_prepared:
+            from . import ps5_cloud
+            cloud_verified = ps5_cloud.verify_prepared_cloud_binding(
+                conn, cid, body.psn_account_id, cloud_prepared,
+                owner_user_id=owner_user_id, agent_id=body.agent_id,
+                require_saved_connection=False,
+            )
         if _is_ps5(c, body) and selection is None:
             data['ps5_selection_id'] = None
         update(conn, 'console_connection_configs', cfg['id'], data)
@@ -254,6 +268,19 @@ def _apply_connection(cid, body, p, *, owner_user_id=None, approved_proposal=Non
                              (body.ps5_selection_id, cid))
                 from .psapp_inventory import schedule_refresh
                 schedule_refresh(conn, body.psn_account_id, cid)
+        if cloud_verified:
+            from . import ps5_cloud
+            try:
+                ps5_cloud.persist_verified_cloud_binding(
+                    conn, cid, body.psn_account_id, cloud_verified, p,
+                    owner_user_id=owner_user_id, check_idle=False,
+                    schedule_inventory_refresh=True,
+                )
+            except IntegrityError:
+                raise conflict(
+                    'ps5_cloud_binding_conflict',
+                    'Este PS5 Cloud já está vinculado a outro aparelho físico ou titular. Confira o cadastro.',
+                ) from None
         if owner_user_id is not None and approved_proposal is not None:
             conn.execute("update consoles set owner_pending = owner_pending - 'connection' where id=%s", (cid,))
         if c.get('owner_ps5_cloud_binding_id'):
@@ -383,6 +410,24 @@ def _prepare_ps5(cid, body, owner_user_id, approved_proposal):
     return snapshot, selection, announcement, fresh_options
 
 
+def _prepare_ps5_cloud(cid, body, owner_user_id):
+    if not body.ps5_cloud_option_id:
+        return None
+    if owner_user_id is not None:
+        raise unprocessable('ps5_cloud_invalid', 'A confirmação Cloud do proprietário deve ser enviada na proposta.')
+    with tx() as conn:
+        c = one(conn, 'select p.code platform_code from consoles c join platforms p on p.id=c.platform_id where c.id=%s and c.deleted_at is null', (cid,))
+    if not c:
+        raise not_found()
+    if c['platform_code'] != 'PS5' or body.method in ('unconfigured', 'simulated') or not body.psn_account_id:
+        raise unprocessable('ps5_cloud_invalid', 'Vínculo Cloud só se aplica a PS5 com conta PSN vinculada.')
+    from . import ps5_cloud
+    return ps5_cloud.prepare_cloud_binding(
+        cid, body.psn_account_id, body.ps5_cloud_option_id, body.ps5_cloud_confirmed,
+        owner_user_id=None, agent_id=body.agent_id,
+    )
+
+
 def _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_id):
     c, account = ps5_discovery._context(conn, cid, body.psn_account_id, owner_user_id, lock=True, agent_id=body.agent_id)
     if str(c['agent_id']) != str(body.agent_id):
@@ -408,7 +453,8 @@ def _revalidate_selection(conn, cid, body, selection, fresh_options, owner_user_
 
 def validate_proposal(conn, cid, row, body, account_id, owner_user_id):
     """Valida e persiste apenas a proposta; não aplica nem permite escolher agente."""
-    data = body.model_dump(exclude={'expected_version', 'ps5_option_id', 'ps5_selection_id'})
+    data = body.model_dump(exclude={'expected_version', 'ps5_option_id', 'ps5_selection_id',
+                                    'ps5_cloud_option_id', 'ps5_cloud_confirmed'})
     if body.network_route == 'lan':
         if get_settings(conn).get('ps5_psn_enabled') is not True:
             raise unprocessable('validation_error', 'A configuração LAN do proprietário ainda não está disponível.')

@@ -128,3 +128,37 @@ export function cloudBindingPayload(params: {
     ...(params.agentId ? { agent_id: params.agentId } : {}),
   };
 }
+
+/**
+ * Pré-seleciona a opção Cloud correspondente ao PS5 escolhido no Remote Play somente quando
+ * a correspondência é inequívoca (nunca compara nem infere DUID, nunca escolhe nomes duplicados).
+ */
+export function pickMatchingCloudOption(
+  remoteDisplayName: string | null | undefined,
+  options: CloudOption[],
+): CloudOption | null {
+  const selectable = options.filter((opt) => Boolean(opt.option_id) && !opt.duplicate_name);
+  if (!selectable.length) return null;
+  const normalizedTarget = (remoteDisplayName || '').trim().toLowerCase();
+  if (normalizedTarget) {
+    const byName = selectable.filter((opt) => opt.name.trim().toLowerCase() === normalizedTarget);
+    if (byName.length === 1) return byName[0];
+  }
+  const previousHw = selectable.filter((opt) => opt.previously_linked_on_hardware);
+  if (previousHw.length === 1) return previousHw[0];
+  if (options.length === 1 && selectable.length === 1) return selectable[0];
+  return null;
+}
+
+/**
+ * Campos extras para o salvamento unificado de conexão (admin e proprietário).
+ * Só envia a confirmação Cloud quando o usuário escolheu uma opção e marcou o checkbox explícito.
+ */
+export function unifiedCloudFields(params: {
+  optionId?: string | null;
+  confirmed?: boolean;
+}): { ps5_cloud_option_id?: string; ps5_cloud_confirmed?: true } {
+  const optionId = (params.optionId || '').trim();
+  if (!optionId || params.confirmed !== true) return {};
+  return { ps5_cloud_option_id: optionId, ps5_cloud_confirmed: true };
+}

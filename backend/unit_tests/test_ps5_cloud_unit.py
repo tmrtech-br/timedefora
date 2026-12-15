@@ -406,3 +406,86 @@ def test_r2_remove_orphan_db_binding_rejects_active_binding_and_wrong_agent(monk
     with pytest.raises(AppError) as err_bad:
         ps5_cloud.remove_orphan(agid, 'db_binding', 'not-a-uuid', 'not-a-uuid', 'Motivo valido longo', principal)
     assert err_bad.value.status == 404
+
+
+def test_card346_standalone_save_blocks_unsaved_agent_and_unified_flow_allows_it(monkeypatch):
+    """Card #346: endpoint standalone falha com 409 claro se agente ainda não foi salvo; fluxo unificado permite."""
+    cid, pid, aid, agid, vref = (uuid4() for _ in range(5))
+    console = {
+        'id': cid, 'owner_user_id': None, 'physical_device_id': pid, 'platform_code': 'PS5',
+        'saved_agent_id': None, 'agent_id': agid, 'requested_account': None, 'configured_account': None,
+        'owner_approved_at': None, 'owner_review_status': None,
+    }
+    account = {'id': aid, 'owner_user_id': None, 'agent_id': agid, 'status': 'linked', 'account_id': '123', 'agent_action': None}
+    link = {'psn_account_id': aid, 'state': 'active', 'cleanup_pending': False, 'vault_ref': vref, 'revision': 1}
+    prepared = {
+        'resolved': {'cloud_duid': 'cloud-duid-new-1', 'display_name': 'PS5 Sala', 'previously_linked': False},
+        'fresh': {'options': [{'option_id': 'fresh-opt', 'name': 'PS5 Sala'}]},
+        'option_id': 'orig-opt',
+        'account_id': aid,
+        'agent_id': agid,
+    }
+    monkeypatch.setattr(ps5_cloud_discovery, '_context', lambda *_a, **_k: (console, account, link))
+    monkeypatch.setattr(
+        ps5_cloud_discovery,
+        'resolve_cloud_option',
+        lambda *_a, **_k: {'cloud_duid': 'cloud-duid-new-1', 'display_name': 'PS5 Sala', 'previously_linked': False},
+    )
+
+    with pytest.raises(AppError) as err:
+        ps5_cloud.verify_prepared_cloud_binding(
+            object(), cid, aid, prepared, agent_id=agid, require_saved_connection=True,
+        )
+    assert err.value.status == 409
+    assert err.value.code == 'ps5_connection_save_required'
+
+    verified = ps5_cloud.verify_prepared_cloud_binding(
+        object(), cid, aid, prepared, agent_id=agid, require_saved_connection=False,
+    )
+    assert verified['cloud_duid'] == 'cloud-duid-new-1'
+    assert verified['display_name'] == 'PS5 Sala'
+
+
+def test_card346_prepare_ps5_cloud_validates_confirmation_and_scope(monkeypatch):
+    """Card #346: _prepare_ps5_cloud exige confirmação booleana, plataforma PS5, método real e escopo admin."""
+    from app.services import connection_config
+
+    cid, aid, agid = uuid4(), uuid4(), uuid4()
+
+    @contextmanager
+    def fake_tx(*_a, **_k):
+        yield object()
+
+    monkeypatch.setattr(connection_config, 'tx', fake_tx)
+    monkeypatch.setattr(connection_config, 'one', lambda *_a, **_k: {'platform_code': 'PS5'})
+
+    # Sem option_id -> None.
+    body_empty = connection_config.ConnectionIn(method='remote_play_native', network_route='internet_psn', agent_id=agid, psn_account_id=aid)
+    assert connection_config._prepare_ps5_cloud(cid, body_empty, None) is None
+
+    # Owner não usa _prepare_ps5_cloud em apply_connection (usa proposta em owner.py).
+    body_opt = connection_config.ConnectionIn(
+        method='remote_play_native', network_route='internet_psn', agent_id=agid, psn_account_id=aid,
+        ps5_cloud_option_id='opt-1', ps5_cloud_confirmed=True,
+    )
+    with pytest.raises(AppError) as err_owner:
+        connection_config._prepare_ps5_cloud(cid, body_opt, uuid4())
+    assert err_owner.value.code == 'ps5_cloud_invalid'
+
+    # Sem ps5_cloud_confirmed=True -> confirmation_required.
+    body_unconfirmed = connection_config.ConnectionIn(
+        method='remote_play_native', network_route='internet_psn', agent_id=agid, psn_account_id=aid,
+        ps5_cloud_option_id='opt-1', ps5_cloud_confirmed=False,
+    )
+    with pytest.raises(AppError) as err_conf:
+        connection_config._prepare_ps5_cloud(cid, body_unconfirmed, None)
+    assert err_conf.value.code == 'confirmation_required'
+
+    # Método simulated -> ps5_cloud_invalid.
+    body_sim = connection_config.ConnectionIn(
+        method='simulated', agent_id=agid, psn_account_id=aid,
+        ps5_cloud_option_id='opt-1', ps5_cloud_confirmed=True,
+    )
+    with pytest.raises(AppError) as err_sim:
+        connection_config._prepare_ps5_cloud(cid, body_sim, None)
+    assert err_sim.value.code == 'ps5_cloud_invalid'

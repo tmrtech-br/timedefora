@@ -1219,6 +1219,8 @@ class ConnectionSettingsIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
     ps5_option_id: str | None = Field(default=None, max_length=8192)
     ps5_selection_id: UUID | None = None
+    ps5_cloud_option_id: str | None = Field(default=None, max_length=8192)
+    ps5_cloud_confirmed: bool = False
     expected_version: int | None = Field(default=None, ge=1)
     # LAN é uma proposta sob a chave da etapa 7; nunca permite escolher agente.
     method: Literal['remote_play_native'] = 'remote_play_native'
@@ -1294,24 +1296,54 @@ def put_connection_settings(console_id: UUID, body: ConnectionSettingsIn, p: Pri
     if body.network_route != 'lan':
         body.internal_host = None
     body.public_host, body.public_port = None, None
-    with tx(p.user_id) as conn:
-        row = owned_console(conn, console_id, p.user_id, edit=True)
-        data = connection_config.validate_proposal(conn, console_id, row, body,
-                                                   row.get('requested_account'), p.user_id)
-        current = (row['owner_pending'] or {}).get('connection') or one(conn, '''
-            select method, network_route, console_identifier, internal_host, public_host, public_port,
-                   resolution, fps, bitrate_kbps, standby_after_session, keep_awake_minutes
-            from console_connection_configs where console_id=%s
-        ''', (console_id,))
-        changed = not current or any(current.get(k) != data.get(k) for k in data)
-        conn.execute('''update consoles set owner_pending = owner_pending || jsonb_build_object('connection', %s::jsonb) where id=%s''',
-                     (json.dumps(data), console_id))
-        if changed:
-            _changed(conn, row)
-            if row['owner_approved_at'] is None:
-                _invalidate_connection_tests(conn, console_id)
-        audit_event(conn, 'owner.connection_proposed', 'consoles', console_id)
-    return {**data, 'pending': True}
+    cloud_prepared = None
+    if body.ps5_cloud_option_id:
+        with tx() as conn:
+            preview = owned_console(conn, console_id, p.user_id, edit=True)
+            account_id = preview.get('requested_account')
+            if preview['platform_code'] != 'PS5' or not account_id:
+                raise unprocessable('ps5_cloud_invalid', 'Vínculo Cloud só se aplica a PS5 com conta PSN vinculada.')
+        cloud_prepared = ps5_cloud.prepare_cloud_binding(
+            console_id, account_id, body.ps5_cloud_option_id, body.ps5_cloud_confirmed,
+            owner_user_id=p.user_id,
+        )
+    try:
+        with tx(p.user_id) as conn:
+            row = owned_console(conn, console_id, p.user_id, edit=True)
+            data = connection_config.validate_proposal(conn, console_id, row, body,
+                                                       row.get('requested_account'), p.user_id)
+            cloud_summary = None
+            if cloud_prepared:
+                cloud_verified = ps5_cloud.verify_prepared_cloud_binding(
+                    conn, console_id, row.get('requested_account'), cloud_prepared,
+                    owner_user_id=p.user_id, require_saved_connection=False,
+                )
+                cloud_summary = ps5_cloud.persist_verified_cloud_binding(
+                    conn, console_id, row.get('requested_account'), cloud_verified, p,
+                    owner_user_id=p.user_id, check_idle=True, schedule_inventory_refresh=True,
+                )
+            current = (row['owner_pending'] or {}).get('connection') or one(conn, '''
+                select method, network_route, console_identifier, internal_host, public_host, public_port,
+                       resolution, fps, bitrate_kbps, standby_after_session, keep_awake_minutes
+                from console_connection_configs where console_id=%s
+            ''', (console_id,))
+            changed = not current or any(current.get(k) != data.get(k) for k in data) or (cloud_prepared is not None)
+            conn.execute('''update consoles set owner_pending = owner_pending || jsonb_build_object('connection', %s::jsonb) where id=%s''',
+                         (json.dumps(data), console_id))
+            if changed:
+                _changed(conn, row)
+                if row['owner_approved_at'] is None:
+                    _invalidate_connection_tests(conn, console_id)
+            audit_event(conn, 'owner.connection_proposed', 'consoles', console_id)
+    except (psycopg.IntegrityError, psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+        if cloud_prepared is not None:
+            raise conflict('ps5_cloud_binding_conflict',
+                           'Este PS5 Cloud já está vinculado a outro aparelho físico ou titular. Confira o cadastro.') from None
+        raise
+    result = {**data, 'pending': True}
+    if cloud_summary is not None:
+        result['cloud_binding'] = cloud_summary
+    return jsonable(result)
 
 
 def _psn_for(conn, console_id, *, lock=False) -> dict | None:
