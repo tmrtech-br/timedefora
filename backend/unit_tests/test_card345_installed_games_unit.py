@@ -232,3 +232,142 @@ def test_enrich_pending_external_preserves_approved_name_adds_cover_and_skips_no
     }
     assert enriched[2] == {'code': 'PPSA33333', 'reason': 'ambiguous'}
     assert enriched[3] == {'code': 'PPSA44444', 'reason': 'unknown'}
+
+
+def test_enrich_pending_external_respects_max_lookups_and_resolves_incrementally_via_cache(monkeypatch):
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    monkeypatch.delenv('IGDB_CLIENT_ID', raising=False)
+    monkeypatch.delenv('IGDB_CLIENT_SECRET', raising=False)
+    calls = []
+
+    def fake_request(method, url, headers, data):
+        code = url.rsplit('/', 1)[-1]
+        calls.append(code)
+        return 200, {
+            'name': f'Game {code}',
+            'images': [{'type': 1, 'url': f'https://image.api.playstation.com/{code}.jpg'}],
+        }, {}
+
+    monkeypatch.setattr(catalog, '_request', fake_request)
+    pending = [{'code': f'PPSA0000{i}', 'reason': 'unknown'} for i in range(1, 7)]
+
+    # 1ª chamada: orçamento padrão limita a 3 consultas externas não cacheadas
+    first = inventory.enrich_pending_external(pending)
+    assert calls == ['PPSA00001', 'PPSA00002', 'PPSA00003']
+    assert [item.get('name') for item in first] == [
+        'Game PPSA00001', 'Game PPSA00002', 'Game PPSA00003', None, None, None,
+    ]
+    assert [item['code'] for item in first] == [f'PPSA0000{i}' for i in range(1, 7)]
+
+    # 2ª chamada: os 3 primeiros vêm do cache (sem gastar orçamento) e os 3 restantes são resolvidos
+    second = inventory.enrich_pending_external(pending)
+    assert calls == ['PPSA00001', 'PPSA00002', 'PPSA00003', 'PPSA00004', 'PPSA00005', 'PPSA00006']
+    assert [item.get('name') for item in second] == [f'Game PPSA0000{i}' for i in range(1, 7)]
+
+    # 3ª chamada: todos servidos do cache, zero chamadas externas
+    third = inventory.enrich_pending_external(pending)
+    assert len(calls) == 6
+    assert third == second
+
+
+def test_enrich_pending_external_respects_time_budget(monkeypatch):
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    monkeypatch.delenv('IGDB_CLIENT_ID', raising=False)
+    monkeypatch.delenv('IGDB_CLIENT_SECRET', raising=False)
+    now = [100.0]
+    calls = []
+
+    def fake_clock():
+        return now[0]
+
+    def slow_request(method, url, headers, data):
+        code = url.rsplit('/', 1)[-1]
+        calls.append(code)
+        now[0] += 3.0   # cada consulta consome 3s; orçamento total é 5s
+        return 200, {'name': f'Slow {code}', 'images': []}, {}
+
+    monkeypatch.setattr(catalog, '_request', slow_request)
+    pending = [{'code': f'PPSA1000{i}', 'reason': 'unknown'} for i in range(1, 5)]
+
+    result = inventory.enrich_pending_external(pending, max_lookups=4, time_budget_seconds=5.0, clock=fake_clock)
+    # 1ª consulta (t=100->103, remaining=2s), 2ª consulta (t=103->106, remaining=-1s) -> para antes da 3ª
+    assert calls == ['PPSA10001', 'PPSA10002']
+    assert [item.get('name') for item in result] == ['Slow PPSA10001', 'Slow PPSA10002', None, None]
+
+
+def test_enrich_pending_external_cache_only_never_calls_network_but_serves_cached(monkeypatch):
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    monkeypatch.delenv('IGDB_CLIENT_ID', raising=False)
+    monkeypatch.delenv('IGDB_CLIENT_SECRET', raising=False)
+    calls = []
+
+    def fake_request(method, url, headers, data):
+        calls.append(url)
+        return 200, {'name': 'Cached Game', 'images': [{'type': 1, 'url': 'https://image.api.playstation.com/cg.jpg'}]}, {}
+
+    monkeypatch.setattr(catalog, '_request', fake_request)
+    # Proprietário (cache_only=True) com cache frio: zero chamadas externas
+    cold = inventory.enrich_pending_external([{'code': 'PPSA22222', 'reason': 'unknown'}], cache_only=True)
+    assert calls == []
+    assert cold == [{'code': 'PPSA22222', 'reason': 'unknown'}]
+
+    # Admin aquece o cache
+    catalog.resolve_title_by_code('PPSA22222')
+    assert len(calls) == 1
+
+    # Proprietário (cache_only=True) aproveita o cache sem rede
+    warm = inventory.enrich_pending_external(
+        [{'code': 'PPSA22222', 'reason': 'unknown'}, {'code': 'PPSA33333', 'reason': 'unknown'}],
+        cache_only=True,
+    )
+    assert len(calls) == 1
+    assert warm[0]['name'] == 'Cached Game'
+    assert warm[0]['cover_url'] == 'https://image.api.playstation.com/cg.jpg'
+    assert warm[1] == {'code': 'PPSA33333', 'reason': 'unknown'}
+
+
+def test_sony_chihiro_unexpected_format_and_errors_degrade_safely_and_log_without_secrets(monkeypatch, caplog):
+    monkeypatch.delenv('IGDB_CLIENT_ID', raising=False)
+    monkeypatch.delenv('IGDB_CLIENT_SECRET', raising=False)
+    caplog.set_level('WARNING', logger=catalog.__name__)
+
+    # Mudança de formato (lista em vez de dict)
+    assert catalog.resolve_title_by_code(
+        'PPSA40001',
+        request=lambda *a: (200, ['SEGREDO_CORPO_INESPERADO'], {}),
+    ) is None
+    # Erro HTTP 503
+    assert catalog.resolve_title_by_code(
+        'PPSA40002',
+        request=lambda *a: (503, {'error': 'SEGREDO_503'}, {}),
+    ) is None
+    # Timeout de rede
+    def raise_timeout(*a):
+        raise TimeoutError('SEGREDO_URL_TOKEN')
+    assert catalog.resolve_title_by_code('PPSA40003', request=raise_timeout) is None
+
+    warnings = caplog.text
+    assert 'sony_store_code_lookup_falhou' in warnings
+    assert 'motivo=formato_inesperado' in warnings
+    assert 'motivo=http_503' in warnings
+    assert 'motivo=timeout' in warnings
+    assert 'SEGREDO_' not in warnings
+    assert 'store.playstation.com' not in warnings
+
+
+def test_register_game_in_schema_enforces_list_and_rank_limits():
+    from pydantic import ValidationError
+    from app.routers.psn_accounts import RegisterGameIn
+
+    # Limites válidos passam
+    ok = RegisterGameIn(code='PPSA12345', platform_codes=['PS5'] * 10, genres=['Ação'] * 30, featured_rank=1)
+    assert len(ok.platform_codes) == 10 and len(ok.genres) == 30
+
+    with pytest.raises(ValidationError):
+        RegisterGameIn(code='PPSA12345', platform_codes=['PS5'] * 11)
+    with pytest.raises(ValidationError):
+        RegisterGameIn(code='PPSA12345', genres=['Ação'] * 31)
+    with pytest.raises(ValidationError):
+        RegisterGameIn(code='PPSA12345', featured_rank=0)
+    with pytest.raises(ValidationError):
+        RegisterGameIn(code='PPSA12345', genres=['x' * 61])

@@ -2,6 +2,7 @@
 import logging
 import re
 import threading
+import time
 from datetime import timedelta
 
 from ..core import security
@@ -175,16 +176,52 @@ def name_unknown(conn, pending):
     return [{**item, 'name': names[item['code']]} if item['code'] in names else item for item in pending]
 
 
-def enrich_pending_external(pending, *, resolver=None, max_lookups=10):
+ENRICH_MAX_LOOKUPS = 3
+ENRICH_TIME_BUDGET_SECONDS = 5.0
+
+
+def _apply_resolved(item, resolved, validate_cover):
+    if not isinstance(resolved, dict):
+        return item
+    needs_name = not item.get('name')
+    needs_cover = not item.get('cover_url')
+    updated = dict(item)
+    if needs_name and isinstance(resolved.get('name'), str) and resolved['name'].strip():
+        updated['name'] = resolved['name'].strip()[:120]
+    cover = validate_cover(resolved.get('cover_url'))
+    if needs_cover and cover:
+        updated['cover_url'] = cover
+    return updated
+
+
+def enrich_pending_external(
+    pending,
+    *,
+    resolver=None,
+    cache_only=False,
+    max_lookups=3,
+    time_budget_seconds=5.0,
+    clock=None,
+):
     """Enriquece itens 'unknown' fora da transação do banco com nome e capa via catálogo externo (Sony Store / IGDB).
 
-    Preserva sempre o nome já aprovado em console (`name_unknown`); nunca falha a listagem do inventário.
+    - Acertos de cache em memória são sempre aproveitados sem gastar orçamento.
+    - Com `cache_only=True` (ex.: listagem do proprietário), nunca faz chamadas externas.
+    - No admin (`cache_only=False`), limita tanto o número de consultas externas não cacheadas
+      (`max_lookups`) quanto o orçamento total de tempo (`time_budget_seconds`); o restante permanece
+      apenas com o código e é resolvido incrementalmente nas próximas chamadas.
+    - Preserva sempre o nome já aprovado em console (`name_unknown`); nunca falha a listagem.
     """
     from . import title_catalog
-    if resolver is None:
+    now_fn = clock or time.monotonic
+    use_default_cache = resolver is None
+    if resolver is None and not cache_only:
         if not title_catalog.code_lookup_enabled():
-            return pending
-        resolver = title_catalog.resolve_title_by_code
+            cache_only = True
+        else:
+            resolver = title_catalog.resolve_title_by_code
+
+    deadline = now_fn() + max(0.0, float(time_budget_seconds))
     out = []
     lookups = 0
     for item in pending:
@@ -193,28 +230,52 @@ def enrich_pending_external(pending, *, resolver=None, max_lookups=10):
             continue
         needs_name = not item.get('name')
         needs_cover = not item.get('cover_url')
-        if (needs_name or needs_cover) and lookups < max_lookups:
-            lookups += 1
-            try:
-                resolved = resolver(item['code'])
-            except Exception:
-                resolved = None
-            if isinstance(resolved, dict):
-                updated = dict(item)
-                if needs_name and isinstance(resolved.get('name'), str) and resolved['name'].strip():
-                    updated['name'] = resolved['name'].strip()[:120]
-                cover = title_catalog.validate_store_image_url(resolved.get('cover_url'))
-                if needs_cover and cover:
-                    updated['cover_url'] = cover
-                out.append(updated)
+        if not (needs_name or needs_cover):
+            out.append(item)
+            continue
+        if use_default_cache:
+            hit, cached = title_catalog.get_cached_title_by_code(item['code'], clock=now_fn)
+            if hit:
+                out.append(_apply_resolved(item, cached, title_catalog.validate_store_image_url))
                 continue
-        out.append(item)
+        if cache_only or resolver is None:
+            out.append(item)
+            continue
+        remaining = deadline - now_fn()
+        if lookups >= max_lookups or remaining <= 0:
+            out.append(item)
+            continue
+        lookups += 1
+        try:
+            if resolver is title_catalog.resolve_title_by_code:
+                resolved = resolver(item['code'], clock=now_fn, timeout=remaining)
+            else:
+                resolved = resolver(item['code'])
+        except Exception:
+            resolved = None
+        out.append(_apply_resolved(item, resolved, title_catalog.validate_store_image_url))
     return out
 
 
-def enrich_unknown(conn, pending, *, resolver=None, max_lookups=10):
+def enrich_unknown(
+    conn,
+    pending,
+    *,
+    resolver=None,
+    cache_only=False,
+    max_lookups=3,
+    time_budget_seconds=5.0,
+    clock=None,
+):
     """Combina reconhecimento aprovado local (`name_unknown`) com enriquecimento externo (`enrich_pending_external`)."""
-    return enrich_pending_external(name_unknown(conn, pending), resolver=resolver, max_lookups=max_lookups)
+    return enrich_pending_external(
+        name_unknown(conn, pending),
+        resolver=resolver,
+        cache_only=cache_only,
+        max_lookups=max_lookups,
+        time_budget_seconds=time_budget_seconds,
+        clock=clock,
+    )
 
 
 def _view(conn, context, snapshot):
@@ -291,7 +352,8 @@ def games(p, account_id, console_id, *, refresh=False, owner_scope=False):
                        owner_id=p.user_id if owner_scope else None)
         _authorize(conn, p, account_id, owner_scope)
     if result.get('pending'):
-        result['pending'] = enrich_pending_external(result['pending'])
+        # Proprietário lê apenas do cache (zero chamadas externas síncronas); admin usa orçamento limitado.
+        result['pending'] = enrich_pending_external(result['pending'], cache_only=owner_scope)
     return result
 
 

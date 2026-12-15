@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date, datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from ..core import endpoint_http
@@ -206,12 +206,12 @@ class RegisterGameIn(BaseModel):
     min_minutes: int = Field(default=10, ge=10)
     max_minutes: int = Field(default=120, ge=1)
     featured_manual: bool = False
-    featured_rank: int | None = None
+    featured_rank: int | None = Field(default=None, ge=1, le=10000)
     image_rights_notes: str = Field(default='', max_length=500)
     stream_rights_allowed: bool = False
     is_coming_soon: bool = False
-    platform_codes: list[str] = Field(default_factory=list)
-    genres: list[str] = Field(default_factory=list)
+    platform_codes: list[Annotated[str, Field(min_length=1, max_length=32)]] = Field(default_factory=list, max_length=10)
+    genres: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=30)
 
 
 @router.post('/{account_id}/games/register', status_code=201)

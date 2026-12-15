@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -31,10 +32,11 @@ _STORE_IMAGE_HOSTS = frozenset({
     'gmedia.playstation.com',
 })
 _STORE_IMAGE_PATH_RE = re.compile(r'^/[A-Za-z0-9_./%+-]+$')
-CODE_LOOKUP_TIMEOUT = 4
+CODE_LOOKUP_TIMEOUT = 2
 CODE_LOOKUP_TTL = 1800.0
 CODE_NEGATIVE_TTL = 300.0
 CODE_CACHE_MAX = 512
+log = logging.getLogger(__name__)
 _CLASSIND_RATING_INT = {28: 'L', 29: '10', 30: '12', 31: '14', 32: '16', 33: '18'}
 _CLASSIND_RATING_STR = {
     'L': 'L', 'LIVRE': 'L', 'CLASS_IND_L': 'L',
@@ -1063,6 +1065,10 @@ def _parse_store_release_date(raw: object) -> str | None:
 
 
 def _parse_sony_store_container(body: object, code: str) -> dict | None:
+    """Interpreta resposta da API 'chihiro' da Sony PlayStation Store (não oficial / não documentada).
+
+    Qualquer mudança de formato ou estrutura inesperada retorna None de forma segura (fallback).
+    """
     if not isinstance(body, dict):
         return None
     target = body
@@ -1085,8 +1091,10 @@ def _parse_sony_store_container(body: object, code: str) -> dict | None:
     short_description = _truncate_text(raw_desc, 140) if raw_desc else ''
     description = _truncate_text(raw_desc, 5000) if raw_desc else ''
     release_date = _parse_store_release_date(target.get('release_date') or body.get('release_date'))
-    raw_genres = target.get('metadata', {}).get('genre', {}).get('values') if isinstance(target.get('metadata'), dict) else []
-    genres = _extract_genres({'genres': raw_genres if isinstance(raw_genres, list) else []})
+    meta_obj = target.get('metadata') if isinstance(target.get('metadata'), dict) else {}
+    genre_obj = meta_obj.get('genre') if isinstance(meta_obj.get('genre'), dict) else {}
+    raw_genres = genre_obj.get('values') if isinstance(genre_obj.get('values'), list) else []
+    genres = _extract_genres({'genres': raw_genres})
     return {
         'code': code,
         'name': name,
@@ -1101,7 +1109,13 @@ def _parse_sony_store_container(body: object, code: str) -> dict | None:
     }
 
 
-def _lookup_sony_store_code(code: str, *, request=None) -> dict | None:
+def _lookup_sony_store_code(code: str, *, request=None, timeout: float = CODE_LOOKUP_TIMEOUT) -> dict | None:
+    """Consulta a API pública 'chihiro' da Sony PlayStation Store (API NÃO OFICIAL / não documentada).
+
+    Pode mudar de formato ou ser descontinuada pela Sony sem aviso; falhas, timeouts ou formatos
+    inesperados são tratados de forma fechada com log seguro (sem dados sensíveis) e fallback para IGDB/código.
+    """
+    eff_timeout = max(0.5, min(float(timeout), float(CODE_LOOKUP_TIMEOUT)))
     for region, lang in (('BR', 'pt'), ('US', 'en')):
         url = f'https://store.playstation.com/store/api/chihiro/00_09_000/container/{region}/{lang}/99/{code}'
         try:
@@ -1115,20 +1129,38 @@ def _lookup_sony_store_code(code: str, *, request=None) -> dict | None:
                     url,
                     {'Accept': 'application/json', 'User-Agent': 'LocaPlay/1.0'},
                     None,
-                    timeout=CODE_LOOKUP_TIMEOUT,
+                    timeout=eff_timeout,
                 )
-        except Exception:
+        except TimeoutError:
+            log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=timeout', region)
+            break
+        except ValueError:
+            log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=json_invalido', region)
+            break
+        except Exception as exc:
+            log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=%s', region, type(exc).__name__)
             continue
         if 200 <= status < 300:
-            parsed = _parse_sony_store_container(body, code)
+            try:
+                parsed = _parse_sony_store_container(body, code)
+            except Exception:
+                log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
+                return None
             if parsed:
                 return parsed
+            if not isinstance(body, dict):
+                log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=formato_inesperado', region)
+                return None
         elif status in (429, 500, 502, 503, 504):
+            log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=http_%d', region, status)
+            break
+        elif status != 404:
+            log.warning('sony_store_code_lookup_falhou origem=chihiro regiao=%s motivo=http_%d', region, status)
             break
     return None
 
 
-def _lookup_igdb_external_code(code: str, *, request=None, clock=time.monotonic) -> dict | None:
+def _lookup_igdb_external_code(code: str, *, request=None, clock=time.monotonic, timeout: float = CODE_LOOKUP_TIMEOUT) -> dict | None:
     now = clock()
     with _rate_limit_lock:
         if _rate_limit_until > now:
@@ -1140,20 +1172,30 @@ def _lookup_igdb_external_code(code: str, *, request=None, clock=time.monotonic)
         'fields uid,url,name,game.id,game.name,game.cover.image_id,game.cover.url,game.platforms; '
         f'where uid ~ *"{code}"*; limit 5;'
     )
-    if not _igdb_concurrency.acquire(timeout=2.0):
+    eff_timeout = max(0.5, min(float(timeout), float(CODE_LOOKUP_TIMEOUT)))
+    if not _igdb_concurrency.acquire(timeout=min(1.0, eff_timeout)):
         return None
     try:
         token, from_cache = _get_igdb_token(client_id, secret, request_fn=request, clock=clock)
         status, body, resp_headers = 503, {}, {}
         for attempt in range(2):
             try:
-                status, body, resp_headers = _interactive_http(
-                    request,
-                    'POST',
-                    'https://api.igdb.com/v4/external_games',
-                    {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
-                    query.encode(),
-                )
+                if request is not None or _request is not _DEFAULT_REQUEST:
+                    status, body, resp_headers = _interactive_http(
+                        request,
+                        'POST',
+                        'https://api.igdb.com/v4/external_games',
+                        {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
+                        query.encode(),
+                    )
+                else:
+                    status, body, resp_headers = _http_call(
+                        'POST',
+                        'https://api.igdb.com/v4/external_games',
+                        {'Client-ID': client_id, 'Authorization': f'Bearer {token}', 'Content-Type': 'text/plain'},
+                        query.encode(),
+                        timeout=eff_timeout,
+                    )
             except Exception:
                 return None
             if status == 401 and from_cache and attempt == 0:
@@ -1210,26 +1252,57 @@ def _lookup_igdb_external_code(code: str, *, request=None, clock=time.monotonic)
     return candidates[0][2]
 
 
+def get_cached_title_by_code(code: str, *, clock=time.monotonic) -> tuple[bool, dict | None]:
+    """Lê apenas o cache em memória (positivo ou negativo com TTL), sem qualquer chamada de rede."""
+    norm = _normalize_title_code(code)
+    if not norm:
+        return False, None
+    now = clock()
+    with _code_lock:
+        cached = _code_cache.get(norm)
+        if cached and cached[0] > now:
+            return True, (dict(cached[1]) if cached[1] is not None else None)
+    return False, None
+
+
+def lookup_igdb_external_id(conn, title: str, platform: str | None = None) -> str | None:
+    """Consulta o external_id IGDB no catálogo local `game_title_catalog` (helper compartilhado)."""
+    from ..core.db import one
+    clean_plat = (platform or '').strip().upper()
+    row = one(
+        conn,
+        """select external_id from game_title_catalog
+           where source='igdb' and name_folded=%s
+           order by case when %s <> '' and %s = any(platforms) then 0
+                         when 'PS5' = any(platforms) then 1 else 2 end, external_id
+           limit 1""",
+        (fold(title), clean_plat, clean_plat),
+    )
+    if row and re.fullmatch(r'\d{1,20}', str(row['external_id'])):
+        return str(row['external_id'])
+    return None
+
+
 def resolve_title_by_code(
     code: str,
     *,
     request=None,
     clock=time.monotonic,
     use_cache: bool = True,
+    timeout: float = CODE_LOOKUP_TIMEOUT,
 ) -> dict | None:
     """Resolve nome e capa de um código PlayStation (PPSA/CUSA) via Sony Store e fallback IGDB.
 
-    Usa cache em memória (positivo e negativo) e deduplicação em voo. Nunca levanta exceção de rede.
+    Usa cache em memória (positivo e negativo com TTL) e deduplicação em voo. Nunca levanta exceção de rede.
     """
     norm = _normalize_title_code(code)
     if not norm:
         return None
     now = clock()
     if use_cache:
-        with _code_lock:
-            cached = _code_cache.get(norm)
-            if cached and cached[0] > now:
-                return dict(cached[1]) if cached[1] is not None else None
+        hit, cached_val = get_cached_title_by_code(norm, clock=clock)
+        if hit:
+            return cached_val
 
     leader = False
     slot: dict | None = None
@@ -1245,15 +1318,16 @@ def resolve_title_by_code(
     else:
         leader = True
 
+    eff_timeout = max(0.5, min(float(timeout), float(CODE_LOOKUP_TIMEOUT)))
     if not leader and slot is not None:
-        if not slot['event'].wait(timeout=CODE_LOOKUP_TIMEOUT + 2.0):
+        if not slot['event'].wait(timeout=eff_timeout + 1.0):
             return None
         return dict(slot['result']) if slot['result'] is not None else None
 
     try:
-        resolved = _lookup_sony_store_code(norm, request=request)
+        resolved = _lookup_sony_store_code(norm, request=request, timeout=eff_timeout)
         if not resolved:
-            resolved = _lookup_igdb_external_code(norm, request=request, clock=clock)
+            resolved = _lookup_igdb_external_code(norm, request=request, clock=clock, timeout=eff_timeout)
         if use_cache:
             ttl = CODE_LOOKUP_TTL if resolved is not None else CODE_NEGATIVE_TTL
             with _code_lock:
@@ -1325,17 +1399,7 @@ def fetch_metadata_by_code(
             if re.fullmatch(r'\d{1,20}', cand_ext):
                 resolved_ext = cand_ext
         elif conn is not None:
-            cat_row = one(
-                conn,
-                """select external_id from game_title_catalog
-                   where source='igdb' and name_folded=%s
-                   order by case when %s <> '' and %s = any(platforms) then 0
-                                 when 'PS5' = any(platforms) then 1 else 2 end, external_id
-                   limit 1""",
-                (fold(resolved_title), clean_plat, clean_plat),
-            )
-            if cat_row and re.fullmatch(r'\d{1,20}', str(cat_row['external_id'])):
-                resolved_ext = str(cat_row['external_id'])
+            resolved_ext = lookup_igdb_external_id(conn, resolved_title, clean_plat) or ''
 
     igdb_meta = None
     if resolved_ext or resolved_title:

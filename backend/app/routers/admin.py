@@ -399,16 +399,7 @@ def title_metadata(
 
         def _catalog_lookup(resolved_title: str, plat: str) -> str | None:
             with tx() as conn:
-                cat_row = one(
-                    conn,
-                    """select external_id from game_title_catalog
-                       where source='igdb' and name_folded=%s
-                       order by case when %s <> '' and %s = any(platforms) then 0
-                                     when 'PS5' = any(platforms) then 1 else 2 end, external_id
-                       limit 1""",
-                    (title_catalog.fold(resolved_title), plat, plat),
-                )
-                return str(cat_row['external_id']) if cat_row else None
+                return title_catalog.lookup_igdb_external_id(conn, resolved_title, plat)
 
         meta = title_catalog.fetch_metadata_by_code(
             clean_code,
@@ -430,17 +421,7 @@ def title_metadata(
     resolved_ext = clean_ext
     if not resolved_ext and clean_title:
         with tx() as conn:
-            row = one(
-                conn,
-                """select external_id from game_title_catalog
-                   where source='igdb' and name_folded=%s
-                   order by case when %s <> '' and %s = any(platforms) then 0
-                                 when 'PS5' = any(platforms) then 1 else 2 end, external_id
-                   limit 1""",
-                (title_catalog.fold(clean_title), clean_plat, clean_plat),
-            )
-        if row and re.fullmatch(r'\d{1,20}', str(row['external_id'])):
-            resolved_ext = str(row['external_id'])
+            resolved_ext = title_catalog.lookup_igdb_external_id(conn, clean_title, clean_plat) or ''
 
     try:
         meta = title_catalog.fetch_igdb_metadata(

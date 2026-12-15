@@ -428,6 +428,30 @@ def test_card345_pending_unknown_resolves_name_and_cover_from_catalog(inventory_
         'cover_url': 'https://image.api.playstation.com/astro-cover.jpg',
     }
     assert pending['PPSA66666'] == {'code': 'PPSA66666', 'reason': 'unknown'}
+    # Valida limite max_length das listas no schema RegisterGameIn
+    reg_path = f"/admin/psn-accounts/{w['account']['id']}/games/register?console_id={cid}"
+    assert api.post(reg_path, json={'code': 'PPSA77777', 'title': 'Too Many', 'genres': [f'G{i}' for i in range(31)]}).status_code == 422
+    assert api.post(reg_path, json={'code': 'PPSA77777', 'title': 'Too Many', 'platform_codes': ['PS5'] * 11}).status_code == 422
+    title_catalog.clear_metadata_cache()
+
+
+def test_card345_owner_listing_does_not_perform_external_code_lookups(inventory_world, monkeypatch):
+    """#345: listagem do proprietário não dispara chamadas externas (usa somente cache se já aquecido)."""
+    from app.services import title_catalog
+    title_catalog.clear_metadata_cache()
+    monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    external_calls = []
+
+    def fail_if_called(method, url, headers, data):
+        external_calls.append(url)
+        return 200, {'name': 'External Name', 'images': []}, {}
+
+    monkeypatch.setattr(title_catalog, '_request', fail_if_called)
+    w = inventory_world
+    w['send'].return_value = {'result': 'success', 'codes': ['PPSA77777']}
+    result = service.games(w['p'], w['account']['id'], w['console']['id'], refresh=True, owner_scope=True)
+    assert external_calls == []
+    assert result['pending'] == [{'code': 'PPSA77777', 'reason': 'unknown'}]
     title_catalog.clear_metadata_cache()
 
 
