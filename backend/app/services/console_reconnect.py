@@ -101,6 +101,13 @@ def apply_console_status(session_id, data, observed_at):
     from .console_error_guard import report_inconclusive
     report_inconclusive(session_id, data)
     with tx() as conn:
+        if (isinstance(data, dict) and data.get('session_id') == str(session_id)
+                and data.get('session_active') is True and data.get('streaming') is True
+                and data.get('media_readiness_v1') is True):
+            from .spectator_authority import confirm_generation
+            current = lock_session(conn, session_id, skip_locked=True)
+            if current:
+                confirm_generation(conn, current, data, observed_at)
         error_guard = get_settings(conn).get('console_error_guard_enabled') is True
         if error_guard:
             from .console_error_guard import billing_status

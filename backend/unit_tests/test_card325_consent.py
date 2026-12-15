@@ -82,7 +82,7 @@ def test_public_policy_is_owner_only_and_not_cached(monkeypatch):
 def test_media_authority_requires_explicit_consent_only_without_guard(monkeypatch, current, required):
     from app.services import spectator_authority as authority
     rows = iter([{'physical_device_id': 'device'}, {
-        'console_id': 'console', 'broadcast_allowed': True,
+        'console_id': 'console', 'broadcast_allowed': True, 'media_generation': 0,
         'playing_reservation_id': 'r', 'playing_user_id': 'owner'}])
     conn = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: next(rows)))
     monkeypatch.setattr(authority, 'settings', lambda conn: {

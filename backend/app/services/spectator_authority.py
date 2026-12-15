@@ -10,6 +10,13 @@ from uuid import uuid4
 from .spectators import Denied, has_current_consent
 
 
+# Compatibilidade durante o deploy: coluna ausente mantém o contrato legado;
+# coluna presente e NULL nunca concede acesso sem confirmação do agente.
+_MEDIA_GENERATION_SQL = """(case when to_jsonb(s) ? 'agent_video_generation'
+    then (to_jsonb(s)->>'agent_video_generation')::bigint
+    else s.console_video_generation end)"""
+
+
 # Shared by admission and every HTTP revalidation; do not diverge their rules.
 _ELIGIBLE_SQL = '''select r.id reservation_id,r.user_id,c.physical_device_id,
         s.id session_id,s.console_id,s.console_video_generation media_generation,
@@ -36,6 +43,30 @@ _ELIGIBLE_SQL = '''select r.id reservation_id,r.user_id,c.physical_device_id,
             join consoles cp on cp.id=prep.console_id
             where cp.physical_device_id=c.physical_device_id and prep.status='pending')
         order by s.id limit 1'''
+_ELIGIBLE_SQL = _ELIGIBLE_SQL.replace('s.console_video_generation', _MEDIA_GENERATION_SQL)
+
+
+def confirm_generation(conn, session, data, observed_at):
+    """Status autenticado da sessão exata; chamador detém o lock da sessão.
+
+    A época de ACK/quedas do jogador permanece independente. Reinício com
+    contador menor exige nova sessão, nunca ressuscita uma geração antiga.
+    """
+    if ('agent_video_generation' not in session or session['status'] not in ('ready', 'active')
+            or not isinstance(data, dict) or data.get('session_id') != str(session['id'])
+            or data.get('session_active') is not True or data.get('streaming') is not True
+            or data.get('media_readiness_v1') is not True):
+        return
+    generation = data.get('video_generation')
+    previous = session.get('agent_video_generation')
+    stamp = session.get('agent_video_observed_at')
+    # spectator_grants.media_generation usa integer; exceder o contrato nega.
+    if (type(generation) is not int or not 0 <= generation < 2**31
+            or (previous is not None and generation < previous)
+            or (stamp is not None and observed_at <= stamp)):
+        return
+    conn.execute('''update game_sessions set agent_video_generation=%s,
+        agent_video_observed_at=%s where id=%s''', (generation, observed_at, session['id']))
 
 
 def settings(conn):
@@ -61,7 +92,7 @@ def eligible(conn, user_id, reservation_id, *, lock=False):
                      (device['physical_device_id'],))
     suffix = ' for share of r,u,c,s,playing,player' if lock else ''
     row = conn.execute(_ELIGIBLE_SQL + suffix, (reservation_id, user_id)).fetchone()
-    if not row:
+    if not row or row['media_generation'] is None:
         raise Denied('Spectator unavailable')
     cfg = settings(conn)
     if (cfg['spectator_mode_enabled'] is not True or
@@ -163,7 +194,7 @@ def denial_reason(conn, user_id, reservation_id, token):
             or r.ends_at<=clock_timestamp() then 'janela_reserva'
           when s.id is null or s.status<>'active' or s.contract_starts_at>clock_timestamp()
             or s.contract_ends_at<=clock_timestamp() then 'janela_sessao'
-          when s.console_id<>g.console_id or s.console_video_generation<>g.media_generation
+          when s.console_id<>g.console_id or MEDIA_GENERATION is distinct from g.media_generation
             then 'vinculo_sessao'
           when (s.spectator_broadcast_allowed and playing.spectator_broadcast_allowed) is not true
             then 'consentimento_revogado'
@@ -177,7 +208,8 @@ def denial_reason(conn, user_id, reservation_id, token):
         from (values(1)) seed(n) left join matching_grant g on true
         left join reservations r on r.id=g.reservation_id
         left join game_sessions s on s.id=g.session_id
-        left join reservations playing on playing.id=s.reservation_id cross join config''',
+        left join reservations playing on playing.id=s.reservation_id cross join config'''
+        .replace('MEDIA_GENERATION', _MEDIA_GENERATION_SQL),
         (sha256(token.encode()).hexdigest(),user_id,reservation_id)).fetchone()
     reason = row.get('reason') if row else None
     allowed = {'grant_ausente','grant_revogado','grant_expirado','janela_reserva','janela_sessao',

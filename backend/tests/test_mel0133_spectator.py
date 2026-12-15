@@ -133,8 +133,13 @@ def test_paid_queue_active_session_optout_and_http_gate(world, freeze,monkeypatc
                 spectator_authority.issue(conn, viewer['id'], UUID(queued['id']))
     assert playing_api.put(f'/reservations/{first["id"]}/spectator-preference',
                            json={'allowed': True, 'consent_version': policy['consent_version']}).status_code == 200
+    from app.services.console_reconnect import apply_console_status
+    from app.core import timeutil
+    apply_console_status(UUID(sid), dict(session_id=sid, session_active=True, streaming=True,
+        media_readiness_v1=True, video_generation=0), timeutil.now())
     with tx() as conn:
         token,grant=spectator_authority.issue(conn,viewer['id'],UUID(queued['id']))
+        assert grant['media_generation'] == 0
     room=viewer_api.get(f'/reservations/{queued["id"]}/waiting-room')
     assert room.status_code==200,room.text
     assert room.json()['spectator']['enabled'] is True
