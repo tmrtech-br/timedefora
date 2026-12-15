@@ -875,10 +875,22 @@ def test_card356_new_console_unified_save_publishes_without_reasking_and_standal
     initial = api.get(f'/admin/consoles/{cid1}').json()
     assert initial['cloud_binding']['psapp_ready'] is False
 
+    # Card #359: confirmar só o Cloud não pode deixar a PSN sem seleção Remote Play.
+    # Salvar apenas agente/conta continua permitido, mas não completa o vínculo.
+    partial1 = api.put(f'/admin/consoles/{cid1}/connection', json={
+        'method': 'remote_play_native', 'network_route': 'internet_psn',
+        'agent_id': str(agid), 'psn_account_id': str(aid),
+    })
+    assert partial1.status_code == 200, partial1.text
     rp1 = api.post(f'/admin/consoles/{cid1}/ps5-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
     cld1 = api.post(f'/admin/consoles/{cid1}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)}).json()
     rp_opt1 = rp1['options'][0]['option_id']
     cld_opt1 = next(o['option_id'] for o in cld1['options'] if o['name'] == 'PS5-TDF-0001')
+    cloud_only = api.put(f'/admin/consoles/{cid1}/ps5-cloud-binding', json={
+        'account_id': str(aid), 'agent_id': str(agid), 'option_id': cld_opt1, 'confirmed': True,
+    })
+    assert cloud_only.status_code == 409, cloud_only.text
+    assert cloud_only.json()['code'] == 'ps5_selection_required'
 
     saved1 = api.put(f'/admin/consoles/{cid1}/connection', json={
         'method': 'remote_play_native', 'network_route': 'internet_psn',

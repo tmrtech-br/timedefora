@@ -24,6 +24,7 @@ export default function Ps5CloudBinding({
   requiresSavedConnection = false,
   unifiedInForm = false,
   connectionSaved = false,
+  statusOnly = false,
   forceExpandKey = 0,
   onChanged,
 }: {
@@ -38,6 +39,8 @@ export default function Ps5CloudBinding({
   unifiedInForm?: boolean;
   /** Quando true e o vínculo Cloud ainda falta, abre a seção pronta para confirmar sem refazer testes. */
   connectionSaved?: boolean;
+  /** O fluxo de conexão é o único ponto de confirmação. */
+  statusOnly?: boolean;
   /** Incrementado pelo pai ao clicar no botão direto do banner/Publicação para abrir e rolar até aqui. */
   forceExpandKey?: number;
   onChanged: () => void;
@@ -73,9 +76,13 @@ export default function Ps5CloudBinding({
 
   useEffect(() => {
     if (!forceExpandKey) return;
+    if (statusOnly) {
+      document.getElementById('ps5-connection-selection')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     setExpanded(true);
     sectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-  }, [forceExpandKey]);
+  }, [forceExpandKey, statusOnly]);
 
   const status = summary?.status ?? 'missing';
   useEffect(() => {
@@ -96,6 +103,18 @@ export default function Ps5CloudBinding({
   const hasBinding = status === 'active' || status === 'proposed' || status === 'approved_pending_apply';
   const missingOnSavedConnection = connectionSaved && !hasBinding && !requiresSavedConnection;
   const collapsedByDefault = status === 'active' || (unifiedInForm && !missingOnSavedConnection && !error && !discovery);
+
+  if (statusOnly) {
+    return <section id={id} className="stack" aria-label="Estado do vínculo Cloud do PS5">
+      <div className="row">
+        <strong>Vínculo Cloud do PS5</strong>
+        <StatusPill status={status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[status]} />
+      </div>
+      <p className="small muted">{hasBinding
+        ? `Console: ${summary?.display_name || 'PS5'}.`
+        : 'Escolha a rede e a conta PSN vinculada acima e use “Consultar consoles PS5”. A confirmação do console e o vínculo Cloud são feitos junto à configuração de conexão.'}</p>
+    </section>;
+  }
 
   async function discover() {
     const request = ++generation.current;

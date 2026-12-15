@@ -162,6 +162,9 @@ function ConsoleWindows({ c, group, onChange }: { c: AdminConsole; group: string
   // PS5 pela conta PlayStation: só os jogos instalados (e cadastrados) podem ser vinculados.
   const accountId = c.platform_code === 'PS5' ? c.connection.psn_account_id ?? null : null;
   const inventory = useApi<Inventory>(accountId ? `/admin/psn-accounts/${accountId}/games?console_id=${c.id}` : null);
+  useEffect(() => {
+    if (accountId) void inventory.reload();
+  }, [accountId, c.connection.version, c.cloud_binding?.revision, inventory.reload]);
   // Falha ao ler a lista (exceto flag desligada = 404) não libera o catálogo inteiro: vincula só com lista válida.
   const { restricted, failed, expired, installed } = linkState(accountId, inventory.data, inventory.error);
   const canDelete = !!me?.roles.some((role) => role === 'admin' || role === 'superadmin') &&
@@ -430,7 +433,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
             <span><b>{cloudBanner.title}:</b> {cloudBanner.text}</span>
             {!c.is_published && (
               <button type="button" className="btn sm primary" onClick={goToCloudBinding}>
-                {cloudBanner.actionLabel || 'Confirmar vínculo Cloud agora'}
+                Ir para Conexão e transmissão
               </button>
             )}
           </div>
@@ -556,6 +559,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
         </div>
         {c.platform_code === 'PS5' && m !== 'unconfigured' && m !== 'simulated' && (
           <Ps5CloudBinding
+            statusOnly
             id="ps5-cloud-binding"
             consoleId={c.id}
             scope="admin"
@@ -749,7 +753,7 @@ export function ConsoleEditor({ c, onChange, onDelete, onSelectTab, onboarding =
           <div className="row">
           <button className="btn primary" disabled={busy || c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/publish`); onChange(); }, 'Console publicado para vendas.')}><Rocket size={16} aria-hidden />Publicar</button>
           {!c.is_published && cloudBanner && psappLinkEnabled && (
-            <button type="button" className="btn" onClick={goToCloudBinding}>{cloudBanner.actionLabel || 'Confirmar vínculo Cloud agora'}</button>
+            <button type="button" className="btn" onClick={goToCloudBinding}>Ir para Conexão e transmissão</button>
           )}
           <button className="btn" disabled={busy || !c.is_published} onClick={() => run(async () => { await post(`/admin/consoles/${c.id}/unpublish`); onChange(); }, 'Console despublicado.')}>Despublicar</button>
         </div></ConsoleSection>}

@@ -1,5 +1,6 @@
 """MEL-0074 P3: orquestração privada; NPSSO nunca é persistido."""
 import hmac
+from datetime import timedelta
 from psycopg.errors import DeadlockDetected, SerializationFailure
 from uuid import UUID
 
@@ -325,6 +326,20 @@ def _has_link(conn, console_id) -> bool:
     return bool(console['psn_account_id']) and _current_identity(conn, console['psn_account_id'])
 
 
+def _cleanup_blocks_console_change(session, now):
+    """Não confirma limpeza nem libera leases: limita apenas este guard de configuração.
+
+    Preserva tentativas em voo; uma pendência terminal sem tentativa ativa deixa
+    de impedir configuração após 15 minutos contados do encerramento real.
+    """
+    attempt = session.get('agent_cleanup_attempt_until')
+    if attempt is not None and attempt > now:
+        return True
+    ended = session.get('ended_at')
+    return (session['status'] not in ('ended', 'expired', 'failed')
+            or ended is None or ended > now - timedelta(minutes=15))
+
+
 def guard_console_change(conn, console_id):
     if get_settings(conn).get('psapp_link_enabled') is not True:
         return
@@ -339,7 +354,15 @@ def guard_console_change(conn, console_id):
         if one(conn, '''select 1 where exists(select 1 from console_preparations p
             join reservations r on r.id=p.reservation_id join consoles c on c.id=p.console_id
             where c.physical_device_id=%s and p.status in ('pending','ready')
-            and r.status in ('confirmed','active')) or exists(select 1 from game_sessions s
-            join consoles c on c.id=s.console_id where c.physical_device_id=%s and s.agent_cleanup_pending)''',
-            (row['physical_device_id'], row['physical_device_id'])):
-            raise conflict('app_link_busy', 'Aguarde o fim do preparo ou da limpeza do console.')
+            and r.status in ('confirmed','active'))''', (row['physical_device_id'],)):
+            raise conflict('app_link_busy', 'Aguarde o fim do preparo do console e tente novamente.')
+        pending = conn.execute('''select s.status, s.ended_at, s.agent_cleanup_attempt_until
+            from game_sessions s join consoles c on c.id=s.console_id
+            where c.physical_device_id=%s and s.agent_cleanup_pending''',
+            (row['physical_device_id'],)).fetchall()
+        if any(_cleanup_blocks_console_change(s, timeutil.now()) for s in pending):
+            raise conflict('app_link_busy', 'A limpeza do console ainda está pendente ou em andamento. '
+                           'Tente novamente após a tentativa atual (até 60 segundos). '
+                           'Se persistir, peça à equipe para verificar a conexão do agente; '
+                           'pendências de sessões encerradas deixam de bloquear esta configuração após 15 minutos, '
+                           'quando não há limpeza em andamento.')

@@ -186,6 +186,25 @@ def verify_prepared_cloud_binding(conn, console_id, account_id, prepared, *,
     }
 
 
+def _require_remote_selection(conn, console_id, account_id):
+    """Cloud não substitui a identidade Remote Play exigida pelo inventário PSN."""
+    context = one(conn, '''select cfg.network_route,
+        c.owner_pending->'connection'->>'network_route' proposed_route,
+        exists(select 1 from ps5_console_selections s
+            where s.id in (cfg.ps5_selection_id,c.owner_ps5_selection_id)
+              and s.console_id=c.id and s.psn_account_id=%s
+              and s.invalidated_at is null
+              and s.physical_device_id=c.physical_device_id
+              and s.owner_user_id is not distinct from c.owner_user_id) selected
+        from consoles c join console_connection_configs cfg on cfg.console_id=c.id
+        where c.id=%s''', (account_id, console_id))
+    if context and (context.get('network_route') == 'internet_psn'
+                    or context.get('proposed_route') == 'internet_psn') and not context.get('selected'):
+        raise conflict('ps5_selection_required',
+                       'Em Conexão e transmissão, consulte os consoles PS5, escolha o console '
+                       'e salve a configuração para gravar a seleção Remote Play e o vínculo Cloud juntos.')
+
+
 def persist_verified_cloud_binding(conn, console_id, account_id, verified, principal, *,
                                    owner_user_id=None, check_idle=True,
                                    schedule_inventory_refresh=True) -> dict:
@@ -195,6 +214,7 @@ def persist_verified_cloud_binding(conn, console_id, account_id, verified, princ
         _ensure_idle(conn, console_id)
     from .psapp_flow import guard_console_change
     guard_console_change(conn, console_id)
+    _require_remote_selection(conn, console_id, account_id)
 
     c = verified['console']
     link = verified['link']
