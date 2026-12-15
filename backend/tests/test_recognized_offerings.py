@@ -229,4 +229,8 @@ def test_blocked_publication_message_names_games_and_paths(inventory):
     assert response.json()['code'] == 'no_recognized_games'
     detail = response.json()['detail']
     assert f'no Catálogo: {title}' in detail
-    assert 'vincule novamente em "Vínculo de jogos": Jogo oculto' in detail
+    assert 'Jogo oculto' not in detail   # há vínculo vigente: o cancelado não entra
+    with tx() as conn:
+        conn.execute("update console_game_assignments set status='cancelled' where console_id=%s", (cid,))
+    detail = api.post(path).json()['detail']
+    assert 'vincule novamente em "Vínculo de jogos": ' in detail and 'Jogo oculto' in detail
