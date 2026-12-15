@@ -200,3 +200,67 @@ def test_open_remote_peer_counts_ignored_platform_and_duid_without_leaking_duid(
     assert 'secret-token' not in caplog.text
     assert 'secretOnlineId' not in caplog.text
     assert 'push.playstation.net' not in caplog.text
+
+
+@pytest.mark.parametrize('code,expected', [(20, 'unable to get local issuer certificate'), (10, 'certificate has expired'), (999, 'certificate verification failed')])
+def test_push_certificate_diagnostics_are_safe_end_to_end(monkeypatch, caplog, code, expected):
+    import ssl
+    host = 'fixture-pushcl.np.communication.playstation.net'
+    secret = 'Bearer SECRET https://user:password@host/?token=SECRET account-private'
+    certificate_error = ssl.SSLCertVerificationError(1, secret)
+    certificate_error.verify_code = code
+    certificate_error.verify_message = secret
+    connector_error = aiohttp.ClientConnectorCertificateError(
+        SimpleNamespace(host=host, port=443, is_ssl=True), certificate_error)
+
+    class Http:
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {'fqdn': host})
+
+    class Context:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def ws_connect(self, url, **kwargs):
+            context = kwargs['ssl']
+            assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+            assert context.verify_flags & ssl.VERIFY_X509_STRICT
+            assert not context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
+            raise connector_error
+
+    monkeypatch.setattr(negotiation.aiohttp, 'ClientSession', lambda **kwargs: Context())
+
+    async def run():
+        async with open_remote_peer(Http(), secret, 'PS5', duid='a' * 64):
+            pytest.fail('Handshake must fail')
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(NegotiationError) as result:
+            asyncio.run(run())
+        error = result.value
+        assert error.reason == 'ws_refused' and error.stage == 'push_connect'
+        assert error.tls_hostname == host and error.tls_verify_code == code
+        wrapped = links.LinkError('safe')
+        links._copy_psn_diagnostics(error, wrapped)
+        wrapped.__cause__ = error
+        links._log_psn_end_safe(_Task(wrapped))
+    assert caplog.text.count('hostname=' + host) == 2
+    assert 'verify_code=' + str(code) in caplog.text
+    assert 'verify_message=' + expected in caplog.text
+    for private in ('SECRET', 'password', 'account-private', 'Bearer', 'https://'):
+        assert private not in caplog.text
+
+
+def test_tls_log_revalidates_closed_fields(caplog):
+    error = NegotiationError('push_connect', 'secret')
+    error.tls_hostname = 'push.playstation.net\nAuthorization: Bearer SECRET'
+    error.tls_verify_code = 999
+    error.tls_verify_message = 'token=SECRET'
+    with caplog.at_level(logging.WARNING):
+        links._log_psn_end_safe(_Task(error))
+    assert 'hostname=-' in caplog.text
+    assert 'verify_message=certificate verification failed' in caplog.text
+    assert 'SECRET' not in caplog.text

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -384,3 +385,165 @@ async def test_agent_importa_login_sony_feito_pelo_servidor(tmp_path):
         assert result.json()['account']['status'] == 'linked'
         assert 'RT' not in result.text
     assert PsnAccountStore(tmp_path / 'v', protector=TestCipher()).get('acc1')['refresh_token'] == 'RT'
+
+
+# Card #336: real OpenSSL handshakes in memory; no sockets or Sony endpoints.
+@pytest.fixture
+def push_tls_pki(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
+
+    now = datetime.now(timezone.utc)
+
+    def key():
+        return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    def issue(name, public_key, issuer, issuer_key, *, ca=False, expired=False, hostname='push.test'):
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+        cert = (x509.CertificateBuilder().subject_name(subject)
+                .issuer_name(issuer.subject if issuer else subject).public_key(public_key)
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(days=3))
+                .not_valid_after(now + timedelta(days=-1 if expired else 30))
+                .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+                .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False,
+                    key_encipherment=not ca, data_encipherment=False, key_agreement=False,
+                    key_cert_sign=ca, crl_sign=ca, encipher_only=False, decipher_only=False), critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False))
+        if not ca:
+            cert = cert.add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
+            cert = cert.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        return cert.sign(issuer_key, hashes.SHA256())
+
+    root_key, intermediate_key, leaf_key = key(), key(), key()
+    root = issue('Root', root_key.public_key(), None, root_key, ca=True)
+    intermediate = issue('Intermediate', intermediate_key.public_key(), root, root_key, ca=True)
+
+    def pem(cert):
+        return cert.public_bytes(serialization.Encoding.PEM).decode('ascii')
+
+    def save(name, text):
+        path = tmp_path / name
+        path.write_text(text, encoding='ascii')
+        return path
+
+    root_path = save('root.pem', pem(root))
+    intermediate_path = save('intermediate.pem', pem(intermediate))
+    key_path = save('leaf.key', leaf_key.private_bytes(serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode('ascii'))
+
+    def server(*, expired=False, expired_intermediate=False):
+        import ssl
+        issuer = (issue('Intermediate', intermediate_key.public_key(), root, root_key, ca=True, expired=True)
+                  if expired_intermediate else intermediate)
+        leaf = issue('Leaf', leaf_key.public_key(), issuer, intermediate_key, expired=expired)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        # The server sends ONLY the leaf, reproducing the missing intermediate.
+        context.load_cert_chain(save('leaf.pem', pem(leaf)), key_path)
+        return context, issuer
+
+    return SimpleNamespace(root=root_path, intermediate=intermediate_path,
+        server=server, issue=issue, key=key, pem=pem, save=save, root_cert=root, root_key=root_key)
+
+
+def _push_tls_handshake(client_ctx, server_ctx, hostname='push.test'):
+    import ssl
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    server_in, server_out = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = client_ctx.wrap_bio(incoming, outgoing, server_hostname=hostname)
+    server = server_ctx.wrap_bio(server_in, server_out, server_side=True)
+    client_done = server_done = False
+    for _ in range(100):
+        for connection, done in ((client, client_done), (server, server_done)):
+            if done:
+                continue
+            try:
+                connection.do_handshake()
+                if connection is client:
+                    client_done = True
+                else:
+                    server_done = True
+            except ssl.SSLWantReadError:
+                pass
+        if outgoing.pending:
+            server_in.write(outgoing.read())
+        if server_out.pending:
+            incoming.write(server_out.read())
+        if client_done and server_done:
+            return
+    pytest.fail('TLS handshake did not complete')
+
+
+def _test_push_context(monkeypatch, pki, intermediate=None):
+    from hashlib import sha256
+    import ssl
+    from remoteplay.psn import push_tls
+    path = intermediate or pki.intermediate
+    monkeypatch.setattr(push_tls.certifi, 'where', lambda: str(pki.root))
+    monkeypatch.setattr(push_tls, 'INTERMEDIATE_PATH', path)
+    monkeypatch.setattr(push_tls, 'INTERMEDIATE_SHA256', sha256(ssl.PEM_cert_to_DER_cert(path.read_text())).hexdigest())
+    return push_tls.create_push_ssl_context()
+
+
+def test_push_tls_missing_intermediate_reproduced_and_fixed(push_tls_pki, monkeypatch):
+    import ssl
+    pki = push_tls_pki
+    server, _ = pki.server()
+    baseline = ssl.create_default_context(cafile=str(pki.root))
+    baseline.verify_flags |= ssl.VERIFY_X509_STRICT
+    baseline.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
+    with pytest.raises(ssl.SSLCertVerificationError) as error:
+        _push_tls_handshake(baseline, server)
+    assert error.value.verify_code == 20
+    context = _test_push_context(monkeypatch, pki)
+    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+    assert not context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
+    _push_tls_handshake(context, server)
+
+
+@pytest.mark.parametrize('failure', ['hostname', 'expired', 'expired_intermediate', 'swapped', 'unknown_root', 'unknown_issuer'])
+def test_push_tls_rejects_invalid_chains(push_tls_pki, monkeypatch, failure):
+    import ssl
+    pki = push_tls_pki
+    server, issuer = pki.server(expired=failure == 'expired', expired_intermediate=failure == 'expired_intermediate')
+    intermediate = None
+    if failure == 'expired_intermediate':
+        intermediate = pki.save('expired.pem', pki.pem(issuer))
+    if failure in ('swapped', 'unknown_issuer'):
+        other_key = pki.key()
+        other = pki.issue('Intermediate' if failure == 'swapped' else 'Other issuer',
+            other_key.public_key(), pki.root_cert, pki.root_key, ca=True)
+        intermediate = pki.save('other.pem', pki.pem(other))
+    if failure == 'unknown_root':
+        other_key = pki.key()
+        root = pki.issue('Other root', other_key.public_key(), None, other_key, ca=True)
+        pki.root = pki.save('other-root.pem', pki.pem(root))
+    context = _test_push_context(monkeypatch, pki, intermediate)
+    with pytest.raises(ssl.SSLCertVerificationError):
+        _push_tls_handshake(context, server, 'wrong.test' if failure == 'hostname' else 'push.test')
+
+
+def test_push_tls_versioned_certificate_and_hash_guard(tmp_path, monkeypatch):
+    import ssl
+    from remoteplay.psn import push_tls
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    context = push_tls.create_push_ssl_context()
+    certificate = x509.load_pem_x509_certificate(push_tls.INTERMEDIATE_PATH.read_bytes())
+    assert certificate.fingerprint(hashes.SHA256()).hex() == push_tls.INTERMEDIATE_SHA256
+    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+    assert not context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN
+    tampered = tmp_path / 'tampered.pem'
+    tampered.write_text(push_tls.INTERMEDIATE_PATH.read_text().replace('MIIGCD', 'MIIGCE'))
+    monkeypatch.setattr(push_tls, 'INTERMEDIATE_PATH', tampered)
+    with pytest.raises(ValueError, match='fingerprint mismatch'):
+        push_tls.create_push_ssl_context()
+    tampered.write_text('missing certificate')
+    with pytest.raises(ValueError, match='Invalid'):
+        push_tls.create_push_ssl_context()

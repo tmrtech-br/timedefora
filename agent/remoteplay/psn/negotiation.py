@@ -26,6 +26,7 @@ import httpx
 from ..remote.stun import StunClient, classify_nat
 from ..remote.control_probe import answer_control_probes, control_probe_responder
 from ..remote.rudp import MAGIC, SceRudp
+from .push_tls import create_push_ssl_context, safe_certificate_fields
 from .session_manager import RemoteSession, SessionManagerError, acknowledge_offer, create_session, delete_session, send_session_message
 
 PUSH_ADDRESS = ('https://mobile-pushcl.np.communication.playstation.net/np/serveraddr'
@@ -111,6 +112,8 @@ class NegotiationError(RuntimeError):
         members: int = 0,
         ignored_platform: int = 0,
         ignored_duid: int = 0,
+        tls_hostname: str | None = None,
+        tls_verify_code: int = 0,
     ):
         label = STAGE_LABELS.get(stage)
         super().__init__(f'{label}. {message}' if label else message)
@@ -120,6 +123,7 @@ class NegotiationError(RuntimeError):
         self.members = _safe_int(members)
         self.ignored_platform = _safe_int(ignored_platform)
         self.ignored_duid = _safe_int(ignored_duid)
+        self.tls_hostname, self.tls_verify_code, self.tls_verify_message = safe_certificate_fields(tls_hostname, tls_verify_code)
 
 
 @dataclass(frozen=True)
@@ -479,7 +483,7 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
         timeout = aiohttp.ClientTimeout(total=8)
         async with aiohttp.ClientSession(timeout=timeout) as ws_client:
             async with ws_client.ws_connect(f'wss://{fqdn}/np/pushNotification', headers=push_headers,
-                                            protocols=('np-pushpacket',), heartbeat=5,
+                                            protocols=('np-pushpacket',), heartbeat=5, ssl=create_push_ssl_context(),
                                             max_msg_size=256 * 1024) as socket:
                 stage = 'session_create'
                 session = await create_session(client, token, str(uuid.uuid4()))
@@ -597,6 +601,14 @@ async def open_remote_peer(client, token: str, platform: str, *, duid: str | Non
         else:
             reason = None
         diag = {'reason': reason, 'http_status': status}
+        if stage == 'push_connect' and isinstance(exc, aiohttp.ClientConnectorCertificateError):
+            host, code, certificate_message = safe_certificate_fields(
+                fqdn, getattr(exc.certificate_error, 'verify_code', None))
+            diag.update(tls_hostname=host, tls_verify_code=code)
+            logging.getLogger(__name__).warning(
+                'PSN PUSH TLS: hostname=%s verify_code=%s verify_message=%s',
+                host, code, certificate_message,
+            )
         if stage == 'console_join':
             diag.update(members=member_count, ignored_platform=ignored_platform, ignored_duid=ignored_duid)
         raise NegotiationError(stage, message, **diag) from exc

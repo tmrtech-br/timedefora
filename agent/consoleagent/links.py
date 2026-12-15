@@ -1142,6 +1142,9 @@ def _copy_psn_diagnostics(src: BaseException, dst: LinkError) -> None:
     dst.members = _safe_int(getattr(src, 'members', 0))
     dst.ignored_platform = _safe_int(getattr(src, 'ignored_platform', 0))
     dst.ignored_duid = _safe_int(getattr(src, 'ignored_duid', 0))
+    from remoteplay.psn.push_tls import safe_certificate_fields
+    dst.tls_hostname, dst.tls_verify_code, dst.tls_verify_message = safe_certificate_fields(
+        getattr(src, 'tls_hostname', None), getattr(src, 'tls_verify_code', None))
 
 
 def _safe_psn_network_message(error):
@@ -1180,6 +1183,12 @@ def _log_psn_end_safe(task, *, attempt=None):
             _safe_int(getattr(error, 'ignored_duid', 0)),
             type(cause).__name__ if cause else '-',
         )
+        if stage == 'push_connect':
+            from remoteplay.psn.push_tls import safe_certificate_fields
+            host, code, message = safe_certificate_fields(
+                getattr(error, 'tls_hostname', None), getattr(error, 'tls_verify_code', None))
+            if code:
+                log.warning('PSN PUSH TLS: hostname=%s verify_code=%s verify_message=%s', host, code, message)
         diagnostic = _safe_psn_network_message(error)
         if diagnostic:
             log.warning('PSN: %s', diagnostic)
