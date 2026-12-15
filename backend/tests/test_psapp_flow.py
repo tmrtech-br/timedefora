@@ -377,6 +377,90 @@ def test_mel333_cleanup_pending_repete_ate_o_agente_confirmar(linked_world, monk
     assert [a for a, _ in sent] == ['revoke']
 
 
+def test_mel333_incomplete_com_limpeza_pendente_tambem_conclui(linked_world, monkeypatch, freeze):
+    w = linked_world
+    body = candidate(w)
+    def unavailable(*args):
+        raise AppError(503, 'synthetic-network-failure', 'offline')
+    monkeypatch.setattr(flow, '_send', unavailable)
+    with pytest.raises(AppError):
+        flow.confirm(w['p'], w['account']['id'], body)
+    with tx() as conn:
+        saved = one(conn, 'select * from psapp_links where psn_account_id=%s', (w['account']['id'],))
+    assert saved['state'] == 'incomplete' and saved['cleanup_pending']
+    from app.core import timeutil
+    from datetime import timedelta
+    freeze(timeutil.now() + timedelta(seconds=301))
+    monkeypatch.setattr(flow, '_send', w['send'])
+    r = flow.revoke(w['p'], w['account']['id'], flow.ProofIn(authorization=issue(w, 'revoke'), revision=saved['revision']))
+    assert r['state'] == 'revoked' and not r['cleanup_pending']
+    assert [a for a, _ in w['calls']].count('revoke') == 1
+
+
+def test_mel333_proprietario_repete_limpeza_so_da_propria_conta(world, monkeypatch):
+    user = make_user('psapp_owner333', roles=('owner',))
+    api = login(user)
+    assert api.post('/me/mfa/setup').status_code == 403
+    from app.services import auth as auth_service
+    from app.core import timeutil
+    import pyotp
+    p = load_principal(api.c.cookies.get('lp_session'))
+    secret = auth_service.mfa_setup(p.user_id, p.username)['secret']
+    auth_service.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
+    policy = api.get('/owner/terms').json()
+    assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
+    with tx() as conn:
+        enabled(conn)
+        account = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Synthetic owner',
+            'status': 'linked', 'account_id': '12345', 'online_id': 'Player_1', 'owner_user_id': user['id']})
+        other = insert(conn, 'psn_accounts', {'agent_id': world['agent']['id'], 'label': 'Other account',
+            'status': 'linked', 'account_id': '999', 'online_id': 'Other_1'})
+        conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s',
+            (account['id'], world['console']['id']))
+        conn.execute('update consoles set owner_user_id=%s where id=%s', (user['id'], world['console']['id']))
+    prefix = '/owner/psn-accounts/'
+    monkeypatch.setattr(flow, '_transport', lambda conn, aid: ('https://agent.invalid', 'synthetic-token'))
+    mode = {'revoke_ok': False}
+    def send(target, action, payload):
+        result = {'account_id': '12345', 'online_id': 'Player_1'}
+        if action == 'confirm':
+            result.update(ok=True, vault_ref=payload['attempt_id'])
+        if action == 'revoke':
+            return {'ok': mode['revoke_ok']}
+        return result
+    monkeypatch.setattr(flow, '_send', send)
+    def grant(action):
+        r = api.post(prefix + str(account['id']) + '/app-link/start',
+                     json={'password': user['password'], 'action': action, 'version': auth.VERSION})
+        assert r.status_code == 200, r.text
+        return r.json()['authorization']
+    token = grant('link')
+    r = api.post(prefix + str(account['id']) + '/app-link/identify',
+                 json={'authorization': token, 'revision': 1, 'npsso': 'synthetic-npsso'})
+    assert r.status_code == 200, r.text
+    r = api.post(prefix + str(account['id']) + '/app-link/confirm', json=dict(
+        authorization=token, revision=1, account_id='12345', online_id='Player_1', identity_confirmed=True,
+        identity_proof=r.json()['identity_proof'], accepted=True,
+        notice_version=data.NOTICE_VERSION, notice_hash=data.notice()['hash']))
+    assert r.status_code == 200 and r.json()['state'] == 'active', r.text
+    r = api.post(prefix + str(account['id']) + '/app-link/revoke',
+                 json={'authorization': grant('revoke'), 'revision': r.json()['revision']})
+    assert r.status_code == 200 and r.json()['state'] == 'revoked' and r.json()['cleanup_pending'], r.text
+    revision = r.json()['revision']
+    row = [a for a in api.get('/owner/psn-accounts').json() if a['id'] == str(account['id'])][0]
+    assert row['app_link_status'] == 'revoked' and row['app_link_cleanup_pending'] is True
+    assert all(a['id'] != str(other['id']) for a in api.get('/owner/psn-accounts').json())
+    # conta de outro titular continua inacessível, mesmo com autorização válida da própria conta
+    assert api.post(prefix + str(other['id']) + '/app-link/revoke',
+                    json={'authorization': grant('revoke'), 'revision': revision}).status_code == 404
+    mode['revoke_ok'] = True
+    r = api.post(prefix + str(account['id']) + '/app-link/revoke',
+                 json={'authorization': grant('revoke'), 'revision': revision})
+    assert r.status_code == 200 and r.json()['state'] == 'revoked' and not r.json()['cleanup_pending'], r.text
+    row = [a for a in api.get('/owner/psn-accounts').json() if a['id'] == str(account['id'])][0]
+    assert row['app_link_cleanup_pending'] is False
+
+
 def test_console_edit_blocked_during_session(linked_world, freeze):
     w = linked_world
     flow.confirm(w['p'], w['account']['id'], candidate(w))

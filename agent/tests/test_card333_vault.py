@@ -63,6 +63,33 @@ def test_second_unreadable_vault_does_not_overwrite_the_first(tmp_path):
     assert len(aside(path)) == 2
 
 
+def test_race_moving_a_new_vault_gives_it_back(tmp_path, monkeypatch):
+    path = tmp_path / 'vault'
+    old = old_vault(path)
+    store = PsnAccountStore.__new__(PsnAccountStore)
+    store.path = path
+    novo = b'cofre-novo-valido'
+    real_rename = os.rename
+    def swap_then_rename(src, dst):
+        if Path(src) == path:     # outro processo grava o login novo logo antes do rename
+            path.write_bytes(novo)
+        return real_rename(src, dst)
+    monkeypatch.setattr(accounts.os, 'rename', swap_then_rename)
+    with pytest.raises(AccountError):
+        store._set_aside(store._stat(), old)
+    monkeypatch.undo()
+    assert path.read_bytes() == novo and aside(path) == []
+
+
+def test_missing_message_only_while_vault_is_empty(tmp_path):
+    path = tmp_path / 'vault'
+    old_vault(path)
+    store = PsnAccountStore(path, Protector())
+    assert store.missing_message('padrão') == RELOGIN_MESSAGE
+    store.upsert('a', 'Conta falsa', status='linked')
+    assert store.missing_message('padrão') == 'padrão'
+
+
 @pytest.mark.parametrize('failure', [DpapiError('passageira'), OSError('E/S'), MemoryError()])
 def test_transient_failure_keeps_vault_in_place(tmp_path, failure):
     path = tmp_path / 'vault'

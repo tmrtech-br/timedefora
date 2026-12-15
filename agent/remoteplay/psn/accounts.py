@@ -95,7 +95,7 @@ class PsnAccountStore:
             decrypted = self.protector.decrypt(base64.b64decode(raw[len(MAGIC):], validate=True))
             data = json.loads(decrypted)
         except DpapiKeyError:
-            self._set_aside(mtime)
+            self._set_aside(mtime, raw)
             return {}
         except Exception as e:
             raise AccountError('Não foi possível abrir as contas PSN. Confira o usuário Windows/DPAPI.') from e
@@ -104,20 +104,35 @@ class PsnAccountStore:
         self._mtime = mtime
         return data
 
-    def _set_aside(self, mtime: int) -> None:
-        """Guarda o cofre comprovadamente ilegível com outro nome (nunca apaga) e segue vazio."""
+    def _set_aside(self, mtime: int, raw: bytes) -> None:
+        """Guarda o cofre comprovadamente ilegível com outro nome (nunca apaga) e segue vazio.
+
+        Outro processo pode trocar o arquivo entre a checagem e o rename. Por isso os bytes movidos são
+        conferidos depois: se não forem os lidos, era um cofre novo e ele volta ao lugar.
+        """
+        busy = AccountError('O cofre PSN está ocupado ou inacessível agora. Tente de novo.')
         aside = self.path.with_name(f'{self.path.name}{ASIDE}{time.time_ns()}')
         try:
             if self._stat() != mtime:
                 raise OSError('cofre alterado durante a leitura')
             os.rename(self.path, aside)
+            moved = aside.read_bytes()
         except OSError as e:
-            raise AccountError('O cofre PSN está ocupado ou inacessível agora. Tente de novo.') from e
+            raise busy from e
+        if moved != raw:
+            try:
+                if not self.path.exists():
+                    os.rename(aside, self.path)      # devolve o cofre novo; nada é perdido
+            except OSError:
+                pass                                 # fica preservado em *.ilegivel-*
+            raise busy
         self._mtime = None
         log.warning('cofre_psn_ilegivel preservado=%s: faça o login Sony novamente', aside.name)
 
     def missing_message(self, default: str) -> str:
         """Mensagem para conta ausente: explica o novo login quando o cofre antigo foi posto de lado."""
+        if self._items:      # já há login novo: ausência é conta nunca vinculada
+            return default
         aside = self.path.parent.glob(glob.escape(self.path.name + ASIDE) + '*')
         return RELOGIN_MESSAGE if any(aside) else default
 

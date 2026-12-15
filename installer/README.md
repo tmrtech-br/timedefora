@@ -94,6 +94,11 @@ o aplicativo, use outra pasta vazia para uma nova tentativa.
   A restauração os recifra para o usuário novo depois do clone. Login que já abre no PC prevalece;
   arquivo que não abre é renomeado para `*.ilegivel-*`, nunca apagado. Nada em claro vai para
   disco, log ou argumento de processo.
+- Arquivos `*.ilegivel-*` (cofre antigo posto de lado) ficam para sempre: guardam tokens cifrados para um
+  usuário que não existe mais, não têm retenção automática e a exclusão da conta pelo painel não os toca.
+  Apague-os manualmente depois de confirmar o novo login Sony.
+- Conta sem nenhum login no arquivo PSN (`{}`) é exportada pelos scripts PowerShell como entrada vazia; o
+  instalador Python a ignora. Os dois efeitos são equivalentes na restauração.
 - Cofre antigo sem essas entradas restaura normalmente e avisa para refazer o login Sony.
 - Arquivo PSN que não abre no usuário de origem fica fora do backup, com aviso no resumo.
 - chiaki-ng, PS Remote Play e ViGEmBus são instalados pelo winget quando ausentes. Falha (por
