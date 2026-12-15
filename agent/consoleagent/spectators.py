@@ -8,6 +8,9 @@ Finite OCR heuristics are not proof that every sensitive screen is excluded.
 import asyncio
 import math
 import time
+import logging
+
+log = logging.getLogger('consoleagent.spectators')
 
 REVIEW_APPROVED = True  # Owner-authorized release; no config/env bypass.
 
@@ -168,7 +171,11 @@ class SpectatorHub:
         if type(source) is not SyntheticSource and not (REVIEW_APPROVED and type(source) is ExistingVideoSource):
             raise PermissionError('privacy_not_proven: live source blocked')
         if not 0 < lease_seconds <= 2 or not self.healthy() or not allowed() or not source.allowed():
+            log.warning('espectador_negado etapa=admissao cpu_ok=%s fonte_ok=%s', self.healthy(), source.allowed())
             raise PermissionError('Spectator unavailable')
+        if type(source) is ExistingVideoSource and (source.session != binding[1] or source.generation != binding[2]):
+            log.warning('espectador_negado etapa=admissao motivo=geracao_divergente')
+            raise PermissionError('Spectator generation changed')
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
         from aiortc.mediastreams import MediaStreamError
         from .webrtc import guard_track, guard_transport
@@ -225,6 +232,7 @@ class SpectatorHub:
             track = guard_track(Track(), live)
             record = {'pc': pc, 'track': track, 'source': key, 'queue': queue, 'lease': lease,'answer_ready':False}
             self.peers[binding] = record
+            log.info('espectador_peer_criado ativos=%s geracao=%s', len(self.peers), generation)
         @pc.on('datachannel')
         def unexpected(channel):
             channel.close()
@@ -259,6 +267,7 @@ class SpectatorHub:
             if not live():
                 raise PermissionError('Spectator revoked during negotiation')
             record['answer_ready']=True
+            log.info('espectador_resposta_pronta ativos=%s', len(self.peers))
             return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}
         except BaseException:
             await self.close(binding, record)
@@ -269,6 +278,8 @@ class SpectatorHub:
         if record is None or (expected is not None and record is not expected):
             return
         self.peers.pop(binding)
+        log.info('espectador_peer_encerrado ativos=%s lease_valida=%s cpu_ok=%s',
+                 len(self.peers), record['lease'].valid(), self.healthy())
         record['track'].stop()
         entry = self.sources[record['source']]
         entry['frames'].unsubscribe(record['queue'])
@@ -291,6 +302,11 @@ class SpectatorHub:
         if not 0 < lease_seconds <= 2:
             raise PermissionError('Invalid spectator lease')
         entry = self.peers.get(binding)
-        if entry is None or not entry['answer_ready'] or not entry['lease'].valid() or not self.healthy():
+        reason = ('peer_ausente' if entry is None else
+                  'negociacao_pendente' if not entry['answer_ready'] else
+                  'lease_expirada' if not entry['lease'].valid() else
+                  'cpu_indisponivel' if not self.healthy() else None)
+        if reason:
+            log.warning('espectador_renew_negado motivo=%s', reason)
             raise PermissionError('Expired spectator peer')
         entry['lease'].renew_ms(round(lease_seconds*1000))

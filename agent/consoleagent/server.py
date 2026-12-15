@@ -162,6 +162,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return _result(True, 'Espectador encerrado.', data={})
         if not REVIEW_APPROVED:
             return _error(403, 'privacy_not_proven', 'Transmissão privada aguardando revisão independente.')
+        log.info('espectador_comando acao=%s', action)
         try:
             generation = body['generation']
             if type(generation) is not int or generation < 0:
@@ -170,6 +171,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             binding = (physical, sid, generation, grant_id)
             r = existing_rt(console_id, body)  # Never rt(): cannot start Remote Play.
             if r is None or r.session_id != sid or not r.streaming:
+                log.warning('espectador_negado etapa=runtime motivo=sessao_indisponivel')
                 raise ValueError()
             # Only the authenticated backend can update this policy, including on
             # renew so restoring protection also cuts an existing unguarded peer.
@@ -181,9 +183,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             answer = await spectator_hub.answer(binding, body['offer'], source,
                 lambda: r.session_id == sid and r.streaming, lease_seconds=seconds)
             return _result(True, 'Espectador conectado.', data={'answer': answer})
-        except (ValueError, KeyError, PermissionError):
+        except (ValueError, KeyError, PermissionError) as exc:
+            log.warning('espectador_negado acao=%s tipo=%s', action, type(exc).__name__)
             return _error(403, 'spectator_unavailable', 'Modo Espectador indisponível.')
-        except Exception:
+        except Exception as exc:
+            log.warning('espectador_falha acao=%s tipo=%s', action, type(exc).__name__)
             return _error(503, 'spectator_unavailable', 'Falha na negociação de espectador.')
     discover = deps.discover if deps else discover_fn
 

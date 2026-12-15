@@ -878,6 +878,8 @@ def _console_view(conn, c: dict) -> dict:
         join consoles c on c.id=p.console_id join physical_console_devices d on d.id=c.physical_device_id
         where p.console_id=%s order by p.created_at desc limit 1''', (c['id'],)))
     out['active_session'] = jsonable(one(conn, "select id, status, contract_ends_at from game_sessions where console_id=%s and status in ('ready','active')", (c['id'],)))
+    from ..services import spectator_consoles
+    out['spectator_warning'] = spectator_consoles.warning(out, get_settings(conn))
     out['cloud_binding'] = jsonable(ps5_cloud.cloud_binding_summary(conn, c['id']))
     return out
 
@@ -919,6 +921,8 @@ def register_console(body: ConsoleIn, actor_id: str, owner_user_id: str | None =
         except psycopg.errors.UniqueViolation:
             raise conflict('code_taken', 'Já existe um console com o código ou identificador informado.')
         insert(conn, 'console_connection_configs', {'console_id': c['id'], 'method': 'unconfigured', 'bitrate_kbps': 6000})
+        from ..services import spectator_consoles
+        spectator_consoles.prune_deleted(conn)
         return _console_view(conn, c)
 
 
@@ -1086,6 +1090,8 @@ def delete_console(cid: uuid.UUID, body: DeleteIn, p: Principal = Depends(ADMIN)
         audit_event(conn, 'console.deleted', 'consoles', cid, reason=body.reason)
         previous = console_ref(conn, cid)
         conn.execute("update consoles set deleted_at=%s, is_published=false, status='disabled' where id=%s", (timeutil.now(), cid))
+        from ..services import spectator_consoles
+        spectator_consoles.prune_deleted(conn)
         conn.execute("update console_game_assignments set status='archived' where console_id=%s and status='active' and ends_at > %s", (cid, timeutil.now()))
         conn.execute('''update console_connection_configs
                         set capture_device_id=null, control_adapter_id=null, psn_account_id=null, psn_device_uid=null,

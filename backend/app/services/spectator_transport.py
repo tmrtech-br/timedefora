@@ -1,9 +1,30 @@
 """Two-phase negotiation: never hold DB locks during agent networking."""
 import time
 import threading
+import logging
 
 from . import spectator_authority as authority
 from .spectators import Denied
+
+log = logging.getLogger(__name__)
+
+
+def _validate(conn, user_id, reservation_id, token, stage):
+    started = time.monotonic()
+    try:
+        return authority.validate(conn, user_id, reservation_id, token)
+    except Denied:
+        reason = 'diagnostico_indisponivel'
+        try:
+            reason = authority.denial_reason(conn, user_id, reservation_id, token)
+        except Exception:
+            pass  # Observability must never replace the original authorization denial.
+        log.warning('espectador_negado origem=autoridade etapa=%s motivo=%s snapshot=apos_negativa', stage, reason)
+        raise
+    finally:
+        elapsed = time.monotonic() - started
+        if elapsed >= .5:
+            log.warning('espectador_autoridade_lenta etapa=%s duracao_ms=%.0f', stage, elapsed * 1000)
 
 
 def offer(user_id, reservation_id, token, description):
@@ -11,7 +32,7 @@ def offer(user_id, reservation_id, token, description):
     from ..gamebridge import get_adapter
     from .consoles import console_ref
     with tx() as conn:
-        grant = authority.validate(conn, user_id, reservation_id, token)
+        grant = _validate(conn, user_id, reservation_id, token, 'offer_antes')
         ref = console_ref(conn, grant['console_id'])
     adapter = get_adapter(ref.method)
     payload = {'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
@@ -19,7 +40,7 @@ def offer(user_id, reservation_id, token, description):
     result = adapter.spectator_call(ref, 'offer', {**payload, 'offer': description})
     try:
         with tx() as conn:
-            current = authority.validate(conn, user_id, reservation_id, token)
+            current = _validate(conn, user_id, reservation_id, token, 'offer_depois')
             if current['id'] != grant['id']:
                 raise Denied('Spectator unavailable')
         return result
@@ -33,14 +54,14 @@ def renew(user_id, reservation_id, token):
     from ..gamebridge import get_adapter
     from .consoles import console_ref
     with tx() as conn:
-        grant = authority.validate(conn, user_id, reservation_id, token)
+        grant = _validate(conn, user_id, reservation_id, token, 'renew_antes')
         ref = console_ref(conn, grant['console_id'])
     result = get_adapter(ref.method).spectator_call(ref, 'renew', {
         'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
         'generation': grant['media_generation'], 'lease_ms': 2000})
     try:
         with tx() as conn:
-            authority.validate(conn, user_id, reservation_id, token)
+            _validate(conn, user_id, reservation_id, token, 'renew_depois')
     except BaseException:
         get_adapter(ref.method).spectator_call(ref, 'close', {
             'grant_id': str(grant['id']), 'session_id': str(grant['session_id'])})
