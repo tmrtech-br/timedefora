@@ -95,10 +95,13 @@ def public_message(message: str | None, *, retry_at: datetime | None = None) -> 
         return 'Não foi possível confirmar o perfil do console. A equipe precisa verificar.'
     if 'psn não encontrou' in text:
         return 'A PSN ainda não encontrou o console. A equipe precisa verificar a conexão.'
+    if 'ocupado' in text or 'limpeza confirmada' in text:
+        if 'prazo' in text or 'esgotado' in text:
+            return ('O preparo foi bloqueado pela limpeza pendente de uma operação anterior no console. '
+                    'Seu tempo não foi consumido. A equipe foi avisada.')
+        return 'Aguardando a limpeza segura da tentativa anterior no console.'
     if 'prazo' in text or 'esgotado' in text:
         return 'O prazo para preparar o console terminou. A equipe foi avisada.'
-    if 'ocupado' in text or 'limpeza confirmada' in text:
-        return 'Aguardando a limpeza segura da tentativa anterior no console.'
     if 'conectando' in text or 'aguardando a imagem' in text:
         return 'Conectando ao console pelo Remote Play e aguardando a imagem.'
     return 'O console ainda não ficou pronto. A equipe foi avisada.'
@@ -369,6 +372,10 @@ def ensure_now(reservation_id) -> str:
     def recover():
         try:
             operational_leases.recover_preparations(hint['console_id'])
+            # Só a detecção expirada anterior ao pagamento pode ser recuperada
+            # apesar desta reserva aguardando. idle_only nunca cancela job ativo;
+            # a liberação continua exigindo recibo da geração exata do agente.
+            operational_leases.recover_orphans(hint['console_id'], waiting_reservation_id=reservation_id)
         except Exception:
             log.exception('Falha ao recuperar limpeza de preparo')
 
@@ -529,8 +536,7 @@ def _fail(conn, r: dict, p: dict, message: str, *, completed_attempt=False) -> N
                     then attempt_until else null end where id=%s""",
                  (n, CLOUD_PAUSED + '%', n, message[:500], inc['id'], CLOUD_PAUSED + '%', n, p['id']))
     conn.execute("""update reservations set status='needs_resolution', resolution_notes=%s where id=%s and status='confirmed'""",
-                 ('O console não ficou pronto no horário por um problema técnico. Seu tempo não foi consumido: '
-                  'a equipe vai remarcar ou reembolsar a reserva.', r['id']))
+                 (public_message(message) + ' Seu tempo não foi consumido: a equipe vai remarcar ou reembolsar a reserva.', r['id']))
     scheduling.recompute_queue(conn, r['console_id'])
     notifications.notify(conn, str(r['user_id']), 'console_not_ready',
                          {'jogo': info.get('title', ''), 'codigo': r['code'], 'console': info.get('console_name', '')},
