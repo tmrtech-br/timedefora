@@ -144,7 +144,7 @@ test('admin gerencia contas PSN com respostas simuladas do backend', async ({ pa
   const importButton = actions.getByRole('button', { name: 'Importar Chiaki' });
   await openActions('PS5');
   await expect(importButton).toHaveCount(0);
-  await actions.getByRole('button', { name: 'Vincular', exact: true }).click();
+  await actions.getByRole('button', { name: 'Vincular Sony', exact: true }).click();
   const redirect = 'https://example.test/redirect?code=ficticio';
   await actions.getByLabel('URL completa de retorno da Sony').fill(redirect);
   await actions.getByRole('button', { name: 'Concluir vínculo' }).click();
