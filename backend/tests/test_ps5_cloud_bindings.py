@@ -953,7 +953,7 @@ def test_card356_cloud_options_without_active_psapp_returns_409_and_does_not_cal
     # 2) Conta PSN com psapp_links revogado -> continua 409 psapp_link_required, 0 chamadas ao agente.
     activate(w)
     with tx() as conn:
-        conn.execute("update psapp_links set state='revoked', vault_ref=null, revoked_at=clock_timestamp() where psn_account_id=%s", (aid,))
+        conn.execute("update psapp_links set state='revoked', vault_ref=null, revoked_at=clock_timestamp(), revision=revision+1 where psn_account_id=%s", (aid,))
     r2 = api.post(f'/admin/consoles/{cid}/ps5-cloud-options', json={'account_id': str(aid), 'agent_id': str(agid)})
     assert r2.status_code == 409
     assert r2.json()['code'] == 'psapp_link_required'
@@ -964,7 +964,6 @@ def test_card356_apply_approved_cloud_binding_only_if_changed_preserves_validati
     """Card #356: caminho only_if_changed promove vínculo Cloud aprovado preservando validated_at,
     e apply_approved_cloud_binding nunca vincula proposta não aprovada nem console/conta diferente."""
     from app.core import timeutil
-    from app.core.deps import load_principal
     from app.services import cloud_suspension, connection_config, ps5_selection, psapp_flow
 
     w = link_world
@@ -1044,7 +1043,7 @@ def test_card356_apply_approved_cloud_binding_only_if_changed_preserves_validati
         assert cfg_before['validated_at'] is not None
 
     # 3) Caminho real only_if_changed=True em apply_connection promove vínculo Cloud aprovado preservando validated_at.
-    principal = load_principal(owner_user['id'])
+    principal = SimpleNamespace(user_id=owner_user['id'])
     payload_data = {k: cfg_before[k] for k in connection_config.ConnectionIn.model_fields if k in cfg_before and k != 'reason'}
     payload_data['expected_version'] = cfg_before['version']
     body = connection_config.ConnectionIn(**payload_data)
