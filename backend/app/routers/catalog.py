@@ -158,7 +158,7 @@ def filters():
 
 @router.get('/catalog/games/{slug}')
 def game_detail(slug: str, date: date | None = None, p: Principal | None = Depends(optional_user)):
-    with tx() as conn:
+    with tx() as conn, settings_snapshot():
         g = one(conn, f"select * from games where slug=%s and deleted_at is null and status='published' and {catalog.PLATFORM_ON} and {catalog.visible_sql()}",
                 (slug, disabled_platforms(conn)))
         if not g:
