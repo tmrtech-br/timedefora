@@ -398,6 +398,10 @@ function AgentActions({ agent, credentials, onCredentials, onChange, onClose, in
           <dt>Status</dt><dd><StatusPill status={String(agent.status)} map={AGENT_STATUS} /></dd>
           <dt>Último heartbeat</dt><dd>{shortDateTime(agent.last_heartbeat_at as string)}</dd>
         </dl>}
+        {/* Card #335 (exceção intencional): na tabela de agentes a coluna Ações abre este modal por botão direto.
+            Aqui o <select> já exibe imediatamente o formulário ou aviso de confirmação (edição de campos,
+            rotação de tokens com invalidação ou exclusão com motivo e senha), e o botão abaixo é o submit
+            de confirmação — disparar no onChange removeria a etapa de preenchimento/confirmação. */}
         {!deleted && <form className="stack" onSubmit={(event) => { event.preventDefault(); void execute(); }}>
         <Field label="Ação"><select value={action} disabled={busy} onChange={(event) => {
           setAction(event.target.value);

@@ -14,7 +14,7 @@ import { useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { dateTime, DATA_REQUEST_STATUS, TICKET_CATEGORY, TICKET_STATUS } from '@/lib/format';
 import { permissionLabel } from '@/lib/permissionsLabels';
-import { DataTable, DropdownActions, useAction, useAsk } from './common';
+import { DataTable, DropdownActions, useAction, useAsk, useConfirm } from './common';
 const DR_STATUS_PT = { in_progress: 'Em andamento', completed: 'Concluir', rejected: 'Recusar' } as const;
 
 type R = Record<string, unknown>;
@@ -35,6 +35,7 @@ function PermissionProfiles() {
   const list = useApi<{ profiles: Profile[]; catalog: CatalogItem[] }>('/admin/permission-profiles');
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
+  const [confirmRole, roleConfirmDialog] = useConfirm();
   const [editing, setEditing] = useState<{ id?: string; role_code: string | null; name: string; description: string; overrides: Record<string, boolean>; version?: number } | null>(null);
   const menus = list.data?.catalog.filter((c) => c.kind === 'menu') ?? [];
   // Conta só as telas que o papel do perfil alcança (perfis personalizados: até o papel do usuário, contado sem limite).
@@ -104,6 +105,48 @@ function PermissionProfiles() {
 const ROLE_NAMES: Record<string, string> = {
   client: 'Cliente', operator: 'Operador', admin: 'Administrador', superadmin: 'Superadministrador', owner: 'Proprietário',
 };
+const MANAGEABLE_ROLES = new Set(['operator', 'admin', 'superadmin', 'owner']);
+
+export function parseRoleSelection(raw: string): { grant: boolean; role: string } | null {
+  const [prefix, role] = raw.split(':');
+  if ((prefix !== '+' && prefix !== '-') || !role || !MANAGEABLE_ROLES.has(role)) return null;
+  return { grant: prefix === '+', role };
+}
+
+export function roleChangeConfirmOptions(username: string, role: string, grant: boolean) {
+  const roleName = ROLE_NAMES[role] ?? role;
+  return {
+    title: `${grant ? 'Conceder' : 'Remover'} papel ${roleName}?`,
+    confirm: grant ? 'Confirmar concessão' : 'Confirmar remoção',
+    danger: !grant || role === 'superadmin',
+    message: grant
+      ? role === 'superadmin'
+        ? <>Confirma conceder o papel <b>{roleName}</b> para <b>{username}</b>? Este papel concede acesso administrativo total ao sistema.</>
+        : <>Confirma conceder o papel <b>{roleName}</b> para <b>{username}</b>? As permissões da conta serão atualizadas imediatamente.</>
+      : <>Confirma remover o papel <b>{roleName}</b> de <b>{username}</b>? As permissões associadas deixarão de valer imediatamente.</>,
+  };
+}
+
+export async function executeConfirmedRoleChange({
+  raw,
+  userId,
+  username,
+  confirm,
+  apply,
+}: {
+  raw: string;
+  userId: string;
+  username: string;
+  confirm: (options: ReturnType<typeof roleChangeConfirmOptions>) => Promise<boolean>;
+  apply: (payload: { userId: string; role: string; grant: boolean }) => Promise<unknown>;
+}): Promise<boolean> {
+  const parsed = parseRoleSelection(raw);
+  if (!parsed) return false;
+  const approved = await confirm(roleChangeConfirmOptions(username, parsed.role, parsed.grant));
+  if (!approved) return false;
+  await apply({ userId, role: parsed.role, grant: parsed.grant });
+  return true;
+}
 const USER_STATUS: Record<string, string> = {
   active: 'Ativo', pending_verification: 'Aguardando verificação', suspended: 'Suspenso', deleted: 'Excluído',
 };
@@ -120,6 +163,7 @@ export function Users() {
   const list = useApi<R[]>(`/admin/users?${new URLSearchParams(filters)}`);
   const { run, msg, busy } = useAction();
   const [ask, askDialog] = useAsk();
+  const [confirmRole, roleConfirmDialog] = useConfirm();
   const sup = me?.roles.includes('superadmin');
   const isAdmin = Boolean(me?.roles.includes('admin') || sup);
   const [permissions, setPermissions] = useState<PermissionDocument & { userId: string; username: string }>();
@@ -153,6 +197,19 @@ export function Users() {
     const reason = await ask({ title: `Excluir ${String(r.username)}?`, label: 'Motivo da exclusão',
       message: 'A conta perde o acesso e o histórico operacional é preservado.', danger: true, confirm: 'Excluir' });
     if (reason) void runForUser(String(r.id), async () => { await del(`/admin/users/${r.id}`, { reason }); await list.reload(); }, 'Usuário excluído.');
+  };
+  const changeRole = async (r: R, raw: string) => {
+    await executeConfirmedRoleChange({
+      raw,
+      userId: String(r.id),
+      username: String(r.username),
+      confirm: confirmRole,
+      apply: ({ userId, role, grant }) => runForUser(
+        userId,
+        async () => { await post(`/admin/users/${userId}/roles`, { role, grant }); await list.reload(); },
+        'Papéis atualizados.',
+      ),
+    });
   };
   return (
     <div className="stack">
@@ -191,13 +248,14 @@ export function Users() {
               ? [{ id: 'delete', label: 'Excluir', execute: () => { void removeUser(r); } }] : []),
           ]} />
           {sup && <select className="btn sm" aria-label={`Alterar papéis de ${String(r.username)}`} value="" disabled={busy} onChange={(e) => {
-            const [g, role] = e.target.value.split(':');
+            const raw = e.target.value;
             e.currentTarget.value = '';
-            if (role && !busy) void run(async () => { await post(`/admin/users/${r.id}/roles`, { role, grant: g === '+' }); await list.reload(); }, 'Papéis atualizados.');
+            if (raw && !busy) void changeRole(r, raw);
           }}>
             <option value="">Papéis…</option>{['operator', 'admin', 'superadmin', 'owner'].map((x) => <option key={x} value={`${(r.roles as string[]).includes(x) ? '-' : '+'}:${x}`}>{(r.roles as string[]).includes(x) ? 'Remover' : 'Conceder'} {ROLE_NAMES[x] ?? x}</option>)}</select>}</div>]]} /></section>
       {sup && <PermissionProfiles />}
       {askDialog}
+      {roleConfirmDialog}
       {permissions && <Modal title={`Permissões de ${permissions.username}`} onClose={() => setPermissions(undefined)}>
         <form className="stack" onSubmit={(event) => {
           event.preventDefault();

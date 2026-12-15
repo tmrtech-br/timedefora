@@ -473,11 +473,45 @@ test.describe('Card #335: Ações diretas em Usuários e permissões', () => {
       await expect(permModal).toBeVisible();
       await permModal.getByRole('button', { name: 'Fechar', exact: true }).click();
 
-      // Ação que já funcionava direto (Alterar papéis) continua funcionando sem regressão
+      // CT05: alteração de papéis exige confirmação explícita; cancelar nunca chama a API nem altera dados
       const rolesSelect = page.getByRole('combobox', { name: 'Alterar papéis de jogador1' });
+      await rolesSelect.selectOption({ label: 'Conceder Superadministrador' });
+      const superModal = page.getByRole('dialog', { name: 'Conceder papel Superadministrador?' });
+      await expect(superModal).toBeVisible();
+      await expect(superModal.getByText(/acesso administrativo total/i)).toBeVisible();
+      expect(roleCalls).toBe(0);
+      await superModal.getByRole('button', { name: 'Voltar', exact: true }).click();
+      await expect(superModal).toHaveCount(0);
+      expect(roleCalls).toBe(0);
+      await expect(rolesSelect).toHaveValue('');
+
       await rolesSelect.selectOption({ label: 'Conceder Operador' });
+      const roleGrantModal = page.getByRole('dialog', { name: 'Conceder papel Operador?' });
+      await expect(roleGrantModal).toBeVisible();
+      expect(roleCalls).toBe(0);
+      await roleGrantModal.getByRole('button', { name: 'Voltar', exact: true }).click();
+      await expect(roleGrantModal).toHaveCount(0);
+      expect(roleCalls).toBe(0);
+
+      // Seleciona novamente e confirma a concessão
+      await rolesSelect.selectOption({ label: 'Conceder Operador' });
+      const roleGrantModal2 = page.getByRole('dialog', { name: 'Conceder papel Operador?' });
+      await roleGrantModal2.getByRole('button', { name: 'Confirmar concessão', exact: true }).click();
       await expect.poll(() => roleCalls).toBe(1);
       await expect(page.getByText('Papéis atualizados.')).toBeVisible();
+      await expect(page.locator('td[data-label="Papéis"]', { hasText: 'Operador' })).toBeVisible();
+      await expect(rolesSelect).toHaveValue('');
+
+      // Remoção de papel também exige confirmação e cancelar não remove
+      await rolesSelect.selectOption({ label: 'Remover Operador' });
+      const roleRemoveModal = page.getByRole('dialog', { name: 'Remover papel Operador?' });
+      await expect(roleRemoveModal).toBeVisible();
+      expect(roleCalls).toBe(1);
+      await roleRemoveModal.getByRole('button', { name: 'Voltar', exact: true }).click();
+      expect(roleCalls).toBe(1);
+      await rolesSelect.selectOption({ label: 'Remover Operador' });
+      await page.getByRole('dialog', { name: 'Remover papel Operador?' }).getByRole('button', { name: 'Confirmar remoção', exact: true }).click();
+      await expect.poll(() => roleCalls).toBe(2);
       await expect(rolesSelect).toHaveValue('');
 
       // CT04 & CT05: Excluir preserva confirmação e cancelar não remove; confirmar remove da lista

@@ -257,9 +257,142 @@ test('CT09: respeita ações desabilitadas, inexistentes e estado disabled/loadi
   assert.equal(calls, 0);
 });
 
-test('CT01: auditoria estática confirma ausência de botão Executar em DropdownActions, Consoles e People', () => {
+test('CT01: auditoria estática confirma ausência de botão Executar em DropdownActions, Consoles e People e exceção documentada em Agents', () => {
   const commonSrc = fs.readFileSync(path.join(__dirname, '../src/components/admin/common.tsx'), 'utf8');
   const peopleSrc = fs.readFileSync(path.join(__dirname, '../src/components/admin/People.tsx'), 'utf8');
+  const agentsSrc = fs.readFileSync(path.join(__dirname, '../src/components/admin/Agents.tsx'), 'utf8');
   assert.doesNotMatch(commonSrc, />\s*Executar\s*<\/button>/);
   assert.doesNotMatch(peopleSrc, />\s*Executar\s*<\/button>/);
+  assert.match(agentsSrc, /Card #335 \(exceção intencional\)/);
+  // Select de papéis nunca chama POST /roles direto no onChange sem confirmação
+  assert.match(peopleSrc, /executeConfirmedRoleChange/);
+  assert.match(peopleSrc, /useConfirm\(\)/);
+});
+
+function loadPeopleRoleHelpers() {
+  const src = fs.readFileSync(path.join(__dirname, '../src/components/admin/People.tsx'), 'utf8');
+  const noop = () => null;
+  const imports = {
+    './MaintenanceControls': { default: noop },
+    './DbConnectionControls': { default: noop },
+    '@/components/DateFilter': { default: noop },
+    './exportReport': { exportExcel: noop },
+    react: { useState: (i) => [i, noop] },
+    'react/jsx-runtime': jsxRuntime,
+    'lucide-react': { Copy: noop, ShieldCheck: noop, ShieldPlus: noop },
+    '@/components/ui': { Alert: noop, Field: noop, Modal: noop, Switch: noop },
+    './AdminHeader': { default: noop, ExportButtons: noop },
+    '@/lib/reportPdf': { downloadReportPdf: noop },
+    '@/components/Toaster': { toast: noop },
+    '@/lib/api': { del: async () => {}, get: async () => {}, patch: async () => {}, post: async () => {}, put: async () => {} },
+    '@/lib/auth': { useAuth: () => ({ me: null }) },
+    '@/lib/hooks': { useApi: () => ({ data: null, error: null, reload: async () => {}, setData: noop }) },
+    '@/lib/format': { dateTime: () => '', DATA_REQUEST_STATUS: {}, TICKET_CATEGORY: {}, TICKET_STATUS: {} },
+    '@/lib/permissionsLabels': { permissionLabel: (x) => x },
+    './common': {
+      DataTable: noop,
+      DropdownActions: noop,
+      useAction: () => ({ run: async () => {}, msg: null, busy: false }),
+      useAsk: () => [async () => null, null],
+      useConfirm: () => [async () => false, null],
+    },
+  };
+  const context = {
+    exports: {},
+    Date,
+    Promise,
+    Set,
+    URLSearchParams,
+    require(name) {
+      if (name in imports) return imports[name];
+      throw new Error(`Import inesperado em People.tsx: ${name}`);
+    },
+  };
+  vm.runInNewContext(
+    ts.transpileModule(src, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+        esModuleInterop: true,
+      },
+    }).outputText,
+    context,
+  );
+  return context.exports;
+}
+
+test('CT05: alteração de papéis em People.tsx exige confirmação explícita; cancelar nunca aplica', async () => {
+  const { parseRoleSelection, roleChangeConfirmOptions, executeConfirmedRoleChange } = loadPeopleRoleHelpers();
+
+  assert.equal(parseRoleSelection(''), null);
+  assert.equal(parseRoleSelection('invalid'), null);
+  assert.equal(parseRoleSelection('+:desconhecido'), null);
+  assert.deepEqual({ ...parseRoleSelection('+:operator') }, { grant: true, role: 'operator' });
+  assert.deepEqual({ ...parseRoleSelection('-:superadmin') }, { grant: false, role: 'superadmin' });
+
+  const superGrantOpts = roleChangeConfirmOptions('jogador1', 'superadmin', true);
+  assert.equal(superGrantOpts.title, 'Conceder papel Superadministrador?');
+  assert.equal(superGrantOpts.danger, true, 'Conceder superadmin deve exigir destaque de alto risco');
+
+  const removeOpts = roleChangeConfirmOptions('jogador1', 'operator', false);
+  assert.equal(removeOpts.title, 'Remover papel Operador?');
+  assert.equal(removeOpts.danger, true);
+
+  // Cancelar: chama confirm, mas NUNCA chama apply
+  let confirmCalls = 0;
+  let applyCalls = 0;
+  const cancelled = await executeConfirmedRoleChange({
+    raw: '+:superadmin',
+    userId: 'u-1',
+    username: 'jogador1',
+    confirm: async () => {
+      confirmCalls += 1;
+      return false;
+    },
+    apply: async () => {
+      applyCalls += 1;
+    },
+  });
+  assert.equal(cancelled, false);
+  assert.equal(confirmCalls, 1);
+  assert.equal(applyCalls, 0);
+
+  // Opção vazia: não abre confirmação nem aplica
+  const ignored = await executeConfirmedRoleChange({
+    raw: '',
+    userId: 'u-1',
+    username: 'jogador1',
+    confirm: async () => {
+      confirmCalls += 1;
+      return true;
+    },
+    apply: async () => {
+      applyCalls += 1;
+    },
+  });
+  assert.equal(ignored, false);
+  assert.equal(confirmCalls, 1);
+  assert.equal(applyCalls, 0);
+
+  // Confirmar: envia exatamente o payload esperado
+  const appliedPayloads = [];
+  const confirmed = await executeConfirmedRoleChange({
+    raw: '+:admin',
+    userId: 'u-1',
+    username: 'jogador1',
+    confirm: async (opts) => {
+      confirmCalls += 1;
+      assert.equal(opts.title, 'Conceder papel Administrador?');
+      return true;
+    },
+    apply: async (payload) => {
+      applyCalls += 1;
+      appliedPayloads.push(payload);
+    },
+  });
+  assert.equal(confirmed, true);
+  assert.equal(confirmCalls, 2);
+  assert.equal(applyCalls, 1);
+  assert.deepEqual(appliedPayloads.map((p) => ({ ...p })), [{ userId: 'u-1', role: 'admin', grant: true }]);
 });
