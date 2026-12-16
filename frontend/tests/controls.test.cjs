@@ -10,6 +10,7 @@ function load(file, globals = {}, imports = {}) {
   const context = { exports: {}, require: name => {
     if (name === '@/lib/ice-diagnostics') return load('lib/ice-diagnostics.ts');
     if (name === '@/lib/video-diagnostics') return load('lib/video-diagnostics.ts');
+    if (name === '@/lib/consoleConnectionText') return load('lib/consoleConnectionText.ts');
     if (name in imports) return imports[name];
     throw Error(`Unexpected import ${name}`);
   }, ...globals };
@@ -19,6 +20,73 @@ function load(file, globals = {}, imports = {}) {
   return context.exports;
 }
 const stateModule = load('lib/input-state.ts');
+
+test('F1.1: toque curto permanece publicado por ao menos 40 ms; reset é imediato', () => {
+  const state = new stateModule.ControlState(0, true);
+  state.update({ type: 'button', name: 'cross', pressed: true });
+  assert.deepEqual(JSON.parse(state.packet(0)).buttons, ['cross']);
+  state.update({ type: 'button', name: 'cross', pressed: false });
+  assert.deepEqual(JSON.parse(state.packet(20)).buttons, ['cross']);
+  assert.deepEqual(JSON.parse(state.packet(39)).buttons, ['cross']);
+  assert.deepEqual(JSON.parse(state.packet(40)).buttons, []);
+  state.update({ type: 'button', name: 'circle', pressed: true });
+  state.update({ type: 'button', name: 'circle', pressed: false });
+  assert.deepEqual(JSON.parse(state.packet(50)).buttons, ['circle']);
+  state.reset(51);
+  assert.deepEqual(JSON.parse(state.packet(51)).buttons, []);
+});
+
+test('F1.1: watchdog centra mouse também em flush de botão; giro contínuo é preservado', () => {
+  const state = new stateModule.ControlState(0, true);
+  state.addMouse(8, -4, 1, 0);
+  assert(JSON.parse(state.packet(16)).axes.right_x > 0);
+  assert.equal(JSON.parse(state.packet(51, false)).axes.right_x, 0);
+  assert.equal(JSON.parse(state.packet(64)).axes.right_x, 0);
+  stateModule.configureMouse({ continuous: true });
+  state.addMouse(8, 0, 1, 65);
+  const held = JSON.parse(state.packet(80)).axes.right_x;
+  assert(held > 0);
+  assert.equal(JSON.parse(state.packet(160, false)).axes.right_x, held);
+  stateModule.configureMouse(null);
+});
+
+test('F1.1: congestionamento recupera teclas físicas, soltura e blur impedem ressurreição', () => {
+  const t = transport(false, false, true);
+  const source = fs.readFileSync(path.join(__dirname, '../src/app/jogar/[sessionId]/page.tsx'), 'utf8');
+  const ast = ts.createSourceFile('page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const names = ['keyDown', 'keyUp', 'clearLocal', 'recoverKeys'];
+  const handlers = {};
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && names.includes(node.name.getText(ast))) handlers[node.name.getText(ast)] = node.initializer.getText(ast);
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  const context = { exports: {}, physicalKeys: new Map(), held: new Set(), prev: { current: [] }, axes: { current: {} },
+    padAxes: {}, AXES: [], codeToAction: { KeyW: 'forward', KeyX: 'cross' }, typing: () => false, isShortcut: () => false,
+    document: { hidden: false, hasFocus: () => true }, press: (action, down) => {
+      t.api.sendWebRtcControl('s', action === 'forward' ? { type: 'axis', name: 'left_y', value: down ? -1 : 0 }
+        : { type: 'button', name: action, pressed: down });
+    } };
+  vm.runInNewContext(ts.transpileModule(names.map(name => `exports.${name} = ${handlers[name]};`).join('\n'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText, context);
+  t.window.addEventListener('locaplay-input-reset', context.exports.clearLocal);
+  t.window.addEventListener('locaplay-input-recovered', context.exports.recoverKeys);
+  const key = code => ({ code, repeat: false, preventDefault() {} });
+  context.exports.keyDown(key('KeyW'));
+  context.exports.keyDown(key('KeyX'));
+  t.channel.bufferedAmount = 2048; t.tick();
+  assert.equal(context.physicalKeys.size, 2);
+  context.exports.keyUp(key('KeyX'));
+  t.channel.bufferedAmount = 0; t.tick(); t.tick();
+  assert.equal(t.channel.packets.at(-1).axes.left_y, -1);
+  assert.deepEqual(t.channel.packets.at(-1).buttons, []);
+  t.channel.bufferedAmount = 2048; t.tick();
+  context.exports.clearLocal(new Event('blur'));
+  t.channel.bufferedAmount = 0; t.tick(); t.tick();
+  assert.equal(t.channel.packets.at(-1).axes.left_y, 0);
+  t.dispose();
+});
 
 test('BUG-003b: stick direito mantido repete o mesmo valor sem rampa', () => {
   const { api, channel, tick, dispose } = transport();
@@ -48,7 +116,7 @@ test('mouse respeita cada sensibilidade, velocidades baixas/altas e amostragem',
   assert.equal(mouseAxis(0, 1, 16), 0);
 });
 
-function transport(fastMouse = false, fastAxes = false) {
+function transport(fastMouse = false, fastAxes = false, robustControls = false) {
   const window = new EventTarget();
   let tick, intervalMs, now = 0;
   const timers = [];
@@ -60,7 +128,7 @@ function transport(fastMouse = false, fastAxes = false) {
   const channel = new EventTarget();
   channel.readyState = 'open'; channel.bufferedAmount = 0; channel.packets = [];
   channel.send = data => channel.packets.push(JSON.parse(data));
-  const dispose = api.registerWebRtcControls('s', channel, fastMouse, fastAxes);
+  const dispose = api.registerWebRtcControls('s', channel, fastMouse, fastAxes, robustControls);
   const run = ms => { now += ms; for (const t of timers) if (t.callback && t.at <= now) { const cb = t.callback; t.callback = null; cb(); } };
   return { api, channel, dispose, window, intervalMs, timers, run, advance: ms => { now += ms; }, tick: (ms = intervalMs) => { now += ms; tick(); } };
 }

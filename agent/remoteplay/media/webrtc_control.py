@@ -9,7 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import logging
 import time
+from functools import partial
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from consoleagent.input_timing import InputTiming
 
@@ -67,7 +70,12 @@ class ControlChannel:
     completos renovam o lease de 350 ms e reparam perda/reordenação UDP.
     Clientes legados mantêm transições de botão na fila limitada.
     """
-    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None, performance=None):
+    def __init__(self, callback: Callable[[dict], object], *, max_rate=120, max_queue=64, control_trace=None, performance=None, robust_controls=False):
+        self.robust_controls = robust_controls is True
+        self.executor = None
+        self.on_failure = None
+        self.neutral_failed = False
+        self.trace_finished = False
         self.performance = performance
         self.control_trace = control_trace
         self.trace_export_error = False
@@ -96,11 +104,35 @@ class ControlChannel:
 
     def start(self):
         if not self.worker:
+            if self.robust_controls:
+                self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='console-input')
             self.worker = asyncio.create_task(self._consume())
+            if self.robust_controls:
+                self.worker.add_done_callback(self._consumer_done)
             if self.control_trace is not None:
                 from consoleagent.media_telemetry import report_control
                 self.trace_reporter = asyncio.create_task(report_control(self.control_trace))
         return self
+
+    def _consumer_done(self, task):
+        self.closed = True
+        error = None if task.cancelled() else task.exception()
+        if error is not None or task.cancelled():
+            self.last_error = type(error).__name__ if error else 'CancelledError'
+            logging.getLogger(__name__).error('control_consumer_stopped error=%s', self.last_error)
+            if self.on_failure is not None:
+                self.on_failure()
+
+    async def _run(self, function, *args):
+        if not self.robust_controls:
+            return await asyncio.to_thread(function, *args)
+        future = asyncio.get_running_loop().run_in_executor(self.executor, partial(function, *args))
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # A running driver write cannot be cancelled. Fence it before neutral.
+            await asyncio.shield(future)
+            raise
 
     def submit(self, raw: str | bytes) -> bool:
         if self.closed:
@@ -133,6 +165,11 @@ class ControlChannel:
             command['_trace_seq'] = seq
         self.last_received = now
         command['_received_at'] = now
+        if command['type'] == 'state' and self.robust_controls:
+            command['_state_seq'] = seq
+            previous = self.pending.get(key)
+            if previous is not None and set(previous['buttons']) != set(command['buttons']):
+                self.pending.pop(key)
         if command['type'] == 'state':
             self.receive_timing.interval(now)
         # Um marcador por eixo/estado: atualizações substituem o conteúdo que
@@ -146,6 +183,10 @@ class ControlChannel:
                 if command['type'] in ('axis', 'state'):
                     self.pending[key] = command
             except asyncio.QueueFull:
+                if self.robust_controls:
+                    self.closed = True
+                    self.rejected += 1
+                    return False
                 # Overflow tem no máximo um último valor por controle válido.
                 self.pending[key] = command
         self.accepted += 1
@@ -187,6 +228,9 @@ class ControlChannel:
                 self.control_trace.applied(command, sequence)
             received_at = command.pop('_received_at', time.monotonic())
             if command['type'] == 'state':
+                if self.robust_controls:
+                    self._write_state(command, received_at)
+                    continue
                 buttons = set(command['buttons'])
                 known = buttons | {name for kind, name in self.applied if kind == 'button'}
                 for name in sorted(known):
@@ -202,13 +246,54 @@ class ControlChannel:
             self._trace_origin = None
         self._expire()
 
+    def _write_state(self, command, received_at=None):
+        command = {'type': 'state', 'seq': command.get('_state_seq', command.get('seq', 1)),
+                   'axes': dict(command['axes']), 'buttons': list(command['buttons'])}
+        values = {('axis', name): value for name, value in command['axes'].items()}
+        values.update({('button', name): name in command['buttons'] for name in BUTTONS})
+        self.applied.update(values)  # failed writes may already have reached the driver
+        if received_at is not None:
+            self.control_received.update({key: received_at for key in values})
+        try:
+            if self.control_trace is not None:
+                self.control_trace.context.origin = getattr(self, '_trace_origin', None)
+            if self.performance is not None:
+                self.performance.safe('control_dispatch', received_at)
+            self.callback(command)
+            self.dirty.difference_update(values)
+        except Exception as exc:
+            self.dirty.update(values)
+            self.last_error = type(exc).__name__
+        finally:
+            if self.control_trace is not None:
+                self.control_trace.context.origin = None
+            if self.performance is not None:
+                self.performance.safe('control_dispatched', received_at)
+
     def _expire(self):
         now = time.monotonic()
+        if self.robust_controls and self.applied:
+            expired = {key for key, at in self.control_received.items() if now - at >= .35}
+            if expired or self.dirty:
+                values = {key: (0 if key[0] == 'axis' else False) if key in expired else value
+                          for key, value in self.applied.items()}
+                self._write_state({'axes': {name: values.get(('axis', name), 0) for name in AXES},
+                                   'buttons': [name for name in BUTTONS if values.get(('button', name))]})
+            return
         for (kind, name), received_at in list(self.control_received.items()):
             if now - received_at >= .35:
                 self._write({'type': kind, 'name': name, **({'value': 0} if kind == 'axis' else {'pressed': False})})
 
     def _neutral(self):
+        if self.robust_controls:
+            for _ in range(2):
+                self._write_state({'axes': dict.fromkeys(AXES, 0), 'buttons': []})
+                if not self.dirty:
+                    break
+            if self.dirty:
+                logging.getLogger(__name__).error('control_neutral_failed error=%s', self.last_error)
+            self.neutral_failed = bool(self.dirty)
+            return
         for kind, name in list(self.applied):
             self._write({'type': kind, 'name': name, **({'value': 0} if kind == 'axis' else {'pressed': False})})
 
@@ -220,7 +305,7 @@ class ControlChannel:
                 try:
                     first = await asyncio.wait_for(self.queue.get(), .05)
                 except asyncio.TimeoutError:
-                    await asyncio.to_thread(self._expire)
+                    await self._run(self._expire)
                     continue
                 # MEL-0132: limite de lotes por prazo monotônico. Dormir um intervalo fixo
                 # após cada lote custava ~15,6 ms no Windows (resolução do relógio do
@@ -230,7 +315,7 @@ class ControlChannel:
                 if wait > .002:
                     # time.sleep numa thread tem resolução ~1 ms no Windows (Python >= 3.11);
                     # asyncio.sleep arredonda para ~15,6 ms.
-                    await asyncio.to_thread(time.sleep, wait)
+                    await self._run(time.sleep, wait)
                 last_start = time.monotonic()
                 commands = [first]
                 count = 1
@@ -242,37 +327,52 @@ class ControlChannel:
                 self.pending.clear()
                 try:
                     # Um salto para thread por lote, nunca um por eixo.
-                    await asyncio.to_thread(self._apply_batch, commands)
+                    await self._run(self._apply_batch, commands)
                 finally:
                     for _ in range(count):
                         self.queue.task_done()
         finally:
             # Não cancelar to_thread: a escrita anterior deve terminar ANTES
             # da neutralização e da instalação da próxima conexão.
-            await asyncio.to_thread(self._neutral)
+            if self.robust_controls:
+                self.closed = True
+            await self._run(self._neutral)
             while not self.queue.empty():
                 self.queue.get_nowait()
                 self.queue.task_done()
             self.pending.clear()
-            await self._finish_trace()
+            try:
+                await self._finish_trace()
+            finally:
+                if self.executor is not None:
+                    self.executor.shutdown(wait=False)
+                    self.executor = None
 
     async def stop(self):
         self.closed = True
         if self.control_trace is not None:
             self.control_trace.close()
         if self.worker:
-            await asyncio.shield(self.worker)
+            if self.robust_controls:
+                await asyncio.shield(asyncio.gather(self.worker, return_exceptions=True))
+            else:
+                await asyncio.shield(self.worker)
             self.worker = None
 
         await self._finish_trace()
+        if self.robust_controls and self.neutral_failed:
+            raise RuntimeError('Neutralização do controle não confirmada; conexão preservada.')
 
     async def _finish_trace(self):
+        if self.robust_controls and self.trace_finished:
+            return
         if self.trace_reporter is not None:
             self.trace_reporter.cancel()
             await asyncio.gather(self.trace_reporter, return_exceptions=True)
             self.trace_reporter = None
         if self.control_trace is not None:
             try:
-                await asyncio.to_thread(self.control_trace.export, self.trace_directory)
+                await self._run(self.control_trace.export, self.trace_directory)
             except OSError:
                 self.trace_export_error = True
+        self.trace_finished = True

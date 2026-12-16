@@ -238,6 +238,7 @@ function Player() {
   useEffect(() => {
     if (!inputAllowed) return;
     const held = new Set<Action>();
+    const physicalKeys = new Map<string, Action>();
     const padAxes: Record<string, number> = { left_x: 0, left_y: 0, right_x: 0, right_y: 0 };
     // Digitando num campo (ex.: suporte): as teclas são do texto, não do console.
     const typing = (e: Event) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)); };
@@ -255,8 +256,8 @@ function Player() {
     };
     const isShortcut = (e: KeyboardEvent) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
       && (e.code === SESSION_SHORTCUTS.audio || e.code === SESSION_SHORTCUTS.fullscreen);
-    const keyDown = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || e.repeat || typing(e) || isShortcut(e)) return; e.preventDefault(); press(a, true); };
-    const keyUp = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (a) press(a, false); };
+    const keyDown = (e: KeyboardEvent) => { const a = codeToAction[e.code]; if (!a || e.repeat || typing(e) || isShortcut(e)) return; e.preventDefault(); physicalKeys.set(e.code, a); press(a, true); };
+    const keyUp = (e: KeyboardEvent) => { physicalKeys.delete(e.code); const a = codeToAction[e.code]; if (a) press(a, false); };
     const onScreen = (e: Event) => !!screen.current && screen.current.contains(e.target as Node);
     const mouseDown = (e: MouseEvent) => {
       if (!onScreen(e)) return;
@@ -282,9 +283,14 @@ function Player() {
       if (!on) blur();
       if (on) toast('ok', 'Mouse preso no jogo. Aperte Esc para liberar o cursor.');
     };
-    const clearLocal = () => {
+    const clearLocal = (event?: Event) => {
+      if (!(event as CustomEvent<{ congestion?: boolean }> | undefined)?.detail?.congestion) physicalKeys.clear();
       held.clear(); prev.current = []; axes.current = {};
       AXES.forEach(name => { padAxes[name] = 0; });
+    };
+    const recoverKeys = () => {
+      if (document.hidden || !document.hasFocus()) { physicalKeys.clear(); return; }
+      for (const action of physicalKeys.values()) press(action, true);
     };
     const blur = () => {
       clearLocal();
@@ -293,6 +299,7 @@ function Player() {
     };
     const removeSafety = installInputSafety(window, document, blur);
     window.addEventListener('locaplay-input-reset', clearLocal);
+    window.addEventListener('locaplay-input-recovered', recoverKeys);
     window.addEventListener('keydown', keyDown); window.addEventListener('keyup', keyUp);
     window.addEventListener('mousedown', mouseDown); window.addEventListener('mouseup', mouseUp);
     window.addEventListener('mousemove', mouseMove); window.addEventListener('contextmenu', noMenu);
@@ -327,6 +334,7 @@ function Player() {
       document.removeEventListener('pointerlockchange', lockChange);
       cancelAnimationFrame(raf);
       window.removeEventListener('locaplay-input-reset', clearLocal);
+      window.removeEventListener('locaplay-input-recovered', recoverKeys);
       removeSafety();
     };
   }, [inputAllowed, sessionId, send, sendAxis, shareOn, warnBlocked, codeToAction, bindings.mouse_look, bindings.mouse_sensitivity]);
