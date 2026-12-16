@@ -135,6 +135,17 @@ class DirectFloor:
         self.seen = self.damaged = -math.inf
         self.loss = None
         self.rtt_min = math.inf
+        self.on_zero = None   # F0.1: observador opcional do motivo de piso=0 (só telemetria)
+        self.last_zero_reason = None
+
+    def _zero(self, reason):
+        changed, self.last_zero_reason = reason != self.last_zero_reason, reason
+        if changed and self.on_zero is not None:   # conta transições, não cada avaliação
+            try:
+                self.on_zero(reason)
+            except Exception:  # noqa: BLE001 - telemetria nunca altera o piso
+                pass
+        return 0
 
     def report(self, loss):
         self.loss, self.seen = loss, self.now()
@@ -151,18 +162,26 @@ class DirectFloor:
     def value(self, route, rtt):
         now = self.now()
         if route != 'direto':
-            return 0
-        if not (now - self.seen <= 3 and rtt is not None
-                and math.isfinite(rtt) and rtt >= 0):
-            return 0
+            return self._zero('route')
+        if now - self.seen > 3:
+            return self._zero('no_rr')
+        if not (rtt is not None and math.isfinite(rtt) and rtt >= 0):
+            return self._zero('no_rtt')
         if self.fast:
             self.rtt_min = min(self.rtt_min, rtt)
-            if rtt > .020 or rtt - self.rtt_min > self.rtt_rise:
+            if rtt > .020:
+                self.damaged = now
+                return self._zero('rtt_high')
+            if rtt - self.rtt_min > self.rtt_rise:
                 self.damaged = now        # atraso subindo sem perda: nao mascarar congestionamento
-                return 0
-        if (self.loss != 0 or rtt > .020
-                or now - self.damaged <= (self.recover if self.fast else 3)):
-            return 0
+                return self._zero('rtt_rise')
+        if self.loss != 0:
+            return self._zero('loss')
+        if rtt > .020:
+            return self._zero('rtt_high')
+        if now - self.damaged <= (self.recover if self.fast else 3):
+            return self._zero('recovering')
+        self.last_zero_reason = None
         return self.bitrate
 
 

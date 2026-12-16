@@ -169,6 +169,16 @@ class NetworkTelemetry:
         return row
 
 
+def _filtered_remb(sender, bitrate):
+    """F0.1: REMB depois do teto/piso do encoder (alvo efetivo), sem alterá-lo. None se indisponível."""
+    try:
+        encoder = getattr(sender, '_RTCRtpSender__encoder', None)
+        value = getattr(encoder, 'target_bitrate', None)
+        return int(value) if type(value) in (int, float) else None
+    except (ReferenceError, TypeError, ValueError):
+        return None
+
+
 def observe_network(sender, metrics):
     """Conta os relatórios antes de o aiortc tratá-los; uma falha na medição nunca interrompe o tratamento."""
     original = getattr(sender, '_handle_rtcp_packet', None)
@@ -190,6 +200,7 @@ def observe_network(sender, metrics):
 
     async def handle(packet):
         diagnostics = getattr(metrics, 'diagnostics', None)
+        remb_seen = False
         if diagnostics is not None:
             from aiortc import rtp
             if isinstance(packet, rtp.RtcpPsfbPacket) and packet.fmt == rtp.RTCP_PSFB_APP:
@@ -197,6 +208,7 @@ def observe_network(sender, metrics):
                     bitrate, ssrcs = rtp.unpack_remb_fci(packet.fci)
                     if ssrc in ssrcs:
                         diagnostics.remb(bitrate)
+                        remb_seen = True
                 except (ValueError, TypeError):
                     pass
             if isinstance(packet, (rtp.RtcpRrPacket, rtp.RtcpSrPacket)):
@@ -207,12 +219,49 @@ def observe_network(sender, metrics):
                         if sent is not None:
                             diagnostics.raw_rtt(time.monotonic() - sent - report.dlsr / 65536)
         await original(packet)
+        if remb_seen:
+            try:
+                diagnostics.remb_filtered(_filtered_remb(sender, None))
+            except Exception:  # noqa: BLE001 - medição não pode afetar o vídeo
+                log.debug('REMB filtrado indisponível.', exc_info=True)
         try:
             metrics.network.record(packet)
         except Exception:  # noqa: BLE001 - medição não pode afetar o vídeo
             log.debug('Relatório de rede ignorado pela medição.', exc_info=True)
 
     sender._handle_rtcp_packet = handle
+
+
+_FMTP_VALUE = __import__('re').compile(r'[A-Za-z0-9_.\-]{1,64}')
+
+
+def offer_codec_summary(sdp):
+    """F0.4: fmtp H.264 completos de um SDP (pt, perfil/nível, packetization, asymmetry...).
+
+    Só parâmetros de codec com valores curtos e alfanuméricos; nunca ICE, IP, fingerprint, ids.
+    """
+    from aiortc.sdp import SessionDescription
+    rows = []
+    for media in SessionDescription.parse(sdp).media:
+        if media.kind != 'video':
+            continue
+        for codec in media.rtp.codecs:
+            if codec.mimeType.lower() != 'video/h264':
+                continue
+            params = {str(k): str(v) for k, v in sorted(codec.parameters.items())
+                      if _FMTP_VALUE.fullmatch(str(k)) and _FMTP_VALUE.fullmatch(str(v))}
+            rows.append(dict(pt=codec.payloadType, **params))
+    return rows[:32]
+
+
+def log_offer_codecs(direction, sdp, family=None):
+    """F0.4: uma linha por oferta/resposta; falha de leitura nunca afeta a negociação."""
+    try:
+        family = family if family in ('ios', 'android', 'desktop') else 'unknown'
+        log.info('event=webrtc.codecs direcao=%s device_family=%s h264=%s', direction, family,
+                 json.dumps(offer_codec_summary(sdp), separators=(',', ':')))
+    except Exception:  # noqa: BLE001
+        log.debug('Resumo de codecs da oferta indisponível.', exc_info=True)
 
 
 def trace_enabled():
@@ -397,6 +446,22 @@ class ObservedEncoder:
         self._prev_reasons = dict(raw_reasons) if isinstance(raw_reasons, dict) else {}
         ctx = getattr(encoder, 'codec', None)
         self._prev_codec_id = id(ctx) if ctx is not None else None
+        self._prev_rate_seq = getattr(encoder, 'rate_event_seq', 0) if type(getattr(encoder, 'rate_event_seq', 0)) is int else 0
+
+    def _report_reconfig_causes(self, reason_deltas):
+        """F0.1: encaminha a causa de cada reconfiguração ao diagnóstico (só leitura)."""
+        if self.diagnostics is None or not hasattr(self.diagnostics, 'reconfig'):
+            return
+        for cause, count in reason_deltas.items():
+            for _ in range(count):
+                self.diagnostics.reconfig(cause)
+        events = getattr(self.encoder, 'rate_events', None)
+        seq = getattr(self.encoder, 'rate_event_seq', None)
+        if events is not None and type(seq) is int and seq > self._prev_rate_seq:
+            for number, cause, previous, applied in list(events):
+                if number > self._prev_rate_seq:
+                    self.diagnostics.reconfig(cause, previous, applied)
+            self._prev_rate_seq = seq
 
     def __getattr__(self, name):
         return getattr(self.encoder, name)
@@ -460,6 +525,7 @@ class ObservedEncoder:
                 self._prev_reasons = {k: v for k, v in raw_reasons.items() if type(v) is int}
             if d_rec or d_idr or reason_deltas:
                 self.metrics.record_encoder_events(recreations=d_rec, forced_idrs=d_idr, reasons=reason_deltas)
+            self._report_reconfig_causes(reason_deltas)
         else:
             d_rec = 0
             d_idr = 1 if force_keyframe else 0
@@ -565,6 +631,9 @@ class VideoDiagnostics:
     """
     _counts = ('au_complete', 'au_incomplete', 'fec_attempts', 'fec_recovered',
                'fec_failed', 'frames_new', 'frames_repeated', 'frames_discarded')
+    _reconfig_causes = frozenset(('rate_down', 'rate_down_urgent', 'rate_up', 'ceiling', 'resolution',
+                                  'framerate', 'bitrate', 'hardware_fallback', 'other'))
+    _floor_reasons = frozenset(('route', 'no_rr', 'no_rtt', 'rtt_high', 'rtt_rise', 'loss', 'recovering', 'other'))
     _fallbacks = frozenset(('sem_buffer', 'codec_origem', 'observador_indisponivel',
                            'sem_profile', 'codec_negociado', 'perfil_nivel', 'banda', 'prazo'))
 
@@ -577,6 +646,17 @@ class VideoDiagnostics:
         self._rtp_last_at = None
         self._rtp_frame = None
         self._remb_previous = None
+        # F0 (só observação): série 1 Hz e contadores por segundo sobrevivem à janela de 10 s.
+        self._series = deque(maxlen=60)
+        self._series_second = None
+        self._series_sent_bytes = 0
+        self._series_sent_20ms_max = 0
+        self._series_remb = (None, None)
+        self._series_target = None
+        self._source_second = None
+        self._source_per_second = deque(maxlen=60)
+        self._source_sizes = (0, 0)       # (último tamanho IDR, último tamanho P)
+        self._last_source_size = None
         self._reset()
 
     def _reset(self):
@@ -615,6 +695,14 @@ class VideoDiagnostics:
         with self._lock:
             self._source_bytes += size
             self._source_frames += 1
+            second = int(time.monotonic())
+            if not self._source_per_second or self._source_per_second[-1]['at_s'] != second:
+                self._source_per_second.append(dict(at_s=second, bytes=0, frames=0, key_bytes=0, key_frames=0,
+                                                    max_au_bytes=0))
+            row = self._source_per_second[-1]
+            row['bytes'] += size
+            row['frames'] += 1
+            row['max_au_bytes'] = max(row['max_au_bytes'], size)
 
     def source_keyframe(self, size):
         """Compressed size of an AU identified as a keyframe by the decoder."""
@@ -623,6 +711,11 @@ class VideoDiagnostics:
         with self._lock:
             self._source_key_bytes += size
             self._source_keys += 1
+            # F0.2: o IDR já entrou em received() como AU genérica; P = total - IDR (ver snapshot).
+            if self._source_per_second:
+                row = self._source_per_second[-1]
+                row['key_bytes'] += size
+                row['key_frames'] += 1
 
     def fec(self, outcome):
         if outcome not in ('attempts', 'recovered', 'failed'):
@@ -667,6 +760,7 @@ class VideoDiagnostics:
             if gap is not None:
                 self._times['rtp_gap'].append(gap)
             self._rtp_last_at = now
+            self._series_sent_bytes += size
             for i, window in enumerate((5_000_000, 20_000_000, 100_000_000)):
                 queue = self._bursts[i]
                 while queue and queue[0][0] <= clock - window:
@@ -675,6 +769,8 @@ class VideoDiagnostics:
                 self._burst_sums[i] += size
                 self._burst_max[i] = max(self._burst_max[i], self._burst_sums[i])
                 self._burst_packet_max[i] = max(self._burst_packet_max[i], len(queue))
+                if i == 1:
+                    self._series_sent_20ms_max = max(self._series_sent_20ms_max, self._burst_sums[1])
             if timestamp is not None and not retransmission:
                 if self._rtp_frame is None or self._rtp_frame[0] != timestamp:
                     if self._rtp_frame is not None:
@@ -699,7 +795,17 @@ class VideoDiagnostics:
                                                  gap_mean_ms=frame[6] / frame[7] if frame[7] else None))
                     self._rtp_frame = None
 
-    def remb(self, bitrate):
+    def remb_filtered(self, filtered):
+        """F0.1: alvo do encoder logo após o aiortc aplicar o REMB (já com teto/piso)."""
+        if filtered is None:
+            return
+        with self._lock:
+            self._series_remb = (self._series_remb[0], filtered)
+            self._series_target = filtered
+            if self._remb_events:
+                self._remb_events[-1]['bps_filtered'] = filtered
+
+    def remb(self, bitrate, filtered=None):
         """Each REMB at receipt, with source rate over the current source window.
 
         A sharp drop means <=70% of the preceding REMB, even across windows.
@@ -709,7 +815,8 @@ class VideoDiagnostics:
         with self._lock:
             elapsed = now - self._source_started
             source = round(self._source_bytes * 8 / elapsed) if self._source_frames and elapsed > 0 else None
-            event = dict(at_s=now, bps=bitrate, source_bps=source,
+            self._series_remb = (bitrate, filtered)
+            event = dict(at_s=now, bps=bitrate, bps_filtered=filtered, source_bps=source,
                          source_window_start_s=self._source_started,
                          rtp_last_at_s=self._rtp_last_at)
             for i, ms in enumerate((5, 20, 100)):
@@ -723,6 +830,58 @@ class VideoDiagnostics:
             previous, self._remb_previous = self._remb_previous, bitrate
         if previous is not None and previous > 0 and bitrate <= previous * .7:
             log.info('video_remb_drop %s', json.dumps(dict(event, previous_bps=previous), separators=(',', ':')))
+
+    def target_filtered(self, bitrate):
+        """F0.1: alvo efetivo do encoder depois de teto/piso/filtro (último valor visto)."""
+        with self._lock:
+            self._series_target = bitrate
+
+    def reconfig(self, cause, previous_bps=None, applied_bps=None):
+        """F0.1: causa de cada reconfiguração de taxa/encoder (rótulos fixos, só números)."""
+        with self._lock:
+            key = 'reconfig_' + (cause if cause in self._reconfig_causes else 'other')
+            self._extra[key] = self._extra.get(key, 0) + 1
+            events = self._extra.setdefault('reconfig_events', [])
+            if len(events) < 64:
+                events.append(dict(at_s=time.monotonic(), cause=cause if cause in self._reconfig_causes else 'other',
+                                   previous_bps=previous_bps, applied_bps=applied_bps))
+
+    def floor_zero(self, reason):
+        """F0.1: motivo de o piso direto valer 0 (contagem por motivo + último)."""
+        with self._lock:
+            key = 'floor_zero_' + (reason if reason in self._floor_reasons else 'other')
+            self._extra[key] = self._extra.get(key, 0) + 1
+            self._extra['floor_zero_last'] = reason if reason in self._floor_reasons else 'other'
+
+    def series_tick(self):
+        """Chamado a 1 Hz: REMB bruto/filtrado, alvo, efetivo (bps) e maior rajada de 20 ms."""
+        with self._lock:
+            now = time.monotonic()
+            raw, filtered = self._series_remb
+            self._series.append(dict(
+                at_s=round(now, 3), remb_raw_bps=raw, remb_filtered_bps=filtered,
+                target_bps=self._series_target, effective_bps=self._series_sent_bytes * 8,
+                bytes_20ms_max=self._series_sent_20ms_max))
+            self._series_sent_bytes = 0
+            self._series_sent_20ms_max = 0
+
+    def source_origin(self, *, width=None, height=None, profile=None, level=None, reorder=None):
+        """F0.2: SPS/origem. Só números e rótulos conhecidos; conta mudança de resolução."""
+        with self._lock:
+            if width is not None and height is not None:
+                size = (int(width), int(height))
+                if self._last_source_size is not None and size != self._last_source_size:
+                    self._extra['source_resolution_changes'] = self._extra.get('source_resolution_changes', 0) + 1
+                    self._extra['source_resolution_previous'] = list(self._last_source_size)
+                self._last_source_size = size
+            if reorder is not None and type(reorder) is int and 0 <= reorder <= 16:
+                self._extra['source_reorder'] = reorder
+
+    def requested_bitrate(self, kbps):
+        """F0.2: pedido enviado ao PS5 (bwKbpsSent), para cruzar com o recebido."""
+        if type(kbps) is int and kbps >= 0:
+            with self._lock:
+                self._extra['source_bw_kbps_sent'] = kbps
 
     def generated_keyframe(self, payloads, codec):
         key = False
@@ -800,6 +959,11 @@ class VideoDiagnostics:
                     'High', 'High 10', 'Main 10', 'Main Still Picture') else None,
                 source_level=level if type(level) is int and 0 <= level <= 255 else None,
                 source_color=color or None)
+        try:
+            self.source_origin(width=frame.width, height=frame.height,
+                               reorder=getattr(decoder, 'has_b_frames', None))
+        except Exception:  # noqa: BLE001 - medição não afeta o vídeo
+            log.debug('Origem do PS5 indisponível para a medição.', exc_info=True)
 
     def snapshot(self):
         with self._lock:
@@ -819,6 +983,15 @@ class VideoDiagnostics:
                 row['rtp_frames'] = list(self._rtp_frames)
             if self._queue_events:
                 row['queue_events'] = list(self._queue_events)
+            if self._series:
+                row['series_1hz'] = list(self._series)
+                self._series.clear()
+            if self._source_per_second:
+                row['source_per_second'] = list(self._source_per_second)
+                self._source_per_second.clear()
+            p_frames = self._source_frames - self._source_keys
+            row['source_p_mean_bytes'] = (round((self._source_bytes - self._source_key_bytes) / p_frames, 2)
+                                          if p_frames > 0 else None)
             elapsed = now - self._source_started
             measured = self._source_frames > 0 and elapsed > 0
             row.update(
@@ -864,6 +1037,20 @@ def summarize_video_diagnostics(row):
                 summary.append(item)
             row[key + '_100ms'] = summary
     return row
+
+
+async def report_video_series(metrics):
+    """F0.1: amostra 1 Hz (REMB bruto/filtrado, alvo, efetivo); entra no log de 10 s."""
+    while True:
+        await asyncio.sleep(1)
+        diagnostics = getattr(metrics, 'diagnostics', None)
+        if diagnostics is None:
+            return
+        try:
+            diagnostics.target_filtered(getattr(metrics, 'target', None))
+            diagnostics.series_tick()
+        except Exception:  # noqa: BLE001
+            log.debug('Série 1 Hz indisponível.', exc_info=True)
 
 
 async def report_video_diagnostics(metrics):

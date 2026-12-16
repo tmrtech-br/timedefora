@@ -126,5 +126,9 @@ def test_direct_pad_measures_actual_sends_not_axis_calls(pad):
     assert not direct.send_timing.samples
     clock.now += .201
     controller.update_sticks()
-    assert send.call_count == 2
-    assert list(direct.send_timing.samples) == pytest.approx([201])
+    clock.now += .201
+    controller.update_sticks()
+    assert send.call_count == 3
+    # F0.3: o reenvio do mesmo estado é keepalive e não conta como taxa real de envio.
+    assert not direct.send_timing.samples
+    assert list(direct.keepalive_timing.samples) == pytest.approx([201])
