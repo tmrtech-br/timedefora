@@ -143,7 +143,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
                  max_files=12, max_bytes=8 * 1024 * 1024):
         if plataforma not in ('ps4', 'ps5'):
             raise ValueError('plataforma deve ser ps4 ou ps5')
-        super().__init__()
+        super().__init__(udp_host=(flags or {}).get('video_diagnostics') is True)
         self.directory = Path(directory)
         self.plataforma = plataforma
         self.session = uuid.uuid4().hex

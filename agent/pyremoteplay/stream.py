@@ -200,9 +200,7 @@ class RPStream:
         """Connect socket to Host."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(0)
-        # Could be set if we're dropping packets
-        # because they are overflowing the socket buffer
-        # sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, bytes(A_RWND))
+        self._configure_socket(sock)
         self._protocol = sock
         self._state = RPStream.STATE_INIT
         self._worker = threading.Thread(
@@ -223,7 +221,26 @@ class RPStream:
             self._host, self._port = peer
             self._protocol = RPStream.Protocol(self)
             self._protocol.connection_made(transport)
+        self._configure_socket(self._protocol.socket)
         self._send_init()
+
+    def _configure_socket(self, sock):
+        """Opt-in PS5 media buffer; failures must never abort a session."""
+        requested = getattr(getattr(self._session, 'receiver', None), 'socket_rcvbuf_bytes', 0)
+        if (self._is_test or self._session.type != TYPE_PS5 or type(requested) is not int
+                or not 262144 <= requested <= 8388608):
+            return
+        applied, effective = False, None
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, requested)
+            applied = True
+        except (OSError, AttributeError, ValueError):
+            _LOGGER.warning('socket_rcvbuf falha=setsockopt acao=continuar')
+        try:
+            effective = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+        except (OSError, AttributeError, ValueError):
+            _LOGGER.warning('socket_rcvbuf falha=getsockopt acao=continuar')
+        _LOGGER.info('socket_rcvbuf aplicado=%s pedido=%s efetivo=%s', applied, requested, effective)
 
     def run_av(self):
         """Run AV Handler."""
