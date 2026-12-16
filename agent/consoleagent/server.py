@@ -158,6 +158,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     lease_guard.on_finish = detach_lease
     if cfg.control_trace_enabled:
         # F0.3: os pontos de coleta já leem CONTROL_TRACE_ENABLED; a flag só a liga (padrão desligado).
+        # ATENÇÃO: grava os.environ (global do processo, vale para todos os consoles); nunca é desligada aqui.
         import os
         os.environ['CONTROL_TRACE_ENABLED'] = 'true'
     hub = WebRtcHub(

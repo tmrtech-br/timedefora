@@ -174,11 +174,23 @@ def test_control_trace_flag_validated_and_default_off():
     assert AgentConfig.__dataclass_fields__['control_trace_enabled'].default is False
 
 
-def test_create_app_flag_enables_control_trace(monkeypatch):
-    import inspect
+@pytest.mark.parametrize('flag', [True, False])
+def test_create_app_flag_enables_control_trace(monkeypatch, flag):
+    """create_app grava os.environ (global do processo) quando a flag está ligada; desligada não toca."""
+    import os
     from consoleagent import server
-    source = inspect.getsource(server.create_app)
-    assert "cfg.control_trace_enabled" in source and "CONTROL_TRACE_ENABLED" in source
+    monkeypatch.delenv('CONTROL_TRACE_ENABLED', raising=False)
+    cfg = AgentConfig(api_url='http://x', agent_token='t', api_to_agent_token='u', control_trace_enabled=flag)
+    try:
+        server.create_app(cfg)
+        assert os.environ.get('CONTROL_TRACE_ENABLED') == ('true' if flag else None)
+    finally:
+        os.environ.pop('CONTROL_TRACE_ENABLED', None)
+
+
+def test_fmtp_values_reject_dotted_quads():
+    sdp = OFFER.replace('profile-level-id=42e01f', 'profile-level-id=42e01f;x-addr=1.2.3.4')
+    assert all('x-addr' not in r for r in mt.offer_codec_summary(sdp))
 
 
 # ---------- F0.4 ----------

@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 import threading
 import uuid
@@ -169,13 +170,18 @@ class NetworkTelemetry:
         return row
 
 
-def _filtered_remb(sender, bitrate):
-    """F0.1: REMB depois do teto/piso do encoder (alvo efetivo), sem alterá-lo. None se indisponível."""
+def _filtered_remb(sender):
+    """F0.1: REMB depois do teto/piso do encoder (alvo efetivo), sem alterá-lo. None se indisponível.
+
+    Lê o atributo privado name-mangled do aiortc (1.17.0, mesma dependência de observe_sender).
+    Qualquer falha (versão diferente, sender coletado, encoder sem a propriedade) vira None:
+    telemetria nunca pode afetar o tratamento do RTCP.
+    """
     try:
         encoder = getattr(sender, '_RTCRtpSender__encoder', None)
         value = getattr(encoder, 'target_bitrate', None)
         return int(value) if type(value) in (int, float) else None
-    except (ReferenceError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - ver docstring
         return None
 
 
@@ -221,7 +227,7 @@ def observe_network(sender, metrics):
         await original(packet)
         if remb_seen:
             try:
-                diagnostics.remb_filtered(_filtered_remb(sender, None))
+                diagnostics.remb_filtered(_filtered_remb(sender))
             except Exception:  # noqa: BLE001 - medição não pode afetar o vídeo
                 log.debug('REMB filtrado indisponível.', exc_info=True)
         try:
@@ -232,7 +238,9 @@ def observe_network(sender, metrics):
     sender._handle_rtcp_packet = handle
 
 
-_FMTP_VALUE = __import__('re').compile(r'[A-Za-z0-9_.\-]{1,64}')
+# Chave: identificador; valor: token curto sem ponto repetido/separado (barra IPs tipo 1.2.3.4).
+_FMTP_KEY = re.compile(r'[A-Za-z0-9_\-]{1,64}')
+_FMTP_VALUE = re.compile(r'[A-Za-z0-9_\-]{1,64}(?:\.[A-Za-z0-9_\-]{1,16})?')
 
 
 def offer_codec_summary(sdp):
@@ -249,7 +257,7 @@ def offer_codec_summary(sdp):
             if codec.mimeType.lower() != 'video/h264':
                 continue
             params = {str(k): str(v) for k, v in sorted(codec.parameters.items())
-                      if _FMTP_VALUE.fullmatch(str(k)) and _FMTP_VALUE.fullmatch(str(v))}
+                      if _FMTP_KEY.fullmatch(str(k)) and _FMTP_VALUE.fullmatch(str(v))}
             rows.append(dict(pt=codec.payloadType, **params))
     return rows[:32]
 
