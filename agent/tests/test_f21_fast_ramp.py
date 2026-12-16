@@ -1,11 +1,14 @@
 """F2.1: controlador real com codec substituto, sem GPU ou console físico."""
+import asyncio
+from dataclasses import fields
 from fractions import Fraction
 from types import SimpleNamespace as NS
 
 import pytest
 
 from consoleagent import video_encoder as ve
-from consoleagent.video_quality import DirectFloor, QualityExperiment, for_console
+from aiortc import rtp
+from consoleagent.video_quality import DirectFloor, QualityExperiment, for_console, attach_direct_floor
 from test_h264_main import main_codec
 
 
@@ -47,6 +50,54 @@ def test_flag_off_reproduces_legacy_steps(monkeypatch):
     assert e.codec.bit_rate == 3_125_000
     tick(20)
     assert e.codec.bit_rate == 3_906_250
+
+
+def test_low_remb_before_first_floor_does_not_cancel_ramp(monkeypatch):
+    e, tick, health, _ = build(monkeypatch, floor=0)
+    e.target_bitrate = 2_000_000
+    tick(0)
+    tick(1)
+    assert e.codec.bit_rate == 2_500_000
+    health[0] = 10_000_000
+    tick(2)
+    assert e.codec.bit_rate == 10_000_000 and e.ramp_reconfigurations == 1
+
+
+def test_congestion_before_first_floor_permanently_cancels_ramp(monkeypatch):
+    e, tick, health, damage = build(monkeypatch, floor=0)
+    damage[0] = True
+    tick(0)
+    damage[0], health[0] = False, 10_000_000
+    tick(2)
+    assert e.codec.bit_rate == 2_500_000 and e.ramp_reconfigurations == 0
+
+
+def test_fast_ramp_without_fast_start_uses_existing_floor(monkeypatch):
+    e, tick, _, _ = build(monkeypatch, floor=6_000_000, fast_start=False)
+    e.session_ceiling = 6_000_000
+    tick(0)
+    assert e.codec.bit_rate == 6_000_000 and e.ramp_reconfigurations == 1
+
+
+def test_fast_ramp_preserves_previous_positional_field_order():
+    names = [f.name for f in fields(QualityExperiment)]
+    assert names[-2:] == ['mobile_capacity_fallback', 'fast_ramp']
+
+
+@pytest.mark.parametrize('fmt', [rtp.RTCP_PSFB_PLI, rtp.RTCP_PSFB_FIR])
+def test_isolated_pli_fir_does_not_cancel_healthy_fast_ramp(monkeypatch, fmt):
+    e, tick, _, _ = build(monkeypatch)
+    floor = DirectFloor(10_000_000, fast=True)
+    floor.report(0)
+    async def noop(packet):
+        pass
+    sender = NS(_ssrc=42, _handle_rtcp_packet=noop)
+    attach_direct_floor(sender, floor)
+    asyncio.run(sender._handle_rtcp_packet(rtp.RtcpPsfbPacket(fmt=fmt, ssrc=7, media_ssrc=42)))
+    e.floor_source = lambda: floor.value('direto', .003)
+    e.congestion_source = floor.congested
+    tick(0)
+    assert e.codec.bit_rate == 10_000_000 and e.ramp_reconfigurations == 1
 
 
 @pytest.mark.parametrize('floor,damaged', [(0, False), (4_000_000, False), (10_000_000, True)])

@@ -382,7 +382,7 @@ class QualityNVENC(HardwareH264):
                 floor = self.floor_source() if self.floor_source is not None else 0
                 congested = self.congestion_source is not None and self.congestion_source()
                 if (now - self._ramp_started_at > 10 or congested
-                        or target < current or current >= self.max_bitrate * .9):
+                        or current >= self.max_bitrate * .9):
                     self._ramp_finished = True
                 elif floor >= self.max_bitrate * .9 and self.target_bitrate > current:
                     target = self.target_bitrate

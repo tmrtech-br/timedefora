@@ -24,8 +24,8 @@ class QualityExperiment:
     # #363 fase 2 (ambas desligadas por padrao; comportamento da fase 1 inalterado):
     fast_start: bool = False   # rota direta saudavel: parte do teto e nao oscila com dips do REMB
     stable_fps: bool = False   # nao cai para 30 FPS por dip curto de REMB em rota direta saudavel
-    fast_ramp: bool = False  # F2.1: uma subida inicial, somente com piso saudável no teto.
     mobile_capacity_fallback: bool = False  # F1.4: fallback por oferta; off preserva #470.
+    fast_ramp: bool = False  # F2.1: uma subida inicial, somente com piso saudável no teto.
 
     @classmethod
     def from_local(cls, raw):
