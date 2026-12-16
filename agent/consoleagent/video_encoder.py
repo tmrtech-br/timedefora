@@ -222,7 +222,8 @@ class QualityNVENC(HardwareH264):
     Level 4.2 permanece bloqueado até
     validação de receptor; a bancada offline pode exercitar o hardware à parte.
     """
-    def __init__(self, max_kbps, experiment, codec, floor_source=None, software_preset=None):
+    def __init__(self, max_kbps, experiment, codec, floor_source=None, software_preset=None,
+                 congestion_source=None):
         from aiortc.sdp import H264Profile, parse_h264_profile_level_id
         profile, level = parse_h264_profile_level_id(codec.parameters.get('profile-level-id',''))
         expected = {'main': H264Profile.PROFILE_MAIN, 'high': H264Profile.PROFILE_HIGH,
@@ -230,6 +231,7 @@ class QualityNVENC(HardwareH264):
         if profile != expected or level.value != 40:
             raise ValueError('Experimento NVENC requer perfil simetrico e level 4.0 negociado.')
         self.experiment, self.floor_source = experiment, floor_source
+        self.congestion_source = congestion_source
         self.software_preset = software_preset or 'medium'
         super().__init__(max_kbps, None, 'nvenc', False)
         self.max_bitrate = min(int(max_kbps), experiment.max_kbps) * 1000
@@ -314,16 +316,20 @@ class QualityNVENC(HardwareH264):
             # forte imediata; fast_start abaixo exige confirmação contínua.
             now = time.monotonic()
             if self.experiment.fast_start:
-                # #364: exigir alvo baixo contínuo >=5 s, inclusive quedas >50%.
-                # Com RR/RTT saudáveis o piso mantém o teto e cancela esta janela.
-                down = target <= current * .8
+                # Dips parciais sem dano aguardam 5 s; congestionamento explícito
+                # ou colapso >50% reage em 1 s. Piso saudável ainda vence REMB.
+                urgent = target < current / 2 or (self.congestion_source is not None and self.congestion_source())
+                down = target < current if urgent else target <= current * .8
                 if not down:
                     self._rate_down_since = None
                 elif self._rate_down_since is None:
                     self._rate_down_since = now
-                change = (down and now - self._rate_down_since >= 5
-                          and now - self._rate_changed_at >= 5)
-                change = change or (target >= current * 1.2 and now - self._rate_changed_at >= 10)
+                delay = 1 if urgent else 5
+                change = (down and now - self._rate_down_since >= delay
+                          and now - self._rate_changed_at >= delay)
+                change = change or (target > current and now - self._rate_changed_at >= 10)
+                if change and target > current:
+                    target = min(target, int(current * 1.25))  # recuperar em degraus, a cada 10 s
             else:
                 change = (target < current / 2 or
                           abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10)
@@ -355,11 +361,13 @@ class QualityNVENC(HardwareH264):
 
 
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
-                ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None):
+                ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None,
+                congestion_source=None):
     if quality_experiment is not None and quality_experiment.enabled:
         if aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264':
             raise ValueError('Experimento requer H.264 e aiortc 1.17.0.')
-        encoder = QualityNVENC(max_kbps, quality_experiment, codec, floor_source, preset)
+        encoder = QualityNVENC(max_kbps, quality_experiment, codec, floor_source, preset,
+                               congestion_source=congestion_source)
     else:
         encoder = _encoder_for(codec, max_kbps, preset=preset, hardware=hardware, limit_bitrate=limit_bitrate,
                                experimental_main=experimental_main, ps5_h264=ps5_h264)

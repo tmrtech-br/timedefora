@@ -31,7 +31,13 @@ def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, 
     videos = [m for m in SessionDescription.parse(offer_sdp).media if m.kind == 'video'
               and m.port != 0 and m.direction in ('recvonly','sendrecv')]
     if len(videos) != 1:
-        return 'oferta_qualidade_incompativel'
+        return 'oferta_video_invalida'
+    h264 = [c for c in videos[0].rtp.codecs
+            if c.mimeType.lower() == 'video/h264' and c.clockRate == 90000]
+    if not h264:
+        return 'oferta_codec_incompativel'
+    if not any(str(c.parameters.get('packetization-mode', '0')) == '1' for c in h264):
+        return 'oferta_packetization_incompativel'
     mbs = 8160 if width == 1920 else 3600
     for offered in videos[0].rtp.codecs:
         if offered.mimeType.lower() != 'video/h264' or offered.clockRate != 90000:

@@ -13,6 +13,11 @@ Agora essa conexão usa o encoder padrão, recodifica em até 720p30 e negocia
 H.264 nível 3.1. Não muda o link Remote Play nem a configuração do console;
 outras conexões compatíveis continuam experimentais. O fallback também vale
 para `mode=passthrough`, sem repassar SPS Main para receptor Baseline.
+O fallback só trata incompatibilidade de perfil/nível. Configuração não suportada
+(inclusive 1080p60), formato de oferta inválido, codec ausente, packetization
+incompatível ou negociador indisponível são recusados com motivo explícito.
+A decisão antecede a telemetria: fallback não inicia o coletor do experimento
+nem marca hardware NVENC/QSV experimental.
 
 Ofertas sintéticas Safari-like contêm `640c1f` e `42e01f`; Android-like contém
 Baseline/Constrained Baseline, podendo também oferecer Main. Isso não determina
@@ -38,11 +43,14 @@ piso. O tratamento original de PLI/FIR continua chamando o sender para recuperar
 o vídeo. RR com perda, NACK e RTT crescente ainda removem o piso; relay, ausência
 de evidência e RR antigo continuam sem piso. Não se presume saúde na largada.
 
-Uma redução exige alvo pelo menos 20% menor durante **5 segundos contínuos** e
-intervalo de pelo menos 5 segundos desde a última reconfiguração. Isso inclui
-quedas superiores a 50%. Voltar ao alvo atual cancela a janela. Recuperação
-do piso exige os 8 segundos limpos existentes; subir a taxa mantém intervalo
-de 10 segundos. Reduzir um teto efetivo é imediato para respeitar o limite.
+Um dip parcial sem evidência de dano exige alvo pelo menos 20% menor durante
+**5 segundos contínuos** e intervalo de pelo menos 5 segundos desde a última
+reconfiguração. Perda RR/NACK recente, RTT crescente ou colapso superior a 50%
+permitem redução após **1 segundo** contínuo, com intervalo mínimo de 1 segundo.
+O piso saudável ainda vence dips de REMB, inclusive fortes. Voltar ao alvo atual
+cancela a janela. Recuperação do piso exige os 8 segundos limpos existentes;
+subir a taxa mantém intervalo de 10 segundos, com degraus máximos de 25%.
+Reduzir um teto efetivo é imediato para respeitar o limite.
 Com `fast_start=false`, os limiares anteriores permanecem.
 
 O teste de 60 segundos alterna REMB de 2,5/3,2/5,6 Mbps, RR sem perda, RTT de 3 ms
@@ -51,6 +59,10 @@ não medição de bitrate real do hardware. Alterar a taxa não chama `reset()` 
 solicita keyframe; pedidos reais de recuperação continuam atendidos. FFmpeg/driver
 NVENC pode inserir IDR na reconfiguração, como já observado na bancada anterior;
 este card reduz as reconfigurações, sem prometer eliminar o IDR interno do driver.
+
+A oferta multiperfil Chrome desktop de `agent/tests/fixtures/` vem de inv_D e é
+representativa/reconstruída, não capturada. Negocia Main no PT 127; os testes
+também verificam rejeição explícita de 1080p60 e flags após fallback.
 
 ## Mouse e validação manual pendente
 

@@ -144,18 +144,25 @@ class DirectFloor:
     def damage(self):
         self.damaged = self.now()
 
+    def congested(self):
+        """Dano recente explícito, separado da mera ausência de piso/RR."""
+        return self.now() - self.damaged <= 3
+
     def value(self, route, rtt):
         now = self.now()
-        if route != 'direto' or now - self.damaged <= (self.recover if self.fast else 3):
+        if route != 'direto':
             return 0
-        if not (self.loss == 0 and now - self.seen <= 3 and rtt is not None
-                and math.isfinite(rtt) and 0 <= rtt <= .020):
+        if not (now - self.seen <= 3 and rtt is not None
+                and math.isfinite(rtt) and rtt >= 0):
             return 0
         if self.fast:
             self.rtt_min = min(self.rtt_min, rtt)
-            if rtt - self.rtt_min > self.rtt_rise:
+            if rtt > .020 or rtt - self.rtt_min > self.rtt_rise:
                 self.damaged = now        # atraso subindo sem perda: nao mascarar congestionamento
                 return 0
+        if (self.loss != 0 or rtt > .020
+                or now - self.damaged <= (self.recover if self.fast else 3)):
+            return 0
         return self.bitrate
 
 
