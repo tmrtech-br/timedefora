@@ -50,3 +50,6 @@ export function safeNextPath(next: string | null | undefined, fallback = '/'): s
   const target = next || fallback;
   return target.startsWith('/') && !target.startsWith('//') && !target.includes('\\') && !/[\u0000-\u001f]/.test(target) ? target : '/';
 }
+
+/** Papéis que podem configurar e confirmar o TOTP da própria conta. */
+export const canManageMfa = (me: Me | null) => isStaff(me) || !!me?.roles.includes('owner');

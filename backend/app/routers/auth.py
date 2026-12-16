@@ -100,8 +100,8 @@ def reset(body: ResetIn, request: Request):
 
 @router.post('/mfa/verify')
 def mfa_verify(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff:
-        raise forbidden('Verificação em duas etapas reservada à equipe administrativa.')
+    if not p.is_staff and 'owner' not in p.roles:
+        raise forbidden('Verificação em duas etapas disponível para proprietários e equipe administrativa.')
     auth.mfa_verify_session(p.user_id, p.session_id, body.code)
     return {'ok': True}
 

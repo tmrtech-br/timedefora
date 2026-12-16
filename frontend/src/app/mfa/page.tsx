@@ -6,7 +6,7 @@ import CodeField from '@/components/CodeField';
 import DigitCodeField from '@/components/DigitCodeField';
 import QrCode from '@/components/QrCode';
 import { ApiError, post } from '@/lib/api';
-import { isStaff, safeNextPath, useAuth } from '@/lib/auth';
+import { canManageMfa, safeNextPath, useAuth } from '@/lib/auth';
 
 function Mfa() {
   const router = useRouter();
@@ -17,10 +17,10 @@ function Mfa() {
   const [sending, setSending] = useState(false);
   const [enrollment, setEnrollment] = useState<{ secret: string; otpauth_uri: string }>();
   const [recovery, setRecovery] = useState<string[]>([]);
-  const setupRequired = me?.roles.includes('superadmin') && !me.mfa_enabled;
-  const destination = safeNextPath(useSearchParams().get('proximo'), '/admin');
+  const setupRequired = canManageMfa(me) && !me?.mfa_enabled;
+  const destination = safeNextPath(useSearchParams().get('proximo'), me?.roles.includes('owner') ? '/proprietario' : '/admin');
   useEffect(() => {
-    if (loading || isStaff(me)) return;
+    if (loading || canManageMfa(me)) return;
     router.replace(!me ? '/entrar' : me.email_verified ? '/' : '/verificar-email');
   }, [loading, me, router]);
   async function submit(e: React.FormEvent) {
@@ -54,9 +54,9 @@ function Mfa() {
     await logout();
     router.push('/entrar');
   }
-  if (loading || !isStaff(me)) return null;
+  if (loading || !canManageMfa(me)) return null;
   return (
-    <AuthCard title="Verificação em duas etapas" subtitle="Digite o código do seu aplicativo autenticador (ou um código de recuperação).">
+    <AuthCard title="Verificação em duas etapas" subtitle="Use o autenticador da sua conta Time de Fora. O código da Sony é solicitado somente no site da PlayStation.">
       {recovery.length > 0 ? <div className="stack">
         <p>Guarde os códigos de recuperação em local seguro.</p>
         <ul>{recovery.map((item) => <li key={item}><code>{item}</code></li>)}</ul>

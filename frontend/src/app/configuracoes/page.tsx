@@ -9,7 +9,7 @@ import QrCode from '@/components/QrCode';
 import { toast } from '@/components/Toaster';
 import { Alert, Empty, ErrorBox, Field, PageHeader, Skeleton } from '@/components/ui';
 import { ApiError, del, get, post, put } from '@/lib/api';
-import { isStaff, useAuth } from '@/lib/auth';
+import { canManageMfa, useAuth } from '@/lib/auth';
 import { useApi } from '@/lib/hooks';
 import { describeDevice } from '@/lib/device';
 import { DATA_REQUEST_STATUS, dateTime } from '@/lib/format';
@@ -112,9 +112,9 @@ function Config() {
             <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
           </> : !prefs.error && <div role="status" aria-label="Carregando notificações"><Skeleton h={140} /></div>}
         </section>
-        {isStaff(me) && <section className={`card stack ${styles.totp}`}>
+        {canManageMfa(me) && <section className={`card stack ${styles.totp}`}>
           <h2>Autenticação em dois fatores (TOTP)</h2>
-          <p className="muted small">Protege o acesso ao painel administrativo.</p>
+          <p className="muted small">Protege sua conta Time de Fora e autoriza o vínculo do PlayStation App. Este código não é o da Sony.</p>
           {me.mfa_enabled ? <>
             <div><span className="pill green">Ativa</span></div>
             <DigitCodeField
