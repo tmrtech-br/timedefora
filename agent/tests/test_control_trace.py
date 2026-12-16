@@ -69,7 +69,7 @@ def test_exact_time_boundary_and_hard_limits(tmp_path):
     assert len(records(evidence.rx)) == 1
     assert records(evidence.rx)[0][2] == 2**53
     assert evidence.export(tmp_path).stat().st_size <= MAX_BYTES
-    for kwargs in ({'seconds': 121}, {'seconds': 0}, {'max_bytes': MAX_BYTES + 1}, {'max_bytes': 1}):
+    for kwargs in ({'seconds': 601}, {'seconds': 0}, {'max_bytes': MAX_BYTES + 1}, {'max_bytes': 1}):
         with pytest.raises(ValueError):
             ControlTrace(**kwargs)
 

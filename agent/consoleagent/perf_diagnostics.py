@@ -482,6 +482,9 @@ class PerformanceDiagnostics(VideoDiagnostics):
         names = {t.native_id: _thread_name(t.name) for t in threading.enumerate()}
         logical = psutil.cpu_count() or 1
         host_net = psutil.net_io_counters()
+        diagnostics_row = super().snapshot()
+        from .media_telemetry import summarize_video_diagnostics
+        log.info('video_diagnostics %s', json.dumps(summarize_video_diagnostics(diagnostics_row), separators=(',', ':')))
         row.update(schema_version=1, ts_monotonic_s=now, janela_s=elapsed,
                    sessao_opaca=self.session, plataforma=self.plataforma, commit=self.commit,
                    flags=json.dumps(self.flags, sort_keys=True),
@@ -496,7 +499,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
                        for tid, value in current_threads.items() if tid in threads]),
                    rede_host_rx_bytes_s=max(0, host_net.bytes_recv - net.bytes_recv) / elapsed,
                    rede_host_tx_bytes_s=max(0, host_net.bytes_sent - net.bytes_sent) / elapsed,
-                   video_diagnostics_json=json.dumps(super().snapshot(), separators=(',', ':')))
+                   video_diagnostics_json=json.dumps(diagnostics_row, separators=(',', ':')))
         handler = self._handler()
         stream = getattr(handler, '_v_stream', None)
         counters = getattr(stream, 'fec_counters', {})
