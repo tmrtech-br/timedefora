@@ -228,3 +228,47 @@ def test_lab_logging_preserves_safety_fallbacks(monkeypatch, caplog, trigger, ca
         assert isinstance(asyncio.run(encoded.recv()), av.VideoFrame)
     assert encoded.fallback
     assert any(f'causa={cause} ' in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize('lab', [False, True])
+@pytest.mark.parametrize('retryable', [False, True])
+def test_missing_receiver_does_not_reclassify_transport_error(monkeypatch, lab, retryable):
+    from consoleagent import links
+    from test_identity_c1 import target
+    link = links.PsnLink()
+    link.n8_passthrough_lab_enabled = lab
+    monkeypatch.setattr(link, 'stop', lambda: None)
+    monkeypatch.setattr(links, '_rp', lambda: (None, None, None))
+    monkeypatch.setattr(links, '_make_receiver', lambda *a, **kw: None)
+    monkeypatch.setattr(link, '_ensure_loop', lambda: None)
+    error = RuntimeError('synthetic transport')
+    error.retryable = retryable
+    def result(**kwargs):
+        raise error
+    def schedule(coro, loop):
+        coro.close()
+        return NS(result=result)
+    monkeypatch.setattr(links.asyncio, 'run_coroutine_threadsafe', schedule)
+    with pytest.raises(links.LinkError) as caught:
+        link.start(target(), sleep=lambda seconds: None)
+    assert caught.value.retryable is retryable
+    assert link.receiver is None
+
+
+@pytest.mark.parametrize('has_runtime', [False, True])
+def test_idle_quality_endpoint_resolves_lab_without_runtime_link(has_runtime):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    cfg = AgentConfig('unused', 'synthetic', 'synthetic', consoles={'uuid': {
+        'n8_passthrough_lab_enabled': True, 'video_quality_experiment': {
+            'enabled': True, 'source_resolution': '1080p', 'max_kbps': 10000}}})
+    app = create_app(cfg)
+    if has_runtime:
+        app.state.runtimes['uuid'] = NS(link=None)
+    with TestClient(app) as client:
+        response = client.get('/v1/consoles/uuid/video-quality',
+                              headers={'Authorization': 'Bearer synthetic'})
+    assert response.status_code == 200
+    assert response.json()['active_session'] is False
+    assert response.json()['configured']['console_request']['bitrate_kbps'] == 10000

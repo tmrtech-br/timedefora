@@ -837,7 +837,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
         if not hmac.compare_digest((request.headers.get('authorization') or '').encode(), expected):
             return _error(401, 'unauthorized', 'Credencial inválida.')
         effective = hub.video_quality(console_id)
-        from .video_quality import for_console
+        from .video_quality import for_console, resolve_console_flag
         runtime = runtimes.get(console_id)
         quality = getattr(getattr(runtime,'link',None),'video_quality_experiment',None)
         quality = quality or for_console(cfg,console_id,{})
