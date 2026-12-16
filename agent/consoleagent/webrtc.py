@@ -660,6 +660,8 @@ class WebRtcHub:
         if not isinstance(quality, QualityExperiment):
             quality = QualityExperiment()
         quality_on = quality.enabled
+        n8_lab = (quality_on and quality.profile == 'main'
+                  and getattr(link, 'n8_passthrough_lab_enabled', False) is True)
         quality_fallback = False
         mobile_capacity = None
         mobile_negotiation = None
@@ -854,6 +856,7 @@ class WebRtcHub:
             log_repasse(decoded, 'sem_buffer', 'acao=trilha_nao_criada')
         guard_track(decoded, media_allowed)
         if encoded is not None:
+            encoded.n8_lab_logging = n8_lab
             if self.video_h264_passthrough_tolerant_enabled:
                 encoded.configure_tolerance(True, self.video_h264_passthrough_low_seconds)
             encoded.video_diagnostics = diagnostics
@@ -910,6 +913,7 @@ class WebRtcHub:
             if quality_on:
                 encoder.rate_session = getattr(performance, 'session', None)
                 encoder.ceiling_origin = ceiling_origin
+                encoder.n8_passthrough_lab_enabled = n8_lab
             if resource_lease is not None:
                 from .resource_budget import BudgetedEncoder
                 encoder = BudgetedEncoder(encoder, resource_lease)
@@ -919,6 +923,8 @@ class WebRtcHub:
         max_kbps = offer.get('max_kbps', self.max_kbps)
         if quality_on:
             cap = quality.ceiling(decoded.frame_rate, 1920 if ps5_1080p else 1280)
+            if n8_lab:
+                cap = min(10000, quality.max_kbps)
             try:
                 # Um limite explícito do painel continua soberano. Nunca eleva
                 # bitrate só porque o operador ligou perfil/preset/AQ.
@@ -962,8 +968,12 @@ class WebRtcHub:
                     # enviando 10/15 Mbps por cima de um teto explícito de 6/8.
                     # Conservador até haver amostra real; REMB depois também é
                     # limitado pelo teto da sessão. Não altera o repasse legado.
-                    requested_source_kbps = 15000 if ps5_1080p else 10000
+                    requested_source_kbps = 10000 if n8_lab else (15000 if ps5_1080p else 10000)
                     if max_kbps < requested_source_kbps:
+                        if n8_lab:
+                            from remoteplay.media.encoded_h264 import log_repasse
+                            log_repasse(encoded, 'teto_inferior_fonte', 'pedido_kbps=%s teto_kbps=%s acao=recodificar',
+                                        requested_source_kbps, max_kbps)
                         encoded.use_fallback()
                 connect_passthrough_feedback(video_sender, encoded,
                     max_bitrate=max_kbps * 1000 if quality_on else None)

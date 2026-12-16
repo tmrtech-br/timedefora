@@ -350,6 +350,8 @@ class QualityNVENC(HardwareH264):
         if self.experiment.fast_ramp and self._ramp_started_at is None:
             self._ramp_started_at = time.monotonic()
         fps_cap = self.experiment.ceiling(self._frame_rate(), frame.width) * 1000
+        if getattr(self, 'n8_passthrough_lab_enabled', False) is True:
+            fps_cap = min(10000, self.experiment.max_kbps) * 1000
         self.max_bitrate = min(self.session_ceiling, fps_cap)
         self._log_ceiling(fps_cap)
         if self.hardware is not None and self.codec is not None and self.experiment.stabilize_remb:

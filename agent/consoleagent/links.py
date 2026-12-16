@@ -963,6 +963,7 @@ class PsnLink(DirectLink):
             raise LinkError('Selecione uma conta PSN vinculada para este PS4.')
         _, _, AVReceiver = _rp()
         self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True), output_blocked=getattr(self, '_video_output_blocked', False))
+        self.receiver.n8_passthrough_lab_enabled = getattr(self, 'n8_passthrough_lab_enabled', False) is True
         self.error = ''
         self._connection_error = ''
         try:

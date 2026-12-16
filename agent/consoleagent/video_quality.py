@@ -83,7 +83,7 @@ def console_config_candidates(console_id, body):
 CONSOLE_FLAGS = (
     'video_quality_experiment', 'controls_robust_enabled',
     'sender_perf_counter_enabled', 'ps5_congestion_feedback',
-    'socket_rcvbuf_bytes', 'peer_queue_size',
+    'socket_rcvbuf_bytes', 'peer_queue_size', 'n8_passthrough_lab_enabled',
 )
 
 
