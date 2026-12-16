@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import LimitedScroll from '@/components/LimitedScroll';
 import RequireAuth from '@/components/RequireAuth';
@@ -14,6 +14,7 @@ import { useApi } from '@/lib/hooks';
 import { describeDevice } from '@/lib/device';
 import { DATA_REQUEST_STATUS, dateTime } from '@/lib/format';
 import styles from './settings.module.css';
+import { SettingsMfaRecovery } from '@/components/owner/OwnerActionRecovery';
 
 type Prefs = { email_queue_updates: boolean; email_reminders: boolean; email_marketing: boolean; in_app_enabled: boolean; reminder_minutes: number[] };
 type Sess = { id: string; ip: string; user_agent: string; created_at: string; last_seen_at: string; current: boolean };
@@ -42,6 +43,10 @@ function NotificationSwitch({ label, checked, disabled, onChange }: { label: str
 
 function Config() {
   const { me, refresh } = useAuth();
+  const [returnToOwner, setReturnToOwner] = useState(false);
+  useEffect(() => {
+    setReturnToOwner(new URLSearchParams(window.location.search).get('proximo') === '/proprietario');
+  }, []);
   const prefs = useApi<Prefs>('/me/notification-preferences');
   const sessions = useApi<Sess[]>('/me/sessions');
   const drs = useApi<DR[]>('/me/data-requests');
@@ -112,9 +117,10 @@ function Config() {
             <p className="small muted" style={{ margin: 0 }}>O aviso de 5 minutos e o de “sua vez chegou” são sempre enviados.</p>
           </> : !prefs.error && <div role="status" aria-label="Carregando notificações"><Skeleton h={140} /></div>}
         </section>
-        {canManageMfa(me) && <section className={`card stack ${styles.totp}`}>
+        {canManageMfa(me) && <section id="mfa" className={`card stack ${styles.totp}`}>
           <h2>Autenticação em dois fatores (TOTP)</h2>
           <p className="muted small">Protege sua conta Time de Fora e autoriza o vínculo do PlayStation App. Este código não é o da Sony.</p>
+          {returnToOwner && me.roles.includes('owner') && <SettingsMfaRecovery enabled={me.mfa_enabled} verified={me.mfa_verified} />}
           {me.mfa_enabled ? <>
             <div><span className="pill green">Ativa</span></div>
             {me.roles.includes('owner') && <Alert kind="warn" dismissible={false}>Ao desativar, você não poderá criar novos vínculos nem revogar vínculos do PlayStation App. Essas ações exigem autenticação em dois fatores ativa. Ative-a novamente para voltar a realizá-las.</Alert>}

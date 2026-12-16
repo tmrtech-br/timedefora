@@ -5,7 +5,7 @@
   "scripts": {
     "test:csp:browser": "node tests/csp-browser.cjs",
     "test": "node --test tests/*.test.cjs",
-    "test:features": "node --test tests/features.test.cjs",
+    "test:features": "node --test tests/features.test.cjs tests/ownerMfa.test.cjs tests/ownerTerms.test.cjs",
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
     "build:csp:browser": "next build --webpack",

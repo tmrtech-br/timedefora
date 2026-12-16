@@ -68,9 +68,22 @@ def env(monkeypatch):
                  'updated_at': now, 'agent_action': None}, accepted=True,
         permission_state={'version': 1, 'profile_id': 'profile'}, profiles=[{'id': 'profile', 'version': 1}],
     )
+    def execute(sql, args=None):
+        if 'pg_advisory_xact_lock_shared' in sql:
+            assert args == (service.owner_terms.LOCK_ID,)
+            row = None
+        elif 'from policy_acceptances' in sql:
+            assert args == ('actor', 'synthetic-current-policy')
+            assert "context='owner_enrollment'" in sql
+            row = {'accepted': True} if state.accepted else None
+        else:
+            raise AssertionError(sql)
+        return SimpleNamespace(fetchone=lambda: row)
+    state.conn = SimpleNamespace(execute=execute)
+    monkeypatch.setattr(service.owner_terms, 'document', lambda conn: {'id': 'synthetic-current-policy'})
     @contextmanager
     def tx(actor=None):
-        yield object()
+        yield state.conn
     def one(conn, sql, args=None):
         if sql == 'select clock_timestamp() issued_at':
             return {'issued_at': timeutil.now()}
@@ -128,7 +141,7 @@ def issue(env, **kwargs):
 
 def consume(env, authorization, **kwargs):
     from app.services import ps_app_link as service
-    return service.consume(object(), env.p, env.account_id, authorization,
+    return service.consume(env.conn, env.p, env.account_id, authorization,
                            kwargs.pop('action', 'link'), kwargs.pop('version', service.VERSION), **kwargs)
 
 

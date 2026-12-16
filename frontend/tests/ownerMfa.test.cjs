@@ -60,6 +60,7 @@ test('desativação avisa o proprietário sobre novos vínculos e revogações d
         '@/lib/device': {}, '@/lib/format': {},
         '@/components/admin/common': { useConfirm: () => [() => {}, null] },
         '@/components/Toaster': {}, './settings.module.css': { default: {} },
+        '@/components/owner/OwnerActionRecovery': {},
       };
       for (const name of ['LimitedScroll', 'RequireAuth', 'DigitCodeField', 'QrCode']) {
         mocks['@/components/' + name] = { default: component };
@@ -84,6 +85,7 @@ test('vínculo identifica o TOTP local e oferece retorno sem guardar credenciais
     'next/link': {}, 'next/navigation': {}, 'lucide-react': {},
     '@/components/DeviceArt': {}, '@/components/ui': {},
     '@/lib/api': { ApiError }, './PsAppLinkWizard.module.css': {},
+    '@/components/owner/OwnerActionRecovery': {},
   });
   for (const code of ['mfa_setup_required', 'mfa_required']) {
     assert.match(wizard.friendlyError(new ApiError(code)), /conta Time de Fora/);

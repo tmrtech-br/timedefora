@@ -18,6 +18,7 @@ from ..core.db import all_, audit_event, insert, one, tx
 from ..core.deps import Principal, authorize_staff
 from ..core.errors import AppError, conflict, forbidden, not_found
 from ..core.permissions import effective_permissions_sql
+from . import owner_terms
 
 VERSION = 'ps-app-link-security-v1'
 TTL_SECONDS = 120
@@ -42,7 +43,8 @@ def _audit(conn, p, account_id, outcome, action=None):
     # Lista fechada de códigos; nunca dados fornecidos pelo cliente/exceções externas.
     safe = {'issued', 'consumed', 'wrong_password', 'password_required', 'mfa_setup_required',
             'mfa_required', 'auth_required', 'forbidden', 'not_found', 'app_link_version',
-            'app_link_invalid', 'rate_limited', 'account_disabled', 'psn_operation_pending', 'app_link_busy'}
+            'app_link_invalid', 'rate_limited', 'account_disabled', 'psn_operation_pending', 'app_link_busy',
+            'owner_terms_outdated'}
     audit_event(conn, 'psn.app_link.' + (outcome if outcome in safe else 'denied'),
                 'psn_accounts', account_id,
                 details={'auth_session_id': p.session_id, 'version': VERSION,
@@ -104,10 +106,7 @@ def _locked_context(conn, p, account_id, owner_scope, action, version):
         if 'owner' not in fresh.roles or fresh.is_staff:
             raise forbidden()
         # Mesmo contrato do portal; revalidar também no consumo.
-        if not one(conn, '''select 1 from policy_acceptances a join policy_documents d on d.id=a.policy_id
-                           where a.user_id=%s and a.context='owner_enrollment'
-                           and d.kind='owner_terms' and d.is_current''', (p.user_id,)):
-            raise forbidden()
+        owner_terms.require_current_acceptance(conn, p.user_id)
     else:
         prefix = '/admin/psn-accounts/{account_id}/app-link/'
         authorize_staff(fresh, 'admin', 'POST', prefix + 'start', require_mfa=True)

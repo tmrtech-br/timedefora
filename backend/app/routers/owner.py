@@ -104,6 +104,15 @@ class EnrollmentIn(SelfEnrollIn):
     accepted: StrictBool
 
 
+@router.post('/terms/accept')
+def accept_terms(body: EnrollmentIn, p: Principal = Depends(invited_owner)):
+    if not body.accepted:
+        raise unprocessable('acceptance_required', 'Confirme explicitamente o aceite dos termos.')
+    with tx(p.user_id) as conn:
+        return owner_program.reaccept_terms(conn, p, body.policy_version_id, body.accepted_sections,
+                                           body.password, actor_ip_var.get(), body.text_hash)
+
+
 @router.post('/enrollment')
 def enroll(body: EnrollmentIn, p: Principal = Depends(invited_owner)):
     if not body.accepted:
@@ -121,11 +130,7 @@ def enrolled_owner(request: Request, p: Principal = Depends(invited_owner)) -> P
         plan = owner_terms.rollout(owner_terms.get_settings(conn), timeutil.now())
         if plan and plan['active'] and (request.method == 'GET' or request.scope['route'].path.endswith('/unpublish')):
             return p
-        policy = current_terms(conn)
-        accepted = one(conn, "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
-                       (p.user_id, policy['id']))
-    if not accepted:
-        raise forbidden('Aceite a versão vigente dos termos do proprietário para acessar o portal.')
+        owner_terms.require_current_acceptance(conn, p.user_id)
     return p
 
 
@@ -564,7 +569,7 @@ def pause_availability(console_id: UUID, body: PauseAvailabilityIn, p: Principal
             policy = current_terms(conn)
             if not one(conn, "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
                        (p.user_id, policy['id'])):
-                raise forbidden('Aceite a versão vigente dos termos do proprietário para retomar a oferta.')
+                raise owner_terms.acceptance_required()
         owned_console(conn, console_id, p.user_id, edit=True, allow_published=True)
         if not conn.execute('update owner_console_rates set paused=%s where console_id=%s',
                             (body.paused, console_id)).rowcount:

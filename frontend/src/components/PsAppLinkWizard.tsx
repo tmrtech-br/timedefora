@@ -6,6 +6,7 @@ import { ArrowRight, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, 
 import { GamepadArt } from '@/components/DeviceArt';
 import { Alert, Field, Modal, Switch } from '@/components/ui';
 import { api, ApiError, post } from '@/lib/api';
+import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import styles from './PsAppLinkWizard.module.css';
 
 /** MEL-0074 PR 5: passo a passo do vínculo do PlayStation App (admin e proprietário). */
@@ -47,6 +48,7 @@ function SonyLink({ url, label }: { url: string; label: string }) {
 export function friendlyError(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Não foi possível concluir agora. Tente novamente.';
   const map: Record<string, string> = {
+    owner_terms_outdated: 'Aceite a versão vigente dos termos do proprietário para continuar',
     mfa_setup_required: 'Ative o autenticador TOTP da sua conta Time de Fora antes de vincular. Não é o código da Sony.',
     mfa_required: 'Confirme o autenticador da sua conta Time de Fora nesta sessão e retome o vínculo.',
     wrong_password: 'Não foi possível autenticar. Verifique a senha da sua conta LocaPlay e tente novamente.',
@@ -102,6 +104,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
 }) {
   const pathname = usePathname();
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [step, setStep] = useState<Step>(mode === 'revoke' ? 'revogar' : 'intro');
   const [notice, setNotice] = useState<Notice>();
   const [accepted, setAccepted] = useState(false);
@@ -126,8 +129,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   useEffect(() => () => { setNpsso(''); setPassword(''); }, []);
 
   async function guarded(task: () => Promise<void>) {
-    setBusy(true); setError(''); setMfaRequired(false);
-    try { await task(); } catch (e) { setError(friendlyError(e)); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
+    setBusy(true); setError(''); setMfaRequired(false); setRecoveryCode('');
+    try { await task(); } catch (e) { setError(friendlyError(e)); setRecoveryCode(e instanceof ApiError ? e.code : ''); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -151,7 +154,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
       setIdentity(found); setStep('nome');
     } catch (e) {
       // O código foi descartado: sem voltar, a nova tentativa enviaria o campo vazio.
-      carried.current = friendlyError(e); setAuth(undefined); setStep('codigo');
+      carried.current = friendlyError(e); setRecoveryCode(e instanceof ApiError ? e.code : ''); setAuth(undefined); setStep('codigo');
     } finally { setNpsso(''); }          // o código nunca fica na tela depois de enviado
   });
   const confirm = () => guarded(async () => {
@@ -183,7 +186,9 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     <div className={styles.wiz} aria-busy={busy}>
       <Dots step={step} />
       <h3 ref={heading} tabIndex={-1} className={styles.h}>{title}</h3>
-      {error && <Alert kind="error" dismissible={false}><span>{error}{mfaRequired && <> <Link href={`/mfa?proximo=${encodeURIComponent(pathname)}`}>Configurar ou confirmar MFA e voltar ao vínculo</Link>. Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</>}</span></Alert>}
+      {error && <Alert inline kind="error" dismissible={false}><div className="stack"><span>{error}</span>{base.startsWith('/owner/')
+        ? <OwnerActionRecovery code={recoveryCode} />
+        : mfaRequired && <> <Link href={`/mfa?proximo=${encodeURIComponent(pathname)}`}>Configurar ou confirmar MFA e voltar ao vínculo</Link>. Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</>}</div></Alert>}
 
       {step === 'intro' && <>
         <p>Vamos guiar você, passo a passo, para conectar o PlayStation 5 à timedefora de forma simples e segura.</p>
