@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import DataError
+from psycopg_pool import PoolTimeout
 from psycopg.errors import CheckViolation, ExclusionViolation
 
 from .config import settings
@@ -75,11 +76,15 @@ async def lifespan(app: FastAPI):
         from .worker import WorkerThread
         worker = WorkerThread()
         worker.start()
-    yield
-    if worker:
-        worker.stop()
-    close_pool()
-    flush_egress_metrics()
+    try:
+        yield
+    finally:
+        try:
+            if worker:
+                worker.stop()
+        finally:
+            close_pool()
+            flush_egress_metrics()
 
 
 def _harden_public_endpoints() -> bool:
@@ -102,6 +107,25 @@ app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_request_body
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
                    allow_headers=['Content-Type', 'X-CSRF-Token', 'X-Input-Token'])
+
+
+def pool_unavailable_response(request: Request):
+    response = JSONResponse({'code': 'db_pool_exhausted',
+                             'detail': 'Banco temporariamente ocupado. Tente novamente em instantes.'},
+                            status_code=503, headers={'Retry-After': '1', 'Cache-Control': 'no-store'})
+    origin = request.headers.get('origin')
+    if origin in settings.cors_origins:
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Access-Control-Allow-Credentials'] = 'true'
+        response.headers['Vary'] = 'Origin'
+    return response
+
+
+@app.exception_handler(PoolTimeout)
+async def pool_timeout_handler(request: Request, exc: PoolTimeout):
+    if settings.db_pool_http_503:
+        return pool_unavailable_response(request)
+    return await unhandled(request, exc)
 
 
 @app.middleware('http')
@@ -174,7 +198,13 @@ async def slow_request_middleware(request: Request, call_next):
     started = monotonic()
     status = 500
     try:
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except PoolTimeout:
+            # Autenticação/manutenção também adquirem conexão fora das rotas.
+            if not settings.db_pool_http_503:
+                raise
+            response = pool_unavailable_response(request)
         status = response.status_code
         return response
     finally:
