@@ -1037,7 +1037,7 @@ export default function Consoles({ registration = false }: { registration?: bool
           const cb = r.cloud_binding as CloudBindingSummary | undefined;
           const psnLabel = (r.connection as Conn)?.psn_account_id ? 'Vinculada' : 'Sem vínculo';
           if (r.platform_code !== 'PS5' || !cb || cb.status === 'unsupported') return psnLabel;
-          return <div className="stack" style={{ gap: 4 }}>
+          return <div className="stack console-psn-cell" style={{ gap: 4 }}>
             <span>{psnLabel}</span>
             <StatusPill status={cb.status} map={CLOUD_STATUS_LABEL} tone={CLOUD_STATUS_TONE[cb.status]} />
           </div>;

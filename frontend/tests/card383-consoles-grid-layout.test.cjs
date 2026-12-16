@@ -1,0 +1,33 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const srcDir = path.join(__dirname, '..', 'src');
+const consolesPath = path.join(srcDir, 'components', 'admin', 'Consoles.tsx');
+const adminCssPath = path.join(srcDir, 'app', 'admin.css');
+const commonPath = path.join(srcDir, 'components', 'admin', 'common.tsx');
+
+test('Card 383: coluna Conta PSN centraliza indicador Cloud vinculado com pill ajustado ao texto e seletor de ações compacto', () => {
+  const consolesSrc = fs.readFileSync(consolesPath, 'utf8');
+  const adminCss = fs.readFileSync(adminCssPath, 'utf8');
+  const commonSrc = fs.readFileSync(commonPath, 'utf8');
+
+  // Coluna Conta PSN usa console-psn-cell e StatusPill para status Cloud
+  assert.match(consolesSrc, /\['Conta PSN',\s*\(r\)\s*=>/);
+  assert.match(consolesSrc, /className="stack console-psn-cell"/);
+  assert.match(consolesSrc, /<StatusPill status=\{cb\.status\} map=\{CLOUD_STATUS_LABEL\} tone=\{CLOUD_STATUS_TONE\[cb\.status\]\} \/>/);
+
+  // CSS centraliza o indicador e impede que o pill estique na largura toda da coluna
+  assert.match(adminCss, /\.console-psn-cell\s*\{[^}]*align-items:\s*center;[^}]*text-align:\s*center;/);
+  assert.match(adminCss, /\.console-psn-cell\s+\.pill\s*\{[^}]*width:\s*fit-content;[^}]*max-width:\s*100%;[^}]*padding:\s*3px 10px;/);
+
+  // Coluna Ações mantém DropdownActions dentro de .console-actions com rótulo acessível
+  assert.match(consolesSrc, /className="console-actions"[\s\S]*?<DropdownActions label=\{`Ações de \$\{String\(r\.name\)\}`\}/);
+  assert.match(commonSrc, /placeholder = 'Selecione uma ação'/);
+  assert.match(commonSrc, /aria-label=\{label\}/);
+
+  // Seletor de ações na grid de consoles não estica para 100% da coluna
+  assert.match(adminCss, /\.table td \.console-actions > \.dropdown-actions\s*\{[^}]*width:\s*auto;[^}]*max-width:\s*100%;/);
+  assert.match(adminCss, /\.table td \.console-actions > \.dropdown-actions \.dropdown-actions-select\s*\{[^}]*width:\s*auto;[^}]*max-width:\s*100%;/);
+});
