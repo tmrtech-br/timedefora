@@ -820,6 +820,9 @@ class WebRtcHub:
         metrics = VideoTelemetry()
         metrics.source = decoded.source_metrics
         metrics.diagnostics = diagnostics
+        if diagnostics is not None and hasattr(diagnostics, 'series_tick'):
+            from .media_telemetry import report_video_series
+            entry['video_series_task'] = asyncio.create_task(report_video_series(metrics))  # F0.1, só leitura
         if performance is not None:
             metrics.performance = performance
             performance._sender = video_sender
@@ -829,6 +832,8 @@ class WebRtcHub:
             from .video_quality import DirectFloor, attach_direct_floor
             from .media_telemetry import ice_route
             floor = DirectFloor(quality.direct_floor_kbps * 1000, fast=quality.fast_start)
+            if diagnostics is not None and hasattr(diagnostics, 'floor_zero'):
+                floor.on_zero = diagnostics.floor_zero   # F0.1: motivo do piso zerado
             sender_ref = weakref.ref(video_sender)
             def floor_source():
                 sender = sender_ref()
@@ -936,6 +941,9 @@ class WebRtcHub:
                 log_repasse(encoded, cause, 'acao=recodificar')
                 encoded.use_fallback()
         await step('ler a oferta do navegador', pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type=offer['type'])), 10)
+        if self.video_diagnostics_enabled:
+            from .media_telemetry import log_offer_codecs   # F0.4: só leitura
+            log_offer_codecs('oferta', offer['sdp'], offer.get('device_family'))
         note = 'vídeo'
         if self.audio:
             a = link.audio_track()
@@ -953,6 +961,9 @@ class WebRtcHub:
         answer = await step('preparar a resposta', pc.createAnswer(), 10)
         from aiortc.sdp import SessionDescription
         video = next(m for m in SessionDescription.parse(answer.sdp).media if m.kind == 'video')
+        if self.video_diagnostics_enabled:
+            from .media_telemetry import log_offer_codecs
+            log_offer_codecs('resposta', answer.sdp, offer.get('device_family'))
         if ps5_h264 and (video.port == 0 or not video.rtp.codecs
                          or video.rtp.codecs[0].mimeType.lower() != 'video/h264'):
             raise WebRtcUnavailable('A oferta nao permite H.264 720p30 ou 1080p30 seguro.')
@@ -1016,6 +1027,8 @@ class WebRtcHub:
             e['performance'].close()
         if e.get('video_diagnostics_task') is not None:
             e['video_diagnostics_task'].cancel()
+        if e.get('video_series_task') is not None:
+            e['video_series_task'].cancel()
         if e.get('quality_host_task') is not None:
             e['quality_host_task'].cancel()
         if e.get('telemetry') is not None:

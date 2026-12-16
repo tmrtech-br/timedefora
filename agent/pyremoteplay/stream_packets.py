@@ -109,6 +109,9 @@ def get_launch_spec(
     launch_spec["network"]["mtu"] = mtu_in
     launch_spec["network"]["rtt"] = rtt
     launch_spec["videoCodec"] = "hevc" if codec == "hevc" else "avc"
+    # F0.2: pedido enviado ao PS5 (só números/rótulos), para cruzar com o bitrate recebido.
+    _LOGGER.info("event=ps5.pedido bwKbpsSent=%s width=%s height=%s maxFps=%s codec=%s mtu=%s",
+                 bitrate, resolution["width"], resolution["height"], fps, launch_spec["videoCodec"], mtu_in)
     launch_spec["dynamicRange"] = "HDR" if hdr else "SDR"
     launch_spec["handshakeKey"] = b64encode(handshake_key).decode()
 

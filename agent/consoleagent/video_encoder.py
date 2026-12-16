@@ -2,6 +2,7 @@
 import logging
 import os
 import time
+from collections import deque
 from fractions import Fraction
 from inspect import signature
 
@@ -256,6 +257,8 @@ class QualityNVENC(HardwareH264):
         self._rate_changed_at = -float('inf')
         self._rate_down_since = None
         self.rate_reconfigurations = 0
+        self.rate_events = deque(maxlen=64)   # F0.1: (seq, causa, anterior_bps, aplicada_bps); só leitura
+        self.rate_event_seq = 0
         self.rate_session = None
         self.ceiling_origin = 'experimento'   # quem fixou o teto da sessao: painel | experimento (webrtc.py ajusta)
         self._ceiling_state = None
@@ -352,6 +355,16 @@ class QualityNVENC(HardwareH264):
                 change = (target < current / 2 or
                           abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10)
             if current > self.max_bitrate or change:
+                if current > self.max_bitrate and not change:
+                    cause = 'ceiling'
+                elif target > current:
+                    cause = 'rate_up'
+                elif target < current / 2 or (self.experiment.fast_start and urgent):
+                    cause = 'rate_down_urgent'
+                else:
+                    cause = 'rate_down'
+                self.rate_event_seq += 1
+                self.rate_events.append((self.rate_event_seq, cause, current, target))
                 self.codec.bit_rate = target
                 self._rate_changed_at = time.monotonic()
                 self._rate_down_since = None

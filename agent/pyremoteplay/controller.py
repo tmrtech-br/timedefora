@@ -50,6 +50,7 @@ class Controller:
         self._trace_origins = [None] * 4
         self._last_state_at = None
         self.on_state_sent = None  # optional monotonic timestamp observer
+        self.last_state_was_keepalive = False  # F0.3: True if last send repeated an unchanged state
 
         self._should_send = threading.Semaphore()
         self._stop_event = threading.Event()
@@ -169,6 +170,7 @@ class Controller:
             if (state == self._last_state and self._last_state_at is not None
                     and now - self._last_state_at < self.STATE_INTERVAL_MAX_MS):
                 return
+            keepalive = state == self._last_state
             self._session.stream.send_feedback(
                 FeedbackHeader.Type.STATE, self._sequence_state, state=state
             )
@@ -177,6 +179,7 @@ class Controller:
             self._last_state_at = now
             self._sequence_state = (self._sequence_state + 1) & 0xFFFF
             if self.on_state_sent is not None:
+                self.last_state_was_keepalive = keepalive
                 self.on_state_sent(time.monotonic())
 
     def _send_event(self):
