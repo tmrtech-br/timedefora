@@ -44,7 +44,9 @@ def _private_turn_transport(fn):
                 return record
             logging.setLogRecordFactory(factory)
             _log_factory_installed = True
-        offer = args[3] if len(args) > 3 else kwargs.get('offer', {})
+        offer = kwargs.get('offer')
+        if offer is None:
+            offer = next((arg for arg in args[1:4] if isinstance(arg, dict) and ('ice_servers' in arg or 'sdp' in arg)), {})
         token = _turn_logs.set(bool(offer.get('ice_servers')))
         try:
             return await fn(*args, **kwargs)

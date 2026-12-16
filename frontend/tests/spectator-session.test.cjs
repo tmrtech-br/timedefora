@@ -5,14 +5,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function harness(request, now = () => 0, ownPeer = false) {
+function harness(request, now = () => 0, ownPeer = false, diagnostic = () => {}) {
   const exports = {}; const configs = [];
   let pc;
   const timers = new Map(); const delays = []; let counter = 0;
   const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/spectator-session.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  vm.runInNewContext(code, { exports, RTCPeerConnection: function (config) { configs.push(config); return pc; }, AbortController, performance: { now }, crypto: { randomUUID: () => `attempt-${++counter}` },
+  vm.runInNewContext(code, { console: { info: diagnostic }, exports, RTCPeerConnection: function (config) { configs.push(config); return pc; }, AbortController, performance: { now }, crypto: { randomUUID: () => `attempt-${++counter}` },
     navigator:{mediaDevices:{getDisplayMedia:()=>assert.fail('User screen capture forbidden'),
       getUserMedia:()=>assert.fail('User camera/microphone capture forbidden')}},
     setTimeout: (fn, delay) => { delays.push(delay); const id=++counter; timers.set(id,fn); return id; }, clearTimeout: (id) => timers.delete(id) });
@@ -138,5 +138,30 @@ test('viewer peer falls back to no ICE servers only when the grant has none', as
   }, () => 0, true);
   await h.session.start();
   assert.equal(JSON.stringify(h.configs), JSON.stringify([{ iceServers: [] }]));
+  h.session.stop();
+});
+
+
+test('card 360 forwards ephemeral ticket only in the offer and reports relay without secrets', async () => {
+  const logs = [];
+  const servers = [{urls: 'turn:relay.invalid:3478', username: 'fake-user', credential: 'fake-password'}];
+  const h = harness(async (url) => {
+    if (url.endsWith('spectator-token')) return {token: 'fake-token', ice_servers: servers, turn_ticket: 'fake-ticket'};
+    if (url.endsWith('spectator-offer')) return {answer: {type: 'answer', sdp: 'synthetic'}};
+    return {ok: true};
+  }, () => 0, true, (...args) => logs.push(args));
+  await h.session.start();
+  assert.equal(h.calls.find(c => c.url.endsWith('spectator-offer')).init.json.turn_ticket, 'fake-ticket');
+  assert.equal(JSON.stringify(h.configs), JSON.stringify([{iceServers: servers}]));
+  h.pc.getStats = async () => new Map([
+    ['pair', {type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local', remoteCandidateId: 'remote'}],
+    ['local', {candidateType: 'relay', address: 'private-address', username: 'fake-user', credential: 'fake-password'}],
+    ['remote', {candidateType: 'host'}],
+  ]);
+  h.pc.connectionState = 'connected';
+  h.pc.onconnectionstatechange();
+  await Promise.resolve(); await Promise.resolve();
+  assert.ok(logs.some(args => args[0] === 'espectador_relay' && args[1].relay === true));
+  for (const secret of ['fake-user', 'fake-password', 'fake-ticket', 'private-address']) assert.ok(!JSON.stringify(logs).includes(secret));
   h.session.stop();
 });

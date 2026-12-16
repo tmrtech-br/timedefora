@@ -28,6 +28,17 @@ def _validate(conn, user_id, reservation_id, token, stage):
             log.warning('espectador_autoridade_lenta etapa=%s duracao_ms=%.0f', stage, elapsed * 1000)
 
 
+def turn_supported(grant):
+    """Probe authenticated agent outside DB locks; no capability means legacy STUN."""
+    from ..core.db import tx
+    from ..gamebridge import get_adapter
+    from .consoles import console_ref
+    with tx() as conn:
+        ref = console_ref(conn, grant['console_id'])
+    probe = getattr(get_adapter(ref.method), 'spectator_turn_supported', None)
+    return callable(probe) and probe(ref) is True
+
+
 def offer(user_id, reservation_id, token, description):
     from ..core.db import tx
     from ..gamebridge import get_adapter
@@ -35,6 +46,11 @@ def offer(user_id, reservation_id, token, description):
     with tx() as conn:
         grant = _validate(conn, user_id, reservation_id, token, 'offer_antes')
         ref = console_ref(conn, grant['console_id'])
+        from .. import turn
+        servers = turn.spectator_offer_servers(grant, description.get('turn_ticket'))
+    description = {'type': description['type'], 'sdp': description['sdp']}
+    if servers:
+        description['ice_servers'] = servers
     adapter = get_adapter(ref.method)
     payload = {'grant_id': str(grant['id']), 'session_id': str(grant['session_id']),
                'generation': grant['media_generation'], 'lease_ms': 2000}

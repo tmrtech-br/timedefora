@@ -57,7 +57,7 @@ export class SpectatorSession {
     const current = () => this.generation === generation && !abort.signal.aborted;
     this.options.onStatus('connecting');
     try {
-      const grant = await this.options.request<{token: string; ice_servers?: RTCIceServer[]}>(`/reservations/${this.reservation}/spectator-token`,
+      const grant = await this.options.request<{token: string; ice_servers?: RTCIceServer[]; turn_ticket?: string}>(`/reservations/${this.reservation}/spectator-token`,
         { method: 'POST', json: { attempt_id: attempt }, signal: abort.signal });
       if (!current()) return;
       this.token = grant.token;
@@ -74,6 +74,18 @@ export class SpectatorSession {
         if (current()) console.info('[espectador] ice', pc.iceConnectionState, 'coleta', pc.iceGatheringState);
       };
       pc.onconnectionstatechange = () => {
+        if (current() && pc.connectionState === 'connected') {
+          // Only candidate types; never addresses, SDP, tickets or credentials.
+          void pc.getStats?.().then((stats) => {
+            if (!current()) return;
+            stats.forEach((pair) => {
+              if (pair.type !== 'candidate-pair' || pair.state !== 'succeeded' || !pair.nominated) return;
+              const local = stats.get(pair.localCandidateId);
+              const remote = stats.get(pair.remoteCandidateId);
+              console.info('espectador_relay', { relay: local?.candidateType === 'relay' || remote?.candidateType === 'relay' });
+            });
+          }).catch(() => {});
+        }
         if (current()) console.info('[espectador] conexao', pc.connectionState, 'ice', pc.iceConnectionState);
         if (current() && ['failed', 'closed', 'disconnected'].includes(pc.connectionState))
           this.stop('error', 'A transmissão foi interrompida.');
@@ -97,7 +109,7 @@ export class SpectatorSession {
       if (!current() || !pc.localDescription) return;
       const answer = await this.options.request<{answer: RTCSessionDescriptionInit}>(
         `/reservations/${this.reservation}/spectator-offer`, { method: 'POST',
-          json: { type: 'offer', sdp: pc.localDescription.sdp },
+          json: { type: 'offer', sdp: pc.localDescription.sdp, ...(grant.turn_ticket ? { turn_ticket: grant.turn_ticket } : {}) },
           headers: { 'X-Spectator-Token': this.token }, signal: abort.signal });
       if (!current()) return;
       await pc.setRemoteDescription(answer.answer);

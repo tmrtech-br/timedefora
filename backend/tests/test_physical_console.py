@@ -160,6 +160,8 @@ def test_migration_preserves_existing_overlaps(world):
         # weaken production constraints or rewrite applied migration checksums.
         for function in ['spectator_guard_disabled()', 'spectator_authority_changed()', 'spectator_revoked()']:
             conn.execute('drop function public.' + function + ' cascade')
+        # A 107 referencia grants da 100; remova a dependência no snapshot histórico.
+        conn.execute('drop table public.turn_spectator_usage')
         conn.execute('drop table public.spectator_grants, public.spectator_attempts, public.spectator_revocations')
         # A 084 referencia a seleção da 075; remova a dependência antes dela.
         conn.execute('drop table public.psapp_inventory_snapshots')
@@ -196,6 +198,7 @@ def test_migration_preserves_existing_overlaps(world):
     # All modern objects must be restored when the historical transaction rolls back.
     with tx() as conn:
         assert one(conn, "select to_regclass('public.spectator_grants') name")['name'] == 'spectator_grants'
+        assert one(conn, "select to_regclass('public.turn_spectator_usage') name")['name'] == 'turn_spectator_usage'
         assert one(conn, """select count(*) n from pg_trigger where tgname='spectator_console_changed'
                             and tgrelid='public.consoles'::regclass""")['n'] == 1
 
