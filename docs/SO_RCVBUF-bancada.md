@@ -43,6 +43,10 @@ confirmado como único, mantendo as flags booleanas existentes. A oferta não
 habilita a opção. Ausência/0 não altera o socket; inteiro estrito na faixa
 262144..8388608 solicita o buffer. Valor inválido é ignorado e não permite
 fallback para um alias menos específico. Booleanos, strings e floats são inválidos.
+Valor inválido gera WARNING contendo somente `socket_rcvbuf_bytes`, sem valor
+recebido, identificador ou nome de console. Ausência e inteiro 0 não geram aviso.
+Receivers sem a capacidade opcional (inclusive ausentes) seguem o caminho
+legado sem atribuição de atributo; o receiver de mídia declara a opção com padrão 0.
 
 Só afeta o stream de mídia PS5; PS4 e stream de teste ficam intactos. Nos
 caminhos síncrono, assíncrono e PSN negociado, aplica `SO_RCVBUF` antes do
@@ -101,3 +105,16 @@ python -m pytest -q agent/tests/test_socket_rcvbuf.py agent/tests/test_udp_host_
 Resultado: **215 passaram**, incluindo 30 novos; `git diff --check` limpo.
 O diff adiciona coletor host/testes/documentação e conecta a opção local ao
 receiver/socket, sem alterar o recebimento ou tratamento de cada pacote.
+
+### Ajuste de compatibilidade após CI do PR 480
+
+O head inicial `8b4fc71` reproduziu sete falhas nos arquivos
+`test_card317_psn_reservation.py`, `test_identity_c1.py`,
+`test_lan_psn_account.py` e `test_refusal_platform.py`: a atribuição incondicional
+no receiver ausente/restrito encobria o erro original de conexão e sua política
+de repetição. A guarda de capacidade restaura esse comportamento sem mudar
+os testes existentes. Os quatro arquivos mais `test_socket_rcvbuf.py` e
+`test_udp_host_diagnostics.py` passaram (130 testes); diagnóstico de vídeo,
+E4, F0b, transporte PSN e F2.1 passaram também (166 testes), no Python 3.11
+local com `PYTHONPATH=backend;agent`. Novos testes cobrem receivers sem
+capacidade, receiver real e WARNING restrito à chave para valores inválidos.

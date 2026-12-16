@@ -88,7 +88,11 @@ def resolve_console_flag(cfg, console_id, body, option):
                 return default
             if option == 'socket_rcvbuf_bytes':
                 requested = local[option]
-                return requested if type(requested) is int and 262144 <= requested <= 8388608 else 0
+                if type(requested) is int:
+                    if requested == 0 or 262144 <= requested <= 8388608:
+                        return requested
+                logging.getLogger(__name__).warning('socket_rcvbuf_bytes')
+                return 0
             return local[option] is True
     return default
 

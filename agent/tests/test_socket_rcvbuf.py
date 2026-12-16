@@ -100,3 +100,40 @@ def test_sync_connection_applies_before_worker(monkeypatch):
     monkeypatch.setattr('pyremoteplay.stream.threading.Thread', lambda **kwargs: worker)
     stream.connect()
     stream._send_init.assert_called_once()
+
+
+@pytest.mark.parametrize('receiver', [None, object(), NS()])
+@pytest.mark.parametrize('requested', [0, 2097152])
+def test_receiver_without_optional_capability_is_untouched(receiver, requested):
+    from consoleagent.links import DirectLink
+    link = DirectLink()
+    link.receiver = receiver
+    link.socket_rcvbuf_bytes = requested
+    link._configure_receiver_socket()
+    assert not hasattr(receiver, 'socket_rcvbuf_bytes')
+
+
+@pytest.mark.parametrize('requested', [0, 2097152, 4194304])
+def test_real_receiver_accepts_option(requested):
+    from consoleagent.links import DirectLink, _make_receiver
+    from pyremoteplay.receiver import AVReceiver
+    link = DirectLink()
+    link.receiver = _make_receiver(AVReceiver)
+    assert link.receiver.socket_rcvbuf_bytes == 0
+    link.socket_rcvbuf_bytes = requested
+    link._configure_receiver_socket()
+    assert link.receiver.socket_rcvbuf_bytes == requested
+
+
+@pytest.mark.parametrize('requested', [True, False, None, 'secret-value', 1.0, -1, 262143, 8388609])
+def test_invalid_option_warns_without_value_or_identity(requested, caplog):
+    cfg = NS(consoles={'secret-console': {'socket_rcvbuf_bytes': requested}})
+    assert resolve_console_flag(cfg, 'secret-console', {}, 'socket_rcvbuf_bytes') == 0
+    assert [r.getMessage() for r in caplog.records] == ['socket_rcvbuf_bytes']
+    assert all(r.levelname == 'WARNING' for r in caplog.records)
+
+
+@pytest.mark.parametrize('local', [{}, {'socket_rcvbuf_bytes': 0}, {'socket_rcvbuf_bytes': 2097152}])
+def test_disabled_or_valid_option_does_not_warn(local, caplog):
+    resolve_console_flag(NS(consoles={'uuid': local}), 'uuid', {}, 'socket_rcvbuf_bytes')
+    assert not caplog.records
