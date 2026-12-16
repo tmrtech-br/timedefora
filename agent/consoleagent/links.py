@@ -1330,10 +1330,13 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self._monitor_audio = deque(maxlen=50)
             self._lock = threading.Lock()
 
-        def _observe_diagnostic(self, observer, method, *args):
+        def _observe_diagnostic(self, observer, method, *args, measure_size=False):
             if observer is None:
                 return
             try:
+                # Argument preparation is optional telemetry too; keep it inside the guard.
+                if measure_size:
+                    args = (len(args[0]),)
                 getattr(observer, method)(*args)
             except Exception:
                 if not self._diagnostics_warning_logged:
@@ -1346,7 +1349,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
 
         def handle_video_data(self, buf):
             self.video_access_units += 1
-            self._observe_diagnostic(self.video_diagnostics, 'received', len(buf))
+            self._observe_diagnostic(self.video_diagnostics, 'received', buf, measure_size=True)
             # Decode is synchronous; serialize it with cut/reconfirmation so an
             # in-flight old decode cannot publish after output is reopened.
             with self._video_output_lock:
@@ -1373,7 +1376,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                     if frame is None:
                         self._observe_diagnostic(observer, 'discard', 'decode')
                     elif getattr(frame, 'key_frame', False):
-                        self._observe_diagnostic(observer, 'source_keyframe', len(buf))
+                        self._observe_diagnostic(observer, 'source_keyframe', buf, measure_size=True)
                 return frame
             except Exception:
                 if observer is not None:

@@ -117,3 +117,37 @@ continuam válidas. Não foi feita edição de configuração real neste PR.
   callback e deltas imediatos de rede no Python 3.11/Windows). Nenhuma asserção
   alterada nesta revisão. CI unitário e integração 1–3 aguardam o novo commit.
 - Itens 4 e 5 recebidos como nota: nenhuma ação implementada nesta revisão.
+
+## Correção das falhas do CI Linux em 92abde8
+
+As três falhas do run `49793579589` foram reproduzidas localmente antes da
+correção. O TypeError no thread de vídeo e a espera de serialização eram a mesma
+causa: `len(buf)` era calculado antes do guard, inclusive sem coletor. O cálculo
+do tamanho agora acontece dentro de `_observe_diagnostic`, somente com observador
+ativo; exceções de tamanho também são isoladas. O teste original de serialização
+permanece intacto. Dois testes novos verificam entrega do payload quando o tamanho
+lança exceção e ausência total da consulta de tamanho com coletor desligado.
+
+Os dois casos de cadência foram atualizados para o contrato F0b já documentado:
+452 ms entre estados novos pertencem a `console_idle_interval`, pois excedem
+100 ms. As asserções de envio real e keepalive foram preservadas; foram adicionadas
+asserções para os 452 ms de pausa e para um quinto envio real após 10 ms, registrado
+em `console_send_interval`. Isso não altera produção ou envio para satisfazer teste.
+
+Validação focada: **116 testes aprovados**, nos módulos `test_bug003b_sticks`,
+`test_screen_guard` e `test_f0b_telemetry` (48 casos F0b). `git diff --check` aprovado.
+
+Também foi executado o mesmo conjunto completo do UNIT_CMD:
+
+```text
+python -m pytest -q --tb=short backend/unit_tests agent/tests installer/tests/test_media_requirements.py --junitxml=test-results/unit.xml
+```
+
+O ambiente Windows não tinha dependências de backend/fuso, instaladas somente em
+`output/f0b-test-deps` neste worktree. O namespace OpenTelemetry foi isolado no
+runner para usar a versão fixada pelo repositório sem misturar a versão compartilhada.
+Após resolver a coleta, a execução avançou ao backend e encontrou erros de fixture;
+foi interrompida, sem alegar aprovação integral: o PostgreSQL descartável exigido
+pelo CI não está disponível em `127.0.0.1:55492`. Nenhum banco de produção ou serviço
+existente foi usado. A aprovação integral do UNIT_CMD e das integrações 1–3 deve
+ser confirmada no novo CI Linux, que fornece o PostgreSQL efêmero.

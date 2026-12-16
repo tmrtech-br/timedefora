@@ -133,10 +133,18 @@ def test_direct_pad_measures_actual_sends_not_axis_calls(pad, robust_controls):
     # F0.3: o reenvio do mesmo estado é keepalive e não conta como taxa real de envio.
     assert not direct.send_timing.samples
     assert list(direct.keepalive_timing.samples) == pytest.approx([201])
-    # Estado novo volta a ser medido como taxa real (1º envio real em 10.0, o novo em 10.452).
+    # F0b: 452 ms entre estados novos excede 100 ms: registrar pausa, não cadência ativa.
     clock.now += .05
     direct.apply({'type': 'axis', 'name': 'right_x', 'value': .9})
     controller.update_sticks()
     assert send.call_count == 4
-    assert list(direct.send_timing.samples) == pytest.approx([452])
+    assert not direct.send_timing.samples
+    assert list(direct.idle_timing.samples) == pytest.approx([452])
+    # Um novo estado 10 ms depois comprova cadência ativa, sem misturar a pausa.
+    clock.now += .01
+    direct.apply({'type': 'axis', 'name': 'right_x', 'value': .8})
+    controller.update_sticks()
+    assert send.call_count == 5
+    assert list(direct.send_timing.samples) == pytest.approx([10])
+    assert list(direct.idle_timing.samples) == pytest.approx([452])
     assert list(direct.keepalive_timing.samples) == pytest.approx([201])

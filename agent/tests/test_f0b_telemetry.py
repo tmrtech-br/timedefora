@@ -243,3 +243,25 @@ def test_collector_failure_never_breaks_video(tmp_path, monkeypatch, caplog, per
     assert 'SECRET' not in caplog.text and '192.0.2.10' not in caplog.text
     if perf_on:
         observer.close()
+
+@pytest.mark.parametrize('diagnostics_on', [False, True])
+def test_optional_source_size_failure_cannot_interrupt_decode(caplog, diagnostics_on):
+    calls = []
+    class Unsized:
+        def __len__(self):
+            calls.append('len')
+            raise TypeError('SECRET invalid source size')
+    payload = Unsized()
+    delivered = []
+    class Base:
+        def handle_video_data(self, buf):
+            delivered.append(buf)
+    observer = VideoDiagnostics() if diagnostics_on else None
+    receiver = _make_receiver(Base, diagnostics=observer)
+    with caplog.at_level(logging.WARNING, logger='consoleagent.links'):
+        receiver.handle_video_data(payload)
+        receiver.handle_video_data(payload)
+    assert delivered == [payload, payload]
+    assert calls == (['len', 'len'] if diagnostics_on else [])
+    assert len(caplog.records) == (1 if diagnostics_on else 0)
+    assert 'SECRET' not in caplog.text
