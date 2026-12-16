@@ -35,6 +35,21 @@ As seguintes escritas usam `enrolled_owner` e recebem o mesmo código/mensagem:
 - Jogos e oferta: criação/edição/exclusão de jogos, janelas de disponibilidade,
   preços, horários, envio/retirada de revisão e publicação.
 - Recebimento: confirmação e gravação do destino de pagamento.
+- Roteiros de lançamento (`launch_scripts.py:481-501`): salvar/excluir roteiro,
+  testar, salvar código do título, enviar reconhecimento e detectar jogo. O POST
+  de captura de tela do editor também passa pela mesma dependência e por `useAction`.
+  `LaunchScripts` (Editor e GameOpening) e `OwnerReviewPanel` usam `useAction`
+  e exibem `msg`, com botão de reaceite. O reconhecimento em lote continua
+  temporariamente desativado, como antes.
+- Perfil do console (`console_profiles.py:43`): envio de proposta. A tela
+  `OwnerConsoleProfile` tem tratamento próprio; agora preserva a mensagem de
+  `owner_terms_outdated` e exibe `OwnerActionRecovery` com botão de reaceite.
+- Nuvem PS5 (`owner.py:1244-1275`): descoberta de opções e gravação/remoção do
+  vínculo Cloud. A gravação da conexão usa `useAction`; a descoberta em
+  `NativeConnection` tem tratamento próprio e agora oferece o botão para ambos
+  os erros (Remote Play e Cloud), inclusive sem opção selecionada.
+  `Ps5CloudBinding` tem tratamento próprio e agora oferece `OwnerActionRecovery`
+  nas três ações ao proprietário, mantendo a apresentação administrativa.
 
 `pause_availability` tem verificação própria; a retomada da oferta agora usa o mesmo
 código. As exceções existentes para pausar/retirar durante a vigência agendada não
@@ -42,6 +57,30 @@ mudaram. `useAction` mantém o erro de termos visível com botão de reaceite, c
 os formulários dessas áreas. Erros de permissão sem relação com termos continuam
 com seus códigos originais. O fluxo admin do vínculo preserva a autorização de
 equipe e seu retorno MFA existente.
+
+### Ressalvas aceitas da revisão independente
+
+R2: a trava advisory compartilhada em `require_current_acceptance` continua
+bloqueante mesmo no contexto PSApp que usa NOWAIT para usuário/sessão. Ela aguarda
+a transação administrativa que publica/configura os termos; essa transação não
+adquire as linhas de usuário ou sessão. O comportamento foi aceito pela revisão,
+sem alteração da ordem de travas ou das exigências de aceite.
+
+R5: mantida a decisão de UX: “Não aceitar agora” fica na tela de reaceite e retorna
+ao portal; o banner persistente permanece enquanto houver aceite pendente.
+
+### Complementos após a revisão
+
+- R1: 10 testes do card passaram com PostgreSQL, incluindo POST negado para
+  operator/admin/superadmin com `X-View-Owner`, sem criar aceite, e GETs de consoles
+  e acertos com comprovação de que só o aceite antigo continua registrado.
+- R3/R4: 19 testes de frontend do CI passaram, incluindo submissão de perfil,
+  descoberta Remote Play/Cloud sem opção selecionada e descoberta/gravação/remoção
+  Cloud com erro de termos. Na remoção, o botão fica dentro do modal aberto.
+  O teste de `useAction` verifica que a navegação usa `Link` do Next.
+- 52 testes relacionados de componentes/Cloud/descoberta passaram; lint e build
+  passaram. A suíte frontend ampliada ficou em 321 aprovados e as mesmas 19 falhas
+  conhecidas de ConsoleVideo/ICE, sem alterações nos respectivos componentes.
 
 ## Validação
 

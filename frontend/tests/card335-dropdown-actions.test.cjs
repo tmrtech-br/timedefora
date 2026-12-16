@@ -51,6 +51,7 @@ function createRenderer() {
     Promise,
     require(name) {
       if (name in imports) return imports[name];
+      if (name === 'next/link') return ({ children }) => children;
       throw new Error(`Import inesperado: ${name}`);
     },
   };

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field, Modal } from '@/components/ui';
 import VideoQualityPanel from '@/components/VideoQualityPanel';
+import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
 import { nextCloudSelection, normalizeConsoleName, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
 
@@ -57,6 +58,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const [result, setResult] = useState<{ context: string; options: Option[] }>();
   const [cloudResult, setCloudResult] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
   const [cloudError, setCloudError] = useState('');
+  const [cloudErrorCode, setCloudErrorCode] = useState('');
   const [cloudLoading, setCloudLoading] = useState(false);
   // Card #350: vínculo Cloud inferido do console Remote Play escolhido (confirmação implícita; sem 2º pedido).
   const [cloudAuto, setCloudAuto] = useState(false);
@@ -68,6 +70,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   cloudStateRef.current = { optionId: cloudOptionId, confirmed: cloudConfirmed, auto: cloudAuto, manual: cloudManual };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const latestRemoteRef = useRef<Option[]>([]);
   const latestCloudRef = useRef<CloudOption[]>([]);
   const selectedRemoteRef = useRef(optionId);
@@ -80,7 +83,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
     applyCloud({ type: 'reset' });
-    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setCloudDialog(false); setCloudDraft(''); setLoading(false); setError('');
+    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudErrorCode(''); setErrorCode(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setCloudDialog(false); setCloudDraft(''); setLoading(false); setError('');
     return () => { generation.current++; };
   }, [context]);
 
@@ -133,6 +136,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     latestCloudRef.current = [];
     setCloudResult(undefined);
     setCloudError('');
+    setCloudErrorCode('');
     applyCloud({ type: 'reset' });
     if (!accountId || !value.agent_id) return null;
     // Card #356: não bloqueia no cliente por estado salvo de PS App; o backend valida psapp_links em tempo real para o accountId selecionado.
@@ -147,6 +151,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
       autoMatchCloud(latestRemoteRef.current, cloudRes.options, selectedRemoteRef.current);
     }).catch((failure) => {
       if (generation.current !== request) return;
+      setCloudErrorCode(failure instanceof ApiError ? failure.code : '');
       setCloudError(
         failure instanceof ApiError
           ? safeErrorMessage(failure)
@@ -177,7 +182,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
 
   async function discover() {
     const request = ++generation.current;
-    onSelect(''); setResult(undefined); setLoading(true); setError('');
+    onSelect(''); setResult(undefined); setLoading(true); setError(''); setErrorCode('');
     const cloudPromise = typeof startCloudDiscovery === 'function' ? startCloudDiscovery(request) : null;
     try {
       const response = await post<{ options: Option[] }>(`/${scope}/consoles/${consoleId}/ps5-options`, { account_id: accountId, agent_id: value.agent_id || undefined });
@@ -186,7 +191,10 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
         if (typeof onRemoteOptionsLoaded === 'function') onRemoteOptionsLoaded(response.options, request);
       }
     } catch (error) {
-      if (generation.current === request) setError(error instanceof ApiError ? safeErrorMessage(error) : 'Não foi possível consultar os consoles. Confira a conta e tente novamente.');
+      if (generation.current === request) {
+        setErrorCode(error instanceof ApiError ? error.code : '');
+        setError(error instanceof ApiError ? safeErrorMessage(error) : 'Não foi possível consultar os consoles. Confira a conta e tente novamente.');
+      }
     } finally {
       if (cloudPromise) await cloudPromise;
       if (generation.current === request) setLoading(false);
@@ -211,7 +219,9 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
         <p className="small muted" style={{ margin: 0 }}>Vincule a conta e conclua o login Sony antes de escolher o console pelo nome.</p>
         <div><button type="button" className="btn" disabled={disabled || loading || !accountId} onClick={() => void discover()}>{loading ? 'Consultando consoles…' : 'Consultar consoles PS5'}</button></div>
       </div>
-      {error && <Alert inline kind="error">{error}</Alert>}
+      {error && <Alert inline kind="error"><div className="stack"><span>{error}</span>{scope === 'owner' && <OwnerActionRecovery code={errorCode} />}</div></Alert>}
+      {scope === 'owner' && cloudError && cloudErrorCode === 'owner_terms_outdated' &&
+        <Alert inline kind="error"><div className="stack"><span>{cloudError}</span><OwnerActionRecovery code={cloudErrorCode} /></div></Alert>}
       {result?.context === context && !options.length && <p role="status">Nenhum console PS5 disponível nesta conta.</p>}
       {!!options.length && <Field label="Console PS5 da conta" hint="Ao escolher este console, confirmo que ele pertence a este cadastro e autorizo o vínculo Cloud correspondente ao salvar a configuração."><select value={optionId} onChange={e => handleSelectRemote(e.target.value)}>
         <option value="">Selecione o console</option>
@@ -247,7 +257,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
               Consultando vínculo Cloud do PS5 no PlayStation App… aguarde concluir antes de salvar.
             </p>
           )}
-          {cloudError && <Alert inline kind="warn">{cloudError}</Alert>}
+          {cloudError && !(scope === 'owner' && cloudErrorCode === 'owner_terms_outdated') && <Alert inline kind="warn">{cloudError}</Alert>}
           {cloudResult?.context === context && !cloudOptions.length && !cloudError && (
             <p role="status" className="small muted" style={{ margin: 0 }}>
               Nenhum console PS5 encontrado no PlayStation App desta conta.

@@ -90,6 +90,19 @@ def test_non_owner_cannot_reaccept_or_gain_owner_role(world):
     assert result.status_code == 403
 
 
+@pytest.mark.parametrize('role', ['operator', 'admin', 'superadmin'])
+def test_staff_and_superadmin_cannot_reaccept_even_in_owner_view(world, role):
+    owner = make_user('view_owner392', roles=('owner',))
+    api = login(make_user(f'staff392_{role}', roles=(role,)))
+    terms = login(owner).get('/owner/terms').json()
+    result = api.post('/owner/terms/accept', json=enrollment_payload(terms),
+                      headers={'X-View-Owner': str(owner['id'])})
+    assert result.status_code == 403
+    assert result.json()['code'] == 'forbidden'
+    with tx() as conn:
+        assert not one(conn, 'select 1 from policy_acceptances where policy_id=%s', (terms['id'],))
+
+
 def test_logical_rollout_keeps_reads_and_requires_new_acceptance_for_link(world, freeze, v21):
     freeze(v21 - timedelta(minutes=1))
     user = make_user('rollout392', roles=('owner',))
@@ -105,8 +118,13 @@ def test_logical_rollout_keeps_reads_and_requires_new_acceptance_for_link(world,
         conn.execute('update console_connection_configs set psn_account_id=%s where console_id=%s', (account['id'], world['console']['id']))
         conn.execute("insert into global_settings(key,value) values ('psapp_link_enabled','true') on conflict(key) do update set value='true'")
     freeze(v21)
+    # O aceite é anterior ao vigente; consultas continuam disponíveis sem gravar reaceite.
+    with tx() as conn:
+        assert one(conn, "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'", (user['id'], old['id']))
     assert api.get('/owner/consoles').status_code == 200
     assert api.get('/owner/settlements').status_code == 200
+    with tx() as conn:
+        assert one(conn, 'select count(*) n from policy_acceptances where user_id=%s', (user['id'],))['n'] == 1
     path = f"/owner/psn-accounts/{account['id']}/app-link/start"
     body = {'password': user['password'], 'action': 'link', 'version': ps_app_link.VERSION}
     assert api.post(path, json=body).json()['code'] == 'owner_terms_outdated'

@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, safeErrorMessage, type ApiError } from '@/lib/api';
@@ -52,7 +53,7 @@ export function useAction() {
     } finally { setBusy(false); }
   }
   const view = msg ? <Alert key={msg.t} kind={msg.k} inline={msg.code === 'owner_terms_outdated'}><div>{msg.t}
-    {msg.code === 'owner_terms_outdated' && <a className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</a>}
+    {msg.code === 'owner_terms_outdated' && <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>}
     {Array.isArray((msg.extra as { reservations?: unknown[] })?.reservations) &&
     <ul>{((msg.extra as { reservations: { code: string; starts_at: string }[] }).reservations).map((r) => <li key={r.code}>{r.code} — {new Date(r.starts_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}</li>)}</ul>}</div></Alert> : null;
   return { run, msg: view, busy };

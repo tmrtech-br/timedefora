@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import { ApiError, del, post, put, safeErrorMessage } from '@/lib/api';
 import { useFeatures } from '@/lib/features';
+import { OwnerActionRecovery } from '@/components/owner/OwnerActionRecovery';
 import {
   CLOUD_STATUS_LABEL,
   CLOUD_STATUS_TONE,
@@ -54,6 +55,7 @@ export default function Ps5CloudBinding({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [removing, setRemoving] = useState(false);
   const [removeReason, setRemoveReason] = useState('');
@@ -65,6 +67,7 @@ export default function Ps5CloudBinding({
     setOptionId('');
     setLoading(false);
     setError('');
+    setErrorCode('');
     setOkMsg('');
     setExpanded(false);
     return () => {
@@ -101,6 +104,7 @@ export default function Ps5CloudBinding({
   const hasBinding = status === 'active' || status === 'proposed' || status === 'approved_pending_apply';
   const missingOnSavedConnection = connectionSaved && !hasBinding && !requiresSavedConnection;
   const collapsedByDefault = status === 'active' || (unifiedInForm && !missingOnSavedConnection && !error && !discovery);
+  const errorView = error && <Alert inline kind="error"><div className="stack"><span>{error}</span>{scope === 'owner' && <OwnerActionRecovery code={errorCode} />}</div></Alert>;
 
   if (statusOnly) {
     return <section id={id} className="stack" aria-label="Estado do vínculo Cloud do PS5">
@@ -131,6 +135,7 @@ export default function Ps5CloudBinding({
       }
     } catch (failure) {
       if (generation.current === request) {
+        setErrorCode(failure instanceof ApiError ? failure.code : '');
         setError(
           failure instanceof ApiError
             ? safeErrorMessage(failure)
@@ -161,6 +166,7 @@ export default function Ps5CloudBinding({
       );
       onChanged();
     } catch (failure) {
+      setErrorCode(failure instanceof ApiError ? failure.code : '');
       setError(
         failure instanceof ApiError
           ? safeErrorMessage(failure)
@@ -183,6 +189,7 @@ export default function Ps5CloudBinding({
       setOkMsg('Vínculo Cloud removido.');
       onChanged();
     } catch (failure) {
+      setErrorCode(failure instanceof ApiError ? failure.code : '');
       setError(
         failure instanceof ApiError
           ? safeErrorMessage(failure)
@@ -300,7 +307,7 @@ export default function Ps5CloudBinding({
         </Alert>
       )}
       {okMsg && <Alert inline kind="ok">{okMsg}</Alert>}
-      {error && <Alert inline kind="error">{error}</Alert>}
+      {!removing && errorView}
 
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className="btn" disabled={!canQuery} onClick={() => void discover()}>
@@ -379,6 +386,7 @@ export default function Ps5CloudBinding({
       {removing && (
         <Modal title="Remover vínculo Cloud do PS5" onClose={() => { if (!saving) setRemoving(false); }}>
           <div className="stack">
+            {errorView}
             <p style={{ margin: 0 }}>
               Sem o vínculo Cloud, a abertura automática de jogos pela nuvem fica desativada até um novo vínculo ser confirmado.
             </p>

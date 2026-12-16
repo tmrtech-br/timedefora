@@ -80,6 +80,7 @@ test('Configurações oferece confirmação ou retorno ao vínculo conforme o MF
 
 test('ações compartilhadas do portal mantêm erro de termos com botão de reaceite', async () => {
   const values = [];
+  let nextLinks = 0;
   let cursor = 0;
   const hooks = { ...React, useEffect() {}, useState(initial) {
     const index = cursor++;
@@ -87,6 +88,7 @@ test('ações compartilhadas do portal mantêm erro de termos com botão de reac
     return [values[index], (value) => { values[index] = value; }];
   } };
   const { useAction } = load('components/admin/common.tsx', {
+    'next/link': { default: ({ href, children, ...props }) => { nextLinks++; return React.createElement('a', { href, ...props }, children); } },
     react: hooks, '@/components/ui': { Alert: component },
     '@/lib/api': { safeErrorMessage: (error) => error.message }, '@/components/ResponsiveTable.module.css': {},
   });
@@ -97,4 +99,124 @@ test('ações compartilhadas do portal mantêm erro de termos com botão de reac
   assert.match(html, /Aceite a versão vigente/);
   assert.match(html, /href="\/proprietario\/termos"/);
   assert.match(html, /Ler e aceitar termos/);
+  assert.equal(nextLinks, 1);
+});
+
+function hookHarness() {
+  const slots = [];
+  let cursor = 0;
+  return {
+    react: { ...React, useEffect() {}, useRef(initial) {
+      const index = cursor++;
+      return slots[index] ||= { current: initial };
+    }, useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+      return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
+    } },
+    render(Component, props) { cursor = 0; return Component(props); },
+  };
+}
+
+function findElement(tree, predicate) {
+  if (Array.isArray(tree)) return tree.map((child) => findElement(child, predicate)).find(Boolean);
+  if (!tree || typeof tree !== 'object') return undefined;
+  if (predicate(tree)) return tree;
+  return findElement(tree.props?.children, predicate);
+}
+
+test('perfil preserva o erro de termos e oferece reaceite após POST negado', async () => {
+  const harness = hookHarness();
+  class ApiError extends Error { constructor() { super('Aceite a versão vigente dos termos do proprietário para continuar'); this.code = 'owner_terms_outdated'; } }
+  const recovery = load('components/owner/OwnerActionRecovery.tsx', {
+    '@/lib/auth': auth, 'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
+  });
+  const profile = { display_name: 'Console', psn_online_id: 'Player', version: 1 };
+  const Component = load('components/owner/OwnerConsoleProfile.tsx', {
+    react: harness.react, '@/components/ui': { Alert: component, Field: component, Loading: component },
+    '@/components/ConsoleProfileStatus': { default: component },
+    '@/lib/api': { ApiError, post: async () => { throw new ApiError(); } },
+    '@/lib/hooks': { useApi: () => ({ data: { profile, version: 1 } }) },
+    '@/lib/consoleProfile': load('lib/consoleProfile.ts'), '@/components/consoleProfile.module.css': { default: {} },
+    './OwnerActionRecovery': recovery,
+  }).default;
+  const props = { console: { id: 'console', agent_id: 'agent' }, accounts: [{ id: 'account', status: 'linked', agent_id: 'agent' }] };
+  let tree = harness.render(Component, props);
+  findElement(tree, (el) => el.type === 'button' && el.props.children === 'Editar perfil').props.onClick();
+  tree = harness.render(Component, props);
+  await findElement(tree, (el) => el.type === 'form').props.onSubmit({ preventDefault() {} });
+  const html = renderToStaticMarkup(harness.render(Component, props));
+  assert.match(html, /Aceite a versão vigente/);
+  assert.match(html, /href="\/proprietario\/termos"/);
+  assert.doesNotMatch(html, /Confira o vínculo PSN/);
+});
+
+test('Cloud oferece reaceite em descoberta, gravação e remoção, preservando admin', async () => {
+  for (const scope of ['owner', 'admin']) for (const action of ['discover', 'save', 'remove']) {
+    const harness = hookHarness();
+    class ApiError extends Error { constructor() { super('Aceite a versão vigente dos termos do proprietário para continuar'); this.code = 'owner_terms_outdated'; } }
+    const recovery = load('components/owner/OwnerActionRecovery.tsx', {
+      '@/lib/auth': auth, 'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
+    });
+    const Component = load('components/Ps5CloudBinding.tsx', {
+      react: harness.react,
+      '@/components/ui': { Alert: component, Field: component, Modal: component, StatusPill: component },
+      '@/lib/api': { ApiError, safeErrorMessage: (error) => error.message,
+        post: async () => { if (action === 'discover') throw new ApiError(); return { options: [{ option_id: 'option', name: 'PS5' }] }; },
+        put: async () => { throw new ApiError(); }, del: async () => { throw new ApiError(); } },
+      '@/lib/features': { useFeatures: () => ({ psapp_link_enabled: false }) },
+      '@/lib/ps5Cloud': load('lib/ps5Cloud.ts'), '@/components/owner/OwnerActionRecovery': recovery,
+    }).default;
+    const props = { scope, consoleId: 'console', accountId: 'account', agentId: 'agent',
+      summary: action === 'remove' ? { status: 'proposed' } : null, onChanged() {} };
+    let tree = harness.render(Component, props);
+    if (action === 'remove') {
+      findElement(tree, (el) => el.type === 'button' && el.props.children === 'Remover vínculo Cloud').props.onClick();
+      tree = harness.render(Component, props);
+      findElement(tree, (el) => el.type === 'textarea').props.onChange({ target: { value: 'Motivo de teste' } });
+      tree = harness.render(Component, props);
+      findElement(tree, (el) => el.type === 'button' && el.props.children === 'Confirmar remoção').props.onClick();
+    } else {
+      findElement(tree, (el) => el.type === 'button' && el.props.children === 'Consultar PS5 no PlayStation App').props.onClick();
+      await new Promise(setImmediate);
+      if (action === 'save') {
+        tree = harness.render(Component, props);
+        findElement(tree, (el) => el.type === 'select').props.onChange({ target: { value: 'option' } });
+        tree = harness.render(Component, props);
+        findElement(tree, (el) => el.type === 'button' && el.props.children === 'Confirmar vínculo Cloud').props.onClick();
+      }
+    }
+    await new Promise(setImmediate);
+    tree = harness.render(Component, props);
+    const errorTree = action === 'remove' ? findElement(tree, (el) => el.props?.title === 'Remover vínculo Cloud do PS5') : tree;
+    const html = renderToStaticMarkup(errorTree);
+    assert.match(html, /Aceite a versão vigente/);
+    assert.equal(html.includes('href="/proprietario/termos"'), scope === 'owner');
+  }
+});
+
+test('descoberta integrada oferece reaceite mesmo sem PS5 selecionado, em ambas as consultas', async () => {
+  for (const denied of ['ps5-options', 'ps5-cloud-options']) {
+    const harness = hookHarness();
+    class ApiError extends Error { constructor() { super('Aceite a versão vigente dos termos do proprietário para continuar'); this.code = 'owner_terms_outdated'; } }
+    const recovery = load('components/owner/OwnerActionRecovery.tsx', {
+      '@/lib/auth': auth, 'next/link': { default: ({ href, children }) => React.createElement('a', { href }, children) },
+    });
+    const Component = load('components/NativeConnection.tsx', {
+      react: harness.react, '@/app/configuracoes/settings.module.css': { default: {} },
+      '@/components/ui': { Alert: component, Field: component, Modal: component },
+      '@/components/VideoQualityPanel': { default: component },
+      '@/lib/api': { ApiError, safeErrorMessage: (error) => error.message,
+        post: async (path) => { if (path.endsWith('/' + denied)) throw new ApiError(); return { options: [] }; } },
+      '@/lib/ps5Cloud': load('lib/ps5Cloud.ts'), '@/components/owner/OwnerActionRecovery': recovery,
+    }).default;
+    const props = { scope: 'owner', platform: 'PS5', consoleId: 'console', accountId: 'account',
+      value: { agent_id: 'agent', network_route: 'internet_psn' }, set() {}, onSelect() {}, onSelectCloud() {} };
+    const tree = harness.render(Component, props);
+    findElement(tree, (el) => el.type === 'button' && el.props.children === 'Consultar consoles PS5').props.onClick();
+    await new Promise(setImmediate);
+    const html = renderToStaticMarkup(harness.render(Component, props));
+    assert.match(html, /Aceite a versão vigente/);
+    assert.match(html, /href="\/proprietario\/termos"/);
+  }
 });

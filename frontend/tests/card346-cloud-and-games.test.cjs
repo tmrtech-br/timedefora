@@ -95,6 +95,7 @@ test('card 346: Ps5CloudBinding fica recolhido quando ativo e protege contra age
     useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
   };
   const Ps5CloudBinding = loadTs('src/components/Ps5CloudBinding.tsx', {
+    '@/components/owner/OwnerActionRecovery': { OwnerActionRecovery: () => null },
     react: reactMock,
     '@/components/ui': {
       Alert: ({ children }) => React.createElement('div', { 'data-alert': true }, children),

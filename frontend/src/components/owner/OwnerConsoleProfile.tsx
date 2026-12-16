@@ -7,6 +7,7 @@ import { useApi } from '@/lib/hooks';
 import { normalizeProfileName, profileNameError, type ConsoleProfile, type ConsoleProfileState } from '@/lib/consoleProfile';
 import type { OwnerConsole, PsnAccount } from './shared';
 import styles from '@/components/consoleProfile.module.css';
+import { OwnerActionRecovery } from './OwnerActionRecovery';
 
 // Field injeta id/aria/required; validação própria conta pontos Unicode, como a API,
 // sem o limite nativo em unidades UTF-16 nem um contador incorreto para emojis.
@@ -24,6 +25,7 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
   const saving = useRef(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [saved, setSaved] = useState(false);
   const eligible = accounts?.filter((a) => a.status === 'linked' && (!a.agent_id || a.agent_id === c.agent_id)) ?? [];
 
@@ -41,7 +43,7 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setAttempted(true);
     if (saving.current || stale || !state.data || profileNameError(displayName) || profileNameError(onlineId) || !eligible.some((a) => a.id === accountId)) return;
-    saving.current = true; setBusy(true); setError(''); setSaved(false);
+    saving.current = true; setBusy(true); setError(''); setErrorCode(''); setSaved(false);
     try {
       const profile = await post<ConsoleProfile>(path, {
         display_name: normalizeProfileName(displayName), psn_online_id: normalizeProfileName(onlineId), psn_account_id: accountId,
@@ -51,7 +53,9 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
       state.setData({ ...state.data, profile, version: profile.version });
       setEditing(false); setSaved(true);
     } catch (err) {
+      setErrorCode(err instanceof ApiError ? err.code : '');
       if (err instanceof ApiError && err.code === 'stale_profile') setStale(true);
+      else if (err instanceof ApiError && err.code === 'owner_terms_outdated') setError(err.message);
       else setError('Não foi possível enviar o perfil. Confira o vínculo PSN e tente novamente.');
     } finally { saving.current = false; setBusy(false); }
   }
@@ -60,7 +64,7 @@ export default function OwnerConsoleProfile({ console: c, accounts }: { console:
     <h3>Perfil do console</h3>
     {state.loading && <Loading />}
     {state.error && <Alert inline kind="error">Não foi possível carregar o perfil. Tente recarregar.</Alert>}
-    {error && <Alert inline kind="error">{error}</Alert>}
+    {error && <Alert inline kind="error"><div className="stack"><span>{error}</span><OwnerActionRecovery code={errorCode} /></div></Alert>}
     {stale && <Alert inline kind="warn">O perfil mudou. Recarregue o perfil antes de enviar novamente.</Alert>}
     {saved && <p role="status">Perfil enviado para aprovação da equipe.</p>}
     {state.data && !state.error && <>
