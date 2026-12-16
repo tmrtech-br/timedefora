@@ -1,4 +1,6 @@
 'use client';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock3, Cloud, Copy, ExternalLink, Gamepad2, KeyRound, Laptop, Loader2, Lock, ShieldCheck, Smartphone } from 'lucide-react';
 import { GamepadArt } from '@/components/DeviceArt';
@@ -45,8 +47,8 @@ function SonyLink({ url, label }: { url: string; label: string }) {
 export function friendlyError(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Não foi possível concluir agora. Tente novamente.';
   const map: Record<string, string> = {
-    mfa_setup_required: 'Ative a verificação em duas etapas na sua conta antes de vincular.',
-    mfa_required: 'Confirme a verificação em duas etapas nesta sessão e tente de novo.',
+    mfa_setup_required: 'Ative o autenticador TOTP da sua conta Time de Fora antes de vincular. Não é o código da Sony.',
+    mfa_required: 'Confirme o autenticador da sua conta Time de Fora nesta sessão e retome o vínculo.',
     wrong_password: 'Não foi possível autenticar. Verifique a senha da sua conta LocaPlay e tente novamente.',
     password_required: 'Defina uma senha na sua conta antes de vincular.',
     rate_limited: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
@@ -98,6 +100,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   /** `/admin/psn-accounts/ID` ou `/owner/psn-accounts/ID`. */
   base: string; accountLabel: string; mode?: 'link' | 'revoke'; onClose: () => void; onChanged: () => void;
 }) {
+  const pathname = usePathname();
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [step, setStep] = useState<Step>(mode === 'revoke' ? 'revogar' : 'intro');
   const [notice, setNotice] = useState<Notice>();
   const [accepted, setAccepted] = useState(false);
@@ -122,8 +126,8 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
   useEffect(() => () => { setNpsso(''); setPassword(''); }, []);
 
   async function guarded(task: () => Promise<void>) {
-    setBusy(true); setError('');
-    try { await task(); } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); }
+    setBusy(true); setError(''); setMfaRequired(false);
+    try { await task(); } catch (e) { setError(friendlyError(e)); setMfaRequired(e instanceof ApiError && ['mfa_setup_required', 'mfa_required'].includes(e.code)); } finally { setBusy(false); }
   }
   const loadNotice = () => guarded(async () => {
     setNotice(await api<Notice>(`${base}/app-link/notice`));
@@ -179,7 +183,7 @@ export default function PsAppLinkWizard({ base, accountLabel, mode = 'link', onC
     <div className={styles.wiz} aria-busy={busy}>
       <Dots step={step} />
       <h3 ref={heading} tabIndex={-1} className={styles.h}>{title}</h3>
-      {error && <Alert kind="error" dismissible={false}>{error}</Alert>}
+      {error && <Alert kind="error" dismissible={false}><span>{error}{mfaRequired && <> <Link href={`/mfa?proximo=${encodeURIComponent(pathname)}`}>Configurar ou confirmar MFA e voltar ao vínculo</Link>. Ao voltar, abra o vínculo novamente; senha e código PlayStation não serão guardados.</>}</span></Alert>}
 
       {step === 'intro' && <>
         <p>Vamos guiar você, passo a passo, para conectar o PlayStation 5 à timedefora de forma simples e segura.</p>

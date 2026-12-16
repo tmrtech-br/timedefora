@@ -234,23 +234,23 @@ def revoke_others(p: Principal = Depends(current_user)):
 
 @router.post('/mfa/setup')
 def mfa_setup(p: Principal = Depends(current_user)):
-    if not p.is_staff:
-        raise forbidden('Autenticação em duas etapas reservada à equipe administrativa.')
+    if not p.is_staff and 'owner' not in p.roles:
+        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
     return auth.mfa_setup(p.user_id, p.username)
 
 
 @router.post('/mfa/confirm')
 def mfa_confirm(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff:
-        raise forbidden('Autenticação em duas etapas reservada à equipe administrativa.')
+    if not p.is_staff and 'owner' not in p.roles:
+        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
     return {'recovery_codes': auth.mfa_confirm(p.user_id, p.session_id, body.code),
             'message': 'Guarde os códigos de recuperação em local seguro. Eles não serão exibidos novamente.'}
 
 
 @router.post('/mfa/disable')
 def mfa_disable(body: CodeIn, p: Principal = Depends(current_user)):
-    if not p.is_staff:
-        raise forbidden('Autenticação em duas etapas reservada à equipe administrativa.')
+    if not p.is_staff and 'owner' not in p.roles:
+        raise forbidden('Autenticação em duas etapas disponível para proprietários e equipe administrativa.')
     auth.mfa_disable(p.user_id, p.session_id, body.code)
     return {'ok': True}
 

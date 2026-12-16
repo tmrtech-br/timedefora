@@ -186,7 +186,7 @@ def login(email: str, password: str, ip: str, ua: str) -> tuple[dict, str, bool]
                 join roles r on r.id=ra.role_id and r.code=any(%s)
                 where f.user_id=%s and f.confirmed_at is not null and f.disabled_at is null
                 limit 1
-            ''', (sorted(STAFF_ROLES), user['id'])).fetchone() is not None
+            ''', (sorted(STAFF_ROLES | {'owner'}), user['id'])).fetchone() is not None
             known = conn.execute('select 1 from auth_sessions where user_id=%s and ip=%s and created_at < %s limit 1',
                                  (user['id'], ip, n)).fetchone()
             if not known:
