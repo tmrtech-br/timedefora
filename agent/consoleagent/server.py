@@ -292,8 +292,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva o preparo pago; start_job responde ocupado
                 if not r.disconnect_if_idle():
                     return r  # preserva a sessao ativa; start_job recusa a troca
-            from .video_quality import for_console
-            quality = for_console(cfg, console_id, body)
+            from .video_quality import resolve_for_console
+            quality,quality_key,quality_source = resolve_for_console(cfg, console_id, body)
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
                                or quality.enabled and quality.mode == 'passthrough'),
@@ -315,6 +315,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             link.video_quality_experiment = quality
+            link.video_quality_config_key = quality_key
+            link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
             runtimes[console_id].operational_lease_valid = lease_guard.validator(console_id)
             if physical_id:
@@ -586,6 +588,12 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             r = rt(console_id, body, reuse_existing=bool(action == 'stream/stop'
                    and body.get('preparation_only') and body.get('reservation_id')))
         sid = str(body.get('session_id') or '')
+
+        if action in ('connect','console/prepare') and body.get('poll_only') is not True:
+            from .video_quality import log_experiment
+            log_experiment(console_id,getattr(r.link,'video_quality_experiment',None),
+                getattr(r.link,'video_quality_config_key',None),
+                getattr(r.link,'video_quality_config_source','none'))
 
         if action == 'health':
             return _health(cfg, r)
