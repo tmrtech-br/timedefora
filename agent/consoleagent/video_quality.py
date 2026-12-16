@@ -21,6 +21,9 @@ class QualityExperiment:
     stabilize_remb: bool = True
     max_kbps: int = 8000
     direct_floor_kbps: int = 4000
+    # #363 fase 2 (ambas desligadas por padrao; comportamento da fase 1 inalterado):
+    fast_start: bool = False   # rota direta saudavel: parte do teto e nao oscila com dips do REMB
+    stable_fps: bool = False   # nao cai para 30 FPS por dip curto de REMB em rota direta saudavel
 
     @classmethod
     def from_local(cls, raw):
@@ -29,7 +32,7 @@ class QualityExperiment:
         if not isinstance(raw, dict) or set(raw) - {f.name for f in fields(cls)}:
             raise ValueError('video_quality_experiment deve conter apenas opcoes conhecidas.')
         value = cls(**raw)
-        for key in ('enabled','spatial_aq','stabilize_remb'):
+        for key in ('enabled','spatial_aq','stabilize_remb','fast_start','stable_fps'):
             if type(getattr(value,key)) is not bool:
                 raise ValueError(f'video_quality_experiment.{key} deve ser booleano.')
         if value.mode not in ('encode','passthrough') or value.profile not in ('baseline','main','high'):
@@ -116,22 +119,38 @@ class DirectFloor:
 
     NACK/PLI/FIR suspendem o piso. Não supõe que TURN, silêncio RTCP ou RTT
     desconhecido representem rede saudável. Não interfere nos controles.
+
+    #363 ``fast=True``: o piso é o teto da sessão (``bitrate`` é ajustado após o
+    teto ser conhecido). Para iniciar sem a rampa lenta do REMB, aceita RR/RTT
+    ainda ausentes (ou RTT inválido) só durante ``grace`` segundos após criar;
+    depois exige evidência fresca. Histerese: após qualquer dano o piso só volta
+    depois de ``recover`` segundos limpos, evitando sobe/desce (e IDR) a cada dip.
     """
-    def __init__(self, bitrate, now=time.monotonic):
+    def __init__(self, bitrate, now=time.monotonic, *, fast=False, grace=10.0, recover=8.0):
         self.bitrate, self.now = bitrate, now
+        self.fast, self.grace, self.recover = fast, grace, recover
+        self.created = now()
         self.seen = self.damaged = -math.inf
         self.loss = None
 
     def report(self, loss):
         self.loss, self.seen = loss, self.now()
+        if self.fast and loss:
+            self.damaged = self.seen
 
     def damage(self):
         self.damaged = self.now()
 
     def value(self, route, rtt):
         now = self.now()
-        if (route == 'direto' and self.loss == 0 and now - self.seen <= 3
-                and now - self.damaged > 3 and rtt is not None
+        if route != 'direto' or now - self.damaged <= (self.recover if self.fast else 3):
+            return 0
+        if self.fast and now - self.created <= self.grace and self.loss is None:
+            # Largada: ainda sem RR. RTT ausente/negativo (primeira amostra) é desconhecido, não ruim.
+            if rtt is None or not math.isfinite(rtt) or rtt < 0 or rtt <= .020:
+                return self.bitrate
+            return 0
+        if (self.loss == 0 and now - self.seen <= 3 and rtt is not None
                 and math.isfinite(rtt) and 0 <= rtt <= .020):
             return self.bitrate
         return 0

@@ -15,8 +15,9 @@ LOW_FPS, HIGH_FPS = 30, 60
 class FpsController:
     def __init__(self, now=time.monotonic, *, down_bps=5_000_000, up_bps=7_500_000,
                  down_seconds=2.0, up_seconds=25.0, max_up_seconds=300.0,
-                 loss_fraction=8, dwell_seconds=10.0, remb_stale_seconds=10.0):
+                 loss_fraction=8, dwell_seconds=10.0, remb_stale_seconds=10.0, suppress_down=None):
         self._now = now
+        self._suppress_down = suppress_down          # #363: rota direta saudavel ignora dip de REMB
         self.down_bps, self.up_bps = down_bps, up_bps
         self.down_seconds, self.base_up_seconds = down_seconds, up_seconds
         self.up_seconds, self.max_up_seconds = up_seconds, max_up_seconds
@@ -39,7 +40,7 @@ class FpsController:
         self._remb.append((t, bps))
         while self._remb and t - self._remb[0][0] > max(self.up_seconds, self.max_up_seconds) + 1:
             self._remb.popleft()
-        if bps < self.down_bps:
+        if bps < self.down_bps and not self._dips_suppressed():
             if self._low_since is None:
                 self._low_since = t
         else:
@@ -49,6 +50,12 @@ class FpsController:
         elif self._good_since is None and not self._recent_loss(t):
             self._good_since = t
         return self.evaluate()
+
+    def _dips_suppressed(self):
+        try:
+            return bool(self._suppress_down and self._suppress_down())
+        except Exception:  # noqa: BLE001 - heuristica opcional nunca derruba a adaptacao
+            return False
 
     def on_loss(self, fraction_lost) -> int | None:
         t = self._now()

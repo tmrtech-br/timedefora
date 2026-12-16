@@ -795,7 +795,7 @@ class WebRtcHub:
         if quality_on:
             from .video_quality import DirectFloor, attach_direct_floor
             from .media_telemetry import ice_route
-            floor = DirectFloor(quality.direct_floor_kbps * 1000)
+            floor = DirectFloor(quality.direct_floor_kbps * 1000, fast=quality.fast_start)
             sender_ref = weakref.ref(video_sender)
             def floor_source():
                 sender = sender_ref()
@@ -829,6 +829,8 @@ class WebRtcHub:
                 raise WebRtcUnavailable('Teto de bitrate experimental invalido.') from None
             if not 500 <= max_kbps <= 20000:
                 raise WebRtcUnavailable('Teto de bitrate experimental fora do intervalo.')
+            if quality.fast_start:
+                floor.bitrate = max_kbps * 1000   # #363: rota direta saudavel parte do teto efetivo (painel x experimento)
         if ps5_h264 and not quality_on:
             try:
                 max_kbps = min(int(max_kbps), self.max_kbps)
@@ -929,7 +931,12 @@ class WebRtcHub:
         if (self.video_fps_adaptive_enabled and decoded.frame_rate == 60 and encoded is None
                 and not ps5_h264 and entry['video'] is decoded):
             from .fps_adapter import FpsController
-            attach_fps_adapter(video_sender, decoded, FpsController())
+            if quality_on and quality.stable_fps and floor_source is not None:
+                controller = FpsController(down_bps=3_500_000, down_seconds=8.0,
+                                           suppress_down=lambda: floor_source() > 0)
+            else:
+                controller = FpsController()
+            attach_fps_adapter(video_sender, decoded, controller)
             log.info('event=fps.adapt fps=30 motivo=inicio')
         await step('coletar rotas de rede (STUN)', pc.setLocalDescription(answer), 15)
         if performance is not None:
