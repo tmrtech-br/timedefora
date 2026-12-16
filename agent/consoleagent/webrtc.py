@@ -717,6 +717,8 @@ class WebRtcHub:
                             cause, family, ','.join(profiles[:16]) or 'nenhum',
                             'capacidade_ofertada' if mobile_capacity is not None else 'padrao_720p30')
                 quality, quality_on, quality_fallback = QualityExperiment(), False, True
+        if quality_on and quality.host_sampling is False:
+            log.info('quality_host_sampling aplicado=false')
         performance = None
         if self.performance_diagnostics_enabled or quality_on:
             from .perf_diagnostics import start_performance
@@ -739,7 +741,7 @@ class WebRtcHub:
             if quality_on and performance is None:
                 log.warning('quality_experiment_diagnostics indisponivel=true acao=conferir_permissoes_diretorio')
             if performance is not None:
-                if quality_on:
+                if quality_on and quality.host_sampling is not False:
                     from .video_quality import report_quality_host
                     entry['quality_host_task'] = asyncio.create_task(report_quality_host(performance))
                 controller = getattr(link, '_controller', None) or getattr(getattr(link, 'device', None), 'controller', None)

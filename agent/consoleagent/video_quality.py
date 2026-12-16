@@ -2,7 +2,7 @@
 
 Cada opção pode ser comparada isoladamente; ausência de enabled=true preserva o legado.
 """
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 import math
 import logging
 import re
@@ -24,6 +24,7 @@ class QualityExperiment:
     # #363 fase 2 (ambas desligadas por padrao; comportamento da fase 1 inalterado):
     fast_start: bool = False   # rota direta saudavel: parte do teto e nao oscila com dips do REMB
     stable_fps: bool = False   # nao cai para 30 FPS por dip curto de REMB em rota direta saudavel
+    host_sampling: bool = field(default=True, kw_only=True)  # opt-out da consulta periódica nvidia-smi
     mobile_capacity_fallback: bool = False  # F1.4: fallback por oferta; off preserva #470.
     fast_ramp: bool = False  # F2.1: uma subida inicial, somente com piso saudável no teto.
 
@@ -35,6 +36,9 @@ class QualityExperiment:
             return cls()
         if not isinstance(raw, dict) or set(raw) - {f.name for f in fields(cls)}:
             raise ValueError('video_quality_experiment deve conter apenas opcoes conhecidas.')
+        if 'host_sampling' in raw and type(raw['host_sampling']) is not bool:
+            logging.getLogger(__name__).warning('host_sampling')
+            raw = dict(raw, host_sampling=True)
         value = cls(**raw)
         for key in ('enabled','spatial_aq','stabilize_remb','fast_start','stable_fps','fast_ramp','mobile_capacity_fallback'):
             if type(getattr(value,key)) is not bool:
