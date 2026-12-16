@@ -9,6 +9,49 @@ from consoleagent.video_quality import resolve_console_flag
 from pyremoteplay.stream import RPStream
 
 
+@pytest.mark.parametrize('value,platform,is_test,reason', [
+    (2097152, 'PS5', True, 'is_test'),
+    (2097152, 'PS4', False, 'tipo'),
+    (1, 'PS5', False, 'valor_invalido'),
+    (2097152.0, 'PS5', False, 'valor_invalido'),
+])
+def test_positive_request_reports_skip_reason(caplog, value, platform, is_test, reason):
+    sock = Mock()
+    with caplog.at_level('INFO'):
+        make_stream(value, platform, is_test)._configure_socket(sock)
+    assert f'socket_rcvbuf ignorado motivo={reason}' in caplog.text
+    sock.setsockopt.assert_not_called()
+    sock.getsockopt.assert_not_called()
+
+
+@pytest.mark.parametrize('value', [0, None, -1, True, '2097152'])
+def test_no_positive_numeric_request_is_silent(caplog, value):
+    with caplog.at_level('INFO'):
+        make_stream(value)._configure_socket(Mock())
+    assert 'socket_rcvbuf' not in caplog.text
+
+
+@pytest.mark.parametrize('capable', [False, True])
+def test_receiver_configuration_reports_positive_request(caplog, capable):
+    from consoleagent.links import DirectLink
+    link = DirectLink()
+    link.socket_rcvbuf_bytes = 2097152
+    link.receiver = NS(socket_rcvbuf_bytes=0) if capable else NS()
+    with caplog.at_level('INFO'):
+        link._configure_receiver_socket()
+    assert f'socket_rcvbuf receiver pedido=2097152 capacidade={capable}' in caplog.text
+    assert getattr(link.receiver, 'socket_rcvbuf_bytes', None) == (2097152 if capable else None)
+
+
+def test_receiver_configuration_off_is_silent(caplog):
+    from consoleagent.links import DirectLink
+    link = DirectLink()
+    link.receiver = NS(socket_rcvbuf_bytes=0)
+    with caplog.at_level('INFO'):
+        link._configure_receiver_socket()
+    assert 'socket_rcvbuf' not in caplog.text
+
+
 @pytest.mark.parametrize('value,expected', [(0, 0), (262144, 262144), (8388608, 8388608),
     (2097152, 2097152), (262143, 0), (8388609, 0), (True, 0), ('2097152', 0), (2.0, 0)])
 def test_console_integer_flag(value, expected):

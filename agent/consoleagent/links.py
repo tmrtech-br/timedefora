@@ -686,8 +686,12 @@ class DirectLink:
 
     def _configure_receiver_socket(self):
         # Optional capability: absent/restricted receivers keep the legacy path.
-        if getattr(self.receiver, 'socket_rcvbuf_bytes', None) is not None:
-            self.receiver.socket_rcvbuf_bytes = getattr(self, 'socket_rcvbuf_bytes', 0)
+        requested = getattr(self, 'socket_rcvbuf_bytes', 0)
+        capable = getattr(self.receiver, 'socket_rcvbuf_bytes', None) is not None
+        if type(requested) in (int, float) and requested > 0:
+            log.info('socket_rcvbuf receiver pedido=%s capacidade=%s', requested, capable)
+        if capable:
+            self.receiver.socket_rcvbuf_bytes = requested
 
     @property
     def last_video_at(self) -> float:

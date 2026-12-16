@@ -229,6 +229,11 @@ class RPStream:
         requested = getattr(getattr(self._session, 'receiver', None), 'socket_rcvbuf_bytes', 0)
         if (self._is_test or self._session.type != TYPE_PS5 or type(requested) is not int
                 or not 262144 <= requested <= 8388608):
+            if type(requested) in (int, float) and requested > 0:
+                reason = ('is_test' if self._is_test else
+                          'tipo' if self._session.type != TYPE_PS5 else 'valor_invalido')
+                _LOGGER.info('socket_rcvbuf ignorado motivo=%s pedido=%s is_test=%s tipo=%s',
+                             reason, requested, self._is_test, self._session.type)
             return
         applied, effective = False, None
         try:
