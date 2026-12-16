@@ -108,3 +108,24 @@ Frontend repetido: lint, 7 features, 9 testes do espectador e build aprovados.
 Os três shards de integração e autoridade distribuída dependem do PostgreSQL
 efêmero do novo CI; CI verde ainda pendente. A revisão independente classificou a falha de performance
 anterior como não relacionada; nenhum teste foi relaxado ou desativado.
+
+
+## Revisão rodada 2 — snapshot histórico e CI
+
+A nova FK da 107 impedia o teste de reconstruir o snapshot 061 ao remover
+spectator_grants antes da tabela dependente. Correção restrita ao fixture
+rollback-only de `test_migration_preserves_existing_overlaps`: remover
+`public.turn_spectator_usage` antes de `public.spectator_grants`, sem CASCADE
+adicional, sem alterar a 107 nem as restrições de produção. O teste agora também
+confirma que o rollback restaura a tabela turn_spectator_usage.
+
+Busca por DROP TABLE e spectator_grants em backend/tests, backend/unit_tests,
+tests e migrations encontrou somente esse ponto de exclusão direta. O teste de
+autoridade distribuída recria seu schema inteiro com CASCADE e aplica migrations
+selecionadas até 106; não tem DROP TABLE de grants para ajustar. Nenhum outro
+fixture precisou ser alterado.
+
+Validação local de sintaxe e diff; sem PostgreSQL/psql/initdb/pg_ctl ou Docker
+disponíveis no host para executar integração real. Os blocos de integração serão
+executados pelo CI do novo head; não se declara CI verde antes do resultado.
+Nenhuma alteração de produção, migração aplicada, reinício, etiqueta ou merge.
