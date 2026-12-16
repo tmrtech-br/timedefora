@@ -147,3 +147,84 @@ def test_lab_transition_reason_logged_with_diagnostics_off(caplog):
     encoded.use_fallback('banda_persistente')
     assert encoded.fallback
     assert any('causa=banda_persistente duracao_modo_s=' in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize('target', ['invalid', ['invalid'], 42, True])
+def test_lab_enabled_rejects_non_dict_target_without_exception(target):
+    from fastapi.testclient import TestClient
+    from consoleagent.config import AgentConfig
+    from consoleagent.server import create_app
+    cfg = AgentConfig('unused', 'synthetic', 'synthetic', consoles={'uuid': {
+        'n8_passthrough_lab_enabled': True, 'video_quality_experiment': {'enabled': True}}})
+    with TestClient(create_app(cfg)) as client:
+        response = client.post('/v1/consoles/uuid/connect', json={
+            'method': 'remote_play_native', 'target': target},
+            headers={'Authorization': 'Bearer synthetic'})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize('mode', ['encode', 'passthrough'])
+def test_lab_on_mobile_capacity_keeps_safe_ceiling(monkeypatch, caplog, mode):
+    from consoleagent import perf_diagnostics, video_encoder as ve
+    from consoleagent.webrtc import WebRtcHub
+    from test_f14_mobile import offer_for
+    async def noop(*args):
+        pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    monkeypatch.setattr(perf_diagnostics, 'start_performance', lambda *a, **kw: None)
+    async def run():
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        hub = WebRtcHub(audio=False)
+        frame = av.VideoFrame(1280, 720, 'yuv420p')
+        link = NS(running=True, video_fps=30, video_max_width=1280, video_frame=lambda: frame,
+                  n8_passthrough_lab_enabled=True, video_quality_experiment=QualityExperiment(
+                      enabled=True, mode=mode, max_kbps=10000, mobile_capacity_fallback=True))
+        try:
+            sdp = await offer_for(peer, ('42e01f',))
+            with caplog.at_level('INFO'):
+                answer, _ = await hub.answer('offline', 'offline', dict(type='offer', sdp=sdp,
+                    device_family='ios', max_kbps=10000), link)
+            entry = hub.peers['offline']
+            codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+            sender = next(t.sender for t in entry['pc'].getTransceivers() if t.kind == 'video')
+            assert (await sender._next_encoded_frame(codec, entry['video'])).payloads
+            encoder = sender._RTCRtpSender__encoder.encoder
+            assert type(encoder) is ve.CapacityH264
+            assert encoder.max_bitrate == 6000000
+            assert not getattr(encoder, 'n8_passthrough_lab_enabled', False)
+            assert 'event=h264.mobile_capacity' in caplog.text
+        finally:
+            await hub.close('offline')
+            for entry in hub._closing.get('offline', ()):
+                await entry['closing_task']
+            await peer.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('trigger,cause', [('sps','perfil_nivel'), ('remb','banda_persistente'),
+                                         ('damage','dano'), ('timeout','prazo')])
+def test_lab_logging_preserves_safety_fallbacks(monkeypatch, caplog, trigger, cause):
+    from remoteplay.media import encoded_h264 as h264
+    from test_h264_repasse import track, bandwidth, PPS, IDR
+    caplog.set_level('INFO')
+    clock = [100.]
+    monkeypatch.setattr(h264, 'time', NS(monotonic=lambda: clock[0]))
+    buffer, encoded = track()
+    encoded.configure_tolerance(True)
+    encoded.n8_lab_logging = True
+    if trigger == 'sps':
+        assert buffer.push(b'\x00\x00\x01\x67\x64\x00\x1f' + PPS + IDR)
+    elif trigger in ('remb', 'damage'):
+        for step in range(4 if trigger == 'remb' else 1):
+            bandwidth(encoded, clock, 100. + step)
+        if trigger == 'damage':
+            encoded.report_damage('perda')
+    else:
+        async def sleep(_):
+            clock[0] += 2.01
+        monkeypatch.setattr(h264.asyncio, 'sleep', sleep)
+    with caplog.at_level('INFO'):
+        assert isinstance(asyncio.run(encoded.recv()), av.VideoFrame)
+    assert encoded.fallback
+    assert any(f'causa={cause} ' in r.message for r in caplog.records)

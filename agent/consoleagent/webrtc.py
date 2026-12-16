@@ -923,7 +923,7 @@ class WebRtcHub:
         max_kbps = offer.get('max_kbps', self.max_kbps)
         if quality_on:
             cap = quality.ceiling(decoded.frame_rate, 1920 if ps5_1080p else 1280)
-            if n8_lab:
+            if n8_lab and mobile_capacity is None:
                 cap = min(10000, quality.max_kbps)
             try:
                 # Um limite explícito do painel continua soberano. Nunca eleva

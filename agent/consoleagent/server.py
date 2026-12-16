@@ -309,7 +309,9 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva a sessao ativa; start_job recusa a troca
             quality,quality_key,quality_source = resolve_console_flag(
                 cfg, console_id, body, 'video_quality_experiment', with_source=True)
-            n8_lab = (kind == 'psn' and (body.get('target') or {}).get('platform_code') == 'PS5'
+            target = body.get('target')
+            target = target if isinstance(target, dict) else {}
+            n8_lab = (kind == 'psn' and target.get('platform_code') == 'PS5'
                       and quality.enabled and quality.profile == 'main'
                       and resolve_console_flag(cfg, console_id, body, 'n8_passthrough_lab_enabled'))
             if kind == 'psn':

@@ -28,6 +28,8 @@ A0 é o estado atual aceito: NVENC 1080p30, `video_quality_experiment.enabled=tr
 
 **A de laboratório** usa a mesma flag N8 de B para pedir a mesma fonte nominal de 10000 e o mesmo teto em ambas as resoluções. O único campo que varia dentro de cada par é `mode=encode` versus `mode=passthrough`. Comparar A0 diretamente com B confundiria pedido de fonte com encoder. A0 é referência/rollback, não uma das 12 rodadas balanceadas. Não afirmar ganho em relação ao A0 sem uma comparação adicional controlada.
 
+**A0 ≠ A-lab:** em 720p30 o A-lab também permite teto NVENC de 10000, inclusive quando B cai de passthrough para NVENC; A0 preserva o limite anterior de 6000 nesse tamanho. O teto continua limitado pelo painel, REMB e `session_ceiling`. Todas as comparações pareadas abaixo usam **A-lab**, nunca A0. O laboratório é exclusivo de Chrome desktop; com `mobile_capacity` ativo não se aplica o teto N8 e permanece a política segura existente de capacidade/qualidade.
+
 ## Configuração exata, somente para aplicação futura pelo owner/coordenador
 
 Depois de revisão independente, CI e instalação autorizada do PR pelo coordenador. **Não aplicar flags desconhecidas ao agente antigo nem iniciar testes antes da publicação confirmada.** Este documento não autoriza restart pelo executor.
@@ -148,6 +150,8 @@ Para a sessão real: trocar data/horários/rótulo, apontar `--logs` para pasta 
 Prova executada contra Q4096 de 16/12: 2 arquivos, 7 perf_summary, 6 video_metrics, sem JSON malformado; FPS enviado médio 29,667, recebido no agente 29,933, perda máxima 0%. Não há CSV browser nessa prova: freezes e latência permanecem null. Arquivo `prova-q4096.json`; isso prova execução do analisador, **não aceite de N8**.
 
 Validação local: 314 testes passaram (suítes card372, card379, card358, repasse, h264_main, PS5 native media/integration, 1080p, fps60 e análise N8). Reproduzido o bloqueio no `stream_options` extraído por AST do commit base e979621: pedido 1080p retorna very_high quando o cenário exige high. Nenhum teste acessou hardware ou sessão real. Avisos existentes: pytest-asyncio e testes de API; não foram desativados testes nem alterado gate.yml.
+
+Revisão R1–R4: 302 testes passaram nas suítes card372/card379/card364/card358/repasse/F1.4 mobile. Cobertura dedicada: N8 ligado com target não-dict (422 preservado), mobile_capacity nos modos encode/passthrough (teto 6000, sem extensão N8 no encoder), e quedas por SPS, REMB persistente, dano e prazo IDR com logging N8 ligado. São guardas defensivas: a validação pública já rejeitava target malformado e a negociação mobile já desligava quality_on; não foi simulada uma regressão inexistente nesses fluxos públicos.
 
 ## Dependências do owner/coordenador
 
