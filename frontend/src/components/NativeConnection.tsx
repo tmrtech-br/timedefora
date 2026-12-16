@@ -5,7 +5,7 @@ import switchStyles from '@/app/configuracoes/settings.module.css';
 import { Alert, Field, Modal } from '@/components/ui';
 import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
-import { nextCloudSelection, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
+import { nextCloudSelection, normalizeConsoleName, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -92,6 +92,9 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const options = result?.context === context ? result.options : [];
   const cloudOptions = cloudResult?.context === context ? cloudResult.options : [];
   const selectedCloudOption = cloudOptions.find((item) => item.option_id && item.option_id === cloudOptionId);
+  const selectedRemoteOption = options.find((item) => item.option_id && item.option_id === optionId);
+  const sameNameAsRemote = Boolean(selectedCloudOption && selectedRemoteOption
+    && normalizeConsoleName(selectedCloudOption.name) === normalizeConsoleName(selectedRemoteOption.name));
 
   /** Aplica a transição pura (`nextCloudSelection`) à seleção Cloud, à confirmação e aos indicadores locais. */
   function applyCloud(event: CloudSelectionEvent) {
@@ -252,9 +255,14 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           )}
           {cloudOptions.length > 0 && cloudAuto && selectedCloudOption && (
             <p role="status" className="small" style={{ margin: 0 }}>
-              Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
-              automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
-              {selectedCloudOption.previously_linked_on_hardware ? ' O vínculo anterior deste aparelho será restaurado automaticamente.' : ''}
+              {selectedCloudOption.previously_linked_on_hardware && !sameNameAsRemote ? (
+                <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — vínculo anterior deste aparelho; será restaurado
+                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.</>
+              ) : (
+                <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
+                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
+                {selectedCloudOption.previously_linked_on_hardware ? ' O vínculo anterior deste aparelho será restaurado automaticamente.' : ''}</>
+              )}
             </p>
           )}
           {cloudOptions.length > 0 && !cloudAuto && cloudManual && selectedCloudOption && (

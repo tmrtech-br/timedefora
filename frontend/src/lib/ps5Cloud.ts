@@ -182,8 +182,9 @@ export function unifiedCloudFields(params: {
 /**
  * Card #362: decide a seleção Cloud a partir do console Remote Play escolhido.
  * Escolher o console JÁ é a confirmação (não existe checkbox). Só há seleção automática quando o
- * usuário escolheu o console explicitamente e o console Cloud tem o MESMO nome (único, sem duplicidade).
- * Qualquer outra correspondência (aparelho anterior com nome diferente, opção única, console inferido)
+ * usuário escolheu o console explicitamente e (a) o console Cloud tem o MESMO nome (único, sem duplicidade) ou
+ * (b) o servidor reconhece o vínculo anterior do MESMO aparelho físico e conta (nome pode ter mudado).
+ * Qualquer outra correspondência (opção única, console inferido, aparelho diferente)
  * nunca é confirmada sozinha: o usuário usa "Usar outro console Cloud" e escolhe explicitamente.
  */
 export function resolveCloudAutoSelection(params: {
@@ -194,10 +195,15 @@ export function resolveCloudAutoSelection(params: {
   if (params.explicitRemoteChoice !== true) return null;
   const target = normalizeConsoleName(params.remoteName);
   if (!target) return null;
-  const sameName = params.options.filter((opt) => Boolean(opt.option_id) && !opt.duplicate_name
-    && normalizeConsoleName(opt.name) === target);
-  if (sameName.length !== 1) return null;
-  return { optionId: sameName[0].option_id as string, confirmed: true, auto: true };
+  const usable = params.options.filter((opt) => Boolean(opt.option_id) && !opt.duplicate_name);
+  const sameName = usable.filter((opt) => normalizeConsoleName(opt.name) === target);
+  if (sameName.length === 1) return { optionId: sameName[0].option_id as string, confirmed: true, auto: true };
+  if (sameName.length > 1) return null;
+  // Mesmo aparelho físico e mesma conta (reconhecido pelo servidor em `previously_linked_on_hardware`):
+  // restaura o vínculo anterior mesmo com o nome do console Cloud diferente (console renomeado).
+  const hardware = usable.filter((opt) => opt.previously_linked_on_hardware);
+  if (hardware.length === 1) return { optionId: hardware[0].option_id as string, confirmed: true, auto: true };
+  return null;
 }
 
 /** Estado da seleção Cloud no formulário unificado. `manual` = console Cloud escolhido na tela "Usar outro console Cloud". */

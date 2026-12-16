@@ -51,7 +51,7 @@ export default function Ps5CloudBinding({
   const sectionRef = useRef<HTMLElement | null>(null);
   const [discovery, setDiscovery] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
   const [optionId, setOptionId] = useState('');
-    const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
@@ -154,7 +154,7 @@ export default function Ps5CloudBinding({
       );
       setDiscovery(undefined);
       setOptionId('');
-        setOkMsg(
+      setOkMsg(
         scope === 'owner'
           ? 'Vínculo Cloud salvo para aprovação da equipe.'
           : 'Vínculo Cloud do PS5 salvo e ativo no agente.',
@@ -340,7 +340,7 @@ export default function Ps5CloudBinding({
                   disabled={disabled || saving}
                   onChange={(e) => {
                     setOptionId(e.target.value);
-                                  }}
+                  }}
                 >
                   <option value="">Selecione o PS5</option>
                   {options.map((opt, idx) => (

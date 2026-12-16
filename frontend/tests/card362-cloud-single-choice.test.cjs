@@ -158,10 +158,10 @@ for (const scope of ['admin', 'owner']) {
   });
 
   test(`card 362 (${scope}): sem correspondência -> botão abre tela própria (Cancelar/Usar este); nunca confirma console diferente sozinho`, async () => {
-    const t = setup({ scope, cloudOptions: [copt('PS5-481', 'cloud-481', { previously_linked_on_hardware: true })] });
+    const t = setup({ scope, cloudOptions: [copt('PS5-481', 'cloud-481')] });
     await t.query();
     let tree = t.chooseRemote('rp-1');
-    assert.equal(t.parent.cloud, '', 'PS5-481 (aparelho anterior, nome diferente) NÃO é pré-preenchido');
+    assert.equal(t.parent.cloud, '', 'console de outro aparelho com nome diferente NÃO é pré-preenchido');
     assert.equal(t.parent.confirmed, false);
     const card = t.cardOf(tree);
     assert.equal(findAll(card, (n) => n.type === 'select' || n.type === 'input').length, 0);
@@ -175,7 +175,6 @@ for (const scope of ['admin', 'owner']) {
     assert.equal(findAll(dialog, (n) => n.type === 'input').length, 0, 'sem checkbox');
     assert.equal(findAll(dialog, (n) => n.type === 'select').length, 1, 'UMA escolha');
     assert.deepEqual(findAll(dialog, (n) => n.type === 'button').map(walkText), ['Cancelar', 'Usar este']);
-    assert.match(walkText(dialog), /vínculo anterior deste aparelho/);
     // Cancelar não altera nada
     findAll(dialog, (n) => n.type === 'button' && walkText(n) === 'Cancelar')[0].props.onClick();
     tree = t.render();
@@ -217,6 +216,47 @@ for (const scope of ['admin', 'owner']) {
     assert.equal(t.cardOf(t.render()), undefined);
   });
 }
+
+for (const scope of ['admin', 'owner']) {
+  test(`card 362 (${scope}): mesmo aparelho físico + nome diferente restaura sozinho (só estado, sem diálogo/checkbox)`, async () => {
+    const t = setup({ scope, cloudOptions: [copt('PS5-481', 'cloud-481', { previously_linked_on_hardware: true }), copt('PS5 Outro', 'cloud-9')] });
+    await t.query();
+    let tree = t.chooseRemote('rp-1');
+    assert.equal(t.parent.cloud, 'cloud-481');
+    assert.equal(t.parent.confirmed, true);
+    const card = t.cardOf(tree);
+    assert.equal(t.interactive(card).length, 0);
+    assert.match(walkText(card), /PS5-481\s+— vínculo anterior deste aparelho; será restaurado\s+automaticamente ao salvar/);
+    assert.equal(t.dialogOf(tree), undefined);
+    assert.deepEqual({ ...cloud.unifiedCloudFields({ optionId: t.parent.cloud, confirmed: t.parent.confirmed }) },
+      { ps5_cloud_option_id: 'cloud-481', ps5_cloud_confirmed: true });
+    // trocar de console Remote Play sem correspondência (e não explícito) limpa; limpar seleção limpa
+    t.chooseRemote('');
+    assert.equal(t.parent.cloud, '');
+    assert.equal(t.parent.confirmed, false);
+  });
+
+  test(`card 362 (${scope}): aparelho diferente (sem flag do servidor) e nome diferente NÃO restaura`, async () => {
+    const t = setup({ scope, cloudOptions: [copt('PS5-481', 'cloud-481'), copt('PS5 Outro', 'cloud-9')] });
+    await t.query();
+    const tree = t.chooseRemote('rp-1');
+    assert.equal(t.parent.cloud, '');
+    assert.equal(t.parent.confirmed, false);
+    assert.deepEqual(findAll(t.cardOf(tree), (n) => n.type === 'button').map(walkText), ['Usar outro console Cloud']);
+  });
+}
+
+test('card 362: restauração por aparelho exige escolha explícita, opção única, utilizável e não duplicada; nome igual tem prioridade', () => {
+  const hw = (name, id, extra = {}) => copt(name, id, { previously_linked_on_hardware: true, ...extra });
+  const r = (name, options, explicit = true) => cloud.resolveCloudAutoSelection({ remoteName: name, explicitRemoteChoice: explicit, options });
+  assert.deepEqual({ ...r('PS5 Sala', [hw('PS5-481', 'a')]) }, { optionId: 'a', confirmed: true, auto: true });
+  assert.equal(r('PS5 Sala', [hw('PS5-481', 'a')], false), null, 'sem escolha explícita não restaura');
+  assert.equal(r('', [hw('PS5-481', 'a')]), null, 'sem nome do console escolhido não restaura');
+  assert.equal(r('PS5 Sala', [hw('PS5-481', null)]), null, 'opção inutilizável');
+  assert.equal(r('PS5 Sala', [hw('A', 'a', { duplicate_name: true })]), null);
+  assert.equal(r('PS5 Sala', [hw('A', 'a'), hw('B', 'b')]), null, 'ambíguo');
+  assert.deepEqual({ ...r('PS5 Sala', [hw('PS5-481', 'a'), copt('PS5 Sala', 'b')]) }, { optionId: 'b', confirmed: true, auto: true });
+});
 
 test('card 362: nenhum checkbox de confirmação Cloud nos componentes', () => {
   for (const f of ['NativeConnection.tsx', 'Ps5CloudBinding.tsx']) {
