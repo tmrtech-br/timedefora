@@ -45,6 +45,7 @@ class AgentConfig:
     video_max_width: int = 1280                # largura máxima enviada (menos = menos banda e CPU)
     video_max_kbps: int = 6000                 # teto da taxa de vídeo ao navegador (o navegador regula abaixo disso)
     video_diagnostics_enabled: bool = False   # MEL-0081: video only, independent of control trace
+    control_trace_seconds: int = 120  # F0b: 1..600 s, bounded buffer
     control_trace_enabled: bool = False       # F0.3: liga control_trace (numérico, 120 s, buffer limitado) sem variável de ambiente
     performance_diagnostics_enabled: bool = False
     performance_diagnostics_dir: str | None = None
@@ -128,6 +129,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
         raise ConfigError('remoteplay_fec_enabled deve ser booleano.')
     if type(cfg.video_diagnostics_enabled) is not bool:
         raise ConfigError('video_diagnostics_enabled deve ser booleano.')
+    if type(cfg.control_trace_seconds) is not int or not 1 <= cfg.control_trace_seconds <= 600:
+        raise ConfigError('control_trace_seconds deve ser inteiro entre 1 e 600.')
     if type(cfg.control_trace_enabled) is not bool:
         raise ConfigError('control_trace_enabled deve ser booleano.')
     if type(cfg.video_fps_adaptive_enabled) is not bool:

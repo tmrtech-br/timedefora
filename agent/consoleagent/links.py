@@ -229,11 +229,15 @@ class DirectPad:
         # reenvios de keepalive do mesmo estado vão para métrica própria.
         self.send_timing = InputTiming('console_send_interval')
         self.keepalive_timing = InputTiming('console_keepalive_interval')
+        self.idle_timing = InputTiming('console_idle_interval')
         self._c.on_state_sent = self._state_sent
 
     def _state_sent(self, now) -> None:
         keepalive = getattr(self._c, 'last_state_was_keepalive', False) is True
-        (self.keepalive_timing if keepalive else self.send_timing).interval(now)
+        if keepalive:
+            self.keepalive_timing.interval(now)
+        else:
+            self.send_timing.interval(now, idle=self.idle_timing)
 
     def apply(self, command: dict) -> None:
         self._check_player()
@@ -1327,8 +1331,8 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
 
         def handle_video_data(self, buf):
             self.video_access_units += 1
-            if diagnostics is not None:
-                diagnostics.received(len(buf))
+            if self.video_diagnostics is not None:
+                self.video_diagnostics.received(len(buf))
             # Decode is synchronous; serialize it with cut/reconfirmation so an
             # in-flight old decode cannot publish after output is reopened.
             with self._video_output_lock:
@@ -1341,32 +1345,32 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             # Only this receiver/handler instance is observed. Restore at close.
             try:
                 performance._replace(self, 'video_diagnostics', performance)
-                original = self.handle_video_data
-                def video_data(buf):
-                    performance.safe('received', len(buf))
-                    return original(buf)
-                performance._replace(self, 'handle_video_data', video_data)
-                performance._replace(self, 'decode_video_frame',
-                                     performance._timed_video_decode(self.decode_video_frame))
+                performance._replace(self, 'decode_video_frame', self._decode_with_diagnostics)
                 performance._attach_receiver()
             except Exception:
                 performance.count('erros_coletor_n')
 
-        if diagnostics is not None:
-            def decode_video_frame(self, buf):
-                start = time.perf_counter()
-                try:
-                    frame = super().decode_video_frame(buf)
+        def _decode_with_diagnostics(self, buf):
+            observer = self.video_diagnostics
+            start = time.perf_counter()
+            try:
+                frame = super().decode_video_frame(buf)
+                if observer is not None:
                     if frame is None:
-                        diagnostics.discard('decode')
-                    if frame is not None and getattr(frame, 'key_frame', False):
-                        diagnostics.source_keyframe(len(buf))
-                    return frame
-                except Exception:
-                    diagnostics.discard('decode')
-                    raise
-                finally:
-                    diagnostics.timing('decode', time.perf_counter() - start)
+                        observer.discard('decode')
+                    elif getattr(frame, 'key_frame', False):
+                        observer.source_keyframe(len(buf))
+                return frame
+            except Exception:
+                if observer is not None:
+                    observer.discard('decode')
+                raise
+            finally:
+                if observer is not None:
+                    observer.timing('decode', time.perf_counter() - start)
+
+        if diagnostics is not None:
+            decode_video_frame = _decode_with_diagnostics
 
         def video_loss(self):
             if on_video_loss is not None:
@@ -1377,9 +1381,9 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                 self.encoded.discontinuity()
 
         def handle_video(self, frame):
-            if diagnostics is not None:
-                diagnostics.produced((self, self.video_frames + 1))
-                diagnostics.format(getattr(self, 'video_decoder', None), frame)
+            if self.video_diagnostics is not None:
+                self.video_diagnostics.produced((self, self.video_frames + 1))
+                self.video_diagnostics.format(getattr(self, 'video_decoder', None), frame)
             with self._video_output_lock:
                 self.diagnostic_video = frame
                 self.latest_video = None if self._video_output_blocked else frame

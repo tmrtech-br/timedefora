@@ -58,6 +58,29 @@ class QualityExperiment:
         return min(6000, self.max_kbps)
 
 
+def console_config_candidates(console_id, body):
+    target = body.get('target') or {}
+    settings = body.get('settings') or {}
+    candidates = [('console_id',console_id,None)]
+    for field in ('console_identifier','console_name'):
+        candidates.extend((field,source.get(field),source.get('console_name_unique'))
+                          for source in (target,settings,body))
+    return candidates
+
+
+def resolve_console_flag(cfg, console_id, body, option):
+    """Local boolean: UUID, transport identifier, then confirmed unique name."""
+    for source, value, unique in console_config_candidates(console_id, body):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        local = cfg.consoles.get(value.strip())
+        if isinstance(local, dict) and option in local:
+            if source == 'console_name' and unique is not True:
+                return False
+            return local[option] is True
+    return False
+
+
 def resolve_for_console(cfg, console_id, body):
     """Prioridade: UUID da URL, identificador de transporte, nome cadastrado.
 
@@ -65,12 +88,7 @@ def resolve_for_console(cfg, console_id, body):
     sem a chave experimental não ocultam uma configuração por nome/UUID.
     Nome é metadado backend→agente; nunca vem da oferta WebRTC do jogador.
     """
-    target = body.get('target') or {}
-    settings = body.get('settings') or {}
-    candidates = [('console_id',console_id,None)]
-    for field in ('console_identifier','console_name'):
-        candidates.extend((field,source.get(field),source.get('console_name_unique'))
-                          for source in (target,settings,body))
+    candidates = console_config_candidates(console_id, body)
     first_match = None
     for source,value,unique in candidates:
         if value is None or not isinstance(value,str) or not value.strip():

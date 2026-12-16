@@ -125,7 +125,7 @@ def test_source_per_second_sizes_and_resolution_changes():
 
 def test_launch_spec_logs_requested_bitrate(caplog):
     from pyremoteplay import stream_packets
-    with caplog.at_level(logging.INFO, logger='pyremoteplay.stream_packets'):
+    with caplog.at_level(logging.INFO, logger='consoleagent.ps5_request'):
         try:
             stream_packets.get_launch_spec(b'\0' * 16, 'PS5', '720p', 'high', 'default', 'h264', False, 20, 1454)
         except Exception:
@@ -165,7 +165,7 @@ def test_direct_pad_splits_keepalive_from_real_rate():
     pad = DirectPad(controller)
     for i, keep in enumerate((False, True, False, True)):
         controller.last_state_was_keepalive = keep
-        controller.on_state_sent(float(i))
+        controller.on_state_sent(i * .01)
     assert len(pad.send_timing.samples) == 1 and len(pad.keepalive_timing.samples) == 1
     assert pad.keepalive_timing.metric == 'console_keepalive_interval'
 

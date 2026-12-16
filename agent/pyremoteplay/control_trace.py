@@ -11,7 +11,8 @@ from pathlib import Path
 
 RECORD = struct.Struct("!QBQHffffB")
 MAX_BYTES = 8 * 1024 * 1024
-MAX_SECONDS = 120
+MAX_SECONDS = 600
+DEFAULT_SECONDS = 120
 AXES = ("left_x", "left_y", "right_x", "right_y")
 
 
@@ -27,7 +28,7 @@ class TracedFeedback(bytes):
 
 
 class ControlTrace:
-    def __init__(self, *, seconds=MAX_SECONDS, max_bytes=MAX_BYTES, clock=time.monotonic_ns):
+    def __init__(self, *, seconds=DEFAULT_SECONDS, max_bytes=MAX_BYTES, clock=time.monotonic_ns):
         if not 0 < seconds <= MAX_SECONDS or not 4 * RECORD.size <= max_bytes <= MAX_BYTES:
             raise ValueError("Invalid control trace limits")
         self.clock = clock
@@ -48,8 +49,8 @@ class ControlTrace:
         if os.environ.get("CONTROL_TRACE_ENABLED", "false").lower() != "true":
             return None
         try:
-            return cls()
-        except MemoryError:
+            return cls(seconds=int(os.environ.get("CONTROL_TRACE_SECONDS", DEFAULT_SECONDS)))
+        except (MemoryError, ValueError, OverflowError):
             return None  # Optional evidence must not prevent a session.
 
     def _record(self, producer, stage, browser, feedback, axes, validity):

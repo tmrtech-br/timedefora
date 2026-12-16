@@ -751,6 +751,9 @@ class WebRtcHub:
             control_options = {'performance': performance} if performance is not None else {}
             if getattr(link, 'controls_robust_enabled', False) is True:
                 control_options['robust_controls'] = True
+            if getattr(link, '_controls_robust_logged_session', None) != session_id:
+                log.info('controls_robust aplicado=%s', 'true' if control_options.get('robust_controls') else 'false')
+                link._controls_robust_logged_session = session_id
             entry['control'] = ControlChannel(on_input, control_trace=trace, **control_options).start()
             @pc.on('datachannel')
             def _datachannel(channel):

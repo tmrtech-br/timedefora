@@ -13,7 +13,7 @@ class InputTiming:
 
     def __init__(self, metric, *, capacity=8192):
         if metric not in ('receive_interval', 'input_lock_wait', 'console_send_interval',
-                          'console_keepalive_interval'):
+                          'console_keepalive_interval', 'console_idle_interval'):
             raise ValueError('Métrica de controle desconhecida')
         self.metric = metric
         self.samples = deque(maxlen=capacity)
@@ -48,10 +48,17 @@ class InputTiming:
             summary = self._add(max(0.0, milliseconds), now)
         self._report(summary)
 
-    def interval(self, now):
+    def interval(self, now, *, idle=None, idle_seconds=0.1):
+        idle_ms = None
         with self._lock:
             summary = None
             if self._previous is not None:
-                summary = self._add(max(0.0, (now - self._previous) * 1000), now)
+                elapsed = max(0.0, now - self._previous)
+                if idle is not None and elapsed > idle_seconds:
+                    idle_ms = elapsed * 1000
+                else:
+                    summary = self._add(elapsed * 1000, now)
             self._previous = now
+        if idle_ms is not None:
+            idle.observe(idle_ms, now=now)
         self._report(summary)
