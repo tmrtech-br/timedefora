@@ -238,7 +238,27 @@ class QualityNVENC(HardwareH264):
         self._rate_changed_at = -float('inf')
         self.rate_reconfigurations = 0
         self.rate_session = None
+        self.ceiling_origin = 'experimento'   # quem fixou o teto da sessao: painel | experimento (webrtc.py ajusta)
+        self._ceiling_state = None
         self.target_bitrate = 2_500_000
+
+    def _log_ceiling(self, fps_cap):
+        """#363: loga teto efetivo e quem prende o alvo (painel/experimento/ceiling()/remb/piso).
+        So numeros e rotulos; sem dados pessoais. Loga na 1a vez e a cada mudanca de origem/teto."""
+        raw = SessionBitrate.target_bitrate.fget(self)
+        floor = self.floor_source() if self.floor_source is not None else 0
+        cap_origin = 'ceiling()' if fps_cap < self.session_ceiling else self.ceiling_origin
+        if floor > raw and floor >= self.max_bitrate:
+            origin = 'piso'
+        elif raw < self.max_bitrate:
+            origin = 'remb'
+        else:
+            origin = cap_origin
+        state = (origin, self.max_bitrate, cap_origin)
+        if state != self._ceiling_state:
+            self._ceiling_state = state
+            log.info('quality_experiment_teto sessao_opaca=%s teto_bps=%s origem=%s origem_teto=%s alvo_bps=%s remb_bps=%s piso_bps=%s',
+                     self.rate_session, self.max_bitrate, origin, cap_origin, self.target_bitrate, raw, floor)
 
     @property
     def target_bitrate(self):
@@ -283,15 +303,22 @@ class QualityNVENC(HardwareH264):
         return c
 
     def _encode_frame(self, frame, force_keyframe):
-        self.max_bitrate = min(self.session_ceiling,
-            self.experiment.ceiling(self._frame_rate(), frame.width) * 1000)
+        fps_cap = self.experiment.ceiling(self._frame_rate(), frame.width) * 1000
+        self.max_bitrate = min(self.session_ceiling, fps_cap)
+        self._log_ceiling(fps_cap)
         if self.hardware is not None and self.codec is not None and self.experiment.stabilize_remb:
             target, current = self.target_bitrate, self.codec.bit_rate
             # FFmpeg/NVENC força IDR ao reconfigurar a taxa (medido na bancada).
             # Não basta evitar reset(). Histerese de 20% + janela mínima de 10 s;
             # queda forte continua imediata para proteger rede móvel/congestionada.
-            if (current > self.max_bitrate or target < current / 2 or
-                    abs(target-current) >= current * .20 and time.monotonic()-self._rate_changed_at >= 10):
+            now = time.monotonic()
+            # #363 fast_start: sem piso (dano/RTT subindo/sem evidencia) uma queda parcial
+            # (>=20%) nao espera 10 s; so um intervalo curto contra churn de IDR.
+            fast_down = (self.experiment.fast_start and target <= current * .8
+                         and self.floor_source is not None and self.floor_source() == 0
+                         and now - self._rate_changed_at >= 2)
+            if (current > self.max_bitrate or target < current / 2 or fast_down or
+                    abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10):
                 self.codec.bit_rate = target
                 self._rate_changed_at = time.monotonic()
                 self.rate_reconfigurations += 1

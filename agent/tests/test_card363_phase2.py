@@ -28,19 +28,34 @@ def _floor(clock, **kw):
     return DirectFloor(8_000_000, lambda: clock[0], **kw)
 
 
-def test_fast_floor_starts_at_ceiling_without_rr_then_requires_evidence():
+def test_fast_floor_requires_evidence_never_assumes_route_is_healthy():
     clock = [100.]
     f = _floor(clock, fast=True)
-    assert f.value('direto', None) == 8_000_000      # largura: sem RR/RTT ainda
-    assert f.value('direto', -0.004) == 8_000_000    # primeira amostra de RTT invalida
-    assert f.value('relay', .003) == 0 and f.value(None, .003) == 0
-    clock[0] += 11                                   # fim da graca, sem evidencia
-    assert f.value('direto', .003) == 0
+    assert f.value('direto', None) == 0              # sem RR/RTT: nao assume saude (nem na largada)
+    assert f.value('direto', .003) == 0              # RTT sem RR
     f.report(0)
+    assert f.value('direto', None) == 0 and f.value('direto', -0.004) == 0   # RR sem RTT valido
     assert f.value('direto', .003) == 8_000_000
-    assert f.value('direto', .050) == 0 and f.value('direto', None) == 0
+    assert f.value('direto', .050) == 0              # RTT acima de 20 ms
+    assert f.value('relay', .003) == 0 and f.value(None, .003) == 0
     clock[0] += 4                                    # RR velho
     assert f.value('direto', .003) == 0
+
+
+def test_fast_floor_drops_when_rtt_rises_without_loss_and_recovers_after_hysteresis():
+    clock = [100.]
+    f = _floor(clock, fast=True)
+    f.report(0)
+    assert f.value('direto', .003) == 8_000_000
+    clock[0] += 1
+    f.report(0)
+    assert f.value('direto', .016) == 0              # +13 ms sobre o minimo: fila crescendo, sem perda
+    clock[0] += 5
+    f.report(0)
+    assert f.value('direto', .004) == 0              # dentro da janela de recuperacao
+    clock[0] += 4
+    f.report(0)
+    assert f.value('direto', .004) == 8_000_000
 
 
 def test_fast_floor_hysteresis_after_damage():
@@ -97,30 +112,99 @@ def test_rate_does_not_churn_on_remb_dip_when_floor_at_ceiling(monkeypatch):
     assert e.codec.bit_rate == 3_000_000
 
 
-def test_fps_dip_suppressed_only_on_healthy_direct_route():
+def test_stable_fps_relaxes_thresholds_only_on_healthy_route():
     clock = [0.]
     healthy = [True]
-    c = FpsController(lambda: clock[0], suppress_down=lambda: healthy[0], down_bps=3_500_000, down_seconds=8.0)
+    c = FpsController(lambda: clock[0], healthy=lambda: healthy[0])
     c.fps = 60
-    for _ in range(20):
+    for _ in range(20):                              # REMB 4 Mbps: <5 Mbps legado, >3,5 Mbps relaxado
         clock[0] += 1
-        assert c.on_remb(1_400_000) is None
+        assert c.on_remb(4_000_000) is None
     assert c.fps == 60
-    healthy[0] = False
+    for _ in range(7):                               # 3 Mbps por <8 s: ainda segura
+        clock[0] += 1
+        assert c.on_remb(3_000_000) is None
+    clock[0] += 2
+    assert c.on_remb(3_000_000) == 30                # >= 8 s abaixo de 3,5 Mbps
+    # sem evidencia de saude: limiares originais (2 s abaixo de 5 Mbps)
+    c2 = FpsController(lambda: clock[0], healthy=lambda: False)
+    c2.fps = 60
+    c2.on_remb(4_000_000)
+    clock[0] += 3
+    assert c2.on_remb(4_000_000) == 30
+    # perda de saude no meio: volta aos limiares originais
+    c3 = FpsController(lambda: clock[0], healthy=lambda: healthy[0])
+    c3.fps = 60
+    healthy[0] = True
+    c3.on_remb(4_000_000)
     clock[0] += 1
-    c.on_remb(1_400_000)
-    clock[0] += 9
-    assert c.on_remb(1_400_000) == 30
+    healthy[0] = False
+    clock[0] += 2
+    assert c3.on_remb(4_000_000) == 30
     legacy = FpsController(lambda: clock[0])
     legacy.fps = 60
     legacy.on_remb(1_000_000)
     clock[0] += 3
     assert legacy.on_remb(1_000_000) == 30           # padrao inalterado
-    broken = FpsController(lambda: clock[0], suppress_down=lambda: 1 / 0)
+    broken = FpsController(lambda: clock[0], healthy=lambda: 1 / 0)
     broken.fps = 60
     broken.on_remb(1_000_000)
     clock[0] += 3
     assert broken.on_remb(1_000_000) == 30           # heuristica quebrada nunca bloqueia a queda
+
+
+def test_partial_remb_drop_reacts_early_without_floor_only_with_fast_start(monkeypatch):
+    now = [100.]
+    monkeypatch.setattr(ve.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(ve.PresetH264, '_encode_frame', lambda *a: iter([]))
+    floor = [8_000_000]
+    def build(fast):
+        e = ve.QualityNVENC(8000, QualityExperiment(enabled=True, fast_start=fast, max_kbps=10000),
+                            main_codec(), floor_source=lambda: floor[0])
+        e.codec = NS(width=1920, height=1080, framerate=Fraction(30), bit_rate=8_000_000)
+        e._rate_changed_at = now[0]
+        return e
+    fast, legacy = build(True), build(False)
+    floor[0] = 0                                     # dano/RTT subindo: piso caiu
+    now[0] += 3
+    for e in (fast, legacy):
+        e.target_bitrate = 5_500_000                 # queda de 31% (20-50%)
+        list(e._encode_frame(NS(width=1920), False))
+    assert fast.codec.bit_rate == 5_500_000          # reage em 3 s, sem esperar 10 s
+    assert legacy.codec.bit_rate == 8_000_000        # legado inalterado
+    fast.target_bitrate = 4_000_000
+    now[0] += 1
+    list(fast._encode_frame(NS(width=1920), False))
+    assert fast.codec.bit_rate == 5_500_000          # intervalo minimo anti-churn de IDR (2 s)
+    floor[0] = 8_000_000                             # com piso ativo nao dispara
+    fast.target_bitrate = 4_000_000
+    now[0] += 3
+    list(fast._encode_frame(NS(width=1920), False))
+    assert fast.codec.bit_rate == 5_500_000 and fast.rate_reconfigurations == 1
+
+
+def test_effective_ceiling_and_origin_are_logged(monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(ve.PresetH264, '_encode_frame', lambda *a: iter([]))
+    e = ve.QualityNVENC(8000, QualityExperiment(enabled=True, max_kbps=10000), main_codec())
+    e.codec = NS(width=1280, height=720, framerate=Fraction(30), bit_rate=2_500_000)
+    e.rate_session = 'opaca1'
+    e.ceiling_origin = 'painel'
+    e.target_bitrate = 4_000_000
+    list(e._encode_frame(NS(width=1280), False))     # 720p30: ceiling() = 6000 < painel 8000
+    list(e._encode_frame(NS(width=1280), False))     # sem mudanca: nao repete
+    e.target_bitrate = 20_000_000
+    list(e._encode_frame(NS(width=1280), False))
+    e.frame_rate_source = lambda: 60
+    e.target_bitrate = 20_000_000
+    list(e._encode_frame(NS(width=1280), False))     # 60 fps: teto = painel
+    lines = [r.getMessage() for r in caplog.records if 'quality_experiment_teto ' in r.getMessage()]
+    assert len(lines) in (3, 4)
+    assert 'origem=remb' in lines[0] and 'teto_bps=6000000' in lines[0] and 'origem_teto=ceiling()' in lines[0]
+    assert 'origem=ceiling()' in lines[1] and 'alvo_bps=6000000' in lines[1]
+    assert 'origem_teto=painel' in lines[-1] and 'teto_bps=8000000' in lines[-1]
+    assert 'opaca1' in lines[0]
 
 
 def _hub_encoder(monkeypatch, *, agent_kbps, panel_kbps, experiment, route=None):
@@ -182,12 +266,22 @@ def test_effective_ceiling_is_min_panel_experiment_not_agent(monkeypatch, agent_
     assert out['encoder'].session_ceiling == expected
 
 
-def test_hub_fast_start_floor_is_effective_ceiling_only_on_direct_route(monkeypatch):
+def test_hub_fast_start_never_assumes_floor_without_evidence(monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
     q = QualityExperiment(enabled=True, source_resolution='1080p', fast_start=True)
-    out = _hub_encoder(monkeypatch, agent_kbps=6000, panel_kbps=8000, experiment=q, route='direto')
-    assert out['floor'] == 8_000_000                  # grace: sem RR/RTT ainda
-    off = _hub_encoder(monkeypatch, agent_kbps=6000, panel_kbps=8000,
-                       experiment=QualityExperiment(enabled=True, source_resolution='1080p'), route='direto')
-    assert off['floor'] == 0                          # flag desligada: piso legado exige RR
+    out = _hub_encoder(monkeypatch, agent_kbps=6000, panel_kbps=7000, experiment=q, route='direto')
+    assert out['floor'] == 0                          # rota direta, mas sem RR/RTT: sem piso
+    assert any('quality_experiment_teto_sessao teto_kbps=7000 origem=painel' in r.getMessage()
+               for r in caplog.records)
     relay = _hub_encoder(monkeypatch, agent_kbps=6000, panel_kbps=8000, experiment=q, route='relay')
     assert relay['floor'] == 0
+
+
+def test_hub_logs_ceiling_origin_experiment_when_no_panel_limit(monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    q = QualityExperiment(enabled=True, source_resolution='1080p')
+    _hub_encoder(monkeypatch, agent_kbps=6000, panel_kbps=None, experiment=q)
+    assert any('quality_experiment_teto_sessao teto_kbps=8000 origem=experimento painel_kbps=ausente' in r.getMessage()
+               for r in caplog.records)

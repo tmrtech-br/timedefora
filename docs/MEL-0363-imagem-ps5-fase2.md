@@ -7,8 +7,13 @@ Com as flags desligadas o comportamento e identico ao da fase 1 (#358). Area sen
 
 | Opcao | Efeito |
 |---|---|
-| `fast_start` | Em rota ICE **direta** saudavel o piso do alvo e o teto efetivo da sessao (`min(painel, experimento)`). O encoder abre ja no teto, sem a rampa lenta do REMB. Largada: aceita RR/RTT ainda ausentes por 10 s; depois exige RR sem perda, fresco (<=3 s) e RTT <= 20 ms. Perda, NACK, PLI ou FIR derrubam o piso e ele so volta apos 8 s limpos (histerese). TURN/relay nunca recebe o piso. |
-| `stable_fps` | O `FpsController` (60 -> 30) so cai por REMB baixo se ele durar 8 s abaixo de 3,5 Mbps (padrao: 2 s abaixo de 5 Mbps) e ignora dips de REMB enquanto a rota direta estiver saudavel. Perda de pacotes continua derrubando para 30. Requer `video_fps_adaptive_enabled`. |
+| `fast_start` | O piso do alvo passa a ser o teto efetivo `min(painel, experimento)` **somente com evidencia**: rota ICE `direto` (so tipo de candidato, nao prova LAN) **e** RR recebido sem perda (<=3 s) **e** RTT valido <= 20 ms. Sem amostra nao ha piso (nem na largada; o REMB conduz ate o 1o RR). RTT que sobe >10 ms acima do minimo da sessao (fila sem perda), perda, NACK, PLI ou FIR derrubam o piso, que so volta apos 8 s limpos. Sem piso, queda parcial >=20% do alvo reconfigura apos >=2 s (em vez de 10 s). TURN/relay nunca recebe piso. |
+| `stable_fps` | O `FpsController` (60 -> 30) usa limiares relaxados (8 s abaixo de 3,5 Mbps) **somente enquanto ha evidencia de rota saudavel** (piso ativo); sem ela, ou se a checagem falhar, valem os limiares originais (2 s abaixo de 5 Mbps). Perda continua derrubando para 30. Requer `video_fps_adaptive_enabled`. |
+
+## Log do teto efetivo
+
+- Na conexao: `quality_experiment_teto_sessao teto_kbps= origem=(painel|experimento|ceiling()) painel_kbps= experimento_kbps= ceiling_kbps= agente_video_max_kbps= largura= fps=`.
+- Por mudanca: `quality_experiment_teto sessao_opaca= teto_bps= origem=(painel|experimento|ceiling()|remb|piso) origem_teto= alvo_bps= remb_bps= piso_bps=` (so quando origem/teto mudam; sem dados pessoais).
 
 ## Achados (logs de 15/12, `agent-tecnico.log`)
 
@@ -34,3 +39,12 @@ NVENC real, cena sintetica, GTX 1650 compartilhada com o host (recusa rodar se G
 | 720p60 @6 Mbps | 5 | 60,0 (todas) | 6,3 | 2,9 / 5,0 / 7,0 | 21% | 67% | 1337 MiB |
 
 5 sessoes cabem no NVENC (pico ~70%) e no orcamento de quadro (p99 < 33 ms no 1080p30); no 720p60 56 de ~3000 quadros atrasaram >1 quadro (relogio do bench/Windows, p99 7 ms). Limite: so encode — nao inclui captura/decodificacao do PS5 nem CPU de 5 sessoes reais (o `perf_summary` mostrou 83% de um nucleo so para 1 sessao 1080p). Nao e prova de 5 jogadores reais.
+
+## Precisa de validacao em sessao real (com ok do owner)
+
+1. Ler `quality_experiment_teto_sessao`/`quality_experiment_teto` na sessao 1080p30 e confirmar quem prende o alvo (painel no ar, `ceiling()` com largura < 1920 ou REMB).
+2. 1080p30 com `fast_start`: freezes, `quality_experiment_rate`/IDRs (esperado ~0 em dips), jitter buffer e mouse "preso" (`performance_csv_control_internal`); lembrar que sem piso a largada segue o REMB (~ate 20 s) ate o 1o RR/RTT valido.
+3. Congestionamento induzido (limite de banda, perda e latencia na rota direta) com `fast_start`: tempo ate o bitrate real cair e ausencia de stall (queda sem piso reage em >=2 s; RTT +10 ms derruba o piso).
+4. Rota direta nao-LAN (5G/srflx) e TURN: sem piso em TURN; em 5G o piso depende de RTT <= 20 ms.
+5. 720p60 com `stable_fps`: 0 quedas para 30 em dips de REMB com rede boa; queda efetiva sob perda real; limiares originais fora de rota saudavel.
+6. Multi-sessao (2-5) com CPU do host (`remoteplay-loop` ja ~83% de um nucleo em 1 sessao 1080p) e uplink total na largada simultanea (ate 5 x 8 Mbps).

@@ -812,6 +812,7 @@ class WebRtcHub:
                                   quality_experiment=quality, floor_source=floor_source)
             if quality_on:
                 encoder.rate_session = getattr(performance, 'session', None)
+                encoder.ceiling_origin = ceiling_origin
             if resource_lease is not None:
                 from .resource_budget import BudgetedEncoder
                 encoder = BudgetedEncoder(encoder, resource_lease)
@@ -829,6 +830,16 @@ class WebRtcHub:
                 raise WebRtcUnavailable('Teto de bitrate experimental invalido.') from None
             if not 500 <= max_kbps <= 20000:
                 raise WebRtcUnavailable('Teto de bitrate experimental fora do intervalo.')
+            ceiling_fps = decoded.frame_rate
+            ceiling_width = 1920 if ps5_1080p else 1280
+            wide = ceiling_fps > 30 or ceiling_width >= 1920
+            ceiling_origin = 'ceiling()' if (not wide and cap < quality.max_kbps) else 'experimento'
+            if 'max_kbps' in offer and int(offer['max_kbps']) < cap:
+                ceiling_origin = 'painel'
+            log.info('quality_experiment_teto_sessao teto_kbps=%s origem=%s painel_kbps=%s experimento_kbps=%s '
+                     'ceiling_kbps=%s agente_video_max_kbps=%s largura=%s fps=%s',
+                     max_kbps, ceiling_origin, offer.get('max_kbps', 'ausente'), quality.max_kbps, cap,
+                     self.max_kbps, ceiling_width, ceiling_fps)
             if quality.fast_start:
                 floor.bitrate = max_kbps * 1000   # #363: rota direta saudavel parte do teto efetivo (painel x experimento)
         if ps5_h264 and not quality_on:
@@ -932,8 +943,8 @@ class WebRtcHub:
                 and not ps5_h264 and entry['video'] is decoded):
             from .fps_adapter import FpsController
             if quality_on and quality.stable_fps and floor_source is not None:
-                controller = FpsController(down_bps=3_500_000, down_seconds=8.0,
-                                           suppress_down=lambda: floor_source() > 0)
+                # Limiares relaxados (3,5 Mbps/8 s) somente com evidencia de rota saudavel.
+                controller = FpsController(healthy=lambda: floor_source() > 0)
             else:
                 controller = FpsController()
             attach_fps_adapter(video_sender, decoded, controller)

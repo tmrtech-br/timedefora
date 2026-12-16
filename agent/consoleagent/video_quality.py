@@ -121,17 +121,19 @@ class DirectFloor:
     desconhecido representem rede saudável. Não interfere nos controles.
 
     #363 ``fast=True``: o piso é o teto da sessão (``bitrate`` é ajustado após o
-    teto ser conhecido). Para iniciar sem a rampa lenta do REMB, aceita RR/RTT
-    ainda ausentes (ou RTT inválido) só durante ``grace`` segundos após criar;
-    depois exige evidência fresca. Histerese: após qualquer dano o piso só volta
-    depois de ``recover`` segundos limpos, evitando sobe/desce (e IDR) a cada dip.
+    teto ser conhecido). "Direto" é só o tipo de candidato ICE (não prova LAN),
+    então NUNCA se assume saúde: sem RR e RTT válidos recebidos não há piso (o
+    REMB conduz a largada). Além do limite de 20 ms, um RTT que sobe mais de
+    ``rtt_rise`` acima do mínimo observado na sessão (fila crescendo, ainda sem
+    perda) derruba o piso. Histerese: após dano o piso só volta depois de
+    ``recover`` segundos limpos, evitando sobe/desce (e IDR) a cada dip.
     """
-    def __init__(self, bitrate, now=time.monotonic, *, fast=False, grace=10.0, recover=8.0):
+    def __init__(self, bitrate, now=time.monotonic, *, fast=False, recover=8.0, rtt_rise=.010):
         self.bitrate, self.now = bitrate, now
-        self.fast, self.grace, self.recover = fast, grace, recover
-        self.created = now()
+        self.fast, self.recover, self.rtt_rise = fast, recover, rtt_rise
         self.seen = self.damaged = -math.inf
         self.loss = None
+        self.rtt_min = math.inf
 
     def report(self, loss):
         self.loss, self.seen = loss, self.now()
@@ -145,15 +147,15 @@ class DirectFloor:
         now = self.now()
         if route != 'direto' or now - self.damaged <= (self.recover if self.fast else 3):
             return 0
-        if self.fast and now - self.created <= self.grace and self.loss is None:
-            # Largada: ainda sem RR. RTT ausente/negativo (primeira amostra) é desconhecido, não ruim.
-            if rtt is None or not math.isfinite(rtt) or rtt < 0 or rtt <= .020:
-                return self.bitrate
-            return 0
-        if (self.loss == 0 and now - self.seen <= 3 and rtt is not None
+        if not (self.loss == 0 and now - self.seen <= 3 and rtt is not None
                 and math.isfinite(rtt) and 0 <= rtt <= .020):
-            return self.bitrate
-        return 0
+            return 0
+        if self.fast:
+            self.rtt_min = min(self.rtt_min, rtt)
+            if rtt - self.rtt_min > self.rtt_rise:
+                self.damaged = now        # atraso subindo sem perda: nao mascarar congestionamento
+                return 0
+        return self.bitrate
 
 
 def attach_direct_floor(sender, floor):
