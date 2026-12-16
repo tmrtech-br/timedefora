@@ -22,6 +22,34 @@ Se você opera o PC no dia a dia (sem mexer em código):
                                                └─ testes reais: captura da janela + medidor de áudio do Windows
 ```
 
+## Flags locais por console
+
+Todas as opções por console usam `resolve_console_flag`, na ordem
+**UUID da URL > identificador de transporte > nome único confirmado**:
+`video_quality_experiment`, `controls_robust_enabled`,
+`sender_perf_counter_enabled`, `ps5_congestion_feedback`,
+`socket_rcvbuf_bytes` e `peer_queue_size`. As subopções de qualidade seguem a
+entrada selecionada de `video_quality_experiment` (sem mesclar aliases).
+
+A resolução ocorre por opção: uma entrada sem a opção permite procurar no
+próximo alias. Um `false`, `0` ou experimento explicitamente desligado vence
+aliases menos específicos. Ausência mantém o experimento desligado e os buffers
+no padrão legado (`0`). O nome só é aceito com `console_name_unique: true`,
+booleano estrito. Identidades vêm de `target`, depois `settings`, depois do
+corpo do connect; nunca da oferta WebRTC. Configurações válidas existentes,
+inclusive nome e UUID com os mesmos valores, preservam o comportamento.
+As opções da sessão permanecem fixas quando seu runtime é reutilizado.
+
+Na partida, os aliases recebidos no connect são diagnosticados com `WARNING`:
+`alias_desconhecido` quando não existe entrada local, `flag_divergente` quando
+nome e UUID contêm a mesma opção com valores diferentes, e `nome_ambiguo`
+quando a identidade informa explicitamente `console_name_unique: false`.
+Os avisos contêm apenas chave e nome operacional do console, sem valores da
+configuração; identidades opacas são redigidas. Avisos não impedem a partida
+nem alteram a prioridade. Sem catálogo global confiável, não há validação de
+todas as chaves na inicialização: entradas de outros consoles não são
+classificadas como desconhecidas pelo connect atual.
+
 ## Abertura direta do PS4 (opcional)
 
 `ps4_direct_launch_enabled` é booleano e vem desligado (`false`). Quando habilitado,

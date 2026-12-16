@@ -77,57 +77,93 @@ def console_config_candidates(console_id, body):
     return candidates
 
 
-def resolve_console_flag(cfg, console_id, body, option):
-    """Local flag: UUID, transport identifier, then confirmed unique name.
+CONSOLE_FLAGS = (
+    'video_quality_experiment', 'controls_robust_enabled',
+    'sender_perf_counter_enabled', 'ps5_congestion_feedback',
+    'socket_rcvbuf_bytes', 'peer_queue_size',
+)
 
-    Integer options are opt-in; all other flags stay strict booleans.
-    """
-    integer_ranges = {'socket_rcvbuf_bytes': (262144, 8388608), 'peer_queue_size': (128, 8192)}
-    default = 0 if option in integer_ranges else False
+
+def _select_console_flag(cfg, console_id, body, option):
+    """Uma seleção compartilhada, preservando metadados da telemetria legada."""
+    first_match = None
     for source, value, unique in console_config_candidates(console_id, body):
         if not isinstance(value, str) or not value.strip():
             continue
-        local = cfg.consoles.get(value.strip())
-        if isinstance(local, dict) and option in local:
+        key = value.strip()
+        local = cfg.consoles.get(key)
+        if not isinstance(local, dict):
+            continue
+        if first_match is None:
+            first_match = (key, source)
+        if option in local:
             if source == 'console_name' and unique is not True:
-                return default
-            if option in integer_ranges:
-                requested = local[option]
-                low, high = integer_ranges[option]
-                if type(requested) is int:
-                    if requested == 0 or low <= requested <= high:
-                        return requested
+                reason = 'nome_ambiguo' if unique is False else 'unicidade_nao_confirmada'
+                return None, key, reason
+            return local[option], key, source
+    key, source = first_match or (None, 'none')
+    return None, key, source
+
+
+def resolve_console_flag(cfg, console_id, body, option, *, with_source=False):
+    """UUID > identificador > nome único; ausência preserva o legado desligado.
+
+    Inteiros são opt-in; qualidade usa seu parser e as demais flags são bools
+    estritos. with_source mantém chave/origem da telemetria de qualidade.
+    """
+    raw, key, source = _select_console_flag(cfg, console_id, body, option)
+    integer_ranges = {'socket_rcvbuf_bytes': (262144, 8388608), 'peer_queue_size': (128, 8192)}
+    if option == 'video_quality_experiment':
+        result = QualityExperiment.from_local(raw)
+    elif option in integer_ranges:
+        result = 0
+        if source not in ('nome_ambiguo', 'unicidade_nao_confirmada') and key is not None and option in cfg.consoles[key]:
+            low, high = integer_ranges[option]
+            if type(raw) is int and (raw == 0 or low <= raw <= high):
+                result = raw
+            else:
                 logging.getLogger(__name__).warning(option)
-                return 0
-            return local[option] is True
-    return default
+    else:
+        result = raw is True
+    return (result, key, source) if with_source else result
 
 
 def resolve_for_console(cfg, console_id, body):
-    """Prioridade: UUID da URL, identificador de transporte, nome cadastrado.
+    """Compatibilidade com consumidores da qualidade e sua telemetria."""
+    return resolve_console_flag(cfg, console_id, body, 'video_quality_experiment', with_source=True)
 
-    Uma flag explícita false vence aliases menos específicos. Entradas locais
-    sem a chave experimental não ocultam uma configuração por nome/UUID.
-    Nome é metadado backend→agente; nunca vem da oferta WebRTC do jogador.
+
+def validate_console_flags(cfg, console_id, body):
+    """Diagnóstico da partida: apenas aliases do connect, sem catálogo global.
+
+    Não inspeciona credenciais, não rejeita configs nem altera sua resolução.
+    Identidades opacas são redigidas como na telemetria de qualidade.
     """
-    candidates = console_config_candidates(console_id, body)
-    first_match = None
-    for source,value,unique in candidates:
-        if value is None or not isinstance(value,str) or not value.strip():
-            continue
-        key = value.strip()
-        local = cfg.consoles.get(key)
-        if not isinstance(local,dict):
-            continue
-        if first_match is None:
-            first_match = (key,source)
-        if 'video_quality_experiment' in local:
-            if source == 'console_name' and unique is not True:
-                reason = 'nome_ambiguo' if unique is False else 'unicidade_nao_confirmada'
-                return QualityExperiment(),key,reason
-            return QualityExperiment.from_local(local['video_quality_experiment']),key,source
-    key,source = first_match or (None,'none')
-    return QualityExperiment(),key,source
+    candidates = [(source, value.strip(), unique)
+                  for source, value, unique in console_config_candidates(console_id, body)
+                  if isinstance(value, str) and value.strip()]
+    name = next((value for source, value, _ in candidates if source == 'console_name'), None)
+    logger = logging.getLogger(__name__)
+    warned = set()
+
+    def warn(reason, key):
+        if (reason, key) not in warned:
+            warned.add((reason, key))
+            safe_key = key if reason == 'flag_divergente' and key in CONSOLE_FLAGS else _log_key(key)
+            logger.warning('%s chave=%s console=%s', reason, safe_key, _log_key(name))
+
+    uuid_entry = cfg.consoles.get(console_id.strip()) if isinstance(console_id, str) else None
+    for source, key, unique in candidates:
+        entry = cfg.consoles.get(key)
+        if not isinstance(entry, dict):
+            warn('alias_desconhecido', key)
+        if source == 'console_name':
+            if unique is False:
+                warn('nome_ambiguo', key)
+            if isinstance(uuid_entry, dict) and isinstance(entry, dict):
+                for option in CONSOLE_FLAGS:
+                    if option in uuid_entry and option in entry and uuid_entry[option] != entry[option]:
+                        warn('flag_divergente', option)
 
 
 def for_console(cfg, console_id, body):

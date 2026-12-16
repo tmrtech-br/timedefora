@@ -273,6 +273,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             return r
 
     def rt(console_id: str, body: dict, *, reuse_existing: bool = False) -> ConsoleRuntime:
+        from .video_quality import resolve_console_flag, validate_console_flags
+        validate_console_flags(cfg, console_id, body)
         method = body.get('method')
         route = (body.get('target') or {}).get('route')
         if method == 'remote_play_native' and route == 'internet_psn':
@@ -298,8 +300,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                     return r  # preserva o preparo pago; start_job responde ocupado
                 if not r.disconnect_if_idle():
                     return r  # preserva a sessao ativa; start_job recusa a troca
-            from .video_quality import resolve_for_console
-            quality,quality_key,quality_source = resolve_for_console(cfg, console_id, body)
+            quality,quality_key,quality_source = resolve_console_flag(
+                cfg, console_id, body, 'video_quality_experiment', with_source=True)
             if kind == 'psn':
                 link = PsnLink(experimental_h264_passthrough=(cfg.experimental_h264_passthrough
                                or quality.enabled and quality.mode == 'passthrough'),
@@ -321,7 +323,6 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             link.video_quality_experiment = quality
-            from .video_quality import resolve_console_flag
             link.controls_robust_enabled = resolve_console_flag(cfg, console_id, body, 'controls_robust_enabled')
             link.sender_perf_counter_enabled = resolve_console_flag(cfg, console_id, body, 'sender_perf_counter_enabled')
             link.ps5_congestion_feedback = resolve_console_flag(cfg, console_id, body, 'ps5_congestion_feedback')
