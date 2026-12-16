@@ -279,6 +279,8 @@ class QualityNVENC(HardwareH264):
         self._ceiling_state = None
         self._ramp_started_at = None
         self._ramp_finished = False
+        self._ramp_end_reason = None
+        self._ramp_floor_ms = None
         self._ramp_reached_90 = False
         self.ramp_reconfigurations = 0
         self.target_bitrate = 2_500_000
@@ -376,18 +378,28 @@ class QualityNVENC(HardwareH264):
                 change = (target < current / 2 or
                           abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10)
             ramp_change = False
+            ramp_ended = False
+            if self.experiment.fast_ramp:
+                floor = self.floor_source() if self.floor_source is not None else 0
+                if floor >= self.max_bitrate * .9 and self._ramp_floor_ms is None:
+                    self._ramp_floor_ms = round((now - self._ramp_started_at) * 1000)
+                    log.info('quality_experiment_ramp_piso tempo_ate_piso_ms=%s', self._ramp_floor_ms)
             if self.experiment.fast_ramp and not self._ramp_finished:
                 # Uma única reconfiguração evita a sequência de IDRs da escada.
                 # DirectFloor é a autoridade de saúde; nunca usar REMB bruto.
-                floor = self.floor_source() if self.floor_source is not None else 0
                 congested = self.congestion_source is not None and self.congestion_source()
-                if (now - self._ramp_started_at > 10 or congested
-                        or current >= self.max_bitrate * .9):
-                    self._ramp_finished = True
+                if congested:
+                    self._ramp_end_reason = 'congestionamento'
+                elif current >= self.max_bitrate * .9:
+                    self._ramp_end_reason = 'alvo_90'
+                elif now - self._ramp_started_at > self.experiment.fast_ramp_window_seconds:
+                    self._ramp_end_reason = 'janela'
                 elif floor >= self.max_bitrate * .9 and self.target_bitrate > current:
                     target = self.target_bitrate
                     change = ramp_change = True
-                    self._ramp_finished = True
+                    self._ramp_end_reason = 'piso_valido'
+                if self._ramp_end_reason is not None:
+                    self._ramp_finished = ramp_ended = True
             if current > self.max_bitrate or change:
                 if current > self.max_bitrate and not change:
                     cause = 'ceiling'
@@ -407,15 +419,21 @@ class QualityNVENC(HardwareH264):
                     self.ramp_reconfigurations += 1
                 log.info('quality_experiment_rate sessao_opaca=%s anterior_bps=%s aplicada_bps=%s reconfiguracoes=%s',
                          self.rate_session,current,target,self.rate_reconfigurations)
+            if ramp_ended:
+                log.info('quality_experiment_ramp_fim motivo_fim=%s tempo_ate_piso_ms=%s '
+                         'reconfiguracoes_rampa=%s janela_s=%s',
+                         self._ramp_end_reason, self._ramp_floor_ms,
+                         self.ramp_reconfigurations, self.experiment.fast_ramp_window_seconds)
         try:
             yield from PresetH264._encode_frame(self, frame, force_keyframe)
             if (self.experiment.fast_ramp and not self._ramp_reached_90
                     and self.codec is not None and self.codec.bit_rate >= self.max_bitrate * .9):
                 self._ramp_reached_90 = True
                 log.info('quality_experiment_ramp tempo_90_ms=%s teto_bps=%s aplicada_bps=%s '
-                         'reconfiguracoes_rampa=%s metrica=alvo_codec',
+                         'reconfiguracoes_rampa=%s motivo_fim=%s tempo_ate_piso_ms=%s metrica=alvo_codec',
                          round((time.monotonic() - self._ramp_started_at) * 1000),
-                         self.max_bitrate, self.codec.bit_rate, self.ramp_reconfigurations)
+                         self.max_bitrate, self.codec.bit_rate, self.ramp_reconfigurations,
+                         self._ramp_end_reason, self._ramp_floor_ms)
         except NVENCLevel42Disabled:
             raise  # Não contornar limites SDP/receptor mediante fallback.
         except (av.FFmpegError,ValueError) as error:
