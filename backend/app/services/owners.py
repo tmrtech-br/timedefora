@@ -51,11 +51,23 @@ def current_terms(conn) -> dict:
 
 def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: str, text_hash: str | None = None) -> dict:
     """Adesão: exige aceitar todas as cláusulas da versão vigente e confirmar a senha. Concede o papel de proprietário."""
+    return _accept_terms(conn, p, policy_id, accepted_sections, password, ip, text_hash, renewal=False)
+
+
+def reaccept_terms(conn, p, policy_id, accepted_sections: list[int], password: str, ip: str, text_hash: str) -> dict:
+    """Novo aceite explícito; não concede papel, altera cadastro ou repete a adesão."""
+    return _accept_terms(conn, p, policy_id, accepted_sections, password, ip, text_hash, renewal=True)
+
+
+def _accept_terms(conn, p, policy_id, accepted_sections, password, ip, text_hash, *, renewal):
     if p.is_staff:
         raise forbidden('Contas da equipe não podem ser proprietárias. Use uma conta pessoal.')
     owner_terms.lock(conn)
     # Serializa duas adesões do mesmo usuário, inclusive concessão do papel e notificações.
     user = one(conn, 'select password_hash, full_name, username, email from users where id=%s for update', (p.user_id,))
+    if renewal and not one(conn, '''select 1 from role_assignments ra join roles r on r.id=ra.role_id
+                                   where ra.user_id=%s and r.code='owner' and ra.revoked_at is null''', (p.user_id,)):
+        raise forbidden()
     terms = current_terms(conn)
     if str(policy_id) != str(terms['id']):
         raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
@@ -71,7 +83,7 @@ def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: 
     latest = current_terms(conn)
     if latest['text_hash'] != terms['text_hash']:
         raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
-    if not one(conn, '''select 1 from role_assignments ra join roles r on r.id=ra.role_id
+    if not renewal and not one(conn, '''select 1 from role_assignments ra join roles r on r.id=ra.role_id
                         where ra.user_id=%s and r.code='owner' and ra.revoked_at is null''', (p.user_id,)):
         conn.execute("insert into role_assignments(user_id, role_id) select %s, id from roles where code='owner' on conflict do nothing",
                      (p.user_id,))
@@ -85,11 +97,14 @@ def enroll(conn, p, policy_id, accepted_sections: list[int], password: str, ip: 
         if error.diag.constraint_name == 'owner_terms_v21_outdated':
             raise conflict('outdated_terms', 'Os termos foram atualizados. Recarregue a página e leia a nova versão.')
         raise
-    conn.execute('update users set owner_interest_at=coalesce(owner_interest_at, %s), owner_interest_source=coalesce(owner_interest_source, %s) where id=%s',
-                 (now, 'portal', p.user_id))
+    if not renewal:
+        conn.execute('update users set owner_interest_at=coalesce(owner_interest_at, %s), owner_interest_source=coalesce(owner_interest_source, %s) where id=%s',
+                     (now, 'portal', p.user_id))
     if accepted:
-        audit_event(conn, 'owner.terms_accepted', 'policy_acceptances', accepted['id'],
-                    details={'version': terms['version'], 'sections': len(terms['sections']), 'password_confirmed': True})
+        audit_event(conn, 'owner.terms_reaccepted' if renewal else 'owner.terms_accepted', 'policy_acceptances', accepted['id'],
+                    details={'version': terms['version'], 'text_hash': terms['text_hash'], 'ip': ip,
+                             'sections': len(terms['sections']), 'password_confirmed': True})
+    if accepted and not renewal:
         _notify_support(conn, 'owner_enrolled', {'interessado': user['full_name'] or user['username'], 'email_interessado': user['email'],
                                                  'versao': terms['version'], 'quando': timeutil.fmt(now)},
                         dedupe=f"owner_enrolled:{p.user_id}:{terms['id']}", link='/admin/aprovacoes')

@@ -6,13 +6,28 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from ..core import timeutil
-from ..core.errors import conflict, unprocessable
+from ..core.errors import conflict, forbidden, unprocessable
 from .settings_store import get_settings
 
 VERSION = '2.1'
 SETTING_KEYS = {'owner_terms_v21_enabled', 'owner_terms_v21_starts_at', 'owner_terms_v21_notice_at'}
 # Namespace exclusivo, compartilhado por aceite/venda e exclusivo para publicação/configuração.
 LOCK_ID = 390021
+
+
+def acceptance_required():
+    return forbidden('Aceite a versão vigente dos termos do proprietário para continuar',
+                     code='owner_terms_outdated')
+
+
+def require_current_acceptance(conn, user_id):
+    """Usa a mesma vigência lógica do texto exibido no portal, sob trava compartilhada."""
+    lock(conn)
+    terms = document(conn)
+    if not terms or not conn.execute(
+            "select 1 from policy_acceptances where user_id=%s and policy_id=%s and context='owner_enrollment'",
+            (user_id, terms['id'])).fetchone():
+        raise acceptance_required()
 
 
 def lock(conn, *, exclusive=False):

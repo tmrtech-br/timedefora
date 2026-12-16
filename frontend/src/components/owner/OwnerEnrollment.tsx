@@ -15,11 +15,13 @@ export type ProgramTerms = { id: string; version: string; title: string; body: s
   accepted_at: string | null; is_owner: boolean; is_staff: boolean };
 
 /** Adesão ao programa de aluguel: lê e aceita cada cláusula, confirma com a senha e libera o portal do proprietário. */
-export default function OwnerEnrollment(props: { terms: ProgramTerms; onDone: () => void; onDecline?: () => void }) {
+type EnrollmentProps = { terms: ProgramTerms; onDone: () => void; onDecline?: () => void; reaccept?: boolean; onAccepted?: () => void };
+
+export default function OwnerEnrollment(props: EnrollmentProps) {
   return <OwnerEnrollmentForm key={`${props.terms.id}:${props.terms.text_hash || props.terms.body}`} {...props} />;
 }
 
-function OwnerEnrollmentForm({ terms, onDone, onDecline }: { terms: ProgramTerms; onDone: () => void; onDecline?: () => void }) {
+function OwnerEnrollmentForm({ terms, onDone, onDecline, reaccept = false, onAccepted }: EnrollmentProps) {
   const { refresh } = useAuth();
   const { intro, sections } = policySections(terms.body);
   const [accepted, setAccepted] = useState<boolean[]>(() => sections.map(() => false));
@@ -44,14 +46,15 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline }: { terms: ProgramTerms
     if (!all || !password || busy) return;
     setBusy(true); setError('');
     try {
-      await post('/owner/self-enroll', { policy_version_id: terms.id, text_hash: terms.text_hash,
-        accepted_sections: accepted.map((_, i) => i), password });
+      await post(reaccept ? '/owner/terms/accept' : '/owner/self-enroll', { policy_version_id: terms.id, text_hash: terms.text_hash,
+        accepted_sections: accepted.map((_, i) => i), password, ...(reaccept ? { accepted: true } : {}) });
+      setPassword('');
       await refresh();
-      onDone();
+      if (onAccepted) onAccepted(); else onDone();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Não foi possível concluir a adesão.');
       if (err instanceof ApiError && err.code === 'outdated_terms') onDone();
-    } finally { setBusy(false); }
+    } finally { setPassword(''); setBusy(false); }
   }
   return <form className="enroll" onSubmit={submit}>
     <header className="enroll-hero">
@@ -96,7 +99,7 @@ function OwnerEnrollmentForm({ terms, onDone, onDecline }: { terms: ProgramTerms
       </fieldset>
       {error && <Alert inline kind="error">{error}</Alert>}
       <div className="row">
-        <button className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{busy ? 'Confirmando…' : 'Aceitar e liberar o portal'}</button>
+        <button className="btn primary" disabled={!all || !password || busy}><Sparkles size={16} aria-hidden />{busy ? 'Confirmando…' : reaccept ? 'Aceitar versão vigente e continuar' : 'Aceitar e liberar o portal'}</button>
         <Link className="btn" href="/alugue-seu-console">Ver como funciona</Link>
         {onDecline && <button className="btn" type="button" disabled={busy} onClick={onDecline}>Não aceitar agora</button>}
       </div>

@@ -222,10 +222,23 @@ def test_routes_enforce_roles(env, monkeypatch, role, path, allowed, enrolled, f
     principal = Principal('owner', 'session', 'synthetic', '', '', 'active', True,
                           roles={role}, mfa_enabled=True, mfa_verified=True)
     app.dependency_overrides[current_user] = lambda: principal
-    monkeypatch.setattr(owner, 'tx', service.tx)
+    def execute(sql, args=None):
+        if 'pg_advisory_xact_lock_shared' in sql:
+            assert args == (owner.owner_terms.LOCK_ID,)
+            row = None
+        elif 'from policy_acceptances' in sql:
+            assert args == ('owner', 'synthetic-policy')
+            assert "context='owner_enrollment'" in sql
+            row = {'accepted': True} if enrolled else None
+        else:
+            raise AssertionError(sql)
+        return SimpleNamespace(fetchone=lambda: row)
+    @contextmanager
+    def owner_tx():
+        yield SimpleNamespace(execute=execute)
+    monkeypatch.setattr(owner, 'tx', owner_tx)
     monkeypatch.setattr(owner.owner_terms, 'get_settings', lambda conn: {'owner_terms_v21_enabled': False})
-    monkeypatch.setattr(owner, 'current_terms', lambda conn: {'id': 'synthetic-policy'})
-    monkeypatch.setattr(owner, 'one', lambda *args: {'accepted': True} if enrolled else None)
+    monkeypatch.setattr(owner.owner_terms, 'document', lambda conn: {'id': 'synthetic-policy'})
     allowed = allowed and (path != 'owner' or enrolled)
     calls = []
     monkeypatch.setattr(service, 'discover', lambda *args, **kwargs: calls.append(kwargs) or {'options': []})

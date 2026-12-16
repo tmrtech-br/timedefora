@@ -11,7 +11,7 @@ async function consult(failure) {
   class ApiError extends Error {}
   const context = { generation: { current: 0 }, consoleId: 'console', scope: 'admin',
     value: { agent_id: 'draft-agent' }, accountId: 'account', context: 'draft',
-    onSelect() {}, setResult() {}, setLoading() {}, setError: e => errors.push(e),
+    onSelect() {}, setResult() {}, setLoading() {}, setErrorCode() {}, setError: e => errors.push(e),
     ApiError, safeErrorMessage: e => e.message,
     post: async (url, body) => { calls.push({ url, body }); if (failure) throw new ApiError(failure); return { options: [] }; } };
   const code = source.slice(source.indexOf('async function discover()'), source.indexOf('  return <fieldset'))

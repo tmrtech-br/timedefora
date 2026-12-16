@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Alert, Field, Modal } from '@/components/ui';
 import { del, safeErrorMessage, type ApiError } from '@/lib/api';
@@ -34,10 +35,10 @@ export function need(ok: unknown, message: string): asserts ok {
 export const nowLocalInput = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 16);
 
 export function useAction() {
-  const [msg, setMsg] = useState<{ k: 'ok' | 'error'; t: string; extra?: unknown } | null>(null);
+  const [msg, setMsg] = useState<{ k: 'ok' | 'error'; t: string; extra?: unknown; code?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!msg) return;
+    if (!msg || msg.code === 'owner_terms_outdated') return;
     const timer = window.setTimeout(() => setMsg(null), msg.k === 'error' ? 12000 : 6500);
     return () => window.clearTimeout(timer);
   }, [msg]);
@@ -48,10 +49,12 @@ export function useAction() {
       const a = e as Partial<ApiError>;
       const fields = a.fields && Object.keys(a.fields).length
         ? ' Corrija: ' + Object.entries(a.fields).map(([k, v]) => `${FIELD_LABELS[k] || k} (${String(v).replace(/^Valor inválido\.?$/, 'valor inválido ou não preenchido').replace(/^Campo obrigatório\.?$/, 'obrigatório')})`).join(' · ') + '.' : '';
-      setMsg({ k: 'error', t: safeErrorMessage(e) + fields, extra: a.data });
+      setMsg({ k: 'error', t: safeErrorMessage(e) + fields, extra: a.data, code: a.code });
     } finally { setBusy(false); }
   }
-  const view = msg ? <Alert key={msg.t} kind={msg.k}><div>{msg.t}{Array.isArray((msg.extra as { reservations?: unknown[] })?.reservations) &&
+  const view = msg ? <Alert key={msg.t} kind={msg.k} inline={msg.code === 'owner_terms_outdated'}><div>{msg.t}
+    {msg.code === 'owner_terms_outdated' && <Link className="btn primary sm" href="/proprietario/termos">Ler e aceitar termos</Link>}
+    {Array.isArray((msg.extra as { reservations?: unknown[] })?.reservations) &&
     <ul>{((msg.extra as { reservations: { code: string; starts_at: string }[] }).reservations).map((r) => <li key={r.code}>{r.code} — {new Date(r.starts_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}</li>)}</ul>}</div></Alert> : null;
   return { run, msg: view, busy };
 }
