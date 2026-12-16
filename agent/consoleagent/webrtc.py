@@ -822,6 +822,8 @@ class WebRtcHub:
             guard_track(encoded, media_allowed)
         entry['video'] = encoded or decoded
         video_sender = pc.addTrack(entry['video'])
+        from .sender_clock import attach_sender_clock
+        attach_sender_clock(video_sender, getattr(link, 'sender_perf_counter_enabled', False))
         guard_transport(video_sender.transport, media_allowed)
         metrics = VideoTelemetry()
         metrics.source = decoded.source_metrics

@@ -325,6 +325,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
                         or body.get('console_identifier') or '').strip()
             local_controls = cfg.consoles.get(ident) or cfg.consoles.get(console_id) or {}
             link.controls_robust_enabled = local_controls.get('controls_robust_enabled') is True
+            link.sender_perf_counter_enabled = local_controls.get('sender_perf_counter_enabled') is True
             link.video_quality_config_key = quality_key
             link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))
