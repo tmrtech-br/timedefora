@@ -51,7 +51,8 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
 }) {
   const psn = value.network_route === 'internet_psn';
   const ps5 = platform === 'PS5' && psn;
-  const context = `${consoleId}/${platform}/${value.network_route}/${accountId}/${value.agent_id ?? ''}`;
+  // Ao persistir a seleção, descarta a consulta anterior; o resumo salvo passa a mostrar o estado.
+  const context = `${consoleId}/${platform}/${value.network_route}/${accountId}/${value.agent_id ?? ''}/${value.ps5_selection_id ?? ''}`;
   const generation = useRef(0);
   const [result, setResult] = useState<{ context: string; options: Option[] }>();
   const [cloudResult, setCloudResult] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
@@ -75,6 +76,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     generation.current++;
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
+    applyCloud({ type: 'reset' });
     setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
     return () => { generation.current++; };
   }, [context]);
@@ -146,6 +148,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   }
 
   function handleSelectRemote(nextOptionId: string) {
+    applyCloud({ type: 'reset' });
     selectedRemoteRef.current = nextOptionId;
     onSelect(nextOptionId);
     if (onSelectCloud && cloudOptions.length) {
@@ -235,12 +238,6 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
                 Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
                 automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}. Não é preciso vincular de novo.
               </p>
-              <div>
-                <button type="button" className="btn sm" disabled={disabled}
-                  onClick={() => applyCloud({ type: 'use_other' })}>
-                  Usar outro console Cloud
-                </button>
-              </div>
             </div>
           )}
           {cloudOptions.length > 0 && !(cloudAuto && selectedCloudOption) && (
@@ -296,6 +293,14 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
                     {scope === 'owner' ? 'enviar o vínculo Cloud para aprovação ao salvar.' : 'ativar o vínculo Cloud ao salvar a configuração.'}
                   </span>
                 </label>
+              )}
+              {selectedCloudOption && (
+                <div>
+                  <button type="button" className="btn sm" disabled={disabled}
+                    onClick={() => applyCloud({ type: 'use_other' })}>
+                    Usar outro console Cloud
+                  </button>
+                </div>
               )}
             </>
           )}
