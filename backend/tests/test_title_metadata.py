@@ -163,3 +163,63 @@ def test_card345_title_metadata_resolves_by_code_and_returns_not_found_when_unkn
     assert unknown.status_code == 200, unknown.text
     assert unknown.json()['found'] is False
     assert unknown.json()['code'] == 'PPSA88888'
+
+
+def test_owner_title_metadata_and_translation_fallback(monkeypatch):
+    from test_owner import _owner
+    assert Api().get('/owner/games/title-metadata?title=Astro%20Bot').status_code == 401
+    assert login(make_user('meta_non_owner')).get('/owner/games/title-metadata?title=Astro%20Bot').status_code == 403
+
+    owner_cli, _ = _owner('meta_enrolled_owner')
+    monkeypatch.setenv('IGDB_CLIENT_ID', 'test-client-id')
+    monkeypatch.setenv('IGDB_CLIENT_SECRET', 'test-client-secret')
+
+    def fake_translate_ok(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok-own', 'expires_in': 3600}, {}
+        if 'api.igdb.com/v4/games' in url:
+            return 200, [{
+                'id': 20001,
+                'name': 'Horizon Forbidden West',
+                'slug': 'horizon-forbidden-west',
+                'summary': 'Explore distant lands and fight bigger machines with Aloy across the Forbidden West.',
+                'platforms': [167],
+            }], {}
+        if 'translate.googleapis.com' in url:
+            return 200, [[['Explore terras distantes e enfrente máquinas maiores com Aloy pelo Oeste Proibido.', 'Explore...']]], {}
+        raise AssertionError(f'URL inesperada: {url}')
+
+    monkeypatch.setattr(catalog, '_request', fake_translate_ok)
+    res_ok = owner_cli.get('/owner/games/title-metadata', params={'title': 'Horizon Forbidden West'})
+    assert res_ok.status_code == 200, res_ok.text
+    b_ok = res_ok.json()
+    assert b_ok['description_language'] == 'pt-BR'
+    assert b_ok['description_translated'] is True
+    assert b_ok['description_translation_failed'] is False
+    assert 'Aloy' in b_ok['description']
+
+    catalog.clear_metadata_cache()
+
+    def fake_translate_fail(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok-own', 'expires_in': 3600}, {}
+        if 'api.igdb.com/v4/games' in url:
+            return 200, [{
+                'id': 20002,
+                'name': 'Returnal',
+                'slug': 'returnal',
+                'summary': 'After crash-landing on a shape-shifting alien planet, Selene must fight for survival.',
+                'platforms': [167],
+            }], {}
+        if 'translate.googleapis.com' in url:
+            return 503, {}, {}
+        raise AssertionError(f'URL inesperada: {url}')
+
+    monkeypatch.setattr(catalog, '_request', fake_translate_fail)
+    res_fb = owner_cli.get('/owner/games/title-metadata', params={'title': 'Returnal'})
+    assert res_fb.status_code == 200, res_fb.text
+    b_fb = res_fb.json()
+    assert b_fb['description'] == 'After crash-landing on a shape-shifting alien planet, Selene must fight for survival.'
+    assert b_fb['description_language'] == 'en'
+    assert b_fb['description_translation_failed'] is True
+    assert b_fb['description_notice']

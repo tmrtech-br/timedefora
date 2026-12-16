@@ -18,7 +18,19 @@ export type TitleMetadataResponse = {
   requirements?: string;
   source_url?: string | null;
   rights_notice?: string;
+  description_language?: string;
+  description_translated?: boolean;
+  description_translation_failed?: boolean;
+  description_notice?: string | null;
 };
+
+export const DESCRIPTION_FALLBACK_NOTICE =
+  'Não foi possível traduzir a descrição automaticamente. O texto original em inglês foi mantido e pode ser editado abaixo.';
+
+export function descriptionTranslationNotice(meta: TitleMetadataResponse | null | undefined): string | null {
+  if (!meta?.description_translation_failed) return null;
+  return (meta.description_notice || '').trim() || DESCRIPTION_FALLBACK_NOTICE;
+}
 
 export const AUTOFILL_FIELD_KEYS = [
   'slug',

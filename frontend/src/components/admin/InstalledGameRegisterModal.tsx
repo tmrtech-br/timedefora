@@ -7,6 +7,7 @@ import { api, post } from '@/lib/api';
 import {
   AUTOFILL_FIELD_LABELS,
   clearAutofilledFields,
+  descriptionTranslationNotice,
   formatMetadataError,
   type AutofillFieldKey,
   type TitleMetadataResponse,
@@ -241,6 +242,7 @@ export default function InstalledGameRegisterModal({
     if (metaState.status === 'found') {
       const { meta, applied, skipped, titleApplied } = metaState;
       const previewUrl = typeof form.cover_url === 'string' && form.cover_url.trim() ? form.cover_url.trim() : '';
+      const translationNotice = descriptionTranslationNotice(meta);
       const appliedLabels = [
         ...(titleApplied ? ['Título'] : []),
         ...applied.map((k) => AUTOFILL_FIELD_LABELS[k]),
@@ -294,6 +296,7 @@ export default function InstalledGameRegisterModal({
               </button>
             </div>
           )}
+          {translationNotice && <Alert inline kind="warn">{translationNotice}</Alert>}
         </div>
       );
     }

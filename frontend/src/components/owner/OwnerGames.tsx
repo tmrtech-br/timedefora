@@ -1,10 +1,20 @@
 'use client';
 import { useDetectionRefresh } from '@/lib/detectionRefresh';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MINIMUM_DURATION_MESSAGE, validBookingMinutes } from '@/lib/bookingDuration.mjs';
-import { CalendarRange, Clock3, Library, Pause, Pencil, Tag, Timer } from 'lucide-react';
+import { AlertTriangle, CalendarRange, Clock3, Library, Loader2, Pause, Pencil, RotateCcw, ShieldCheck, Sparkles, Tag, Timer } from 'lucide-react';
 import { Alert, ErrorBox, Field, Loading, Modal, StatusPill } from '@/components/ui';
-import { patch, post, put } from '@/lib/api';
+import { api, patch, post, put } from '@/lib/api';
+import {
+  AUTOFILL_FIELD_LABELS,
+  applyIgdbMetadata,
+  clearAutofilledFields,
+  descriptionTranslationNotice,
+  formatMetadataError,
+  type AutofillFieldKey,
+  type TitleMetadataResponse,
+} from '@/lib/gameMetadataAutofill';
+import gamesStyles from '@/components/admin/Games.module.css';
 import { dateTime, money } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { DataTable, fromLocalInput, NewRecord, useAction, useDelete } from '@/components/admin/common';
@@ -132,6 +142,151 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
   const [editingGame, setEditingGame] = useState<string>();
   const { busy, msg, run } = useAction();
   const deletion = useDelete();
+  type OwnerMetaState =
+    | { status: 'idle' }
+    | { status: 'loading'; title: string }
+    | { status: 'found'; meta: TitleMetadataResponse; applied: AutofillFieldKey[]; skipped: AutofillFieldKey[] }
+    | { status: 'not_found'; title: string }
+    | { status: 'error'; title: string; kind: 'rate_limited' | 'unconfigured' | 'unavailable'; message: string };
+  const [metaState, setMetaState] = useState<OwnerMetaState>({ status: 'idle' });
+  const manualFieldsRef = useRef<Set<string>>(new Set());
+  const autofilledFieldsRef = useRef<Set<string>>(new Set());
+  const draftRef = useRef<Record<string, unknown>>(gameDraft);
+  const metaSeqRef = useRef(0);
+  const metaAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => { draftRef.current = gameDraft; }, [gameDraft]);
+  useEffect(() => () => { metaAbortRef.current?.abort(); }, []);
+
+  function setOwnerDraftField(key: string, value: unknown) {
+    manualFieldsRef.current.add(key);
+    setGameDraft((prev) => {
+      const next = { ...prev, [key]: value };
+      draftRef.current = next;
+      return next;
+    });
+  }
+
+  async function requestOwnerMetadata(rawTitle: string, platformCode: string) {
+    const cleanTitle = rawTitle.trim();
+    if (!cleanTitle) return;
+    if (metaAbortRef.current) {
+      metaAbortRef.current.abort();
+      metaAbortRef.current = null;
+    }
+    const seq = ++metaSeqRef.current;
+    const cleared = clearAutofilledFields(draftRef.current, autofilledFieldsRef.current, manualFieldsRef.current, EMPTY_GAME);
+    autofilledFieldsRef.current = cleared.nextAutofilledKeys;
+    draftRef.current = cleared.nextForm;
+    setGameDraft(cleared.nextForm);
+    setMetaState({ status: 'loading', title: cleanTitle });
+
+    const controller = new AbortController();
+    metaAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+    try {
+      const qs = new URLSearchParams({ title: cleanTitle, source: 'igdb', platform: platformCode || 'PS5' });
+      const meta = await api<TitleMetadataResponse>(`/owner/games/title-metadata?${qs.toString()}`, { signal: controller.signal });
+      if (seq !== metaSeqRef.current || controller.signal.aborted) return;
+      if (!meta.found) {
+        setMetaState({ status: 'not_found', title: cleanTitle });
+        return;
+      }
+      const result = applyIgdbMetadata(draftRef.current, meta, manualFieldsRef.current, autofilledFieldsRef.current, EMPTY_GAME);
+      autofilledFieldsRef.current = result.nextAutofilledKeys;
+      manualFieldsRef.current = result.nextManualKeys;
+      draftRef.current = result.nextForm;
+      setGameDraft(result.nextForm);
+      setMetaState({ status: 'found', meta, applied: result.appliedFields, skipped: result.skippedManualFields });
+    } catch (err) {
+      if (seq !== metaSeqRef.current) return;
+      const formatted = formatMetadataError(err);
+      setMetaState({ status: 'error', title: cleanTitle, ...formatted });
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (metaAbortRef.current === controller) metaAbortRef.current = null;
+    }
+  }
+
+  function clearOwnerAutofill() {
+    metaAbortRef.current?.abort();
+    metaSeqRef.current += 1;
+    const cleared = clearAutofilledFields(draftRef.current, autofilledFieldsRef.current, manualFieldsRef.current, EMPTY_GAME);
+    autofilledFieldsRef.current = cleared.nextAutofilledKeys;
+    draftRef.current = cleared.nextForm;
+    setGameDraft(cleared.nextForm);
+    setMetaState({ status: 'idle' });
+  }
+
+  function renderOwnerMetaPanel() {
+    if (metaState.status === 'idle') return null;
+    if (metaState.status === 'loading') {
+      return (
+        <div className={gamesStyles.metaPanel} data-tone="loading" role="status" aria-live="polite">
+          <div className={gamesStyles.metaRow}>
+            <div className={gamesStyles.metaMain}>
+              <Loader2 className="spin" size={18} aria-hidden />
+              <div className={gamesStyles.metaCopy}>
+                <div className={gamesStyles.metaTitleLine}>Buscando metadados para “{metaState.title}”…</div>
+                <p className={gamesStyles.metaSub}>Você pode continuar editando qualquer campo manualmente.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    if (metaState.status === 'found') {
+      const { meta, applied, skipped } = metaState;
+      const translationNotice = descriptionTranslationNotice(meta);
+      return (
+        <div className={gamesStyles.metaPanel} data-tone="found" role="status" aria-live="polite">
+          <div className={gamesStyles.metaRow}>
+            <div className={gamesStyles.metaMain}>
+              <div className={gamesStyles.metaCopy}>
+                <div className={gamesStyles.metaTitleLine}>
+                  <Sparkles size={15} aria-hidden />
+                  <span>Metadados aplicados</span>
+                  {meta.external_id && <span className="pill purple">IGDB #{meta.external_id}</span>}
+                </div>
+                <p className={gamesStyles.metaSub}>
+                  {applied.length ? `Campos preenchidos: ${applied.map((k) => AUTOFILL_FIELD_LABELS[k]).join(', ')}.` : 'Campos manuais preservados.'}
+                </p>
+                <div className={gamesStyles.metaRights}>
+                  <ShieldCheck size={14} aria-hidden />
+                  <span>{meta.rights_notice || 'Confira todos os campos antes de enviar para revisão.'}</span>
+                </div>
+              </div>
+            </div>
+            <div className={gamesStyles.metaActions}>
+              <button type="button" className="btn sm" onClick={clearOwnerAutofill}>
+                <RotateCcw size={13} aria-hidden /> Limpar preenchimento
+              </button>
+            </div>
+          </div>
+          {skipped.length > 0 && (
+            <div className={gamesStyles.metaSkipped}>
+              <span>Campos editados manualmente foram preservados: {skipped.map((k) => AUTOFILL_FIELD_LABELS[k]).join(', ')}.</span>
+            </div>
+          )}
+          {translationNotice && <Alert inline kind="warn">{translationNotice}</Alert>}
+        </div>
+      );
+    }
+    return (
+      <div className={gamesStyles.metaPanel} data-tone={metaState.status === 'not_found' ? 'warn' : 'error'} role="status" aria-live="polite">
+        <div className={gamesStyles.metaRow}>
+          <div className={gamesStyles.metaMain}>
+            <AlertTriangle size={16} aria-hidden />
+            <div className={gamesStyles.metaCopy}>
+              <div className={gamesStyles.metaTitleLine}>
+                {metaState.status === 'not_found' ? `Nenhum resultado encontrado para “${metaState.title}”` : `Não foi possível consultar metadados para “${metaState.title}”`}
+              </div>
+              <p className={gamesStyles.metaSub}>{metaState.status === 'not_found' ? 'Preencha os dados manualmente.' : metaState.message}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const locked = current?.review_status === 'submitted';
   const owned = (games.data?.owned_games ?? games.data?.drafts ?? []).filter((g) => g.status !== 'archived');
   // PS5 com vínculo PS App: só jogos instalados e mapeados; lista vazia, vencida ou indisponível não libera o catálogo.
@@ -157,7 +312,13 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
           }, 'Jogo cadastrado para revisão. Agora defina o período em que ele fica disponível.');
         }}>
           <p className="small muted" style={{ margin: 0 }}>Plataforma: {current.platform_code}. A equipe confere as artes e a licença antes de liberar a venda.</p>
-          <GameRegistrationFields f={gameDraft} set={(key, value) => setGameDraft((f) => ({ ...f, [key]: value }))} owner />
+          <GameRegistrationFields
+            f={gameDraft}
+            set={setOwnerDraftField}
+            owner
+            onTitleSelect={(sel) => { void requestOwnerMetadata(sel.name, current.platform_code); }}
+            metadataPanel={renderOwnerMetaPanel()}
+          />
           <div className="row"><button className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</button>
             {onSaveDraft && <button type="button" className="btn" onClick={onSaveDraft}>Salvar rascunho</button>}</div>
         </form>}</NewRecord>}</div>

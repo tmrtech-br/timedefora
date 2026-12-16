@@ -70,6 +70,23 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
   background-size: cover;
   background-position: right center;
 }
+.hero-art--custom {
+  background-image: none;
+}
+.hero-art-img {
+  position: relative;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: right center;
+}
+.hero-art::before,
+.hero-art::after {
+  z-index: 1;
+  pointer-events: none;
+}
 .hero-art::before {
   background: linear-gradient(90deg, #15111a 0%, #15111ae8 25%, #15111a32 72%);
 }
@@ -173,6 +190,7 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 @media (max-width: 760px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; min-height: 460px; padding-block: 56px 44px; }
   .hero-art { bottom: auto; height: 420px; background-position: 72% 0; background-size: cover; background-repeat: no-repeat; }
+  .hero-art-img { object-position: center top; }
   .hero-art::before { background: linear-gradient(90deg, #15111a 0%, #15111a80 57%, #15111a26); }
   .hero-art::after { background: linear-gradient(0deg, #15111a 0%, #15111a99 22%, transparent 55%); }
   .hero-panel { border: 0; border-top: 1px solid #ffffff58; padding: 10px 0 0; }

@@ -3,7 +3,7 @@ import DateFilter from '@/components/DateFilter';
 import switchStyles from '@/app/configuracoes/settings.module.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ExternalLink, Loader2, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
-import { Field, Modal, StatusPill } from '@/components/ui';
+import { Alert, Field, Modal, StatusPill } from '@/components/ui';
 import AdminHeader from './AdminHeader';
 import TitleCombobox, { type TitleSelection } from '@/components/TitleCombobox';
 import { api, patch, post } from '@/lib/api';
@@ -11,6 +11,7 @@ import {
   AUTOFILL_FIELD_LABELS,
   applyIgdbMetadata,
   clearAutofilledFields,
+  descriptionTranslationNotice,
   formatMetadataError,
   type AutofillFieldKey,
   type TitleMetadataResponse,
@@ -496,6 +497,7 @@ export default function Games() {
     if (metaState.status === 'found') {
       const { meta, applied, skipped } = metaState;
       const coverUrl = typeof f.cover_url === 'string' && f.cover_url ? f.cover_url : '';
+      const translationNotice = descriptionTranslationNotice(meta);
       return (
         <div className={styles.metaPanel} data-tone="found" role="status" aria-live="polite">
           <div className={styles.metaRow}>
@@ -545,6 +547,7 @@ export default function Games() {
               </button>
             </div>
           )}
+          {translationNotice && <Alert inline kind="warn">{translationNotice}</Alert>}
         </div>
       );
     }
