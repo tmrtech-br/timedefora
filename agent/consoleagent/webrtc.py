@@ -730,8 +730,10 @@ class WebRtcHub:
                     channel.close()
                     return
                 last_probe = 0.0
-                if entry['control'].robust_controls:
-                    entry['control'].on_failure = channel.close
+                if control_options.get('robust_controls') is True:
+                    close_channel = getattr(channel, 'close', None)
+                    if callable(close_channel):
+                        entry['control'].on_failure = close_channel
 
                 @channel.on('close')
                 def _control_closed():

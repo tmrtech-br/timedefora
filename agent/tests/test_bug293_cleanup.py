@@ -78,7 +78,8 @@ async def test_negotiation_locks_pruned_after_success_failure_and_waiters(monkey
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', [False, True])
-async def test_control_close_tracks_one_task_reused_by_peer_cleanup(monkeypatch, failure):
+@pytest.mark.parametrize('robust_enabled', [False, True])
+async def test_control_close_tracks_one_task_reused_by_peer_cleanup(monkeypatch, failure, robust_enabled):
     from consoleagent import webrtc
     from remoteplay.media import webrtc_control
     release = asyncio.Event()
@@ -95,7 +96,7 @@ async def test_control_close_tracks_one_task_reused_by_peer_cleanup(monkeypatch,
     hub = WebRtcHub(ice_servers=[])
     from types import SimpleNamespace
     with pytest.raises(ValueError, match='offline video barrier'):
-        await hub._answer('c', 's', {}, SimpleNamespace(), on_input=lambda _: None)
+        await hub._answer('c', 's', {}, SimpleNamespace(controls_robust_enabled=robust_enabled), on_input=lambda _: None)
     entry = hub.peers['c']
     callbacks = {}
     class Channel:

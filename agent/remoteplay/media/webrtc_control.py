@@ -15,6 +15,7 @@ from functools import partial
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
 from consoleagent.input_timing import InputTiming
+from consoleagent.gamepad import GamepadUnavailable
 
 BUTTONS = frozenset(('cross', 'circle', 'square', 'triangle', 'l1', 'r1', 'l2', 'r2',
                      'l3', 'r3', 'options', 'share', 'dpad_up', 'dpad_down',
@@ -262,8 +263,13 @@ class ControlChannel:
             self.callback(command)
             self.dirty.difference_update(values)
         except Exception as exc:
-            self.dirty.update(values)
             self.last_error = type(exc).__name__
+            if isinstance(exc, (PermissionError, GamepadUnavailable)) and not any(values.values()):
+                # Revoked session/removed pad already fences input. No peer may
+                # be retained forever trying to neutralize a controller it no longer owns.
+                self.dirty.difference_update(values)
+            else:
+                self.dirty.update(values)
         finally:
             if self.control_trace is not None:
                 self.control_trace.context.origin = None
@@ -279,6 +285,9 @@ class ControlChannel:
                           for key, value in self.applied.items()}
                 self._write_state({'axes': {name: values.get(('axis', name), 0) for name in AXES},
                                    'buttons': [name for name in BUTTONS if values.get(('button', name))]})
+                if not self.dirty:
+                    for key in expired:
+                        self.control_received.pop(key, None)
             return
         for (kind, name), received_at in list(self.control_received.items()):
             if now - received_at >= .35:

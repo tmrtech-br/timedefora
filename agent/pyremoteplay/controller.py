@@ -150,7 +150,8 @@ class Controller:
     def stop(self):
         """Stop Controller."""
         self._stop_event.set()
-        self._should_send.release()
+        if self.robust_controls:
+            self._should_send.release()
 
     def disconnect(self):
         """Stop and Disconnect Controller. Must be called to change session."""

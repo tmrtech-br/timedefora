@@ -12,6 +12,7 @@ import pytest
 
 from pyremoteplay.controller import Controller
 from consoleagent.links import DirectPad
+from consoleagent.gamepad import GamepadUnavailable
 from remoteplay.media.webrtc_control import ControlChannel
 
 
@@ -33,7 +34,9 @@ def test_direct_state_is_atomic():
 @pytest.mark.asyncio
 async def test_consumer_failure_closes_and_neutralizes():
     writes = []
+    failures = []
     channel = ControlChannel(writes.append, robust_controls=True)
+    channel.on_failure = lambda: failures.append(True)
     channel._apply_batch([state()])
     def crash(commands):
         raise RuntimeError('injected consumer failure')
@@ -44,6 +47,7 @@ async def test_consumer_failure_closes_and_neutralizes():
     assert channel.closed
     assert not channel.submit(json.dumps(state(3)))
     assert all(v == 0 for v in writes[-1]['axes'].values())
+    assert failures == [True]
     await channel.stop()
 
 
@@ -217,6 +221,111 @@ async def test_neutral_failure_is_not_reported_as_successful_close():
     with pytest.raises(RuntimeError, match='Neutralização'):
         await channel.stop()
     assert channel.closed and channel.neutral_failed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('error_type', [PermissionError, GamepadUnavailable])
+async def test_revoked_or_absent_pad_finishes_neutral_close(error_type):
+    revoked = False
+    attempts = []
+    def write(command):
+        attempts.append(command)
+        if revoked:
+            raise error_type('controle revogado ou removido')
+    channel = ControlChannel(write, robust_controls=True).start()
+    channel.submit(json.dumps(state(buttons=['cross'])))
+    await channel.queue.join()
+    revoked = True
+    await channel.stop()
+    assert channel.closed and not channel.neutral_failed and not channel.dirty
+    assert channel.executor is None
+    assert attempts[-1]['buttons'] == [] and not any(attempts[-1]['axes'].values())
+
+
+@pytest.mark.parametrize('error_type', [PermissionError, GamepadUnavailable])
+def test_revoked_or_absent_pad_does_not_mark_active_write_successful(error_type):
+    channel = ControlChannel(Mock(side_effect=error_type('offline')), robust_controls=True)
+    channel._write_state(state(buttons=['cross']))
+    assert channel.dirty and channel.applied[('button', 'cross')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('error_type', [PermissionError, GamepadUnavailable])
+async def test_revoked_or_absent_pad_does_not_retain_peer(monkeypatch, error_type):
+    from consoleagent import webrtc
+    def no_video(*args, **kwargs):
+        raise ValueError('offline video barrier')
+    monkeypatch.setattr(webrtc, 'make_link_video_track', no_video)
+    hub = webrtc.WebRtcHub(ice_servers=[])
+    revoked = False
+    def write(command):
+        if revoked:
+            raise error_type('pad revogado ou removido')
+    with pytest.raises(ValueError, match='offline video barrier'):
+        await hub._answer('c', 's', {}, NS(controls_robust_enabled=True), on_input=write)
+    entry = hub.peers['c']
+    control = entry['control']
+    try:
+        control.submit(json.dumps(state(buttons=['cross'])))
+        await control.queue.join()
+        revoked = True
+        await hub.confirm_closed('c')
+        assert not control.neutral_failed
+        assert not entry.get('control_stop_terminal')
+        assert not hub.peers and not hub._closing
+    finally:
+        await hub.confirm_closed('c')
+
+
+def test_expired_state_is_neutralized_once_and_new_input_renews_lease(monkeypatch):
+    clock = NS(now=1.)
+    monkeypatch.setattr('remoteplay.media.webrtc_control.time', NS(monotonic=lambda: clock.now))
+    writes = []
+    channel = ControlChannel(writes.append, robust_controls=True)
+    channel._apply_batch([state(buttons=['cross'])])
+    clock.now += .351
+    channel._expire()
+    assert not writes[-1]['buttons'] and not any(writes[-1]['axes'].values())
+    neutral_count = len(writes)
+    for _ in range(20):
+        clock.now += .05
+        channel._expire()
+    assert len(writes) == neutral_count
+    assert not channel.control_received
+    channel._apply_batch([state(2, ['cross'])])
+    clock.now += .351
+    channel._expire()
+    assert len(writes) == neutral_count + 2
+
+
+def test_failed_expiry_remains_retryable(monkeypatch):
+    clock = NS(now=1.)
+    monkeypatch.setattr('remoteplay.media.webrtc_control.time', NS(monotonic=lambda: clock.now))
+    write = Mock()
+    channel = ControlChannel(write, robust_controls=True)
+    channel._apply_batch([state(buttons=['cross'])])
+    write.side_effect = OSError('transient')
+    clock.now += .351
+    channel._expire()
+    assert channel.dirty and channel.control_received
+    write.side_effect = None
+    clock.now += .05
+    channel._expire()
+    assert not channel.dirty and not channel.control_received
+
+
+@pytest.mark.asyncio
+async def test_full_queue_closes_channel_and_neutralizes():
+    writes = []
+    channel = ControlChannel(writes.append, robust_controls=True, max_queue=1)
+    assert channel.submit(json.dumps(state(1, ['cross'])))
+    assert not channel.submit(json.dumps(state(2)))
+    assert channel.closed
+    assert not channel.submit(json.dumps(state(3, ['circle'])))
+    channel.start()
+    await channel.stop()
+    assert channel.queue.empty() and not channel.pending
+    assert not writes[-1]['buttons'] and not any(writes[-1]['axes'].values())
 
 
 def test_full_state_keeps_runtime_connection_and_share_fences():

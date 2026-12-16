@@ -1,11 +1,5 @@
 # pyremoteplay — cópia modificada pelo LocaPlay
 
-## Alterações (16/12/2026, F1.1)
-- `controller.py`: `set_sticks` publica os quatro eixos sob um único lock e notifica o worker uma vez.
-- Eventos de botão serializados com seu histórico; com a flag local de controles robustos,
-  o worker reenvia o histórico atual após 50/100/200 ms da última borda, sem criar timers por toque.
-- Testes usam transporte simulado; licença GPL-3.0 e limites do protocolo preservados.
-
 Baseado em **pyremoteplay 0.7.6** (© ktnrg45, https://github.com/ktnrg45/pyremoteplay), licenciado sob a
 **GNU General Public License v3.0** (texto completo em `LICENSE`). O projeto original foi arquivado pelo autor.
 Esta cópia continua sob a GPL-3.0; o histórico completo das alterações está no git deste repositório
