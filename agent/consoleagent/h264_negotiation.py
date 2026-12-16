@@ -16,7 +16,7 @@ def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, 
     """#358: perfil exato, L4.0 e packetization 1; sem alterar CODECS globais.
 
     Não equipara Constrained High (640c) a High (6400). Uma oferta sem o
-    perfil solicitado falha fechada; o operador pode desligar o experimento.
+    perfil solicitado retorna uma causa sem mutar o peer; o chamador usa o padrão.
     """
     expected = {'main': H264Profile.PROFILE_MAIN, 'high': H264Profile.PROFILE_HIGH,
                 'baseline': H264Profile.PROFILE_CONSTRAINED_BASELINE}.get(profile)
@@ -74,13 +74,14 @@ def _allows_size(params, macroblocks, rate):
         return False
 
 
-def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
+def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level=40):
     """Retorna causa de fallback ou None; chamar antes de setRemoteDescription.
 
     O aiortc consulta CODECS globais na negociação e rejeita capacidades extras
     em setCodecPreferences. Vinculamos uma cópia da função à instância, com um
     resolvedor local; a rotina de SDP/DTLS/RTP da biblioteca permanece intacta.
     allow_baseline inclui Baseline/Constrained Baseline e protege o fallback 3.1.
+    max_level=31 impede promoção a 1080p no fallback do experimento.
     Acesso privado é restrito à versão auditada e falha fechado nas demais.
     """
     original = getattr(pc.setRemoteDescription, '__func__', None)
@@ -103,7 +104,7 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
             profile, level = parse_h264_profile_level_id(params.get('profile-level-id', ''))
         except (ValueError, TypeError):
             continue
-        if ((profile == H264Profile.PROFILE_MAIN or (allow_baseline and profile in (H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE)))
+        if (max_level >= 40 and (profile == H264Profile.PROFILE_MAIN or (allow_baseline and profile in (H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE)))
                 and str(params.get('packetization-mode', '0')) == '1'
                 and (not allow_baseline or _allows_size(params, 8160, 30))
                 and (level.value >= 40 or str(params.get('level-asymmetry-allowed', '0')) == '1')):

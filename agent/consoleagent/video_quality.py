@@ -117,7 +117,8 @@ def log_experiment(console_id, quality, key, source):
 class DirectFloor:
     """Piso só sob evidência recente: rota direta, RR sem perda e RTT <= 20 ms.
 
-    NACK/PLI/FIR suspendem o piso. Não supõe que TURN, silêncio RTCP ou RTT
+    NACK/PLI/FIR suspendem o piso legado; fast ignora PLI/FIR isolados.
+    Não supõe que TURN, silêncio RTCP ou RTT
     desconhecido representem rede saudável. Não interfere nos controles.
 
     #363 ``fast=True``: o piso é o teto da sessão (``bitrate`` é ajustado após o
@@ -172,7 +173,9 @@ def attach_direct_floor(sender, floor):
         elif isinstance(packet,rtp.RtcpRtpfbPacket) and packet.media_ssrc == ssrc:
             if packet.fmt == rtp.RTCP_RTPFB_NACK:
                 floor.damage()
-        elif isinstance(packet,rtp.RtcpPsfbPacket) and packet.media_ssrc in (0,ssrc):
+        elif not floor.fast and isinstance(packet,rtp.RtcpPsfbPacket) and packet.media_ssrc in (0,ssrc):
+            # PLI/FIR pede recuperação do decodificador, não prova congestionamento.
+            # No fast_start a perda real (RR/NACK) e RTT ainda retiram o piso.
             if packet.fmt in (rtp.RTCP_PSFB_PLI,rtp.RTCP_PSFB_FIR):
                 floor.damage()
         await original(packet)

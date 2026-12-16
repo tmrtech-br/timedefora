@@ -170,12 +170,15 @@ def test_partial_remb_drop_reacts_early_without_floor_only_with_fast_start(monke
     for e in (fast, legacy):
         e.target_bitrate = 5_500_000                 # queda de 31% (20-50%)
         list(e._encode_frame(NS(width=1920), False))
-    assert fast.codec.bit_rate == 5_500_000          # reage em 3 s, sem esperar 10 s
+    assert fast.codec.bit_rate == 8_000_000          # #364: 3 s não basta para confirmar queda
     assert legacy.codec.bit_rate == 8_000_000        # legado inalterado
+    now[0] += 5
+    list(fast._encode_frame(NS(width=1920), False))
+    assert fast.codec.bit_rate == 5_500_000          # >=5 s contínuos de alvo baixo
     fast.target_bitrate = 4_000_000
     now[0] += 1
     list(fast._encode_frame(NS(width=1920), False))
-    assert fast.codec.bit_rate == 5_500_000          # intervalo minimo anti-churn de IDR (2 s)
+    assert fast.codec.bit_rate == 5_500_000          # nova queda também espera >=5 s
     floor[0] = 8_000_000                             # com piso ativo nao dispara
     fast.target_bitrate = 4_000_000
     now[0] += 3

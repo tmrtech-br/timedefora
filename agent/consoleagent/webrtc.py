@@ -786,6 +786,29 @@ class WebRtcHub:
         entry['video'] = encoded or decoded
         video_sender = pc.addTrack(entry['video'])
         guard_transport(video_sender.transport, media_allowed)
+        quality_fallback = False
+        if quality_on:
+            from .h264_negotiation import enable_quality_for_connection
+            cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
+                                                  width=1920 if ps5_1080p else 1280, fps=decoded.frame_rate)
+            if cause:
+                # Decisão por conexão, antes de capturar opções no encoder/piso.
+                # Não alterar configuração do link nem a sessão Remote Play.
+                from aiortc.sdp import SessionDescription
+                import re
+                profiles = sorted({str(c.parameters.get('profile-level-id', '')).lower()
+                    for m in SessionDescription.parse(offer['sdp']).media if m.kind == 'video'
+                    for c in m.rtp.codecs if c.mimeType.lower() == 'video/h264'
+                    and re.fullmatch(r'[0-9a-fA-F]{6}', str(c.parameters.get('profile-level-id', '')))})
+                family = offer.get('device_family')
+                family = family if family in ('ios', 'android', 'desktop') else 'unknown'
+                log.warning('quality_experiment_fallback motivo=%s device_family=%s perfis=%s acao=padrao_720p30',
+                            cause, family, ','.join(profiles[:16]) or 'nenhum')
+                quality, quality_on, quality_fallback = QualityExperiment(), False, True
+                decoded.max_width, decoded.frame_rate = min(decoded.max_width, 1280), 30
+                ps5_h264 = True  # encoder padrão limitado ao perfil/nível negociado
+                if encoded is not None:
+                    encoded.use_fallback()
         metrics = VideoTelemetry()
         metrics.source = decoded.source_metrics
         metrics.diagnostics = diagnostics
@@ -881,19 +904,14 @@ class WebRtcHub:
             if not quality_on and not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None and not h264_60)):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
-            else:
+            elif not quality_on:  # o negociador experimental já fixou o perfil desta conexão
                 transceiver.setCodecPreferences(h264 if ps5_h264 or quality_on else h264 + [c for c in capabilities if c not in h264])
-        if quality_on:
-            from .h264_negotiation import enable_quality_for_connection
-            cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
-                                                  width=1920 if ps5_1080p else 1280, fps=decoded.frame_rate)
-            if cause:
-                raise WebRtcUnavailable('Oferta incompativel com perfil/nivel do experimento; desligue a flag para usar o padrao.')
-        elif ps5_h264:
+        if ps5_h264 and not quality_on:
             if not observed:
                 raise WebRtcUnavailable('Observador necessario para H.264 PS5 seguro.')
             from .h264_negotiation import enable_main_for_connection
-            cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True)
+            cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True,
+                                               max_level=31 if quality_fallback else 40)
             if cause == 'negociacao_indisponivel':
                 raise WebRtcUnavailable('Negociacao H.264 PS5 indisponivel nesta versao.')
             if cause:

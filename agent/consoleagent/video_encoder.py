@@ -236,6 +236,7 @@ class QualityNVENC(HardwareH264):
         self.session_ceiling = self.max_bitrate
         self.nvenc_preset = experiment.preset
         self._rate_changed_at = -float('inf')
+        self._rate_down_since = None
         self.rate_reconfigurations = 0
         self.rate_session = None
         self.ceiling_origin = 'experimento'   # quem fixou o teto da sessao: painel | experimento (webrtc.py ajusta)
@@ -309,18 +310,27 @@ class QualityNVENC(HardwareH264):
         if self.hardware is not None and self.codec is not None and self.experiment.stabilize_remb:
             target, current = self.target_bitrate, self.codec.bit_rate
             # FFmpeg/NVENC força IDR ao reconfigurar a taxa (medido na bancada).
-            # Não basta evitar reset(). Histerese de 20% + janela mínima de 10 s;
-            # queda forte continua imediata para proteger rede móvel/congestionada.
+            # Não basta evitar reset(). O legado mantém janela de 10 s e queda
+            # forte imediata; fast_start abaixo exige confirmação contínua.
             now = time.monotonic()
-            # #363 fast_start: sem piso (dano/RTT subindo/sem evidencia) uma queda parcial
-            # (>=20%) nao espera 10 s; so um intervalo curto contra churn de IDR.
-            fast_down = (self.experiment.fast_start and target <= current * .8
-                         and self.floor_source is not None and self.floor_source() == 0
-                         and now - self._rate_changed_at >= 2)
-            if (current > self.max_bitrate or target < current / 2 or fast_down or
-                    abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10):
+            if self.experiment.fast_start:
+                # #364: exigir alvo baixo contínuo >=5 s, inclusive quedas >50%.
+                # Com RR/RTT saudáveis o piso mantém o teto e cancela esta janela.
+                down = target <= current * .8
+                if not down:
+                    self._rate_down_since = None
+                elif self._rate_down_since is None:
+                    self._rate_down_since = now
+                change = (down and now - self._rate_down_since >= 5
+                          and now - self._rate_changed_at >= 5)
+                change = change or (target >= current * 1.2 and now - self._rate_changed_at >= 10)
+            else:
+                change = (target < current / 2 or
+                          abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10)
+            if current > self.max_bitrate or change:
                 self.codec.bit_rate = target
                 self._rate_changed_at = time.monotonic()
+                self._rate_down_since = None
                 self.rate_reconfigurations += 1
                 log.info('quality_experiment_rate sessao_opaca=%s anterior_bps=%s aplicada_bps=%s reconfiguracoes=%s',
                          self.rate_session,current,target,self.rate_reconfigurations)
