@@ -1,7 +1,9 @@
 """F1.2: shim privado por sender, restrito ao contrato aiortc 1.17.0.
 
 Nunca altera time, a classe RTCRtpSender ou os globais do módulo aiortc.
-As três rotinas precisam compartilhar a origem QPC (RTP, SR e RTT).
+As três rotinas usam QPC para o instante local do RTP, a extrapolação do SR
+e o RTT. RtpTimeline.timestamp permanece no monotonic do módulo original:
+usa apenas diferenças internas; a diferença de origem tem efeito prático nulo.
 """
 import copy
 import logging
@@ -20,6 +22,8 @@ def attach_sender_clock(sender, enabled=False):
     DLSR maior que o tempo decorrido é uma amostra inválida: preserva o RTT
     anterior (ou None), sem transformar feedback impossível em rede saudável.
     Os demais campos do relatório continuam sendo processados normalmente.
+    Reattach com enabled=False não desfaz o shim: nunca troca a origem durante
+    uma sessão; rollback exige um novo sender com a flag desligada.
     """
     if enabled is not True:
         return False

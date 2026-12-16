@@ -1,4 +1,8 @@
-"""F1.2: RTCP real, relógios determinísticos, sem rede ou encoder."""
+"""F1.2: tratamento RTCP real com relógios sintéticos determinísticos.
+
+Não mede nem comprova o relógio real do Windows. O A/B físico no Windows real
+segue pendente de autorização e coleta; estes testes não substituem essa prova.
+"""
 import asyncio
 import math
 from types import SimpleNamespace
@@ -21,6 +25,7 @@ def rr(sender, dlsr):
 
 
 def test_clean_route_quantized_windows_clock(monkeypatch, record_testsuite_property):
+    """Simula os degraus de 15,625 ms; não mede monotonic/QPC do host real."""
     async def run():
         import aiortc.rtcrtpsender as module
         clock = [100.0]
