@@ -316,7 +316,7 @@ export default function OwnerGames({ consoles, selected, setSelected, onReviewCh
             f={gameDraft}
             set={setOwnerDraftField}
             owner
-            onTitleSelect={(sel) => { void requestOwnerMetadata(sel.name, current.platform_code); }}
+            onTitleSelect={(sel) => { void requestOwnerMetadata(sel.title, current.platform_code); }}
             metadataPanel={renderOwnerMetaPanel()}
           />
           <div className="row"><button className="btn primary" disabled={busy || String(gameDraft.title).trim().length < 2}>Cadastrar jogo</button>

@@ -9,7 +9,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from dataclasses import replace
 
-from fastapi import APIRouter, Depends, Request, Header
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import ConfigDict, BaseModel, Field, StrictBool, ValidationError
 
 from ..services import connection_config, owner_terms
