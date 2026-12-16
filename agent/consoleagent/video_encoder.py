@@ -277,6 +277,10 @@ class QualityNVENC(HardwareH264):
         self.rate_session = None
         self.ceiling_origin = 'experimento'   # quem fixou o teto da sessao: painel | experimento (webrtc.py ajusta)
         self._ceiling_state = None
+        self._ramp_started_at = None
+        self._ramp_finished = False
+        self._ramp_reached_90 = False
+        self.ramp_reconfigurations = 0
         self.target_bitrate = 2_500_000
 
     def _log_ceiling(self, fps_cap):
@@ -340,6 +344,8 @@ class QualityNVENC(HardwareH264):
         return c
 
     def _encode_frame(self, frame, force_keyframe):
+        if self.experiment.fast_ramp and self._ramp_started_at is None:
+            self._ramp_started_at = time.monotonic()
         fps_cap = self.experiment.ceiling(self._frame_rate(), frame.width) * 1000
         self.max_bitrate = min(self.session_ceiling, fps_cap)
         self._log_ceiling(fps_cap)
@@ -369,6 +375,19 @@ class QualityNVENC(HardwareH264):
             else:
                 change = (target < current / 2 or
                           abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10)
+            ramp_change = False
+            if self.experiment.fast_ramp and not self._ramp_finished:
+                # Uma única reconfiguração evita a sequência de IDRs da escada.
+                # DirectFloor é a autoridade de saúde; nunca usar REMB bruto.
+                floor = self.floor_source() if self.floor_source is not None else 0
+                congested = self.congestion_source is not None and self.congestion_source()
+                if (now - self._ramp_started_at > 10 or congested
+                        or target < current or current >= self.max_bitrate * .9):
+                    self._ramp_finished = True
+                elif floor >= self.max_bitrate * .9 and self.target_bitrate > current:
+                    target = self.target_bitrate
+                    change = ramp_change = True
+                    self._ramp_finished = True
             if current > self.max_bitrate or change:
                 if current > self.max_bitrate and not change:
                     cause = 'ceiling'
@@ -384,10 +403,19 @@ class QualityNVENC(HardwareH264):
                 self._rate_changed_at = time.monotonic()
                 self._rate_down_since = None
                 self.rate_reconfigurations += 1
+                if ramp_change:
+                    self.ramp_reconfigurations += 1
                 log.info('quality_experiment_rate sessao_opaca=%s anterior_bps=%s aplicada_bps=%s reconfiguracoes=%s',
                          self.rate_session,current,target,self.rate_reconfigurations)
         try:
             yield from PresetH264._encode_frame(self, frame, force_keyframe)
+            if (self.experiment.fast_ramp and not self._ramp_reached_90
+                    and self.codec is not None and self.codec.bit_rate >= self.max_bitrate * .9):
+                self._ramp_reached_90 = True
+                log.info('quality_experiment_ramp tempo_90_ms=%s teto_bps=%s aplicada_bps=%s '
+                         'reconfiguracoes_rampa=%s metrica=alvo_codec',
+                         round((time.monotonic() - self._ramp_started_at) * 1000),
+                         self.max_bitrate, self.codec.bit_rate, self.ramp_reconfigurations)
         except NVENCLevel42Disabled:
             raise  # Não contornar limites SDP/receptor mediante fallback.
         except (av.FFmpegError,ValueError) as error:

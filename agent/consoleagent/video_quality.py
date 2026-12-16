@@ -24,6 +24,7 @@ class QualityExperiment:
     # #363 fase 2 (ambas desligadas por padrao; comportamento da fase 1 inalterado):
     fast_start: bool = False   # rota direta saudavel: parte do teto e nao oscila com dips do REMB
     stable_fps: bool = False   # nao cai para 30 FPS por dip curto de REMB em rota direta saudavel
+    fast_ramp: bool = False  # F2.1: uma subida inicial, somente com piso saudável no teto.
     mobile_capacity_fallback: bool = False  # F1.4: fallback por oferta; off preserva #470.
 
     @classmethod
@@ -33,7 +34,7 @@ class QualityExperiment:
         if not isinstance(raw, dict) or set(raw) - {f.name for f in fields(cls)}:
             raise ValueError('video_quality_experiment deve conter apenas opcoes conhecidas.')
         value = cls(**raw)
-        for key in ('enabled','spatial_aq','stabilize_remb','fast_start','stable_fps','mobile_capacity_fallback'):
+        for key in ('enabled','spatial_aq','stabilize_remb','fast_start','stable_fps','fast_ramp','mobile_capacity_fallback'):
             if type(getattr(value,key)) is not bool:
                 raise ValueError(f'video_quality_experiment.{key} deve ser booleano.')
         if value.mode not in ('encode','passthrough') or value.profile not in ('baseline','main','high'):
