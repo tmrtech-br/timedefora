@@ -28,6 +28,17 @@ def _validate(conn, user_id, reservation_id, token, stage):
             log.warning('espectador_autoridade_lenta etapa=%s duracao_ms=%.0f', stage, elapsed * 1000)
 
 
+def turn_supported(grant):
+    """Probe authenticated agent outside DB locks; no capability means legacy STUN."""
+    from ..core.db import tx
+    from ..gamebridge import get_adapter
+    from .consoles import console_ref
+    with tx() as conn:
+        ref = console_ref(conn, grant['console_id'])
+    probe = getattr(get_adapter(ref.method), 'spectator_turn_supported', None)
+    return callable(probe) and probe(ref) is True
+
+
 def offer(user_id, reservation_id, token, description):
     from ..core.db import tx
     from ..gamebridge import get_adapter

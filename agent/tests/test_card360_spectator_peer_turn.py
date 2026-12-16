@@ -30,7 +30,8 @@ async def test_spectator_uses_ephemeral_servers_without_mutating_fallback(monkey
 
 
 @pytest.mark.asyncio
-async def test_ephemeral_metadata_does_not_reach_session_description(monkeypatch):
+@pytest.mark.parametrize('ephemeral', [False, True])
+async def test_ephemeral_metadata_does_not_reach_session_description(monkeypatch, ephemeral):
     real = aiortc.RTCPeerConnection
     browser = real(aiortc.RTCConfiguration(iceServers=[]))
     browser.addTransceiver('video', direction='recvonly')
@@ -50,9 +51,12 @@ async def test_ephemeral_metadata_does_not_reach_session_description(monkeypatch
         with pytest.raises(RuntimeError, match='remote SDP accepted'):
             await hub.answer(('c', 's', 0, 'grant'),
                 {'type': 'offer', 'sdp': browser.localDescription.sdp,
-                 'ice_servers': [{'urls': 'turn:example.invalid:3478', 'username': 'fake-user', 'credential': 'fake-password'}]},
+                 **({'ice_servers': [{'urls': 'turn:example.invalid:3478', 'username': 'fake-user', 'credential': 'fake-password'}]} if ephemeral else {})},
                 spectators.SyntheticSource(), lambda: True)
-        assert seen[0].iceServers[0].credential == 'fake-password'
+        if ephemeral:
+            assert seen[0].iceServers[0].credential == 'fake-password'
+        else:
+            assert seen[0].iceServers == []  # New agent also accepts legacy backend descriptions.
     finally:
         await hub.stop()
         await browser.close()

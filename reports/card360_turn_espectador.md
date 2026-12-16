@@ -7,13 +7,13 @@ Assim redes móveis/CGNAT sem caminho direto não tinham relay disponível.
 ## Implementação
 
 - `backend/app/routers/play.py:spectator_token`: admissão autenticada existente,
-  preparação/reserva antes da chamada externa e revalidação depois dela. HTTP
+  admissão confirmada antes de TURN, preparação/reserva independente antes da chamada externa e revalidação depois dela. HTTP
   Cloudflare fora das transações. Recalcula TTL antes da chamada para descontar
   tempo de preparação. Resposta no-store e fallback STUN quando indisponível.
 - `backend/app/turn.py:prepare_spectator_configuration`: reserva própria de 1 GB/h
   por grant sob o mesmo lock/teto mensal global de 800 GB; idempotência, rate limit
   por grant/usuário, TTL até vencimento do grant menos margem de 4 s. Rate limit
-  de TURN preserva a admissão STUN. Ticket AES-GCM com domínio/ID de grant e prazo.
+  de TURN preserva a admissão STUN. Ticket AES-GCM com discriminador spectator_grant, ID de grant e prazo.
 - `spectator_transport.offer`: autentica grant, resolve ticket no backend e
   encaminha somente type/sdp e ICE autenticado. Ignora ICE injetado pelo cliente.
 - `SpectatorHub.answer`: ICE por peer, sem mutação do fallback. Descrição SDP
@@ -70,3 +70,41 @@ Repetir com TURN desligado e verificar fallback STUN. Medir banda real.
 O aiortc usa só o primeiro TURN da lista; a ordem do provedor é preservada,
 sem failover automático garantido. O teto limita emissões, não corta allocations
 existentes na Cloudflare; monitorar consumo do provedor.
+
+
+## Revisão independente — correções R1/R2
+
+R1 reproduzida por teste antes da correção: erro de preparação ocorria antes do
+commit do grant; exceções nas etapas de consulta/construção escapavam do endpoint.
+Agora a admissão é confirmada antes do caminho TURN; transação independente e
+tratamento genérico de falha preservam STUN sem registrar a exceção externa.
+Teste com psycopg.errors.UndefinedTable verifica commit do grant e rollback só
+da preparação, sem devolver ticket nem chamar o provedor após falha de reserva.
+Negativas reais de autorização continuam recusando acesso.
+
+R2: capacidade `spectator_turn_v1` anunciada no endpoint real do agente e
+consultada com autenticação pelo adaptador. Sem anúncio explícito, a emissão
+não reserva orçamento nem fornece ticket TURN; a oferta também verifica a
+capacidade e remove metadados não suportados. Testes exercitam o construtor
+legado RTCSessionDescription(**offer) e agente novo com descrição de backend
+antigo, sem ICE efêmero. Não há cache que preserve uma capacidade após downgrade.
+
+Rollout obrigatório: **agente em todos os consoles → migration 107 autorizada →
+TURN_ENABLED somente com ok explícito do owner**. Sem restart, deploy, migração
+aplicada ou alteração de configuração durante a implementação.
+
+R5 documental: a separação dos tickets decorre do conteúdo spectator_grant vs
+sid, não de AAD/domínio criptográfico diferente; a criptografia existente usa
+AAD locaplay. Texto ajustado sem mudar o contrato de criptografia.
+
+Validação inicial desta revisão: **53 testes focados passaram**, incluindo
+capacidades reais do agente, compatibilidade e falhas TURN isoladas; os quatro
+casos iniciais de regressão falharam antes da alteração. Bloco unit completo local repetido: **4988 passed, 24 failed, 47 errors,
+41 skipped**, 81 subtests passaram em 232,72 s; evidência em
+`output/card360-r1r2-unit.log`. As falhas estão nos grupos previamente registrados
+(SSRF/Python 3.11, temporização, cleanup, cloud launch, painel/performance e PS5);
+os erros continuam incluindo PostgreSQL descartável ausente e loop encerrado.
+Frontend repetido: lint, 7 features, 9 testes do espectador e build aprovados.
+Os três shards de integração e autoridade distribuída dependem do PostgreSQL
+efêmero do novo CI; CI verde ainda pendente. A revisão independente classificou a falha de performance
+anterior como não relacionada; nenhum teste foi relaxado ou desativado.

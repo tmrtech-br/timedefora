@@ -62,7 +62,7 @@ repetidas para o mesmo período não duplicam reserva. Não há contador no clie
 O TTL é o tempo restante do grant (hoje até 60 s), menos 4 s de margem para a
 chamada externa de timeout 3 s; nenhuma alteração amplia a duração do grant.
 A API revalida o grant após a Cloudflare responder. Grants vencidos ou revogados
-não recebem ticket. O ticket AES-GCM usa domínio e ID próprios do espectador;
+não recebem ticket. O ticket AES-GCM distingue o espectador pelo campo spectator_grant e seu ID;
 a oferta autentica novamente o grant e nunca encaminha credenciais injetadas
 pelo cliente. Falhas do provedor/teto/desligamento preservam o ICE padrão STUN.
 
@@ -80,3 +80,28 @@ confirmar ICE `connected` e `espectador_relay: { relay: true }`, assistir até o
 vencimento do grant e repetir com TURN desligado. Validar renovação da allocation,
 banda real e comportamento ao vencer; TTL não implica corte imediato no provedor.
 Nenhum teste real, restart, deploy ou migração em produção foi executado.
+
+
+### Rollout obrigatório e compatibilidade — ressalvas R1/R2
+
+1. Atualizar primeiro o **ConsoleAgent em todos os consoles** e confirmar o anúncio
+   `spectator_turn_v1` em suas capacidades; o backend consulta o anúncio autenticado.
+2. Com autorização do owner, aplicar a **migration 107**. Não reaplicar a 082.
+3. Somente com novo **ok explícito do owner**, habilitar `TURN_ENABLED` e realizar
+   o reteste autorizado em 5G/CGNAT. A entrega deste PR não liga a flag.
+
+O backend pode ser atualizado com a flag desligada. Agente antigo ou sem anúncio
+explícito de `spectator_turn_v1` recebe o fluxo STUN: não são emitidos ticket/
+credenciais de TURN nem reservados bytes para ele. Na oferta, o adaptador verifica
+novamente a capacidade antes de encaminhar `ice_servers`, protegendo também um
+rollback do agente entre a emissão do grant e a negociação. Sem capacidade ou em
+falha da consulta, a descrição enviada contém somente `type` e `sdp`; nenhum
+`turn_ticket` é encaminhado ao agente. Agente novo mantém compatibilidade com
+o backend antigo, que envia apenas a descrição SDP.
+
+O grant é confirmado em transação própria antes de qualquer trabalho opcional
+TURN. Preparação/reserva usa outra transação: tabela 107 ausente, erro de banco,
+falha de rede, consulta de capacidade ou criptografia não desfazem a admissão e
+retornam o ICE padrão STUN com aviso genérico, sem exceção/payload/credenciais.
+Negativa efetiva da autoridade do grant continua recusando acesso; os caminhos
+de oferta e renovação mantêm todas as verificações existentes.

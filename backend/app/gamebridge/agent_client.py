@@ -23,11 +23,29 @@ class AgentDelegatingAdapter(ConsoleStreamingAdapter):
     operational = False  # só após validação real com hardware e autorização
     timeout = 5.0
 
+    def spectator_turn_supported(self, ref):
+        """Fail closed for legacy agents, malformed replies and unavailable probes."""
+        try:
+            self._check(ref)
+            response = endpoint_http.get(ref.agent_endpoint.rstrip('/') + '/',
+                headers={'Authorization': f'Bearer {ref.agent_token}'}, timeout=2.0)
+            payload = response.json() if response.status_code == 200 else None
+            capabilities = payload.get('capabilities') if isinstance(payload, dict) else None
+            return isinstance(capabilities, list) and 'spectator_turn_v1' in capabilities
+        except Exception:
+            return False
+
     def spectator_call(self, ref, action, payload, *, timeout=None):
         """Read-only media channel; never acquires/replaces the player's lease."""
         if action not in ('offer', 'renew', 'close'):
             raise AdapterError('invalid_action', 'Ação de espectador inválida.')
         self._check(ref)
+        if action == 'offer':
+            offer = payload.get('offer') or {}
+            description = {'type': offer.get('type'), 'sdp': offer.get('sdp')}
+            if offer.get('ice_servers') and self.spectator_turn_supported(ref):
+                description['ice_servers'] = offer['ice_servers']
+            payload = {**payload, 'offer': description}
         try:
             result = httpx.post(f'{ref.agent_endpoint.rstrip("/")}/v1/spectators/{ref.console_id}/{action}',
                 headers={'Authorization': f'Bearer {ref.agent_token}'},

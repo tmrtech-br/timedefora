@@ -1,5 +1,6 @@
 """Rotas do jogador: reservas, cancelamento, checkout, sessões/controles, suporte. Webhooks e agentes."""
 import json
+import logging
 import math
 import re
 import uuid
@@ -511,25 +512,39 @@ def spectator_token(rid: uuid.UUID, body: SpectatorAttemptIn, response: Response
     try:
         with tx() as conn:
             token, grant = spectator_authority.issue(conn, p.user_id, rid, body.attempt_id)
-            now = timeutil.now()
-            ttl = turn.prepare_spectator_configuration(conn, grant, now)
-        configuration = {'ice_servers': settings.webrtc_ice_servers}
-        # Never hold authority locks or pool connections during provider I/O.
-        if ttl:
-            now = timeutil.now()
-            ttl = max(0, min(ttl, int((grant['expires_at'] - now).total_seconds()) - 4))
-        servers = turn.fetch_servers(ttl=ttl) if ttl else None
-        if servers:
+    except spectators.Denied:
+        raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
+    # Admission is committed independently of every optional TURN operation.
+    configuration = {'ice_servers': settings.webrtc_ice_servers}
+    try:
+        from ..services.spectator_transport import turn_supported
+        if turn.enabled() and turn_supported(grant):
             with tx() as conn:
                 current = spectator_authority.validate(conn, p.user_id, rid, token)
                 if current['id'] != grant['id']:
                     raise spectators.Denied('Spectator unavailable')
-            if timeutil.now() < now + timedelta(seconds=ttl):
-                configuration = turn.build_spectator_configuration(grant, servers, ttl, now)
-        return {'token': token, 'expires_at': grant['expires_at'].isoformat(),
-                **configuration}
+                now = timeutil.now()
+                ttl = turn.prepare_spectator_configuration(conn, current, now)
+            # No authority lock or pool connection during provider I/O.
+            if ttl:
+                now = timeutil.now()
+                ttl = max(0, min(ttl, int((grant['expires_at'] - now).total_seconds()) - 4))
+            servers = turn.fetch_servers(ttl=ttl) if ttl else None
+            if servers:
+                with tx() as conn:
+                    current = spectator_authority.validate(conn, p.user_id, rid, token)
+                    if current['id'] != grant['id']:
+                        raise spectators.Denied('Spectator unavailable')
+                if timeutil.now() < now + timedelta(seconds=ttl):
+                    configuration = turn.build_spectator_configuration(grant, servers, ttl, now)
     except spectators.Denied:
+        # An actual authority denial must still fail closed, never issue TURN.
         raise forbidden('Modo Espectador indisponível.', code='spectator_unavailable') from None
+    except Exception:
+        # The independent TURN transaction has rolled back, preserving admission.
+        logging.getLogger(__name__).warning('TURN espectador indisponível; usando configuração ICE padrão.')
+    return {'token': token, 'expires_at': grant['expires_at'].isoformat(), **configuration}
+
 
 
 def _spectator_review_gate():
