@@ -8,7 +8,6 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from app.core.db import tx, insert, one
-from app.core.deps import load_principal
 from app.core.errors import AppError
 from app.services import psapp_flow as flow, psapp_link as data, ps_app_link as auth
 from conftest import admin_api, at, enrollment_payload, make_user, login, reserve
@@ -202,13 +201,17 @@ def test_session_cannot_start_while_agent_confirmation_is_in_flight(linked_world
 def test_owner_routes_scope_mfa_csrf_and_disabled_flag(world, monkeypatch):
     user = make_user('psapp_owner', roles=('owner',))
     api = login(user)
-    assert api.post('/me/mfa/setup').status_code == 403  # depend?ncia P1/painel, fora do P3
-    from app.services import auth as auth_service
+    client = login(make_user('psapp_client_mfa', roles=('client',)))
+    denied = client.post('/me/mfa/setup')
+    assert denied.status_code == 403 and denied.json()['code'] == 'forbidden'
+    setup = api.post('/me/mfa/setup')
+    assert setup.status_code == 200, setup.text
     from app.core import timeutil
     import pyotp
-    p = load_principal(api.c.cookies.get('lp_session'))
-    secret = auth_service.mfa_setup(p.user_id, p.username)['secret']
-    auth_service.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
+    secret = setup.json()['secret']
+    assert setup.json()['otpauth_uri'].startswith('otpauth://totp/')
+    confirmed = api.post('/me/mfa/confirm', json={'code': pyotp.TOTP(secret).at(timeutil.now())})
+    assert confirmed.status_code == 200, confirmed.text
     policy = api.get('/owner/terms').json()
     assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
     with tx() as conn:
@@ -400,14 +403,18 @@ def test_mel333_incomplete_com_limpeza_pendente_tambem_conclui(linked_world, mon
 def test_mel333_proprietario_repete_limpeza_so_da_propria_conta(world, monkeypatch, freeze):
     user = make_user('psapp_owner333', roles=('owner',))
     api = login(user)
-    assert api.post('/me/mfa/setup').status_code == 403
-    from app.services import auth as auth_service
+    client = login(make_user('psapp_client333_mfa', roles=('client',)))
+    denied = client.post('/me/mfa/setup')
+    assert denied.status_code == 403 and denied.json()['code'] == 'forbidden'
+    setup = api.post('/me/mfa/setup')
+    assert setup.status_code == 200, setup.text
     from app.core import timeutil
     from datetime import timedelta
     import pyotp
-    p = load_principal(api.c.cookies.get('lp_session'))
-    secret = auth_service.mfa_setup(p.user_id, p.username)['secret']
-    auth_service.mfa_confirm(p.user_id, p.session_id, pyotp.TOTP(secret).at(timeutil.now()))
+    secret = setup.json()['secret']
+    assert setup.json()['otpauth_uri'].startswith('otpauth://totp/')
+    confirmed = api.post('/me/mfa/confirm', json={'code': pyotp.TOTP(secret).at(timeutil.now())})
+    assert confirmed.status_code == 200, confirmed.text
     policy = api.get('/owner/terms').json()
     assert api.post('/owner/enrollment', json=enrollment_payload(policy)).status_code == 200
     with tx() as conn:
