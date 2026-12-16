@@ -37,14 +37,14 @@ def all_networks_symmetric(networks):
 
 @asynccontextmanager
 async def _open_udp_path(client, token, peer, platform, notifications, offer, progress,
-                         *, stage='control_udp', local_identity=None):
+                         *, stage='control_udp', local_identity=None, peer_options=None):
     """Tenta caminhos isolados sem alterar a rota global do host."""
     from .network import open_networks
     async with AsyncExitStack() as stack:
         if platform == 'PS5':
             local = (next((c['addr'] for c in local_identity['candidate'] if c['type'] == 'LOCAL'), None)
                      if local_identity else None)
-            networks = await stack.enter_async_context(open_networks(local_address=local))
+            networks = await stack.enter_async_context(open_networks(local_address=local, **(peer_options or {})))
             if all_networks_symmetric(networks):
                 # Aviso imediato: a tentativa abaixo é a única confirmação (o runtime não repete).
                 progress('network_symmetric', 'Todas as redes testadas indicam NAT simétrico; '
@@ -199,9 +199,17 @@ async def open_psn_connection(client, token, receiver, progress, *, platform='PS
         progress('control_authenticated', f'O {platform} autenticou o canal de controle.')
 
         media_offer = await wait_for_media_offer(client, token, peer, notifications, offer, **profile)
+        peer_options = {}
+        if platform == 'PS5':
+            requested = getattr(receiver, 'peer_queue_size', 0)
+            if requested:
+                peer_options['peer_queue_size'] = requested
+            if getattr(receiver, 'video_diagnostics_enabled', False) is True:
+                peer_options['diagnostics'] = True
         media_udp, media_message, media_selected = await stack.enter_async_context(
             _open_udp_path(client, token, peer, platform, notifications, media_offer, progress,
-                           stage='media_udp', local_identity=own)
+                           stage='media_udp', local_identity=own,
+                           **({'peer_options': peer_options} if peer_options else {}))
         )
         media_own, media_remote = media_message['connRequest'], media_offer.request['connRequest']
         await accept_control_candidate(

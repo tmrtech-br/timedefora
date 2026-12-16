@@ -688,6 +688,8 @@ class DirectLink:
         # Optional capability: absent/restricted receivers keep the legacy path.
         if getattr(self.receiver, 'socket_rcvbuf_bytes', None) is not None:
             self.receiver.socket_rcvbuf_bytes = getattr(self, 'socket_rcvbuf_bytes', 0)
+        if getattr(self.receiver, 'peer_queue_size', None) is not None:
+            self.receiver.peer_queue_size = getattr(self, 'peer_queue_size', 0)
 
     @property
     def last_video_at(self) -> float:
@@ -1317,7 +1319,9 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self.native_ctr = native_ctr
             self.fec_enabled = fec_enabled
             self.socket_rcvbuf_bytes = 0
+            self.peer_queue_size = 0
             self.video_diagnostics = diagnostics
+            self.video_diagnostics_enabled = diagnostics is not None
             self._diagnostics_warning_logged = False
             self.video_format = 'yuv420p'
             from .media_telemetry import trace_enabled

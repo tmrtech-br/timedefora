@@ -647,6 +647,8 @@ class VideoDiagnostics:
                            'sem_profile', 'codec_negociado', 'perfil_nivel', 'banda', 'prazo'))
 
     def __init__(self, *, udp_host=False):
+        self.peer_queue_snapshot = None
+        self._measure_collection = udp_host is True
         self._udp_host = None
         if udp_host:
             from .udp_diagnostics import UdpHostDiagnostics
@@ -979,6 +981,7 @@ class VideoDiagnostics:
             log.debug('Origem do PS5 indisponível para a medição.', exc_info=True)
 
     def snapshot(self):
+        snapshot_started = time.perf_counter() if self._measure_collection else None
         with self._lock:
             row = dict(self._values, **self._metadata)
             row.update(self._extra)
@@ -1022,6 +1025,15 @@ class VideoDiagnostics:
                     if ordered else None)
         if self._udp_host is not None:
             row['udp_host'] = self._udp_host.snapshot()
+        if self.peer_queue_snapshot is not None:
+            try:
+                peer_queue = self.peer_queue_snapshot()
+                if peer_queue is not None:
+                    row['peer_queue'] = peer_queue
+            except Exception:
+                row['peer_queue'] = dict(status='unavailable')
+        if snapshot_started is not None:
+            row['collector_snapshot_ms'] = round((time.perf_counter() - snapshot_started) * 1000, 3)
         return row
 
 
@@ -1071,4 +1083,16 @@ async def report_video_series(metrics):
 async def report_video_diagnostics(metrics):
     while True:
         await asyncio.sleep(10)
-        log.info('video_diagnostics %s', json.dumps(summarize_video_diagnostics(metrics.snapshot()), separators=(',', ':')))
+        row = summarize_video_diagnostics(metrics.snapshot())
+        log.info('video_diagnostics %s', serialize_video_diagnostics(row, measure=metrics._measure_collection))
+
+
+def serialize_video_diagnostics(row, *, measure=False):
+    """Time one JSON pass; append its duration without serializing the whole row again."""
+    started = time.perf_counter() if measure else None
+    encoded = json.dumps(row, separators=(',', ':'))
+    if started is not None:
+        duration = round((time.perf_counter() - started) * 1000, 3)
+        row['collector_serialization_ms'] = duration
+        encoded = encoded[:-1] + (',' if len(encoded) > 2 else '') + f'"collector_serialization_ms":{duration}' + '}'
+    return encoded
