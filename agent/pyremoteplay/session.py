@@ -582,7 +582,7 @@ class Session:
 
     def _sync_run_io(self, func, *args, **kwargs):
         """Run blocking function in executor. Called from sync method."""
-        asyncio.ensure_future(self._run_io(func, *args, **kwargs))
+        return asyncio.ensure_future(self._run_io(func, *args, **kwargs))
 
     async def _run_io(self, func, *args, **kwargs):
         """Run blocking function in executor."""

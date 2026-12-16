@@ -1118,8 +1118,8 @@ class CongestionPacket(AbstractPacket):
 
     def __init__(self, **kwargs):
         super().__init__(CongestionPacket.Type.CONGESTION)
-        self.received = kwargs.get("received") or 0
-        self.lost = kwargs.get("lost") or 0
+        self.received = min(65535, max(0, kwargs.get("received") or 0))
+        self.lost = min(65535, max(0, kwargs.get("lost") or 0))
 
     def bytes(self, cipher=None, encrypt=False, advance_by=0) -> bytes:
         """Return compiled bytes."""
@@ -1127,11 +1127,11 @@ class CongestionPacket(AbstractPacket):
         buf = bytearray(CongestionPacket.LENGTH)
         gmac = 0
         pack_into(
-            "!BxxHHII", buf, 0, self.type, self.received, self.lost, gmac, key_pos
+            "!BxxHHII", buf, 0, self.type, self.received, self.lost, gmac, 0
         )
         if cipher:
             gmac = cipher.get_gmac(bytes(buf))
             gmac = int.from_bytes(gmac, "big")
-            pack_into("!I", buf, 7, gmac)
+            pack_into("!II", buf, 7, gmac, key_pos)
             cipher.advance_key_pos(CongestionPacket.LENGTH)
         return bytes(buf)

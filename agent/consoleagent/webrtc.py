@@ -728,6 +728,7 @@ class WebRtcHub:
                 platform, asyncio.get_running_loop(), receiver, flags={
                     'native_ctr': bool(getattr(link, '_native_ctr', False)),
                     'fec': bool(getattr(link, '_fec_enabled', True)),
+                    'ps5_congestion_feedback': platform == 'ps5' and getattr(link, 'ps5_congestion_feedback', False) is True,
                     'passthrough': False if quality_fallback else (quality.mode == 'passthrough' if quality_on else self.experimental_h264_passthrough),
                     'frame_driven': self.video_frame_driven_enabled,
                     'video_diagnostics': self.video_diagnostics_enabled,

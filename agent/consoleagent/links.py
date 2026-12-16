@@ -660,6 +660,7 @@ class DirectLink:
         if not user:
             raise LinkError(f'Console {dev.host_name or t.host} não registrado neste agente: use "Pareamento" no painel com o PIN do console.')
         self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True), output_blocked=getattr(self, '_video_output_blocked', False))
+        self.receiver.ps5_congestion_feedback = getattr(self, 'ps5_congestion_feedback', False) is True
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -957,6 +958,7 @@ class PsnLink(DirectLink):
         self._connection_error = ''
         try:
             from concurrent.futures import TimeoutError as FutureTimeout
+            self.receiver.ps5_congestion_feedback = getattr(self, 'ps5_congestion_feedback', False) is True
             future = self._opening_future = asyncio.run_coroutine_threadsafe(self._open_owned(t), self._ensure_loop())
             # Guarda síncrona acompanha o timeout do loop e sua limpeza.
             deadline = time.monotonic() + self._open_timeout(t.platform) + (8 if t.platform == 'PS4' else 10)
