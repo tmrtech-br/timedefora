@@ -71,14 +71,18 @@ export class ControlState {
   private mouseAxes: Record<'right_x' | 'right_y', number | null> = { right_x: null, right_y: null };
   private publishedAxes = { ...this.axes };
   private publishedButtons: string[] = [];
-  constructor(now = 0) { this.sampledAt = now; configureMouse(readMousePrefs()); }
+  private buttonPublishedAt = new Map<string, number>();
+  private buttonPending = new Set<string>();
+  private mouseMovedAt = -Infinity;
+  constructor(now = 0, private robustControls = false) { this.sampledAt = now; configureMouse(readMousePrefs()); }
   hasMouse(): boolean {
     return !!(this.mouse.dx || this.mouse.dy || this.virtual.x || this.virtual.y || this.mouseAxes.right_x !== null || this.mouseAxes.right_y !== null);
   }
-  addMouse(dx: number, dy: number, sensitivity: number) {
+  addMouse(dx: number, dy: number, sensitivity: number, now = this.sampledAt) {
     if (![dx, dy, sensitivity].every(Number.isFinite)) return;
     this.mouse.dx += dx; this.mouse.dy += dy;
     this.mouse.sensitivity = sensitivity;
+    if (dx || dy) this.mouseMovedAt = now;
   }
   update(command: ConsoleCommand) {
     if (isPlayerButtonBlocked(command.name, true)) return;
@@ -88,7 +92,10 @@ export class ControlState {
         this.axes[command.name] = value;
         if (value !== 0) this.pulse[command.name] = value;
       }
-    } else if (command.pressed) this.buttons.add(command.name);
+    } else if (command.pressed) {
+      this.buttons.add(command.name);
+      if (this.robustControls) this.buttonPending.add(command.name);
+    }
     else this.buttons.delete(command.name);
   }
   reset(now = this.sampledAt) {
@@ -97,11 +104,16 @@ export class ControlState {
     this.mouse.dx = 0; this.mouse.dy = 0; this.virtual = { x: 0, y: 0 };
     this.mouseAxes = { right_x: null, right_y: null };
     this.buttons.clear();
+    this.buttonPending.clear(); this.buttonPublishedAt.clear(); this.mouseMovedAt = -Infinity;
     for (const name of CONTROL_AXES) this.axes[name] = 0;
     this.publishedAxes = { ...this.axes };
     this.publishedButtons = [];
   }
   packet(now = this.sampledAt + CONTROL_SAMPLE_MS, sampleMouse = true, mouseOnly = false) {
+    if (this.robustControls && !mouseMode.continuous && now - this.mouseMovedAt > 50) {
+      this.mouse.dx = 0; this.mouse.dy = 0;
+      this.mouseAxes = { right_x: null, right_y: null };
+    }
     // Conservar um toque não zero até um envio; o centro sai no seguinte.
     // Um valor por eixo, sem histórico de movimentos.
     const axes = { ...(mouseOnly ? this.publishedAxes : this.axes) };
@@ -113,6 +125,16 @@ export class ControlState {
       // não antecipa eixos nem consome pulsos de teclado/gamepad.
       this.publishedAxes = { ...axes };
       this.publishedButtons = [...this.buttons];
+      if (this.robustControls) {
+        for (const name of this.buttonPending) {
+          if (!this.buttonPublishedAt.has(name)) this.buttonPublishedAt.set(name, now);
+        }
+        for (const [name, first] of this.buttonPublishedAt) {
+          if (!this.buttons.has(name) && now - first >= 40) {
+            this.buttonPublishedAt.delete(name); this.buttonPending.delete(name);
+          } else if (!this.publishedButtons.includes(name)) this.publishedButtons.push(name);
+        }
+      }
       this.pulse = {};
     }
     // Cada tick periódico amostra; só janelas minúsculas acumulam. Botões repetem
@@ -133,6 +155,7 @@ export class ControlState {
       this.sampledAt = now;
     }
     for (const name of ['right_x', 'right_y'] as const) {
+      if (this.robustControls && !mouseMode.continuous && now - this.mouseMovedAt > 50) this.mouseAxes[name] = null;
       if (this.mouseAxes[name] !== null) axes[name] = this.mouseAxes[name];
     }
     return JSON.stringify({ type: 'state', seq: ++this.seq, axes, buttons: this.publishedButtons });

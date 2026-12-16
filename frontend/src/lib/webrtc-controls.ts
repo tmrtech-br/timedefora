@@ -9,22 +9,28 @@ export function resetWebRtcControls(sessionId: string): void {
   if (entry) { entry.state.reset(performance.now()); entry.flush(); }
 }
 
-export function registerWebRtcControls(sessionId: string, channel: RTCDataChannel, fastMouse = false, fastAxes = false): () => void {
-  const state = new ControlState(performance.now());
+export function registerWebRtcControls(sessionId: string, channel: RTCDataChannel, fastMouse = false, fastAxes = false, robustControls = false): () => void {
+  const state = new ControlState(performance.now(), robustControls);
   let congested = false;
   let lastSent = -Infinity;
   let axisTimer: ReturnType<typeof setTimeout> | null = null;
-  const resetLocal = () => {
+  const resetLocal = (congestion = false) => {
     state.reset(performance.now());
-    window.dispatchEvent(new Event('locaplay-input-reset'));
+    window.dispatchEvent(Object.assign(new Event('locaplay-input-reset'), { detail: { congestion: robustControls && congestion } }));
   };
   const flush = (sampleMouse = false, mouseOnly = false) => {
     if (channel.readyState !== 'open') return false;
     if (channel.bufferedAmount > 1024) {
-      if (!congested) { congested = true; resetLocal(); }
+      if (!congested) { congested = true; resetLocal(true); }
       return false;
     }
-    try { channel.send(state.packet(performance.now(), sampleMouse, mouseOnly)); congested = false; lastSent = performance.now(); return true; }
+    try {
+      channel.send(state.packet(performance.now(), sampleMouse, mouseOnly));
+      const recovered = congested;
+      congested = false; lastSent = performance.now();
+      if (robustControls && recovered) window.dispatchEvent(new Event('locaplay-input-recovered'));
+      return true;
+    }
     catch { resetLocal(); return false; }
   };
   const axisChanged = () => {
@@ -75,6 +81,6 @@ export function hasWebRtcControl(sessionId: string): boolean {
 export function addWebRtcMouse(sessionId: string, dx: number, dy: number, sensitivity: number): boolean {
   const entry = channels.get(sessionId);
   if (!entry || !hasWebRtcControl(sessionId)) return false;
-  entry.state.addMouse(dx, dy, sensitivity);
+  entry.state.addMouse(dx, dy, sensitivity, performance.now());
   return true;
 }

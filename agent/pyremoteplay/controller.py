@@ -47,6 +47,9 @@ class Controller:
         # LocaPlay BUG-003b: snapshot and serialize state sends across threads.
         self._state_lock = threading.Lock()
         self._send_lock = threading.Lock()
+        self._event_lock = threading.RLock()
+        self.robust_controls = False
+        self._event_retries = []
         self._trace_origins = [None] * 4
         self._last_state_at = None
         self.on_state_sent = None  # optional monotonic timestamp observer
@@ -67,6 +70,7 @@ class Controller:
         self._stick_state = ControllerState()
         self._trace_origins = [None] * 4
         self._last_state_at = None
+        self._event_retries = []
 
     def __reset_worker(self):
         self._should_send = threading.Semaphore()
@@ -80,8 +84,15 @@ class Controller:
         failure, repeated = None, 0
         while self.running:
             try:
-                self._should_send.acquire(timeout=Controller.STATE_INTERVAL_MAX_MS)
+                timeout = Controller.STATE_INTERVAL_MAX_MS
+                if self.robust_controls and self.ready:
+                    with self._event_lock:
+                        if self._event_retries:
+                            timeout = max(0, min(timeout, self._event_retries[0] - time.monotonic()))
+                self._should_send.acquire(timeout=timeout)
                 if self.ready:
+                    if self.robust_controls:
+                        self._retry_events()
                     self.update_sticks()
                     if failure is not None:
                         _LOGGER.info("Controller thread recovered; error repeated %s more times", repeated)
@@ -140,6 +151,8 @@ class Controller:
     def stop(self):
         """Stop Controller."""
         self._stop_event.set()
+        if self.robust_controls:
+            self._should_send.release()
 
     def disconnect(self):
         """Stop and Disconnect Controller. Must be called to change session."""
@@ -184,6 +197,10 @@ class Controller:
 
     def _send_event(self):
         """Send controller button event."""
+        with self._event_lock:
+            self._send_event_locked()
+
+    def _send_event_locked(self):
         data = b"".join(self._event_buf)
         if not data:
             return
@@ -191,6 +208,13 @@ class Controller:
             FeedbackHeader.Type.EVENT, self._sequence_event, data=data
         )
         self._sequence_event = (self._sequence_event + 1) & 0xFFFF
+
+    def _retry_events(self):
+        # Replay the CURRENT history, never an old press after a newer release.
+        with self._event_lock:
+            if self._event_retries and self._event_retries[0] <= time.monotonic():
+                self._event_retries.pop(0)
+                self._send_event_locked()
 
     def _add_event_buffer(self, event: FeedbackEvent):
         """Append event to beginning of byte buffer.
@@ -225,13 +249,13 @@ class Controller:
                 _LOGGER.error("Invalid button: %s", name)
                 return None
 
-        if _action == self.ButtonAction.PRESS:
-            self._add_event_buffer(FeedbackEvent(button, is_active=True))
-        elif _action == self.ButtonAction.RELEASE:
-            self._add_event_buffer(FeedbackEvent(button, is_active=False))
-        elif _action == self.ButtonAction.TAP:
-            self._add_event_buffer(FeedbackEvent(button, is_active=True))
-        self._send_event()
+        with self._event_lock:
+            self._add_event_buffer(FeedbackEvent(button, is_active=_action != self.ButtonAction.RELEASE))
+            if self.robust_controls:
+                now = time.monotonic()
+                self._event_retries = [now + delay for delay in (.05, .1, .2)]
+                self._should_send.release()
+            self._send_event()
         return button, _action
 
     def button(
@@ -279,6 +303,17 @@ class Controller:
         if _action == self.ButtonAction.TAP:
             await asyncio.sleep(delay)
             await self.async_button(button, self.ButtonAction.RELEASE)
+
+    def set_sticks(self, left, right):
+        """Publish both sticks with one lock and one worker notification."""
+        left, right = StickState(*left), StickState(*right)
+        with self._state_lock:
+            self._stick_state = ControllerState(left=left, right=right)
+            trace = getattr(getattr(self._session, 'stream', None), 'control_trace', None)
+            if trace is not None:
+                self._trace_origins = [(trace.origin_token, getattr(trace.context, 'origin', None), v)
+                                      for v in (left.x, left.y, right.x, right.y)]
+            self._should_send.release()
 
     def stick(
         self,

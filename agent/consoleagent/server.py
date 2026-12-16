@@ -320,6 +320,11 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             else:
                 link = ChiakiLink(cfg.chiaki_path, hide_window=cfg.chiaki_hide_window)
             link.video_quality_experiment = quality
+            ident = str((body.get('target') or {}).get('console_identifier')
+                        or (body.get('settings') or {}).get('console_identifier')
+                        or body.get('console_identifier') or '').strip()
+            local_controls = cfg.consoles.get(ident) or cfg.consoles.get(console_id) or {}
+            link.controls_robust_enabled = local_controls.get('controls_robust_enabled') is True
             link.video_quality_config_key = quality_key
             link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))

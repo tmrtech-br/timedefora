@@ -173,6 +173,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     if not isinstance(cfg.consoles, dict) or not all(isinstance(v, dict) for v in cfg.consoles.values()):
         raise ConfigError('"consoles" deve ser um objeto: {"PS4-118": {"nickname": ..., "regist_key": ...}}.')
     for name, c in cfg.consoles.items():
+        if type(c.get('controls_robust_enabled', False)) is not bool:
+            raise ConfigError(f'consoles.{name}.controls_robust_enabled deve ser booleano.')
         from .video_quality import QualityExperiment
         try:
             QualityExperiment.from_local(c.get('video_quality_experiment'))

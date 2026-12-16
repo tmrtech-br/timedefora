@@ -216,12 +216,15 @@ class CheckedPad:
 class DirectPad:
     """Controle do jogador enviado direto na sessão Remote Play deste console (não existe controle virtual no Windows)."""
 
-    def __init__(self, controller, check=lambda: None, check_player=None):
+    def __init__(self, controller, check=lambda: None, check_player=None, *, robust_controls=False):
         from .input_timing import InputTiming
         self._c = controller
+        self.robust_controls = robust_controls is True
+        self._c.robust_controls = self.robust_controls
         self._check = check
         self._check_player = check if check_player is None else check_player
         self._pressed: set[str] = set()
+        self._dirty_buttons: set[str] = set()
         # F0.3: console_send_interval = só envios com estado novo (taxa real);
         # reenvios de keepalive do mesmo estado vão para métrica própria.
         self.send_timing = InputTiming('console_send_interval')
@@ -241,13 +244,19 @@ class DirectPad:
             if name not in _BUTTONS:
                 raise ValueError(f'Botão desconhecido: {name}')
             pressed = bool(command.get('pressed', True))
-            if pressed == (name in self._pressed):
+            if pressed == (name in self._pressed) and name not in self._dirty_buttons:
                 return                                # sem mudança (repetição)
+            if self.robust_controls:
+                (self._pressed.add if pressed else self._pressed.discard)(name)
+                self._dirty_buttons.add(name)
             result = self._c.button(_BUTTONS[name], 'press' if pressed else 'release')
             if name in ('l3', 'r3'):
                 # MEL-0114: prova de que o clique do analógico chegou ao Remote Play (False = sessão inválida).
                 log.info('event=input.stick_click name=%s pressed=%s sent=%s', name, pressed, result is not False)
+            if result is False and self.robust_controls:
+                raise LinkError('Controle indisponível durante envio de botão.')
             (self._pressed.add if pressed else self._pressed.discard)(name)
+            self._dirty_buttons.discard(name)
         elif kind == 'axis':
             if name not in _AXES:
                 raise ValueError(f'Eixo desconhecido: {name}')
@@ -255,6 +264,23 @@ class DirectPad:
             self._c.stick(stick, axis=axis, value=max(-1.0, min(1.0, float(command.get('value', 0)))))
         else:
             raise ValueError('Tipo de comando inválido.')
+
+    def apply_state(self, command: dict) -> None:
+        """Caller holds the runtime fence; publish axes together after validation."""
+        from remoteplay.media.webrtc_control import validate_command, BUTTONS
+        command = validate_command(command)
+        self._check_player()
+        failures = []
+        for name in sorted(BUTTONS):
+            try:
+                self.apply({'type': 'button', 'name': name, 'pressed': name in command['buttons']})
+            except Exception as error:
+                failures.append(error)
+        axes = command['axes']
+        self._c.set_sticks((float(axes['left_x']), float(axes['left_y'])),
+                           (float(axes['right_x']), float(axes['right_y'])))
+        if failures:
+            raise failures[0]
 
     def press(self, name: str, hold: float = 0.12) -> None:
         """Toque curto (roteiros internos; pode usar o botão PS)."""
@@ -274,7 +300,7 @@ class DirectPad:
                 break
 
     def reset(self) -> None:
-        for name in list(self._pressed):
+        for name in list(self._pressed | (self._dirty_buttons if self.robust_controls else set())):
             try:
                 self._c.button(_BUTTONS[name], 'release')
             except Exception:
@@ -833,7 +859,8 @@ class DirectLink:
         if not self.device:
             raise GamepadUnavailable('Console não conectado: o controle só existe durante a sessão Remote Play.')
         return DirectPad(self.device.controller, self.check_connection,
-                         lambda: self.check_connection(automation=False))
+                         lambda: self.check_connection(automation=False),
+                         robust_controls=getattr(self, 'controls_robust_enabled', False))
 
     def check_connection(self, *, automation=True):
         """A short video pause blocks automation without retiring the player's session."""
@@ -1117,7 +1144,8 @@ class PsnLink(DirectLink):
         if self._controller is None:
             raise GamepadUnavailable('Conecte ao PS4 pela PSN antes de usar o controle.')
         return DirectPad(self._controller, self.check_connection,
-                         lambda: self.check_connection(automation=False))
+                         lambda: self.check_connection(automation=False),
+                         robust_controls=getattr(self, 'controls_robust_enabled', False))
 
 
 async def _shutdown_device(dev) -> None:

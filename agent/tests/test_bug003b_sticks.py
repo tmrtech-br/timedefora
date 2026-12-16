@@ -116,10 +116,11 @@ def test_concurrent_updates_serialize_sends_and_preserve_next_change():
     assert sent == [(0, StickState(.5, 0).x), (1, StickState(-.5, 0).x)]
 
 
-def test_direct_pad_measures_actual_sends_not_axis_calls(pad):
+@pytest.mark.parametrize('robust_controls', [False, True])
+def test_direct_pad_measures_actual_sends_not_axis_calls(pad, robust_controls):
     from consoleagent.links import DirectPad
     controller, send, clock = pad
-    direct = DirectPad(controller)
+    direct = DirectPad(controller, robust_controls=robust_controls)
     for value in [.1, .3, .5]:
         direct.apply({'type': 'axis', 'name': 'right_x', 'value': value})
     controller.update_sticks()

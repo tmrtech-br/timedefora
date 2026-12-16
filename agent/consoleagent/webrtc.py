@@ -721,6 +721,8 @@ class WebRtcHub:
             from remoteplay.media.webrtc_control import ControlChannel
             trace = _control_trace_for_link(link)
             control_options = {'performance': performance} if performance is not None else {}
+            if getattr(link, 'controls_robust_enabled', False) is True:
+                control_options['robust_controls'] = True
             entry['control'] = ControlChannel(on_input, control_trace=trace, **control_options).start()
             @pc.on('datachannel')
             def _datachannel(channel):
@@ -728,6 +730,10 @@ class WebRtcHub:
                     channel.close()
                     return
                 last_probe = 0.0
+                if control_options.get('robust_controls') is True:
+                    close_channel = getattr(channel, 'close', None)
+                    if callable(close_channel):
+                        entry['control'].on_failure = close_channel
 
                 @channel.on('close')
                 def _control_closed():
@@ -1009,7 +1015,10 @@ class WebRtcHub:
         message = f'Transmissão de {note} iniciada.'
         if warning:
             message = f'{warning} {message}'
-        return {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}, message
+        answer = {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}
+        if getattr(link, 'controls_robust_enabled', False) is True:
+            answer['controls_robust_enabled'] = True
+        return answer, message
 
     async def close(self, console_id: str, session_id: str | None = None) -> None:
         """Retira a conexão e a fecha em SEGUNDO PLANO (com limite): fechar uma conexão presa não pode travar o agente."""

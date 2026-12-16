@@ -1987,10 +1987,13 @@ class ConsoleRuntime:
                 try:
                     pad = self.ensure_pad()
                     if command['type'] == 'state':
-                        for name in sorted(BUTTONS):
-                            pad.apply({'type': 'button', 'name': name, 'pressed': name in command['buttons']})
-                        for name, value in command['axes'].items():
-                            pad.apply({'type': 'axis', 'name': name, 'value': value})
+                        if getattr(pad, 'robust_controls', False) is True:
+                            pad.apply_state(command)
+                        else:
+                            for name in sorted(BUTTONS):
+                                pad.apply({'type': 'button', 'name': name, 'pressed': name in command['buttons']})
+                            for name, value in command['axes'].items():
+                                pad.apply({'type': 'axis', 'name': name, 'value': value})
                     else:
                         pad.apply(command)
                 except PermissionError:
@@ -1998,6 +2001,8 @@ class ConsoleRuntime:
                 except (LinkError, GamepadUnavailable, OSError, RuntimeError):
                     # A conexão pode cair entre a checagem e a escrita no controle.
                     self._drop_pad()
+                    if getattr(self.link, 'controls_robust_enabled', False) is True:
+                        raise  # keep the channel's failed state retryable
         finally:
             # Resumo periódico fora do lock que protege a sessão e o pad.
             self.input_lock_timing.observe(waited_ms)

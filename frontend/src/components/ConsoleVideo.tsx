@@ -314,6 +314,10 @@ export default function ConsoleVideo({ sessionId, token, muted, paused = false, 
           type: 'offer', sdp: conn.localDescription?.sdp, ...(cfg.turn_ticket ? { turn_ticket: cfg.turn_ticket } : {}),
         } }) });
         if (closed || attemptFailed) return;
+        if (res.answer?.controls_robust_enabled === true) {
+          unregisterControl?.();
+          unregisterControl = registerWebRtcControls(sessionId, control, currentTuning().fastMouse, currentTuning().fastAxes, true);
+        }
         setFpsWarning(typeof res.message === 'string' && res.message.startsWith('Limitado a 30 FPS:') ? res.message : '');
         const answer = separateAudio && typeof res.answer?.sdp === 'string'
           ? { ...res.answer, sdp: separateAudioMsid(res.answer.sdp, true) }
