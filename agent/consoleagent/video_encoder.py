@@ -281,6 +281,7 @@ class QualityNVENC(HardwareH264):
         self._ramp_finished = False
         self._ramp_end_reason = None
         self._ramp_floor_ms = None
+        self._ramp_congestion_windows = set()
         self._ramp_reached_90 = False
         self.ramp_reconfigurations = 0
         self.target_bitrate = 2_500_000
@@ -388,13 +389,17 @@ class QualityNVENC(HardwareH264):
                 # Uma única reconfiguração evita a sequência de IDRs da escada.
                 # DirectFloor é a autoridade de saúde; nunca usar REMB bruto.
                 congested = self.congestion_source is not None and self.congestion_source()
+                # Janelas fixas de 3 s desde o primeiro quadro: um dano
+                # isolado (congested <=3 s) ocupa no máximo duas janelas.
                 if congested:
-                    self._ramp_end_reason = 'congestionamento'
+                    self._ramp_congestion_windows.add(int((now - self._ramp_started_at) // 3))
+                if len(self._ramp_congestion_windows) >= 3:
+                    self._ramp_end_reason = 'congestao_persistente'
                 elif current >= self.max_bitrate * .9:
                     self._ramp_end_reason = 'alvo_90'
                 elif now - self._ramp_started_at > self.experiment.fast_ramp_window_seconds:
                     self._ramp_end_reason = 'janela'
-                elif floor >= self.max_bitrate * .9 and self.target_bitrate > current:
+                elif not congested and floor >= self.max_bitrate * .9 and self.target_bitrate > current:
                     target = self.target_bitrate
                     change = ramp_change = True
                     self._ramp_end_reason = 'piso_valido'
@@ -421,9 +426,10 @@ class QualityNVENC(HardwareH264):
                          self.rate_session,current,target,self.rate_reconfigurations)
             if ramp_ended:
                 log.info('quality_experiment_ramp_fim motivo_fim=%s tempo_ate_piso_ms=%s '
-                         'reconfiguracoes_rampa=%s janela_s=%s',
+                         'reconfiguracoes_rampa=%s janela_s=%s congestoes_na_rampa=%s',
                          self._ramp_end_reason, self._ramp_floor_ms,
-                         self.ramp_reconfigurations, self.experiment.fast_ramp_window_seconds)
+                         self.ramp_reconfigurations, self.experiment.fast_ramp_window_seconds,
+                         len(self._ramp_congestion_windows))
         try:
             yield from PresetH264._encode_frame(self, frame, force_keyframe)
             if (self.experiment.fast_ramp and not self._ramp_reached_90
