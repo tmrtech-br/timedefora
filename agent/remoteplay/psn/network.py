@@ -43,7 +43,7 @@ def default_route_address():
 
 
 @asynccontextmanager
-async def open_networks(*, local_address=None):
+async def open_networks(*, local_address=None, peer_queue_size=0, diagnostics=False):
     """Prova em paralelo limitado; conserva sockets, ordem estável e limpeza no cancelamento."""
     preferred = local_address or default_route_address()
     async with AsyncExitStack() as stack:
@@ -52,7 +52,12 @@ async def open_networks(*, local_address=None):
         async def probe(address):
             async with limit:
                 try:
-                    udp = await stack.enter_async_context(StunClient(local_address=address))
+                    options = {}
+                    if peer_queue_size:
+                        options['peer_queue_size'] = peer_queue_size
+                    if diagnostics is True:
+                        options['diagnostics'] = True
+                    udp = await stack.enter_async_context(StunClient(local_address=address, **options))
                     mappings = await udp.probe_many()
                     udp.nat_kind = classify_nat(mappings)
                     udp.shared_address = (ipaddress.IPv4Address(address) in _SHARED

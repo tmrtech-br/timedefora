@@ -165,6 +165,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
         self._probe = None
         self._last_control = None
         self._last_fec = {}
+        self._previous_summary_serialization_ms = None
         self._last_congestion = {}
         self._transport_last = {}
         self._receiver = self._sender = None
@@ -471,6 +472,8 @@ class PerformanceDiagnostics(VideoDiagnostics):
         return row
 
     def _sample(self, process, psutil, previous, now):
+        measure_collection = self.flags.get('video_diagnostics') is True
+        snapshot_started = time.perf_counter() if measure_collection else None
         at, cpu, threads, net = previous
         elapsed = max(.000001, now - at)
         row = self._window_snapshot()
@@ -485,8 +488,14 @@ class PerformanceDiagnostics(VideoDiagnostics):
         names = {t.native_id: _thread_name(t.name) for t in threading.enumerate()}
         logical = psutil.cpu_count() or 1
         host_net = psutil.net_io_counters()
+        if measure_collection:
+            self.peer_queue_snapshot = getattr(self._receiver, 'peer_queue_snapshot', None)
         diagnostics_row = super().snapshot()
-        from .media_telemetry import summarize_video_diagnostics
+        from .media_telemetry import summarize_video_diagnostics, serialize_video_diagnostics
+        if snapshot_started is not None:
+            diagnostics_row['collector_snapshot_ms'] = round((time.perf_counter() - snapshot_started) * 1000, 3)
+            diagnostics_row['collector_previous_summary_serialization_ms'] = self._previous_summary_serialization_ms
+        diagnostics_json = serialize_video_diagnostics(diagnostics_row, measure=measure_collection)
         log.info('video_diagnostics %s', json.dumps(summarize_video_diagnostics(diagnostics_row), separators=(',', ':')))
         row.update(schema_version=1, ts_monotonic_s=now, janela_s=elapsed,
                    sessao_opaca=self.session, plataforma=self.plataforma, commit=self.commit,
@@ -502,7 +511,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
                        for tid, value in current_threads.items() if tid in threads]),
                    rede_host_rx_bytes_s=max(0, host_net.bytes_recv - net.bytes_recv) / elapsed,
                    rede_host_tx_bytes_s=max(0, host_net.bytes_sent - net.bytes_sent) / elapsed,
-                   video_diagnostics_json=json.dumps(diagnostics_row, separators=(',', ':')))
+                   video_diagnostics_json=diagnostics_json)
         handler = self._handler()
         stream = getattr(handler, '_v_stream', None)
         congestion = getattr(handler, 'congestion_counters', {})
@@ -618,7 +627,11 @@ class PerformanceDiagnostics(VideoDiagnostics):
                     self.count('erros_coletor_n')
                     continue
                 try:
-                    log.info('perf_summary %s', json.dumps(row, separators=(',', ':')))
+                    started = time.perf_counter() if self.flags.get('video_diagnostics') is True else None
+                    summary = json.dumps(row, separators=(',', ':'))
+                    if started is not None:
+                        self._previous_summary_serialization_ms = round((time.perf_counter() - started) * 1000, 3)
+                    log.info('perf_summary %s', summary)
                     self._write_row(row)
                 except Exception:
                     self.count('erros_escritor_n')

@@ -13,6 +13,7 @@ import logging
 import secrets
 import socket
 import struct
+import threading
 from dataclasses import dataclass
 
 COOKIE = 0x2112A442
@@ -95,20 +96,53 @@ def parse_binding_response(packet: bytes, txid: bytes) -> tuple[str, int]:
 PEER_QUEUE_SIZE = 128
 
 
+def resolve_peer_queue_size(value):
+    if type(value) is int and (value == 0 or 128 <= value <= 8192):
+        return value
+    logging.getLogger(__name__).warning('peer_queue_size')
+    return 0
+
+
 class _Dispatcher(asyncio.DatagramProtocol):
-    def __init__(self):
+    def __init__(self, *, peer_queue_size=0, diagnostics=False):
         self.pending: dict[bytes, asyncio.Future] = {}
-        self.peer_packets = asyncio.Queue(maxsize=PEER_QUEUE_SIZE)
+        requested = resolve_peer_queue_size(peer_queue_size)
+        self.peer_packets = asyncio.Queue(maxsize=requested or PEER_QUEUE_SIZE)
         self.dropped = 0
+        self._metrics_lock = threading.Lock() if diagnostics is True else None
+        self._depth_max = self._previous_dropped = 0
+        if requested:
+            logging.getLogger(__name__).info('peer_queue aplicado pedido=%s', requested)
+
+    def take_peer_queue_snapshot(self):
+        if self._metrics_lock is None:
+            return None
+        with self._metrics_lock:
+            reset = self.dropped < self._previous_dropped
+            row = dict(capacity=self.peer_packets.maxsize, depth_max=self._depth_max,
+                       dropped_total=self.dropped,
+                       dropped_delta=None if reset else self.dropped - self._previous_dropped,
+                       status='counter_reset_or_wrap' if reset else 'ok')
+            self._previous_dropped = self.dropped
+            self._depth_max = self.peer_packets.qsize()
+            return row
+
+    def _put_peer(self, data, addr):
+        if self.peer_packets.full():
+            self.peer_packets.get_nowait()          # descarta o mais antigo
+            self.dropped += 1  # Python int: não dá wrap em 32/64 bits.
+            if self.dropped in (1, 100) or self.dropped % 1000 == 0:
+                logging.getLogger(__name__).warning('Fila UDP do console cheia: %d pacote(s) antigo(s) descartado(s).', self.dropped)
+        self.peer_packets.put_nowait((data, addr))
 
     def datagram_received(self, data: bytes, addr):
         if len(data) < 20 or data[4:8] != struct.pack('!I', COOKIE):
-            if self.peer_packets.full():
-                self.peer_packets.get_nowait()          # descarta o mais antigo
-                self.dropped += 1
-                if self.dropped in (1, 100) or self.dropped % 1000 == 0:
-                    logging.getLogger(__name__).warning('Fila UDP do console cheia: %d pacote(s) antigo(s) descartado(s).', self.dropped)
-            self.peer_packets.put_nowait((data, addr))
+            if self._metrics_lock is None:
+                self._put_peer(data, addr)
+            else:
+                with self._metrics_lock:
+                    self._put_peer(data, addr)
+                    self._depth_max = max(self._depth_max, self.peer_packets.qsize())
             return
         txid = data[8:20]
         future = self.pending.get(txid)
@@ -129,12 +163,21 @@ class StunClient:
     O socket permanece aberto durante o uso do cliente. O chamador deve concluir
     a seleção de candidatos e o punch antes de fechar o recurso.
     """
-    def __init__(self, sock: socket.socket | None = None, *, local_address='0.0.0.0'):
+    def __init__(self, sock: socket.socket | None = None, *, local_address='0.0.0.0',
+                 peer_queue_size=0, diagnostics=False):
         self._socket = sock
         self._own = sock is None
         self.transport = None
         self._protocol = None
         self.local_address = local_address
+        self._peer_queue_size = peer_queue_size
+        self._peer_diagnostics = diagnostics
+
+    def _make_dispatcher(self):
+        return _Dispatcher(peer_queue_size=self._peer_queue_size, diagnostics=self._peer_diagnostics)
+
+    def take_peer_queue_snapshot(self):
+        return self._protocol.take_peer_queue_snapshot() if self._protocol else None
 
     async def __aenter__(self):
         sock = self._socket
@@ -149,7 +192,7 @@ class StunClient:
         sock.setblocking(False)
         loop = asyncio.get_running_loop()
         try:
-            self.transport, self._protocol = await loop.create_datagram_endpoint(_Dispatcher, sock=sock)
+            self.transport, self._protocol = await loop.create_datagram_endpoint(self._make_dispatcher, sock=sock)
         except BaseException:
             sock.close()
             raise

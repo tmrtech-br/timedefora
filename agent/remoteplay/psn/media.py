@@ -97,6 +97,12 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
                       resolution=resolution, fps=fps, quality=quality, codec='h264')
     executor = session._thread_executor
     transport = _MediaTransport(udp.transport)
+    diagnostics = getattr(receiver, 'video_diagnostics', None)
+    queue_snapshot = getattr(udp, 'take_peer_queue_snapshot', None)
+    if (platform == 'PS5' and getattr(receiver, 'video_diagnostics_enabled', False) is True
+            and diagnostics is not None and callable(queue_snapshot)):
+        receiver.peer_queue_snapshot = queue_snapshot
+        diagnostics.peer_queue_snapshot = queue_snapshot
 
     async def receive():
         try:
@@ -158,6 +164,13 @@ async def open_ps4_media(udp, selected, own, remote, cipher, identifier, receive
                         'pelo canal de mídia dentro do prazo, mesmo após aguardar o despertar do console.')
         raise MediaNegotiationError(message) from exc
     finally:
+        if queue_snapshot is not None and getattr(receiver, 'peer_queue_snapshot', None) is queue_snapshot:
+            receiver.peer_queue_snapshot = None
+            observer = getattr(receiver, 'video_diagnostics', None)
+            if observer is not None:
+                observer.peer_queue_snapshot = None
+            if diagnostics is not None:
+                diagnostics.peer_queue_snapshot = None
         if reader:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)

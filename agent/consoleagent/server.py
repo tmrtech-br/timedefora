@@ -326,6 +326,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             link.sender_perf_counter_enabled = resolve_console_flag(cfg, console_id, body, 'sender_perf_counter_enabled')
             link.ps5_congestion_feedback = resolve_console_flag(cfg, console_id, body, 'ps5_congestion_feedback')
             link.socket_rcvbuf_bytes = resolve_console_flag(cfg, console_id, body, 'socket_rcvbuf_bytes')
+            link.peer_queue_size = resolve_console_flag(cfg, console_id, body, 'peer_queue_size')
             link.video_quality_config_key = quality_key
             link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))

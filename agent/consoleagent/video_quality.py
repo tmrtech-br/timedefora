@@ -76,9 +76,10 @@ def console_config_candidates(console_id, body):
 def resolve_console_flag(cfg, console_id, body, option):
     """Local flag: UUID, transport identifier, then confirmed unique name.
 
-    socket_rcvbuf_bytes is the sole integer option; all other flags stay strict booleans.
+    Integer options are opt-in; all other flags stay strict booleans.
     """
-    default = 0 if option == 'socket_rcvbuf_bytes' else False
+    integer_ranges = {'socket_rcvbuf_bytes': (262144, 8388608), 'peer_queue_size': (128, 8192)}
+    default = 0 if option in integer_ranges else False
     for source, value, unique in console_config_candidates(console_id, body):
         if not isinstance(value, str) or not value.strip():
             continue
@@ -86,12 +87,13 @@ def resolve_console_flag(cfg, console_id, body, option):
         if isinstance(local, dict) and option in local:
             if source == 'console_name' and unique is not True:
                 return default
-            if option == 'socket_rcvbuf_bytes':
+            if option in integer_ranges:
                 requested = local[option]
+                low, high = integer_ranges[option]
                 if type(requested) is int:
-                    if requested == 0 or 262144 <= requested <= 8388608:
+                    if requested == 0 or low <= requested <= high:
                         return requested
-                logging.getLogger(__name__).warning('socket_rcvbuf_bytes')
+                logging.getLogger(__name__).warning(option)
                 return 0
             return local[option] is True
     return default
