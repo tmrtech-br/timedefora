@@ -12,7 +12,8 @@ class InputTiming:
     REPORT_SECONDS = 10
 
     def __init__(self, metric, *, capacity=8192):
-        if metric not in ('receive_interval', 'input_lock_wait', 'console_send_interval'):
+        if metric not in ('receive_interval', 'input_lock_wait', 'console_send_interval',
+                          'console_keepalive_interval'):
             raise ValueError('Métrica de controle desconhecida')
         self.metric = metric
         self.samples = deque(maxlen=capacity)

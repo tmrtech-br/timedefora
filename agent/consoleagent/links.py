@@ -225,8 +225,15 @@ class DirectPad:
         self._check_player = check if check_player is None else check_player
         self._pressed: set[str] = set()
         self._dirty_buttons: set[str] = set()
+        # F0.3: console_send_interval = só envios com estado novo (taxa real);
+        # reenvios de keepalive do mesmo estado vão para métrica própria.
         self.send_timing = InputTiming('console_send_interval')
-        self._c.on_state_sent = self.send_timing.interval
+        self.keepalive_timing = InputTiming('console_keepalive_interval')
+        self._c.on_state_sent = self._state_sent
+
+    def _state_sent(self, now) -> None:
+        keepalive = getattr(self._c, 'last_state_was_keepalive', False) is True
+        (self.keepalive_timing if keepalive else self.send_timing).interval(now)
 
     def apply(self, command: dict) -> None:
         self._check_player()

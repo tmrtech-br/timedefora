@@ -116,15 +116,27 @@ def test_concurrent_updates_serialize_sends_and_preserve_next_change():
     assert sent == [(0, StickState(.5, 0).x), (1, StickState(-.5, 0).x)]
 
 
-def test_direct_pad_measures_actual_sends_not_axis_calls(pad):
+@pytest.mark.parametrize('robust_controls', [False, True])
+def test_direct_pad_measures_actual_sends_not_axis_calls(pad, robust_controls):
     from consoleagent.links import DirectPad
     controller, send, clock = pad
-    direct = DirectPad(controller)
+    direct = DirectPad(controller, robust_controls=robust_controls)
     for value in [.1, .3, .5]:
         direct.apply({'type': 'axis', 'name': 'right_x', 'value': value})
     controller.update_sticks()
     assert not direct.send_timing.samples
     clock.now += .201
     controller.update_sticks()
-    assert send.call_count == 2
-    assert list(direct.send_timing.samples) == pytest.approx([201])
+    clock.now += .201
+    controller.update_sticks()
+    assert send.call_count == 3
+    # F0.3: o reenvio do mesmo estado é keepalive e não conta como taxa real de envio.
+    assert not direct.send_timing.samples
+    assert list(direct.keepalive_timing.samples) == pytest.approx([201])
+    # Estado novo volta a ser medido como taxa real (1º envio real em 10.0, o novo em 10.452).
+    clock.now += .05
+    direct.apply({'type': 'axis', 'name': 'right_x', 'value': .9})
+    controller.update_sticks()
+    assert send.call_count == 4
+    assert list(direct.send_timing.samples) == pytest.approx([452])
+    assert list(direct.keepalive_timing.samples) == pytest.approx([201])
