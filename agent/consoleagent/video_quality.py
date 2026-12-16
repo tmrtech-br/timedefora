@@ -74,16 +74,23 @@ def console_config_candidates(console_id, body):
 
 
 def resolve_console_flag(cfg, console_id, body, option):
-    """Local boolean: UUID, transport identifier, then confirmed unique name."""
+    """Local flag: UUID, transport identifier, then confirmed unique name.
+
+    socket_rcvbuf_bytes is the sole integer option; all other flags stay strict booleans.
+    """
+    default = 0 if option == 'socket_rcvbuf_bytes' else False
     for source, value, unique in console_config_candidates(console_id, body):
         if not isinstance(value, str) or not value.strip():
             continue
         local = cfg.consoles.get(value.strip())
         if isinstance(local, dict) and option in local:
             if source == 'console_name' and unique is not True:
-                return False
+                return default
+            if option == 'socket_rcvbuf_bytes':
+                requested = local[option]
+                return requested if type(requested) is int and 262144 <= requested <= 8388608 else 0
             return local[option] is True
-    return False
+    return default
 
 
 def resolve_for_console(cfg, console_id, body):

@@ -646,7 +646,11 @@ class VideoDiagnostics:
     _fallbacks = frozenset(('sem_buffer', 'codec_origem', 'observador_indisponivel',
                            'sem_profile', 'codec_negociado', 'perfil_nivel', 'banda', 'prazo'))
 
-    def __init__(self):
+    def __init__(self, *, udp_host=False):
+        self._udp_host = None
+        if udp_host:
+            from .udp_diagnostics import UdpHostDiagnostics
+            self._udp_host = UdpHostDiagnostics()
         self._lock = threading.Lock()
         self._pending = False
         self._previous = None
@@ -1016,6 +1020,8 @@ class VideoDiagnostics:
                 row[f'{stage}_p{percentile}_ms'] = (
                     round(ordered[math.ceil(len(ordered) * percentile / 100) - 1], 3)
                     if ordered else None)
+        if self._udp_host is not None:
+            row['udp_host'] = self._udp_host.snapshot()
         return row
 
 

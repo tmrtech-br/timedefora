@@ -828,7 +828,7 @@ class WebRtcHub:
             from .media_telemetry import VideoDiagnostics, report_video_diagnostics
             diagnostics = getattr(link, 'video_diagnostics', None)
             if diagnostics is None:
-                diagnostics = VideoDiagnostics()
+                diagnostics = VideoDiagnostics(udp_host=True)
             diagnostics.snapshot()  # Start one common window at attachment, before fallback decisions.
             entry['video_diagnostics_task'] = asyncio.create_task(report_video_diagnostics(diagnostics))
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,

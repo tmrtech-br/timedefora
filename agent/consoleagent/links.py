@@ -379,7 +379,7 @@ class DirectLink:
 
     def __init__(self, *, experimental_h264_passthrough=False, native_ctr=False, video_diagnostics_enabled=False, fec_enabled=True, idr_on_loss_enabled=True):
         from .media_telemetry import VideoDiagnostics
-        self.video_diagnostics = VideoDiagnostics() if video_diagnostics_enabled else None
+        self.video_diagnostics = VideoDiagnostics(udp_host=True) if video_diagnostics_enabled else None
         self._passthrough = experimental_h264_passthrough
         self._native_ctr = native_ctr
         self._fec_enabled = fec_enabled
@@ -662,6 +662,7 @@ class DirectLink:
         self.receiver = _make_receiver(AVReceiver, self._passthrough, native_ctr=self._native_ctr, diagnostics=self.video_diagnostics, fec_enabled=self._fec_enabled, on_video_loss=lambda receiver: self._request_idr(receiver, loss=True), output_blocked=getattr(self, '_video_output_blocked', False))
         if getattr(self, 'ps5_congestion_feedback', False) is True:
             self.receiver.ps5_congestion_feedback = True
+        self.receiver.socket_rcvbuf_bytes = getattr(self, 'socket_rcvbuf_bytes', 0)
         res = {'720p': '720p', '1080p': '1080p', '540p': '540p', '360p': '360p'}.get(str(t.resolution or '720p').lower(), '720p')
         if res == '1080p' and (dev.host_type or '').upper() == 'PS4':
             res = '720p'                                # PS4 comum não transmite 1080p no Remote Play
@@ -961,6 +962,7 @@ class PsnLink(DirectLink):
             from concurrent.futures import TimeoutError as FutureTimeout
             if getattr(self, 'ps5_congestion_feedback', False) is True:
                 self.receiver.ps5_congestion_feedback = True
+            self.receiver.socket_rcvbuf_bytes = getattr(self, 'socket_rcvbuf_bytes', 0)
             future = self._opening_future = asyncio.run_coroutine_threadsafe(self._open_owned(t), self._ensure_loop())
             # Guarda síncrona acompanha o timeout do loop e sua limpeza.
             deadline = time.monotonic() + self._open_timeout(t.platform) + (8 if t.platform == 'PS4' else 10)
