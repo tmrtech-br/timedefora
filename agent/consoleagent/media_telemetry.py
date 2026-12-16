@@ -223,7 +223,8 @@ def observe_network(sender, metrics):
                             and getattr(sender, '_RTCRtpSender__lsr', None) == report.lsr):
                         sent = getattr(sender, '_RTCRtpSender__lsr_time', None)
                         if sent is not None:
-                            diagnostics.raw_rtt(time.monotonic() - sent - report.dlsr / 65536)
+                            now = getattr(sender, '_f12_rtt_clock', time.monotonic)
+                            diagnostics.raw_rtt(now() - sent - report.dlsr / 65536)
         await original(packet)
         if remb_seen:
             try:
