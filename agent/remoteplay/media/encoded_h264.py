@@ -362,7 +362,8 @@ class EncodedH264Buffer:
                     self.use_fallback()
 
             def _transition_log(self, cause, now):
-                if getattr(self, 'video_diagnostics', None) is not None:
+                if (getattr(self, 'video_diagnostics', None) is not None
+                        or getattr(self, 'n8_lab_logging', False) is True):
                     log.info('h264_repasse causa=%s duracao_modo_s=%.3f quedas=%s voltas=%s',
                              cause, now - self.mode_since, self.fallback_count, self.recovery_count)
                 self.mode_since = now

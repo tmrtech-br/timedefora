@@ -79,7 +79,8 @@ async def open_authorized_connection(client, store, target, receiver, progress, 
                 profiles.append(dict(ps5_720p_high=True))
             profiles.append({})
             for index, profile in enumerate(profiles):
-                options = stream_options(None, None, None, platform='PS5', **profile)
+                options = stream_options(None, None, None, platform='PS5', **profile,
+                                         n8_lab=getattr(receiver, 'n8_passthrough_lab_enabled', False) is True)
                 log.info('ps5_psn_video pedida=%s fps=%s quality=%s',
                          options['resolution'], options['fps'], options['quality'])
                 try:
