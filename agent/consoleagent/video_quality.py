@@ -27,6 +27,8 @@ class QualityExperiment:
     mobile_capacity_fallback: bool = False  # F1.4: fallback por oferta; off preserva #470.
     fast_ramp: bool = False  # F2.1: uma subida inicial, somente com piso saudável no teto.
 
+    fast_ramp_window_seconds: int = 30  # F2.1b: prazo desde o primeiro quadro, 1..60 s.
+
     @classmethod
     def from_local(cls, raw):
         if raw is None:
@@ -49,6 +51,8 @@ class QualityExperiment:
         if (type(value.direct_floor_kbps) is not int
                 or not 0 <= value.direct_floor_kbps <= min(6000,value.max_kbps)):
             raise ValueError('video_quality_experiment.direct_floor_kbps deve estar entre 0 e 6000, limitado pelo teto.')
+        if type(value.fast_ramp_window_seconds) is not int or not 1 <= value.fast_ramp_window_seconds <= 60:
+            raise ValueError('video_quality_experiment.fast_ramp_window_seconds deve estar entre 1 e 60.')
         return value
 
     def ceiling(self, fps, width):

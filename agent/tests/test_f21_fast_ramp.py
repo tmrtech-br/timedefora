@@ -81,7 +81,7 @@ def test_fast_ramp_without_fast_start_uses_existing_floor(monkeypatch):
 
 def test_fast_ramp_preserves_previous_positional_field_order():
     names = [f.name for f in fields(QualityExperiment)]
-    assert names[-2:] == ['mobile_capacity_fallback', 'fast_ramp']
+    assert names[-3:] == ['mobile_capacity_fallback', 'fast_ramp', 'fast_ramp_window_seconds']
 
 
 @pytest.mark.parametrize('fmt', [rtp.RTCP_PSFB_PLI, rtp.RTCP_PSFB_FIR])
@@ -126,9 +126,9 @@ def test_urgent_down_preserved_and_no_second_boost(monkeypatch):
 def test_late_health_does_not_restart_ramp(monkeypatch):
     e, tick, health, _ = build(monkeypatch, floor=0)
     tick(0)
-    tick(11)
+    tick(31)
     health[0] = 10_000_000
-    tick(12)
+    tick(32)
     assert e.codec.bit_rate < 9_000_000
 
 
@@ -164,3 +164,92 @@ def test_console_resolution_retains_f0b_precedence():
     body = {'console_identifier': 'PS5-lab'}
     assert not for_console(cfg, 'uuid', body).fast_ramp
     assert for_console(cfg, 'other', body).fast_ramp
+
+
+@pytest.mark.parametrize('arrival', [12, 25, 30])
+def test_late_floor_inside_window_boosts_once(monkeypatch, caplog, arrival):
+    caplog.set_level('INFO')
+    e, tick, health, _ = build(monkeypatch, floor=0)
+    tick(0)
+    health[0] = 10_000_000
+    tick(arrival)
+    assert e.codec.bit_rate == 10_000_000
+    assert e.ramp_reconfigurations == 1
+    assert 'motivo_fim=piso_valido' in caplog.text
+    assert f'tempo_ate_piso_ms={arrival * 1000}' in caplog.text
+    for second in range(arrival + 1, 65):
+        tick(second)
+    assert e.ramp_reconfigurations == 1
+
+
+def test_expired_window_logs_without_waiting_for_90(monkeypatch, caplog):
+    caplog.set_level('INFO')
+    e, tick, health, _ = build(monkeypatch, floor=0)
+    tick(0)
+    tick(31)
+    assert 'motivo_fim=janela' in caplog.text
+    health[0] = 10_000_000
+    tick(32)
+    assert e.ramp_reconfigurations == 0
+    assert e.codec.bit_rate < 9_000_000
+
+
+@pytest.mark.parametrize('value', [True, 0, -1, 61, '30', None, float('nan'), float('inf')])
+def test_ramp_window_rejects_invalid_config(value):
+    with pytest.raises(ValueError):
+        QualityExperiment.from_local({'fast_ramp_window_seconds': value})
+
+
+def test_custom_window_and_congestion_telemetry(monkeypatch, caplog):
+    from dataclasses import replace
+    caplog.set_level('INFO')
+    e, tick, health, damage = build(monkeypatch, floor=0)
+    e.experiment = replace(e.experiment, fast_ramp_window_seconds=15)
+    tick(0)
+    damage[0] = True
+    tick(5)
+    assert 'motivo_fim=congestionamento' in caplog.text
+    damage[0], health[0] = False, 10_000_000
+    tick(12)
+    assert e.ramp_reconfigurations == 0
+
+
+def test_custom_window_expires(monkeypatch, caplog):
+    from dataclasses import replace
+    caplog.set_level('INFO')
+    e, tick, health, _ = build(monkeypatch, floor=0)
+    e.experiment = replace(e.experiment, fast_ramp_window_seconds=15)
+    tick(0)
+    health[0] = 10_000_000
+    tick(16)
+    assert e.ramp_reconfigurations == 0
+    assert 'motivo_fim=janela' in caplog.text
+
+
+def test_current_at_90_ends_opportunity(monkeypatch, caplog):
+    caplog.set_level('INFO')
+    e, tick, health, _ = build(monkeypatch, floor=0)
+    e.codec.bit_rate = 9_000_000
+    tick(0)
+    assert e._ramp_finished
+    assert 'motivo_fim=alvo_90' in caplog.text
+    assert e.ramp_reconfigurations == 0
+
+
+def test_flag_off_late_floor_keeps_legacy_and_no_telemetry(monkeypatch, caplog):
+    caplog.set_level('INFO')
+    e, tick, health, _ = build(monkeypatch, enabled=False, floor=0)
+    tick(0)
+    health[0] = 10_000_000
+    tick(12)
+    tick(25)
+    tick(31)
+    assert e.codec.bit_rate == 3_906_250
+    assert e.ramp_reconfigurations == 0
+    assert 'quality_experiment_ramp' not in caplog.text
+
+
+def test_ramp_window_default_and_bounds():
+    assert QualityExperiment.from_local(None).fast_ramp_window_seconds == 30
+    for value in (1, 30, 60):
+        assert QualityExperiment.from_local({'fast_ramp_window_seconds': value}).fast_ramp_window_seconds == value
