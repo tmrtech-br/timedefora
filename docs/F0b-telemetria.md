@@ -14,7 +14,7 @@ bitrate, resolução, cadência de envio ou relógio de uma sessão já aberta.
   corpo, nessa ordem. Cada opção é resolvida separadamente. `false` explícito
   vence aliases inferiores, entrada sem aquela opção não os oculta e ausência
   retorna `false`. Nome exige `console_name_unique: true` no mesmo metadado do
-  backend; não é dado da oferta SDP. Configuração por UUID mantém prioridade.
+  backend; não é dado da oferta SDP. Configuração por UUID passa a ter prioridade (mudança detalhada abaixo).
 - O receiver escreve chegadas, keyframes, formato e produção no observador atual,
   inclusive quando performance substitui o coletor de vídeo. Sem coletor, mantém
   o decode original. O fechamento restaura o observador anterior. Cada AU é
@@ -89,3 +89,31 @@ Arquivos de integração necessários além dos pontos do card: `config.py`,
 Reverter este PR inteiro pelo fluxo do coordenador (`git revert` do merge).
 Não há migração nem mudança persistente de configuração. A aplicação operacional
 segue a autorização do owner, sem reiniciar serviços durante sessões ativas.
+
+Mudança de precedência na F0b: antes, uma entrada do identificador de transporte
+vencia a entrada por UUID (`ident or console_id`); agora o UUID é consultado
+primeiro, por opção, para alinhar controles e relógio à qualidade de vídeo.
+Se UUID e identificador tiverem valores diferentes para a mesma opção, vale o
+UUID, inclusive `false`. Antes de aplicar a atualização, o coordenador/owner deve
+conferir aliases conflitantes e consolidar o valor desejado no UUID, ou remover
+a opção conflitante do UUID para usar o identificador. Entradas somente por UUID
+continuam válidas. Não foi feita edição de configuração real neste PR.
+
+## Revisão do PR #475 — itens 2, 3 e 6
+
+- `_observe_diagnostic` isola exceções de received, source_keyframe, discard,
+  timing, produced e format em ambos os coletores. O vídeo continua e o erro
+  original do decoder é preservado; há somente um aviso fixo por receiver,
+  `event=video.diagnostics_failed acao=continuar_video`, sem traceback nem texto
+  da exceção. Uma falha do destino desse aviso também não interrompe o vídeo.
+- Dezesseis casos de exceção injetada reproduziram falha antes da correção e
+  passaram depois, incluindo quadro válido, decode sem quadro e erro real do
+  decoder, com e sem performance. A suíte nova totaliza 46 casos aprovados.
+- O teste PSN injeta exemplos fictícios de SECRET, handshakeKey, token e IP nos
+  loggers protegidos, confirma sua ausência em toda a captura e exige que a linha
+  consoleagent.ps5_request contenha exclusivamente campos numéricos e codec fixo.
+- Reexecução de todas as suítes do PR, incluindo test_perf_diagnostics: 248
+  aprovados e 2 falhas locais já reproduzidas na base (taxa imediatamente após
+  callback e deltas imediatos de rede no Python 3.11/Windows). Nenhuma asserção
+  alterada nesta revisão. CI unitário e integração 1–3 aguardam o novo commit.
+- Itens 4 e 5 recebidos como nota: nenhuma ação implementada nesta revisão.

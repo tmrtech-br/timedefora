@@ -1306,6 +1306,7 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self.native_ctr = native_ctr
             self.fec_enabled = fec_enabled
             self.video_diagnostics = diagnostics
+            self._diagnostics_warning_logged = False
             self.video_format = 'yuv420p'
             from .media_telemetry import trace_enabled
             self._observe_video = trace_enabled() or diagnostics is not None
@@ -1329,10 +1330,23 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
             self._monitor_audio = deque(maxlen=50)
             self._lock = threading.Lock()
 
+        def _observe_diagnostic(self, observer, method, *args):
+            if observer is None:
+                return
+            try:
+                getattr(observer, method)(*args)
+            except Exception:
+                if not self._diagnostics_warning_logged:
+                    self._diagnostics_warning_logged = True
+                    # Never include collector exceptions: they may contain private data.
+                    try:
+                        log.warning('event=video.diagnostics_failed acao=continuar_video')
+                    except Exception:
+                        pass  # A failed diagnostic sink must not interrupt video either.
+
         def handle_video_data(self, buf):
             self.video_access_units += 1
-            if self.video_diagnostics is not None:
-                self.video_diagnostics.received(len(buf))
+            self._observe_diagnostic(self.video_diagnostics, 'received', len(buf))
             # Decode is synchronous; serialize it with cut/reconfirmation so an
             # in-flight old decode cannot publish after output is reopened.
             with self._video_output_lock:
@@ -1357,17 +1371,17 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                 frame = super().decode_video_frame(buf)
                 if observer is not None:
                     if frame is None:
-                        observer.discard('decode')
+                        self._observe_diagnostic(observer, 'discard', 'decode')
                     elif getattr(frame, 'key_frame', False):
-                        observer.source_keyframe(len(buf))
+                        self._observe_diagnostic(observer, 'source_keyframe', len(buf))
                 return frame
             except Exception:
                 if observer is not None:
-                    observer.discard('decode')
+                    self._observe_diagnostic(observer, 'discard', 'decode')
                 raise
             finally:
                 if observer is not None:
-                    observer.timing('decode', time.perf_counter() - start)
+                    self._observe_diagnostic(observer, 'timing', 'decode', time.perf_counter() - start)
 
         if diagnostics is not None:
             decode_video_frame = _decode_with_diagnostics
@@ -1381,9 +1395,9 @@ def _make_receiver(AVReceiver, passthrough=False, *, native_ctr=False, diagnosti
                 self.encoded.discontinuity()
 
         def handle_video(self, frame):
-            if self.video_diagnostics is not None:
-                self.video_diagnostics.produced((self, self.video_frames + 1))
-                self.video_diagnostics.format(getattr(self, 'video_decoder', None), frame)
+            observer = self.video_diagnostics
+            self._observe_diagnostic(observer, 'produced', (self, self.video_frames + 1))
+            self._observe_diagnostic(observer, 'format', getattr(self, 'video_decoder', None), frame)
             with self._video_output_lock:
                 self.diagnostic_video = frame
                 self.latest_video = None if self._video_output_blocked else frame

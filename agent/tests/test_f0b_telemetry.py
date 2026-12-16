@@ -117,11 +117,18 @@ def test_psn_request_is_visible_without_secrets(caplog):
     from pyremoteplay.stream_packets import get_launch_spec
     from pyremoteplay.const import Resolution, FPS, Quality, StreamType
     with caplog.at_level(logging.DEBUG), private_ps5_logs():
+        for name in ('pyremoteplay.stream_packets', 'pyremoteplay.crypt', 'httpx'):
+            logging.getLogger(name).error('SECRET token=Bearer-private handshakeKey=private 192.0.2.10')
         get_launch_spec(b'SECRET-HANDSHAKE!', 'PS5', Resolution.RESOLUTION_720P,
                         FPS.LOW, Quality.MEDIUM, StreamType.H264, False, 1, 1200)
     assert caplog.text.count('event=ps5.pedido') == 1
     assert 'bwKbpsSent=' in caplog.text
-    assert 'SECRET' not in caplog.text and 'handshakeKey' not in caplog.text
+    for private in ('SECRET', 'handshakeKey', 'token=', 'Bearer-private', '192.0.2.10'):
+        assert private not in caplog.text
+    request = [r for r in caplog.records if r.name == 'consoleagent.ps5_request']
+    assert len(request) == 1
+    import re
+    assert re.fullmatch(r'event=ps5\.pedido bwKbpsSent=\d+ width=\d+ height=\d+ maxFps=\d+ codec=(avc|hevc) mtu=\d+', request[0].getMessage())
 
 def test_performance_window_logs_same_source_snapshot(tmp_path, monkeypatch, caplog):
     import psutil
@@ -185,3 +192,54 @@ def test_local_trace_window_validation(tmp_path, seconds):
     else:
         with pytest.raises(ConfigError, match='control_trace_seconds'):
             load(path)
+
+@pytest.mark.parametrize('perf_on', [False, True])
+@pytest.mark.parametrize('method,outcome', [
+    ('received', 'frame'), ('source_keyframe', 'frame'), ('timing', 'frame'),
+    ('discard', 'none'), ('discard', 'error'), ('timing', 'error'),
+    ('produced', 'frame'), ('format', 'frame'),
+])
+def test_collector_failure_never_breaks_video(tmp_path, monkeypatch, caplog, perf_on, method, outcome):
+    frame = NS(key_frame=True, width=16, height=16)
+    decoded = []
+    class Base:
+        def handle_video_data(self, buf):
+            result = self.decode_video_frame(buf)
+            decoded.append(result)
+            if result is not None:
+                self.handle_video(result)
+        def decode_video_frame(self, buf):
+            if outcome == 'error':
+                raise ValueError('original decoder failure')
+            return None if outcome == 'none' else frame
+    observer = VideoDiagnostics()
+    receiver = _make_receiver(Base, diagnostics=observer)
+    if perf_on:
+        observer = PerformanceDiagnostics(tmp_path, 'ps5')
+        stream = NS(_diagnostics=None, _fec_decode=None, fec_counters={}, _callback_done=receiver.handle_video_data)
+        handler = NS(_queue=deque(maxlen=5000), _cipher=None, _v_stream=stream)
+        receiver._session = NS(stream=NS(_av_handler=handler))
+        observer._receiver = receiver
+        receiver.attach_performance(observer)
+    def broken(*args):
+        raise RuntimeError('SECRET collector token=private 192.0.2.10')
+    monkeypatch.setattr(observer, method, broken)
+    with caplog.at_level(logging.WARNING, logger='consoleagent.links'):
+        for _ in range(2):
+            if outcome == 'error':
+                with pytest.raises(ValueError, match='original decoder failure'):
+                    receiver.handle_video_data(b'video')
+            else:
+                receiver.handle_video_data(b'video')
+    if outcome == 'frame':
+        assert decoded == [frame, frame]
+        assert receiver.latest_video is frame and receiver.video_frames == 2
+    elif outcome == 'none':
+        assert decoded == [None, None]
+    assert receiver.video_access_units == 2
+    warnings = [r for r in caplog.records if r.name == 'consoleagent.links']
+    assert len(warnings) == 1
+    assert warnings[0].getMessage() == 'event=video.diagnostics_failed acao=continuar_video'
+    assert 'SECRET' not in caplog.text and '192.0.2.10' not in caplog.text
+    if perf_on:
+        observer.close()
