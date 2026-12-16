@@ -157,6 +157,21 @@ class SingleNalH264(PresetH264):
         return result
 
 
+class CapacityH264(PresetH264):
+    """F1.4: software por conexão, perfil/SPS, nível, cadência e teto negociados."""
+
+    def __init__(self, max_kbps, preset, capacity):
+        super().__init__(min(max_kbps, capacity.max_kbps), preset or 'medium', True)
+        self.max_bitrate = max(1, min(int(max_kbps), capacity.max_kbps)) * 1000
+        self.min_bitrate = 1
+        self.target_bitrate = 2_500_000
+        self.capacity = capacity
+        self.profile, self.level = capacity.profile, str(capacity.level)
+
+    def _frame_rate(self):
+        return min(super()._frame_rate(), self.capacity.fps)
+
+
 class HardwareH264(PresetH264):
     def __init__(self, max_kbps, preset, hardware, limit_bitrate=False):
         super().__init__(max_kbps, preset or 'veryfast', limit_bitrate)
@@ -393,8 +408,14 @@ class QualityNVENC(HardwareH264):
 
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
                 ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None,
-                congestion_source=None):
-    if quality_experiment is not None and quality_experiment.enabled:
+                congestion_source=None, mobile_capacity=None):
+    if mobile_capacity is not None:
+        if (aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264'
+                or {k: str(v) for k, v in codec.parameters.items()}
+                != {k: str(v) for k, v in mobile_capacity.codec.parameters.items()}):
+            raise ValueError('Codec diferente da capacidade H.264 negociada.')
+        encoder = CapacityH264(max_kbps, preset, mobile_capacity)
+    elif quality_experiment is not None and quality_experiment.enabled:
         if aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264':
             raise ValueError('Experimento requer H.264 e aiortc 1.17.0.')
         encoder = QualityNVENC(max_kbps, quality_experiment, codec, floor_source, preset,
@@ -402,7 +423,7 @@ def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=Fa
     else:
         encoder = _encoder_for(codec, max_kbps, preset=preset, hardware=hardware, limit_bitrate=limit_bitrate,
                                experimental_main=experimental_main, ps5_h264=ps5_h264)
-    if frame_rate_source is not None and isinstance(encoder, SessionBitrate) and (not ps5_h264 or quality_experiment is not None and quality_experiment.enabled):
+    if frame_rate_source is not None and isinstance(encoder, SessionBitrate) and (mobile_capacity is not None or not ps5_h264 or quality_experiment is not None and quality_experiment.enabled):
         encoder.frame_rate_source = frame_rate_source
     return encoder
 

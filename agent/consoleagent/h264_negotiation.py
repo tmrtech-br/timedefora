@@ -4,12 +4,118 @@ RFC 6184 §8.2.2: perfil/packetization simétricos; níveis assimétricos soment
 quando ambos sinalizam level-asymmetry-allowed=1. Nunca reescreve SPS.
 """
 import copy
+import logging
+from dataclasses import dataclass
 from types import FunctionType, MethodType
 
 import aiortc
 from aiortc import RTCRtpSender
 from aiortc.rtcrtpparameters import RTCRtpCodecCapability
 from aiortc.sdp import H264Profile, SessionDescription, parse_h264_profile_level_id
+
+
+@dataclass(frozen=True)
+class MobileCapability:
+    codec: object
+    profile: str
+    level: int
+    width: int
+    fps: int
+    max_kbps: int
+
+
+def select_mobile_capability(offer_sdp, *, width, fps):
+    """F1.4: melhor alvo implementado dentro do nível ofertado, sem promoção por asym.
+
+    Só limitações adicionais de fmtp são aceitas: max-fs/max-mbps não autorizam
+    exceder Annex A. High > Main > Baseline desempata alvos de mesma dimensão/FPS.
+    Constrained High exige SPS que os encoders atuais não emitem; nunca anunciá-lo.
+    """
+    try:
+        videos = [m for m in SessionDescription.parse(offer_sdp).media if m.kind == 'video'
+                  and m.port != 0 and m.direction in ('recvonly', 'sendrecv')]
+    except (ValueError, TypeError, AssertionError):
+        return None
+    if len(videos) != 1:
+        return None
+    targets = []
+    if width >= 1920:
+        targets.append((1920, 30, 8160))
+    if fps >= 60:
+        targets.append((1280, 60, 3600))
+    targets.append((1280, 30, 3600))
+    profiles = {H264Profile.PROFILE_HIGH: 'High', H264Profile.PROFILE_MAIN: 'Main',
+                H264Profile.PROFILE_CONSTRAINED_BASELINE: 'Baseline',
+                H264Profile.PROFILE_BASELINE: 'Baseline'}
+    candidates = []
+    for offered in videos[0].rtp.codecs:
+        if offered.mimeType.lower() != 'video/h264' or offered.clockRate != 90000:
+            continue
+        params = offered.parameters
+        try:
+            profile, level = parse_h264_profile_level_id(params.get('profile-level-id', '42e01f'))
+        except (ValueError, TypeError):
+            continue
+        if profile == H264Profile.PROFILE_CONSTRAINED_HIGH:
+            logging.getLogger(__name__).info(
+                'event=h264.mobile_capacity descarte=constrained_high_sps_indisponivel')
+            continue
+        if profile not in profiles or str(params.get('packetization-mode', '0')) != '1':
+            continue
+        for rank, (target_width, target_fps, mbs) in enumerate(targets):
+            # Níveis efetivamente usados pelo encoder. Não libera 1080p60/F3.2.
+            for selected_level, max_fs, max_mbps, max_kbps in (
+                    (31, 3600, 108000, 14000), (32, 5120, 216000, 20000),
+                    (40, 8192, 245760, 20000)):
+                if selected_level > level.value or mbs > max_fs or mbs * target_fps > max_mbps:
+                    continue
+                if not _allows_size(params, mbs, target_fps):
+                    continue
+                try:
+                    max_kbps = min(max_kbps, int(params.get('max-br', max_kbps)))
+                except (ValueError, TypeError):
+                    continue
+                if max_kbps <= 0:
+                    continue
+                codec = copy.deepcopy(offered)
+                codec.parameters = {'profile-level-id': params.get('profile-level-id', '42e01f')[:4]
+                                    + format(selected_level, '02x'), 'packetization-mode': '1',
+                                    'level-asymmetry-allowed': int(str(params.get('level-asymmetry-allowed', '0')) == '1')}
+                name = profiles[profile]
+                choice = MobileCapability(codec, name, selected_level, target_width, target_fps, max_kbps)
+                candidates.append(((rank, ('High', 'Main', 'Baseline').index(name)), choice))
+                break
+    return min(candidates, key=lambda c: c[0])[1] if candidates else None
+
+
+def enable_mobile_for_connection(pc, offer_sdp, *, width, fps):
+    """Retorna seleção ou None sem alterar peer/globais quando indisponível."""
+    original = getattr(pc.setRemoteDescription, '__func__', None)
+    transceivers = [t for t in pc.getTransceivers() if t.kind == 'video']
+    if (aiortc.__version__ != '1.17.0' or original is None or len(transceivers) != 1
+            or 'find_common_codecs' not in original.__code__.co_names
+            or not hasattr(transceivers[0], '_preferred_codecs')):
+        return None
+    choice = select_mobile_capability(offer_sdp, width=width, fps=fps)
+    if choice is None:
+        return None
+    codec = choice.codec
+    from aiortc.codecs import CODECS
+    template = next(c for c in CODECS['video'] if c.mimeType.lower() == 'video/h264')
+    codec.rtcpFeedback = [f for f in copy.deepcopy(template.rtcpFeedback) if f in codec.rtcpFeedback]
+    common = original.__globals__['find_common_codecs']
+
+    def common_for_connection(local, remote):
+        if any(c.mimeType.lower().startswith('video/') for c in local):
+            return common([codec], [c for c in remote if c.payloadType == codec.payloadType])
+        return common(local, remote)
+
+    scoped = FunctionType(original.__code__, dict(original.__globals__, find_common_codecs=common_for_connection),
+                          original.__name__, original.__defaults__, original.__closure__)
+    pc.setRemoteDescription = MethodType(scoped, pc)
+    transceivers[0]._preferred_codecs = [RTCRtpCodecCapability(mimeType=codec.mimeType,
+        clockRate=codec.clockRate, parameters=copy.deepcopy(codec.parameters))]
+    return choice
 
 
 def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, fps=30):
