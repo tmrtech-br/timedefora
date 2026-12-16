@@ -1,8 +1,11 @@
 """Configuração por variáveis de ambiente. Nenhum segredo tem valor padrão de produção."""
 import ipaddress
+import logging
 import os
 import math
 from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -11,10 +14,15 @@ def _bool(name: str, default: bool) -> bool:
 
 
 def _positive_float(name: str, default: str) -> float:
-    value = float(os.getenv(name, default))
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f'{name} deve ser finito e maior que zero.')
-    return value
+    try:
+        value = float(os.getenv(name, default))
+        if math.isfinite(value) and value > 0:
+            return value
+    except ValueError:
+        pass
+    # Não registrar valor nem exceção: a variável pode conter dados sensíveis.
+    log.warning('%s inválido; usando padrão.', name)
+    return float(default)
 
 
 def _json_list(name: str, default: list) -> list:

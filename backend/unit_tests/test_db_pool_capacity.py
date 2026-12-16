@@ -1,6 +1,10 @@
 """Pool e HTTP sem DSN remoto, lifespan ou banco real."""
 from contextlib import contextmanager
 import logging
+import os
+from pathlib import Path
+import subprocess
+import sys
 import time
 
 import pytest
@@ -24,11 +28,46 @@ def test_defaults_preserve_current_capacity_and_wait(monkeypatch):
 
 
 @pytest.mark.parametrize('name', ['DB_POOL_TIMEOUT', 'DB_HEARTBEAT_POOL_TIMEOUT'])
-@pytest.mark.parametrize('value', ['0', '-1', 'nan', 'inf', 'oops'])
-def test_invalid_timeout_rejected(monkeypatch, name, value):
+@pytest.mark.parametrize('value', ['0', '-1', 'nan', 'inf', 'oops', '', '1e999'])
+def test_invalid_timeout_falls_back_with_safe_warning(monkeypatch, caplog, name, value):
+    for key in ('DB_POOL_TIMEOUT', 'DB_HEARTBEAT_POOL_TIMEOUT'):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv(name, value)
-    with pytest.raises(ValueError):
-        Settings()
+    with caplog.at_level(logging.WARNING, logger='app.config'):
+        config = Settings()
+    assert (config.db_pool_timeout, config.db_heartbeat_pool_timeout) == (30, 30)
+    records = [record for record in caplog.records if record.name == 'app.config']
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].getMessage() == f'{name} inválido; usando padrão.'
+    assert records[0].args == (name,)
+    assert records[0].exc_info is None
+
+
+@pytest.mark.parametrize('value', ['0.2', '1', '30', ' 2.5 '])
+def test_valid_timeouts_do_not_warn(monkeypatch, caplog, value):
+    monkeypatch.setenv('DB_POOL_TIMEOUT', value)
+    monkeypatch.setenv('DB_HEARTBEAT_POOL_TIMEOUT', value)
+    with caplog.at_level(logging.WARNING, logger='app.config'):
+        config = Settings()
+    assert (config.db_pool_timeout, config.db_heartbeat_pool_timeout) == (float(value), float(value))
+    assert not [record for record in caplog.records if record.name == 'app.config']
+
+
+def test_api_and_worker_import_with_invalid_timeouts():
+    environment = os.environ.copy()
+    environment.update(DB_POOL_TIMEOUT='sensitive-invalid-timeout', DB_HEARTBEAT_POOL_TIMEOUT='nan')
+    result = subprocess.run(
+        [sys.executable, '-c',
+         'import app.main, app.worker; from app.config import settings; '
+         'assert settings.db_pool_timeout == settings.db_heartbeat_pool_timeout == 30'],
+        cwd=Path(__file__).resolve().parents[1], env=environment,
+        capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20)
+    assert result.returncode == 0
+    assert result.stdout == ''
+    assert 'DB_POOL_TIMEOUT' in result.stderr and 'DB_HEARTBEAT_POOL_TIMEOUT' in result.stderr
+    assert 'sensitive-invalid-timeout' not in result.stderr
+    assert 'Traceback' not in result.stderr
 
 
 def test_independent_limits_propagate_to_all_borrowers(monkeypatch):

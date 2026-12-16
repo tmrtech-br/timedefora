@@ -50,7 +50,9 @@ do backend Supabase é independente da sessão 5432 sem confirmação do coorden
 Não existe pico global finito sem limitar número de processos/scripts.
 
 **Depois, sem configurar: mesmos 12/22/24**. Não se promete resolver a saturação
-apenas publicando este código. Exemplo a validar e autorizar pelo owner:
+apenas publicando este código. O orçamento de 13 é somente recomendação, não
+um limite imposto pelo código nem confirmação da topologia real. Exemplo a
+validar e autorizar pelo owner:
 
 | Processo | DB_POOL_MAX_SIZE | DB_HEARTBEAT_POOL_MAX_SIZE | Reserva conservadora |
 |---|---:|---:|---:|
@@ -61,14 +63,19 @@ apenas publicando este código. Exemplo a validar e autorizar pelo owner:
 
 Sem worker separado, total proposto 8 com cliente operacional. Não rodar seed,
 migration ou sobrepor processos antigos/novos nesse orçamento. Dimensionamento
-não é validado globalmente pelo código: coordenador deve inventariar processos,
+não é validado globalmente pelo código: quem aplicar deve inventariar os processos reais,
 clientes externos e eventual sobreposição no rollout. `DB_POOLER_LIMIT` existente
 é diagnóstico, não altera Supavisor nem impõe limite distribuído.
 
 ## Configuração opt-in e fechamento
 
 `DB_POOL_TIMEOUT=0.5`, `DB_HEARTBEAT_POOL_TIMEOUT=0.2` reduzem somente espera
-por checkout; aceitam número finito positivo. Não são timeout de SQL/HTTP externo
+por checkout; aceitam número finito positivo. Valores inválidos (inclusive zero,
+negativos, NaN, infinito e texto) usam o padrão de 30s com WARNING que identifica
+somente a chave, sem registrar o valor ou a exceção; não impedem importar Settings.
+Não foram introduzidas configurações inteiras nesta fase; os limites inteiros
+preexistentes permanecem com seu comportamento anterior.
+Não são timeout de SQL/HTTP externo
 e não cancelam transações em execução. Limites de tamanho existentes têm piso
 2 no principal e 1 na reserva; crescimento até max_size, sem overflow adicional.
 `DB_POOL_HTTP_503=true` traduz PoolTimeout para HTTP 503 com código
