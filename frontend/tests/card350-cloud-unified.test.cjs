@@ -22,13 +22,13 @@ test('card 350: console Remote Play escolhido com mesmo nome no Cloud confirma s
   assert.deepEqual({ ...cloud.unifiedCloudFields({ optionId: r.optionId, confirmed: r.confirmed }) }, { ps5_cloud_option_id: 'c1', ps5_cloud_confirmed: true });
 });
 
-test('card 350: sem escolha explícita ou sem nome idêntico só pré-seleciona (checkbox continua exigido)', () => {
+test('card 362: sem escolha explícita ou sem nome idêntico nunca confirma sozinho (usa "Usar outro console Cloud")', () => {
   const inferred = cloud.resolveCloudAutoSelection({ remoteName: 'PS5 Sala', explicitRemoteChoice: false, options: [opt('PS5 Sala', 'c1')] });
-  assert.deepEqual({ ...inferred }, { optionId: 'c1', confirmed: false, auto: false });
+  assert.equal(inferred, null);
   const otherName = cloud.resolveCloudAutoSelection({ remoteName: 'PS5 Sala', explicitRemoteChoice: true, options: [opt('PS5 Quarto', 'c2')] });
-  assert.deepEqual({ ...otherName }, { optionId: 'c2', confirmed: false, auto: false });
+  assert.equal(otherName, null);
   const hardware = cloud.resolveCloudAutoSelection({ remoteName: '', explicitRemoteChoice: true, options: [opt('A', 'a'), opt('B', 'b', { previously_linked_on_hardware: true })] });
-  assert.equal(hardware.confirmed, false);
+  assert.equal(hardware, null);
 });
 
 test('card 350: ambíguo, duplicado ou sem correspondência não seleciona nada', () => {
@@ -40,11 +40,11 @@ test('card 350: ambíguo, duplicado ou sem correspondência não seleciona nada'
 test('card 350: telas explicam o passo único e descartam inferência ao trocar de console', () => {
   const native = fs.readFileSync(path.join(__dirname, '../src/components/NativeConnection.tsx'), 'utf8');
   assert.match(native, /nextCloudSelection/);
-  assert.match(native, /Não é preciso vincular de novo/);
   assert.match(native, /Usar outro console Cloud/);
-  assert.match(native, /feito junto ao salvar \(não é um passo separado\)/);
+  assert.match(native, /feito junto ao salvar/);
   assert.match(native, /nextCloudSelection\(cloudStateRef\.current, event\)/);
-  assert.match(native, /Escolha o console Cloud correspondente/);
+  assert.doesNotMatch(native, /Confirmo que <strong>\{selectedCloudOption/);
+  assert.doesNotMatch(native, /Marque abaixo para restaurar/);
   const binding = fs.readFileSync(path.join(__dirname, '../src/components/Ps5CloudBinding.tsx'), 'utf8');
   assert.match(binding, /não precisa vincular de novo aqui/);
   const owner = fs.readFileSync(path.join(__dirname, '../src/components/owner/OwnerConnection.tsx'), 'utf8');
@@ -71,15 +71,16 @@ test('card 350: trocar console/rota/conta descarta a inferência', () => {
   assert.deepEqual({ ...cloud.nextCloudSelection(auto, { type: 'reset' }) }, { ...E });
 });
 
-test('card 350: "Usar outro console Cloud" desliga a inferência e exige checkbox na escolha manual', () => {
+test('card 362: "Usar este" no diálogo é a confirmação (sem checkbox) e a escolha manual é preservada', () => {
   const auto = cloud.nextCloudSelection(E, remote('PS5 Sala', [opt('PS5 Sala', 'c1')]));
-  const other = cloud.nextCloudSelection(auto, { type: 'use_other' });
-  assert.deepEqual({ ...other }, { optionId: '', confirmed: false, auto: false, manual: true });
-  const picked = cloud.nextCloudSelection(other, { type: 'manual_select', optionId: 'c2' });
-  assert.deepEqual({ ...picked }, { optionId: 'c2', confirmed: false, auto: false, manual: true });
-  // Sem confirmação, nada vai no payload de salvamento.
-  assert.deepEqual({ ...cloud.unifiedCloudFields({ optionId: picked.optionId, confirmed: picked.confirmed }) }, {});
-  // Escolha manual é preservada se o console remoto muda sem correspondência.
+  const picked = cloud.nextCloudSelection(auto, { type: 'manual_select', optionId: 'c2' });
+  assert.deepEqual({ ...picked }, { optionId: 'c2', confirmed: true, auto: false, manual: true });
+  assert.deepEqual({ ...cloud.unifiedCloudFields({ optionId: picked.optionId, confirmed: picked.confirmed }) }, { ps5_cloud_option_id: 'c2', ps5_cloud_confirmed: true });
+  // Escolha vazia limpa tudo e nada vai no payload.
+  const cleared = cloud.nextCloudSelection(picked, { type: 'manual_select', optionId: '' });
+  assert.deepEqual({ ...cleared }, { ...E });
+  assert.deepEqual({ ...cloud.unifiedCloudFields({ optionId: cleared.optionId, confirmed: cleared.confirmed }) }, {});
+  // Escolha manual é preservada se o console remoto muda sem correspondência (NativeConnection faz reset antes ao trocar).
   const kept = cloud.nextCloudSelection(picked, remote('Sem Par', [opt('A', 'a'), opt('B', 'b')]));
   assert.deepEqual({ ...kept }, { ...picked });
 });
