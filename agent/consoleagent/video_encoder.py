@@ -95,6 +95,9 @@ class PresetH264(SessionH264):
             context.options['x264-params'] = 'cabac=1'  # Main real inclusive com preset ultrafast.
         elif self.profile == 'High':
             context.options['x264-params'] = 'cabac=1:8x8dct=1'
+        if isinstance(self, SingleNalH264):
+            params = context.options.get('x264-params', '')
+            context.options['x264-params'] = ':'.join(filter(None, (params, f'slice-max-size={h264.PACKET_MAX}')))
         if self.limit_bitrate:
             context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
@@ -138,6 +141,19 @@ class PresetH264(SessionH264):
         return ((frame.width, frame.height) != (self.codec.width, self.codec.height)
                 or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10
                 or Fraction(self._frame_rate()) != getattr(self.codec, 'framerate', Fraction(self._frame_rate())))
+
+
+class SingleNalH264(PresetH264):
+    """RFC 6184 modo 0: slices limitadas e um NAL por RTP, sem FU-A/STAP-A."""
+
+    @classmethod
+    def _packetize(cls, packages):
+        result = []
+        for nal in packages:
+            if not nal or len(nal) > h264.PACKET_MAX or not 1 <= (nal[0] & 31) <= 23:
+                raise ValueError('NAL incompativel com packetization-mode 0.')
+            result.append(nal)
+        return result
 
 
 class HardwareH264(PresetH264):
@@ -319,15 +335,17 @@ class QualityNVENC(HardwareH264):
                 # Dips parciais sem dano aguardam 5 s; congestionamento explícito
                 # ou colapso >50% reage em 1 s. Piso saudável ainda vence REMB.
                 urgent = target < current / 2 or (self.congestion_source is not None and self.congestion_source())
-                down = target < current if urgent else target <= current * .8
+                down = target <= current * (.9 if urgent else .8)
                 if not down:
                     self._rate_down_since = None
                 elif self._rate_down_since is None:
                     self._rate_down_since = now
                 delay = 1 if urgent else 5
+                interval = 1 if target < current / 2 or self.rate_reconfigurations == 0 else 5
                 change = (down and now - self._rate_down_since >= delay
-                          and now - self._rate_changed_at >= delay)
-                change = change or (target > current and now - self._rate_changed_at >= 10)
+                          and now - self._rate_changed_at >= max(delay, interval))
+                congested = self.congestion_source is not None and self.congestion_source()
+                change = change or (not congested and target >= current * 1.1 and now - self._rate_changed_at >= 10)
                 if change and target > current:
                     target = min(target, int(current * 1.25))  # recuperar em degraus, a cada 10 s
             else:
@@ -382,7 +400,8 @@ def _encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=F
             if ps5_h264:
                 from aiortc.sdp import H264Profile, parse_h264_profile_level_id
                 profile, level = parse_h264_profile_level_id(codec.parameters.get('profile-level-id', '42001f'))
-                encoder = PresetH264(max_kbps, preset or 'medium', True)
+                encoder_type = SingleNalH264 if str(codec.parameters.get('packetization-mode', '0')) == '0' else PresetH264
+                encoder = encoder_type(max_kbps, preset or 'medium', True)
                 # Preserve even ceilings below the legacy 1 Mbps floor.
                 encoder.max_bitrate = max(1, int(max_kbps)) * 1000
                 encoder.min_bitrate = 1

@@ -21,6 +21,7 @@ from test_ps5_backend_association import http_agent, CID
     ('desktop', ('4d4028', '42e01f'), True),
     ('android', ('4d001f', '42e01f'), True),
     ('ios', ('4d801f', '42e01f'), False),  # constrained baseline, não Main
+    ('ios', ('42e01f',), False),  # oferta apenas packetization-mode 0
 ])
 @pytest.mark.parametrize('mode', ['encode', 'passthrough'])
 def test_offer_falls_back_per_connection(monkeypatch, caplog, family, profiles, experimental, mode):
@@ -45,7 +46,8 @@ def test_offer_falls_back_per_connection(monkeypatch, caplog, family, profiles, 
         try:
             peer.addTransceiver('video', direction='recvonly')
             offer = SessionDescription.parse((await peer.createOffer()).sdp)
-            codecs = [main_codec(p, asymmetry='1') for p in profiles]
+            packet_mode = '0' if profiles == ('42e01f',) else '1'
+            codecs = [main_codec(p, mode=packet_mode, asymmetry='1') for p in profiles]
             for i, codec in enumerate(codecs):
                 codec.payloadType = 110 + i
             offer.media[0].rtp.codecs = codecs
@@ -57,13 +59,22 @@ def test_offer_falls_back_per_connection(monkeypatch, caplog, family, profiles, 
             track = entry['video']
             codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
             sender = next(t.sender for t in entry['pc'].getTransceivers() if t.kind == 'video')
+            assert len(entry['pc'].getTransceivers()) == 1
+            assert len(SessionDescription.parse(answer['sdp']).media) == 1
+            assert sender.track is track
             if not experimental:
                 assert flags and not flags[-1]['hardware_nvenc']
                 assert not flags[-1]['passthrough']
                 assert 'quality_host_task' not in entry
                 assert codec.parameters['profile-level-id'].endswith('1f')
                 assert (await track.recv()).width == 1280
-                await sender._next_encoded_frame(codec, track)
+                encoded_frame = await sender._next_encoded_frame(codec, track)
+                if packet_mode == '0':
+                    assert codec.parameters['packetization-mode'] == '0'
+                    assert all(1 <= (payload[0] & 31) <= 23 for payload in encoded_frame.payloads)
+                    decoder = av.CodecContext.create('h264', 'r')
+                    frames = decoder.decode(av.Packet(b''.join(b'\x00\x00\x01' + p for p in encoded_frame.payloads)))
+                    assert frames and frames[0].width == 1280
                 encoder = sender._RTCRtpSender__encoder.encoder
                 assert not isinstance(encoder, ve.QualityNVENC)
                 assert encoder.max_bitrate == 6_000_000
@@ -208,7 +219,7 @@ def test_unavailable_exception_is_logged_at_http_boundary(http_agent, monkeypatc
 
 
 @pytest.mark.parametrize('cause', ['qualidade_nao_suportada', 'negociacao_indisponivel',
-                                 'oferta_video_invalida', 'oferta_packetization_incompativel',
+                                 'oferta_video_invalida',
                                  'oferta_codec_incompativel'])
 def test_other_negotiation_errors_do_not_fall_back(monkeypatch, caplog, cause):
     from consoleagent.webrtc import WebRtcHub, WebRtcUnavailable
@@ -256,7 +267,7 @@ def test_hub_rejects_1080p60_without_starting_diagnostics(monkeypatch, caplog):
 
 @pytest.mark.parametrize('target,damaged,delay', [(4_000_000, False, 5),
                                                 (4_000_000, True, 1),
-                                                (5_500_000, True, 1),
+                                                (5_400_000, True, 1),
                                                 (2_000_000, False, 1)])
 def test_partial_dip_vs_sustained_loss_vs_strong_collapse(monkeypatch, target, damaged, delay):
     clock = [100.]
@@ -277,20 +288,62 @@ def test_partial_dip_vs_sustained_loss_vs_strong_collapse(monkeypatch, target, d
     assert encoder.rate_reconfigurations == 1 and not any(calls)
 
 
-def test_recovery_reaches_ceiling_even_when_last_step_is_small(monkeypatch):
+def test_recovery_reaches_ceiling_when_delta_is_at_least_ten_percent(monkeypatch):
     clock = [100.]
     monkeypatch.setattr(ve.time, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(ve.PresetH264, '_encode_frame', lambda *a: iter([]))
     encoder = ve.QualityNVENC(6000, QualityExperiment(enabled=True, fast_start=True), main_codec(),
                              floor_source=lambda: 6_000_000)
-    encoder.codec = NS(width=1920, height=1080, framerate=Fraction(30), bit_rate=5_500_000)
+    encoder.codec = NS(width=1920, height=1080, framerate=Fraction(30), bit_rate=5_400_000)
     encoder._rate_changed_at = 100.
     clock[0] = 109.99
     list(encoder._encode_frame(NS(width=1920), False))
-    assert encoder.codec.bit_rate == 5_500_000
+    assert encoder.codec.bit_rate == 5_400_000
     clock[0] = 110
     list(encoder._encode_frame(NS(width=1920), False))
     assert encoder.codec.bit_rate == 6_000_000 and encoder.rate_reconfigurations == 1
+
+
+def test_noisy_congestion_does_not_reconfigure_eleven_times_per_minute(monkeypatch):
+    clock = [100.]
+    monkeypatch.setattr(ve.time, 'monotonic', lambda: clock[0])
+    keys = []
+    monkeypatch.setattr(ve.PresetH264, '_encode_frame', lambda self, frame, key: iter(keys.append(key) or []))
+    encoder = ve.QualityNVENC(6000, QualityExperiment(enabled=True, fast_start=True), main_codec(),
+                             floor_source=lambda: 0, congestion_source=lambda: True)
+    encoder.codec = NS(width=1920, height=1080, framerate=Fraction(30), bit_rate=6_000_000)
+    encoder._rate_changed_at = 100.
+    changes = []
+    for second in range(60):
+        clock[0] = 100 + second
+        encoder.target_bitrate = (2_000_000, 2_200_000, 2_400_000)[second % 3]
+        before = encoder.codec.bit_rate
+        list(encoder._encode_frame(NS(width=1920), False))
+        if before != encoder.codec.bit_rate:
+            changes.append(second)
+        if second == 1:
+            assert encoder.codec.bit_rate <= 2_400_000
+    assert encoder.rate_reconfigurations <= 2 and not any(keys)
+    assert all(b - a >= 5 for a, b in zip(changes, changes[1:]))
+
+
+def test_mode0_noisy_video_uses_bounded_single_nals_and_decodes():
+    import numpy as np
+    codec = main_codec('42e01f', mode='0')
+    encoder = ve.encoder_for(codec, 6000, ps5_h264=True, preset='ultrafast')
+    assert isinstance(encoder, ve.SingleNalH264)
+    rng = np.random.default_rng(364)
+    decoder = av.CodecContext.create('h264', 'r')
+    decoded = []
+    for index in range(3):
+        frame = av.VideoFrame.from_ndarray(rng.integers(0, 256, (720, 1280, 3), dtype=np.uint8), format='rgb24')
+        frame.pts, frame.time_base = index, Fraction(1, 30)
+        payloads, _ = encoder.encode(frame)
+        assert payloads and all(len(p) <= ve.h264.PACKET_MAX and 1 <= (p[0] & 31) <= 23 for p in payloads)
+        decoded.extend(decoder.decode(av.Packet(b''.join(b'\x00\x00\x01' + p for p in payloads))))
+    assert len(decoded) == 3 and all((f.width, f.height) == (1280, 720) for f in decoded)
+    with pytest.raises(ValueError, match='packetization-mode 0'):
+        encoder._packetize([b'\x65' + bytes(ve.h264.PACKET_MAX)])
 
 
 @pytest.mark.parametrize('fps,expected', [(30, None), (60, 'qualidade_nao_suportada')])

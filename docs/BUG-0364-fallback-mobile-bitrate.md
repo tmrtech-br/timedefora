@@ -13,9 +13,13 @@ Agora essa conexão usa o encoder padrão, recodifica em até 720p30 e negocia
 H.264 nível 3.1. Não muda o link Remote Play nem a configuração do console;
 outras conexões compatíveis continuam experimentais. O fallback também vale
 para `mode=passthrough`, sem repassar SPS Main para receptor Baseline.
-O fallback só trata incompatibilidade de perfil/nível. Configuração não suportada
-(inclusive 1080p60), formato de oferta inválido, codec ausente, packetization
-incompatível ou negociador indisponível são recusados com motivo explícito.
+O fallback trata incompatibilidade de perfil/nível e packetization-mode 0. Nesse
+modo, usa libx264 com slices limitadas ao tamanho RTP e envia um NAL por pacote,
+sem FU-A/STAP-A. Testes com vídeo ruidoso codificam/decodificam três quadros e
+verificam tipo/tamanho de todos os payloads; NAL fora do limite causa erro explícito.
+Configuração não suportada
+(inclusive 1080p60), formato de oferta inválido, codec ausente ou negociador
+indisponível são recusados com motivo explícito.
 A decisão antecede a telemetria: fallback não inicia o coletor do experimento
 nem marca hardware NVENC/QSV experimental.
 
@@ -46,10 +50,14 @@ de evidência e RR antigo continuam sem piso. Não se presume saúde na largada.
 Um dip parcial sem evidência de dano exige alvo pelo menos 20% menor durante
 **5 segundos contínuos** e intervalo de pelo menos 5 segundos desde a última
 reconfiguração. Perda RR/NACK recente, RTT crescente ou colapso superior a 50%
-permitem redução após **1 segundo** contínuo, com intervalo mínimo de 1 segundo.
+permitem redução após **1 segundo** contínuo com delta mínimo de 10%. O primeiro
+ajuste e colapsos >50% têm intervalo mínimo de 1 s; reduções seguintes exigem
+intervalo mínimo de 5 s. Alterar um teto para baixo segue imediato.
 O piso saudável ainda vence dips de REMB, inclusive fortes. Voltar ao alvo atual
 cancela a janela. Recuperação do piso exige os 8 segundos limpos existentes;
-subir a taxa mantém intervalo de 10 segundos, com degraus máximos de 25%.
+subir a taxa exige delta mínimo de 10%, intervalo de 10 segundos, ausência de
+congestionamento recente e degraus máximos de 25%. Diferenças menores são retidas
+para evitar reconfigurações por ruído, inclusive perto do teto.
 Reduzir um teto efetivo é imediato para respeitar o limite.
 Com `fast_start=false`, os limiares anteriores permanecem.
 
@@ -63,6 +71,15 @@ este card reduz as reconfigurações, sem prometer eliminar o IDR interno do dri
 A oferta multiperfil Chrome desktop de `agent/tests/fixtures/` vem de inv_D e é
 representativa/reconstruída, não capturada. Negocia Main no PT 127; os testes
 também verificam rejeição explícita de 1080p60 e flags após fallback.
+
+O transceiver de vídeo é criado antes do diagnóstico para decidir o fallback
+antes da coleta. Risco: duplicar sender/m-line se `addTrack` criasse outro.
+No aiortc 1.17.0 auditado, `addTrack` encontra transceiver do mesmo tipo, não parado
+e sem track, chama `replaceTrack` e devolve o mesmo sender. Aqui o peer é novo e
+o fluxo é serializado; testes verificam um transceiver, uma m-line e identidade
+do track para ofertas mobile/desktop, experimento e fallback. A adaptação continua
+restrita à versão auditada; atualização da biblioteca exige rever esse contrato.
+Não há confirmação em bancada de navegador/console real.
 
 ## Mouse e validação manual pendente
 

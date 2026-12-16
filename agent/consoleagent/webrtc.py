@@ -663,13 +663,16 @@ class WebRtcHub:
         quality_fallback = False
         if quality_on:
             from .h264_negotiation import enable_quality_for_connection
+            # Peer novo e negociação serializada: addTrack reutiliza este sender
+            # sem track; não cria outra m-line. Necessário para decidir telemetria
+            # antes da criação do track. Coberto por asserções de SDP/sender.
             pc.addTransceiver('video', direction='sendonly')
             width = 1920 if getattr(link, 'video_max_width', 0) == 1920 else 1280
             fps = getattr(link, 'video_fps', 30)
             fps = fps if fps in (30, 60) else 30
             cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
                                                   width=width, fps=fps)
-            if cause and cause != 'oferta_qualidade_incompativel':
+            if cause and cause not in ('oferta_qualidade_incompativel', 'oferta_packetization_incompativel'):
                 log.warning('quality_experiment_rejected motivo=%s largura=%s fps=%s', cause, width, fps)
                 raise WebRtcUnavailable(f'Experimento de video indisponivel: {cause}.')
             if cause:
@@ -917,7 +920,8 @@ class WebRtcHub:
                 raise WebRtcUnavailable('Observador necessario para H.264 PS5 seguro.')
             from .h264_negotiation import enable_main_for_connection
             cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True,
-                                               max_level=31 if quality_fallback else 40)
+                                               max_level=31 if quality_fallback else 40,
+                                               allow_packetization0=quality_fallback)
             if cause == 'negociacao_indisponivel':
                 raise WebRtcUnavailable('Negociacao H.264 PS5 indisponivel nesta versao.')
             if cause:

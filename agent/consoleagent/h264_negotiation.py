@@ -80,7 +80,8 @@ def _allows_size(params, macroblocks, rate):
         return False
 
 
-def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level=40):
+def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level=40,
+                               allow_packetization0=False):
     """Retorna causa de fallback ou None; chamar antes de setRemoteDescription.
 
     O aiortc consulta CODECS globais na negociação e rejeita capacidades extras
@@ -129,7 +130,7 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level
                 continue
             if (profile in (H264Profile.PROFILE_MAIN, H264Profile.PROFILE_BASELINE,
                             H264Profile.PROFILE_CONSTRAINED_BASELINE)
-                    and str(params.get('packetization-mode', '0')) == '1'
+                    and str(params.get('packetization-mode', '0')) in (('0', '1') if allow_packetization0 else ('1',))
                     and _allows_size(params, 3600, 30)
                     and (level.value >= 31 or str(params.get('level-asymmetry-allowed', '0')) == '1')):
                 selected = candidate
@@ -140,7 +141,8 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level
     if selected is not None:
         codec = copy.deepcopy(selected)
         profile_id = selected.parameters.get('profile-level-id', '42e01f')[:4] if allow_baseline else '4d40'
-        codec.parameters = {'profile-level-id': profile_id + ('28' if selected_level == 40 else '1f'), 'packetization-mode': '1',
+        codec.parameters = {'profile-level-id': profile_id + ('28' if selected_level == 40 else '1f'),
+                            'packetization-mode': str(selected.parameters.get('packetization-mode', '0')) if allow_packetization0 else '1',
                             'level-asymmetry-allowed': int(str(selected.parameters.get('level-asymmetry-allowed', '0')) == '1')}
         # Somente feedback realmente implementado pelo sender e oferecido pelo cliente.
         from aiortc.codecs import CODECS
