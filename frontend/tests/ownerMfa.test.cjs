@@ -40,7 +40,40 @@ test('página MFA oferece ativação e confirmação ao proprietário e mantém 
       const html = renderToStaticMarkup(React.createElement(page));
       assert.match(html, /conta Time de Fora/);
       assert.equal(html.includes('Ativar autenticação em dois fatores'), !enabled);
+      if (!enabled) {
+        assert.match(html, /<button[^>]*>Ativar autenticação em dois fatores<\/button>/);
+        assert.doesNotMatch(html, /<form|Usar código de recuperação/);
+      }
       if (enabled) assert.match(html, /Usar código de recuperação/);
+    }
+  }
+});
+
+test('desativação avisa o proprietário sobre novos vínculos e revogações do PlayStation App', () => {
+  const component = (props) => React.createElement('div', null, props.children);
+  for (const roles of [['owner'], ['client', 'owner'], ['operator'], ['client']]) {
+    for (const enabled of [true, false]) {
+      const mocks = {
+        'next/link': { default: component },
+        '@/lib/auth': { ...auth, useAuth: () => ({ me: { roles, mfa_enabled: enabled } }) },
+        '@/lib/api': {}, '@/lib/hooks': { useApi: () => ({}) },
+        '@/lib/device': {}, '@/lib/format': {},
+        '@/components/admin/common': { useConfirm: () => [() => {}, null] },
+        '@/components/Toaster': {}, './settings.module.css': { default: {} },
+      };
+      for (const name of ['LimitedScroll', 'RequireAuth', 'DigitCodeField', 'QrCode']) {
+        mocks['@/components/' + name] = { default: component };
+      }
+      mocks['@/components/ui'] = Object.fromEntries(
+        ['Alert', 'Empty', 'ErrorBox', 'Field', 'PageHeader', 'Skeleton'].map((name) => [name, component]));
+      const page = load('app/configuracoes/page.tsx', mocks).default;
+      const html = renderToStaticMarkup(React.createElement(page));
+      const warning = 'Ao desativar, você não poderá criar novos vínculos nem revogar vínculos do PlayStation App';
+      assert.equal(html.includes(warning), enabled && roles.includes('owner'));
+      if (enabled && roles.includes('owner')) {
+        assert.ok(html.indexOf(warning) < html.indexOf('>Desativar</button>'));
+        assert.match(html, /Essas ações exigem autenticação em dois fatores ativa/);
+      }
     }
   }
 });

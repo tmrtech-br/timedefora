@@ -117,6 +117,7 @@ function Config() {
           <p className="muted small">Protege sua conta Time de Fora e autoriza o vínculo do PlayStation App. Este código não é o da Sony.</p>
           {me.mfa_enabled ? <>
             <div><span className="pill green">Ativa</span></div>
+            {me.roles.includes('owner') && <Alert kind="warn" dismissible={false}>Ao desativar, você não poderá criar novos vínculos nem revogar vínculos do PlayStation App. Essas ações exigem autenticação em dois fatores ativa. Ative-a novamente para voltar a realizá-las.</Alert>}
             <DigitCodeField
               label="Código atual para desativar (6 dígitos)"
               length={6}
