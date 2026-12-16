@@ -199,13 +199,15 @@ test('card 356: console novo (antes do primeiro salvamento) consulta ps5-cloud-o
   // Re-renderiza com Remote Play já carregado e Cloud ainda em andamento: discovering permanece true (Salvar fica travado).
   tree = render();
   assert.equal(discoveringHistory[discoveringHistory.length - 1], true);
-  assert.match(walkText(tree), /Consultando vínculo Cloud do PS5 no PlayStation App/);
+  assert.doesNotMatch(walkText(tree), /Consultando vínculo Cloud do PS5 no PlayStation App/, 'card 362: antes de escolher o console não há card Cloud');
   const remoteSelect = findAll(tree, (n) => n.type === 'select' && findAll(n, (o) => o.type === 'option' && o.props?.value === 'rp-opt-1').length > 0)[0];
   assert.ok(remoteSelect, 'select de console PS5 deve estar visível');
   const confirmation = findAll(tree, (n) => n.props?.label === 'Console PS5 da conta')[0];
   assert.match(confirmation.props.hint, /confirmo.*pertence a este cadastro.*autorizo o vínculo Cloud/);
   remoteSelect.props.onChange({ target: { value: 'rp-opt-1' } });
   assert.equal(remoteOpt, 'rp-opt-1');
+  tree = render();
+  assert.match(walkText(tree), /Consultando vínculo Cloud do PS5 no PlayStation App/);
 
   // Agora ps5-cloud-options conclui com o mesmo nome: deve auto-confirmar sem exigir 2º pedido!
   resolveCloud({
@@ -253,7 +255,7 @@ for (const scope of ['admin', 'owner']) {
       const Native = loadTs('src/components/NativeConnection.tsx', {
         react: harness.reactMock,
         '@/app/configuracoes/settings.module.css': { default: {} },
-        '@/components/ui': { Alert: () => null, Field: () => null },
+        '@/components/ui': { Alert: () => null, Field: () => null, Modal: () => null },
         '@/components/VideoQualityPanel': { default: () => null },
         '@/lib/api': { ApiError: Error, safeErrorMessage: String, post: async (url) => url.endsWith('/ps5-cloud-options')
           ? { options } : { options: [{ name: 'PS5 Sala', option_id: 'rp-1', remoteplay_enabled: true }] } },
@@ -285,36 +287,38 @@ for (const scope of ['admin', 'owner']) {
         assert.equal(findAll(card, (n) => ['button', 'select', 'input'].includes(n.type)).length, 0);
       } else {
         assert.equal(confirmed, false);
-        assert.equal(findAll(card, (n) => n.type === 'select').length, 1);
+        assert.equal(cloudId, '');
         assert.doesNotMatch(walkText(card), /automaticamente ao salvar/);
+        assert.equal(findAll(card, (n) => n.type === 'select' || (n.type === 'input')).length, 0, 'sem seletor nem checkbox no card');
         if (match === 'duplicate') {
-          assert.equal(cloudId, '');
-          assert.equal(findAll(card, (n) => n.type === 'option' && n.props.disabled).length, 2);
-        } else {
-          const checkbox = findAll(card, (n) => n.type === 'input' && n.props.type === 'checkbox')[0];
-          assert.ok(checkbox);
-          assert.equal(checkbox.props.checked, false);
-          checkbox.props.onChange({ target: { checked: true } });
-          assert.equal(confirmed, true);
+          // sem correspondência utilizável: botão abre a tela; opções duplicadas ficam desabilitadas
+          const other = findAll(card, (n) => n.type === 'button' && walkText(n).includes('Usar outro console Cloud'))[0];
+          other.props.onClick();
           tree = render();
-          const other = findAll(tree, (n) => n.type === 'button' && walkText(n).includes('Usar outro console Cloud'))[0];
+          assert.equal(findAll(tree, (n) => n.type === 'option' && n.props.disabled).length, 2);
+        } else {
+          const other = findAll(card, (n) => n.type === 'button' && walkText(n).includes('Usar outro console Cloud'))[0];
           assert.ok(other);
           other.props.onClick();
-          assert.equal(cloudId, '');
-          assert.equal(confirmed, false, 'trocar console manual revoga a confirmação anterior');
           tree = render();
-          const cloudSelect = findAll(tree, (n) => n.type === 'select'
-            && findAll(n, (o) => o.props?.value === 'cloud-1').length)[0];
-          cloudSelect.props.onChange({ target: { value: 'cloud-1' } });
+          const dialog = findAll(tree, (n) => n.props?.title === 'Usar outro console Cloud')[0];
+          assert.ok(dialog, 'tela própria aberta');
+          assert.equal(findAll(dialog, (n) => n.type === 'input').length, 0, 'sem checkbox na tela');
+          const useBtn = () => findAll(findAll(render(), (n) => n.props?.title === 'Usar outro console Cloud')[0], (n) => n.type === 'button' && walkText(n) === 'Usar este')[0];
+          assert.equal(useBtn().props.disabled, true, 'Usar este exige escolher');
+          findAll(dialog, (n) => n.type === 'select')[0].props.onChange({ target: { value: 'cloud-1' } });
+          assert.equal(cloudId, '', 'escolher no seletor não confirma; só "Usar este"');
+          useBtn().props.onClick();
+          assert.equal(cloudId, 'cloud-1');
+          assert.equal(confirmed, true, 'escolha explícita é a confirmação');
           tree = render();
-          findAll(tree, (n) => n.type === 'input' && n.props.type === 'checkbox')[0]
-            .props.onChange({ target: { checked: true } });
-          options.push({ name: 'PS5 Outro', option_id: 'cloud-2', cloud_ready: true });
-          tree = render();
+          assert.equal(findAll(tree, (n) => n.props?.title === 'Usar outro console Cloud').length, 0, 'volta mostrando só o estado');
+          assert.match(walkText(tree), /Vínculo Cloud:\s+PS5 Quarto/);
+          // limpar/trocar o console Remote Play revoga a escolha manual
           findAll(tree, (n) => n.type === 'select' && findAll(n, (o) => o.props?.value === 'rp-1').length)[0]
             .props.onChange({ target: { value: '' } });
           assert.equal(cloudId, '');
-          assert.equal(confirmed, false, 'limpar seleção Remote Play revoga confirmação Cloud manual');
+          assert.equal(confirmed, false, 'limpar seleção Remote Play revoga a escolha Cloud');
         }
       }
     });
@@ -386,6 +390,9 @@ test('card 356: falha psapp_link_required (409) exibe erro seguro, não confirma
   discoverBtn.props.onClick();
   await new Promise((r) => setImmediate(r));
   tree = render();
+  findAll(tree, (n) => n.type === 'select' && findAll(n, (o) => o.props?.value === 'rp-opt-1').length)[0]
+    .props.onChange({ target: { value: 'rp-opt-1' } });
+  tree = render();
 
   assert.match(walkText(tree), /Conclua o vínculo do PlayStation App nesta conta antes de consultar o PS5 Cloud/);
   assert.equal(cloudOpt, '');
@@ -412,7 +419,7 @@ test('card 356: normalização alinhada ao backend (strip+casefold estrito; espa
     explicitRemoteChoice: true,
     options: [opt('PS5 Sala', 'c1')],
   });
-  assert.deepEqual({ ...innerSpace }, { optionId: 'c1', confirmed: false, auto: false });
+  assert.equal(innerSpace, null);
 
   // Caractere invisível diferente NÃO auto-confirma.
   const invisible = cloud.resolveCloudAutoSelection({
@@ -420,7 +427,7 @@ test('card 356: normalização alinhada ao backend (strip+casefold estrito; espa
     explicitRemoteChoice: true,
     options: [opt('PS5-TDF-0001', 'c1')],
   });
-  assert.deepEqual({ ...invisible }, { optionId: 'c1', confirmed: false, auto: false });
+  assert.equal(invisible, null);
 
   // Nomes parecidos NÃO auto-confirmam.
   const similar = cloud.resolveCloudAutoSelection({
@@ -428,7 +435,7 @@ test('card 356: normalização alinhada ao backend (strip+casefold estrito; espa
     explicitRemoteChoice: true,
     options: [opt('PS5 Sala 2', 'c2')],
   });
-  assert.deepEqual({ ...similar }, { optionId: 'c2', confirmed: false, auto: false });
+  assert.equal(similar, null);
 
   // Dois consoles duplicados apenas por caixa/espaços nas pontas (backend marca duplicate_name e option_id=null) -> null.
   const dup = cloud.resolveCloudAutoSelection({

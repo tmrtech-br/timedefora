@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import switchStyles from '@/app/configuracoes/settings.module.css';
-import { Alert, Field } from '@/components/ui';
+import { Alert, Field, Modal } from '@/components/ui';
 import VideoQualityPanel from '@/components/VideoQualityPanel';
 import { ApiError, post, safeErrorMessage } from '@/lib/api';
-import { nextCloudSelection, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
+import { nextCloudSelection, normalizeConsoleName, type CloudSelectionEvent, type CloudOption } from '@/lib/ps5Cloud';
 
 type Values = Record<string, unknown>;
 type Option = { name: string; platform: string; remoteplay_enabled: boolean; option_id: string | null; reason?: string };
@@ -61,6 +61,9 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   // Card #350: vínculo Cloud inferido do console Remote Play escolhido (confirmação implícita; sem 2º pedido).
   const [cloudAuto, setCloudAuto] = useState(false);
   const [cloudManual, setCloudManual] = useState(false);
+  // Card #362: tela própria "Usar outro console Cloud" (uma única escolha de vínculo; Cancelar / Usar este).
+  const [cloudDialog, setCloudDialog] = useState(false);
+  const [cloudDraft, setCloudDraft] = useState('');
   const cloudStateRef = useRef({ optionId: cloudOptionId, confirmed: cloudConfirmed, auto: cloudAuto, manual: cloudManual });
   cloudStateRef.current = { optionId: cloudOptionId, confirmed: cloudConfirmed, auto: cloudAuto, manual: cloudManual };
   const [loading, setLoading] = useState(false);
@@ -77,7 +80,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     latestRemoteRef.current = [];
     latestCloudRef.current = [];
     applyCloud({ type: 'reset' });
-    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setLoading(false); setError('');
+    setResult(undefined); setCloudResult(undefined); setCloudError(''); setCloudLoading(false); setCloudAuto(false); setCloudManual(false); setCloudDialog(false); setCloudDraft(''); setLoading(false); setError('');
     return () => { generation.current++; };
   }, [context]);
 
@@ -89,6 +92,9 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
   const options = result?.context === context ? result.options : [];
   const cloudOptions = cloudResult?.context === context ? cloudResult.options : [];
   const selectedCloudOption = cloudOptions.find((item) => item.option_id && item.option_id === cloudOptionId);
+  const selectedRemoteOption = options.find((item) => item.option_id && item.option_id === optionId);
+  const sameNameAsRemote = Boolean(selectedCloudOption && selectedRemoteOption
+    && normalizeConsoleName(selectedCloudOption.name) === normalizeConsoleName(selectedRemoteOption.name));
 
   /** Aplica a transição pura (`nextCloudSelection`) à seleção Cloud, à confirmação e aos indicadores locais. */
   function applyCloud(event: CloudSelectionEvent) {
@@ -100,6 +106,18 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
     if (onConfirmCloud) onConfirmCloud(next.confirmed);
     setCloudAuto(next.auto);
     setCloudManual(next.manual);
+    if (event.type !== 'manual_select') { setCloudDialog(false); setCloudDraft(''); }
+  }
+
+  function openCloudDialog() {
+    setCloudDraft(selectedCloudOption && cloudManual ? cloudOptionId : '');
+    setCloudDialog(true);
+  }
+
+  function useCloudDraft() {
+    if (!cloudDraft) return;
+    applyCloud({ type: 'manual_select', optionId: cloudDraft });
+    setCloudDialog(false);
   }
 
   function autoMatchCloud(remoteList: Option[], cloudList: CloudOption[], currentRemoteOptionId: string) {
@@ -204,7 +222,10 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           </option>;
         })}
       </select></Field>}
-      {onSelectCloud && (cloudLoading || cloudResult?.context === context || cloudError) && (
+      {onSelectCloud && !optionId && options.length > 0 && (
+        <p className="small muted" style={{ margin: 0 }}>O vínculo Cloud é feito junto ao salvar, depois de escolher o console acima.</p>
+      )}
+      {onSelectCloud && optionId && (cloudLoading || cloudResult?.context === context || cloudError) && (
         <div
           className="stack"
           style={{
@@ -216,7 +237,7 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
           }}
         >
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <strong className="small">Vínculo Cloud do PS5 — feito junto ao salvar (não é um passo separado)</strong>
+            <strong className="small">Vínculo Cloud do PS5 — feito junto ao salvar</strong>
             {cloudResult?.onlineId && (
               <span className="small muted">Conta PS App: <strong>{cloudResult.onlineId}</strong></span>
             )}
@@ -233,78 +254,65 @@ export default function NativeConnection({ platform, consoleId, scope, value, se
             </p>
           )}
           {cloudOptions.length > 0 && cloudAuto && selectedCloudOption && (
-            <div className="stack" style={{ gap: 6 }}>
-              <p role="status" className="small" style={{ margin: 0 }}>
-                Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
-                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}. Não é preciso vincular de novo.
-              </p>
-            </div>
+            <p role="status" className="small" style={{ margin: 0 }}>
+              {selectedCloudOption.previously_linked_on_hardware && !sameNameAsRemote ? (
+                <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — vínculo anterior deste aparelho; será restaurado
+                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.</>
+              ) : (
+                <>Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — é o mesmo console escolhido acima, então o vínculo será feito
+                automaticamente ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
+                {selectedCloudOption.previously_linked_on_hardware ? ' O vínculo anterior deste aparelho será restaurado automaticamente.' : ''}</>
+              )}
+            </p>
           )}
-          {cloudOptions.length > 0 && !(cloudAuto && selectedCloudOption) && (
+          {cloudOptions.length > 0 && !cloudAuto && cloudManual && selectedCloudOption && (
             <>
-              {!cloudOptionId && cloudManual && (
-                <p className="small muted" style={{ margin: 0 }}>
-                  Escolha o console Cloud correspondente ao seu PS5 e marque a confirmação para vincular ao salvar.
-                </p>
-              )}
-              {!cloudOptionId && !cloudManual && (
-                <p className="small muted" style={{ margin: 0 }}>
-                  Não foi possível identificar sozinho qual console do PlayStation App corresponde ao console escolhido acima
-                  (nomes diferentes ou repetidos). Escolha abaixo e confirme, ou deixe como está para não alterar o vínculo Cloud.
-                </p>
-              )}
-              <Field label="Console PS5 no PlayStation App (Cloud)">
-                <select
-                  value={cloudOptionId}
-                  disabled={disabled}
-                  onChange={(e) => {
-                    applyCloud({ type: 'manual_select', optionId: e.target.value });
-                  }}
-                >
-                  <option value="">Não alterar vínculo Cloud agora</option>
-                  {cloudOptions.map((opt, idx) => (
-                    <option
-                      key={idx}
-                      value={opt.option_id ?? `cloud-unavailable-${idx}`}
-                      disabled={!opt.option_id || opt.duplicate_name}
-                    >
-                      {opt.name}
-                      {opt.previously_linked_on_hardware ? ' (vínculo anterior deste aparelho)' : ''}
-                      {opt.reason ? ` — ${opt.reason}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {selectedCloudOption?.previously_linked_on_hardware && (
-                <Alert inline kind="info">
-                  Vínculo Cloud anterior reconhecido para este mesmo aparelho físico. Marque abaixo para restaurar ao salvar.
-                </Alert>
-              )}
-              {cloudOptionId && onConfirmCloud && (
-                <label className="row" style={{ gap: 8, alignItems: 'center' }}>
-                  <input
-                    type="checkbox"
-                    checked={cloudConfirmed}
-                    disabled={disabled}
-                    onChange={(e) => onConfirmCloud(e.target.checked)}
-                  />
-                  <span className="small">
-                    Confirmo que <strong>{selectedCloudOption?.name || 'este PS5'}</strong> é o mesmo console no PlayStation App e desejo{' '}
-                    {scope === 'owner' ? 'enviar o vínculo Cloud para aprovação ao salvar.' : 'ativar o vínculo Cloud ao salvar a configuração.'}
-                  </span>
-                </label>
-              )}
-              {selectedCloudOption && (
-                <div>
-                  <button type="button" className="btn sm" disabled={disabled}
-                    onClick={() => applyCloud({ type: 'use_other' })}>
-                    Usar outro console Cloud
-                  </button>
-                </div>
-              )}
+              <p role="status" className="small" style={{ margin: 0 }}>
+                Vínculo Cloud: <strong>{selectedCloudOption.name}</strong> — outro console, escolhido por você; o vínculo será feito
+                ao salvar{scope === 'owner' ? ' (a equipe aprova junto com a conexão)' : ''}.
+              </p>
+              <div>
+                <button type="button" className="btn sm" disabled={disabled} onClick={openCloudDialog}>Usar outro console Cloud</button>
+              </div>
+            </>
+          )}
+          {cloudOptions.length > 0 && !cloudAuto && !(cloudManual && selectedCloudOption) && (
+            <>
+              <p className="small muted" style={{ margin: 0 }}>
+                Nenhum console Cloud corresponde ao console escolhido acima. Sem escolher outro, o vínculo Cloud não é alterado.
+              </p>
+              <div>
+                <button type="button" className="btn sm" disabled={disabled || cloudLoading} onClick={openCloudDialog}>Usar outro console Cloud</button>
+              </div>
             </>
           )}
         </div>
+      )}
+      {cloudDialog && (
+        <Modal title="Usar outro console Cloud" onClose={() => setCloudDialog(false)} allowEscape>
+          <div className="stack">
+            <Field label="Console PS5 no PlayStation App (Cloud)" hint="Ao usar este console, confirmo que ele é o mesmo PS5 deste cadastro e autorizo o vínculo Cloud ao salvar a configuração.">
+              <select value={cloudDraft} onChange={(e) => setCloudDraft(e.target.value)}>
+                <option value="">Selecione o console Cloud</option>
+                {cloudOptions.map((opt, idx) => (
+                  <option
+                    key={idx}
+                    value={opt.option_id ?? `cloud-unavailable-${idx}`}
+                    disabled={!opt.option_id || opt.duplicate_name}
+                  >
+                    {opt.name}
+                    {opt.previously_linked_on_hardware ? ' (vínculo anterior deste aparelho)' : ''}
+                    {opt.reason ? ` — ${opt.reason}` : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="row">
+              <button type="button" className="btn" onClick={() => setCloudDialog(false)}>Cancelar</button>
+              <button type="button" className="btn primary" disabled={!cloudDraft} onClick={useCloudDraft}>Usar este</button>
+            </div>
+          </div>
+        </Modal>
       )}
       <VideoQualityPanel consoleId={consoleId} scope={scope} agentId={String(value.agent_id || '') || undefined} disabled={disabled} />
     </>}

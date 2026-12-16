@@ -51,7 +51,6 @@ export default function Ps5CloudBinding({
   const sectionRef = useRef<HTMLElement | null>(null);
   const [discovery, setDiscovery] = useState<{ context: string; onlineId: string | null; options: CloudOption[] }>();
   const [optionId, setOptionId] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -64,7 +63,6 @@ export default function Ps5CloudBinding({
     generation.current++;
     setDiscovery(undefined);
     setOptionId('');
-    setConfirmed(false);
     setLoading(false);
     setError('');
     setOkMsg('');
@@ -119,7 +117,6 @@ export default function Ps5CloudBinding({
   async function discover() {
     const request = ++generation.current;
     setOptionId('');
-    setConfirmed(false);
     setDiscovery(undefined);
     setLoading(true);
     setError('');
@@ -146,18 +143,17 @@ export default function Ps5CloudBinding({
   }
 
   async function save() {
-    if (!optionId || !confirmed || saving || requiresSavedConnection) return;
+    if (!optionId || saving || requiresSavedConnection) return;
     setSaving(true);
     setError('');
     setOkMsg('');
     try {
       await put(
         `/${scope}/consoles/${consoleId}/ps5-cloud-binding`,
-        cloudBindingPayload({ accountId, optionId, confirmed, agentId }),
+        cloudBindingPayload({ accountId, optionId, confirmed: true, agentId }),
       );
       setDiscovery(undefined);
       setOptionId('');
-      setConfirmed(false);
       setOkMsg(
         scope === 'owner'
           ? 'Vínculo Cloud salvo para aprovação da equipe.'
@@ -344,7 +340,6 @@ export default function Ps5CloudBinding({
                   disabled={disabled || saving}
                   onChange={(e) => {
                     setOptionId(e.target.value);
-                    setConfirmed(false);
                   }}
                 >
                   <option value="">Selecione o PS5</option>
@@ -363,27 +358,14 @@ export default function Ps5CloudBinding({
               </Field>
               {selectedOption?.previously_linked_on_hardware && (
                 <Alert inline kind="info">
-                  Encontramos um vínculo Cloud anterior para este mesmo aparelho físico. Confirme abaixo para restaurar o vínculo.
+                  Encontramos um vínculo Cloud anterior para este mesmo aparelho físico. O vínculo será restaurado ao confirmar.
                 </Alert>
-              )}
-              {optionId && (
-                <label className="row" style={{ gap: 8, alignItems: 'center' }}>
-                  <input
-                    type="checkbox"
-                    checked={confirmed}
-                    disabled={disabled || saving || requiresSavedConnection}
-                    onChange={(e) => setConfirmed(e.target.checked)}
-                  />
-                  <span>
-                    Confirmo explicitamente que <strong>{selectedOption?.name || 'este PS5'}</strong> pertence a este cadastro e à conta PlayStation App acima.
-                  </span>
-                </label>
               )}
               <div>
                 <button
                   type="button"
                   className="btn primary"
-                  disabled={disabled || saving || requiresSavedConnection || !optionId || !confirmed}
+                  disabled={disabled || saving || requiresSavedConnection || !optionId}
                   onClick={() => void save()}
                 >
                   {saving ? 'Salvando vínculo Cloud…' : 'Confirmar vínculo Cloud'}
