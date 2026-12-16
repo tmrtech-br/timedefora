@@ -361,6 +361,10 @@ svg .viz-grid { stroke: rgba(255, 255, 255, .06); }
   width: 100%;
 }
 .table td .console-actions > * { flex: none; width: 100%; }
+.table td .console-actions > .dropdown-actions { width: auto; max-width: 100%; }
+.table td .console-actions > .dropdown-actions .dropdown-actions-select { width: auto; max-width: 100%; }
+.console-psn-cell { align-items: center; text-align: center; }
+.console-psn-cell .pill { width: fit-content; max-width: 100%; padding: 3px 10px; }
 .console-actions-buttons { gap: 8px; }
 .console-cloud-suspension {
   display: flex;
