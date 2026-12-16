@@ -662,6 +662,13 @@ class WebRtcHub:
         quality_on = quality.enabled
         quality_fallback = False
         mobile_capacity = None
+        mobile_negotiation = None
+        generic_quality_fallback = False
+        def restore_mobile_negotiation():
+            if mobile_negotiation is not None:
+                method, transceiver, preferences = mobile_negotiation
+                pc.setRemoteDescription = method
+                transceiver._preferred_codecs = preferences
         if quality_on:
             from .h264_negotiation import enable_quality_for_connection
             # Peer novo e negociação serializada: addTrack reutiliza este sender
@@ -673,7 +680,10 @@ class WebRtcHub:
             fps = fps if fps in (30, 60) else 30
             cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
                                                   width=width, fps=fps)
-            if cause and cause not in ('oferta_qualidade_incompativel', 'oferta_packetization_incompativel'):
+            fallback_causes = {'oferta_qualidade_incompativel', 'oferta_packetization_incompativel'}
+            if quality.mobile_capacity_fallback:
+                fallback_causes.update(('oferta_codec_incompativel', 'oferta_video_invalida'))
+            if cause and cause not in fallback_causes:
                 log.warning('quality_experiment_rejected motivo=%s largura=%s fps=%s', cause, width, fps)
                 raise WebRtcUnavailable(f'Experimento de video indisponivel: {cause}.')
             if cause:
@@ -681,7 +691,16 @@ class WebRtcHub:
                 # Não alterar configuração do link nem a sessão Remote Play.
                 if quality.mobile_capacity_fallback:
                     from .h264_negotiation import enable_mobile_for_connection
-                    mobile_capacity = enable_mobile_for_connection(pc, offer['sdp'], width=width, fps=fps)
+                    transceiver = next(t for t in pc.getTransceivers() if t.kind == 'video')
+                    mobile_negotiation = (pc.setRemoteDescription, transceiver, list(transceiver._preferred_codecs))
+                    try:
+                        mobile_capacity = enable_mobile_for_connection(pc, offer['sdp'], width=width, fps=fps)
+                    except Exception as error:
+                        mobile_capacity = None
+                        restore_mobile_negotiation()
+                        log.warning('event=h264.mobile_capacity motivo=erro_negociacao tipo=%s acao=padrao_720p30',
+                                    type(error).__name__)
+                    generic_quality_fallback = cause == 'oferta_codec_incompativel'
                     if mobile_capacity is not None:
                         log.info('event=h264.mobile_capacity perfil=%s nivel=%s largura=%s fps=%s teto_kbps=%s',
                                  mobile_capacity.profile, mobile_capacity.level, mobile_capacity.width,
@@ -811,9 +830,10 @@ class WebRtcHub:
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
-        ps5_h264 = quality_fallback or (ps5_1080p and (self.prefer_h264 or quality_on))
+        ps5_h264 = not generic_quality_fallback and (quality_fallback or (ps5_1080p and (self.prefer_h264 or quality_on)))
         if quality_fallback:
             decoded.max_width = min(decoded.max_width, 1280)
+            decoded.frame_rate = 30
         if ps5_h264:
             decoded.frame_rate = 30
         if mobile_capacity is not None:
@@ -864,12 +884,23 @@ class WebRtcHub:
             congestion_source = floor.congested
             attach_direct_floor(video_sender, floor)
         def make_encoder(codec):
-            encoder = encoder_for(codec, max_kbps, preset=self.video_h264_preset,
+            nonlocal mobile_capacity
+            options = dict(preset=self.video_h264_preset,
                                   hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
                                   experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264,
                                   frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None,
-                                  quality_experiment=quality, floor_source=floor_source, congestion_source=congestion_source,
-                                  mobile_capacity=mobile_capacity)
+                                  quality_experiment=quality, floor_source=floor_source, congestion_source=congestion_source)
+            try:
+                encoder = encoder_for(codec, max_kbps, **options, mobile_capacity=mobile_capacity)
+            except ValueError as error:
+                if mobile_capacity is None:
+                    raise
+                mobile_capacity = None
+                decoded.max_width = min(decoded.max_width, 1280)
+                decoded.frame_rate = 30
+                log.warning('event=h264.mobile_capacity motivo=encoder_incompativel tipo=%s acao=padrao_720p30',
+                            type(error).__name__)
+                encoder = encoder_for(codec, max_kbps, **options)
             if quality_on:
                 encoder.rate_session = getattr(performance, 'session', None)
                 encoder.ceiling_origin = ceiling_origin
@@ -909,7 +940,14 @@ class WebRtcHub:
                 max_kbps = self.max_kbps
             max_kbps = max(1, max_kbps)
         observed = observe_sender(video_sender, metrics, make_encoder)
-        if (resource_lease is not None or quality_on or mobile_capacity is not None) and not observed:
+        if mobile_capacity is not None and not observed:
+            restore_mobile_negotiation()
+            mobile_capacity = None
+            decoded.max_width = min(decoded.max_width, 1280)
+            decoded.frame_rate = 30
+            ps5_h264, h264_60, source_60 = False, False, False
+            log.warning('event=h264.mobile_capacity motivo=observador_indisponivel acao=padrao_720p30')
+        if (resource_lease is not None or quality_on) and not observed:
             raise WebRtcUnavailable('Observador necessário para aplicar orçamento de vídeo.')
         if encoded is not None:
             if observed:

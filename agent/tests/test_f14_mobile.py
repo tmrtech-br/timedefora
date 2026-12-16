@@ -208,9 +208,13 @@ def test_mode0_retains_legacy_safe_fallback(monkeypatch):
     asyncio.run(run())
 
 
-def test_capacity_requires_encoder_hook_before_sending(monkeypatch):
+def test_capacity_without_encoder_hook_uses_safe_fallback(monkeypatch):
     from consoleagent import webrtc
     monkeypatch.setattr(webrtc, 'observe_sender', lambda *a: False)
+    async def noop(*args):
+        pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
     async def run():
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         hub = webrtc.WebRtcHub(audio=False)
@@ -219,11 +223,108 @@ def test_capacity_requires_encoder_hook_before_sending(monkeypatch):
                   video_quality_experiment=QualityExperiment(enabled=True, mobile_capacity_fallback=True))
         try:
             sdp = await offer_for(peer, ('42e028',))
-            with pytest.raises(webrtc.WebRtcUnavailable, match='Observador'):
-                await hub.answer('offline', 'offline', {'type': 'offer', 'sdp': sdp}, link)
+            answer, _ = await hub.answer('offline', 'offline', {'type': 'offer', 'sdp': sdp}, link)
+            track = hub.peers['offline']['video']
+            codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+            assert (track.max_width, track.frame_rate) == (1280, 30)
+            assert codec.parameters['profile-level-id'] == '42e01f'
+            sender = next(t.sender for t in hub.peers['offline']['pc'].getTransceivers() if t.kind == 'video')
+            assert (await sender._next_encoded_frame(codec, track)).payloads
         finally:
             await hub.close('offline')
             for entry in hub._closing.get('offline', ()):
                 await entry['closing_task']
             await peer.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('damage', ['enable_error', 'select_error', 'partial_enable_error',
+                                   'encoder_mismatch', 'vp8_only', 'duplicate_video'])
+def test_capacity_errors_keep_session_open(monkeypatch, caplog, damage):
+    from consoleagent import webrtc, h264_negotiation as negotiation
+    async def noop(*args):
+        pass
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__gather', noop)
+    monkeypatch.setattr(RTCPeerConnection, '_RTCPeerConnection__connect', noop)
+    def broken(*args, **kwargs):
+        raise RuntimeError('secret-diagnostic-value')
+    if damage == 'enable_error':
+        monkeypatch.setattr(negotiation, 'enable_mobile_for_connection', broken)
+    elif damage == 'select_error':
+        monkeypatch.setattr(negotiation, 'select_mobile_capability', broken)
+    elif damage == 'partial_enable_error':
+        original = negotiation.enable_mobile_for_connection
+        def partial(*args, **kwargs):
+            original(*args, **kwargs)
+            broken()
+        monkeypatch.setattr(negotiation, 'enable_mobile_for_connection', partial)
+    elif damage == 'encoder_mismatch':
+        original = ve.encoder_for
+        def mismatched(codec, *args, **kwargs):
+            if kwargs.get('mobile_capacity') is not None:
+                codec = copy.deepcopy(codec)
+                codec.parameters['level-asymmetry-allowed'] = '0'
+            return original(codec, *args, **kwargs)
+        monkeypatch.setattr(ve, 'encoder_for', mismatched)
+    async def run():
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        hub = webrtc.WebRtcHub(audio=False)
+        frame = av.VideoFrame(1920, 1080, 'yuv420p')
+        for plane in frame.planes:
+            plane.update(bytes([128]) * plane.buffer_size)
+        link = NS(running=True, video_fps=30, video_max_width=1920, video_frame=lambda: frame,
+                  video_quality_experiment=QualityExperiment(enabled=True, mobile_capacity_fallback=True))
+        try:
+            sdp = await offer_for(peer, ('42e028',))
+            if damage == 'vp8_only':
+                offer = SessionDescription.parse(sdp)
+                from aiortc.rtcrtpparameters import RTCRtpCodecParameters
+                offer.media[0].rtp.codecs = [RTCRtpCodecParameters(
+                    mimeType='video/VP8', clockRate=90000, payloadType=96)]
+                offer.media[0].fmt = [96]
+                sdp = str(offer)
+            elif damage == 'duplicate_video':
+                offer = SessionDescription.parse(sdp)
+                duplicate = copy.deepcopy(offer.media[0])
+                duplicate.rtp.muxId = 'second-video'
+                offer.media.append(duplicate)
+                sdp = str(offer)
+            with caplog.at_level('INFO'):
+                answer, _ = await hub.answer('offline', 'offline', {'type': 'offer', 'sdp': sdp}, link)
+                codec = SessionDescription.parse(answer['sdp']).media[0].rtp.codecs[0]
+                track = hub.peers['offline']['video']
+                sender = next(t.sender for t in hub.peers['offline']['pc'].getTransceivers() if t.sender.track is track)
+                encoded = await sender._next_encoded_frame(codec, track)
+            assert encoded.payloads
+            assert (track.max_width, track.frame_rate) == (1280, 30)
+            assert not isinstance(sender._RTCRtpSender__encoder.encoder, ve.CapacityH264)
+            assert 'secret-diagnostic-value' not in caplog.text
+            if damage == 'vp8_only':
+                assert codec.mimeType.lower() == 'video/vp8'
+            if damage.endswith('error'):
+                assert 'acao=padrao_720p30' in caplog.text
+        finally:
+            await hub.close('offline')
+            for entry in hub._closing.get('offline', ()):
+                await entry['closing_task']
+            await peer.close()
+    asyncio.run(run())
+
+
+def test_mobile_negotiation_without_local_h264_is_transactional(monkeypatch):
+    from aiortc.codecs import CODECS
+    from consoleagent.h264_negotiation import enable_mobile_for_connection
+    async def run():
+        peer, local = [RTCPeerConnection(RTCConfiguration(iceServers=[])) for _ in range(2)]
+        try:
+            sdp = await offer_for(peer, ('42e028',))
+            transceiver = local.addTransceiver('video', direction='sendonly')
+            method, preferences = local.setRemoteDescription, transceiver._preferred_codecs
+            monkeypatch.setitem(CODECS, 'video', [c for c in CODECS['video'] if c.mimeType.lower() != 'video/h264'])
+            assert enable_mobile_for_connection(local, sdp, width=1920, fps=30) is None
+            assert local.setRemoteDescription == method
+            assert transceiver._preferred_codecs == preferences
+        finally:
+            await peer.close()
+            await local.close()
     asyncio.run(run())

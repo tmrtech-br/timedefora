@@ -101,7 +101,9 @@ def enable_mobile_for_connection(pc, offer_sdp, *, width, fps):
         return None
     codec = choice.codec
     from aiortc.codecs import CODECS
-    template = next(c for c in CODECS['video'] if c.mimeType.lower() == 'video/h264')
+    template = next((c for c in CODECS['video'] if c.mimeType.lower() == 'video/h264'), None)
+    if template is None:
+        return None
     codec.rtcpFeedback = [f for f in copy.deepcopy(template.rtcpFeedback) if f in codec.rtcpFeedback]
     common = original.__globals__['find_common_codecs']
 
