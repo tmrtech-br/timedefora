@@ -1,10 +1,11 @@
-"""Testes unitários (sem DB) para preferência PT-BR e fallback de tradução em title_catalog."""
+"""Testes unitários (sem DB) para preferência PT-BR, flag de tradução (default off) e fallback em title_catalog."""
 from app.services import title_catalog as catalog
 
 
-def test_pt_br_source_preferred_over_igdb_english(monkeypatch):
+def test_pt_br_source_preferred_over_igdb_english_even_with_translation_flag_off(monkeypatch):
     catalog.clear_metadata_cache()
     monkeypatch.setenv('TITLE_CODE_LOOKUP_ENABLED', 'true')
+    monkeypatch.delenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', raising=False)
     monkeypatch.setenv('IGDB_CLIENT_ID', 'id')
     monkeypatch.setenv('IGDB_CLIENT_SECRET', 'sec')
 
@@ -29,8 +30,6 @@ def test_pt_br_source_preferred_over_igdb_english(monkeypatch):
                 'summary': 'Kratos and Atreus embark on a mythic journey across the Nine Realms.',
                 'platforms': [48, 167],
             }], {}
-        if 'translate.googleapis.com' in url:
-            return 200, [[['Kratos e Atreus embarcam em uma jornada mítica pelos Nove Reinos.', 'Kratos and Atreus...']]], {}
         raise AssertionError(f'URL inesperada: {url}')
 
     monkeypatch.setattr(catalog, '_request', fake_request)
@@ -43,8 +42,45 @@ def test_pt_br_source_preferred_over_igdb_english(monkeypatch):
     assert meta['description_notice'] is None
 
 
-def test_english_igdb_description_translated_preserving_proper_nouns(monkeypatch):
+def test_translation_flag_off_by_default_makes_zero_translate_calls_and_returns_english_fallback(monkeypatch):
     catalog.clear_metadata_cache()
+    monkeypatch.delenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', raising=False)
+    monkeypatch.setenv('IGDB_CLIENT_ID', 'id')
+    monkeypatch.setenv('IGDB_CLIENT_SECRET', 'sec')
+    translate_calls = []
+
+    def fake_request(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok', 'expires_in': 3600}, {}
+        if 'api.igdb.com/v4/games' in url:
+            return 200, [{
+                'id': 1942,
+                'name': 'The Witcher 3: Wild Hunt',
+                'slug': 'the-witcher-3-wild-hunt',
+                'summary': 'Geralt of Rivia searches for Ciri across the Northern Kingdoms in this open-world RPG.',
+                'platforms': [48, 167],
+            }], {}
+        if 'translate.googleapis.com' in url:
+            translate_calls.append(url)
+            raise AssertionError('translate.googleapis.com não deve ser chamado com a flag desligada')
+        raise AssertionError(f'URL inesperada: {url}')
+
+    monkeypatch.setattr(catalog, '_request', fake_request)
+    assert catalog.description_translation_enabled() is False
+    meta = catalog.fetch_igdb_metadata(title='The Witcher 3', use_cache=False)
+    assert meta is not None
+    assert translate_calls == []
+    assert meta['description'] == 'Geralt of Rivia searches for Ciri across the Northern Kingdoms in this open-world RPG.'
+    assert meta['description_language'] == 'en'
+    assert meta['description_translated'] is False
+    assert meta['description_translation_failed'] is True
+    assert meta['description_notice']
+    assert 'inglês' in meta['description_notice'].lower()
+
+
+def test_english_igdb_description_translated_when_flag_on_preserving_proper_nouns(monkeypatch):
+    catalog.clear_metadata_cache()
+    monkeypatch.setenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', 'true')
     monkeypatch.setenv('IGDB_CLIENT_ID', 'id')
     monkeypatch.setenv('IGDB_CLIENT_SECRET', 'sec')
     captured = []
@@ -79,8 +115,9 @@ def test_english_igdb_description_translated_preserving_proper_nouns(monkeypatch
     assert meta['description_notice'] is None
 
 
-def test_english_description_fallback_with_notice_when_translation_fails(monkeypatch):
+def test_english_description_fallback_with_notice_when_translation_fails_with_flag_on(monkeypatch):
     catalog.clear_metadata_cache()
+    monkeypatch.setenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', 'true')
     monkeypatch.setenv('IGDB_CLIENT_ID', 'id')
     monkeypatch.setenv('IGDB_CLIENT_SECRET', 'sec')
 

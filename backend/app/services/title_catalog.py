@@ -730,7 +730,17 @@ def _looks_like_portuguese(text: str) -> bool:
     return pt_words >= 2 and pt_hits > en_words
 
 
+def description_translation_enabled() -> bool:
+    """Tradução automática externa EN->PT-BR para descrições (desligada por padrão)."""
+    raw = os.getenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED')
+    if raw is None:
+        return False
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 def _translate_text_pt_br(text: str, *, request=None, timeout: float = TRANSLATE_TIMEOUT) -> str | None:
+    if not description_translation_enabled():
+        return None
     clean = (text or '').strip()
     if not clean:
         return ''

@@ -173,6 +173,34 @@ def test_owner_title_metadata_and_translation_fallback(monkeypatch):
     owner_cli, _ = _owner('meta_enrolled_owner')
     monkeypatch.setenv('IGDB_CLIENT_ID', 'test-client-id')
     monkeypatch.setenv('IGDB_CLIENT_SECRET', 'test-client-secret')
+    monkeypatch.setenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', 'false')
+
+    def fake_flag_off(method, url, headers, data):
+        if 'oauth2' in url:
+            return 200, {'access_token': 'tok-own', 'expires_in': 3600}, {}
+        if 'api.igdb.com/v4/games' in url:
+            return 200, [{
+                'id': 20000,
+                'name': 'Astro Bot',
+                'slug': 'astro-bot',
+                'summary': 'Join Astro on a brand-new supersized space adventure across more than 50 planets.',
+                'platforms': [167],
+            }], {}
+        if 'translate.googleapis.com' in url:
+            raise AssertionError('translate.googleapis.com não deve ser chamado com flag off')
+        raise AssertionError(f'URL inesperada: {url}')
+
+    monkeypatch.setattr(catalog, '_request', fake_flag_off)
+    res_off = owner_cli.get('/owner/games/title-metadata', params={'title': 'Astro Bot'})
+    assert res_off.status_code == 200, res_off.text
+    b_off = res_off.json()
+    assert b_off['description'] == 'Join Astro on a brand-new supersized space adventure across more than 50 planets.'
+    assert b_off['description_language'] == 'en'
+    assert b_off['description_translation_failed'] is True
+    assert b_off['description_notice']
+
+    catalog.clear_metadata_cache()
+    monkeypatch.setenv('TITLE_DESCRIPTION_TRANSLATION_ENABLED', 'true')
 
     def fake_translate_ok(method, url, headers, data):
         if 'oauth2' in url:
