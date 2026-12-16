@@ -63,13 +63,27 @@ def test_low_remb_before_first_floor_does_not_cancel_ramp(monkeypatch):
     assert e.codec.bit_rate == 10_000_000 and e.ramp_reconfigurations == 1
 
 
-def test_congestion_before_first_floor_permanently_cancels_ramp(monkeypatch):
-    e, tick, health, damage = build(monkeypatch, floor=0)
-    damage[0] = True
-    tick(0)
-    damage[0], health[0] = False, 10_000_000
-    tick(2)
-    assert e.codec.bit_rate == 2_500_000 and e.ramp_reconfigurations == 0
+def test_transient_damage_recovers_inside_window(monkeypatch, caplog):
+    caplog.set_level('INFO')
+    e, tick, _, _ = build(monkeypatch, floor=0)
+    clock = [0.]
+    floor = DirectFloor(10_000_000, now=lambda: clock[0], fast=True)
+    e.floor_source = lambda: floor.value('direto', .003)
+    e.congestion_source = floor.congested
+    for second in [0, 3, 4, 5, 6, 7, 10, 11, 11.01]:
+        clock[0] = second
+        if second >= 3:
+            floor.report(0)
+        if second == 3:
+            floor.damage()
+        tick(second)
+    assert e.codec.bit_rate == 10_000_000
+    assert e.ramp_reconfigurations == 1
+    assert 'motivo_fim=piso_valido' in caplog.text
+    assert 'congestoes_na_rampa=2' in caplog.text
+    assert 'tempo_ate_piso_ms=11010' in caplog.text
+    tick(20)
+    assert e.ramp_reconfigurations == 1
 
 
 def test_fast_ramp_without_fast_start_uses_existing_floor(monkeypatch):
@@ -208,7 +222,11 @@ def test_custom_window_and_congestion_telemetry(monkeypatch, caplog):
     tick(0)
     damage[0] = True
     tick(5)
-    assert 'motivo_fim=congestionamento' in caplog.text
+    assert not e._ramp_finished
+    tick(8)
+    tick(11)
+    assert 'motivo_fim=congestao_persistente' in caplog.text
+    assert 'congestoes_na_rampa=3' in caplog.text
     damage[0], health[0] = False, 10_000_000
     tick(12)
     assert e.ramp_reconfigurations == 0
@@ -253,3 +271,61 @@ def test_ramp_window_default_and_bounds():
     assert QualityExperiment.from_local(None).fast_ramp_window_seconds == 30
     for value in (1, 30, 60):
         assert QualityExperiment.from_local({'fast_ramp_window_seconds': value}).fast_ramp_window_seconds == value
+
+
+@pytest.mark.parametrize('damage_at', [0., 2.9, 3., 5.9])
+def test_single_damage_never_counts_three_windows(monkeypatch, damage_at):
+    e, tick, health, damage = build(monkeypatch, floor=0)
+    tick(0)
+    for i in range(901):
+        second = i / 100
+        damage[0] = damage_at <= second <= damage_at + 3
+        tick(second)
+    damage[0], health[0] = False, 10_000_000
+    tick(15)
+    assert e._ramp_end_reason == 'piso_valido'
+    assert e.ramp_reconfigurations == 1
+
+
+def test_repeated_damage_in_distinct_windows_ends_once(monkeypatch, caplog):
+    caplog.set_level('INFO')
+    e, tick, health, damage = build(monkeypatch, floor=0)
+    tick(0)
+    for second in [1, 7, 13]:
+        damage[0] = True
+        tick(second)
+        damage[0] = False
+        tick(second + 1)
+    assert e._ramp_end_reason == 'congestao_persistente'
+    health[0] = 10_000_000
+    for second in range(15, 61):
+        tick(second)
+    assert e.ramp_reconfigurations == 0
+    assert caplog.text.count('quality_experiment_ramp_fim') == 1
+
+
+def test_flag_off_damage_keeps_legacy_without_ramp_state(monkeypatch, caplog):
+    caplog.set_level('INFO')
+    e, tick, health, damage = build(monkeypatch, enabled=False, floor=0)
+    tick(0)
+    damage[0] = True
+    for second in [3, 6, 9]:
+        tick(second)
+    damage[0], health[0] = False, 10_000_000
+    tick(11)
+    assert e.codec.bit_rate == 3_125_000
+    assert not e._ramp_congestion_windows
+    assert e._ramp_started_at is None
+    assert 'quality_experiment_ramp' not in caplog.text
+
+
+def test_congested_floor_cannot_jump_even_before_persistent_threshold(monkeypatch):
+    e, tick, _, damage = build(monkeypatch)
+    damage[0] = True
+    tick(0)
+    tick(1)
+    assert not e._ramp_finished
+    assert e.ramp_reconfigurations == 0
+    damage[0] = False
+    tick(2)
+    assert e.ramp_reconfigurations == 1
