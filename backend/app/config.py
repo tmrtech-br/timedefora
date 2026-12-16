@@ -1,12 +1,28 @@
 """Configuração por variáveis de ambiente. Nenhum segredo tem valor padrão de produção."""
 import ipaddress
+import logging
 import os
+import math
 from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
 
 
 def _bool(name: str, default: bool) -> bool:
     v = os.getenv(name)
     return default if v is None else v.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _positive_float(name: str, default: str) -> float:
+    try:
+        value = float(os.getenv(name, default))
+        if math.isfinite(value) and value > 0:
+            return value
+    except ValueError:
+        pass
+    # Não registrar valor nem exceção: a variável pode conter dados sensíveis.
+    log.warning('%s inválido; usando padrão.', name)
+    return float(default)
 
 
 def _json_list(name: str, default: list) -> list:
@@ -50,6 +66,11 @@ class Settings:
     # 10 gerais + 2 reservadas por processo: reduzir consultas antes de elevar o total.
     # Dimensionar ambos considerando workers e o limite de conexões do banco/pooler.
     db_heartbeat_pool_max_size: int = field(default_factory=lambda: max(1, int(os.getenv('DB_HEARTBEAT_POOL_MAX_SIZE', '2'))))
+    # psycopg não tem overflow: max_size é o teto absoluto por pool/processo.
+    db_pool_timeout: float = field(default_factory=lambda: _positive_float('DB_POOL_TIMEOUT', '30'))
+    db_heartbeat_pool_timeout: float = field(default_factory=lambda: _positive_float('DB_HEARTBEAT_POOL_TIMEOUT', '30'))
+    db_pool_http_503: bool = field(default_factory=lambda: _bool('DB_POOL_HTTP_503', False))
+    db_pool_metrics: bool = field(default_factory=lambda: _bool('DB_POOL_METRICS', False))
     # Agregação local opt-in; não envia métricas/consultas ao Supabase.
     db_egress_metrics: bool = field(default_factory=lambda: _bool('DB_EGRESS_METRICS', False))
     # Chave usada para HMAC de códigos e criptografia AES-GCM de segredos (32+ bytes, base64 ou texto).

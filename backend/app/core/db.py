@@ -10,7 +10,7 @@ from uuid import UUID
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from .db_pool import ObservedConnectionPool as ConnectionPool
 from psycopg.types.json import Json, Jsonb
 
 from ..config import settings
@@ -40,6 +40,8 @@ def _get_pool() -> ConnectionPool:
         # prepare_threshold=None: compatível com o pooler do Supabase (modo transação).
         max_size = max(2, int(settings.db_pool_max_size))
         _pool = ConnectionPool(settings.database_url, min_size=1, max_size=max_size, open=True,
+                               name='principal',
+                               timeout=settings.db_pool_timeout,
                                connection_class=EgressConnection,
                                kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None,
                                        'cursor_factory': EgressCursor})
@@ -55,6 +57,8 @@ def get_heartbeat_pool() -> ConnectionPool:
         if _heartbeat_pool is None:
             _heartbeat_pool = ConnectionPool(
                 settings.database_url, min_size=1, max_size=settings.db_heartbeat_pool_max_size,
+                name='heartbeat',
+                timeout=settings.db_heartbeat_pool_timeout,
                 connection_class=EgressConnection,
                 open=True, kwargs={'row_factory': dict_row, 'autocommit': True, 'prepare_threshold': None,
                                    'cursor_factory': EgressCursor},

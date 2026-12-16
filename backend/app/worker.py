@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from .config import settings
 from .core import timeutil
-from .core.db import get_pool, insert, tx
+from .core.db import close_pool, get_pool, insert, tx
 from .core.db_egress import observed
 from .diagnostic_worker import DiagnosticWorker
 from .gamebridge import AdapterError, get_adapter
@@ -414,3 +414,5 @@ if __name__ == '__main__':
         worker.run()  # Mesmo ciclo e mesmos filhos do modo embutido na API.
     except KeyboardInterrupt:
         worker.stop()
+    finally:
+        close_pool()
