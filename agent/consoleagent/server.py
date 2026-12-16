@@ -144,6 +144,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
     physical_runtimes: dict[str, ConsoleRuntime] = {}
     kinds: dict[str, str] = {}
     runtime_lock = threading.RLock()
+    console_flag_warnings = set()
     lease_guard = LeaseGuard()
     # Cada comando/watcher mantém referência forte durante posse e espera.
     lease_commands = weakref.WeakValueDictionary()
@@ -274,7 +275,8 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
 
     def rt(console_id: str, body: dict, *, reuse_existing: bool = False) -> ConsoleRuntime:
         from .video_quality import resolve_console_flag, validate_console_flags
-        validate_console_flags(cfg, console_id, body)
+        with runtime_lock:
+            validate_console_flags(cfg, console_id, body, warned=console_flag_warnings)
         method = body.get('method')
         route = (body.get('target') or {}).get('route')
         if method == 'remote_play_native' and route == 'internet_psn':

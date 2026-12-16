@@ -68,8 +68,11 @@ class QualityExperiment:
 
 
 def console_config_candidates(console_id, body):
-    target = body.get('target') or {}
-    settings = body.get('settings') or {}
+    body = body if isinstance(body, dict) else {}
+    target = body.get('target')
+    target = target if isinstance(target, dict) else {}
+    settings = body.get('settings')
+    settings = settings if isinstance(settings, dict) else {}
     candidates = [('console_id',console_id,None)]
     for field in ('console_identifier','console_name'):
         candidates.extend((field,source.get(field),source.get('console_name_unique'))
@@ -133,37 +136,43 @@ def resolve_for_console(cfg, console_id, body):
     return resolve_console_flag(cfg, console_id, body, 'video_quality_experiment', with_source=True)
 
 
-def validate_console_flags(cfg, console_id, body):
-    """Diagnóstico da partida: apenas aliases do connect, sem catálogo global.
+def validate_console_flags(cfg, console_id, body, *, warned=None):
+    """Diagnóstico não bloqueante; create_app fornece o estado de deduplicação.
 
-    Não inspeciona credenciais, não rejeita configs nem altera sua resolução.
-    Identidades opacas são redigidas como na telemetria de qualidade.
+    Sem catálogo global: somente aliases do connect são diagnosticados.
     """
-    candidates = [(source, value.strip(), unique)
-                  for source, value, unique in console_config_candidates(console_id, body)
-                  if isinstance(value, str) and value.strip()]
-    name = next((value for source, value, _ in candidates if source == 'console_name'), None)
-    logger = logging.getLogger(__name__)
-    warned = set()
+    warned = warned if warned is not None else set()
+    name = None
 
     def warn(reason, key):
-        if (reason, key) not in warned:
-            warned.add((reason, key))
+        identity = (console_id, reason, key)
+        if identity not in warned:
+            warned.add(identity)
             safe_key = key if reason == 'flag_divergente' and key in CONSOLE_FLAGS else _log_key(key)
-            logger.warning('%s chave=%s console=%s', reason, safe_key, _log_key(name))
+            logging.getLogger(__name__).warning(
+                '%s chave=%s console=%s', reason, safe_key, _log_key(name))
 
-    uuid_entry = cfg.consoles.get(console_id.strip()) if isinstance(console_id, str) else None
-    for source, key, unique in candidates:
-        entry = cfg.consoles.get(key)
-        if not isinstance(entry, dict):
-            warn('alias_desconhecido', key)
-        if source == 'console_name':
-            if unique is False:
-                warn('nome_ambiguo', key)
-            if isinstance(uuid_entry, dict) and isinstance(entry, dict):
-                for option in CONSOLE_FLAGS:
-                    if option in uuid_entry and option in entry and uuid_entry[option] != entry[option]:
-                        warn('flag_divergente', option)
+    try:
+        candidates = [(source, value.strip(), unique)
+                      for source, value, unique in console_config_candidates(console_id, body)
+                      if isinstance(value, str) and value.strip()]
+        name = next((value for source, value, _ in candidates if source == 'console_name'), None)
+        entries = [(source, key, unique, cfg.consoles.get(key))
+                   for source, key, unique in candidates]
+        known = any(isinstance(entry, dict) for _, _, _, entry in entries)
+        uuid_entry = cfg.consoles.get(console_id.strip()) if isinstance(console_id, str) else None
+        for source, key, unique, entry in entries:
+            if not known:
+                warn('alias_desconhecido', key)
+            if source == 'console_name':
+                if unique is False:
+                    warn('nome_ambiguo', key)
+                if isinstance(uuid_entry, dict) and isinstance(entry, dict):
+                    for option in CONSOLE_FLAGS:
+                        if option in uuid_entry and option in entry and uuid_entry[option] != entry[option]:
+                            warn('flag_divergente', option)
+    except Exception:  # Diagnóstico nunca pode derrubar uma sessão nem expor a exceção.
+        warn('diagnostico_indisponivel', None)
 
 
 def for_console(cfg, console_id, body):

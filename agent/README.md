@@ -41,12 +41,14 @@ inclusive nome e UUID com os mesmos valores, preservam o comportamento.
 As opções da sessão permanecem fixas quando seu runtime é reutilizado.
 
 Na partida, os aliases recebidos no connect são diagnosticados com `WARNING`:
-`alias_desconhecido` quando não existe entrada local, `flag_divergente` quando
+`alias_desconhecido` somente quando nenhum candidato tem entrada local, `flag_divergente` quando
 nome e UUID contêm a mesma opção com valores diferentes, e `nome_ambiguo`
 quando a identidade informa explicitamente `console_name_unique: false`.
 Os avisos contêm apenas chave e nome operacional do console, sem valores da
 configuração; identidades opacas são redigidas. Avisos não impedem a partida
-nem alteram a prioridade. Sem catálogo global confiável, não há validação de
+nem alteram a prioridade. Cada aviso é emitido uma vez por aplicação para a
+combinação de UUID, motivo e chave; falhas do diagnóstico são registradas
+uma vez e não interrompem a sessão. Sem catálogo global confiável, não há validação de
 todas as chaves na inicialização: entradas de outros consoles não são
 classificadas como desconhecidas pelo connect atual.
 
