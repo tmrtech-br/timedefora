@@ -1,6 +1,7 @@
 """E4: feedback offline, sem console ou rede."""
 import asyncio
 import logging
+import heapq
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
@@ -8,6 +9,145 @@ import pytest
 from Cryptodome.Cipher import AES
 from pyremoteplay.av import AVHandler, AVStream
 from pyremoteplay.stream_packets import CongestionPacket
+
+
+class ClockLoop:
+    """Deterministic loop: execute the real scheduling chain without sleeping."""
+    def __init__(self):
+        self.now = 100.
+        self.events = []
+        self.sequence = 0
+
+    def call_later(self, delay, callback):
+        self.sequence += 1
+        heapq.heappush(self.events, (self.now + delay, self.sequence, callback))
+
+    def call_soon_threadsafe(self, callback):
+        self.call_later(0, callback)
+
+    def advance(self, seconds):
+        until = self.now + seconds
+        while self.events and self.events[0][0] <= until:
+            self.now, _, callback = heapq.heappop(self.events)
+            callback()
+        self.now = until
+
+
+def scheduled_handler(monkeypatch):
+    loop = ClockLoop()
+    monkeypatch.setattr('pyremoteplay.av.time.monotonic', lambda: loop.now)
+    session = NS(type='PS5', is_stopped=False, loop=loop,
+                 stream=NS(send_congestion=Mock(), send_corrupt=Mock()))
+    session._sync_run_io = lambda fn, *args: fn(*args)
+    av = AVHandler(session)
+    av._receiver = NS(ps5_congestion_feedback=True, handle_video_data=Mock(),
+                      handle_audio_data=Mock(), _get_audio_codec=Mock())
+    av.set_headers(b'', b'')
+    return av, loop
+
+
+def test_full_schedule_send_reschedule(monkeypatch):
+    av, loop = scheduled_handler(monkeypatch)
+    sent_at = []
+    av._session.stream.send_congestion.side_effect = lambda *args: sent_at.append(loop.now)
+    loop.advance(.19)
+    assert sent_at == []
+    for _ in range(3):
+        loop.advance(.2)
+    assert sent_at == pytest.approx([100.2, 100.4, 100.6])
+    assert len(loop.events) == 1
+    av._session.is_stopped = True
+    loop.advance(1)
+    assert len(sent_at) == 3
+    assert loop.events == []
+
+
+@pytest.mark.parametrize('send_raises', [False, True])
+def test_close_during_send_does_not_reschedule(monkeypatch, send_raises):
+    av, loop = scheduled_handler(monkeypatch)
+    def send(*args):
+        av._session.is_stopped = True
+        if send_raises:
+            raise ConnectionError('synthetic close')
+    av._session.stream.send_congestion.side_effect = send
+    loop.advance(.21)
+    assert av._session.stream.send_congestion.call_count == 1
+    assert loop.events == []
+    assert av.congestion_counters['congestion_sent_n'] == (0 if send_raises else 1)
+
+
+@pytest.mark.asyncio
+async def test_session_closes_while_executor_send_is_in_flight(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    loop = asyncio.get_running_loop()
+    entered, release = threading.Event(), threading.Event()
+    timers, pending = [], []
+    original_call_later = loop.call_later
+    def call_later(delay, callback, *args, **kwargs):
+        if getattr(callback, '__name__', '') == '_send_congestion':
+            timers.append(delay)
+        return original_call_later(delay, callback, *args, **kwargs)
+    monkeypatch.setattr(loop, 'call_later', call_later)
+    session = NS(type='PS5', is_stopped=False, loop=loop, stream=NS())
+    executor = ThreadPoolExecutor(max_workers=1)
+    def run_io(fn, *args):
+        future = loop.run_in_executor(executor, fn, *args)
+        pending.append(future)
+        return future
+    session._sync_run_io = run_io
+    def send(*args):
+        entered.set()
+        assert release.wait(2)
+    session.stream.send_congestion = send
+    av = AVHandler(session)
+    av._receiver = NS(ps5_congestion_feedback=True, handle_video_data=Mock(),
+                      handle_audio_data=Mock(), _get_audio_codec=Mock())
+    try:
+        av.set_headers(b'', b'')
+        assert await asyncio.to_thread(entered.wait, 1)
+        session.is_stopped = True
+        release.set()
+        await asyncio.wait_for(pending[0], 1)
+        await asyncio.sleep(0)
+        assert len(timers) == 1  # Only the first real timer; no post-close callback.
+        assert av.congestion_counters['congestion_sent_n'] == 1
+        assert not av._congestion_stopped
+    finally:
+        session.is_stopped = True
+        release.set()
+        await asyncio.to_thread(executor.shutdown, wait=True)
+
+
+def test_disabled_stream_keeps_legacy_counter_path_without_lock_or_source_scan():
+    av = handler(False)
+    v = av._v_stream
+    assert v._counter_lock is None
+    assert av._a_stream._counter_lock is None
+    class NoScan:
+        def __index__(self):
+            pytest.fail('disabled feedback scanned source indexes')
+    sample = NS(frame_length=4, frame_length_src=NoScan(), frame_index=1)
+    v._handle_fec_packet = lambda *args: b'recovered'
+    v._received, v._lost = 65535, 65535
+    v._flush_video({1: NS(data=b'parity')}, sample, False)
+    assert (v.received, v.lost) == (0, 2)  # Original uint16 arithmetic.
+    av._receiver.handle_video_data.assert_called_once_with(v._header + b'recovered')
+
+
+def test_recovered_source_is_not_lost_or_kill_switch():
+    av = handler()
+    # Independent k=1,m=1 Cauchy vector: coefficient inverse(1)=1,
+    # hence the parity block equals the sole source block.
+    for frame in range(1, 4):
+        packet = NS(frame_length=2, frame_length_src=1, frame_length_fec=1,
+                    frame_index=frame, data=b'\0\0x')
+        av._v_stream._flush_video({1: packet}, packet, False)
+        av._send_congestion()
+    assert av._v_stream.fec_counters['recovered'] == 3
+    assert av._session.stream.send_congestion.call_args_list == [((1, 0),)] * 3
+    assert av._receiver.handle_video_data.call_count == 3
+    assert not av._congestion_stopped
 
 
 def test_gmac_reference_fixed_vector():
@@ -38,7 +178,7 @@ def test_packet_clamp(received, lost, expected):
 
 
 def test_source_complete_missing_parity_is_not_loss():
-    stream = AVStream('video', b'', Mock(), Mock(), fec_enabled=False)
+    stream = AVStream('video', b'', Mock(), Mock(), fec_enabled=False, congestion_feedback=True)
     sample = NS(frame_length=4, frame_length_src=2, frame_length_fec=2, frame_index=1)
     units = {i: NS(data=b'\0\0x') for i in range(2)}
     stream._flush_video(units, sample, True)
@@ -213,8 +353,8 @@ async def test_real_executor_keeps_packet_on_owner_loop(monkeypatch):
     stream._protocol.connection_made(transport)
     av = AVHandler(session)
     av._congestion_enabled = True
-    av._v_stream = AVStream('video', b'', Mock(), Mock(), fec_enabled=False)
-    av._a_stream = AVStream('audio', b'', Mock(), Mock())
+    av._v_stream = AVStream('video', b'', Mock(), Mock(), fec_enabled=False, congestion_feedback=True)
+    av._a_stream = AVStream('audio', b'', Mock(), Mock(), congestion_feedback=True)
     av._last_congestion = __import__('time').monotonic()
     av._schedule_congestion = Mock()
     try:

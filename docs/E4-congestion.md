@@ -18,11 +18,18 @@ não agenda callbacks e não gera pacotes novos. Um INFO por sessão registra
 
 O pacote de 15 bytes calcula o GMAC com seus campos GMAC e key_pos zerados,
 depois grava ambos. Os contadores são consumidos atomicamente por intervalo:
-received soma unidades observadas; lost conta fontes ausentes, nunca paridade
-ausente de AU completa. Uma AU inteiramente ausente conta conservadoramente uma
+received soma unidades observadas; no vídeo, lost conta fontes realmente não
+entregues após FEC, nunca fontes recuperadas ou paridade ausente de AU completa.
+Uma AU de vídeo inteiramente ausente conta conservadoramente uma
 unidade por quadro pulado, pois seu tamanho não está disponível. Áudio continua
 incluído, como no caminho anterior. Valores negativos são eliminados e os campos
 transmitidos são limitados a 65535, sem wrap. FEC e entrega de mídia não mudam.
+O lock e a contagem nova só existem no AVStream com a flag aplicada. Com a flag
+off, os contadores mantêm a aritmética anterior; não há lock ou varredura extra
+das unidades fonte, nem atribuição de flag ao receptor. O clamp do serializer
+atua apenas no pacote CONGESTION, que não é criado nesse caminho desligado.
+Limitação: um frame de áudio inteiramente perdido não entra no lost; conserva-se
+a contagem de áudio legada, sem estimar os pacotes de frames que não chegaram.
 
 Se `lost > received * 0.05` por três janelas consecutivas (inclusive lost positivo
 com received zero), a terceira janela não é enviada e o feedback para pelo resto
@@ -45,6 +52,11 @@ Oficial E5b: 8,2 Mbps por volta de 5 s e aproximadamente 12 Mbps por volta de 10
 agente B1–B3: 4,7–6,5 Mbps nos primeiros 10 s e cerca de 11 Mbps após 20 s, com
 AUs incompletas e rajadas RTP. Aceleração da origem por feedback é hipótese.
 Não houve validação física nesta implementação.
+**HIPÓTESE:** a compatibilidade deste GMAC com o PS5 real ainda não foi provada.
+O vetor de teste foi escrito pelo autor, usa dados artificiais e cálculo de
+referência independente do serializer; não é vetor oficial do chiaki-ng nem da
+Sony. Ele verifica o buffer e a consistência criptográfica offline, não o aceite
+pelo console. O A/B físico com o owner decide o comportamento real.
 
 Transcrição da seção 8 de `F1.3b_handshake_ps5.md`:
 
@@ -111,6 +123,30 @@ Os testes de GMAC, clamp e perda por paridade falham contra a base anterior.
 também no código base (`test_receiver_existing_stream_callback_records_source`,
 linha 300, e `test_network_stats_use_only_numeric_counters`, linha 355).
 Ambas fazem leituras imediatas de tempo neste ambiente Windows/Python 3.11.
+São falhas locais do Windows, não evidência de falha do experimento físico.
 Não foram alterados testes existentes nem o coletor fora do escopo E4 para
 contornar essas falhas. O teste novo verifica os campos CONGESTION e seus deltas
 no `perf_summary` com relógio controlado; o CI é a validação das suites completas.
+
+Após a revisão, sete falhas do CI original foram reproduzidas nos arquivos
+`test_card317_psn_reservation.py`, `test_lan_psn_account.py`,
+`test_refusal_platform.py` e `test_identity_c1.py`: o PR atribuía a flag ao receptor
+falso (`None` ou `object()`) mesmo desligada. A atribuição agora só ocorre com
+`getattr(link, 'ps5_congestion_feedback', False) is True`; nenhum teste existente
+precisou mudar. As novas regressões também verificam ausência do lock e da
+varredura extra com flag off, FEC recuperado sem perda e sem kill switch, ciclo
+schedule → send → reschedule sem substituir `_schedule_congestion` e fechamento
+durante o envio sem exceção ou reagendamento.
+
+Validação após as correções da revisão (mesmo ambiente isolado):
+
+```text
+python -m pytest tests/test_e4_congestion.py tests/test_bug0068_connection.py tests/test_f0b_telemetry.py tests/test_fec.py tests/test_video_diagnostics.py tests/test_card317_psn_reservation.py tests/test_lan_psn_account.py tests/test_refusal_platform.py tests/test_identity_c1.py -q --tb=short
+242 passed, 9 skipped
+```
+
+Antes da correção, os quatro arquivos da regressão do CI tiveram 7 falhas e 73
+aprovações; depois passaram sem alteração. Os testes novos de caminho off e FEC
+recuperado também falharam contra o commit anterior `40d55eaa` e passaram após a
+correção. O teste de fechamento inclui envio realmente em andamento no executor,
+com sincronização por eventos entre as threads e o loop de sessão.
