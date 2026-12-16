@@ -660,6 +660,35 @@ class WebRtcHub:
         if not isinstance(quality, QualityExperiment):
             quality = QualityExperiment()
         quality_on = quality.enabled
+        quality_fallback = False
+        if quality_on:
+            from .h264_negotiation import enable_quality_for_connection
+            # Peer novo e negociação serializada: addTrack reutiliza este sender
+            # sem track; não cria outra m-line. Necessário para decidir telemetria
+            # antes da criação do track. Coberto por asserções de SDP/sender.
+            pc.addTransceiver('video', direction='sendonly')
+            width = 1920 if getattr(link, 'video_max_width', 0) == 1920 else 1280
+            fps = getattr(link, 'video_fps', 30)
+            fps = fps if fps in (30, 60) else 30
+            cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
+                                                  width=width, fps=fps)
+            if cause and cause not in ('oferta_qualidade_incompativel', 'oferta_packetization_incompativel'):
+                log.warning('quality_experiment_rejected motivo=%s largura=%s fps=%s', cause, width, fps)
+                raise WebRtcUnavailable(f'Experimento de video indisponivel: {cause}.')
+            if cause:
+                # Decisão por conexão, antes de capturar opções no encoder/piso.
+                # Não alterar configuração do link nem a sessão Remote Play.
+                from aiortc.sdp import SessionDescription
+                import re
+                profiles = sorted({str(c.parameters.get('profile-level-id', '')).lower()
+                    for m in SessionDescription.parse(offer['sdp']).media if m.kind == 'video'
+                    for c in m.rtp.codecs if c.mimeType.lower() == 'video/h264'
+                    and re.fullmatch(r'[0-9a-fA-F]{6}', str(c.parameters.get('profile-level-id', '')))})
+                family = offer.get('device_family')
+                family = family if family in ('ios', 'android', 'desktop') else 'unknown'
+                log.warning('quality_experiment_fallback motivo=%s device_family=%s perfis=%s acao=padrao_720p30',
+                            cause, family, ','.join(profiles[:16]) or 'nenhum')
+                quality, quality_on, quality_fallback = QualityExperiment(), False, True
         performance = None
         if self.performance_diagnostics_enabled or quality_on:
             from .perf_diagnostics import start_performance
@@ -671,12 +700,12 @@ class WebRtcHub:
                 platform, asyncio.get_running_loop(), receiver, flags={
                     'native_ctr': bool(getattr(link, '_native_ctr', False)),
                     'fec': bool(getattr(link, '_fec_enabled', True)),
-                    'passthrough': quality.mode == 'passthrough' if quality_on else self.experimental_h264_passthrough,
+                    'passthrough': False if quality_fallback else (quality.mode == 'passthrough' if quality_on else self.experimental_h264_passthrough),
                     'frame_driven': self.video_frame_driven_enabled,
                     'video_diagnostics': self.video_diagnostics_enabled,
                     'prefer_h264': self.prefer_h264 or quality_on, 'limit_bitrate': self.video_h264_limit_bitrate or quality_on,
-                    'audio': self.audio, 'hardware_nvenc': quality_on or self.video_h264_hardware == 'nvenc',
-                    'hardware_qsv': not quality_on and self.video_h264_hardware == 'qsv'})
+                    'audio': self.audio, 'hardware_nvenc': not quality_fallback and (quality_on or self.video_h264_hardware == 'nvenc'),
+                    'hardware_qsv': not quality_fallback and not quality_on and self.video_h264_hardware == 'qsv'})
             entry['performance'] = performance
             if quality_on and performance is None:
                 log.warning('quality_experiment_diagnostics indisponivel=true acao=conferir_permissoes_diretorio')
@@ -767,11 +796,13 @@ class WebRtcHub:
         decoded = make_link_video_track(link, self.max_width, diagnostics=diagnostics,
                                         frame_driven=self.video_frame_driven_enabled)
         ps5_1080p = getattr(link, 'video_max_width', 0) == 1920
-        ps5_h264 = ps5_1080p and (self.prefer_h264 or quality_on)
+        ps5_h264 = quality_fallback or (ps5_1080p and (self.prefer_h264 or quality_on))
+        if quality_fallback:
+            decoded.max_width = min(decoded.max_width, 1280)
         if ps5_h264:
             decoded.frame_rate = 30
         encoded = None
-        passthrough = (quality.mode == 'passthrough') if quality_on else (self.experimental_h264_passthrough and not ps5_h264)
+        passthrough = not quality_fallback and ((quality.mode == 'passthrough') if quality_on else (self.experimental_h264_passthrough and not ps5_h264))
         if passthrough and hasattr(link, 'encoded_video_track'):
             encoded = link.encoded_video_track(decoded)
         elif passthrough:
@@ -793,7 +824,7 @@ class WebRtcHub:
             metrics.performance = performance
             performance._sender = video_sender
         from .video_encoder import encoder_for
-        floor_source = None
+        floor_source = congestion_source = None
         if quality_on:
             from .video_quality import DirectFloor, attach_direct_floor
             from .media_telemetry import ice_route
@@ -805,13 +836,14 @@ class WebRtcHub:
                     return 0
                 return floor.value(ice_route(sender.transport.transport),
                                    getattr(sender, '_RTCRtpSender__rtt', None))
+            congestion_source = floor.congested
             attach_direct_floor(video_sender, floor)
         def make_encoder(codec):
             encoder = encoder_for(codec, max_kbps, preset=self.video_h264_preset,
                                   hardware=self.video_h264_hardware, limit_bitrate=self.video_h264_limit_bitrate,
                                   experimental_main=self.experimental_h264_passthrough, ps5_h264=ps5_h264,
                                   frame_rate_source=(lambda: decoded.frame_rate) if source_60 else None,
-                                  quality_experiment=quality, floor_source=floor_source)
+                                  quality_experiment=quality, floor_source=floor_source, congestion_source=congestion_source)
             if quality_on:
                 encoder.rate_session = getattr(performance, 'session', None)
                 encoder.ceiling_origin = ceiling_origin
@@ -881,19 +913,15 @@ class WebRtcHub:
             if not quality_on and not ps5_h264 and (ps5_1080p or (decoded.frame_rate == 60 and encoded is None and not h264_60)):
                 vp8 = [c for c in capabilities if c.mimeType.lower() == 'video/vp8']
                 transceiver.setCodecPreferences(vp8 + [c for c in capabilities if c not in vp8])
-            else:
+            elif not quality_on:  # o negociador experimental já fixou o perfil desta conexão
                 transceiver.setCodecPreferences(h264 if ps5_h264 or quality_on else h264 + [c for c in capabilities if c not in h264])
-        if quality_on:
-            from .h264_negotiation import enable_quality_for_connection
-            cause = enable_quality_for_connection(pc, offer['sdp'], profile=quality.profile,
-                                                  width=1920 if ps5_1080p else 1280, fps=decoded.frame_rate)
-            if cause:
-                raise WebRtcUnavailable('Oferta incompativel com perfil/nivel do experimento; desligue a flag para usar o padrao.')
-        elif ps5_h264:
+        if ps5_h264 and not quality_on:
             if not observed:
                 raise WebRtcUnavailable('Observador necessario para H.264 PS5 seguro.')
             from .h264_negotiation import enable_main_for_connection
-            cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True)
+            cause = enable_main_for_connection(pc, offer['sdp'], allow_baseline=True,
+                                               max_level=31 if quality_fallback else 40,
+                                               allow_packetization0=quality_fallback)
             if cause == 'negociacao_indisponivel':
                 raise WebRtcUnavailable('Negociacao H.264 PS5 indisponivel nesta versao.')
             if cause:

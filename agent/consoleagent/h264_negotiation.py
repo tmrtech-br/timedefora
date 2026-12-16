@@ -16,7 +16,7 @@ def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, 
     """#358: perfil exato, L4.0 e packetization 1; sem alterar CODECS globais.
 
     Não equipara Constrained High (640c) a High (6400). Uma oferta sem o
-    perfil solicitado falha fechada; o operador pode desligar o experimento.
+    perfil solicitado retorna uma causa sem mutar o peer; o chamador usa o padrão.
     """
     expected = {'main': H264Profile.PROFILE_MAIN, 'high': H264Profile.PROFILE_HIGH,
                 'baseline': H264Profile.PROFILE_CONSTRAINED_BASELINE}.get(profile)
@@ -31,7 +31,13 @@ def enable_quality_for_connection(pc, offer_sdp, *, profile='main', width=1920, 
     videos = [m for m in SessionDescription.parse(offer_sdp).media if m.kind == 'video'
               and m.port != 0 and m.direction in ('recvonly','sendrecv')]
     if len(videos) != 1:
-        return 'oferta_qualidade_incompativel'
+        return 'oferta_video_invalida'
+    h264 = [c for c in videos[0].rtp.codecs
+            if c.mimeType.lower() == 'video/h264' and c.clockRate == 90000]
+    if not h264:
+        return 'oferta_codec_incompativel'
+    if not any(str(c.parameters.get('packetization-mode', '0')) == '1' for c in h264):
+        return 'oferta_packetization_incompativel'
     mbs = 8160 if width == 1920 else 3600
     for offered in videos[0].rtp.codecs:
         if offered.mimeType.lower() != 'video/h264' or offered.clockRate != 90000:
@@ -74,13 +80,15 @@ def _allows_size(params, macroblocks, rate):
         return False
 
 
-def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
+def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False, max_level=40,
+                               allow_packetization0=False):
     """Retorna causa de fallback ou None; chamar antes de setRemoteDescription.
 
     O aiortc consulta CODECS globais na negociação e rejeita capacidades extras
     em setCodecPreferences. Vinculamos uma cópia da função à instância, com um
     resolvedor local; a rotina de SDP/DTLS/RTP da biblioteca permanece intacta.
     allow_baseline inclui Baseline/Constrained Baseline e protege o fallback 3.1.
+    max_level=31 impede promoção a 1080p no fallback do experimento.
     Acesso privado é restrito à versão auditada e falha fechado nas demais.
     """
     original = getattr(pc.setRemoteDescription, '__func__', None)
@@ -103,7 +111,7 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
             profile, level = parse_h264_profile_level_id(params.get('profile-level-id', ''))
         except (ValueError, TypeError):
             continue
-        if ((profile == H264Profile.PROFILE_MAIN or (allow_baseline and profile in (H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE)))
+        if (max_level >= 40 and (profile == H264Profile.PROFILE_MAIN or (allow_baseline and profile in (H264Profile.PROFILE_BASELINE, H264Profile.PROFILE_CONSTRAINED_BASELINE)))
                 and str(params.get('packetization-mode', '0')) == '1'
                 and (not allow_baseline or _allows_size(params, 8160, 30))
                 and (level.value >= 40 or str(params.get('level-asymmetry-allowed', '0')) == '1')):
@@ -122,7 +130,7 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
                 continue
             if (profile in (H264Profile.PROFILE_MAIN, H264Profile.PROFILE_BASELINE,
                             H264Profile.PROFILE_CONSTRAINED_BASELINE)
-                    and str(params.get('packetization-mode', '0')) == '1'
+                    and str(params.get('packetization-mode', '0')) in (('0', '1') if allow_packetization0 else ('1',))
                     and _allows_size(params, 3600, 30)
                     and (level.value >= 31 or str(params.get('level-asymmetry-allowed', '0')) == '1')):
                 selected = candidate
@@ -133,7 +141,8 @@ def enable_main_for_connection(pc, offer_sdp, *, allow_baseline=False):
     if selected is not None:
         codec = copy.deepcopy(selected)
         profile_id = selected.parameters.get('profile-level-id', '42e01f')[:4] if allow_baseline else '4d40'
-        codec.parameters = {'profile-level-id': profile_id + ('28' if selected_level == 40 else '1f'), 'packetization-mode': '1',
+        codec.parameters = {'profile-level-id': profile_id + ('28' if selected_level == 40 else '1f'),
+                            'packetization-mode': str(selected.parameters.get('packetization-mode', '0')) if allow_packetization0 else '1',
                             'level-asymmetry-allowed': int(str(selected.parameters.get('level-asymmetry-allowed', '0')) == '1')}
         # Somente feedback realmente implementado pelo sender e oferecido pelo cliente.
         from aiortc.codecs import CODECS

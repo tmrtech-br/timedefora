@@ -95,6 +95,9 @@ class PresetH264(SessionH264):
             context.options['x264-params'] = 'cabac=1'  # Main real inclusive com preset ultrafast.
         elif self.profile == 'High':
             context.options['x264-params'] = 'cabac=1:8x8dct=1'
+        if isinstance(self, SingleNalH264):
+            params = context.options.get('x264-params', '')
+            context.options['x264-params'] = ':'.join(filter(None, (params, f'slice-max-size={h264.PACKET_MAX}')))
         if self.limit_bitrate:
             context.options = {**context.options, 'maxrate': str(bitrate), 'bufsize': str(bitrate // 2)}
         context.open()
@@ -138,6 +141,19 @@ class PresetH264(SessionH264):
         return ((frame.width, frame.height) != (self.codec.width, self.codec.height)
                 or abs(bitrate - self.codec.bit_rate) > self.codec.bit_rate / 10
                 or Fraction(self._frame_rate()) != getattr(self.codec, 'framerate', Fraction(self._frame_rate())))
+
+
+class SingleNalH264(PresetH264):
+    """RFC 6184 modo 0: slices limitadas e um NAL por RTP, sem FU-A/STAP-A."""
+
+    @classmethod
+    def _packetize(cls, packages):
+        result = []
+        for nal in packages:
+            if not nal or len(nal) > h264.PACKET_MAX or not 1 <= (nal[0] & 31) <= 23:
+                raise ValueError('NAL incompativel com packetization-mode 0.')
+            result.append(nal)
+        return result
 
 
 class HardwareH264(PresetH264):
@@ -222,7 +238,8 @@ class QualityNVENC(HardwareH264):
     Level 4.2 permanece bloqueado até
     validação de receptor; a bancada offline pode exercitar o hardware à parte.
     """
-    def __init__(self, max_kbps, experiment, codec, floor_source=None, software_preset=None):
+    def __init__(self, max_kbps, experiment, codec, floor_source=None, software_preset=None,
+                 congestion_source=None):
         from aiortc.sdp import H264Profile, parse_h264_profile_level_id
         profile, level = parse_h264_profile_level_id(codec.parameters.get('profile-level-id',''))
         expected = {'main': H264Profile.PROFILE_MAIN, 'high': H264Profile.PROFILE_HIGH,
@@ -230,12 +247,14 @@ class QualityNVENC(HardwareH264):
         if profile != expected or level.value != 40:
             raise ValueError('Experimento NVENC requer perfil simetrico e level 4.0 negociado.')
         self.experiment, self.floor_source = experiment, floor_source
+        self.congestion_source = congestion_source
         self.software_preset = software_preset or 'medium'
         super().__init__(max_kbps, None, 'nvenc', False)
         self.max_bitrate = min(int(max_kbps), experiment.max_kbps) * 1000
         self.session_ceiling = self.max_bitrate
         self.nvenc_preset = experiment.preset
         self._rate_changed_at = -float('inf')
+        self._rate_down_since = None
         self.rate_reconfigurations = 0
         self.rate_session = None
         self.ceiling_origin = 'experimento'   # quem fixou o teto da sessao: painel | experimento (webrtc.py ajusta)
@@ -309,18 +328,33 @@ class QualityNVENC(HardwareH264):
         if self.hardware is not None and self.codec is not None and self.experiment.stabilize_remb:
             target, current = self.target_bitrate, self.codec.bit_rate
             # FFmpeg/NVENC força IDR ao reconfigurar a taxa (medido na bancada).
-            # Não basta evitar reset(). Histerese de 20% + janela mínima de 10 s;
-            # queda forte continua imediata para proteger rede móvel/congestionada.
+            # Não basta evitar reset(). O legado mantém janela de 10 s e queda
+            # forte imediata; fast_start abaixo exige confirmação contínua.
             now = time.monotonic()
-            # #363 fast_start: sem piso (dano/RTT subindo/sem evidencia) uma queda parcial
-            # (>=20%) nao espera 10 s; so um intervalo curto contra churn de IDR.
-            fast_down = (self.experiment.fast_start and target <= current * .8
-                         and self.floor_source is not None and self.floor_source() == 0
-                         and now - self._rate_changed_at >= 2)
-            if (current > self.max_bitrate or target < current / 2 or fast_down or
-                    abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10):
+            if self.experiment.fast_start:
+                # Dips parciais sem dano aguardam 5 s; congestionamento explícito
+                # ou colapso >50% reage em 1 s. Piso saudável ainda vence REMB.
+                urgent = target < current / 2 or (self.congestion_source is not None and self.congestion_source())
+                down = target <= current * (.9 if urgent else .8)
+                if not down:
+                    self._rate_down_since = None
+                elif self._rate_down_since is None:
+                    self._rate_down_since = now
+                delay = 1 if urgent else 5
+                interval = 1 if target < current / 2 or self.rate_reconfigurations == 0 else 5
+                change = (down and now - self._rate_down_since >= delay
+                          and now - self._rate_changed_at >= max(delay, interval))
+                congested = self.congestion_source is not None and self.congestion_source()
+                change = change or (not congested and target >= current * 1.1 and now - self._rate_changed_at >= 10)
+                if change and target > current:
+                    target = min(target, int(current * 1.25))  # recuperar em degraus, a cada 10 s
+            else:
+                change = (target < current / 2 or
+                          abs(target-current) >= current * .20 and now-self._rate_changed_at >= 10)
+            if current > self.max_bitrate or change:
                 self.codec.bit_rate = target
                 self._rate_changed_at = time.monotonic()
+                self._rate_down_since = None
                 self.rate_reconfigurations += 1
                 log.info('quality_experiment_rate sessao_opaca=%s anterior_bps=%s aplicada_bps=%s reconfiguracoes=%s',
                          self.rate_session,current,target,self.rate_reconfigurations)
@@ -345,11 +379,13 @@ class QualityNVENC(HardwareH264):
 
 
 def encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=False, experimental_main=False,
-                ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None):
+                ps5_h264=False, frame_rate_source=None, quality_experiment=None, floor_source=None,
+                congestion_source=None):
     if quality_experiment is not None and quality_experiment.enabled:
         if aiortc.__version__ != '1.17.0' or codec.mimeType.lower() != 'video/h264':
             raise ValueError('Experimento requer H.264 e aiortc 1.17.0.')
-        encoder = QualityNVENC(max_kbps, quality_experiment, codec, floor_source, preset)
+        encoder = QualityNVENC(max_kbps, quality_experiment, codec, floor_source, preset,
+                               congestion_source=congestion_source)
     else:
         encoder = _encoder_for(codec, max_kbps, preset=preset, hardware=hardware, limit_bitrate=limit_bitrate,
                                experimental_main=experimental_main, ps5_h264=ps5_h264)
@@ -364,7 +400,8 @@ def _encoder_for(codec, max_kbps, *, preset=None, hardware=None, limit_bitrate=F
             if ps5_h264:
                 from aiortc.sdp import H264Profile, parse_h264_profile_level_id
                 profile, level = parse_h264_profile_level_id(codec.parameters.get('profile-level-id', '42001f'))
-                encoder = PresetH264(max_kbps, preset or 'medium', True)
+                encoder_type = SingleNalH264 if str(codec.parameters.get('packetization-mode', '0')) == '0' else PresetH264
+                encoder = encoder_type(max_kbps, preset or 'medium', True)
                 # Preserve even ceilings below the legacy 1 Mbps floor.
                 encoder.max_bitrate = max(1, int(max_kbps)) * 1000
                 encoder.min_bitrate = 1

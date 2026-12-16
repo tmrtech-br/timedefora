@@ -549,6 +549,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             answer, msg = await hub.answer(console_id, sid, offer, r.link,
                                            on_input=on_input, **options)
         except WebRtcUnavailable as e:
+            log.warning('Falha ao negociar WebRTC: %s', e)
             return _result(False, str(e), 'degraded')
         except Exception as e:  # nunca derrubar o agente por falha de negociação
             log.warning('Falha ao negociar WebRTC (%s).', type(e).__name__)

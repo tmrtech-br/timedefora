@@ -117,7 +117,8 @@ def log_experiment(console_id, quality, key, source):
 class DirectFloor:
     """Piso só sob evidência recente: rota direta, RR sem perda e RTT <= 20 ms.
 
-    NACK/PLI/FIR suspendem o piso. Não supõe que TURN, silêncio RTCP ou RTT
+    NACK/PLI/FIR suspendem o piso legado; fast ignora PLI/FIR isolados.
+    Não supõe que TURN, silêncio RTCP ou RTT
     desconhecido representem rede saudável. Não interfere nos controles.
 
     #363 ``fast=True``: o piso é o teto da sessão (``bitrate`` é ajustado após o
@@ -143,18 +144,25 @@ class DirectFloor:
     def damage(self):
         self.damaged = self.now()
 
+    def congested(self):
+        """Dano recente explícito, separado da mera ausência de piso/RR."""
+        return self.now() - self.damaged <= 3
+
     def value(self, route, rtt):
         now = self.now()
-        if route != 'direto' or now - self.damaged <= (self.recover if self.fast else 3):
+        if route != 'direto':
             return 0
-        if not (self.loss == 0 and now - self.seen <= 3 and rtt is not None
-                and math.isfinite(rtt) and 0 <= rtt <= .020):
+        if not (now - self.seen <= 3 and rtt is not None
+                and math.isfinite(rtt) and rtt >= 0):
             return 0
         if self.fast:
             self.rtt_min = min(self.rtt_min, rtt)
-            if rtt - self.rtt_min > self.rtt_rise:
+            if rtt > .020 or rtt - self.rtt_min > self.rtt_rise:
                 self.damaged = now        # atraso subindo sem perda: nao mascarar congestionamento
                 return 0
+        if (self.loss != 0 or rtt > .020
+                or now - self.damaged <= (self.recover if self.fast else 3)):
+            return 0
         return self.bitrate
 
 
@@ -172,7 +180,9 @@ def attach_direct_floor(sender, floor):
         elif isinstance(packet,rtp.RtcpRtpfbPacket) and packet.media_ssrc == ssrc:
             if packet.fmt == rtp.RTCP_RTPFB_NACK:
                 floor.damage()
-        elif isinstance(packet,rtp.RtcpPsfbPacket) and packet.media_ssrc in (0,ssrc):
+        elif not floor.fast and isinstance(packet,rtp.RtcpPsfbPacket) and packet.media_ssrc in (0,ssrc):
+            # PLI/FIR pede recuperação do decodificador, não prova congestionamento.
+            # No fast_start a perda real (RR/NACK) e RTT ainda retiram o piso.
             if packet.fmt in (rtp.RTCP_PSFB_PLI,rtp.RTCP_PSFB_FIR):
                 floor.damage()
         await original(packet)
