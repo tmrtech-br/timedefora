@@ -32,6 +32,8 @@ class AgentConfig:
     #    "ps5_cloud_duid": identificador cloud PS5 escolhido explicitamente (nunca vindo do jogador),
     #    "games": {"slug-do-jogo": ["ps", "wait:2", "dpad_right", "cross"]}}
     consoles: dict = field(default_factory=dict)
+    # E4: valor por console; ausência mantém o padrão desligado.
+    ps5_congestion_feedback: bool = False
     wake_timeout_seconds: float = 60.0
     stream_timeout_seconds: float = 60.0
     psn_connect_attempts: int = 3              # rota PSN: tentativas (a 1ª costuma falhar com o console em repouso)
@@ -101,6 +103,10 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     cfg = AgentConfig(**{k: v for k, v in raw.items() if k in known})
     cfg.extra = {k: v for k, v in raw.items() if k not in known}
     cfg.config_path = str(p.resolve())
+    if type(cfg.ps5_congestion_feedback) is not bool:
+        raise ConfigError('ps5_congestion_feedback deve ser booleano.')
+    if cfg.ps5_congestion_feedback:
+        raise ConfigError('ps5_congestion_feedback deve ser configurado por console em consoles.')
     cfg.api_url = cfg.api_url.rstrip('/')
     if type(cfg.exit_reopen_enabled) is not bool:
         raise ConfigError('exit_reopen_enabled deve ser booleano.')
@@ -176,6 +182,8 @@ def load(path: str | os.PathLike | None = None) -> AgentConfig:
     if not isinstance(cfg.consoles, dict) or not all(isinstance(v, dict) for v in cfg.consoles.values()):
         raise ConfigError('"consoles" deve ser um objeto: {"PS4-118": {"nickname": ..., "regist_key": ...}}.')
     for name, c in cfg.consoles.items():
+        if type(c.get('ps5_congestion_feedback', False)) is not bool:
+            raise ConfigError(f'consoles.{name}.ps5_congestion_feedback deve ser booleano.')
         if type(c.get('sender_perf_counter_enabled', False)) is not bool:
             raise ConfigError(f'consoles.{name}.sender_perf_counter_enabled deve ser booleano.')
         if type(c.get('controls_robust_enabled', False)) is not bool:

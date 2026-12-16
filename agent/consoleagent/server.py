@@ -324,6 +324,7 @@ def create_app(cfg: AgentConfig, discover_fn: Callable = discovery.discover, dep
             from .video_quality import resolve_console_flag
             link.controls_robust_enabled = resolve_console_flag(cfg, console_id, body, 'controls_robust_enabled')
             link.sender_perf_counter_enabled = resolve_console_flag(cfg, console_id, body, 'sender_perf_counter_enabled')
+            link.ps5_congestion_feedback = resolve_console_flag(cfg, console_id, body, 'ps5_congestion_feedback')
             link.video_quality_config_key = quality_key
             link.video_quality_config_source = quality_source
             runtimes[console_id] = ConsoleRuntime(cfg, deps or Deps(link=link, discover=discover_fn))

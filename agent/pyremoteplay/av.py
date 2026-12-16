@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+import threading
 from collections import deque
 from typing import TYPE_CHECKING, Callable
 
@@ -63,6 +64,13 @@ class AVHandler:
         self._queued_at = deque()
         self._last_congestion = 0
         self._waiting = False
+        self._congestion_enabled = False
+        self._congestion_started = False
+        self._congestion_stopped = False
+        self._congestion_bad_windows = 0
+        self._congestion_totals = dict(congestion_sent_n=0, congestion_received_sum=0,
+                                       congestion_lost_sum=0)
+        self._congestion_lock = threading.Lock()
 
     def add_receiver(self, receiver: AVReceiver):
         """Add AV reciever and run."""
@@ -82,6 +90,8 @@ class AVHandler:
     def set_headers(self, v_header: bytes, a_header: bytes):
         """Set headers."""
         if self._receiver:
+            enabled = (getattr(self._receiver, 'ps5_congestion_feedback', False) is True
+                       and getattr(self._session, 'type', None) == 'PS5')
             self._v_stream = AVStream(
                 "video",
                 v_header,
@@ -90,16 +100,26 @@ class AVHandler:
                 diagnostics=getattr(self._receiver, 'video_diagnostics', None),
                 fec_enabled=getattr(self._receiver, 'fec_enabled', True),
                 callback_loss=getattr(self._receiver, 'video_loss', None),
+                congestion_feedback=enabled,
             )
             self._a_stream = AVStream(
                 "audio",
                 a_header,
                 self._receiver.handle_audio_data,
                 self._send_corrupt,
+                congestion_feedback=enabled,
             )
             # pylint: disable=protected-access
             self._receiver._get_audio_codec(a_header)
-            # self._schedule_congestion()
+            if not self._congestion_started:
+                self._congestion_started = True
+                self._congestion_enabled = (
+                    getattr(self._receiver, 'ps5_congestion_feedback', False) is True
+                    and getattr(self._session, 'type', None) == 'PS5')
+                _METRICS.info('ps5_congestion aplicado=%s', str(self._congestion_enabled).lower())
+                if self._congestion_enabled:
+                    self._last_congestion = time.monotonic()
+                    self._schedule_congestion()
 
     def add_packet(self, msg: bytes):
         """Add Packet."""
@@ -153,19 +173,62 @@ class AVHandler:
         stream.handle(packet)
 
     def _schedule_congestion(self):
-        self._session.loop.call_later(0.5, self._send_congestion)
+        if self._congestion_enabled and not self._congestion_stopped and not self._session.is_stopped:
+            delay = max(0., self._last_congestion + .2 - time.monotonic())
+            self._session.loop.call_later(delay, self._send_congestion)
 
     def _send_congestion(self):
-        # TODO: Use or don't use?
-        now = time.time()
-        if now - self._last_congestion > 0.2 and not self._session.is_stopped:
-            self._session._sync_run_io(  # pylint: disable=protected-access
-                self._session.stream.send_congestion, self.received, self.lost
+        if not self._congestion_enabled or self._congestion_stopped or self._session.is_stopped:
+            return
+        received, lost = 0, 0
+        for stream in (self._v_stream, self._a_stream):
+            r, l = stream.take_counters()
+            received += r
+            lost += l
+        self._congestion_bad_windows = (self._congestion_bad_windows + 1
+            if lost > received * .05 else 0)
+        if self._congestion_bad_windows >= 3:
+            self._stop_congestion('perda')
+            return
+        received, lost = min(65535, received), min(65535, lost)
+        self._last_congestion = time.monotonic()
+        try:
+            pending = self._session._sync_run_io(  # pylint: disable=protected-access
+                self._write_congestion, received, lost
             )
-            self._v_stream.reset_counters()
-            self._a_stream.reset_counters()
-            self._last_congestion = now
-            self._schedule_congestion()
+            if pending is not None:
+                pending.add_done_callback(self._congestion_done)
+        except Exception:  # Scheduler/executor failure must also latch the switch.
+            self._stop_congestion('erro_envio')
+
+    def _congestion_done(self, pending):
+        if pending.cancelled() or pending.exception() is not None:
+            self._stop_congestion('erro_envio')
+
+    def _write_congestion(self, received, lost):
+        try:
+            if self._session.is_stopped or self._congestion_stopped:
+                return
+            self._session.stream.send_congestion(received, lost)
+            with self._congestion_lock:
+                self._congestion_totals['congestion_sent_n'] += 1
+                self._congestion_totals['congestion_received_sum'] += received
+                self._congestion_totals['congestion_lost_sum'] += lost
+            # Only schedule after completion: no overlapping sends or stale work.
+            if not self._session.is_stopped and not self._congestion_stopped:
+                self._session.loop.call_soon_threadsafe(self._schedule_congestion)
+        except Exception:  # Do not expose transport exception contents or secrets.
+            self._stop_congestion('erro_envio')
+
+    def _stop_congestion(self, reason):
+        if not self._congestion_stopped:
+            self._congestion_stopped = True
+            _METRICS.info('congestion_parado motivo=%s', reason)
+
+    @property
+    def congestion_counters(self):
+        with self._congestion_lock:
+            return dict(self._congestion_totals)
 
     def _send_video_corrupt(self, last_complete: int, current: int):
         notify = getattr(self._receiver, 'video_discontinuity', None)
@@ -211,7 +274,7 @@ class AVStream:
         header: bytes,
         callback_done: Callable[[bytes], None],
         callback_corrupt: Callable[[int, int], None],
-        *, diagnostics=None, fec_enabled=True, callback_loss=None,
+        *, diagnostics=None, fec_enabled=True, callback_loss=None, congestion_feedback=False,
     ):
         self._diagnostics = diagnostics if av_type == self.TYPE_VIDEO else None
         self._type = av_type
@@ -224,6 +287,8 @@ class AVStream:
         self._last_unit = -1
         self._lost = 0
         self._received = 0
+        self._congestion_feedback = congestion_feedback is True
+        self._counter_lock = threading.Lock() if self._congestion_feedback else None
         self._last_index = -1
         self._frame_bad_order = False
         self._last_complete = 0
@@ -250,7 +315,19 @@ class AVStream:
 
     def reset_counters(self):
         """Reset packet counters."""
-        self._lost = self._received = 0
+        if self._congestion_feedback:
+            self.take_counters()
+        else:
+            self._lost = self._received = 0
+
+    def take_counters(self):
+        """Atomically consume the interval while the AV worker keeps assembling."""
+        if not self._congestion_feedback:
+            raise RuntimeError('CONGESTION feedback disabled')
+        with self._counter_lock:
+            result = max(0, self._received), max(0, self._lost)
+            self._lost = self._received = 0
+            return result
 
     def _set_new_frame(self, packet: AVPacket):
         self._frame_bad_order = False
@@ -274,11 +351,15 @@ class AVStream:
         for _ in _range:
             self._packets.append(b"")
         self._missing.extend(range(self.last_unit + 1, unit_index))
-        if self._lost > 65535:
-            self._lost = 0
-        self._lost += index - self._last_index - 1
-        if self._lost > 65535:
-            self._lost = 1
+        if self._congestion_feedback:
+            with self._counter_lock:
+                self._lost += max(0, unit_index - self.last_unit - 1)
+        else:
+            if self._lost > 65535:
+                self._lost = 0
+            self._lost += index - self._last_index - 1
+            if self._lost > 65535:
+                self._lost = 1
         self._last_unit = unit_index - 1
 
     def _handle_src_packet(self, packet: AVPacket):
@@ -386,8 +467,12 @@ class AVStream:
             self._callback_done(b''.join(self._packets[:packet.frame_length_src]))
 
     def _flush_video(self, units, sample, complete):
-        self._received = (self._received + len(units)) & 0xffff
-        self._lost = (self._lost + sample.frame_length - len(units)) & 0xffff
+        if self._congestion_feedback:
+            previous_frame = self._frame
+        else:
+            # Exact legacy arithmetic; no feedback lock or source-range scan.
+            self._received = (self._received + len(units)) & 0xffff
+            self._lost = (self._lost + sample.frame_length - len(units)) & 0xffff
         next_expected = (self._last_complete + 1) & 0xffff
         if next_expected != sample.frame_index:
             self._callback_corrupt(next_expected, sample.frame_index)
@@ -399,6 +484,16 @@ class AVStream:
             payload = b''.join(units[i].data[2:] for i in range(sample.frame_length_src))
         else:
             payload = self._handle_fec_packet(sample, units)
+        if self._congestion_feedback:
+            with self._counter_lock:
+                self._received += len(units)
+                # Count only source units still undelivered after FEC.
+                if payload is None:
+                    self._lost += sum(i not in units for i in range(sample.frame_length_src))
+                if previous_frame >= 0:
+                    gap = (sample.frame_index - previous_frame) & 0xffff
+                    if 1 < gap < 0x8000:
+                        self._lost += gap - 1
         if payload is not None:
             self._last_complete = sample.frame_index
             self._callback_done(self._header + payload)
@@ -453,11 +548,15 @@ class AVStream:
                 self._diagnostics.au(self._diagnostic_au_complete)
 
     def _handle_ordered(self, packet: AVPacket):
-        if self._received > 65535:
-            self._received = 0
-        self._received += 1
-        if self._received > 65535:
-            self._received = 1
+        if self._congestion_feedback:
+            with self._counter_lock:
+                self._received += 1
+        else:
+            if self._received > 65535:
+                self._received = 0
+            self._received += 1
+            if self._received > 65535:
+                self._received = 1
 
         # New Video Frame.
         if packet.frame_index != self.frame:

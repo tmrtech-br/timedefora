@@ -45,6 +45,7 @@ BASE_FIELDS = ('schema_version', 'ts_monotonic_s', 'janela_s', 'sessao_opaca',
                'rede_host_rx_bytes_s', 'rede_host_tx_bytes_s', 'video_bitrate_bps',
                'audio_bitrate_bps', 'fec_attempts_n', 'fec_recovered_n', 'fec_failed_n',
                'fec_insufficient_parity_n', 'video_diagnostics_json',
+               'congestion_sent_n', 'congestion_received_sum', 'congestion_lost_sum',
                'descartados_n', 'erros_coletor_n', 'erros_escritor_n')
 FIELDS = BASE_FIELDS + tuple(f'{stage}_{suffix}' for stage in STAGES
                             for suffix in ('n', 'p50_ms', 'p95_ms', 'p99_ms', 'max_ms', 'hist_ms_json'))
@@ -148,7 +149,8 @@ class PerformanceDiagnostics(VideoDiagnostics):
         self.session = uuid.uuid4().hex
         self.flags = {key: value for key, value in (flags or {}).items()
                       if key in ('native_ctr', 'fec', 'passthrough', 'frame_driven', 'video_diagnostics',
-                                 'prefer_h264', 'limit_bitrate', 'audio', 'hardware_nvenc', 'hardware_qsv')
+                                 'prefer_h264', 'limit_bitrate', 'audio', 'hardware_nvenc', 'hardware_qsv',
+                                 'ps5_congestion_feedback')
                       and type(value) is bool}
         self.pending = queue.Queue(maxsize=max(1, queue_size))
         self.max_files, self.max_bytes = max(1, max_files), max(4096, max_bytes)
@@ -163,6 +165,7 @@ class PerformanceDiagnostics(VideoDiagnostics):
         self._probe = None
         self._last_control = None
         self._last_fec = {}
+        self._last_congestion = {}
         self._transport_last = {}
         self._receiver = self._sender = None
         self._encoder_threads = None
@@ -502,6 +505,11 @@ class PerformanceDiagnostics(VideoDiagnostics):
                    video_diagnostics_json=json.dumps(diagnostics_row, separators=(',', ':')))
         handler = self._handler()
         stream = getattr(handler, '_v_stream', None)
+        congestion = getattr(handler, 'congestion_counters', {})
+        for key in ('congestion_sent_n', 'congestion_received_sum', 'congestion_lost_sum'):
+            value = congestion.get(key, 0)
+            row[key] = max(0, value - self._last_congestion.get(key, 0))
+        self._last_congestion = congestion
         counters = getattr(stream, 'fec_counters', {})
         for key in ('attempts', 'recovered', 'failed', 'insufficient_parity'):
             value = counters.get(key)
