@@ -628,7 +628,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .toast.alert.ok { --notice-color: var(--green); --notice-tint: 20, 62, 42; }
 .toast.alert.error { --notice-color: var(--red); --notice-tint: 76, 30, 41; }
 .toast.alert.warn { --notice-color: var(--amber); --notice-tint: 73, 52, 20; }
-.toast-content { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-content { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: justify; hyphens: auto; }
 .toast-icon { color: var(--notice-color); }
 .toast-close {
   flex-shrink: 0; display: grid; place-items: center; width: 26px; height: 26px; margin-block: -4px;
