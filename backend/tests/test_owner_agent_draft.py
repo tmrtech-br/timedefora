@@ -65,7 +65,7 @@ def test_sem_agente_liberado_cadastro_salva_avisa_a_equipe_e_pendencia_retoma(wo
     assert api.get('/owner/consoles').json()[0]['agent_state'] == 'pending_team'
     r = api.put(f"/owner/psn-accounts/{acc['id']}/agent", json={'console_id': cid})
     assert r.status_code == 409 and r.json()['code'] == 'agent_pending_team'
-    assert 'equipe precisa liberar o agente' in r.json()['message']
+    assert 'equipe precisa liberar o agente' in r.json()['detail']
     assert _notices() >= 1                              # alerta sobrevive ao 409
     assert api.put(f'/owner/consoles/{cid}/availability', json={'min_minutes': 10, 'max_minutes': 60, 'rate_unit': 'minute', 'rate_cents': 100}).status_code == 200
     # equipe libera o agente: a próxima ação retoma sozinha
