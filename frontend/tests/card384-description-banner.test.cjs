@@ -69,23 +69,30 @@ test('card 384: os 3 fluxos (admin consoles, admin jogos, proprietário) usam de
   assert.match(ownerGames, /onTitleSelect=/);
 });
 
-test('card 384: HeroCarousel e design.css preservam proporção original de banners de qualquer aspecto sem corte ou distorção', () => {
+test('card 384: HeroCarousel preenche o quadro com fundo derivado do banner e mantém o banner inteiro sem distorcer', () => {
   const heroTsx = fs.readFileSync(path.join(__dirname, '../src/components/HeroCarousel.tsx'), 'utf8');
   const designCss = fs.readFileSync(path.join(__dirname, '../src/app/design.css'), 'utf8');
 
-  // Renderiza <img> dedicado para banner_url em vez de background-size: cover
+  assert.match(heroTsx, /className="hero-art-bg"/);
   assert.match(heroTsx, /className="hero-art-img"/);
   assert.match(heroTsx, /hero-art--custom/);
   assert.match(heroTsx, /onError=/);
 
-  // CSS garante object-fit: contain sem crop/distorção em desktop e mobile
+  // Fundo: mesma imagem, cover + desfoque, preenche o quadro todo
+  const bgRule = designCss.match(/\.hero-art-bg\s*\{[^}]*\}/);
+  assert.ok(bgRule, 'Regra .hero-art-bg ausente em design.css');
+  assert.match(bgRule[0], /object-fit:\s*cover/);
+  assert.match(bgRule[0], /blur\(/);
+
+  // Primeiro plano: banner inteiro (contain), altura do quadro, encostado à direita
   const imgRule = designCss.match(/\.hero-art-img\s*\{[^}]*\}/);
   assert.ok(imgRule, 'Regra .hero-art-img ausente em design.css');
   assert.match(imgRule[0], /object-fit:\s*contain/);
-  assert.match(imgRule[0], /width:\s*100%/);
   assert.match(imgRule[0], /height:\s*100%/);
+  assert.match(imgRule[0], /width:\s*auto/);
 
   const customRule = designCss.match(/\.hero-art--custom\s*\{[^}]*\}/);
   assert.ok(customRule, 'Regra .hero-art--custom ausente em design.css');
   assert.match(customRule[0], /background-image:\s*none/);
+  assert.match(customRule[0], /overflow:\s*hidden/);
 });

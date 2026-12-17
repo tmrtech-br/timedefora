@@ -72,19 +72,38 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 }
 .hero-art--custom {
   background-image: none;
+  overflow: hidden;
+  background-color: #15111a;
 }
-.hero-art-img {
-  position: relative;
+/* Fundo derivado do proprio banner: preenche o quadro inteiro sem distorcer. */
+.hero-art-bg {
+  position: absolute;
+  inset: 0;
   z-index: 0;
-  display: block;
   width: 100%;
   height: 100%;
+  object-fit: cover;
+  object-position: center;
+  transform: scale(1.12);
+  filter: blur(26px) saturate(1.1) brightness(.85);
+}
+/* Banner inteiro (logo/nome visivel), encostado na direita; a borda esquerda se funde ao fundo. */
+.hero-art-img {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
   object-fit: contain;
-  object-position: right center;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 14%);
 }
 .hero-art::before,
 .hero-art::after {
-  z-index: 1;
+  z-index: 2;
   pointer-events: none;
 }
 .hero-art::before {
@@ -190,7 +209,15 @@ html { scroll-padding-top: calc(var(--header-h) + 16px); }
 @media (max-width: 760px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 20px; min-height: 460px; padding-block: 56px 44px; }
   .hero-art { bottom: auto; height: 420px; background-position: 72% 0; background-size: cover; background-repeat: no-repeat; }
-  .hero-art-img { object-position: center top; }
+  .hero-art-img {
+    right: auto;
+    left: 0;
+    width: 100%;
+    height: auto;
+    max-height: 100%;
+    -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 70%, transparent 100%);
+  }
   .hero-art::before { background: linear-gradient(90deg, #15111a 0%, #15111a80 57%, #15111a26); }
   .hero-art::after { background: linear-gradient(0deg, #15111a 0%, #15111a99 22%, transparent 55%); }
   .hero-panel { border: 0; border-top: 1px solid #ffffff58; padding: 10px 0 0; }

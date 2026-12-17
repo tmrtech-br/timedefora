@@ -95,6 +95,9 @@ export default function HeroCarousel({ slides, streams, demo }: { slides: HeroGa
         return (
           <div key={s.slug} className={`hero-art hero-slide${i === index ? ' on' : ''}${showCustom ? ' hero-art--custom' : ''}`} aria-hidden="true">
             {showCustom && s.banner_url && (
+              <img className="hero-art-bg" src={s.banner_url} alt="" referrerPolicy="no-referrer" />
+            )}
+            {showCustom && s.banner_url && (
               <img
                 className="hero-art-img"
                 src={s.banner_url}
