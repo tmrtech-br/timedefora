@@ -175,7 +175,7 @@ def test_fluxo_de_validacao_do_console_do_proprietario(world, freeze, monkeypatc
     assert admin.patch(f"/admin/games/{world['game']['id']}", json={'status': 'published'}).status_code == 200
     assert admin.post(approve, json={'agent_id': agent}).json()['code'] == 'psn_login_required'
     with tx() as conn:
-        conn.execute("update psn_accounts set status='linked', credentials_enc=%s where id=%s", (security.encrypt('{}'), acc['id']))
+        conn.execute("update psn_accounts set status='linked', sony_tested_at=now(), credentials_enc=%s where id=%s", (security.encrypt('{}'), acc['id']))
     assert admin.post(f'/admin/owner-reviews/{cid}/approve', json={'agent_id': agent, 'notes': 'ok'}).status_code == 200
     # aprovado: a conta passou a usar o agente; se o login vencer, o diagnóstico é bloqueado
     with tx() as conn:
@@ -369,7 +369,7 @@ def _approved_owner_console(world, freeze, username='dono_teste'):
         conn.execute("insert into game_platforms(game_id, platform_id) select %s, id from platforms where code='PS4' on conflict do nothing",
                      (world['game']['id'],))
         acc = insert(conn, 'psn_accounts', {
-            'agent_id': None, 'label': f'conta-{username}', 'status': 'linked',
+            'agent_id': None, 'label': f'conta-{username}', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc),
             'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}'),
         })
     code = f"TST-{username.upper().replace('_', '-')[:6]}"
@@ -423,7 +423,7 @@ def test_com_teste_aprovado_segue_e_alterar_conexao_invalida(world, freeze, monk
                             control_validated_at=%s, heartbeat_validated_at=%s, validated_at=%s
                         where console_id=%s''', (now, now, now, now, now, cid))
         acc2 = insert(conn, 'psn_accounts', {
-            'agent_id': agent, 'label': 'conta-2', 'status': 'linked',
+            'agent_id': agent, 'label': 'conta-2', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc),
             'owner_user_id': user['id'],
         })
 
@@ -468,8 +468,8 @@ def test_proposta_em_console_nunca_aprovado_invalida_apenas_quando_muda(world):
     now = timeutil.now()
     with tx() as conn:
         agent = insert(conn, 'console_agents', {'name': 'ag-nunca-aprovado', 'host_name': 'pc', 'is_simulated': False})
-        acc1 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-1', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
-        acc2 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-2', 'status': 'linked', 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
+        acc1 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-1', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc), 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
+        acc2 = insert(conn, 'psn_accounts', {'agent_id': agent['id'], 'label': 'psn-2', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc), 'owner_user_id': user['id'], 'credentials_enc': security.encrypt('{}')})
     assert api.put(f'/owner/consoles/{cid}/connection', json={'psn_account_id': str(acc1['id'])}).status_code == 200
     configured = admin.put(f'/admin/consoles/{cid}/connection', json={
         'method': 'remote_play_native', 'network_route': 'internet_psn',
@@ -522,7 +522,7 @@ def test_diagnostics_preserva_configuracao_ao_aplicar_conta_psn(world, freeze, m
         conn.execute('update psn_accounts set credentials_enc=null where id=%s', (acc1,))
         before = conn.execute('select * from console_connection_configs where console_id=%s', (cid,)).fetchone()
         acc2 = insert(conn, 'psn_accounts', {
-            'agent_id': agent, 'label': 'psn-substituta', 'status': 'linked', 'owner_user_id': user['id'],
+            'agent_id': agent, 'label': 'psn-substituta', 'status': 'linked', 'sony_tested_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc), 'owner_user_id': user['id'],
         })
     # Proposta idêntica não deve reaplicar defaults nem invalidar o teste já aprovado.
     if proposal != 'psn_only':

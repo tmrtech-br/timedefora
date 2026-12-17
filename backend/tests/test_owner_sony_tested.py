@@ -19,7 +19,7 @@ def test_migracao_coluna_nullable_e_contas_linked_existentes_preservadas(world):
         col = conn.execute("""select is_nullable, data_type from information_schema.columns
                               where table_name='psn_accounts' and column_name='sony_tested_at'""").fetchone()
         assert col == {'is_nullable': 'YES', 'data_type': 'timestamp with time zone'}
-        acc = insert(conn, 'psn_accounts', {'label': 'legada', 'status': 'linked'})
+        acc = insert(conn, 'psn_accounts', {'label': 'legada', 'status': 'linked', 'agent_id': world['agent']['id']})
         assert conn.execute('select sony_tested_at from psn_accounts where id=%s', (acc['id'],)).fetchone()['sony_tested_at'] is None
         # mesmo trecho de backfill da migração 108: conta linked ganha o aceite, sem invalidar nada
         conn.execute("""update public.psn_accounts set sony_tested_at = coalesce(last_check_at, updated_at, created_at)
@@ -68,8 +68,8 @@ def test_teste_que_falha_nao_aceita_o_vinculo(world, monkeypatch):
 
 def test_playstation_app_exige_teste_no_backend(world):
     with tx() as conn:
-        untested = insert(conn, 'psn_accounts', {'label': 'sem-teste', 'status': 'linked'})
-        tested = insert(conn, 'psn_accounts', {'label': 'com-teste', 'status': 'linked'})
+        untested = insert(conn, 'psn_accounts', {'label': 'sem-teste', 'status': 'linked', 'agent_id': world['agent']['id']})
+        tested = insert(conn, 'psn_accounts', {'label': 'com-teste', 'status': 'linked', 'agent_id': world['agent']['id']})
         conn.execute('update psn_accounts set sony_tested_at=now() where id=%s', (tested['id'],))
         with pytest.raises(AppError) as e:
             psapp_flow.require_sony_tested(conn, untested['id'])
